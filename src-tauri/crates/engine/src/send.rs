@@ -734,7 +734,7 @@ fn send_from_opts_with<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
     origins: impl Fn() -> Result<O>,
     cfg: &Config,
     session_key: &str,
-    leg: Option<usize>,
+    leg: Option<u64>,
     text: &str,
     sender: Sender,
     now: bool,
@@ -772,7 +772,7 @@ fn send_resolved_opts<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
     origins: impl Fn() -> Result<O>,
     cfg: &Config,
     key: &str,
-    leg: Option<usize>,
+    leg: Option<u64>,
     note: Option<String>,
     text: &str,
     sender: Sender,
@@ -882,8 +882,8 @@ pub fn ensure_not_moved(origins: &crate::origins::Store, board: &Board, key: &st
 /// move chains in `origins` from `leg` (catching round trips `A -> B -> A` as well as unpublished
 /// moves), carrying the combined worst-case `escalates` verdict across every intervening leg, and
 /// failing closed on provisional moves or stale snapshots.
-pub fn ensure_not_moved_exact_from(origins: &crate::origins::Store, board: &Board, key: &str, leg: Option<usize>) -> Result<()> {
-    match origins.moves_from(key, leg) {
+pub fn ensure_not_moved_exact_from(origins: &crate::origins::Store, board: &Board, key: &str, leg_id: Option<u64>) -> Result<()> {
+    match origins.moves_from(key, leg_id) {
         crate::origins::MoveResolution::Moved { target, escalates, .. } => {
             return Err(SessionMoved { from: key.to_string(), to: target.clone(), message: moved_words(board, key, &target), escalates }.into());
         }
@@ -919,9 +919,9 @@ pub fn send_here(engine: &crate::engine::Handle, key: &str, text: &str, sender: 
 /// Like `send_here`, bound strictly to `(key, leg)` without forwarding across a session move and
 /// failing closed if `origins.json` cannot be read: used by `outbox.rs` and `use_held` so a move
 /// or round trip after claim acquisition can never forward a held message onto a moved copy.
-pub(crate) fn send_here_exact_from(engine: &crate::engine::Handle, key: &str, leg: Option<usize>, text: &str, sender: Sender, now: bool) -> Result<Sent> {
+pub(crate) fn send_here_exact_from(engine: &crate::engine::Handle, key: &str, leg_id: Option<u64>, text: &str, sender: Sender, now: bool) -> Result<Sent> {
     let cfg = crate::config::current()?;
-    send_from_opts_with(Some(engine), || engine.board(), crate::origins::current_checked, &cfg, key, leg, text, sender, now, false)
+    send_from_opts_with(Some(engine), || engine.board(), crate::origins::current_checked, &cfg, key, leg_id, text, sender, now, false)
 }
 
 /// How a message from you would reach the session with this key, for its box to say before you
@@ -982,9 +982,9 @@ struct Flight {
     /// Exact-recipient dispatches (`send_here_exact_from`) never join an ordinary send's flight so
     /// a held claim cannot skip exact-recipient move validation by inheriting an ordinary leader.
     exact: bool,
-    /// Claimed move-chain leg for exact dispatches so a pre-round-trip claim never joins a newer
-    /// leg's flight on the returned session key.
-    leg: Option<usize>,
+    /// Claimed durable move-occurrence ID for exact dispatches so a pre-round-trip claim never
+    /// joins a newer leg's flight on the returned session key.
+    leg: Option<u64>,
     /// Distinct senders never share a flight so boundary checks, permission class, and attribution
     /// always run under the caller's own identity.
     sender: Sender,
@@ -1042,7 +1042,21 @@ fn join(key: &str, text: &str, send: impl FnOnce() -> Result<Sent>) -> Result<Se
 /// Like `join`, isolating flights by exact-recipient policy (`exact`), claimed leg (`leg`), sender
 /// identity (`sender`), and delivery mode (`now`) so two callers with different authorization,
 /// move generation, attribution, or delivery options never share a flight outcome.
-fn join_with_policy(key: &str, text: &str, exact: bool, leg: Option<usize>, sender: &Sender, now: bool, send: impl FnOnce() -> Result<Sent>) -> Result<Sent> {
+fn join_with_policy(key: &str, text: &str, exact: bool, leg: Option<u64>, sender: &Sender, now: bool, send: impl FnOnce() -> Result<Sent>) -> Result<Sent> {
+    join_with_policy_hook(key, text, exact, leg, sender, now, |_| {}, send)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn join_with_policy_hook(
+    key: &str,
+    text: &str,
+    exact: bool,
+    leg: Option<u64>,
+    sender: &Sender,
+    now: bool,
+    on_decision: impl FnOnce(bool),
+    send: impl FnOnce() -> Result<Sent>,
+) -> Result<Sent> {
     let lock = || FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
     let (flight, joined) = {
         let mut all = lock();
@@ -1065,6 +1079,7 @@ fn join_with_policy(key: &str, text: &str, exact: bool, leg: Option<usize>, send
             }
         }
     };
+    on_decision(joined);
     if joined {
         flight.joined.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut out = flight.outcome.lock().unwrap_or_else(|e| e.into_inner());
@@ -3001,8 +3016,8 @@ mod tests {
         let mut origins = crate::origins::Store::default();
         origins.chains.push(crate::origins::MoveChain {
             legs: vec![
-                crate::origins::MoveLeg { key: old.key.clone(), at: 1, seen_through: None, escalates: None, provisional: false },
-                crate::origins::MoveLeg { key: copy.key.clone(), at: 2, seen_through: None, escalates: None, provisional: false },
+                crate::origins::MoveLeg { id: 1, key: old.key.clone(), at: 1, seen_through: None, escalates: None, from_skips: None, provisional: false },
+                crate::origins::MoveLeg { id: 2, key: copy.key.clone(), at: 2, seen_through: None, escalates: None, from_skips: None, provisional: false },
             ],
         });
 
@@ -3068,8 +3083,8 @@ mod tests {
         first_check_rx.recv().unwrap();
         origins.lock().unwrap().chains.push(crate::origins::MoveChain {
             legs: vec![
-                crate::origins::MoveLeg { key: old.key.clone(), at: 1, seen_through: None, escalates: None, provisional: false },
-                crate::origins::MoveLeg { key: copy_key.into(), at: 2, seen_through: None, escalates: Some(true), provisional: false },
+                crate::origins::MoveLeg { id: 1, key: old.key.clone(), at: 1, seen_through: None, escalates: None, from_skips: None, provisional: false },
+                crate::origins::MoveLeg { id: 2, key: copy_key.into(), at: 2, seen_through: None, escalates: Some(true), from_skips: None, provisional: false },
             ],
         });
         release_tx.send(()).unwrap();
@@ -3111,11 +3126,11 @@ mod tests {
 
     #[test]
     fn flight_matching_isolates_exact_policy_leg_sender_identity_and_now_option() {
-        let assert_isolated = |case: &str, leader_exact: bool, leader_leg: Option<usize>, leader_sender: Sender, leader_now: bool, second_exact: bool, second_leg: Option<usize>, second_sender: Sender, second_now: bool| {
+        let assert_isolated = |case: &str, leader_exact: bool, leader_leg: Option<u64>, leader_sender: Sender, leader_now: bool, second_exact: bool, second_leg: Option<u64>, second_sender: Sender, second_now: bool| {
             let key = format!("claude:claude:flight-isolation-{case}");
             let text = "Same payload";
             let (leader_in_tx, leader_in_rx) = std::sync::mpsc::channel();
-            let (second_own_flight_tx, second_own_flight_rx) = std::sync::mpsc::channel();
+            let (decision_tx, decision_rx) = std::sync::mpsc::channel();
             let (leader_go_tx, leader_go_rx) = std::sync::mpsc::channel();
 
             let k1 = key.clone();
@@ -3130,23 +3145,34 @@ mod tests {
             });
             leader_in_rx.recv().unwrap();
 
-            // Synchronize BEFORE releasing the leader without wall-clock timeouts: the second
-            // thread can reach `second_own_flight_tx.send(())` ONLY if it created its own flight
-            // rather than blocking inside the leader's flight.
+            // Signal the join-or-create decision on BOTH paths BEFORE blocking or running `send`,
+            // then release the leader unconditionally so a regression fails deterministically on
+            // the assertion instead of deadlocking (with zero wall-clock timeouts).
             let k2 = key.clone();
             let second = std::thread::spawn(move || {
-                join_with_policy(&k2, text, second_exact, second_leg, &second_sender, second_now, || {
-                    second_own_flight_tx.send(()).unwrap();
-                    at_the_box(&k2, || Ok(sent("Second ran independently.".into())))
-                })
+                join_with_policy_hook(
+                    &k2,
+                    text,
+                    second_exact,
+                    second_leg,
+                    &second_sender,
+                    second_now,
+                    |joined| {
+                        decision_tx.send(joined).unwrap();
+                    },
+                    || at_the_box(&k2, || Ok(sent("Second ran independently.".into()))),
+                )
             });
-            second_own_flight_rx.recv().unwrap();
+            let second_joined = decision_rx.recv().unwrap();
             let live_flights = FLIGHTS.lock().unwrap().iter().filter(|f| f.key == key).count();
-            assert_eq!(live_flights, 2, "{case}: both flights must coexist concurrently before leader releases");
-
             leader_go_tx.send(()).unwrap();
-            assert_eq!(leader.join().unwrap().unwrap().message, "Leader succeeded.");
-            assert_eq!(second.join().unwrap().unwrap().message, "Second ran independently.");
+            let leader_res = leader.join().unwrap().unwrap();
+            let second_res = second.join().unwrap().unwrap();
+
+            assert!(!second_joined, "{case}: second send wrongly joined leader's flight");
+            assert_eq!(live_flights, 2, "{case}: both flights must coexist concurrently before leader releases");
+            assert_eq!(leader_res.message, "Leader succeeded.");
+            assert_eq!(second_res.message, "Second ran independently.");
         };
 
         let alice = Sender::Agent(Some("claude:claude:alice".into()));

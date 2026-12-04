@@ -61,6 +61,21 @@ fn skips_in_default_mode(home: &Path) -> bool {
     perm && (agent_mode.is_empty() || agent_mode == "default")
 }
 
+/// Effective permission verdict for an Antigravity session in ACP `default` mode, matching
+/// `auto_allows`: returns `None` when `settings.json` exists and cannot be read/parsed, `Some(true)`
+/// when `toolPermission: "always-proceed"` applies in default mode, and `Some(false)` otherwise.
+pub(super) fn default_mode_skips(home: &Path) -> Option<bool> {
+    if let Some(settings_path) = super::cli_settings(home) {
+        if settings_path.is_file() {
+            let text = std::fs::read_to_string(&settings_path).ok()?;
+            if !text.trim().is_empty() && serde_json::from_str::<Value>(&text).is_err() {
+                return None;
+            }
+        }
+    }
+    Some(skips_in_default_mode(home))
+}
+
 /// `agy`'s terminal UI auto-approves waiting tool confirmations (including a `PreToolUse` hook's
 /// `force_ask`) when `settings.json` has `toolPermission: "always-proceed"` and the session is in
 /// its default mode (`tool_confirmation_manager.go`). `agy acp` forwards them as

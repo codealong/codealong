@@ -546,6 +546,14 @@ pub trait Adapter: Sync {
         if self.skips_permission_prompts(ctx, session) {
             return Some(true);
         }
+        self.effective_skips_permissions_without_account(session)
+    }
+
+    /// Fallback effective permission classification when the session's account has been removed
+    /// from `config.toml`: inspects ONLY fields on `session` itself and never touches disk or
+    /// relative paths. Harnesses whose display `SessionMode` can mask underlying bypass behavior
+    /// (Codex `Plan`, hosted Antigravity `default`) return `None` when account files are absent.
+    fn effective_skips_permissions_without_account(&self, session: &Session) -> Option<bool> {
         let mode = session.mode.as_ref().filter(|m| !m.expected)?;
         match mode.kind {
             crate::model::ModeKind::Skips => Some(true),

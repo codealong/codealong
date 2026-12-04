@@ -43,30 +43,32 @@ impl Escalation {
 fn session_effective_skips(cfg: &Config, s: &Session) -> Option<bool> {
     let adapter = harness::adapter(s.harness);
     if let Some(acct) = cfg.accounts.iter().find(|a| a.name == s.account) {
-        return adapter.effective_skips_permissions(&harness::Ctx { account: acct }, s);
+        adapter.effective_skips_permissions(&harness::Ctx { account: acct }, s)
+    } else {
+        // Account removed from `config.toml`: never synthesize a relative/empty home path that
+        // could walk the server's working directory; use only session-local evidence.
+        adapter.effective_skips_permissions_without_account(s)
     }
-    let fallback = AccountCfg {
-        name: s.account.clone(),
-        harness: s.harness.word().to_lowercase(),
-        home: String::new(),
-        command: None,
-        start: None,
-        acp: None,
-        monthly: None,
-        per_token: false,
-        usage_cap: None,
-        disabled: false,
-        chrome_profile: None,
-    };
-    adapter.effective_skips_permissions(&harness::Ctx { account: &fallback }, s)
+}
+
+/// Effective bypass classification of the departing `from` session at handover time, persisted on
+/// the move leg so a later move-back to `from` with different permissions cannot invalidate
+/// deferred hop classification.
+pub(crate) fn source_effective_skips(
+    cfg: &Config,
+    board: &Board,
+    archived: &crate::archived::ArchivedIndex,
+    from: &str,
+) -> Option<bool> {
+    board
+        .session(from)
+        .or_else(|| archived.get(from))
+        .and_then(|(_, s)| session_effective_skips(cfg, s))
 }
 
 /// Evaluates whether moving `from -> copy` escalates permissions using each harness's effective
 /// permission classification (`Adapter::effective_skips_permissions`) from the published `board`,
-/// `archived` sessions, and `cfg`. Unrecognized custom ACP modes (`ModeKind::Other`), unconfirmed
-/// predicted mode switches (`SessionMode::expected`), Codex `Plan` without rollout confirmation,
-/// and unpublished destinations without an unconditional launcher bypass flag return
-/// `Escalation::Unknown` rather than guessing from server CWD or overridable account defaults.
+/// `archived` sessions, and `cfg`.
 pub(crate) fn escalates_permissions(
     cfg: &Config,
     board: &Board,
@@ -74,8 +76,22 @@ pub(crate) fn escalates_permissions(
     from: &str,
     copy: &str,
 ) -> Escalation {
-    let from_session = board.session(from).or_else(|| archived.get(from));
-    if from_session.and_then(|(_, s)| session_effective_skips(cfg, s)) == Some(true) {
+    escalates_permissions_with_source(cfg, board, archived, from, None, copy)
+}
+
+/// Like `escalates_permissions`, preferring a durably captured departure `from_skips_override`
+/// over `from`'s current board mode when present (so a later visit to `from` with bypass
+/// permissions cannot retroactively clear an earlier departure).
+pub(crate) fn escalates_permissions_with_source(
+    cfg: &Config,
+    board: &Board,
+    archived: &crate::archived::ArchivedIndex,
+    from: &str,
+    from_skips_override: Option<bool>,
+    copy: &str,
+) -> Escalation {
+    let from_skips = from_skips_override.or_else(|| source_effective_skips(cfg, board, archived, from));
+    if from_skips == Some(true) {
         return Escalation::Safe;
     }
 
@@ -167,8 +183,9 @@ impl Engine {
         let now = now_ms();
         let seen_through = board.session(from).map(|(_, s)| s.last_activity);
         let archived = self.published.read().unwrap_or_else(|e| e.into_inner()).archived.clone();
-        let escalation = escalates_permissions(&self.cfg, board, &archived, from, copy);
-        crate::origins::record_move_with_escalation(from, copy, seen_through, escalation.to_option());
+        let from_skips = source_effective_skips(&self.cfg, board, &archived, from);
+        let escalation = escalates_permissions_with_source(&self.cfg, board, &archived, from, from_skips, copy);
+        crate::origins::record_move_with_escalation(from, copy, seen_through, escalation.to_option(), from_skips);
         let (todos_changed, state_changed) = self.hand_over_engine_state(lanes, from, copy, was_pinned, only_here, now);
         if todos_changed {
             self.save_todos();
@@ -281,12 +298,90 @@ mod tests {
         assert_eq!(escalates_permissions(&cfg, &board, &empty_archived, &b.key, &d.key), Escalation::Safe);
         assert_eq!(escalates_permissions(&cfg, &board, &empty_archived, &a.key, &d.key), Escalation::Safe);
 
-        // Missing destination on board whose target account launches skipping permissions -> Escalates (never Safe!).
+        // Missing destination on Claude account even with `--dangerously-skip-permissions` stays
+        // `Unknown` until published because `disableBypassPermissionsMode: "disable"` in account,
+        // managed, or destination-worktree settings can turn off the CLI bypass flag.
         let unpublished_bypass = "claude:bypass:not-published-yet";
-        assert_eq!(escalates_permissions(&cfg, &board, &empty_archived, &a.key, unpublished_bypass), Escalation::Escalates);
+        assert_eq!(escalates_permissions(&cfg, &board, &empty_archived, &a.key, unpublished_bypass), Escalation::Unknown);
+
+        // Unpublished Terminal Codex with `--dangerously-bypass-approvals-and-sandbox` -> Escalates;
+        // unpublished Hosted Codex (`codex-acp` ignores terminal `account.command`) -> Unknown!
+        cfg.accounts.push(crate::config::AccountCfg {
+            name: "cx-yolo".into(),
+            harness: "codex".into(),
+            home: "/tmp/no-home-cx-yolo".into(),
+            command: Some("codex --dangerously-bypass-approvals-and-sandbox".into()),
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+        assert_eq!(escalates_permissions(&cfg, &board, &empty_archived, &a.key, "codex:cx-yolo:term-unpub"), Escalation::Escalates);
+        let hosted_cx_key = "codex:cx-yolo:hosted-unpub";
+        let _ = crate::acp::with_held_running_for_test("cx-yolo", hosted_cx_key, || {
+            assert_eq!(
+                escalates_permissions(&cfg, &board, &empty_archived, &a.key, hosted_cx_key),
+                Escalation::Unknown,
+                "hosted codex-acp ignores terminal command bypass flag"
+            );
+            true
+        });
 
         // Missing destination whose target account is unknown -> Unknown (defers forwarding).
         assert_eq!(escalates_permissions(&cfg, &board, &empty_archived, &a.key, "claude:unknown-acct:new"), Escalation::Unknown);
+
+        // Removed Codex account in `Plan` mode (Finding 9): must stay `Unknown` without walking
+        // relative `sessions/` under the server's CWD.
+        let removed_acct_plan = Session {
+            mode: Some(SessionMode { kind: ModeKind::Plan, label: "Plan".into(), detail: String::new(), id: String::new(), expected: false }),
+            ..Session::new(Harness::Codex, "deleted-cx-acct", "plan-no-acct")
+        };
+        let removed_board = Board { lanes: vec![crate::fixtures::lane("/r", vec![a.clone(), removed_acct_plan.clone()])], ..Board::default() };
+        assert_eq!(escalates_permissions(&cfg, &removed_board, &empty_archived, &a.key, &removed_acct_plan.key), Escalation::Unknown);
+
+        // Hosted Antigravity in ACP `default` mode (`ModeKind::Asks`) with `toolPermission:
+        // "always-proceed"` auto-allows tool calls, so moving into it MUST classify as Escalates!
+        let agy_dir = crate::store::test_dir("handover-agy-default");
+        let agy_cli = agy_dir.join(".gemini/antigravity-cli");
+        std::fs::create_dir_all(&agy_cli).unwrap();
+        std::fs::write(agy_cli.join("settings.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
+        cfg.accounts.push(crate::config::AccountCfg {
+            name: "agy-auto".into(),
+            harness: "antigravity".into(),
+            home: agy_cli.to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+        let agy_hosted_default = Session {
+            hosted: true,
+            mode: Some(SessionMode { kind: ModeKind::Asks, label: "Default".into(), detail: String::new(), id: "default".into(), expected: false }),
+            ..Session::new(Harness::Antigravity, "agy-auto", "hosted-default")
+        };
+        let agy_board = Board { lanes: vec![crate::fixtures::lane("/r", vec![a.clone(), agy_hosted_default.clone()])], ..Board::default() };
+        assert_eq!(
+            escalates_permissions(&cfg, &agy_board, &empty_archived, &a.key, &agy_hosted_default.key),
+            Escalation::Escalates,
+            "hosted Antigravity default mode with always-proceed must escalate"
+        );
+        let _ = std::fs::remove_dir_all(&agy_dir);
+
+        // Departure `from_skips` override (Finding 3): even if source `b` now skips permissions on
+        // the live board after a round trip, `from_skips_override = Some(false)` keeps `b -> c`
+        // classified as `Escalates` instead of falsely declaring it `Safe`!
+        assert_eq!(
+            escalates_permissions_with_source(&cfg, &board, &empty_archived, &b.key, Some(false), &c.key),
+            Escalation::Escalates,
+            "departure from_skips=false must prevent returned bypass source from clearing earlier hop"
+        );
 
         // Missing destination on a non-bypass account (e.g. `move_to_folder` to another worktree
         // whose local settings aren't known yet) -> Unknown (never prematurely records Safe!).

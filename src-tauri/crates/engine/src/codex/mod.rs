@@ -756,7 +756,12 @@ impl crate::harness::Adapter for Codex {
         effective_sandbox.as_deref() == Some("danger-full-access")
     }
 
-    fn unconditionally_skips_permissions(&self, account: &AccountCfg, _place: crate::start::Place) -> bool {
+    fn unconditionally_skips_permissions(&self, account: &AccountCfg, place: crate::start::Place) -> bool {
+        // Hosted `codex-acp` (`Place::Codealong`) launches `codex-acp` directly without passing
+        // terminal `account.command` flags, so terminal flags never establish hosted bypass.
+        if place == crate::start::Place::Codealong {
+            return false;
+        }
         let Some(cmd) = account.command.as_deref() else { return false };
         let mut words = cmd.split_whitespace();
         while let Some(w) = words.next() {
@@ -794,6 +799,10 @@ impl crate::harness::Adapter for Codex {
                 return Some(verdict);
             }
         }
+        self.effective_skips_permissions_without_account(s)
+    }
+
+    fn effective_skips_permissions_without_account(&self, s: &crate::model::Session) -> Option<bool> {
         // Without rollout evidence, never assume Codex `Plan` is non-skipping because `named_mode`
         // displays `Plan` even over `danger-full-access`.
         let mode = s.mode.as_ref().filter(|m| !m.expected)?;

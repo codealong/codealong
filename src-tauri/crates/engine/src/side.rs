@@ -2348,8 +2348,8 @@ mod tests {
         let mut origins = crate::origins::Store::default();
         origins.chains.push(crate::origins::MoveChain {
             legs: vec![
-                crate::origins::MoveLeg { key: old_key.into(), at: 1, seen_through: None, escalates: None, provisional: false },
-                crate::origins::MoveLeg { key: new_key.into(), at: 2, seen_through: None, escalates: None, provisional: false },
+                crate::origins::MoveLeg { id: 1, key: old_key.into(), at: 1, seen_through: None, escalates: None, from_skips: None, provisional: false },
+                crate::origins::MoveLeg { id: 2, key: new_key.into(), at: 2, seen_through: None, escalates: None, from_skips: None, provisional: false },
             ],
         });
         let (target, _) = crate::send::resolve_moved_target(&origins, &board, old_key, &sender).unwrap();
