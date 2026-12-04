@@ -236,30 +236,43 @@ fn what_is_sent_to_a_session_a_bot_has_gone_on_without_goes_to_the_bot() {
     let file = File { bots: vec![bot("b-1", "security")] };
     let t = Track { thread: Some("now".into()), n: 2, was: vec![PastSession { key: "one".into(), n: 1, ..Default::default() }], ..Track::default() };
     let runs = Runs { of: [("b-1".to_string(), t)].into(), ..Runs::default() };
-    let unasked = |_: &Bot| -> Option<String> { panic!("the board isn't read for it") };
-    let kept = |k: Option<&'static str>| move |_: &Bot| k.map(str::to_string);
-    assert_eq!(passes_on(&file, &runs, "one", unasked).map(|b| b.id.as_str()), Some("b-1"), "an earlier one");
-    assert!(passes_on(&file, &runs, "now", kept(Some("now"))).is_none(), "the one it keeps going");
-    // Its last, marked done (or another starting in its place): the bot, which starts one.
-    assert_eq!(passes_on(&file, &runs, "now", kept(None)).map(|b| b.id.as_str()), Some("b-1"));
-    assert!(passes_on(&file, &runs, "someone-else", unasked).is_none());
+    let unasked = || -> Result<bool> { panic!("the board isn't read for it") };
+    let id = |b: Result<Option<&Bot>>| b.unwrap().map(|b| b.id.clone());
+    assert_eq!(id(passes_on(&file, &runs, "one", unasked)), Some("b-1".into()), "an earlier one");
+    assert_eq!(id(passes_on(&file, &runs, "now", || Ok(true))), None, "the one it keeps going, there");
+    // Its last, marked done (archived sessions are off the board): the bot, which starts one.
+    assert_eq!(id(passes_on(&file, &runs, "now", || Ok(false))), Some("b-1".into()));
+    assert_eq!(id(passes_on(&file, &runs, "someone-else", unasked)), None);
+    // A board that can't be read is said, not taken for the session gone.
+    assert!(passes_on(&file, &runs, "now", || Err(anyhow::anyhow!("no board"))).is_err());
 }
 
 #[test]
 fn the_session_a_bot_kept_going_is_still_its_own_once_marked_done() {
-    let item = Item { bot: bot("b-1", "security"), past: vec![PastSession { key: "one".into(), n: 1, ..Default::default() }], ..Item::default() };
-    let marked = crate::model::SessionBot { id: "b-1".into(), slug: "security".into(), n: 2, current: true, ..Default::default() };
-    let board = Board { lanes: vec![lane("/r", vec![Session { archived: true, bot: Some(marked), ..session("now") }, session("other")])], bots: vec![item], ..Board::default() };
+    let item = Item { bot: bot("b-1", "security"), kept: Some("now".into()), past: vec![PastSession { key: "one".into(), n: 1, ..Default::default() }], ..Item::default() };
+    // As the board is published: the archived session is off it.
+    let mut board = Board { lanes: vec![lane("/r", vec![Session { archived: true, ..session("now") }, session("other")])], bots: vec![item], ..Board::default() };
+    crate::archived::ArchivedIndex::extract(&mut board);
+    assert!(board.session("now").is_none());
     assert_eq!(had(&board, "now").map(|b| b.bot.id.as_str()), Some("b-1"));
     assert_eq!(had(&board, "one").map(|b| b.bot.id.as_str()), Some("b-1"));
     assert!(had(&board, "other").is_none());
 }
 
 #[test]
-fn an_agents_bot_is_sent_as_codealongs_and_yours_as_yours() {
+fn an_agents_bot_is_sent_as_codealongs_and_its_sessions_are_the_bots() {
     assert_eq!(runner::sender_for(&schedule(&bot("b-1", "security")), false), crate::send::Sender::You);
-    let theirs = Bot { created_by: Some("claude:claude:maker".into()), ..bot("b-2", "release") };
+    let maker = "claude:claude:maker";
+    let theirs = Bot { created_by: Some(maker.into()), account: "atlas".into(), ..bot("b-2", "release") };
     assert_eq!(runner::sender_for(&schedule(&theirs), false), crate::send::Sender::Codealong);
+    // Its sessions aren't its maker's, as an agent's own schedule's are.
+    let board = Board { lanes: vec![lane("/r", vec![session(maker)])], github_polled: true, ..Board::default() };
+    let from = |s: &Schedule| match runner::step(&board, &atlas(), s, &Track::default(), "x", &[], DAY_MS) {
+        Step::Start { spec } => spec.from,
+        _ => panic!("no start"),
+    };
+    assert_eq!(from(&schedule(&theirs)), None);
+    assert_eq!(from(&Schedule { bot: None, ..schedule(&theirs) }).as_deref(), Some(maker));
 }
 
 #[test]
@@ -336,6 +349,7 @@ fn the_windows_have_each_bot_with_its_sessions_triggers_and_what_waits() {
     let items = items(&bots, &file, &runs, &board, &Config::default(), now, &z);
     let item = &items[0];
     assert_eq!(item.session.as_deref(), Some("k"));
+    assert_eq!(item.kept.as_deref(), Some("k"));
     assert_eq!((item.n, item.since), (2, Some(now - 60_000)));
     assert_eq!(item.triggers, vec!["s-1".to_string()]);
     assert_eq!(item.waiting, 3, "two waiting for its turn, one asked of it, and a start afresh isn't a message");

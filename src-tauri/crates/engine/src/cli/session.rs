@@ -498,11 +498,11 @@ pub(super) fn session_send(c: &mut Client, a: SendArgs, json: bool) -> Result<()
     }
     let to = resolve_any_session(c, &a.key)?;
     // A session of a bot's it's done with (an earlier one, or its last, marked done): what's sent
-    // to it goes to its bot. Whether its last is done with is the board's to say, so the board
-    // is read only for that one.
+    // to it goes to its bot. Whether its last is still there is the board's sessions' to say (a
+    // board read without the server lists no bots), read only for that one.
     let bots = crate::bots::load()?;
-    let kept = |b: &crate::bots::Bot| c.board().ok().and_then(|board| board.bots.iter().find(|i| i.bot.id == b.id).and_then(|i| i.session.clone()));
-    if let Some(bot) = crate::bots::passes_on(&bots, &crate::schedules::load_runs()?, &to, kept) {
+    let there = || Ok(c.board()?.session(&to).is_some_and(|(_, s)| !s.archived));
+    if let Some(bot) = crate::bots::passes_on(&bots, &crate::schedules::load_runs()?, &to, there)? {
         if !json {
             eprintln!("{to} was a session of the bot {}{}, which has gone on without it: sent to the bot.", crate::bots::PREFIX, bot.slug);
         }

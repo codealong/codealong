@@ -1344,6 +1344,12 @@ export type BotItem = {
  */
 session?: string, 
 /**
+ * The session its runs have it keeping going (`Track::thread`): its session, or once that's
+ * marked done or gone (off the board, which keeps no archived sessions), its last, until
+ * another takes over. What's sent to that one goes to the bot (`had`).
+ */
+kept?: string, 
+/**
  * Its session's number among its sessions, the first being 1; 0 before its first.
  */
 n: number, 
