@@ -62,6 +62,37 @@ describe('SessionBlocker', () => {
     el.remove();
   });
 
+  it('preserves trailing punctuation in raw diagnostics and copies the exact text to the clipboard', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const apiSaid = '529 Overloaded. This is a server-side issue, usually temporary.';
+    const signedOutSaid = 'OAuth token revoked.';
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={fx.session({
+            status: 'error',
+            apiError: { at: fx.NOW - 60_000, said: apiSaid },
+            signedOut: { at: fx.NOW - 60_000, said: signedOutSaid, continues: false },
+          })}
+          now={fx.NOW}
+        />,
+      ),
+    );
+    const details = [...el.querySelectorAll('.ca-blocker-detail')].map((n) => n.textContent);
+    expect(details).toEqual([signedOutSaid, apiSaid]);
+    const copyButtons = [...el.querySelectorAll<HTMLButtonElement>('.ca-codeblock .ca-copybtn')];
+    expect(copyButtons.length).toBe(2);
+    act(() => copyButtons[0].click());
+    act(() => copyButtons[1].click());
+    expect(writeText).toHaveBeenNthCalledWith(1, signedOutSaid);
+    expect(writeText).toHaveBeenNthCalledWith(2, apiSaid);
+    act(() => root.unmount());
+    el.remove();
+  });
+
   it('renders an auto-continuing network error in amber with neither button promoted to primary', () => {
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);
@@ -96,6 +127,41 @@ describe('SessionBlocker', () => {
     expect(buttons.every((b) => !b.classList.contains('ca-btn--primary'))).toBe(true);
     act(() => buttons[1].click());
     expect(tryNow).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('describes the retry trigger and quota warning accurately when a network error has a folded account limit', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const session = fx.session({
+      account: 'claude',
+      status: 'unread',
+      apiError: { at: fx.NOW - 4 * 60_000, said: 'Connection refused (ECONNREFUSED)' },
+      connectionLost: { at: fx.NOW - 4 * 60_000, continues: true },
+    });
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={session}
+          now={fx.NOW}
+          onMove={() => {}}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            tryAgain: { label: 'Try now', run: () => {} },
+          }}
+          accountLimit={{ account: 'claude', meter: 'session', resetsAt: fx.NOW + 94 * 60_000, spendCapped: false, refused: false }}
+        />,
+      ),
+    );
+    const card = el.querySelector('.ca-blocker.is-warn')!;
+    expect(card.querySelector('.ca-blocker-note')?.textContent).toBe(
+      'Codealong retries once the API can be reached, though a new turn here will hit claude’s limit unless you move to another account.',
+    );
+    const buttons = actionButtons(card);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Try now', 'Move…']);
+    expect(buttons[1].classList.contains('ca-btn--primary')).toBe(true);
     act(() => root.unmount());
     el.remove();
   });
@@ -140,7 +206,7 @@ describe('SessionBlocker', () => {
     act(() => snoozeLink.click());
     expect(snoozedUntil).toBe(resetsAt);
 
-    expect(card.querySelector('.ca-blocker-note')?.textContent).toBe('Trying again here waits on claude’s limit; moving goes on now.');
+    expect(card.querySelector('.ca-blocker-note')?.textContent).toBe('Trying again here will hit claude’s limit; move to another account instead.');
     const buttons = actionButtons(card);
     expect(buttons.map((b) => b.textContent)).toEqual(['Try again', 'Move…']);
     expect(buttons[0].classList.contains('ca-btn--primary')).toBe(false);
@@ -149,6 +215,44 @@ describe('SessionBlocker', () => {
     expect(tryAgain).toHaveBeenCalledTimes(1);
     act(() => buttons[1].click());
     expect(move).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('updates the session limit footer note once resetsAt has passed', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={fx.session({
+            account: 'claude',
+            status: 'error',
+            limit: { meter: 'week', resetsAt: fx.NOW, at: fx.NOW - 60_000, moveTo: null, continues: false },
+          })}
+          now={fx.NOW}
+        />,
+      ),
+    );
+    expect(el.querySelector('.ca-blocker-title')?.textContent).toBe('Weekly limit · lifted');
+    expect(el.querySelector('.ca-blocker-note')?.textContent).toBe('It has lifted since: send it something to go on.');
+
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={fx.session({
+            account: 'claude',
+            status: 'error',
+            limit: { meter: 'week', resetsAt: fx.NOW - 30_000, at: fx.NOW - 120_000, moveTo: null, continues: true },
+          })}
+          now={fx.NOW}
+        />,
+      ),
+    );
+    expect(el.querySelector('.ca-blocker-title')?.textContent).toBe('Weekly limit · lifted');
+    expect(el.querySelector('.ca-blocker-note')?.textContent).toBe('It has lifted since: Codealong tells it to carry on.');
 
     act(() => root.unmount());
     el.remove();
@@ -276,7 +380,59 @@ describe('SessionBlocker', () => {
     el.remove();
   });
 
-  it('shows the signed-out copyable detail and Sign in button', () => {
+  it('shows Sign in, Snooze, and Move… when a signed-out session also has an active account limit', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const resetsAt = fx.NOW + 94 * 60_000;
+    const signIn = vi.fn();
+    const snoozeUntil = vi.fn();
+    const move = vi.fn();
+    const session = fx.session({
+      account: 'claude',
+      status: 'unread',
+      signedOut: { at: fx.NOW - 60_000, said: 'OAuth token revoked · Please run /login', continues: true },
+    });
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={session}
+          now={fx.NOW}
+          onMove={move}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            signIn: { label: 'Sign in', run: signIn },
+            snoozeUntil,
+          }}
+          accountLimit={{ account: 'claude', meter: 'session', resetsAt, spendCapped: false, refused: false }}
+        />,
+      ),
+    );
+    expect(el.querySelectorAll('.ca-blocker').length).toBe(1);
+    const card = el.querySelector('.ca-blocker')!;
+    expect(card.querySelector('.ca-blocker-title')?.textContent).toBe('Signed out');
+    expect(card.querySelector('.ca-blocker-detail')?.textContent).toBe('OAuth token revoked · Please run /login');
+    expect(card.querySelector('.ca-blocker-note')?.textContent).toBe(
+      'Codealong retries once claude is signed in, though a new turn here will hit its limit unless you move to another account.',
+    );
+    const snoozeLink = card.querySelector<HTMLButtonElement>('.ca-blocker-also .ca-blocker-link')!;
+    act(() => snoozeLink.click());
+    expect(snoozeUntil).toHaveBeenCalledWith(resetsAt);
+
+    const buttons = actionButtons(card);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Sign in', 'Move…']);
+    expect(buttons[0].classList.contains('ca-btn--primary')).toBe(false);
+    expect(buttons[1].classList.contains('ca-btn--primary')).toBe(true);
+    act(() => buttons[0].click());
+    expect(signIn).toHaveBeenCalledTimes(1);
+    act(() => buttons[1].click());
+    expect(move).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('shows the signed-out copyable detail and Sign in button without an account limit', () => {
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);
     const signIn = vi.fn();
@@ -289,6 +445,7 @@ describe('SessionBlocker', () => {
         <SessionBlocker
           session={session}
           now={fx.NOW}
+          onMove={() => {}}
           actions={{
             askAside: () => {},
             copyId: { label: 'Copy ID', run: () => {} },

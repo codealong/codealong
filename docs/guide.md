@@ -487,19 +487,22 @@ room: another account of its own harness first, chosen as Auto chooses, that isn
 its meters and whose own sessions weren't refused since they last got through (a spend limit shows
 on no meter), or a signed-in account of another provider as a one-click handoff suggestion when no
 same-harness account has room.
-Where none has room, or the limit has lifted, the box says Move… instead, which asks which account
-or agent to move or hand off to (API error banners offer Move… too). Moved, it's told to carry on
-where it stopped. `[limits] when_hit = "move"` (Settings › Automation) moves it automatically only
-for same-harness native moves, as soon as it stops; cross-provider suggestions stay manual, and a
-session moved there that stops again is offered a move rather than moved back.
+Where none has room, or the limit has lifted, the card says Move… instead, which asks which account
+or agent to move or hand off to (API error and cut-off cards offer Move… too). Moved from a usage
+limit, it's told to carry on where it stopped. `[limits] when_hit = "move"` (Settings › Automation)
+moves it automatically only for same-harness native moves, as soon as it stops; cross-provider
+suggestions stay manual, and a session moved there that stops again is offered a move rather than
+moved back.
 
 A session whose own last turn finished, on an account at a limit its model spends, warns before you
-send it the next one: an amber line under its header, in its panel and on its card in the notch, the
-peek, a kept window and the waiting window, names the limit and when it lifts, with **Snooze until it
-lifts** (where that's five minutes off or more) and **Move…**. Codealong goes by another of the
-account's sessions on this Mac stopped at that limit (until one of them gets a turn through, or a
-usage reading since shows room), or by the account's meter at 100%. An account whose extra usage can
-carry turns past the limit isn't flagged.
+send it the next one: an amber card directly above the reply box, in its panel and on its card in
+the notch, the peek, a kept window and the waiting window, names the limit and when it lifts, with
+**Snooze until it lifts** (where that's five minutes off or more) and **Move…**. When the session
+also has another turn blocker (an API error, cut-off turn, or sign-out), the account warning folds
+into that card as a single decision with **Snooze until it lifts** inline and **Move…** promoted to
+the primary button. Codealong goes by another of the account's sessions on this Mac stopped at that
+limit (until one of them gets a turn through, or a usage reading since shows room), or by the
+account's meter at 100%. An account whose extra usage can carry turns past the limit isn't flagged.
 
 Agents are kept off an account at its limit while a session on this Mac stopped there, the limit
 hasn't lifted, and no turn spending it has got through since. An agent's `codealong start` there is

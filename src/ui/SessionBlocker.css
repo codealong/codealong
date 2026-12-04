@@ -12,6 +12,10 @@
   container-type: inline-size;
 }
 
+.ca-sessterm + .ca-blocker-stack {
+  padding-top: var(--space-2);
+}
+
 .ca-blocker {
   --blocker-tone: var(--alert);
   --blocker-tint: var(--alert-tint);

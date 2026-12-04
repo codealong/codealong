@@ -114,7 +114,10 @@ function pairActions(action: ReactNode, onMove: (() => void) | undefined, movePr
   );
 }
 
-function limitBlockerNote(limit: NonNullable<Session['limit']>, hasMoveOn: boolean, hasMove: boolean): string {
+function limitBlockerNote(limit: NonNullable<Session['limit']>, now: number, hasMoveOn: boolean, hasMove: boolean): string {
+  if (limit.resetsAt != null && limit.resetsAt <= now) {
+    return limit.continues ? 'It has lifted since: Codealong tells it to carry on.' : 'It has lifted since: send it something to go on.';
+  }
   if (hasMoveOn && limit.moveTo) return `${limit.moveTo} has room: it goes on there now, where it stopped.`;
   if (limit.spendCapped) return hasMove ? 'Out of extra usage: add credits, or move to another account.' : 'Out of extra usage: add credits or wait for the limit to lift.';
   if (limit.continues) return hasMove ? 'Codealong carries it on when it lifts, or move now.' : 'Codealong tells it to carry on once it lifts.';
@@ -131,7 +134,7 @@ function LimitBlocker({ session: s, now, actions, onMove }: { session: Session; 
     <BlockerCard
       icon="gauge"
       title={limitPhrase(limit, now)}
-      note={limitBlockerNote(limit, hasMoveOn, !!onMove)}
+      note={limitBlockerNote(limit, now, hasMoveOn, !!onMove)}
       tooltip={limitWords(s.account, limit, now, hasMoveOn, true)}
       actions={
         hasActions ? (
@@ -158,8 +161,8 @@ function LimitBlocker({ session: s, now, actions, onMove }: { session: Session; 
 function cutOffBlockerNote(s: Session, hasCarryOn: boolean, folded: FoldedAccountLimit | undefined, hasMove: boolean): string {
   if (folded) {
     return hasMove
-      ? `Carrying on here waits on ${folded.limit.account}’s limit; moving goes on now.`
-      : `Carrying on here waits on ${folded.limit.account}’s limit.`;
+      ? `Carrying on here will hit ${folded.limit.account}’s limit; move to another account instead.`
+      : `Carrying on here will hit ${folded.limit.account}’s limit.`;
   }
   if (!hasCarryOn) return 'What ran it ended: its terminal closed, or the Mac restarted.';
   return s.hosted ? 'Carry on sends it a message to pick up where it left off.' : 'What ran it ended: Carry on resumes where it left off.';
@@ -194,26 +197,36 @@ function CutOffBlocker({ session: s, now, actions, onMove, folded }: { session: 
   );
 }
 
-function SignedOutBlocker({ session: s, now, actions, folded }: { session: Session; now: number; actions?: SessionActions; folded?: FoldedAccountLimit }) {
+function signedOutBlockerNote(account: string, continues: boolean, folded: FoldedAccountLimit | undefined, hasMove: boolean): string {
+  if (folded) {
+    const tail = hasMove ? ' unless you move to another account.' : '.';
+    return continues
+      ? `Codealong retries once ${account} is signed in, though a new turn here will hit its limit${tail}`
+      : `Once signed in, a new turn here will hit ${folded.limit.account}’s limit${tail}`;
+  }
+  return continues ? `Codealong carries it on once ${account} is signed in again.` : 'Once you’ve signed in, send it something to go on.';
+}
+
+function SignedOutBlocker({ session: s, now, actions, onMove, folded }: { session: Session; now: number; actions?: SessionActions; onMove?: () => void; folded?: FoldedAccountLimit }) {
   const signedOut = s.signedOut!;
-  const said = signedOut.said.trim().replace(/[\s.]+$/, '') || undefined;
-  const note = signedOut.continues ? `Codealong carries it on once ${s.account} is signed in again.` : 'Once you’ve signed in, send it something to go on.';
+  const said = signedOut.said.trim() || undefined;
+  const moveWhenFolded = folded ? onMove : undefined;
+  const movePrimary = !!moveWhenFolded;
+  const signInBtn = actions?.signIn && (
+    <Button variant={movePrimary ? 'secondary' : 'primary'} size="sm" icon="terminal" title={`Opens a terminal that signs ${s.account} in`} onClick={() => actions.signIn?.run()}>
+      {actions.signIn.label}
+    </Button>
+  );
   return (
     <BlockerCard
       icon="key"
       title={endedPhrase(s, 'signed-out')}
       when={agoPhrase(signedOut.at, now)}
       detail={said}
-      note={note}
+      note={signedOutBlockerNote(s.account, !!signedOut.continues, folded, !!moveWhenFolded)}
       tooltip={signedOutWords(s, !!actions?.signIn)}
       also={folded}
-      actions={
-        actions?.signIn ? (
-          <Button variant="primary" size="sm" icon="terminal" title={`Opens a terminal that signs ${s.account} in`} onClick={() => actions.signIn?.run()}>
-            {actions.signIn.label}
-          </Button>
-        ) : undefined
-      }
+      actions={pairActions(signInBtn, moveWhenFolded, movePrimary)}
     />
   );
 }
@@ -222,15 +235,15 @@ function apiBlockerNote(network: boolean, hasTryAgain: boolean, folded: FoldedAc
   if (network) {
     if (folded) {
       return hasMove
-        ? `Codealong carries it on once the API returns and ${folded.limit.account}’s limit lifts; moving goes on now.`
-        : `Codealong carries it on once the API returns and ${folded.limit.account}’s limit lifts.`;
+        ? `Codealong retries once the API can be reached, though a new turn here will hit ${folded.limit.account}’s limit unless you move to another account.`
+        : `Codealong retries once the API can be reached, though a new turn here will hit ${folded.limit.account}’s limit.`;
     }
     return 'Codealong carries it on once the API can be reached.';
   }
   if (folded) {
     return hasMove
-      ? `Trying again here waits on ${folded.limit.account}’s limit; moving goes on now.`
-      : `Trying again here waits on ${folded.limit.account}’s limit.`;
+      ? `Trying again here will hit ${folded.limit.account}’s limit; move to another account instead.`
+      : `Trying again here will hit ${folded.limit.account}’s limit.`;
   }
   return hasTryAgain ? 'Try again sends it a message to carry on where it left off.' : 'Send it something to try again.';
 }
@@ -238,7 +251,7 @@ function apiBlockerNote(network: boolean, hasTryAgain: boolean, folded: FoldedAc
 function ApiErrorBlocker({ session: s, now, actions, onMove, folded }: { session: Session; now: number; actions?: SessionActions; onMove?: () => void; folded?: FoldedAccountLimit }) {
   const network = !!s.connectionLost?.continues;
   const movePrimary = !!(folded && onMove);
-  const said = s.apiError?.said.trim().replace(/[\s.]+$/, '') || undefined;
+  const said = s.apiError?.said.trim() || undefined;
   const at = s.apiError?.at ?? s.connectionLost?.at;
   const when = at != null ? (network ? `for ${duration(at, now)}` : agoPhrase(at, now)) : undefined;
   const title = network ? 'Couldn’t reach its API' : said ? 'API error' : endedPhrase(s, 'api');
@@ -311,7 +324,7 @@ export function SessionBlocker({ session: s, now, actions, onMove, accountLimit 
     <div className="ca-blocker-stack">
       {hasLimit && <LimitBlocker session={s} now={now} actions={actions} onMove={onMove} />}
       {hasCutOff && <CutOffBlocker session={s} now={now} actions={actions} onMove={onMove} folded={foldInto === 'cut-off' ? activeAccountLimit : undefined} />}
-      {hasSignedOut && <SignedOutBlocker session={s} now={now} actions={actions} folded={foldInto === 'signed-out' ? activeAccountLimit : undefined} />}
+      {hasSignedOut && <SignedOutBlocker session={s} now={now} actions={actions} onMove={onMove} folded={foldInto === 'signed-out' ? activeAccountLimit : undefined} />}
       {hasApiError && <ApiErrorBlocker session={s} now={now} actions={actions} onMove={onMove} folded={foldInto === 'api' ? activeAccountLimit : undefined} />}
       {activeAccountLimit && !foldInto && <AccountLimitBlocker active={activeAccountLimit} onMove={onMove} />}
     </div>

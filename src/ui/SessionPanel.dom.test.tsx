@@ -1,0 +1,130 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createRoot } from 'react-dom/client';
+import { act, engine, settle } from '../testing/dom';
+import * as fx from '../testing/fixtures';
+import { setSessionView } from '../terminals';
+import type { Lane, TerminalGlance } from '../types';
+import { usePrLinks } from './PrLink';
+import { SessionPanel, type SessionPanelProps } from './SessionPanel';
+
+let cleanup: (() => void) | null = null;
+beforeEach(() => {
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  }
+});
+afterEach(() => {
+  cleanup?.();
+  cleanup = null;
+});
+
+function setupEngine() {
+  engine.answer('device_start_options', () => ({ accounts: [], codexProjects: [], claudeModels: [] }));
+  engine.answer('session_way', () => ({ kind: 'typed', app: 'Ghostty' }));
+  engine.answer('session_pending', () => null);
+  engine.answer('transcript_page', () => ({ items: [], before: null, lastPromptAt: null }));
+  engine.answer('terminal_read', () => ({ cols: 80, rows: 24, lines: [], cursor: { col: 0, row: 0, visible: true }, alt: false, closed: false }));
+  engine.answer('terminal_windows', () => []);
+  engine.answer('kept_sessions', () => []);
+  engine.answer('window_keys', () => false);
+  engine.answer('listening_status', () => null);
+  engine.answer('side_get', () => null);
+  engine.answer('tips_dismissed', () => []);
+}
+
+function PanelHost({ lanes, panel }: { lanes: Lane[]; panel: SessionPanelProps }) {
+  usePrLinks(
+    [],
+    lanes,
+    {
+      showSession: () => {},
+      openSession: () => {},
+      sessionMenu: () => {},
+      prMenu: () => {},
+    },
+    { lanes, todos: [] },
+  );
+  return <SessionPanel {...panel} />;
+}
+
+function renderPanel(lanes: Lane[], panel: SessionPanelProps): HTMLDivElement {
+  setupEngine();
+  const el = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(el);
+  act(() => root.render(<PanelHost lanes={lanes} panel={panel} />));
+  cleanup = () => {
+    act(() => root.unmount());
+    el.remove();
+  };
+  return el;
+}
+
+describe('SessionPanel turn blockers', () => {
+  it('keeps an active account limit blocker visible when switching to the embedded Terminal view', async () => {
+    const session = fx.session({ key: 'claude:claude:term-s1', account: 'claude', status: 'idle', live: true });
+    const lane = fx.lane({ id: '/r/app', path: '/r/app', sessions: [session] });
+    const home: TerminalGlance = { id: 'term-1', session: session.key, title: 'claude', shell: 'zsh', folder: '/r/app', startedAt: fx.NOW - 60_000, running: true, hosts: true };
+    setSessionView(session.key, 'conversation');
+
+    const el = renderPanel([lane], {
+      lane,
+      session,
+      apps: fx.board().apps,
+      now: fx.NOW,
+      onOpen: () => {},
+      terminals: [home],
+      accountLimit: { account: 'claude', meter: 'week', resetsAt: fx.NOW + 3 * 3_600_000, spendCapped: false, refused: false },
+    });
+    await settle();
+
+    expect(el.querySelector('.ca-blocker.is-warn .ca-blocker-title')?.textContent).toBe('claude at weekly limit · lifts in 3h');
+    const termTab = [...el.querySelectorAll<HTMLButtonElement>('.ca-sessview-seg button')].find((b) => b.textContent?.includes('Terminal'));
+    expect(termTab).toBeDefined();
+    act(() => termTab!.click());
+    await settle();
+
+    expect(el.querySelector('.ca-sessterm')).not.toBeNull();
+    expect(el.querySelector('.ca-blocker.is-warn .ca-blocker-title')?.textContent).toBe('claude at weekly limit · lifts in 3h');
+    setSessionView(session.key, 'conversation');
+  });
+
+  it('suppresses the original session’s stale limit blocker when the reply box sends to a healthy moved copy', async () => {
+    const copy = fx.session({
+      key: 'claude:claude2:moved-copy',
+      id: 'moved-copy',
+      account: 'claude2',
+      status: 'idle',
+      live: true,
+      title: 'Checkout fix',
+    });
+    const original = fx.session({
+      key: 'claude:claude:moved-orig',
+      id: 'moved-orig',
+      account: 'claude',
+      status: 'error',
+      archived: true,
+      live: false,
+      title: 'Checkout fix',
+      movedTo: copy.key,
+      limit: { meter: 'week', resetsAt: fx.NOW + 5 * 3_600_000, at: fx.NOW - 60_000, moveTo: null },
+    });
+    const lane = fx.lane({ id: '/r/app', path: '/r/app', sessions: [original, copy] });
+
+    const el = renderPanel([lane], {
+      lane,
+      session: original,
+      apps: fx.board().apps,
+      now: fx.NOW,
+      onOpen: () => {},
+    });
+    await settle();
+
+    expect(el.querySelector('.ca-movednote')).not.toBeNull();
+    expect(el.querySelector('.ca-blocker')).toBeNull();
+  });
+});
