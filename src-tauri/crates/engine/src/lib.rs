@@ -42,6 +42,7 @@ mod changes;
 mod chatter;
 pub mod chrome;
 mod chrometabs;
+mod devtools;
 pub mod claude;
 mod cleanup;
 pub mod cli;

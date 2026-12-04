@@ -1,0 +1,419 @@
+//! The pages a session drives through Chrome DevTools MCP (Google's `chrome-devtools-mcp`), which
+//! a session on any account and harness runs as `codealong browser mcp` (cli/browser.rs). That
+//! command passes every line between the harness and chrome-devtools-mcp as it is, folds the
+//! calls and their results into `Driven` here, and sends the server the session's pages as they
+//! change. The server finds the session by the command's process, as `whoami` does, and keeps
+//! what came (`Kept`, browser-pages.json) for the session's header chips (`browser_tabs`).
+//!
+//! What chrome-devtools-mcp answers, as of `VERSION` (its `McpResponse.js` and `tools/pages.js`):
+//! a result is text; structured content comes only with an experimental flag, and would change
+//! what the agent reads. A result that lists the pages has a `## Pages` block, a page a line,
+//! `<id>: <title> (<url>)`, or `<id>: <url>` for a page with no title, then ` [selected]` on the
+//! page the next calls act on, and ` isolatedContext=<name>` and ` webauthn=<…>` where they
+//! apply. `list_pages`, `select_page`, `new_page`, `navigate_page` and `close_page` add it. An
+//! action that opened pages (a click on a link to a new tab) lists them under `## Opened pages`;
+//! one that navigated says `Page navigated to <url>.`. Page ids are each server's own, counted
+//! from 1, and one that lost Chrome and connected again says "Page ids have changed". A new page
+//! is selected, in the foreground or not. A tool that acts on a page takes its `pageId`, which
+//! the server requires (`pageIdRouting`, on by default); with that off, it acts on the selected
+//! page.
+//!
+//! The list has every tab of the profile, the user's own among them: a session drove only the
+//! pages it opened, selected or acted on, and only those are its.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::model::{BrowserTab, TabBrowser};
+
+/// The chrome-devtools-mcp `codealong browser mcp` runs, whose answers are read as above.
+pub const VERSION: &str = "1.15.0";
+
+/// Pages kept for a session, and calls waiting on their results.
+const PAGES_KEPT: usize = 20;
+const CALLS_KEPT: usize = 64;
+
+/// How long a session's pages are kept after it last drove one.
+const KEPT_FOR_MS: i64 = 30 * 24 * 3_600_000;
+
+/// A page a session drove.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    /// chrome-devtools-mcp's id for it, while that server has it open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<i64>,
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub open: bool,
+    /// When the session last drove it (ms).
+    #[serde(default)]
+    pub at: i64,
+}
+
+/// A page as a `## Pages` line has it.
+#[derive(Debug, PartialEq)]
+struct Listed {
+    id: i64,
+    title: String,
+    url: String,
+    selected: bool,
+}
+
+/// What one chrome-devtools-mcp's calls and results say of the pages its session drove.
+#[derive(Default, Debug)]
+pub struct Driven {
+    /// The latest driven first.
+    pages: Vec<Page>,
+    /// The page the server acts on, as its last list said.
+    selected: Option<i64>,
+    /// Calls waiting on their results: the request's id as JSON, the tool, its `pageId`.
+    calls: Vec<(String, String, Option<i64>)>,
+    /// It acted on the selected page before a list said which that was.
+    owed: bool,
+}
+
+impl Driven {
+    pub fn pages(&self) -> &[Page] {
+        &self.pages
+    }
+
+    /// Takes a line the harness sent: a tool's call is kept until its result.
+    pub fn sent(&mut self, line: &Value) {
+        if line.get("method").and_then(Value::as_str) != Some("tools/call") {
+            return;
+        }
+        let (Some(id), Some(tool)) = (line.get("id"), line.pointer("/params/name").and_then(Value::as_str)) else { return };
+        if self.calls.len() >= CALLS_KEPT {
+            self.calls.remove(0);
+        }
+        self.calls.push((id.to_string(), tool.to_string(), line.pointer("/params/arguments/pageId").and_then(Value::as_i64)));
+    }
+
+    /// Takes a line chrome-devtools-mcp wrote; says whether the session's pages changed.
+    pub fn heard(&mut self, line: &Value, now: i64) -> bool {
+        if line.get("method").is_some() {
+            return false;
+        }
+        let Some(id) = line.get("id").map(Value::to_string) else { return false };
+        let Some(i) = self.calls.iter().position(|(c, ..)| *c == id) else { return false };
+        let (_, tool, page) = self.calls.remove(i);
+        // A protocol error: the tool never ran.
+        let Some(result) = line.get("result") else { return false };
+        let text = text_of(result);
+        let failed = result.get("isError").and_then(Value::as_bool) == Some(true);
+        let before = self.pages.clone();
+        self.take(&tool, page, &text, failed, now);
+        self.pages != before
+    }
+
+    fn take(&mut self, tool: &str, page: Option<i64>, text: &str, failed: bool, now: i64) {
+        if text.contains("Page ids have changed") {
+            for p in &mut self.pages {
+                (p.id, p.open) = (None, false);
+            }
+            self.selected = None;
+        }
+        let listed = block(text, "## Pages");
+        if let Some(listed) = &listed {
+            self.selected = listed.iter().find(|l| l.selected).map(|l| l.id);
+            for p in &mut self.pages {
+                match p.id.and_then(|id| listed.iter().find(|l| l.id == id)) {
+                    Some(l) => (p.url, p.title, p.open) = (l.url.clone(), l.title.clone(), true),
+                    None => (p.id, p.open) = (None, false),
+                }
+            }
+        }
+        let listed = listed.unwrap_or_default();
+        for l in block(text, "## Opened pages").unwrap_or_default() {
+            self.touch(l.id, Some(&l), None, now);
+        }
+        let acts = !failed && !matches!(tool, "list_pages" | "close_page");
+        let acted = match (acts, tool) {
+            (false, _) => None,
+            (true, "select_page") => page,
+            (true, _) => page.or(self.selected),
+        };
+        let acted = match acted {
+            Some(id) => Some(id),
+            // It acted on the selected page, which a list will say.
+            None if acts => {
+                self.owed = true;
+                None
+            }
+            None if self.owed && !failed => self.selected,
+            None => None,
+        };
+        if let Some(id) = acted {
+            self.owed = false;
+            let navigated = text.lines().find_map(|l| l.strip_prefix("Page navigated to ")).map(|u| u.trim_end_matches(" within the same document.").trim_end_matches('.'));
+            self.touch(id, listed.iter().find(|l| l.id == id), navigated, now);
+        }
+    }
+
+    /// The session drove page `id` now: it goes first.
+    fn touch(&mut self, id: i64, listed: Option<&Listed>, navigated: Option<&str>, now: i64) {
+        let mut p = match self.pages.iter().position(|p| p.id == Some(id)) {
+            Some(i) => self.pages.remove(i),
+            None => Page { id: Some(id), ..Page::default() },
+        };
+        if let Some(l) = listed {
+            (p.url, p.title) = (l.url.clone(), l.title.clone());
+        }
+        if let Some(url) = navigated.filter(|u| *u != p.url) {
+            (p.url, p.title) = (url.to_string(), String::new());
+        }
+        (p.open, p.at) = (true, now);
+        self.pages.insert(0, p);
+        self.pages.truncate(PAGES_KEPT);
+    }
+}
+
+/// A result's text, its parts joined.
+fn text_of(result: &Value) -> String {
+    let parts = result.get("content").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")
+}
+
+/// The pages under a heading, one a line up to the first line that isn't one.
+fn block(text: &str, heading: &str) -> Option<Vec<Listed>> {
+    let mut lines = text.lines().skip_while(|l| l.trim_end() != heading);
+    lines.next()?;
+    Some(lines.map_while(page_line).collect())
+}
+
+/// `<id>: <title> (<url>)` or `<id>: <url>`, with what's added after it.
+fn page_line(line: &str) -> Option<Listed> {
+    let (id, rest) = line.split_once(": ")?;
+    let id = id.trim().parse().ok()?;
+    let mut rest = rest.trim_end();
+    for label in [" webauthn=", " isolatedContext="] {
+        if let Some(i) = rest.rfind(label) {
+            rest = &rest[..i];
+        }
+    }
+    let selected = rest.ends_with(" [selected]");
+    let rest = rest.strip_suffix(" [selected]").unwrap_or(rest);
+    // A title may have brackets of its own; a URL has no space.
+    let titled = rest.strip_suffix(')').and_then(|r| r.rfind(" (").map(|i| (&r[..i], &r[i + 2..]))).filter(|(_, url)| is_url(url));
+    let (title, url) = titled.unwrap_or(("", rest));
+    Some(Listed { id, title: title.to_string(), url: url.to_string(), selected })
+}
+
+fn is_url(s: &str) -> bool {
+    !s.contains(' ') && (s.contains("://") || ["about:", "chrome:", "data:", "blob:"].iter().any(|p| s.starts_with(p)))
+}
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// A session's pages as the server keeps them: those its current chrome-devtools-mcp sent, and
+/// the ones earlier servers of its had, closed (a harness starts its MCP servers again as a
+/// session resumes, and a new server's ids start over).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Kept {
+    /// The `codealong browser mcp` that sent `pages` (its pid and start).
+    pub instance: String,
+    pub pages: Vec<Page>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub older: Vec<Page>,
+}
+
+impl Kept {
+    /// What `instance` sent now.
+    pub fn take(&mut self, instance: &str, pages: Vec<Page>) {
+        if self.instance != instance {
+            let gone = std::mem::take(&mut self.pages).into_iter().chain(std::mem::take(&mut self.older));
+            self.older = gone.map(|p| Page { id: None, open: false, ..p }).collect();
+            self.instance = instance.to_string();
+        }
+        self.pages = pages;
+        let mut seen: Vec<String> = self.pages.iter().map(|p| p.url.clone()).collect();
+        self.older.retain(|p| is_web(&p.url) && !seen.contains(&p.url) && {
+            seen.push(p.url.clone());
+            true
+        });
+        self.older.truncate(PAGES_KEPT);
+    }
+
+    fn at(&self) -> i64 {
+        self.pages.iter().chain(&self.older).map(|p| p.at).max().unwrap_or(0)
+    }
+
+    /// The header's chips: each page open now, the latest first, or the last web page it drove,
+    /// closed, to open again. A blank page isn't one to show.
+    pub fn browser_tabs(&self) -> Vec<BrowserTab> {
+        let tab = |p: &Page| BrowserTab { browser: TabBrowser::Chrome, url: p.url.clone(), title: p.title.clone(), open: p.open, at: p.at, ..BrowserTab::default() };
+        let open: Vec<BrowserTab> = self.pages.iter().filter(|p| p.open && is_web(&p.url)).map(tab).collect();
+        if !open.is_empty() {
+            return open;
+        }
+        self.pages.iter().chain(&self.older).find(|p| is_web(&p.url)).map(|p| vec![BrowserTab { open: false, ..tab(p) }]).unwrap_or_default()
+    }
+}
+
+/// Session key → its pages.
+pub type Store = BTreeMap<String, Kept>;
+
+pub fn path() -> PathBuf {
+    crate::config::support_dir().join("browser-pages.json")
+}
+
+/// browser-pages.json; none in one that doesn't read (store.rs).
+pub fn load() -> Store {
+    crate::store::read_or_default(&path())
+}
+
+/// Takes what a session's `codealong browser mcp` sent into `store`, and lets go of sessions
+/// that drove nothing for a month.
+pub fn keep(store: &mut Store, key: &str, instance: &str, pages: Vec<Page>, now: i64) {
+    store.retain(|k, kept| k == key || now - kept.at() < KEPT_FOR_MS);
+    store.entry(key.to_string()).or_default().take(instance, pages);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A call of `tool` with `args`, and its result's text.
+    fn call(d: &mut Driven, tool: &str, args: Value, text: &str, now: i64) -> bool {
+        let id = now;
+        d.sent(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":args}}));
+        d.heard(&json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":text}]}}), now)
+    }
+
+    fn urls(d: &Driven) -> Vec<(Option<i64>, &str, bool)> {
+        d.pages().iter().map(|p| (p.id, p.url.as_str(), p.open)).collect()
+    }
+
+    #[test]
+    fn reads_a_pages_line() {
+        let l = page_line("3: Docs (v2) – Example (https://example.com/a_(b)?q=1) [selected] isolatedContext=clean").unwrap();
+        assert_eq!(l, Listed { id: 3, title: "Docs (v2) – Example".into(), url: "https://example.com/a_(b)?q=1".into(), selected: true });
+        let bare = page_line("1: about:blank").unwrap();
+        assert_eq!((bare.title.as_str(), bare.url.as_str(), bare.selected), ("", "about:blank", false));
+        // A page with no title, and a label after it.
+        assert_eq!(page_line("2: chrome://newtab/ webauthn=ctap2/usb").unwrap().url, "chrome://newtab/");
+        assert!(page_line("## Pages").is_none());
+    }
+
+    /// The user's own tabs are in every list: only what the session opened, picked or acted on
+    /// is its.
+    #[test]
+    fn a_session_has_the_pages_it_drove_and_not_the_users_others() {
+        let mut d = Driven::default();
+        let list = "## Pages\n1: Mail (https://mail.example.com/) [selected]\n2: News (https://news.example.com/)";
+        assert!(!call(&mut d, "list_pages", json!({}), list, 10));
+        assert!(d.pages().is_empty());
+
+        let opened = "Successfully opened page.\n## Pages\n1: Mail (https://mail.example.com/)\n2: News (https://news.example.com/)\n3: App (http://localhost:5173/) [selected]";
+        assert!(call(&mut d, "new_page", json!({"url":"http://localhost:5173/"}), opened, 20));
+        assert_eq!(urls(&d), [(Some(3), "http://localhost:5173/", true)]);
+
+        // A click that navigates: the page follows, and its old title goes.
+        assert!(call(&mut d, "click", json!({"uid":"1_4"}), "Successfully clicked on the element\nPage navigated to http://localhost:5173/settings.", 30));
+        assert_eq!((d.pages()[0].url.as_str(), d.pages()[0].title.as_str()), ("http://localhost:5173/settings", ""));
+
+        // A popup the click opened is the session's too, the latest first.
+        let popup = "Successfully clicked on the element\n## Opened pages\n4: Sign in (https://auth.example.com/)";
+        assert!(call(&mut d, "click", json!({"uid":"1_9"}), popup, 40));
+        assert_eq!(urls(&d), [(Some(3), "http://localhost:5173/settings", true), (Some(4), "https://auth.example.com/", true)]);
+
+        // Picking the user's tab and acting on it makes it the session's.
+        let pick = "## Pages\n1: Mail (https://mail.example.com/) [selected]\n2: News (https://news.example.com/)\n3: App (http://localhost:5173/settings)\n4: Sign in (https://auth.example.com/)";
+        assert!(call(&mut d, "select_page", json!({"pageId":1}), pick, 50));
+        assert_eq!(d.pages()[0].url, "https://mail.example.com/");
+
+        // A page closed is gone from the list: closed, kept to open again.
+        let closed = "## Pages\n1: Mail (https://mail.example.com/) [selected]\n2: News (https://news.example.com/)\n3: App (http://localhost:5173/settings)";
+        assert!(call(&mut d, "close_page", json!({"pageId":4}), closed, 60));
+        assert_eq!(urls(&d)[2], (None, "https://auth.example.com/", false));
+        assert!(!urls(&d).iter().any(|(_, u, _)| u.contains("news")));
+    }
+
+    /// Before any list, the session acts on whichever page the server had selected: the next list
+    /// says which, and it's the session's then.
+    #[test]
+    fn acting_before_a_list_counts_once_the_list_comes() {
+        let mut d = Driven::default();
+        assert!(!call(&mut d, "take_snapshot", json!({}), "## Latest page snapshot\nuid=1_0 RootWebArea \"Docs\"", 10));
+        assert!(call(&mut d, "list_pages", json!({}), "## Pages\n1: Docs (https://docs.example.com/) [selected]\n2: Mail (https://mail.example.com/)", 20));
+        assert_eq!(urls(&d), [(Some(1), "https://docs.example.com/", true)]);
+        // Once said, a later list alone takes nothing more.
+        assert!(!call(&mut d, "list_pages", json!({}), "## Pages\n1: Docs (https://docs.example.com/)\n2: Mail (https://mail.example.com/) [selected]", 30));
+        assert_eq!(d.pages().len(), 1);
+    }
+
+    /// What chrome-devtools-mcp 1.15.0 answered, run headless.
+    #[test]
+    fn follows_what_the_server_answers() {
+        let mut d = Driven::default();
+        assert!(call(&mut d, "new_page", json!({"url":"https://example.com/"}), "## Pages\n1: about:blank\n2: Example Domain (https://example.com/) [selected]", 10));
+        let nav = "Successfully navigated to https://example.org/.\n## Pages\n1: about:blank\n2: Example Domain (https://example.org/) [selected]";
+        assert!(call(&mut d, "navigate_page", json!({"pageId":2,"type":"url","url":"https://example.org/"}), nav, 20));
+        assert!(call(&mut d, "take_snapshot", json!({"pageId":2}), "## Latest page snapshot\nuid=1_0 RootWebArea \"Example Domain\" url=\"https://example.org/\"", 30));
+        assert!(call(&mut d, "click", json!({"pageId":2,"uid":"1_3"}), "Successfully clicked on the element", 40));
+        let opened = "## Pages\n1: about:blank\n2: Example Domain (https://example.org/)\n3: Example Domain (https://example.net/) [selected]";
+        assert!(call(&mut d, "new_page", json!({"url":"https://example.net/"}), opened, 50));
+        let closed = "Note: the previously selected page was closed. Page 1 is now selected.\n## Pages\n1: about:blank [selected]\n2: Example Domain (https://example.org/)";
+        assert!(call(&mut d, "close_page", json!({"pageId":3}), closed, 60));
+        assert_eq!(urls(&d), [(None, "https://example.net/", false), (Some(2), "https://example.org/", true)]);
+        // The blank page it was given at the start, never acted on, isn't its.
+        let mut kept = Kept::default();
+        kept.take("1-1", d.pages().to_vec());
+        assert_eq!(kept.browser_tabs().iter().map(|t| (t.url.as_str(), t.title.as_str(), t.open)).collect::<Vec<_>>(), [("https://example.org/", "Example Domain", true)]);
+    }
+
+    #[test]
+    fn a_failed_call_and_a_reconnect() {
+        let mut d = Driven::default();
+        call(&mut d, "new_page", json!({"url":"https://a.example.com/"}), "## Pages\n1: A (https://a.example.com/) [selected]", 10);
+        // A tool that failed acted on nothing.
+        d.sent(&json!({"id":"x","method":"tools/call","params":{"name":"click","arguments":{}}}));
+        assert!(!d.heard(&json!({"id":"x","result":{"isError":true,"content":[{"type":"text","text":"No such element"}]}}), 20));
+        assert_eq!(d.pages()[0].at, 10);
+        // A line that answers no call of a tool, and a notification, are passed over.
+        assert!(!d.heard(&json!({"id":"y","result":{"content":[{"type":"text","text":"## Opened pages\n9: B (https://b.example.com/)"}]}}), 30));
+        assert!(!d.heard(&json!({"method":"notifications/message","params":{}}), 30));
+        // Chrome restarted: every id is the old server's, closed.
+        let again = "Note: the browser was restarted or reconnected since the last call. Page ids have changed. Call list_pages to see open pages.";
+        assert!(call(&mut d, "list_console_messages", json!({}), again, 40));
+        assert_eq!(urls(&d)[0], (None, "https://a.example.com/", false));
+    }
+
+    #[test]
+    fn the_chips_are_the_open_pages_else_the_last_one() {
+        let page = |id: Option<i64>, url: &str, open: bool, at: i64| Page { id, url: url.into(), title: String::new(), open, at };
+        let mut kept = Kept::default();
+        kept.take("1-100", vec![page(Some(2), "https://b.example.com/", true, 20), page(Some(1), "about:blank", true, 15), page(None, "https://a.example.com/", false, 10)]);
+        let tabs = kept.browser_tabs();
+        assert_eq!(tabs.iter().map(|t| (t.url.as_str(), t.open, t.tab_id.is_none())).collect::<Vec<_>>(), [("https://b.example.com/", true, true)]);
+
+        // The session resumed with a new server: what the old one had is closed, kept behind.
+        kept.take("2-200", vec![page(Some(1), "about:blank", true, 30)]);
+        assert_eq!(kept.older.iter().map(|p| (p.url.as_str(), p.open)).collect::<Vec<_>>(), [("https://b.example.com/", false), ("https://a.example.com/", false)]);
+        assert_eq!(kept.browser_tabs().iter().map(|t| (t.url.as_str(), t.open)).collect::<Vec<_>>(), [("https://b.example.com/", false)]);
+        // A page the new server has again isn't kept twice.
+        kept.take("2-200", vec![page(Some(2), "https://a.example.com/", true, 40)]);
+        assert_eq!(kept.older.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), ["https://b.example.com/"]);
+    }
+
+    #[test]
+    fn keeps_a_month_of_sessions() {
+        let page = |at: i64| vec![Page { id: Some(1), url: "https://a.example.com/".into(), title: String::new(), open: true, at }];
+        let mut store = Store::new();
+        keep(&mut store, "claude:claude:old", "1-1", page(1), 1);
+        keep(&mut store, "codex:codex:new", "2-2", page(KEPT_FOR_MS), KEPT_FOR_MS);
+        assert_eq!(store.len(), 2);
+        keep(&mut store, "codex:codex:new", "2-2", page(KEPT_FOR_MS + 2), KEPT_FOR_MS + 2);
+        assert_eq!(store.keys().collect::<Vec<_>>(), ["codex:codex:new"]);
+    }
+}

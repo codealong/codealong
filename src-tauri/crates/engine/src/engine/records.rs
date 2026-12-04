@@ -167,6 +167,23 @@ impl Engine {
         self.mark_dirty("Chrome use");
     }
 
+    /// Takes the pages a session's `codealong browser mcp` drove, and keeps them in
+    /// browser-pages.json for after a restart. A file that doesn't read is left as it is.
+    pub(super) fn take_browser_pages(&mut self, key: &str, instance: &str, pages: Vec<crate::devtools::Page>) {
+        let now = crate::util::now_ms();
+        crate::devtools::keep(&mut self.browser_pages, key, instance, pages.clone(), now);
+        self.mark_dirty("browser pages");
+        if crate::os::in_tests() {
+            return;
+        }
+        if let Err(e) = crate::store::change(&crate::devtools::path(), "browser pages", |store: &mut crate::devtools::Store| {
+            crate::devtools::keep(store, key, instance, pages, now);
+            true
+        }) {
+            eprintln!("{e:#}");
+        }
+    }
+
     /// Looks up which Chrome profile a session's tabs are in, off the engine's thread: when its
     /// tab group is new, or again a minute on when the extension hadn't written it down yet.
     fn look_up_chrome_profile(&mut self, key: &str) {

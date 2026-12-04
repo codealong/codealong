@@ -4808,6 +4808,22 @@ panel's Open menu, naming the Chrome profile when Chrome has more than one. Clic
 selects that specific tab in whichever window has it (by Chrome tab ID when known, or by exact URL for open Chrome DevTools / Playwright MCP tabs), bringing that window forward, or reopens its
 page in that profile once closed (shown outlined). The tabs come from the session's transcript (including Antigravity's `/browser` subagent transcripts); the profile from Claude in Chrome's extension storage in each profile, from each profile's History, or from the account's configured `chrome_profile`.
 
+A session on any account and harness can drive Chrome through Google's Chrome DevTools MCP, run as
+`codealong browser mcp` from the harness's MCP settings (`"command": "codealong", "args":
+["browser", "mcp"]`). It runs chrome-devtools-mcp (by `npx`, at the version this build was checked
+against) connected to the Chrome you have open, with its sign-ins: turn on remote debugging at
+`chrome://inspect/#remote-debugging`, and allow the connection when Chrome asks. It reaches Chrome's
+default profile only, opens its pages in the background, and leaves chrome-devtools-mcp's usage
+statistics off; arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile
+of its own). Every tab of that profile is in its list, yours among them, so a session's chips are
+only the pages it opened, picked or acted on: those open now, the latest first, or the last one it
+drove, outlined, once they're closed. `codealong browser mcp` passes everything between the harness
+and chrome-devtools-mcp as it is, and tells Codealong's server the session's pages as they change;
+the server finds the session by the command's process, as `codealong whoami` does, and keeps its
+pages a month (`browser-pages.json`), those of an earlier run of the server (a resumed session's)
+kept closed. Clicking a chip brings forward the tab showing that page, or opens it again. Its pages
+follow a session that also used Claude in Chrome's.
+
 ### On Linux
 
 Codealong runs on Linux too, under X11, where a terminal emulator takes no scripts. So there
