@@ -1830,6 +1830,7 @@ fn switch(board: &Board, cfg: &Config, key: &str, to: Switch) -> Result<String> 
             crate::acp::Switched::Now => format!("{title} is on {} now.", label(value)),
             crate::acp::Switched::Queued => format!("{title} switches to {} after its current turn.", label(value)),
             crate::acp::Switched::Unchanged => format!("{title} stays on {}.", label(value)),
+            crate::acp::Switched::Superseded => format!("{title} already moved to a newer selection."),
         });
     }
     if !session.live {

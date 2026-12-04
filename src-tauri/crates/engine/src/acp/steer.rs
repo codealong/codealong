@@ -564,6 +564,21 @@ fn flush_stopped_steer(h: &mut Hosted, orig_turn: &Option<Claim>, msg: &HeldProm
     flush_steering_returned(h, Some(msg));
 }
 
+/// Whether `h.steer_recovery` still holds a non-superseded prompt matching `id` that can still be
+/// restored to `h.queue` if its steer RPC is refused (`options::reconcile_after_prompt_switch`).
+pub(super) fn recovery_has_live_prompt(h: &Hosted, id: &str) -> bool {
+    let Some((_, rec)) = &h.steer_recovery else { return false };
+    let mut found = false;
+    visit_recovery_chain(rec, |r| {
+        if !r.superseded
+            && (r.queued.as_ref().is_some_and(|(m, _, _)| m.id == id) || r.direct.as_ref().is_some_and(|m| m.id == id))
+        {
+            found = true;
+        }
+    });
+    found
+}
+
 fn rollback_steer_claim(h: &mut Hosted, msg: HeldPrompt, before_ids: &[String], after_ids: &[String], orig_turn: &Option<Claim>, orig_cancel_gen: u64, handing_over: bool) {
     if !h.steering.as_ref().is_some_and(|sc| sc.msg.id == msg.id) {
         return;

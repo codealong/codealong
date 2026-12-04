@@ -54,15 +54,15 @@ pub(super) fn listed_again_for(ag: &Agent, key: &str, id: &str, options: Value, 
 /// model it was asked to start on, else the one its agent says it's on. While the agent still
 /// lists none, the prompt goes as it is, and the agent's answer says why it can't run.
 pub(super) fn ready_model(ag: &Agent, key: &str, id: &str, turn: &Claim) {
-    let Some((options, asked, slots)) = state()
+    let Some((options, asked, owner)) = state()
         .sessions
         .get(key)
         .filter(|h| h.no_model.is_some() || lists_no_model(&h.options))
-        .map(|h| (h.options.clone(), h.no_model.as_ref().and_then(|n| n.asked.clone()), h.switch_slots.clone()))
+        .map(|h| (h.options.clone(), h.no_model.as_ref().and_then(|n| n.asked.clone()), std::sync::Arc::clone(&h.config_owner.0)))
     else {
         return;
     };
-    let gate = SwitchGate::Turn(turn, &slots);
+    let gate = SwitchGate::Turn(turn, &owner);
     let ConfigApply::Applied(options, _) = listed_again_for(ag, key, id, options, &gate) else { return };
     if lists_no_model(&options) {
         return;
@@ -71,17 +71,17 @@ pub(super) fn ready_model(ag: &Agent, key: &str, id: &str, turn: &Claim) {
     let mut chosen = None;
     for m in asked.into_iter().chain(on) {
         match set_model_for(ag, key, id, options.clone(), &m, &gate) {
-            Ok(ModelApply::Applied(next, seq)) => {
+            Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
                 chosen = Some((next, seq));
                 break;
             }
             Ok(ModelApply::Stale) => return,
-            Ok(ModelApply::NotOffered) | Err(_) => {}
+            Ok(ModelApply::NotOffered(_)) | Err(_) => {}
         }
     }
     let Some((next, seq)) = chosen else { return };
     set(key, |h| {
-        if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+        if std::sync::Arc::ptr_eq(&h.config_owner.0, &owner) && h.turn.as_ref().is_some_and(|t| t.is(turn)) {
             if seq >= h.applied_switch_seq {
                 h.options = next;
                 h.applied_switch_seq = seq;

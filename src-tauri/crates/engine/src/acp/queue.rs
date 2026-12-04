@@ -47,12 +47,16 @@ pub(super) struct StartingPrompt {
     pub(super) claim: Option<Claim>,
     pub(super) in_flight: bool,
     pub(super) priority: bool,
+    /// True when this prompt was dequeued from `priority_next`/`queue` (via `send_held` or
+    /// `take_next_for`), so a permission or autonomous turn arriving before `session/prompt`
+    /// writes reparks it back into its queue slot with its original ID and priority.
+    pub(super) held: bool,
     pub(super) deferred_returned: Vec<QueuedMessage>,
 }
 
 impl StartingPrompt {
     pub(super) fn new(msg: HeldPrompt, claim: Option<Claim>) -> Self {
-        Self { msg, claim, in_flight: false, priority: false, deferred_returned: Vec::new() }
+        Self { msg, claim, in_flight: false, priority: false, held: false, deferred_returned: Vec::new() }
     }
 }
 
@@ -360,25 +364,19 @@ pub(super) fn prepare_enqueue(
 /// Verifies `queue_gen` and `turn_id` on commit so a concurrent Stop/exit drain can never be
 /// overwritten with stale queued items. Returns `Ok(None)` if the session is no longer running
 /// or its queue changed underneath the write (caller retries against live state).
-pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>, held: Option<(&HeldPrompt, &crate::config::AccountCfg)>) -> Result<Option<String>> {
-    let (held_prompt, acct) = match held {
-        Some((m, a)) => (Some(m), Some(a)),
-        None => (None, None),
-    };
-    enqueue_running_with(sync, key, text, author, held_prompt, acct, write_queue, try_note_queue_locked)
+pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>, held: Option<&HeldPrompt>) -> Result<Option<String>> {
+    enqueue_running_with(sync, key, text, author, held, write_queue, try_note_queue_locked)
 }
 
 /// Core implementation of `enqueue_running`, parameterized over the tentative `hosted.json` write
 /// and rollback hooks so ownership transfer to the outbox (`WaitsOnItsUser`) happens only after a
 /// checked rollback removes the tentative copy from `hosted.json`.
-#[allow(clippy::too_many_arguments)]
 fn enqueue_running_with(
     sync: &SyncGuard,
     key: &str,
     text: String,
     author: Option<QueueAuthor>,
     held: Option<&HeldPrompt>,
-    acct: Option<&crate::config::AccountCfg>,
     write_fn: impl FnOnce(&SyncGuard, &str, &QueueWrite) -> Result<()>,
     rollback_fn: impl FnOnce(&SyncGuard, &str) -> Result<()>,
 ) -> Result<Option<String>> {
@@ -448,8 +446,7 @@ fn enqueue_running_with(
             if clear_steering {
                 super::steer::flush_steering_returned(h, None);
                 if !h.running && (h.autonomous_busy || !h.permissions.is_empty()) {
-                    let lookup = acct.cloned().map(|cfg| -> AccountLookup { Box::new(move |_, _| Ok(cfg.clone())) });
-                    super::handover::park_waiting_idle_dispatch_locked(key, h, lookup);
+                    super::handover::park_waiting_idle_dispatch_locked(key, h, None);
                 } else {
                     super::handover::clear_active_idle_dispatch(key);
                 }
@@ -649,7 +646,7 @@ pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, bool)> {
 pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<String> {
     let (entry, priority) = take_next_prompt(h)?;
     let text = entry.text.clone();
-    h.starting_prompt = Some(StartingPrompt { priority, ..StartingPrompt::new(entry, claim) });
+    h.starting_prompt = Some(StartingPrompt { priority, held: true, ..StartingPrompt::new(entry, claim) });
     Some(text)
 }
 
@@ -775,32 +772,105 @@ fn rollback_failed_turn_start(
     }
 }
 
+/// Reparks a held `starting_prompt` back to the head of `priority_next` or `queue` (preserving
+/// its original ID and priority) and transitions the session to `DispatchPhase::Waiting` when an
+/// out-of-turn permission or autonomous turn opened before `session/prompt` was written.
+fn repark_starting_locked(key: &str, h: &mut Hosted) {
+    if let Some(sp) = h.starting_prompt.take() {
+        let target = if sp.priority { &mut h.priority_next } else { &mut h.queue };
+        prepend_priority_entry_into(target, sp.msg);
+        for d in sp.deferred_returned {
+            if !h.returned.iter().any(|e| e.id == d.id) {
+                h.returned.push(d);
+            }
+        }
+    }
+    if h.pending_model.is_none() {
+        h.pending_model = h.inherited_switch.0.take();
+    }
+    if h.pending_effort.is_none() {
+        h.pending_effort = h.inherited_switch.1.take();
+    }
+    (h.running, h.turn, h.prompt_id, h.inherited_switch, h.inherited_applying, h.switch_worker) = (false, None, None, (None, None), false, false);
+    h.queue_gen = h.queue_gen.wrapping_add(1);
+    super::handover::park_waiting_idle_dispatch_locked(key, h, None);
+}
+
+/// Reparks a held `starting_prompt` if `try_start_request_if_watched`'s `wanted()` declined the
+/// write because an out-of-turn permission or autonomous turn opened right after
+/// `mark_starting_in_flight` (before `Claim::send()` won and while `turn` wasn't stopped).
+pub(super) fn repark_blocked_starting(key: &str, turn: &Claim, began: Option<i64>) -> bool {
+    if turn.stopped() {
+        return false;
+    }
+    let sync = lock_turn_sync();
+    let reparked = {
+        let mut st = state();
+        st.sessions
+            .get_mut(key)
+            .filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn)) && h.starting_prompt.as_ref().is_some_and(|sp| sp.held) && (h.autonomous_busy || !h.permissions.is_empty()))
+            .is_some_and(|h| {
+                repark_starting_locked(key, h);
+                true
+            })
+    };
+    if reparked {
+        note_queue_locked(&sync, key);
+        if let Some(b) = began {
+            note_turn_locked(&sync, key, b, TurnMark::Done);
+        }
+        drop(sync);
+        notify(Change::Board);
+    }
+    reparked
+}
+
 /// Atomically commits both the `starting_prompt` queue transition (moving it out of persisted
 /// FIFO `queue` into rollback-safe transient `returned`) and `TurnMark::Active` in one checked
-/// `store::change` before `start_request_if("session/prompt")` writes to the pipe. Returns `Err`
-/// and aborts dispatch (returning any unsent user-authored `direct` or `starting_prompt` ahead of
-/// `h.queue`, and running any deferred `close_after_turn`) if persisting the turn start fails
-/// while queue durability is required.
-pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64>, direct: Option<(&str, Option<QueueAuthor>)>) -> Result<()> {
+/// `store::change` before `start_request_if("session/prompt")` writes to the pipe. Returns
+/// `Ok(None)` if a held prompt was reparked behind a newly opened permission/autonomous turn,
+/// `Ok(Some((owner, held)))` when ready to write `session/prompt`, or `Err` on persistence failure.
+pub(super) fn mark_starting_in_flight(
+    key: &str,
+    turn: &Claim,
+    began: Option<i64>,
+    direct: Option<(&str, Option<QueueAuthor>)>,
+) -> Result<Option<(std::sync::Arc<super::options::ConfigOwner>, bool)>> {
     let sync = lock_turn_sync();
-    let (write, must_succeed) = {
+    let (write, must_succeed, owner_and_held, reparked) = {
         let mut st = state();
         if super::handover::is_idle_dispatch_carried(key) {
             bail!("Codealong is updating its server.");
         }
         let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) else {
-            return Ok(());
+            return Ok(None);
         };
-        let marked = if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
-            sp.in_flight = true;
-            true
+        let is_held = h.starting_prompt.as_ref().is_some_and(|sp| sp.held && sp.claim.as_ref().is_none_or(|c| c.is(turn)));
+        if is_held && (h.autonomous_busy || !h.permissions.is_empty()) {
+            repark_starting_locked(key, h);
+            (None, false, None, true)
         } else {
-            false
-        };
-        let recovering = h.recovering_cut.is_some();
-        let must = marked || recovering || !h.priority_next.is_empty() || !h.queue.is_empty();
-        (queue_write_for(key, h, None, None), must)
+            let marked = if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
+                sp.in_flight = true;
+                true
+            } else {
+                false
+            };
+            let recovering = h.recovering_cut.is_some();
+            let must = marked || recovering || !h.priority_next.is_empty() || !h.queue.is_empty();
+            h.sync_prompt_blocked();
+            (queue_write_for(key, h, None, None), must, Some((std::sync::Arc::clone(&h.config_owner.0), is_held)), false)
+        }
     };
+    if reparked {
+        note_queue_locked(&sync, key);
+        if let Some(b) = began {
+            note_turn_locked(&sync, key, b, TurnMark::Done);
+        }
+        drop(sync);
+        notify(Change::Board);
+        return Ok(None);
+    }
     if let Some(w) = write.as_ref() {
         if let Err(e) = commit_turn_start(&sync, key, w, began) {
             if must_succeed {
@@ -830,7 +900,7 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
         });
     }
     super::handover::clear_active_idle_dispatch_for_turn(key, turn);
-    Ok(())
+    Ok(owner_and_held)
 }
 
 /// Handles a proven zero-byte `session/prompt` write failure (`wrote_any == false`) for a
@@ -1297,7 +1367,7 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
     flush_queued_with_lookup(ag, key, None);
 }
 
-pub(super) type AccountLookup = Box<dyn FnOnce(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + 'static>;
+pub(super) type AccountLookup = Box<dyn FnMut(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + 'static>;
 
 #[cfg(test)]
 pub(super) fn flush_queued_with_lookup(ag: Arc<Agent>, key: String, lookup: Option<AccountLookup>) {
@@ -1661,7 +1731,7 @@ mod tests {
         let b = make_as("Deferred B".into(), Some(QueueAuthor::User)).into_wire();
         let c = make_as("Queued C".into(), Some(QueueAuthor::User));
         let mut h = Hosted {
-            starting_prompt: Some(StartingPrompt { msg: a.clone(), claim: None, in_flight: false, priority: false, deferred_returned: vec![b.clone()] }),
+            starting_prompt: Some(StartingPrompt { msg: a.clone(), claim: None, in_flight: false, priority: false, held: false, deferred_returned: vec![b.clone()] }),
             queue: vec![c.clone()],
             ..Default::default()
         };
@@ -1870,7 +1940,7 @@ done
             },
         );
         let a_cfg = super::super::tests::test_account(acct, "antigravity");
-        flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg.clone()))));
         super::super::tests::wait_until("load-aware recovery resumes, switches, and runs prompt", 5, || {
             !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 3)
         });
@@ -1953,7 +2023,7 @@ done
         );
         // `flush_queued_with_lookup` sees `!ag.client.is_writable()`, so it must NOT promote the
         // automated prompt onto `dead_ag`; instead it routes to load-aware recovery on `a_cfg`.
-        flush_queued_with_lookup(dead_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        flush_queued_with_lookup(dead_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg.clone()))));
         super::super::tests::wait_until("automated prompt runs on replacement adapter after resume", 10, || {
             !state().sessions[&key].running && std::fs::read_to_string(&repl_log).is_ok_and(|s| s.lines().count() >= 2)
         });
@@ -2041,7 +2111,7 @@ done
         // Now `flush_queued_with_lookup` runs WHILE `teardown == Closing`: it must preserve the
         // active idle dispatch instead of clearing it and stranding queued work.
         let a_cfg = super::super::tests::test_account(acct, "antigravity");
-        flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg.clone()))));
         super::super::tests::wait_until("dispatch deferred behind in-flight close", 5, || {
             state().sessions[&key].dispatch_idle && super::super::handover::has_active_idle_dispatch(&key)
         });
@@ -2101,7 +2171,6 @@ done
             "agent update".into(),
             Some(QueueAuthor::Agent),
             None,
-            None,
             |_, k, _| {
                 state().sessions.get_mut(k).unwrap().permissions.push(perm());
                 Ok(())
@@ -2122,7 +2191,6 @@ done
             key,
             "agent update".into(),
             Some(QueueAuthor::Agent),
-            None,
             None,
             |s, k, w| {
                 write_queue(s, k, w)?;
@@ -2246,7 +2314,7 @@ done
             Some(Box::new(move |_, _| {
                 let _ = lookup_entered_tx.send(());
                 let _ = lookup_release_rx.recv_timeout(std::time::Duration::from_secs(5));
-                Ok(a_cfg)
+                Ok(a_cfg.clone())
             })),
         );
         lookup_entered_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("lookup entered");
@@ -2433,7 +2501,7 @@ done
                 key.clone(),
                 Some(Box::new(move |_, _| {
                     lookup_called_c.store(true, std::sync::atomic::Ordering::SeqCst);
-                    Ok(a_cfg)
+                    Ok(a_cfg.clone())
                 })),
             );
             super::super::tests::wait_until("dispatch registered under cleanup block", 5, || {
@@ -2523,7 +2591,7 @@ done
             key.clone(),
             Some(Box::new(move |_, _| {
                 lookup_ran_c.store(true, std::sync::atomic::Ordering::SeqCst);
-                Ok(a_first)
+                Ok(a_first.clone())
             })),
             false,
         );
@@ -2700,7 +2768,7 @@ done
                 key.clone(),
                 Some(Box::new(move |_, _| {
                     second_lookup_c.store(true, std::sync::atomic::Ordering::SeqCst);
-                    Ok(a_cfg)
+                    Ok(a_cfg.clone())
                 })),
             );
             let _ = release_tx.send(());
@@ -2838,7 +2906,7 @@ done
 
         // Hold account cleanup block BEFORE flushing unwritable adapter.
         crate::procs::record_unverifiable_cleanup(acct);
-        flush_queued_with_lookup(dead_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        flush_queued_with_lookup(dead_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg.clone()))));
         {
             let h = &state().sessions[&key];
             assert!(!h.loaded && !h.held, "ownership must transfer off unwritable adapter before parking behind cleanup");
@@ -2936,7 +3004,7 @@ done
 
         // 1. Park dispatch while adapter is still writable and cleanup is blocked (`loaded`/`held` stay true).
         crate::procs::record_unverifiable_cleanup(acct);
-        flush_queued_with_lookup(live_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        flush_queued_with_lookup(live_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg.clone()))));
         {
             let h = &state().sessions[&key];
             assert!(h.loaded && h.held, "writable adapter keeps loaded/held while parked");
@@ -3193,8 +3261,295 @@ done
         );
         assert_eq!(super::super::current_option(&state().sessions[&key1].options, "model").as_deref(), Some("opus"));
 
+        // Part B (PR #505 review #13): Keep a real parked prompt on s1 behind permission rpc 62
+        // while s2 STILL has `dispatch_idle = true` + a queued prompt. Withdrawing s1's permission
+        // must actually deliver s1's prompt via `schedule_idle_recheck(&key1)` without waking s2!
+        let msg1b = make_as(crate::send::by_codealong("Parked prompt on s1"), Some(QueueAuthor::Codealong));
+        super::super::set(&key1, |h| {
+            h.permissions.push(super::super::Permission {
+                rpc: serde_json::json!(62),
+                tool_call: "tc-62".into(),
+                label: "Approve s1".into(),
+                input: None,
+                options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                plan: false,
+                answering: false,
+                asked_at: 2000,
+                form: None,
+            });
+            h.queue.push(msg1b);
+        });
+        flush_queued(ag.clone(), key1.clone());
+        assert!(super::super::handover::has_waiting_idle_dispatch(&key1));
+
+        super::super::permissions::on_withdrawn(acct, &ag.client, &serde_json::json!(62));
+        super::super::tests::wait_until("s1 parked prompt delivered after s1 permission withdrawal", 5, || {
+            !state().sessions[&key1].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Parked prompt on s1"))
+        });
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let log_txt = std::fs::read_to_string(&log).unwrap();
+        assert!(!log_txt.contains("Sibling prompt staying idle"), "withdrawing s1's permission must NOT dispatch sibling s2: {log_txt}");
+        assert_eq!(state().sessions[&key2].queue.len(), 1, "sibling s2 prompt must stay queued");
+
         drop(ag);
         state().sessions.remove(&key2);
         super::super::tests::cleanup_session(acct, &key1, &dir);
+    }
+
+    /// PR #505 review #3: If a permission opens while `session/resume` is in flight AFTER
+    /// `send_held` already passed `Begin::Start`, `mark_starting_in_flight` / the prompt write gate
+    /// must NOT send `session/prompt`; instead the held prompt is re-parked with its original ID
+    /// and priority and runs once the permission withdraws.
+    #[test]
+    fn permission_opening_during_resume_after_send_held_begin_reparks_without_writing_prompt() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-505-perm-during-resume-reparks-held";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let saw_resume = dir.join("saw_resume");
+        let resume_gate = dir.join("resume.gate");
+        let log = dir.join("resume-perm.log");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/resume"'*)
+            printf 'RESUME\n' >> '{log}'
+            : > '{saw}'
+            (
+                while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}"
+            ) &
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw = saw_resume.display(),
+            gate = resume_gate.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {} } });
+
+        let msg = make_as(crate::send::by_codealong("Held prompt reparked on resume permission"), Some(QueueAuthor::Codealong));
+        let orig_id = msg.id.clone();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                priority_next: vec![msg.into()],
+                ..Default::default()
+            },
+        );
+
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        assert!(super::super::handover::dispatch_idle_session(&key, Some(true), Some(Box::new(move |_, _| Ok(a_cfg.clone())))));
+        super::super::tests::wait_until("session/resume in flight after Begin::Start", 5, || {
+            saw_resume.exists() && state().sessions[&key].running && state().sessions[&key].starting_prompt.is_some()
+        });
+
+        // A permission opens on the adapter while `session/resume` is still awaiting its reply!
+        super::super::set(&key, |h| {
+            h.permissions.push(super::super::Permission {
+                rpc: serde_json::json!(88),
+                tool_call: "tc-88".into(),
+                label: "Approve during resume".into(),
+                input: None,
+                options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                plan: false,
+                answering: false,
+                asked_at: 2000,
+                form: None,
+            });
+            h.sync_prompt_blocked();
+        });
+
+        // Release `session/resume`: prompt must NOT be written; it must be re-parked with original ID & priority!
+        std::fs::write(&resume_gate, "go").unwrap();
+        super::super::tests::wait_until("held prompt reparked instead of written", 5, || {
+            let st = state();
+            st.sessions.get(&key).is_some_and(|h| {
+                !h.running
+                    && h.starting_prompt.is_none()
+                    && h.priority_next.iter().any(|m| m.id == orig_id)
+                    && super::super::handover::has_waiting_idle_dispatch(&key)
+            })
+        });
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let log_before = std::fs::read_to_string(&log).unwrap();
+        assert!(!log_before.contains("PROMPT:"), "held prompt must NOT be written while permission is open: {log_before}");
+
+        // Withdraw permission -> re-parked prompt now dispatches once!
+        super::super::permissions::on_withdrawn(acct, &ag.client, &serde_json::json!(88));
+        super::super::tests::wait_until("reparked prompt delivered after withdrawal", 5, || {
+            !state().sessions[&key].running
+                && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Held prompt reparked on resume permission"))
+        });
+        let prompts: Vec<_> = std::fs::read_to_string(&log).unwrap().lines().filter(|l| l.starts_with("PROMPT:")).map(str::to_string).collect();
+        assert_eq!(prompts.len(), 1, "expected exactly one PROMPT after withdrawal: {prompts:?}");
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #505 review #10: `reconcile_after_prompt_switch` treats a non-superseded prompt still in
+    /// `h.steer_recovery` as live (keeping its `after_prompt_switch` bound to it when an unrelated
+    /// queue change runs), and promotes the bound switch once that recovery prompt is marked superseded.
+    #[test]
+    fn reconcile_after_prompt_switch_preserves_slot_bound_to_live_steer_recovery() {
+        let acct = "test-505-reconcile-keeps-live-steer-recovery";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let prompt_a = make_as(
+            crate::send::by_codealong("Codex reviewed your pull request #88 “PR A” (https://github.com/codealong/codealong/pull/88) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [a.md](files/a/a.md)."),
+            Some(QueueAuthor::Codealong),
+        );
+        let a_id = prompt_a.id.clone();
+        let review_b1 = make_as(
+            crate::send::by_codealong("Codex reviewed your pull request #89 “PR B” (https://github.com/codealong/codealong/pull/89) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [b1.md](files/b/b1.md)."),
+            Some(QueueAuthor::Codealong),
+        );
+        let review_b2_text = crate::send::by_codealong("Codex reviewed your pull request #89 “PR B” (https://github.com/codealong/codealong/pull/89) at 3333333, as gwen has another agent review the pull requests their sessions open. Its review is in [b2.md](files/b/b2.md).");
+
+        let rec = Arc::new(std::sync::Mutex::new(super::super::steer::HandoffRecovery {
+            queued: Some((prompt_a, Vec::new(), Vec::new())),
+            superseded: false,
+            ..Default::default()
+        }));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: true,
+                since: 1000,
+                queue: vec![review_b1],
+                steer_recovery: Some((super::super::Claim::default(), Arc::clone(&rec))),
+                after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
+                    Some(super::super::options::BoundSwitch { prompt_id: a_id.clone(), value: "sonnet".into() }),
+                    None,
+                ),
+                ..Default::default()
+            },
+        );
+
+        let sync = lock_turn_sync();
+        // Superseding unrelated PR #89 review triggers `reconcile_after_prompt_switch`: prompt A in
+        // `h.steer_recovery` is still alive, so its bound switch MUST stay bound to `a_id`!
+        let _ = enqueue_running(&sync, &key, review_b2_text, Some(QueueAuthor::Codealong), None).unwrap();
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(h.pending_model, None, "live prompt in steer_recovery must not prematurely promote after_prompt_switch");
+            assert_eq!(
+                h.after_prompt_switch.as_ref().and_then(|a| a.model_target()),
+                Some((a_id.as_str(), "sonnet"))
+            );
+        }
+
+        // Now supersede PR #88 review in `h.steer_recovery` -> bound switch MUST promote to `pending_model`!
+        let review_a2_text = crate::send::by_codealong("Codex reviewed your pull request #88 “PR A” (https://github.com/codealong/codealong/pull/88) at 4444444, as gwen has another agent review the pull requests their sessions open. Its review is in [a2.md](files/a/a2.md).");
+        let _ = enqueue_running(&sync, &key, review_a2_text, Some(QueueAuthor::Codealong), None).unwrap();
+        {
+            let h = &state().sessions[&key];
+            assert!(rec.lock().unwrap().superseded);
+            assert_eq!(h.after_prompt_switch, None);
+            assert_eq!(h.pending_model.as_deref(), Some("sonnet"));
+        }
+        drop(sync);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #505 review #11: Parking a cold idle dispatch behind an open permission must NOT freeze a
+    /// stale `AccountCfg` snapshot in `IDLE_DISPATCHES`. If the account is disabled before the
+    /// permission withdraws, the wakeup re-reads live config and refuses to start the disabled adapter.
+    #[test]
+    fn cold_idle_dispatch_rechecks_live_account_enabled_after_permission_withdrawal() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-505-cold-dispatch-no-stale-acct-cfg";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("disabled-acct.log");
+        let script_path = dir.join("adapter.sh");
+        std::fs::write(
+            &script_path,
+            format!(
+                "#!/bin/sh\nprintf 'STARTED\\n' >> '{}'\nexit 0\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        let base_cfg = super::super::tests::test_account_with_acp(acct, "antigravity", &format!("sh '{}'", script_path.display()));
+        let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let enabled_lookup = Arc::clone(&enabled);
+
+        // Live stand-in only to deliver `on_withdrawn` for permission rpc 71; session is unloaded (`loaded: false`).
+        let ag = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        let msg = make_as("User prompt parked while account enabled".into(), Some(QueueAuthor::User));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                permissions: vec![super::super::Permission {
+                    rpc: serde_json::json!(71),
+                    tool_call: "tc-71".into(),
+                    label: "Approve".into(),
+                    input: None,
+                    options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                    plan: false,
+                    answering: false,
+                    asked_at: 1000,
+                    form: None,
+                }],
+                queue: vec![msg],
+                ..Default::default()
+            },
+        );
+
+        // Park behind permission with dynamic lookup closure (mirrors live `config::current()`).
+        assert!(!super::super::handover::dispatch_idle_session(
+            &key,
+            None,
+            Some(Box::new(move |_, _| {
+                let mut cfg = base_cfg.clone();
+                cfg.disabled = !enabled_lookup.load(std::sync::atomic::Ordering::SeqCst);
+                Ok(cfg)
+            })),
+        ));
+        assert!(super::super::handover::has_waiting_idle_dispatch(&key));
+
+        // Disable the account BEFORE withdrawing the permission.
+        enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+        super::super::permissions::on_withdrawn(acct, &ag.client, &serde_json::json!(71));
+
+        // Cold worker wakes, re-reads live `enabled == false`, rejects via `ensure_on()`, and
+        // returns the user prompt without starting the disabled adapter!
+        super::super::tests::wait_until("disabled account refuses cold dispatch and returns user draft", 5, || {
+            let st = state();
+            st.sessions.get(&key).is_some_and(|h| {
+                !h.running && h.queue.is_empty() && h.returned.len() == 1 && !super::super::handover::has_active_idle_dispatch(&key)
+            })
+        });
+        assert!(!log.exists(), "disabled account adapter must NOT be started");
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }
