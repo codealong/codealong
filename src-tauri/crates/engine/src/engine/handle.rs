@@ -602,15 +602,15 @@ impl Handle {
     /// Kanban/Canvas cards, held outbox messages, terminals, and schedules to `copy`, records
     /// the move leg, and archives `from` on one board publish (`engine/handover.rs`).
     pub fn hand_over(&self, from: &str, copy: &str) -> Result<Option<i64>> {
-        let only_here = match self.archive_in_harness(from, true) {
-            Ok(kept) => kept.is_some(),
+        let (only_here, needs_archive) = match self.archive_in_harness(from, true) {
+            Ok(kept) => (kept.is_some(), false),
             Err(e) => {
                 eprintln!("Moved {from}, but couldn't archive it in its harness: {e:#}");
-                true
+                (true, true)
             }
         };
         let (tx, rx) = channel();
-        if self.tx.send(Msg::HandOver { from: from.to_string(), copy: copy.to_string(), was_pinned: false, only_here, reply: tx }).is_err() {
+        if self.tx.send(Msg::HandOver { from: from.to_string(), copy: copy.to_string(), was_pinned: false, only_here, needs_archive, reply: tx }).is_err() {
             bail!("Codealong's engine stopped.");
         }
         Ok(rx.recv_timeout(SHOWN_WAIT).ok())

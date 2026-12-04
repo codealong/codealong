@@ -411,6 +411,10 @@ impl crate::harness::Adapter for Codex {
         Some(asked.ok_or_else(|| anyhow::anyhow!("It isn't asking that any more.")).and_then(|a| aside::reply(&a, answers)))
     }
 
+    fn aside_record_path(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<PathBuf> {
+        record(self, ctx, s).ok()
+    }
+
     /// Its terminal UI's approval prompt, with a key (0.162.1, in tmux, 2026-10-24): `y` is
     /// "Yes, proceed", and Escape "No, and tell Codex what to do differently", which stops the
     /// turn. Its other choices (for this command from now on, for the session) aren't offered

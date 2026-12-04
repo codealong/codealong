@@ -54,7 +54,7 @@ use install::{install_adapters_if_due, install_dir, installed_package_stamp, pac
 use modelless::{no_model, ready_model, NoModel};
 #[cfg(test)]
 use modelless::lists_no_model;
-pub use options::{current_mode, switch, switch_mode, Switched};
+pub use options::{mode_state, switch, switch_mode, Switched};
 use handover::let_go;
 use options::{apply_queued_switch, current_option, offered_option, set_config, tune, with_current};
 #[cfg(test)]
@@ -65,10 +65,10 @@ use permissions::{on_form, on_permission, on_withdrawn, reply_to_instance, Permi
 use permissions::{offered, pending_of, pick, Offered, PLAN};
 pub use queue::{ack_returned, glance as glance_batched, unqueue, QueueAuthor};
 use queue::HeldPrompt;
-pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, is_live, release, send_live};
+pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, is_live, release, send_live_if};
 pub(crate) use release::KeepWorktree;
 #[cfg(test)]
-pub(crate) use release::with_held_running_for_test;
+pub(crate) use release::{with_held_running_for_test, with_unloaded_hosted_for_test};
 #[cfg(test)]
 use remember::{load_remembered_in, note_turn_in, remembered_path};
 use remember::{hosted_file_of, load_remembered, lock_turn_sync, note_cwd, note_queue, note_queue_locked, note_turn, note_turn_locked, remember, remember_for, remember_in, sync_turn, Remembered, TurnMark, WHAT};
@@ -1126,7 +1126,7 @@ fn send_held(a: &AccountCfg, key: &str, msg: HeldPrompt, expected_cancel_gen: u6
 /// Atomically claims a cut-off turn (`cut_at`) on a hosted session and starts carrying it on,
 /// without ever queueing behind an already-running turn.
 pub fn carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, cut_at: i64) -> Result<CarriedOn> {
-    Ok(send_or_carry_on(a, key, text, fallback, Some(QueueAuthor::Codealong), None, Some(cut_at), false)?.expect("non-live_only carry_on never returns Stopped"))
+    Ok(send_or_carry_on(a, key, text, fallback, Some(QueueAuthor::Codealong), None, Some(cut_at), false, None)?.expect("non-live_only carry_on never returns Stopped"))
 }
 
 /// Checks `handing_over` and live state under `state()` before starting an idle turn, signaling
@@ -1197,17 +1197,18 @@ fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Opti
 }
 
 fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, held: Option<(HeldPrompt, u64)>) -> Result<crate::send::Sent> {
-    match send_or_carry_on(a, key, text, fallback, author, held, None, false)? {
+    match send_or_carry_on(a, key, text, fallback, author, held, None, false, None)? {
         Some(CarriedOn::Sent(s)) => Ok(s),
         _ => unreachable!("normal sends queue instead of returning AlreadyGoing or Stopped"),
     }
 }
 
-fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<(HeldPrompt, u64)>, cut_at: Option<i64>, live_only: bool) -> Result<Option<CarriedOn>> {
+fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<(HeldPrompt, u64)>, cut_at: Option<i64>, live_only: bool, pre_commit: Option<&dyn Fn() -> bool>) -> Result<Option<CarriedOn>> {
     in_app()?;
     if !live_only { retire_if_stale(&a.name); }
     let (id, cwd, leased, was, was_claimed, was_shown, turn) = loop {
         let sync = lock_turn_sync();
+        if !pre_commit.is_none_or(|f| f()) { return Ok(None); }
         let begun = {
             let mut guard = state();
             send_begin_under_lock(&mut guard, a, key, author, HANDING_OVER.load(Ordering::SeqCst), &mut held, cut_at, live_only)?
@@ -1221,6 +1222,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             Begin::AlreadyGoing => return Ok(Some(CarriedOn::AlreadyGoing)),
             Begin::Stopped => return Ok(None),
             Begin::Superseded => { note_queue_locked(&sync, key); drop(sync); notify(Change::Board); bail!("A newer review for that pull request already replaced it."); }
+            Begin::Queue if pre_commit.is_some() => return Ok(None),
             Begin::Queue => {}
         }
         if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _)| (m, a)))? {
@@ -8268,7 +8270,7 @@ done"#,
         wait_until("second adapter exit", 10, || !state().agents.contains_key(account));
         // After the adapter exits, `send_live` returns `Ok(None)` without spawning/reloading.
         let a = AccountCfg { name: account.into(), harness: "codex".into(), home: "/tmp".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
-        assert!(send_live(&a, &key, "Late aside reply", Some(QueueAuthor::Agent)).unwrap().is_none());
+        assert!(send_live_if(&a, &key, "Late aside reply", Some(QueueAuthor::Agent), &|| true).unwrap().is_none());
         assert!(!state().agents.contains_key(account));
         state().sessions.remove(&key);
         let _ = std::fs::remove_dir_all(&dir1);

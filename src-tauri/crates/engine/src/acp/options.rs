@@ -1312,10 +1312,11 @@ pub(super) fn current_option(options: &Value, category: &str) -> Option<String> 
     o.get("currentValue")?.as_str().filter(|v| !v.is_empty()).map(String::from)
 }
 
-/// Live ACP `"mode"` config option currently reported by `key`'s hosted worker (the exact same
-/// mode evidence passed to `Adapter::acp_auto_allows`).
-pub fn current_mode(key: &str) -> Option<String> {
-    state().sessions.get(key).and_then(|h| current_option(&h.options, "mode"))
+/// Live ACP `(loaded, mode_option)` state for `key`: distinguishes a loaded worker that reported
+/// no `"mode"` option (`Some((true, None))`) from an unloaded remembered session whose options are
+/// still empty until resume (`Some((false, None))`).
+pub fn mode_state(key: &str) -> Option<(bool, Option<String>)> {
+    state().sessions.get(key).map(|h| (h.loaded, current_option(&h.options, "mode")))
 }
 
 #[cfg(test)]

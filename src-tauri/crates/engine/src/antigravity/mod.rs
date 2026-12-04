@@ -1263,39 +1263,49 @@ impl crate::harness::Adapter for Antigravity {
         if mode.kind == crate::model::ModeKind::Skips {
             return Some(true);
         }
-        // Hosted Antigravity auto-allows in `acp::auto_allows` ONLY when the confirmed ACP mode
-        // option equals `"default"` (never when no ACP mode option was supplied and `ModeKind::Asks`
-        // came from the session record). Use the exact same confirmed ACP mode evidence here.
-        let acp_default = if session.hosted {
-            if crate::acp::hosts(&session.key) {
-                crate::acp::current_mode(&session.key).as_deref() == Some("default")
-            } else {
-                mode.id == "default"
+        // Hosted Antigravity auto-allows in `acp::auto_allows` ONLY when the loaded ACP worker's
+        // confirmed `"mode"` option equals `"default"`. Distinguish:
+        // - `Some((true, Some("default")))`: loaded in default mode -> use `default_mode_skips`
+        // - `Some((true, _))`: loaded in non-default or with no mode option -> `auto_allows` asks
+        // - `Some((false, _))`: unloaded remembered session (options empty until resume) -> stay
+        //   `None` (`Unknown`) unless `default_mode_skips` is affirmatively `Some(false)`!
+        if session.hosted {
+            match crate::acp::mode_state(&session.key) {
+                Some((true, Some(m))) if m == "default" => return acp::default_mode_skips(&ctx.account.home_path()),
+                Some((true, _)) => {}
+                Some((false, _)) => {
+                    return match acp::default_mode_skips(&ctx.account.home_path()) {
+                        Some(false) => self.effective_skips_permissions_without_account(session),
+                        _ => None,
+                    };
+                }
+                None if mode.id == "default" => return acp::default_mode_skips(&ctx.account.home_path()),
+                None => {}
             }
-        } else {
-            false
-        };
-        if acp_default {
-            return acp::default_mode_skips(&ctx.account.home_path());
         }
-        self.effective_skips_permissions_without_account(session)
+        match mode.kind {
+            crate::model::ModeKind::Plan
+            | crate::model::ModeKind::ReadOnly
+            | crate::model::ModeKind::Asks
+            | crate::model::ModeKind::Edits
+            | crate::model::ModeKind::Auto => Some(false),
+            crate::model::ModeKind::Skips => Some(true),
+            crate::model::ModeKind::Other => None,
+        }
     }
     fn effective_skips_permissions_without_account(&self, session: &Session) -> Option<bool> {
         let mode = session.mode.as_ref().filter(|m| !m.expected)?;
         if mode.kind == crate::model::ModeKind::Skips {
             return Some(true);
         }
-        let acp_default = if session.hosted {
-            if crate::acp::hosts(&session.key) {
-                crate::acp::current_mode(&session.key).as_deref() == Some("default")
-            } else {
-                mode.id == "default"
+        if session.hosted {
+            match crate::acp::mode_state(&session.key) {
+                Some((true, Some(m))) if m == "default" => return None,
+                Some((true, _)) => {}
+                Some((false, _)) => return None,
+                None if mode.id == "default" => return None,
+                None => {}
             }
-        } else {
-            false
-        };
-        if acp_default {
-            return None;
         }
         match mode.kind {
             crate::model::ModeKind::Plan

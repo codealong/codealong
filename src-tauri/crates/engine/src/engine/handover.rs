@@ -143,6 +143,66 @@ pub(crate) fn escalates_permissions_with_source(
     }
 }
 
+/// Retry backoff between handover recovery attempts when an ownership store write fails.
+const HANDOVER_RETRY_BACKOFF: Duration = Duration::from_secs(5);
+/// Retry backoff between attempts to flush `origins::UNPERSISTED_MOVES` to disk.
+const UNPERSISTED_FLUSH_BACKOFF: Duration = Duration::from_secs(2);
+
+/// Tracks per-leg retry backoff, in-flight native archive workers (so one `Transferring` leg never
+/// spawns duplicate archive workers across consecutive publishes), and `UNPERSISTED_MOVES` flush
+/// pacing on a testable clock.
+#[derive(Default)]
+pub(super) struct HandoverTracker {
+    retry_after: HashMap<u64, Instant>,
+    archiving: HashSet<u64>,
+    next_unpersisted_flush: Option<Instant>,
+}
+
+impl HandoverTracker {
+    pub(super) fn should_retry(&self, leg_id: u64, now: Instant) -> bool {
+        self.retry_after.get(&leg_id).is_none_or(|&at| now >= at)
+    }
+
+    pub(super) fn note_pending(&mut self, leg_id: u64, now: Instant) {
+        if leg_id != 0 {
+            self.retry_after.insert(leg_id, now + HANDOVER_RETRY_BACKOFF);
+        }
+    }
+
+    pub(super) fn note_completed(&mut self, leg_id: u64) {
+        self.retry_after.remove(&leg_id);
+        self.archiving.remove(&leg_id);
+    }
+
+    pub(super) fn record_outcome(&mut self, leg_id: u64, completed: bool, now: Instant) {
+        if completed {
+            self.note_completed(leg_id);
+        } else {
+            self.note_pending(leg_id, now);
+        }
+    }
+
+    /// Marks `leg_id` as having an active native-archive worker; returns `false` if one is already
+    /// in flight so repeated publishes never spawn duplicate workers.
+    pub(super) fn try_start_archive(&mut self, leg_id: u64) -> bool {
+        leg_id != 0 && self.archiving.insert(leg_id)
+    }
+
+    pub(super) fn finish_archive(&mut self, leg_id: u64) {
+        self.archiving.remove(&leg_id);
+        // Allow immediate completion pass once native archive settles.
+        self.retry_after.remove(&leg_id);
+    }
+
+    pub(super) fn should_flush_unpersisted(&self, now: Instant) -> bool {
+        self.next_unpersisted_flush.is_none_or(|at| now >= at)
+    }
+
+    pub(super) fn note_flush_attempt(&mut self, now: Instant, succeeded: bool) {
+        self.next_unpersisted_flush = if succeeded { None } else { Some(now + UNPERSISTED_FLUSH_BACKOFF) };
+    }
+}
+
 impl Engine {
     /// Transfers all in-engine state (todos, `SeenState`, archive) from `from` to `copy`. Pure
     /// with respect to global file stores so unit tests can verify handover without touching disk.
@@ -173,30 +233,56 @@ impl Engine {
         (todos_changed, true)
     }
 
-    /// Single authoritative handover for both synchronous moves (`Handle::hand_over`) and async
-    /// resolved handoffs (`finish_pending_handover`): moves every session-keyed store from `from`
-    /// to `copy`, records the move leg in `origins.json`, and archives `from`.
-    pub(super) fn hand_over_session(&mut self, board: &Board, lanes: &todos::LaneIndex, from: &str, copy: &str, was_pinned: bool, only_here: bool) {
+    /// Single authoritative handover for both synchronous moves (`Handle::hand_over`) and async /
+    /// recovered moves (`finish_pending_handover`): moves every session-keyed store from `from`
+    /// to `copy`, records or updates the move leg (`existing_leg_id` in place on replay), and
+    /// transitions the leg to `MovePhase::Committed` only once EVERY ownership store (`todos`,
+    /// `state`, `side`, `boards`, `schedules`) has persisted cleanly and `needs_archive` is false.
+    /// Returns `(leg_id, completed)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn hand_over_session(
+        &mut self,
+        board: &Board,
+        lanes: &todos::LaneIndex,
+        existing_leg_id: Option<u64>,
+        from: &str,
+        copy: &str,
+        was_pinned: bool,
+        only_here: bool,
+        needs_archive: bool,
+    ) -> (Option<u64>, bool) {
         if from.is_empty() || copy.is_empty() || from == copy {
-            return;
+            return (existing_leg_id, true);
         }
         let now = now_ms();
         let seen_through = board.session(from).map(|(_, s)| s.last_activity);
         let archived = self.published.read().unwrap_or_else(|e| e.into_inner()).archived.clone();
         let from_skips = source_effective_skips(&self.cfg, board, &archived, from);
         let escalation = escalates_permissions_with_source(&self.cfg, board, &archived, from, from_skips, copy);
-        let leg_id = crate::origins::begin_handover_commit(from, copy, seen_through, escalation.to_option(), from_skips, was_pinned, only_here);
+        let leg_id = crate::origins::begin_handover_commit(
+            existing_leg_id,
+            from,
+            copy,
+            seen_through,
+            escalation.to_option(),
+            from_skips,
+            was_pinned,
+            only_here,
+            needs_archive,
+        );
         let (todos_changed, state_changed) = self.hand_over_engine_state(lanes, from, copy, was_pinned, only_here, now);
-        if todos_changed {
+        // Retry saves whenever the transfer changed state OR an earlier save failed (`Trouble::Todos`
+        // / `Trouble::State`), because on replay the in-memory transfer already ran (`changed == false`).
+        if todos_changed || self.trouble(Trouble::Todos).is_some() {
             self.save_todos();
         }
-        if state_changed {
+        if state_changed || self.trouble(Trouble::State).is_some() {
             self.save_state();
         }
         // Terminals must follow before any close of `from`.
         crate::terminals::follow(from, copy);
-        crate::side::follow(from, copy);
-        crate::boards::follow(from, copy);
+        let side_ok = crate::side::follow(from, copy).is_ok();
+        let boards_ok = crate::boards::follow(from, copy).is_ok();
         crate::outbox::reconcile_moves();
         let schedules_ok = match crate::schedules::runner::copy_takes_place(board, from, copy) {
             Ok(()) => true,
@@ -205,9 +291,10 @@ impl Engine {
                 false
             }
         };
-        let todos_ok = !todos_changed || (!self.todos_unreadable && self.trouble(Trouble::Todos).is_none());
-        let state_ok = !state_changed || (!self.state_unreadable && self.trouble(Trouble::State).is_none());
-        if todos_ok && state_ok && schedules_ok {
+        let todos_ok = !self.todos_unreadable && self.trouble(Trouble::Todos).is_none();
+        let state_ok = !self.state_unreadable && self.trouble(Trouble::State).is_none();
+        let completed = todos_ok && state_ok && side_ok && boards_ok && schedules_ok && !needs_archive;
+        if completed {
             crate::origins::complete_handover(from, copy, leg_id);
         }
 
@@ -218,6 +305,7 @@ impl Engine {
                 r.archives_changed(&harness::accounts_of(&self.cfg, r.harness()), &look);
             }
         }
+        (leg_id, completed)
     }
 }
 
@@ -269,6 +357,30 @@ mod tests {
         assert_eq!(engine.seen.pinned, vec!["claude:claude:first", copy, "claude:claude:last"]);
         assert_eq!(engine.seen.labels_of(copy), &["l-release".to_string()]);
         assert_eq!(engine.todos.todos[0].primary.as_ref().map(|p| p.session.as_str()), Some(copy));
+
+        // Finding 2 (PR #507): Unsaved `Trouble::Todos` or `todos_unreadable` (even with an empty
+        // in-memory list where `todos_changed == false`) MUST keep handover incomplete until clear!
+        engine.set_trouble(Trouble::Todos, Some("disk full".into()));
+        assert!(engine.trouble(Trouble::Todos).is_some());
+        let mut unreadable_engine = Engine::new(Box::new(|_| {}), channel().0, Arc::default());
+        unreadable_engine.todos_unreadable = true;
+        let (empty_changed, _) = unreadable_engine.hand_over_engine_state(&lanes, from, copy, false, false, now + 200);
+        assert!(!empty_changed);
+        let todos_ok_when_unreadable = !unreadable_engine.todos_unreadable && unreadable_engine.trouble(Trouble::Todos).is_none();
+        assert!(!todos_ok_when_unreadable, "unreadable todos.json must never pass handover completion even when todos_changed is false");
+
+        // Finding 4 (PR #507): `HandoverTracker` enforces one-shot archive worker spawning and
+        // backoff between retries when another store keeps failing.
+        let mut tracker = HandoverTracker::default();
+        let t0 = Instant::now();
+        assert!(tracker.try_start_archive(42));
+        assert!(!tracker.try_start_archive(42), "second publish must not start a second archive worker");
+        tracker.note_pending(42, t0);
+        assert!(!tracker.should_retry(42, t0 + Duration::from_secs(1)), "must back off before HANDOVER_RETRY_BACKOFF");
+        assert!(tracker.should_retry(42, t0 + HANDOVER_RETRY_BACKOFF));
+        tracker.finish_archive(42);
+        assert!(tracker.should_retry(42, t0 + Duration::from_millis(10)), "finishing archive permits immediate completion pass");
+        tracker.note_completed(42);
     }
 
     #[test]
@@ -402,14 +514,30 @@ mod tests {
             "hosted Antigravity without confirmed ACP default option asks, so moving to bypass must escalate"
         );
         let _ = crate::acp::with_held_running_for_test("agy-auto", &agy_hosted_default.key, || {
-            // Live ACP session has empty `options` (no `"mode"` option), even though board shows `id: "default"`:
-            // `acp::auto_allows` receives `None`, so it asks and moving to bypass `b` must escalate!
+            // Loaded ACP worker with empty `options` (no `"mode"` option): `acp::auto_allows`
+            // receives `None` and asks, so moving FROM it to bypass `b` escalates and moving INTO
+            // it from asking `a` is Safe.
             assert_eq!(
                 escalates_permissions(&cfg, &agy_board, &empty_archived, &agy_hosted_default.key, &b.key),
                 Escalation::Escalates,
-                "live hosted Antigravity with missing ACP mode option must match acp::auto_allows"
+                "loaded hosted Antigravity with missing ACP mode option asks"
+            );
+            assert_eq!(
+                escalates_permissions(&cfg, &agy_board, &empty_archived, &a.key, &agy_hosted_default.key),
+                Escalation::Safe,
+                "loaded hosted Antigravity with missing ACP mode option asks instead of auto-allowing"
             );
             true
+        });
+        // Finding 13 (PR #507): Unloaded hosted session restored from `Remembered` (`loaded: false`,
+        // `options: []`) with `toolPermission: "always-proceed"` MUST stay `Unknown` as a
+        // destination until its worker resumes and reports its actual mode!
+        crate::acp::with_unloaded_hosted_for_test("agy-auto", &agy_hosted_missing_opt.key, || {
+            assert_eq!(
+                escalates_permissions(&cfg, &agy_board, &empty_archived, &a.key, &agy_hosted_missing_opt.key),
+                Escalation::Unknown,
+                "unloaded remembered Antigravity session with always-proceed must NOT classify as Safe before load"
+            );
         });
         let _ = std::fs::remove_dir_all(&agy_dir);
 

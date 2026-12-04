@@ -67,11 +67,55 @@ pub(super) enum AsideAnswer {
     },
 }
 
+/// Lightweight file metadata stamp `(len, mtime_ms)` captured outside the RPC writer lock so
+/// pre-write guards never walk session directories or reparse full rollouts while holding it.
+fn file_stamp(path: &std::path::Path) -> Option<(u64, i64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = crate::util::mtime_ms(path).unwrap_or(0);
+    Some((meta.len(), mtime))
+}
+
+/// Fast pre-write check executed under the RPC writer lock or `TURN_SYNC`:
+/// - `origins::moves_revision() == expected_rev` (single atomic load, zero `origins.json` I/O)
+/// - Fast path: `stat(path) == expected_stamp` (microseconds, zero reads)
+/// - Delta path: if the rollout grew slightly since validation, inspects ONLY the newly appended
+///   bytes and aborts if a new aside question or turn-completion event appeared.
+fn aside_write_guard_ok(expected_rev: u64, path: Option<&std::path::Path>, expected_stamp: Option<(u64, i64)>) -> bool {
+    if crate::origins::moves_revision() != expected_rev {
+        return false;
+    }
+    let (Some(path), Some((old_len, old_mtime))) = (path, expected_stamp) else {
+        return true;
+    };
+    let Some((new_len, new_mtime)) = file_stamp(path) else {
+        return false;
+    };
+    if new_len == old_len && new_mtime == old_mtime {
+        return true;
+    }
+    if new_len < old_len {
+        return false;
+    }
+    let delta = new_len - old_len;
+    // Cap delta read under the writer lock; a huge burst aborts cleanly so outer revalidation runs.
+    if delta > 64 * 1024 {
+        return false;
+    }
+    let Some(text) = crate::util::read_range(path, old_len, new_len) else {
+        return false;
+    };
+    !text.contains("request_user_input")
+        && !text.contains("ask_user_question")
+        && !text.contains("task_complete")
+        && !text.contains("turn_aborted")
+}
+
 /// Answers an async aside question (`id`) with a message from a side conversation or held outbox
-/// entry (`formatted` carries its sender byline for both `acp::steer_aside` and the live-only
-/// `acp::send_live` fallback when the live turn has already settled), revalidating the aside
+/// entry (`formatted` carries its sender byline for both `acp::steer_aside_if` and the live-only
+/// `acp::send_live_if` fallback when the live turn has already settled), revalidating the aside
 /// question ID, blocking pending state, live adapter status, and `check_exact` INSIDE
-/// `send::at_the_box(key)` immediately before committing each delivery path.
+/// `send::at_the_box(key)` and validating a lightweight revision + file-stamp guard at the RPC
+/// writer and `TURN_SYNC` commit boundaries without walking directories or reparsing rollouts.
 pub(super) fn answer_saying(
     engine: &Handle,
     key: &str,
@@ -82,7 +126,8 @@ pub(super) fn answer_saying(
 ) -> Result<AsideAnswer, String> {
     let cfg = cfg()?;
     let board = engine.board();
-    let (_, account) = harness::find(&board, &cfg, key).map_err(words)?;
+    let (session, account) = harness::find(&board, &cfg, key).map_err(words)?;
+    let record_path = harness::adapter(session.harness).aside_record_path(&harness::Ctx { account: &account }, session);
     let check_aside = || {
         let b = engine.board();
         let Ok((s, acct)) = harness::find(&b, &cfg, key) else { return Some(Err(anyhow::anyhow!("That session isn't on the board any more."))) };
@@ -94,8 +139,13 @@ pub(super) fn answer_saying(
         let (b, archived) = engine.snapshot();
         crate::engine::escalates_permissions(&cfg, &b, &archived, from, copy)
     };
-    let still_asking = || {
-        check_aside().is_some_and(|r| r.is_ok()) && check_exact().is_ok()
+    let guard_snap = std::cell::Cell::new((crate::origins::moves_revision(), record_path.as_deref().and_then(file_stamp)));
+    let refresh_guard = || {
+        guard_snap.set((crate::origins::moves_revision(), record_path.as_deref().and_then(file_stamp)));
+    };
+    let pre_write = || {
+        let (rev, stamp) = guard_snap.get();
+        aside_write_guard_ok(rev, record_path.as_deref(), stamp)
     };
     answer_saying_with(
         &has_blocking,
@@ -105,8 +155,14 @@ pub(super) fn answer_saying(
         check_exact,
         &escalates,
         |f| send::at_the_box(key, f),
-        |text| acp::steer_aside_if(key, text, &still_asking),
-        |text| acp::send_live(&account, key, text, acp::QueueAuthor::from_sender(sender)),
+        |text| {
+            refresh_guard();
+            acp::steer_aside_if(key, text, &pre_write)
+        },
+        |text| {
+            refresh_guard();
+            acp::send_live_if(&account, key, text, acp::QueueAuthor::from_sender(sender), &pre_write)
+        },
     )
 }
 
@@ -178,7 +234,14 @@ fn answer_saying_with(
         }
         match classify_aside_delivery(send_live(&expanded), escalates)? {
             Some(outcome) => Ok(outcome),
-            None => Ok(AsideAnswer::Stopped),
+            None => {
+                // `send_live_if` may have aborted under `TURN_SYNC` because a newer question or
+                // move arrived (or another turn began): classify the actual current state cleanly.
+                if let Some(after) = revalidate_aside(has_blocking_pending, check_aside, is_live, check_exact, escalates)? {
+                    return Ok(after);
+                }
+                Ok(AsideAnswer::Stopped)
+            }
         }
     })
 }
@@ -553,5 +616,60 @@ mod tests {
         .unwrap();
         assert_eq!(prewrite_outcome, AsideAnswer::Stale);
         assert!(!wire_wrote && !live_sent, "pre-write question replacement must abort before wire write and skip send_live");
+
+        // Finding 14 (PR #507): Question replaced while `send_live_if` waited on `TURN_SYNC` ->
+        // `send_live` aborts (`Ok(None)`), and `answer_saying_with` revalidates and returns `Stale`
+        // (NOT `Stopped`) without committing A's answer as ordinary text!
+        let active_q3 = std::sync::Arc::new(std::sync::Mutex::new("q-A".to_string()));
+        let q3_check = active_q3.clone();
+        let check_aside3 = || {
+            if *q3_check.lock().unwrap() == "q-A" {
+                Some(Ok("decline".into()))
+            } else {
+                Some(Err(anyhow::anyhow!("It isn't asking that any more.")))
+            }
+        };
+        let q3_live = active_q3.clone();
+        let live_wait_outcome = answer_saying_with(
+            &|| false,
+            &check_aside3,
+            &|| true,
+            "Answer for A",
+            &|| Ok(()),
+            &|_, _| crate::engine::Escalation::Unknown,
+            |f| f(),
+            |_| Ok(None),
+            |_| {
+                // Simulate question B replacing question A while `send_live_if` waited on `TURN_SYNC`.
+                *q3_live.lock().unwrap() = "q-B".into();
+                Ok(None)
+            },
+        )
+        .unwrap();
+        assert_eq!(live_wait_outcome, AsideAnswer::Stale, "question replacement during send_live TURN_SYNC wait must return Stale");
+
+        // Finding 15 (PR #507): Lightweight `aside_write_guard_ok` validates revision + rollout
+        // file stamp/delta without walking directories or reparsing the rollout.
+        let dir = crate::store::test_dir("aside-write-guard");
+        let rollout = dir.join("rollout.jsonl");
+        std::fs::write(&rollout, "{\"type\":\"event_msg\",\"payload\":{\"type\":\"request_user_input\",\"id\":\"q-A\"}}\n").unwrap();
+        let rev = crate::origins::moves_revision();
+        let stamp = file_stamp(&rollout);
+        assert!(aside_write_guard_ok(rev, Some(&rollout), stamp), "unchanged rev and file stamp must pass fast path");
+        assert!(!aside_write_guard_ok(rev.wrapping_add(1), Some(&rollout), stamp), "changed origins revision must abort without disk I/O");
+        // Harmless streaming append passes; appended new question aborts.
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&rollout).unwrap();
+            writeln!(f, "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"agent_message\",\"message\":\"thinking\"}}}}").unwrap();
+        }
+        assert!(aside_write_guard_ok(rev, Some(&rollout), stamp), "harmless streaming append should not spuriously abort");
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&rollout).unwrap();
+            writeln!(f, "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"request_user_input\",\"id\":\"q-B\"}}}}").unwrap();
+        }
+        assert!(!aside_write_guard_ok(rev, Some(&rollout), stamp), "new aside question appended to rollout must abort pre-write");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

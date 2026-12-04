@@ -509,9 +509,13 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
     if let Some(copy) = &started.key {
         let copy_claim = crate::send::note_waking(copy);
         let was_pinned = board.pinned.iter().any(|k| k == key);
-        if let Err(e) = crate::origins::write_handoff(copy, key, !ask.keep, Some(s.last_activity), true, was_pinned) {
-            eprintln!("Couldn't note handoff from {key} to {copy}: {e:#}");
-        }
+        crate::origins::write_handoff(copy, key, !ask.keep, Some(s.last_activity), true, was_pinned).map_err(|e| {
+            anyhow::anyhow!(
+                "Its copy started under {} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}",
+                target.name,
+                s.title
+            )
+        })?;
         if let Some(c) = copy_claim {
             c.keep();
         }

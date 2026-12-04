@@ -965,16 +965,18 @@ fn follow_in_ids(path: &Path, from: &str, copy: &str) -> Result<Vec<String>> {
 
 /// Moves every side conversation of session `from` (kept on disk, open, or closing) over to
 /// `copy`, so side Q&As travel with a moved session instead of staying on its archived stub.
-pub fn follow(from: &str, copy: &str) {
+/// Returns `Err` if persisting the re-keyed disk store failed so handover recovery can retry.
+pub fn follow(from: &str, copy: &str) -> Result<()> {
     let path = KEEPS.load(Ordering::Relaxed).then(store_path);
-    follow_with_path(from, copy, path.as_deref());
+    follow_with_path(from, copy, path.as_deref())
 }
 
-fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) {
+fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) -> Result<()> {
     if from.is_empty() || copy.is_empty() || from == copy {
-        return;
+        return Ok(());
     }
     let mut any = false;
+    let mut disk_err: Option<anyhow::Error> = None;
     {
         // Lock strictly `persist()` -> `state()` (matching `forget_with_path_hook`) so a move
         // cannot slip between `forget`'s ownership check and its closing/disk cleanup.
@@ -1040,7 +1042,10 @@ fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) {
                     any = true;
                 }
                 Ok(_) => {}
-                Err(e) => eprintln!("Couldn't move side conversations from {from} to {copy}: {e:#}"),
+                Err(e) => {
+                    eprintln!("Couldn't move side conversations from {from} to {copy}: {e:#}");
+                    disk_err = Some(e);
+                }
             }
         }
         for id in moved_ids {
@@ -1051,6 +1056,10 @@ fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) {
     }
     if any {
         changed();
+    }
+    match disk_err {
+        Some(e) => Err(e),
+        None => Ok(()),
     }
 }
 
@@ -2331,7 +2340,7 @@ mod tests {
         // Move the session: `follow` rekeys the side conversation to `new_key`, clears pre-move
         // `pending_id`, and keeps the running copy's secret valid for `old_key` (which its prompt
         // still tells it to message) as well as `new_key`.
-        follow(old_key, new_key);
+        follow(old_key, new_key).unwrap();
         assert_eq!(sent_by_copy(old_key, &secret).as_deref(), Some(side.id.as_str()));
         assert_eq!(sent_by_copy(new_key, &secret).as_deref(), Some(side.id.as_str()));
         assert_eq!(sent_by_copy("claude:other:unrelated", &secret), None);
@@ -2380,7 +2389,7 @@ mod tests {
 
         // Move the session while turn 1 is still in flight; `heard` callbacks must resolve the
         // moved open copy by its stable process id so both turns complete under `new_key`.
-        follow(old_key, new_key);
+        follow(old_key, new_key).unwrap();
         assert!(get(old_key).is_none());
         assert!(get(new_key).is_some_and(|s| s.running));
 
@@ -2430,8 +2439,8 @@ mod tests {
             let k = kept.expect("finished turn produces Kept");
             assert_eq!(k.key, old_key, "callback cloned Kept before follow ran");
             // Simulate `follow` + `follow_in` finishing in the gap between unlocking `state()` and writing `sides.json`.
-            follow_with_path(old_key, mid_key, Some(&path));
-            follow_with_path(mid_key, new_key, Some(&path));
+            follow_with_path(old_key, mid_key, Some(&path)).unwrap();
+            follow_with_path(mid_key, new_key, Some(&path)).unwrap();
             keep_at(&path, k).unwrap();
         });
         assert!(past_in(&path, old_key).is_empty(), "moved conversation must not be written under archived source");
@@ -2446,7 +2455,7 @@ mod tests {
         stopped_with_keep(proc_id, "eof", |kept| {
             let k = kept.expect("stopped produces Kept");
             assert_eq!(k.key, new_key);
-            follow_with_path(new_key, final_key, Some(&path));
+            follow_with_path(new_key, final_key, Some(&path)).unwrap();
             keep_at(&path, k).unwrap();
         });
         assert!(past_in(&path, new_key).is_empty(), "exit callback must not write back under pre-move key");
@@ -2486,7 +2495,7 @@ mod tests {
         close(old_key);
         assert!(state().closing.iter().any(|o| o.side.id == side_a.id && o.side.key == old_key));
         keep_at(&path, Kept { id: side_a.id.clone(), key: old_key.into(), title: "A".into(), started_at: 1, last_at: 2, turns: vec![Turn { question: "from A".into(), answer: "ok".into(), done: true, error: None, tool: None, tools: vec![], at: 1 }], answering: false, answered_at: None }).unwrap();
-        follow_with_path(old_key, new_key, Some(&path));
+        follow_with_path(old_key, new_key, Some(&path)).unwrap();
         assert!(state().closing.iter().any(|o| o.side.id == side_a.id && o.side.key == new_key));
 
         forget_with_path(&path, old_key, &side_a.id).unwrap();
@@ -2502,7 +2511,7 @@ mod tests {
         forget_with_path(&path, old_key, id_b).unwrap();
         assert!(past_in(&path, new_key).iter().any(|k| k.id == id_b), "conversation created on B after move must stay untouched");
 
-        follow_with_path(new_key, old_key, Some(&path));
+        follow_with_path(new_key, old_key, Some(&path)).unwrap();
         keep_at(
             &path,
             Kept {
@@ -2556,7 +2565,7 @@ mod tests {
                 "persist() must remain locked between ownership check and cleanup"
             );
             let h = std::thread::spawn(move || {
-                follow_with_path(race_old, race_new, Some(&follow_path));
+                follow_with_path(race_old, race_new, Some(&follow_path)).unwrap();
             });
             follow_handle_tx.send(h).unwrap();
         })
@@ -2565,6 +2574,25 @@ mod tests {
         assert!(!state().closing.iter().any(|o| o.side.id == race_side.id), "closing copy must be stopped despite concurrent follow");
         assert!(past_in(&path, race_old).iter().all(|k| k.id != race_side.id), "record on old key must be deleted");
         assert!(past_in(&path, race_new).iter().all(|k| k.id != race_side.id), "record must not survive on moved key");
+
+        // Finding 3 (PR #507): `follow_with_path` propagates disk parse/write failure so handover
+        // stays pending, and repairing `sides.json` lets replay finish the transfer!
+        let retry_path = dir.join("sides-retry.json");
+        std::fs::write(&retry_path, "{corrupt json").unwrap();
+        assert!(follow_with_path("claude:one:fail-a", "codex:two:fail-b", Some(&retry_path)).is_err(), "corrupt sides.json must propagate Err");
+        let kept_fail = Kept {
+            id: "side-retry-1".into(),
+            key: "claude:one:fail-a".into(),
+            title: "Retry".into(),
+            started_at: 10,
+            last_at: 20,
+            turns: vec![],
+            answering: false,
+            answered_at: None,
+        };
+        std::fs::write(&retry_path, serde_json::to_string(&vec![kept_fail]).unwrap()).unwrap();
+        follow_with_path("claude:one:fail-a", "codex:two:fail-b", Some(&retry_path)).unwrap();
+        assert!(past_in(&retry_path, "codex:two:fail-b").iter().any(|k| k.id == "side-retry-1"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
