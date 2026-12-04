@@ -628,7 +628,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             <Reply
               session={copy?.session ?? s}
               terminal={terminal}
-              deviceName={device?.name}
+              device={device}
               runIn={folder ?? undefined}
               runsUnder={runsOwn}
               onOpen={openIt}
