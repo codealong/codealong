@@ -20,16 +20,15 @@ pub(super) fn record_owner(h: &mut Hosted, asked_at: i64) {
     h.permission_owners.insert(asked_at, owner);
 }
 
-/// Whether permission `asked_at` is an out-of-turn / autonomous request (either recorded with
-/// `owner == None`, belonging to a different/settled turn, or answered outside an active prompt turn).
+/// Whether permission `asked_at` is an out-of-turn / autonomous request: honors the owner
+/// recorded when the request arrived (`Some(None)` = out-of-turn, `Some(Some(_))` = owned by a
+/// prompt turn even if the adapter settles that prompt immediately after receiving our reply),
+/// falling back to `!h.in_prompt_turn()` only for legacy synthetic test fixtures without an owner.
 pub(super) fn is_out_of_turn(h: &Hosted, asked_at: i64) -> bool {
-    if !h.in_prompt_turn() {
-        return true;
-    }
     match h.permission_owners.get(&asked_at) {
         Some(None) => true,
-        Some(Some(owner)) => !h.turn.as_ref().is_some_and(|cur| cur.is(owner)),
-        None => false,
+        Some(Some(_)) => false,
+        None => !h.in_prompt_turn(),
     }
 }
 
@@ -176,9 +175,11 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
         let Some(h) = st.sessions.get_mut(&key) else { return };
         // After the one before it, in the same millisecond and across reconnections too.
         let asked_at = next_asked_at(h.permissions.last().map_or(0, |p| p.asked_at + 1));
-        record_owner(h, asked_at);
         h.permissions.push(Permission { rpc, tool_call, label, input, options, plan, answering: false, asked_at, form: None });
+        // Linearize against any held `Claim::try_send(true)` BEFORE reading `in_prompt_turn()` so
+        // the permission either blocks the waiting prompt (owner = None) or sees SENT (owner = turn).
         h.sync_prompt_blocked();
+        record_owner(h, asked_at);
         h.in_prompt_turn().then_some(h.since)
     };
     if let Some(b) = began {
@@ -209,9 +210,9 @@ pub(super) fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Valu
         let Some(h) = st.sessions.get_mut(&key) else { return };
         let asked_at = next_asked_at(h.permissions.last().map_or(0, |p| p.asked_at + 1));
         let (tool_call, label, input) = (forms::id_of(&rpc), form.label(), form.says());
-        record_owner(h, asked_at);
         h.permissions.push(Permission { rpc, tool_call, label, input, options: Vec::new(), plan: false, answering: false, asked_at, form: Some(form) });
         h.sync_prompt_blocked();
+        record_owner(h, asked_at);
         h.in_prompt_turn().then_some(h.since)
     };
     if let Some(b) = began {
@@ -236,7 +237,7 @@ pub(super) fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
         h.sync_prompt_blocked();
         let sync = h.in_prompt_turn().then(|| (key.clone(), h.since));
         let resume_key = if !h.running && !h.autonomous_busy && h.permissions.is_empty() {
-            if super::handover::has_idle_work(h) {
+            if super::handover::has_idle_work(h) || h.close_after_turn {
                 Some(key.clone())
             } else {
                 super::handover::clear_idle_if_empty_locked(key, h);

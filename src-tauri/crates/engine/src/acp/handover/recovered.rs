@@ -219,47 +219,103 @@ pub(in crate::acp) fn clear_idle_if_empty_locked(key: &str, h: &mut Hosted) {
     }
 }
 
+#[cfg(test)]
+static ON_IDLE_RECHECK_HOOK: OnceLock<Mutex<HashMap<String, Box<dyn FnOnce() + Send>>>> = OnceLock::new();
+
+#[cfg(test)]
+pub(in crate::acp) fn set_on_idle_recheck_hook(key: String, hook: Option<Box<dyn FnOnce() + Send>>) {
+    let mut map = ON_IDLE_RECHECK_HOOK.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    match hook {
+        Some(h) => {
+            map.insert(key, h);
+        }
+        None => {
+            map.remove(&key);
+        }
+    }
+}
+
 /// Coalesces off-reader idle-dispatch re-evaluations by session key through `throttle::background`
 /// so repeated permission withdrawals never spawn unbounded OS threads, never rescan unrelated
-/// sibling sessions, and always release worker ownership on thread-start failure or panic while
-/// preserving pending keys for retry.
+/// sibling sessions, keep the active key recoverable until completion, and re-kick remaining keys
+/// with bounded retry if a worker panics or fails to spawn.
 pub(in crate::acp) fn schedule_idle_recheck(key: String) {
-    static QUEUE: OnceLock<Mutex<(Vec<String>, bool)>> = OnceLock::new();
-    let q = QUEUE.get_or_init(|| Mutex::new((Vec::new(), false)));
-    let spawn = {
-        let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
-        if !g.0.contains(&key) {
-            g.0.push(key);
+    struct RecheckQueue {
+        keys: Vec<(String, u8)>,
+        running: bool,
+    }
+    static QUEUE: OnceLock<Mutex<RecheckQueue>> = OnceLock::new();
+    const MAX_RETRIES: u8 = 1;
+
+    fn kick(q: &'static Mutex<RecheckQueue>, spawn_budget: u8) {
+        let should_spawn = {
+            let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
+            if g.running || g.keys.is_empty() {
+                false
+            } else {
+                g.running = true;
+                true
+            }
+        };
+        if !should_spawn {
+            return;
         }
-        if g.1 {
-            false
-        } else {
-            g.1 = true;
-            true
-        }
-    };
-    if spawn {
         crate::throttle::background(
             "codealong-acp-idle-recheck",
             move || loop {
                 let next = {
                     let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
-                    if g.0.is_empty() {
-                        g.1 = false;
-                        return;
+                    match g.keys.first() {
+                        Some((k, _)) => k.clone(),
+                        None => {
+                            g.running = false;
+                            return;
+                        }
                     }
-                    g.0.remove(0)
                 };
+                #[cfg(test)]
+                if let Some(f) = ON_IDLE_RECHECK_HOOK
+                    .get()
+                    .and_then(|m| m.lock().unwrap_or_else(|e| e.into_inner()).remove(&next))
+                {
+                    f();
+                }
                 on_close_finished(&next);
+                let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
+                if g.keys.first().is_some_and(|(k, _)| k == &next) {
+                    g.keys.remove(0);
+                }
             },
             move |res| {
                 if res.is_none() {
-                    let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
-                    g.1 = false;
+                    let retry_more = {
+                        let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some((_, attempts)) = g.keys.first_mut() {
+                            if *attempts < MAX_RETRIES {
+                                *attempts += 1;
+                            } else {
+                                g.keys.remove(0);
+                            }
+                        }
+                        g.running = false;
+                        !g.keys.is_empty()
+                    };
+                    if retry_more && spawn_budget > 0 {
+                        kick(q, spawn_budget - 1);
+                    }
                 }
             },
         );
     }
+
+    let q = QUEUE.get_or_init(|| Mutex::new(RecheckQueue { keys: Vec::new(), running: false }));
+    {
+        let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.keys.iter().any(|(k, _)| k == &key) {
+            g.keys.push((key, 0));
+        }
+    }
+    kick(q, 2);
 }
 
 /// Transitions `key`'s dispatch record to `DispatchPhase::Waiting` while holding `state()`
@@ -1277,13 +1333,33 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
 
 /// Resumes any idle dispatch parked for `key` once `finish_close` clears `TearDown::Closing`.
 pub(in crate::acp) fn on_close_finished(key: &str) {
-    let action = {
+    let (action, deferred_close) = {
         let _sync = remember::lock_turn_sync();
         let mut st = state();
         let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-        evaluate_idle_dispatch_locked(&mut st, &mut map, key, None, None, true, false)
+        let action = evaluate_idle_dispatch_locked(&mut st, &mut map, key, None, None, true, false);
+        let close = if matches!(action, IdleAction::None)
+            && !map.contains_key(key)
+            && st.sessions.get(key).is_some_and(|h| {
+                !h.running && !h.autonomous_busy && h.permissions.is_empty() && h.cancelling == 0 && !h.teardown.is_active() && h.close_after_turn
+            })
+        {
+            if let Some(h) = st.sessions.get_mut(key) {
+                h.close_after_turn = false;
+            }
+            crate::acp::release::claim_close(&mut st, key)
+        } else {
+            None
+        };
+        (action, close)
     };
-    execute_idle_action(action);
+    if let Some((ag, id)) = deferred_close {
+        if let Err(e) = crate::acp::release::finish_close(&ag, key, &id) {
+            eprintln!("codealong: couldn't close {key} after blocker cleared: {e:#}");
+        }
+    } else {
+        execute_idle_action(action);
+    }
 }
 
 fn default_account_lookup(key: &str, acct: &str) -> anyhow::Result<crate::config::AccountCfg> {

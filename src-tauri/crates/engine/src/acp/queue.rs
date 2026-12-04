@@ -773,17 +773,66 @@ fn rollback_failed_turn_start(
     }
 }
 
+#[cfg(test)]
+static BEFORE_REPARK_BLOCKED_HOOK: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Box<dyn FnOnce() + Send>>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(super) fn set_before_repark_blocked_hook(key: String, hook: Option<Box<dyn FnOnce() + Send>>) {
+    let mut map = BEFORE_REPARK_BLOCKED_HOOK
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match hook {
+        Some(f) => {
+            map.insert(key, f);
+        }
+        None => {
+            map.remove(&key);
+        }
+    }
+}
+
 /// Reparks a held `starting_prompt` back to the head of `priority_next` or `queue` (preserving
-/// its original ID and priority) and transitions the session to `DispatchPhase::Waiting` when an
-/// out-of-turn permission or autonomous turn opened before `session/prompt` was written.
-fn repark_starting_locked(key: &str, h: &mut Hosted) {
+/// its original ID, priority, and before-prompt vs after-prompt switch bindings without
+/// overwriting a newer own-PR review that arrived meanwhile) and transitions the session to
+/// `DispatchPhase::Waiting` when an out-of-turn blocker prevented writing `session/prompt`.
+/// Returns whether the blocker has already cleared (so the caller must schedule an immediate wake).
+fn repark_starting_locked(key: &str, h: &mut Hosted) -> bool {
+    let mut reparked_id = None;
+    let mut superseded_by_newer = false;
     if let Some(sp) = h.starting_prompt.take() {
-        let target = if sp.priority { &mut h.priority_next } else { &mut h.queue };
-        prepend_priority_entry_into(target, sp.msg);
+        let newer_pr_exists = review_pr_key(&sp.msg).is_some_and(|pk| {
+            h.priority_next.iter().any(|m| review_pr_key(m).as_deref() == Some(pk.as_str()))
+                || h.queue.iter().any(|m| review_pr_key(m).as_deref() == Some(pk.as_str()))
+        });
+        if newer_pr_exists {
+            superseded_by_newer = true;
+        } else {
+            reparked_id = Some(sp.msg.id.clone());
+            let target = if sp.priority { &mut h.priority_next } else { &mut h.queue };
+            target.insert(0, sp.msg);
+        }
         for d in sp.deferred_returned {
             if !h.returned.iter().any(|e| e.id == d.id) {
                 h.returned.push(d);
             }
+        }
+    }
+    if let Some(pid) = reparked_id {
+        // Switches selected while `sp` was starting (or promoted by `commit_prompt_started` before
+        // write rejection) belong AFTER `sp`, while `inherited_switch` belongs BEFORE `sp`.
+        let after_m = h.pending_model.take().map(|v| super::options::BoundSwitch { prompt_id: pid.clone(), value: v });
+        let after_e = h.pending_effort.take().map(|v| super::options::BoundSwitch { prompt_id: pid, value: v });
+        if after_m.is_some() || after_e.is_some() {
+            let mut after = h.after_prompt_switch.take().unwrap_or_default();
+            if let Some(m) = after_m {
+                after.model_bound = Some(m);
+            }
+            if let Some(e) = after_e {
+                after.effort_bound = Some(e);
+            }
+            h.after_prompt_switch = (!after.is_empty()).then_some(after);
         }
     }
     if h.pending_model.is_none() {
@@ -792,37 +841,48 @@ fn repark_starting_locked(key: &str, h: &mut Hosted) {
     if h.pending_effort.is_none() {
         h.pending_effort = h.inherited_switch.1.take();
     }
+    if superseded_by_newer {
+        super::options::reconcile_after_prompt_switch(h);
+    }
     h.set_phase(super::Phase::Idle);
     (h.turn, h.prompt_id, h.inherited_switch, h.inherited_applying) = (None, None, (None, None), false);
     h.queue_gen = h.queue_gen.wrapping_add(1);
     super::handover::park_waiting_idle_dispatch_locked(key, h, None);
+    !h.autonomous_busy && h.permissions.is_empty()
 }
 
-/// Reparks a held `starting_prompt` if `try_start_request_if_watched`'s `wanted()` declined the
-/// write because an out-of-turn permission or autonomous turn opened right after
-/// `mark_starting_in_flight` (before `Claim::send()` won and while `turn` wasn't stopped).
+/// Reparks a held `starting_prompt` when `Claim::try_send(true)` atomically declined the write
+/// into `Claim::PARKED` because an out-of-turn blocker was set before `session/prompt` was
+/// written. Always restores the unsent prompt, persists queue + `TurnMark::Done` atomically, and
+/// re-schedules idle dispatch if the blocker cleared while transitioning.
 pub(super) fn repark_blocked_starting(key: &str, turn: &Claim, began: Option<i64>) -> bool {
-    if turn.stopped() {
+    if !turn.is_parked() {
         return false;
     }
+    #[cfg(test)]
+    if let Some(f) = BEFORE_REPARK_BLOCKED_HOOK
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(key)
+    {
+        f();
+    }
     let sync = lock_turn_sync();
-    let reparked = {
+    let (reparked, should_wake) = {
         let mut st = state();
-        st.sessions
-            .get_mut(key)
-            .filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn)) && h.starting_prompt.as_ref().is_some_and(|sp| sp.held) && (h.autonomous_busy || !h.permissions.is_empty()))
-            .is_some_and(|h| {
-                repark_starting_locked(key, h);
-                true
-            })
+        match st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn)) && h.starting_prompt.as_ref().is_some_and(|sp| sp.held)) {
+            Some(h) => (true, repark_starting_locked(key, h)),
+            None => (false, false),
+        }
     };
     if reparked {
-        note_queue_locked(&sync, key);
-        if let Some(b) = began {
-            note_turn_locked(&sync, key, b, TurnMark::Done);
-        }
+        super::remember::note_queue_and_turn_locked(&sync, key, began.map(|b| (b, TurnMark::Done)));
         drop(sync);
         notify(Change::Board);
+        if should_wake {
+            super::handover::schedule_idle_recheck(key.to_string());
+        }
     }
     reparked
 }
@@ -831,15 +891,15 @@ pub(super) fn repark_blocked_starting(key: &str, turn: &Claim, began: Option<i64
 /// FIFO `queue` into rollback-safe transient `returned`) and `TurnMark::Active` in one checked
 /// `store::change` before `start_request_if("session/prompt")` writes to the pipe. Returns
 /// `Ok(None)` if a held prompt was reparked behind a newly opened permission/autonomous turn,
-/// `Ok(Some((owner, held)))` when ready to write `session/prompt`, or `Err` on persistence failure.
+/// `Ok(Some(is_held))` when ready to write `session/prompt`, or `Err` on persistence failure.
 pub(super) fn mark_starting_in_flight(
     key: &str,
     turn: &Claim,
     began: Option<i64>,
     direct: Option<(&str, Option<QueueAuthor>)>,
-) -> Result<Option<(std::sync::Arc<super::options::ConfigOwner>, bool)>> {
+) -> Result<Option<bool>> {
     let sync = lock_turn_sync();
-    let (write, must_succeed, owner_and_held, reparked) = {
+    let (write, must_succeed, held_opt, reparked, should_wake) = {
         let mut st = state();
         if super::handover::is_idle_dispatch_carried(key) {
             bail!("Codealong is updating its server.");
@@ -849,8 +909,8 @@ pub(super) fn mark_starting_in_flight(
         };
         let is_held = h.starting_prompt.as_ref().is_some_and(|sp| sp.held && sp.claim.as_ref().is_none_or(|c| c.is(turn)));
         if is_held && (h.autonomous_busy || !h.permissions.is_empty()) {
-            repark_starting_locked(key, h);
-            (None, false, None, true)
+            let wake = repark_starting_locked(key, h);
+            (None, false, None, true, wake)
         } else {
             let marked = if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
                 sp.in_flight = true;
@@ -861,16 +921,16 @@ pub(super) fn mark_starting_in_flight(
             let recovering = h.recovering_cut.is_some();
             let must = marked || recovering || !h.priority_next.is_empty() || !h.queue.is_empty();
             h.sync_prompt_blocked();
-            (queue_write_for(key, h, None, None), must, Some((std::sync::Arc::clone(&h.config_owner.0), is_held)), false)
+            (queue_write_for(key, h, None, None), must, Some(is_held), false, false)
         }
     };
     if reparked {
-        note_queue_locked(&sync, key);
-        if let Some(b) = began {
-            note_turn_locked(&sync, key, b, TurnMark::Done);
-        }
+        super::remember::note_queue_and_turn_locked(&sync, key, began.map(|b| (b, TurnMark::Done)));
         drop(sync);
         notify(Change::Board);
+        if should_wake {
+            super::handover::schedule_idle_recheck(key.to_string());
+        }
         return Ok(None);
     }
     if let Some(w) = write.as_ref() {
@@ -902,7 +962,7 @@ pub(super) fn mark_starting_in_flight(
         });
     }
     super::handover::clear_active_idle_dispatch_for_turn(key, turn);
-    Ok(owner_and_held)
+    Ok(held_opt)
 }
 
 /// Handles a proven zero-byte `session/prompt` write failure (`wrote_any == false`) for a
@@ -3475,9 +3535,10 @@ done
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
 
-    /// PR #505 review #11: Parking a cold idle dispatch behind an open permission must NOT freeze a
-    /// stale `AccountCfg` snapshot in `IDLE_DISPATCHES`. If the account is disabled before the
-    /// permission withdraws, the wakeup re-reads live config and refuses to start the disabled adapter.
+    /// PR #505 review #11 & PR #509 review #15: Parking a cold idle dispatch behind an open
+    /// permission AFTER the first lookup returned an enabled account must NOT freeze a stale
+    /// `AccountCfg` snapshot in `IDLE_DISPATCHES`. On permission withdrawal, a SECOND lookup runs,
+    /// observes `disabled = true`, and refuses to start the disabled adapter.
     #[test]
     fn cold_idle_dispatch_rechecks_live_account_enabled_after_permission_withdrawal() {
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
@@ -3498,6 +3559,10 @@ done
         let base_cfg = super::super::tests::test_account_with_acp(acct, "antigravity", &format!("sh '{}'", script_path.display()));
         let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let enabled_lookup = Arc::clone(&enabled);
+        let lookup_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let lookup_calls_c = Arc::clone(&lookup_calls);
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
 
         // Live stand-in only to deliver `on_withdrawn` for permission rpc 71; session is unloaded (`loaded: false`).
         let ag = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
@@ -3510,9 +3575,118 @@ done
                 cwd: dir.to_string_lossy().into_owned(),
                 loaded: false,
                 held: false,
+                queue: vec![msg],
+                ..Default::default()
+            },
+        );
+
+        // Start cold dispatch with NO permission open yet so lookup #1 ACTUALLY runs and returns an
+        // enabled account; open the permission mid-lookup so `claim_cold_work` parks in `Waiting`!
+        assert!(super::super::handover::dispatch_idle_session(
+            &key,
+            None,
+            Some(Box::new(move |_, _| {
+                let n = lookup_calls_c.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                if n == 1 {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv_timeout(std::time::Duration::from_secs(5));
+                }
+                let mut cfg = base_cfg.clone();
+                cfg.disabled = !enabled_lookup.load(std::sync::atomic::Ordering::SeqCst);
+                Ok(cfg)
+            })),
+        ));
+        entered_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("first lookup entered");
+        super::super::set(&key, |h| {
+            h.permissions.push(super::super::Permission {
+                rpc: serde_json::json!(71),
+                tool_call: "tc-71".into(),
+                label: "Approve".into(),
+                input: None,
+                options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                plan: false,
+                answering: false,
+                asked_at: 1000,
+                form: None,
+            });
+        });
+        let _ = release_tx.send(());
+        super::super::tests::wait_until("cold claim parked in Waiting after enabled lookup #1", 5, || {
+            super::super::handover::has_waiting_idle_dispatch(&key)
+        });
+        assert_eq!(lookup_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // Now disable the account BEFORE withdrawing the permission.
+        enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+        super::super::permissions::on_withdrawn(acct, &ag.client, &serde_json::json!(71));
+
+        // Cold worker wakes, runs lookup #2, observes `disabled == true`, rejects via `ensure_on()`,
+        // and returns the user prompt without starting the disabled adapter!
+        super::super::tests::wait_until("disabled account refuses cold dispatch and returns user draft", 5, || {
+            let st = state();
+            st.sessions.get(&key).is_some_and(|h| {
+                !h.running && h.queue.is_empty() && h.returned.len() == 1 && !super::super::handover::has_active_idle_dispatch(&key)
+            })
+        });
+        assert_eq!(lookup_calls.load(std::sync::atomic::Ordering::SeqCst), 2, "must re-run lookup on withdrawal instead of using cached snapshot");
+        assert!(!log.exists(), "disabled account adapter must NOT be started");
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #509 review #3 & #4:
+    /// - #4: `Claim::try_send(true)` and `Claim::set_blocked(true)` linearize at one atomic CAS.
+    /// - #3: When `try_send(true)` records `Claim::PARKED` and the permission withdraws BEFORE
+    ///   `repark_blocked_starting` acquires `state()`, `repark_blocked_starting` still reparks the
+    ///   unsent prompt and immediately schedules a wake so the prompt runs instead of stranding in `running`.
+    #[test]
+    fn claim_try_send_and_set_blocked_linearize_atomically_and_withdrawal_before_repark_wakes() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A (#4): Single-atomic CAS linearization on `Claim`.
+        let c1 = Claim::default();
+        c1.set_blocked(true);
+        assert!(!c1.try_send(true), "held try_send must decline when BLOCKED");
+        assert!(c1.is_parked(), "declined held try_send must record PARKED");
+        assert!(!c1.is_active_prompt());
+
+        let c2 = Claim::default();
+        assert!(c2.try_send(true), "unblocked held try_send must win SENT");
+        c2.set_blocked(true);
+        assert!(c2.is_active_prompt(), "set_blocked after SENT must not overwrite SENT");
+        assert!(!c2.is_parked());
+
+        // Part B (#3): Permission withdraws AFTER `try_send(true)` recorded `PARKED` and BEFORE
+        // `repark_blocked_starting` runs -> prompt still reparks AND wakes immediately!
+        let acct = "test-509-withdraw-before-repark-wakes";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        let log = dir.join("repark-wake.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let turn = Claim::default();
+        turn.set_blocked(true);
+        assert!(!turn.try_send(true));
+        assert!(turn.is_parked());
+
+        let msg = make_as(crate::send::by_codealong("Prompt recovered after early withdrawal"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: true,
+                turn: Some(turn.clone()),
+                starting_prompt: Some(StartingPrompt { msg, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, deferred_returned: Vec::new() }),
                 permissions: vec![super::super::Permission {
-                    rpc: serde_json::json!(71),
-                    tool_call: "tc-71".into(),
+                    rpc: serde_json::json!(93),
+                    tool_call: "tc-93".into(),
                     label: "Approve".into(),
                     input: None,
                     options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
@@ -3521,37 +3695,180 @@ done
                     asked_at: 1000,
                     form: None,
                 }],
-                queue: vec![msg],
                 ..Default::default()
             },
         );
 
-        // Park behind permission with dynamic lookup closure (mirrors live `config::current()`).
-        assert!(!super::super::handover::dispatch_idle_session(
-            &key,
-            None,
-            Some(Box::new(move |_, _| {
-                let mut cfg = base_cfg.clone();
-                cfg.disabled = !enabled_lookup.load(std::sync::atomic::Ordering::SeqCst);
-                Ok(cfg)
+        // Hook withdraws the permission BEFORE `repark_blocked_starting` acquires `state()`.
+        let ag_hook = ag.clone();
+        set_before_repark_blocked_hook(
+            key.clone(),
+            Some(Box::new(move || {
+                super::super::permissions::on_withdrawn(acct, &ag_hook.client, &serde_json::json!(93));
             })),
-        ));
-        assert!(super::super::handover::has_waiting_idle_dispatch(&key));
+        );
 
-        // Disable the account BEFORE withdrawing the permission.
-        enabled.store(false, std::sync::atomic::Ordering::SeqCst);
-        super::super::permissions::on_withdrawn(acct, &ag.client, &serde_json::json!(71));
-
-        // Cold worker wakes, re-reads live `enabled == false`, rejects via `ensure_on()`, and
-        // returns the user prompt without starting the disabled adapter!
-        super::super::tests::wait_until("disabled account refuses cold dispatch and returns user draft", 5, || {
-            let st = state();
-            st.sessions.get(&key).is_some_and(|h| {
-                !h.running && h.queue.is_empty() && h.returned.len() == 1 && !super::super::handover::has_active_idle_dispatch(&key)
-            })
+        assert!(repark_blocked_starting(&key, &turn, Some(1000)), "PARKED claim must repark even after permission withdrew");
+        super::super::tests::wait_until("reparked prompt woke and delivered once", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Prompt recovered after early withdrawal"))
         });
-        assert!(!log.exists(), "disabled account adapter must NOT be started");
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
         drop(ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #509 review #6, #7, #8:
+    /// - #6: Reparking older review A must NOT discard a newer review B for the same PR already in
+    ///   `h.queue`, and must promote any switch bound to discarded A.
+    /// - #7: Repark atomically persists queue + `TurnMark::Done` via `note_queue_and_turn_locked` so
+    ///   `hosted.json` does not retain a stale active turn for an unsent prompt.
+    /// - #8: A model selected while held prompt A is starting moves into `after_prompt_switch`
+    ///   bound to `A.id` (running AFTER A on retry, not before A).
+    #[test]
+    fn repark_preserves_newer_review_atomic_turn_done_and_after_prompt_switch_order() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A (#6): Newer review B for same PR survives repark of older review A.
+        {
+            let acct = "test-509-repark-keeps-newer-review";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+            let review_a = make_as(
+                crate::send::by_codealong("Codex reviewed your pull request #99 “PR” (https://github.com/codealong/codealong/pull/99) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [a.md](files/a/a.md)."),
+                Some(QueueAuthor::Codealong),
+            );
+            let review_b = make_as(
+                crate::send::by_codealong("Codex reviewed your pull request #99 “PR” (https://github.com/codealong/codealong/pull/99) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [b.md](files/b/b.md)."),
+                Some(QueueAuthor::Codealong),
+            );
+            let a_id = review_a.id.clone();
+            let b_id = review_b.id.clone();
+            let turn = Claim::default();
+            turn.set_blocked(true);
+            assert!(!turn.try_send(true));
+
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    running: true,
+                    turn: Some(turn.clone()),
+                    starting_prompt: Some(StartingPrompt { msg: review_a, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, deferred_returned: Vec::new() }),
+                    queue: vec![review_b],
+                    after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
+                        Some(super::super::options::BoundSwitch { prompt_id: a_id, value: "sonnet".into() }),
+                        None,
+                    ),
+                    permissions: vec![super::super::Permission {
+                        rpc: serde_json::json!(95),
+                        tool_call: "tc-95".into(),
+                        label: "Approve".into(),
+                        input: None,
+                        options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                        plan: false,
+                        answering: false,
+                        asked_at: 1000,
+                        form: None,
+                    }],
+                    ..Default::default()
+                },
+            );
+
+            assert!(repark_blocked_starting(&key, &turn, Some(1000)));
+            {
+                let h = &state().sessions[&key];
+                assert!(h.priority_next.is_empty(), "older review A must be discarded when newer review B is queued");
+                assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![b_id.as_str()]);
+                assert_eq!(h.after_prompt_switch, None, "switch bound to discarded A must promote");
+                assert_eq!(h.pending_model.as_deref(), Some("sonnet"));
+            }
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+
+        // Part B (#7 & #8): Atomic queue + TurnMark::Done persistence AND after-prompt switch order.
+        {
+            let acct = "test-509-repark-atomic-done-and-switch-order";
+            let dir = crate::store::test_dir(acct);
+            let hosted_path = dir.join("hosted.json");
+            let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+            let mut rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+            rem.turn = Some(1000);
+            super::super::remember::remember_in(&hosted_path, rem).unwrap();
+
+            let log = dir.join("repark-order.log");
+            let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"opus"},{"value":"sonnet"}]}]"#;
+            let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"opus"},{"value":"sonnet"}]}]"#;
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"sonnet"'*) printf 'SET:sonnet\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                log.display(),
+                opts_sonnet.replace('"', r#"\""#),
+                log.display(),
+            );
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
+            let msg_a = make_as(crate::send::by_codealong("Held prompt A runs before sonnet"), Some(QueueAuthor::Codealong));
+            let a_id = msg_a.id.clone();
+            let turn = Claim::default();
+            turn.set_blocked(true);
+            assert!(!turn.try_send(true));
+
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    running: true,
+                    since: 1000,
+                    turn: Some(turn.clone()),
+                    starting_prompt: Some(StartingPrompt { msg: msg_a, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, deferred_returned: Vec::new() }),
+                    // User selected `sonnet` while prompt A was starting (belongs AFTER A!).
+                    pending_model: Some("sonnet".into()),
+                    options: serde_json::from_str(opts_opus).unwrap(),
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    permissions: vec![super::super::Permission {
+                        rpc: serde_json::json!(96),
+                        tool_call: "tc-96".into(),
+                        label: "Approve".into(),
+                        input: None,
+                        options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                        plan: false,
+                        answering: false,
+                        asked_at: 1000,
+                        form: None,
+                    }],
+                    ..Default::default()
+                },
+            );
+
+            assert!(repark_blocked_starting(&key, &turn, Some(1000)));
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(h.pending_model, None, "switch selected during A startup must move to after_prompt_switch");
+                assert_eq!(h.after_prompt_switch.as_ref().and_then(|a| a.model_target()), Some((a_id.as_str(), "sonnet")));
+            }
+            let disk = super::super::remember::load_remembered_in(&hosted_path, 2000);
+            assert_eq!(disk[0].turn, None, "atomic repark must clear active turn on hosted.json");
+            assert_eq!(disk[0].queue.len(), 1, "atomic repark must persist reparked prompt on hosted.json");
+
+            // Withdraw permission -> A runs FIRST on opus, THEN `SET:sonnet` applies AFTER A!
+            super::super::permissions::on_withdrawn(acct, &ag.client, &serde_json::json!(96));
+            super::super::tests::wait_until("A ran then sonnet applied", 5, || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 2)
+            });
+            let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+            assert_eq!(lines.len(), 2, "expected PROMPT(A) then SET:sonnet: {lines:?}");
+            assert!(lines[0].contains("Held prompt A runs before sonnet"), "A must run before sonnet: {lines:?}");
+            assert_eq!(lines[1], "SET:sonnet");
+            drop(ag);
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
     }
 }
