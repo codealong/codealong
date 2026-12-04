@@ -2,7 +2,7 @@
 //! offers, tuning a session at start or adoption, and switching options live or queued mid-turn.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
@@ -89,26 +89,70 @@ impl AfterPromptSwitch {
     }
 }
 
-/// Lock-free per-session switch ordering state:
-/// - `model_gen` / `effort_gen`: latest reserved generation per slot (bumped under `state()` on
-///   every explicit idle switch or mid-turn queued switch) so overlapping Model and Effort
-///   requests keep independent slot identities and superseded idle writes are rejected at dispatch.
+/// Single per-`Hosted`-instance owner for config-option generations, wire-write ordering, and
+/// live-instance identity:
+/// - `alive`: flipped to `false` when `Hosted` is released, removed, or replaced so delayed
+///   writes or replies from an old instance never touch a re-adopted session sharing the same key.
+/// - `model_gen` / `effort_gen`: latest validated generation per slot (compound `<model>-<level>`
+///   selections reserve both slots they write).
 /// - `write_seq`: monotonic wire-write sequence stamped inside `ag.request_if`'s `wanted()`
-///   closure while holding the adapter's stdin writer lock, so `h.options` always converges to
-///   the reply of the last RPC actually written to the adapter regardless of reply order.
-#[derive(Debug, Default)]
-pub(super) struct SwitchSlots {
+///   closure under the adapter's stdin writer lock across model, effort, mode, rollback, and
+///   modelless refresh writes so `h.options` always converges to the last RPC actually written.
+#[derive(Debug)]
+pub(super) struct ConfigOwner {
+    alive: AtomicBool,
+    prompt_blocked: AtomicBool,
     next_gen: AtomicU64,
     model_gen: AtomicU64,
     effort_gen: AtomicU64,
     write_seq: AtomicU64,
 }
 
-impl SwitchSlots {
-    pub(super) fn reserve(&self, is_model: bool) -> u64 {
-        let g = self.next_gen.fetch_add(1, Ordering::SeqCst) + 1;
+impl Default for ConfigOwner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ConfigOwner {
+    pub(super) fn new() -> Self {
+        Self {
+            alive: AtomicBool::new(true),
+            prompt_blocked: AtomicBool::new(false),
+            next_gen: AtomicU64::new(0),
+            model_gen: AtomicU64::new(0),
+            effort_gen: AtomicU64::new(0),
+            write_seq: AtomicU64::new(0),
+        }
+    }
+
+    pub(super) fn invalidate(&self) {
+        self.alive.store(false, Ordering::SeqCst);
+    }
+
+    pub(super) fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn set_prompt_blocked(&self, blocked: bool) {
+        self.prompt_blocked.store(blocked, Ordering::SeqCst);
+    }
+
+    pub(super) fn is_prompt_blocked(&self) -> bool {
+        self.prompt_blocked.load(Ordering::SeqCst)
+    }
+
+    fn next_id(&self) -> u64 {
+        self.next_gen.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub(super) fn reserve(&self, is_model: bool, also_effort: bool) -> u64 {
+        let g = self.next_id();
         if is_model {
             self.model_gen.store(g, Ordering::SeqCst);
+            if also_effort {
+                self.effort_gen.store(g, Ordering::SeqCst);
+            }
         } else {
             self.effort_gen.store(g, Ordering::SeqCst);
         }
@@ -121,11 +165,40 @@ impl SwitchSlots {
     }
 
     fn is_current_compound_level(&self, gen: u64) -> bool {
-        self.model_gen.load(Ordering::SeqCst) == gen && self.effort_gen.load(Ordering::SeqCst) < gen
+        self.model_gen.load(Ordering::SeqCst) == gen && self.effort_gen.load(Ordering::SeqCst) <= gen
+    }
+
+    fn stamp_compound_effort(&self, gen: u64) {
+        self.effort_gen.fetch_max(gen, Ordering::SeqCst);
     }
 
     fn next_write_seq(&self) -> u64 {
         self.write_seq.fetch_add(1, Ordering::SeqCst) + 1
+    }
+}
+
+/// Owns a `Hosted` session's `ConfigOwner` lifetime: dropping `Hosted` (via `release`, removal,
+/// or handover replacement) automatically invalidates `alive = false`.
+#[derive(Debug)]
+pub(super) struct ConfigOwnerGuard(pub(super) Arc<ConfigOwner>);
+
+impl Default for ConfigOwnerGuard {
+    fn default() -> Self {
+        Self(Arc::new(ConfigOwner::new()))
+    }
+}
+
+/// Cloned `Hosted` snapshots receive a fresh inert owner so dropping a snapshot never invalidates
+/// the live hosted session's `ConfigOwner`.
+impl Clone for ConfigOwnerGuard {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Drop for ConfigOwnerGuard {
+    fn drop(&mut self) {
+        self.0.invalidate();
     }
 }
 
@@ -138,34 +211,47 @@ pub(super) enum SwitchSlotKind {
 
 pub(super) enum SwitchGate<'a> {
     None,
-    Turn(&'a super::Claim, &'a SwitchSlots),
-    Idle { slots: &'a SwitchSlots, gen: u64 },
+    Turn(&'a super::Claim, &'a ConfigOwner),
+    Mode(&'a ConfigOwner),
+    Idle { owner: &'a ConfigOwner, gen: u64 },
 }
 
 impl SwitchGate<'_> {
     fn precheck(&self, key: &str, slot: SwitchSlotKind) -> bool {
         match self {
             Self::None => true,
-            Self::Turn(t, _) => owns_turn(key, t),
-            Self::Idle { slots, gen } => match slot {
-                SwitchSlotKind::Model => slots.is_current(true, *gen),
-                SwitchSlotKind::Effort => slots.is_current(false, *gen),
-                SwitchSlotKind::CompoundLevel => slots.is_current_compound_level(*gen),
-            },
+            Self::Turn(t, owner) => owner.is_alive() && owns_turn(key, t),
+            Self::Mode(owner) => owner.is_alive(),
+            Self::Idle { owner, gen } => {
+                owner.is_alive()
+                    && match slot {
+                        SwitchSlotKind::Model => owner.is_current(true, *gen),
+                        SwitchSlotKind::Effort => owner.is_current(false, *gen),
+                        SwitchSlotKind::CompoundLevel => owner.is_current_compound_level(*gen),
+                    }
+            }
         }
     }
 
     fn claim_write_seq(&self, slot: SwitchSlotKind) -> Option<u64> {
         match self {
             Self::None => Some(0),
-            Self::Turn(t, slots) => (!t.stopped()).then(|| slots.next_write_seq()),
-            Self::Idle { slots, gen } => {
-                let ok = match slot {
-                    SwitchSlotKind::Model => slots.is_current(true, *gen),
-                    SwitchSlotKind::Effort => slots.is_current(false, *gen),
-                    SwitchSlotKind::CompoundLevel => slots.is_current_compound_level(*gen),
-                };
-                ok.then(|| slots.next_write_seq())
+            Self::Turn(t, owner) => (owner.is_alive() && !t.stopped()).then(|| owner.next_write_seq()),
+            Self::Mode(owner) => owner.is_alive().then(|| owner.next_write_seq()),
+            Self::Idle { owner, gen } => {
+                let ok = owner.is_alive()
+                    && match slot {
+                        SwitchSlotKind::Model => owner.is_current(true, *gen),
+                        SwitchSlotKind::Effort => owner.is_current(false, *gen),
+                        SwitchSlotKind::CompoundLevel => {
+                            let cur = owner.is_current_compound_level(*gen);
+                            if cur {
+                                owner.stamp_compound_effort(*gen);
+                            }
+                            cur
+                        }
+                    };
+                ok.then(|| owner.next_write_seq())
             }
         }
     }
@@ -178,12 +264,23 @@ pub(super) enum ConfigApply {
 
 pub(super) enum ModelApply {
     Applied(Value, u64),
-    NotOffered,
+    /// Base model write succeeded (`options`, `seq`), then a newer effort switch superseded the
+    /// compound `thought_level` write; caller publishes base state and clears `pending_model`.
+    PartialBase(Value, u64),
+    /// Target model/level was not offered; carries rollback `(options, seq)` if rollback wrote.
+    NotOffered(Option<(Value, u64)>),
     Stale,
 }
 
 fn owns_turn(key: &str, turn: &super::Claim) -> bool {
     !turn.stopped() && state().sessions.get(key).is_some_and(|h| h.turn.as_ref().is_some_and(|t| t.is(turn)))
+}
+
+fn is_compound_model(options: &Value, model: &str) -> bool {
+    if !options.is_array() || lists_no_model(options) || offered_option(options, "model", model).is_some() {
+        return false;
+    }
+    model.rsplit_once('-').is_some_and(|(base, _)| offered_option(options, "model", base).is_some())
 }
 
 pub(super) fn set_model_for(ag: &Agent, key: &str, id: &str, options: Value, model: &str, gate: &SwitchGate<'_>) -> Result<ModelApply> {
@@ -199,11 +296,11 @@ pub(super) fn set_model_for(ag: &Agent, key: &str, id: &str, options: Value, mod
             ConfigApply::Stale => ModelApply::Stale,
         });
     }
-    let Some((base, level)) = model.rsplit_once('-') else { return Ok(ModelApply::NotOffered) };
-    let Some(config_id) = offered_option(&options, "model", base) else { return Ok(ModelApply::NotOffered) };
+    let Some((base, level)) = model.rsplit_once('-') else { return Ok(ModelApply::NotOffered(None)) };
+    let Some(config_id) = offered_option(&options, "model", base) else { return Ok(ModelApply::NotOffered(None)) };
     let prev = current_option(&options, "model");
     let changed = prev.as_deref() != Some(base);
-    let (next, mut last_seq) = if changed {
+    let (next, base_seq) = if changed {
         match set_config_for(ag, key, id, options, &config_id, base, gate, SwitchSlotKind::Model)? {
             ConfigApply::Applied(v, seq) => (v, seq),
             ConfigApply::Stale => return Ok(ModelApply::Stale),
@@ -212,20 +309,26 @@ pub(super) fn set_model_for(ag: &Agent, key: &str, id: &str, options: Value, mod
         (options, 0)
     };
     if let Some(level_id) = offered_option(&next, "thought_level", level) {
-        return Ok(match set_config_for(ag, key, id, next, &level_id, level, gate, SwitchSlotKind::CompoundLevel)? {
-            ConfigApply::Applied(v, seq) => ModelApply::Applied(v, last_seq.max(seq)),
-            ConfigApply::Stale => ModelApply::Stale,
+        return Ok(match set_config_for(ag, key, id, next.clone(), &level_id, level, gate, SwitchSlotKind::CompoundLevel)? {
+            ConfigApply::Applied(v, seq) => ModelApply::Applied(v, base_seq.max(seq)),
+            ConfigApply::Stale => {
+                if changed {
+                    ModelApply::PartialBase(next, base_seq)
+                } else {
+                    ModelApply::Stale
+                }
+            }
         });
     }
+    let mut rollback = None;
     if changed {
         if let Some(was) = prev.as_deref() {
-            if let Ok(ConfigApply::Applied(_, seq)) = set_config_for(ag, key, id, next, &config_id, was, gate, SwitchSlotKind::Model) {
-                last_seq = last_seq.max(seq);
+            if let Ok(ConfigApply::Applied(restored, seq)) = set_config_for(ag, key, id, next, &config_id, was, gate, SwitchSlotKind::Model) {
+                rollback = Some((restored, base_seq.max(seq)));
             }
         }
     }
-    let _ = last_seq;
-    Ok(ModelApply::NotOffered)
+    Ok(ModelApply::NotOffered(rollback))
 }
 
 /// Sets session `id`'s model to `model`, returning the updated options or None when the agent
@@ -234,8 +337,8 @@ pub(super) fn set_model_for(ag: &Agent, key: &str, id: &str, options: Value, mod
 /// target model doesn't take that level, the previous model is restored before returning None.
 pub(super) fn set_model(ag: &Agent, id: &str, options: Value, model: &str) -> Result<Option<Value>> {
     match set_model_for(ag, "", id, options, model, &SwitchGate::None)? {
-        ModelApply::Applied(v, _) => Ok(Some(v)),
-        ModelApply::NotOffered | ModelApply::Stale => Ok(None),
+        ModelApply::Applied(v, _) | ModelApply::PartialBase(v, _) => Ok(Some(v)),
+        ModelApply::NotOffered(_) | ModelApply::Stale => Ok(None),
     }
 }
 
@@ -252,7 +355,7 @@ pub(super) fn set_config_for(
     let params = json!({ "sessionId": id, "configId": config_id, "value": value });
     let (got, stamped) = match gate {
         SwitchGate::None => (ag.request("session/set_config_option", params, Some(REQUEST_TIMEOUT))?, 0),
-        SwitchGate::Turn(_, _) | SwitchGate::Idle { .. } => {
+        SwitchGate::Turn(_, _) | SwitchGate::Mode(_) | SwitchGate::Idle { .. } => {
             if !gate.precheck(key, slot) {
                 return Ok(ConfigApply::Stale);
             }
@@ -291,6 +394,8 @@ pub enum Switched {
     Queued,
     /// Already on that model or effort (cancelling any queued switch).
     Unchanged,
+    /// Superseded by a newer selection or session release before taking effect.
+    Superseded,
 }
 
 /// Whether `options` can be switched to `model` directly or by splitting a compound
@@ -328,6 +433,7 @@ pub(super) fn active_model(options: &Value, harness: Harness) -> Option<String> 
 
 struct IdleSwitchGuard<'a> {
     key: &'a str,
+    owner: Arc<ConfigOwner>,
     is_model: bool,
     gen: u64,
     recheck_idle: bool,
@@ -338,6 +444,9 @@ impl Drop for IdleSwitchGuard<'_> {
         let should_dispatch = {
             let mut st = state();
             st.sessions.get_mut(self.key).is_some_and(|h| {
+                if !Arc::ptr_eq(&h.config_owner.0, &self.owner) {
+                    return false;
+                }
                 let slot = if self.is_model { &mut h.idle_switch_target.0 } else { &mut h.idle_switch_target.1 };
                 if slot.as_ref().is_some_and(|(g, _)| *g == self.gen) {
                     *slot = None;
@@ -359,12 +468,12 @@ impl Drop for IdleSwitchGuard<'_> {
 }
 
 fn queue_switch_locked(h: &mut super::Hosted, account_name: &str, harness: Harness, live_loaded: bool, to: Switch) -> Result<Switched> {
-    h.switch_slots.reserve(matches!(to, Switch::Model(_)));
     match to {
         Switch::Model(value) => {
             if live_loaded && h.options.is_array() && !can_set_model(&h.options, value) {
                 bail!("{account_name}'s agent doesn't offer {value}.");
             }
+            h.config_owner.0.reserve(true, is_compound_model(&h.options, value));
             clear_after_prompt_slot(&mut h.after_prompt_switch, true);
             let idle_differs = h.idle_switch_target.0.as_ref().is_some_and(|(_, cur)| cur != value);
             if live_loaded && active_model(&h.options, harness).as_deref() == Some(value) {
@@ -387,6 +496,7 @@ fn queue_switch_locked(h: &mut super::Hosted, account_name: &str, harness: Harne
             if live_loaded && h.options.is_array() && !has_pending_model && offered_option(&h.options, "thought_level", value).is_none() {
                 bail!("{account_name}'s agent doesn't offer {value}.");
             }
+            h.config_owner.0.reserve(false, false);
             clear_after_prompt_slot(&mut h.after_prompt_switch, false);
             let idle_differs = h.idle_switch_target.1.as_ref().is_some_and(|(_, cur)| cur != value);
             if live_loaded && !has_pending_model && current_option(&h.options, "thought_level").as_deref() == Some(value) {
@@ -452,6 +562,151 @@ fn run_before_idle_switch_write_hook(key: &str, gen: u64) {
     }
 }
 
+/// Publishes `options` onto `key` ONLY if `owner` still identifies the live `Hosted` instance
+/// and `seq >= h.applied_switch_seq`.
+fn publish_config_options(key: &str, owner: &Arc<ConfigOwner>, options: Value, seq: u64, clear_no_model: bool) {
+    set(key, |h| {
+        if Arc::ptr_eq(&h.config_owner.0, owner) && seq >= h.applied_switch_seq {
+            h.options = options;
+            h.applied_switch_seq = seq;
+            if clear_no_model {
+                h.no_model = None;
+            }
+        }
+    });
+}
+
+enum SwitchPlan {
+    Queued(Switched),
+    Idle { target_id: u64, reserved_gen: u64, owner: Arc<ConfigOwner> },
+}
+
+fn plan_switch(a: &AccountCfg, key: &str, harness: Harness, to: Switch) -> Result<SwitchPlan> {
+    let sync = super::remember::lock_turn_sync();
+    let plan = {
+        let mut st = state();
+        let is_alive = alive(&st, &a.name);
+        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+        if h.teardown.is_active() {
+            bail!("It's being archived.");
+        }
+        let live_loaded = h.loaded && is_alive;
+        let has_recovery = super::handover::has_active_idle_dispatch(key);
+        if h.running || h.cancelling > 0 || has_recovery {
+            let sw = queue_switch_locked(h, &a.name, harness, live_loaded, to)?;
+            super::handover::clear_idle_if_empty_locked(key, h);
+            SwitchPlan::Queued(sw)
+        } else {
+            // Validate against live options BEFORE reserving a slot generation so an invalid
+            // request never supersedes a valid in-flight idle switch.
+            let (target_id, reserved_gen) = reserve_idle_target_locked(h, &a.name, live_loaded, to)?;
+            match to {
+                Switch::Model(v) => h.idle_switch_target.0 = Some((target_id, v.to_string())),
+                Switch::Effort(v) => h.idle_switch_target.1 = Some((target_id, v.to_string())),
+            }
+            SwitchPlan::Idle { target_id, reserved_gen, owner: Arc::clone(&h.config_owner.0) }
+        }
+    };
+    if matches!(plan, SwitchPlan::Queued(_)) {
+        super::remember::reconcile_unflushed_switches_locked(&sync, key);
+    }
+    Ok(plan)
+}
+
+fn reserve_idle_target_locked(h: &super::Hosted, account_name: &str, live_loaded: bool, to: Switch) -> Result<(u64, u64)> {
+    if !(live_loaded && h.options.is_array()) {
+        return Ok((h.config_owner.0.next_id(), 0));
+    }
+    match to {
+        Switch::Model(v) => {
+            if !can_set_model(&h.options, v) {
+                bail!("{account_name}'s agent doesn't offer {v}.");
+            }
+            let g = h.config_owner.0.reserve(true, is_compound_model(&h.options, v));
+            Ok((g, g))
+        }
+        Switch::Effort(v) => {
+            let has_pending_model = h.pending_model.is_some() || h.idle_switch_target.0.is_some();
+            if !has_pending_model && offered_option(&h.options, "thought_level", v).is_none() {
+                bail!("{account_name}'s agent doesn't offer {v}.");
+            }
+            let g = h.config_owner.0.reserve(false, false);
+            Ok((g, g))
+        }
+    }
+}
+
+fn resolve_idle_start_gen(
+    a: &AccountCfg,
+    key: &str,
+    to: Switch,
+    options: &Value,
+    reserved_gen: u64,
+    owner: &Arc<ConfigOwner>,
+    guard: &mut IdleSwitchGuard<'_>,
+) -> Result<u64> {
+    if reserved_gen != 0 {
+        return Ok(reserved_gen);
+    }
+    let valid = match to {
+        Switch::Model(v) => !options.is_array() || can_set_model(options, v),
+        Switch::Effort(v) => offered_option(options, "thought_level", v).is_some(),
+    };
+    if !valid {
+        bail!("{}'s agent doesn't offer {}.", a.name, to.value());
+    }
+    let is_model = matches!(to, Switch::Model(_));
+    let also_effort = matches!(to, Switch::Model(v) if is_compound_model(options, v));
+    let g = owner.reserve(is_model, also_effort);
+    let old_tid = guard.gen;
+    guard.gen = g;
+    set(key, |h| {
+        if Arc::ptr_eq(&h.config_owner.0, owner) {
+            let slot = if is_model { &mut h.idle_switch_target.0 } else { &mut h.idle_switch_target.1 };
+            if let Some((cur_id, _)) = slot.as_mut().filter(|(id, _)| *id == old_tid) {
+                *cur_id = g;
+            }
+        }
+    });
+    Ok(g)
+}
+
+fn execute_idle_rpc(
+    ag: &AgentLease,
+    a: &AccountCfg,
+    key: &str,
+    id: &str,
+    options: Value,
+    to: Switch,
+    owner: &Arc<ConfigOwner>,
+    start_gen: u64,
+) -> Result<(Option<(Value, u64)>, bool)> {
+    let gate = SwitchGate::Idle { owner, gen: start_gen };
+    match to {
+        Switch::Model(value) => match set_model_for(ag, key, id, options, value, &gate)? {
+            ModelApply::Applied(options, seq) => Ok((Some((options, seq)), false)),
+            ModelApply::PartialBase(options, seq) => Ok((Some((options, seq)), true)),
+            ModelApply::Stale => Ok((None, true)),
+            ModelApply::NotOffered(rollback) => {
+                if let Some((restored, rb_seq)) = rollback {
+                    publish_config_options(key, owner, restored, rb_seq, false);
+                    notify(Change::Board);
+                }
+                bail!("{}'s agent doesn't offer {value}.", a.name);
+            }
+        },
+        Switch::Effort(value) => {
+            let Some(config_id) = offered_option(&options, "thought_level", value) else {
+                bail!("{}'s agent doesn't offer {value}.", a.name);
+            };
+            match set_config_for(ag, key, id, options, &config_id, value, &gate, SwitchSlotKind::Effort)? {
+                ConfigApply::Applied(options, seq) => Ok((Some((options, seq)), false)),
+                ConfigApply::Stale => Ok((None, true)),
+            }
+        }
+    }
+}
+
 /// Switches a session Codealong runs to a model or an effort level (`send::switch_model`,
 /// `switch_effort`). Between turns the agent switches at once; while a turn runs (including
 /// while it waits on a permission), the switch is queued on the session and applied as soon as
@@ -460,86 +715,69 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) ->
     in_app()?;
     let harness = Harness::from_config(&a.harness);
     let is_model = matches!(to, Switch::Model(_));
-    let (queued, start_gen, slots) = {
-        let sync = super::remember::lock_turn_sync();
-        let res = {
-            let mut st = state();
-            let is_alive = alive(&st, &a.name);
-            let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-            if h.teardown.is_active() {
-                bail!("It's being archived.");
-            }
-            let live_loaded = h.loaded && is_alive;
-            let has_recovery = super::handover::has_active_idle_dispatch(key);
-            if h.running || h.cancelling > 0 || has_recovery {
-                (Some(queue_switch_locked(h, &a.name, harness, live_loaded, to)?), 0, Arc::clone(&h.switch_slots))
-            } else {
-                let g = h.switch_slots.reserve(is_model);
-                match to {
-                    Switch::Model(v) => h.idle_switch_target.0 = Some((g, v.to_string())),
-                    Switch::Effort(v) => h.idle_switch_target.1 = Some((g, v.to_string())),
-                }
-                (None, g, Arc::clone(&h.switch_slots))
-            }
-        };
-        if res.0.is_some() {
-            super::remember::reconcile_unflushed_switches_locked(&sync, key);
+    let (target_id, reserved_gen, owner) = match plan_switch(a, key, harness, to)? {
+        SwitchPlan::Queued(result) => {
+            notify(Change::Board);
+            return Ok(result);
         }
-        res
+        SwitchPlan::Idle { target_id, reserved_gen, owner } => (target_id, reserved_gen, owner),
     };
-    if let Some(result) = queued {
-        notify(Change::Board);
-        return Ok(result);
+    let mut idle_guard = IdleSwitchGuard { key, owner: Arc::clone(&owner), is_model, gen: target_id, recheck_idle: false };
+    let (ag, id, options) = ready_options(a, key, fallback, Some(&owner))?;
+    idle_guard.recheck_idle = true;
+    if !owner.is_alive() {
+        drop(ag);
+        retire_if_stale(&a.name);
+        return Ok(Switched::Superseded);
     }
-    let mut _idle_guard = IdleSwitchGuard { key, is_model, gen: start_gen, recheck_idle: false };
-    let gate = SwitchGate::Idle { slots: &slots, gen: start_gen };
-    let applied = match to {
-        Switch::Model(value) => {
-            let (ag, id, options) = ready_options(a, key, fallback)?;
-            _idle_guard.recheck_idle = true;
-            #[cfg(test)]
-            run_before_idle_switch_write_hook(key, start_gen);
-            let res = set_model_for(&ag, key, &id, options, value, &gate);
+    let start_gen = match resolve_idle_start_gen(a, key, to, &options, reserved_gen, &owner, &mut idle_guard) {
+        Ok(g) => g,
+        Err(e) => {
             drop(ag);
             retire_if_stale(&a.name);
-            match res? {
-                ModelApply::Applied(options, seq) => Some((options, seq)),
-                ModelApply::Stale => None,
-                ModelApply::NotOffered => bail!("{}'s agent doesn't offer {value}.", a.name),
+            return Err(e);
+        }
+    };
+    #[cfg(test)]
+    run_before_idle_switch_write_hook(key, start_gen);
+    let rpc_res = execute_idle_rpc(&ag, a, key, &id, options, to, &owner, start_gen);
+    drop(ag);
+    retire_if_stale(&a.name);
+    let (Some((options, seq)), partial_superseded) = rpc_res? else {
+        return Ok(Switched::Superseded);
+    };
+    let still_current = finish_idle_switch(key, &owner, is_model, start_gen, options, seq);
+    notify(Change::Board);
+    Ok(if !partial_superseded && still_current && owner.is_alive() { Switched::Now } else { Switched::Superseded })
+}
+
+fn finish_idle_switch(key: &str, owner: &Arc<ConfigOwner>, is_model: bool, start_gen: u64, options: Value, seq: u64) -> bool {
+    let sync = super::remember::lock_turn_sync();
+    let mut current_slot = false;
+    set(key, |h| {
+        if !Arc::ptr_eq(&h.config_owner.0, owner) {
+            return;
+        }
+        if seq >= h.applied_switch_seq {
+            h.options = options;
+            h.applied_switch_seq = seq;
+            if is_model {
+                h.no_model = None;
             }
         }
-        Switch::Effort(value) => match set_option_value(a, key, "thought_level", value, fallback, &gate, SwitchSlotKind::Effort, Some(&mut _idle_guard.recheck_idle))? {
-            ConfigApply::Applied(options, seq) => Some((options, seq)),
-            ConfigApply::Stale => None,
-        },
-    };
-    let Some((options, seq)) = applied else {
-        return Ok(Switched::Now);
-    };
-    {
-        let sync = super::remember::lock_turn_sync();
-        set(key, |h| {
-            if seq >= h.applied_switch_seq {
-                h.options = options;
-                h.applied_switch_seq = seq;
-                if is_model {
-                    h.no_model = None;
-                }
+        if owner.is_current(is_model, start_gen) {
+            current_slot = true;
+            if is_model {
+                h.pending_model = None;
+            } else {
+                h.pending_effort = None;
             }
-            if h.switch_slots.is_current(is_model, start_gen) {
-                if is_model {
-                    h.pending_model = None;
-                } else {
-                    h.pending_effort = None;
-                }
-                clear_after_prompt_slot(&mut h.after_prompt_switch, is_model);
-                super::handover::clear_idle_if_empty_locked(key, h);
-            }
-        });
-        super::remember::reconcile_unflushed_switches_locked(&sync, key);
-    }
-    notify(Change::Board);
-    Ok(Switched::Now)
+            clear_after_prompt_slot(&mut h.after_prompt_switch, is_model);
+            super::handover::clear_idle_if_empty_locked(key, h);
+        }
+    });
+    super::remember::reconcile_unflushed_switches_locked(&sync, key);
+    current_slot
 }
 
 /// Switches a session Codealong runs to another of the modes its agent offers
@@ -558,7 +796,7 @@ pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str, fallback: Option<&Path
 /// `release` can't drop the session while `initialize` runs), and re-checks `h.loaded` against
 /// the leased adapter after `agent(a)` returns so a concurrent stale-adapter retirement on
 /// another session always triggers `load` on the replacement process before `set_config_option`.
-fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(AgentLease, String, Value)> {
+fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>, owner: Option<&Arc<ConfigOwner>>) -> Result<(AgentLease, String, Value)> {
     in_app()?;
     retire_if_stale(&a.name);
     let initially_loaded = {
@@ -566,6 +804,9 @@ fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(
         let st = &mut *guard;
         let is_alive = alive(st, &a.name);
         let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+        if owner.is_some_and(|o| !Arc::ptr_eq(&h.config_owner.0, o)) {
+            bail!("Codealong doesn't run that session.");
+        }
         if h.teardown.is_active() { bail!("It's being archived."); }
         let loaded = h.loaded && is_alive;
         if !loaded { a.ensure_on()?; h.loading += 1; }
@@ -578,6 +819,9 @@ fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(
         let st = &mut *guard;
         let is_current = current(st, &a.name, &ag.client);
         let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+        if owner.is_some_and(|o| !Arc::ptr_eq(&h.config_owner.0, o)) {
+            bail!("Codealong doesn't run that session.");
+        }
         if h.teardown.is_active() { bail!("It's being archived."); }
         let loaded = h.loaded && is_current;
         if !loaded && initially_loaded { a.ensure_on()?; }
@@ -604,45 +848,32 @@ fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(
     Ok((ag, id, options))
 }
 
-/// Sets a session's config option in `category` to `value` and returns the updated `configOptions`
-/// without publishing directly to `state()`, so callers can guard publication against newer switches.
-#[allow(clippy::too_many_arguments)]
-fn set_option_value(
-    a: &AccountCfg,
-    key: &str,
-    category: &str,
-    value: &str,
-    fallback: Option<&Path>,
-    gate: &SwitchGate<'_>,
-    slot: SwitchSlotKind,
-    ready_flag: Option<&mut bool>,
-) -> Result<ConfigApply> {
-    let (ag, id, options) = ready_options(a, key, fallback)?;
-    if let Some(flag) = ready_flag {
-        *flag = true;
-    }
-    #[cfg(test)]
-    if let SwitchGate::Idle { gen, .. } = gate {
-        run_before_idle_switch_write_hook(key, *gen);
-    }
+/// Sets a session's config option in `category` to `value`, one its agent offers, picking the
+/// session up in the account's process first when that's new since. Ordered through the session's
+/// `ConfigOwner` write sequence so mode switches never race model/effort replies.
+fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: Option<&Path>) -> Result<()> {
+    let owner = state().sessions.get(key).map(|h| Arc::clone(&h.config_owner.0));
+    let (ag, id, options) = ready_options(a, key, fallback, owner.as_ref())?;
     let Some(config_id) = offered_option(&options, category, value) else {
         drop(ag);
         retire_if_stale(&a.name);
         bail!("{}'s agent doesn't offer {value}.", a.name);
     };
-    let res = set_config_for(&ag, key, &id, options, &config_id, value, gate, slot);
+    let gate = match owner.as_ref() {
+        Some(o) => SwitchGate::Mode(o),
+        None => SwitchGate::None,
+    };
+    let res = set_config_for(&ag, key, &id, options, &config_id, value, &gate, SwitchSlotKind::Effort);
     drop(ag);
     retire_if_stale(&a.name);
-    res
-}
-
-/// Sets a session's config option in `category` to `value`, one its agent offers, picking the
-/// session up in the account's process first when that's new since.
-fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: Option<&Path>) -> Result<()> {
-    let ConfigApply::Applied(options, _) = set_option_value(a, key, category, value, fallback, &SwitchGate::None, SwitchSlotKind::Effort, None)? else {
+    let ConfigApply::Applied(options, seq) = res? else {
         return Ok(());
     };
-    set(key, |h| h.options = options);
+    if let Some(o) = owner.as_ref() {
+        publish_config_options(key, o, options, seq, false);
+    } else {
+        set(key, |h| h.options = options);
+    }
     notify(Change::Board);
     Ok(())
 }
@@ -688,6 +919,7 @@ pub(super) fn reconcile_after_prompt_switch(h: &mut super::Hosted) {
         |id| {
             h.starting_prompt.as_ref().is_some_and(|sp| sp.msg.id == id)
                 || h.steering.as_ref().is_some_and(|sc| !sc.superseded && sc.msg.id == id)
+                || super::steer::recovery_has_live_prompt(h, id)
                 || h.priority_next.iter().any(|m| m.id == id)
                 || h.queue.iter().any(|m| m.id == id)
         },
@@ -786,20 +1018,24 @@ pub(super) fn apply_queued_switch(
     prev_inherited: (Option<String>, Option<String>),
     mut options: Value,
 ) -> (Option<String>, bool, bool) {
-    let slots = state().sessions.get(key).map(|h| Arc::clone(&h.switch_slots)).unwrap_or_default();
-    let gate = SwitchGate::Turn(turn, &slots);
+    let owner = state().sessions.get(key).map(|h| Arc::clone(&h.config_owner.0)).unwrap_or_default();
+    let gate = SwitchGate::Turn(turn, &owner);
     let mut failed = Vec::new();
     let mut model_ok = model.is_some();
     let mut effort_ok = effort.is_some();
     let mut last_seq = 0u64;
     if let Some(m) = model.as_deref() {
         match set_model_for(ag, key, id, options.clone(), m, &gate) {
-            Ok(ModelApply::Applied(next, seq)) => {
+            Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
                 options = next;
                 last_seq = last_seq.max(seq);
             }
             Ok(ModelApply::Stale) => return (None, false, false),
-            Ok(ModelApply::NotOffered) => {
+            Ok(ModelApply::NotOffered(rollback)) => {
+                if let Some((restored, rb_seq)) = rollback {
+                    options = restored;
+                    last_seq = last_seq.max(rb_seq);
+                }
                 model_ok = false;
                 failed.push(format!("its agent doesn't offer {m}"));
             }
@@ -832,7 +1068,7 @@ pub(super) fn apply_queued_switch(
     }
     let err = (!failed.is_empty()).then(|| format!("Queued switch failed: {}.", failed.join("; ")));
     set(key, |h| {
-        if !h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+        if !Arc::ptr_eq(&h.config_owner.0, &owner) || !h.turn.as_ref().is_some_and(|t| t.is(turn)) {
             return;
         }
         if last_seq > 0 && last_seq >= h.applied_switch_seq {
@@ -2848,8 +3084,8 @@ done
                 },
             );
             cancel(&key).unwrap();
-            let slots = SwitchSlots::default();
-            let res = crate::acp::modelless::listed_again_for(&ag, &key, "s1", serde_json::from_str(opts_no_model).unwrap(), &SwitchGate::Turn(&turn1, &slots));
+            let owner = ConfigOwner::new();
+            let res = crate::acp::modelless::listed_again_for(&ag, &key, "s1", serde_json::from_str(opts_no_model).unwrap(), &SwitchGate::Turn(&turn1, &owner));
             assert!(matches!(res, ConfigApply::Stale), "stopped turn must not issue modelless mode refresh");
             assert!(!log.exists(), "stopped turn must write zero RPCs to adapter");
             drop(ag);
@@ -3625,7 +3861,7 @@ done
             assert_eq!(switch(&a_cfg, &key, Switch::Model("haiku"), None).unwrap(), Switched::Queued);
 
             std::fs::write(&opus_gate, "go").unwrap();
-            assert_eq!(idle_sw.join().unwrap().unwrap(), Switched::Now);
+            assert_eq!(idle_sw.join().unwrap().unwrap(), Switched::Superseded);
             assert_eq!(state().sessions[&key].pending_model.as_deref(), Some("haiku"), "older idle switch reply must not erase newer queued model");
 
             std::fs::write(&prompt_gate, "go").unwrap();
@@ -3708,7 +3944,7 @@ done
             assert_eq!(switch(&a_cfg, &key, Switch::Effort("low"), None).unwrap(), Switched::Queued);
 
             std::fs::write(&high_gate, "go").unwrap();
-            assert_eq!(idle_sw.join().unwrap().unwrap(), Switched::Now);
+            assert_eq!(idle_sw.join().unwrap().unwrap(), Switched::Superseded);
             assert_eq!(state().sessions[&key].pending_effort.as_deref(), Some("low"), "older idle effort reply must not erase newer queued effort");
 
             std::fs::write(&prompt_gate, "go").unwrap();
@@ -4122,7 +4358,7 @@ done
 
             // Release Opus reply first, then let the prompt finish -> queued Sonnet must win!
             std::fs::write(&opus_gate, "go").unwrap();
-            assert_eq!(idle_thread.join().unwrap().unwrap(), Switched::Now);
+            assert_eq!(idle_thread.join().unwrap().unwrap(), Switched::Superseded);
             assert_eq!(state().sessions[&key].pending_model.as_deref(), Some("sonnet"));
             std::fs::write(&prompt_gate, "go").unwrap();
             wait_until("turn finishes and restores sonnet", 5, || {
@@ -4183,7 +4419,7 @@ done
             );
 
             std::fs::write(&high_gate, "go").unwrap();
-            assert_eq!(idle_thread.join().unwrap().unwrap(), Switched::Now);
+            assert_eq!(idle_thread.join().unwrap().unwrap(), Switched::Superseded);
             assert_eq!(state().sessions[&key].pending_effort.as_deref(), Some("medium"));
             std::fs::write(&prompt_gate, "go").unwrap();
             wait_until("turn finishes and restores medium effort", 5, || {
@@ -4455,7 +4691,7 @@ done
             assert_eq!(current_option(&state().sessions[&key].options, "model").as_deref(), Some("sonnet"));
 
             std::fs::write(&opus_gate, "go").unwrap();
-            assert_eq!(idle_thread.join().unwrap().unwrap(), Switched::Now);
+            assert_eq!(idle_thread.join().unwrap().unwrap(), Switched::Superseded);
             assert_eq!(
                 current_option(&state().sessions[&key].options, "model").as_deref(),
                 Some("sonnet"),
@@ -4514,7 +4750,7 @@ done
             assert_eq!(current_option(&state().sessions[&key].options, "thought_level").as_deref(), Some("medium"));
 
             std::fs::write(&high_gate, "go").unwrap();
-            assert_eq!(idle_thread.join().unwrap().unwrap(), Switched::Now);
+            assert_eq!(idle_thread.join().unwrap().unwrap(), Switched::Superseded);
             assert_eq!(
                 current_option(&state().sessions[&key].options, "thought_level").as_deref(),
                 Some("medium"),
@@ -4884,7 +5120,7 @@ done
 
             // Release gen 1 -> MUST be rejected at dispatch without writing `SET:opus`!
             let _ = release_tx.send(());
-            assert_eq!(old_thread.join().unwrap().unwrap(), Switched::Now);
+            assert_eq!(old_thread.join().unwrap().unwrap(), Switched::Superseded);
             let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
             assert_eq!(lines, vec!["SET:haiku"], "superseded gen 1 must write zero RPCs: {lines:?}");
             assert_eq!(current_option(&state().sessions[&key].options, "model").as_deref(), Some("haiku"));
@@ -4941,12 +5177,616 @@ done
 
             // Release compound 1st RPC reply -> 2nd RPC (`xhigh`) MUST be skipped as Stale!
             std::fs::write(&base_gate, "go").unwrap();
-            assert_eq!(compound_thread.join().unwrap().unwrap(), Switched::Now);
+            assert_eq!(compound_thread.join().unwrap().unwrap(), Switched::Superseded);
             let log_txt = std::fs::read_to_string(&log).unwrap();
             assert!(!log_txt.contains("SET:xhigh"), "superseded compound 2nd RPC must NOT write: {log_txt}");
             assert_eq!(current_option(&state().sessions[&key].options, "model").as_deref(), Some("haiku"));
             drop(ag);
             cleanup(acct, &key, &dir);
         }
+    }
+
+    /// PR #505 review #1: Once `session/prompt` settles and `run_turn_loop` runs post-turn config
+    /// switches, `in_prompt_turn()` is already false:
+    /// - Part A: An out-of-turn permission arriving during the post-turn switch survives
+    ///   `finish_turn_fields`, blocks promoting the next queued prompt, and blocks `close_after_turn`.
+    /// - Part B: Answering that permission during the post-turn switch marks `autonomous_busy = true`
+    ///   and keeps the next queued prompt parked until `overlay_at` observes idle.
+    #[test]
+    fn out_of_turn_permission_during_post_turn_switch_survives_finish_and_marks_autonomous() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+
+        for answer_during_switch in [false, true] {
+            let tag = if answer_during_switch { "answered" } else { "open" };
+            let acct = format!("test-505-post-turn-perm-{tag}");
+            let dir = store::test_dir(&acct);
+            let key = key_of(Harness::Antigravity, &acct, "s1");
+
+            let saw_prompt1 = dir.join("saw_p1");
+            let prompt1_gate = dir.join("p1.gate");
+            let saw_opus = dir.join("saw_opus");
+            let opus_gate = dir.join("opus.gate");
+            let log = dir.join("post-turn-perm.log");
+            let script = format!(
+                r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            case "$line" in
+                *'Turn 1'*)
+                    : > '{saw_p1}'
+                    (
+                        while [ ! -f '{p1_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                        echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+                    ) &
+                    ;;
+                *)
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+                    ;;
+            esac
+            ;;
+        *'"value":"opus"'*)
+            printf 'SET:opus\n' >> '{log}'
+            : > '{saw_op}'
+            echo '{{"jsonrpc":"2.0","id":77,"method":"session/request_permission","params":{{"sessionId":"s1","toolCall":{{"toolCallId":"tc-77","title":"Out-of-turn approval"}},"options":[{{"optionId":"allow","kind":"allow_once","name":"Allow"}}]}}}}'
+            (
+                while [ ! -f '{op_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_opus}}}}}"
+            ) &
+            ;;
+        *'"method":"session/close"'*)
+            printf 'CLOSE\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+    esac
+done
+"#,
+                log = log.display(),
+                saw_p1 = saw_prompt1.display(),
+                p1_gate = prompt1_gate.display(),
+                saw_op = saw_opus.display(),
+                op_gate = opus_gate.display(),
+                opts_opus = opts_opus.replace('"', r#"\""#),
+            );
+            let ag = stand_in(&acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "close": {} } });
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.clone(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    options: serde_json::from_str(opts_sonnet).unwrap(),
+                    ..Default::default()
+                },
+            );
+
+            let a_cfg = account(&acct, "antigravity");
+            assert!(send(&a_cfg, &key, "Turn 1", None).unwrap().queued.is_none());
+            wait_until("Turn 1 in flight", 5, || saw_prompt1.exists());
+            assert_eq!(switch(&a_cfg, &key, Switch::Model("opus"), None).unwrap(), Switched::Queued);
+            let next_prompt = queue::make_as(crate::send::by_codealong("Queued Turn 2"), Some(QueueAuthor::Codealong));
+            set(&key, |h| {
+                h.queue.push(next_prompt);
+                if !answer_during_switch {
+                    h.close_after_turn = true;
+                }
+            });
+
+            // Release Turn 1 -> post-turn `opus` switch runs and emits out-of-turn permission tc-77.
+            std::fs::write(&prompt1_gate, "go").unwrap();
+            wait_until("post-turn switch reached adapter and tc-77 arrived", 5, || {
+                saw_opus.exists() && state().sessions[&key].permissions.iter().any(|p| p.tool_call == "tc-77")
+            });
+            assert!(!state().sessions[&key].in_prompt_turn(), "settled prompt during post-turn switch must not satisfy in_prompt_turn()");
+
+            if answer_during_switch {
+                super::super::permissions::answer(&key, "tc-77", codealong_peer::api::Answer::Allow).unwrap();
+                assert!(state().sessions[&key].autonomous_busy, "answering out-of-turn permission during post-turn switch must mark autonomous_busy");
+            }
+
+            std::fs::write(&opus_gate, "go").unwrap();
+            wait_until("turn loop settled idle after post-turn switch", 5, || !state().sessions[&key].running);
+            std::thread::sleep(Duration::from_millis(80));
+            let log_now = std::fs::read_to_string(&log).unwrap_or_default();
+            assert!(!log_now.contains("Queued Turn 2"), "{tag}: queued Turn 2 must NOT run while out-of-turn work is active: {log_now}");
+            assert!(!log_now.contains("CLOSE"), "{tag}: close_after_turn must NOT close while out-of-turn permission is open: {log_now}");
+            assert!(handover::has_waiting_idle_dispatch(&key));
+
+            if !answer_during_switch {
+                assert!(
+                    state().sessions[&key].permissions.iter().any(|p| p.tool_call == "tc-77"),
+                    "finish_turn_fields must preserve out-of-turn permission arriving during post-turn switch"
+                );
+                assert!(state().sessions[&key].close_after_turn, "deferred close_after_turn must remain set");
+            } else {
+                // Once overlay observes harness idle, queued Turn 2 runs once.
+                let mut s = crate::fixtures::session("s1");
+                s.key = key.clone();
+                s.account = acct.clone();
+                s.status = crate::model::Status::Idle;
+                s.turn_open = false;
+                let scan_after = state().sessions[&key].autonomous_at + 10;
+                super::super::overlay_at(&mut s, scan_after, scan_after);
+                wait_until("queued Turn 2 ran after autonomous idle", 5, || {
+                    !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Queued Turn 2"))
+                });
+            }
+
+            drop(ag);
+            cleanup(&acct, &key, &dir);
+        }
+    }
+
+    /// PR #505 review #2: `switch_mode` writes through the session's `ConfigOwner` write sequence so
+    /// an older model switch reply with a stale permissive mode cannot overwrite a newer restrictive
+    /// mode (which `on_permission` / `acp_auto_allows` read from `h.options`).
+    #[test]
+    fn switch_mode_ordered_through_config_owner_prevents_stale_model_reply_from_clobbering_mode() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-505-switch-mode-write-seq";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        let saw_opus = dir.join("saw_opus");
+        let opus_gate = dir.join("opus.gate");
+        let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"mode","category":"mode","currentValue":"bypassPermissions","options":[{"value":"default"},{"value":"bypassPermissions"}]}]"#;
+        let opts_opus_old_mode = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"mode","category":"mode","currentValue":"bypassPermissions","options":[{"value":"default"},{"value":"bypassPermissions"}]}]"#;
+        let opts_default_mode = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"bypassPermissions"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"opus"'*) : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}") & ;; *'"value":"default"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+            saw_opus.display(),
+            opus_gate.display(),
+            opts_opus_old_mode.replace('"', r#"\""#),
+            opts_default_mode.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                options: serde_json::from_str(opts_init).unwrap(),
+                ..Default::default()
+            },
+        );
+
+        let a_cfg = account(acct, "antigravity");
+        let (a_bg, k_bg) = (a_cfg.clone(), key.clone());
+        let model_thread = std::thread::spawn(move || switch(&a_bg, &k_bg, Switch::Model("opus"), None));
+        wait_until("opus switch in flight", 5, || saw_opus.exists());
+
+        // Newer restrictive mode switch completes BEFORE the older model reply returns.
+        assert_eq!(switch_mode(&a_cfg, &key, "default", None).unwrap(), "default");
+        assert_eq!(current_option(&state().sessions[&key].options, "mode").as_deref(), Some("default"));
+
+        // Release older opus reply carrying `bypassPermissions` -> lower write_seq must NOT clobber `default`!
+        std::fs::write(&opus_gate, "go").unwrap();
+        let _ = model_thread.join().unwrap().unwrap();
+        assert_eq!(
+            current_option(&state().sessions[&key].options, "mode").as_deref(),
+            Some("default"),
+            "stale model reply must NOT revert newer restrictive mode"
+        );
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    /// PR #505 review #4: `ConfigOwner` is per-`Hosted` instance and invalidated on `release` or drop:
+    /// - Part A: A delayed reply from an earlier hosted instance cannot overwrite a re-adopted
+    ///   instance's `h.options` or `applied_switch_seq` on the same session key.
+    /// - Part B: A switch paused before write cannot send `session/set_config_option` after `release`.
+    #[test]
+    fn release_and_readopt_isolates_old_config_owner_from_stale_reply_and_prewrite_switch() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+
+        // Part A: Stale reply across removal + re-adoption of same key.
+        {
+            let acct = "test-505-config-owner-readopt";
+            let dir = store::test_dir(acct);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let saw_opus = dir.join("saw_opus");
+            let opus_gate = dir.join("opus.gate");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"opus"'*) : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}") & ;; esac; done"#,
+                saw_opus.display(),
+                opus_gate.display(),
+                opts_opus.replace('"', r#"\""#),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    options: serde_json::from_str(opts_sonnet).unwrap(),
+                    ..Default::default()
+                },
+            );
+
+            let a_cfg = account(acct, "antigravity");
+            let (a_bg, k_bg) = (a_cfg.clone(), key.clone());
+            let old_sw = std::thread::spawn(move || switch(&a_bg, &k_bg, Switch::Model("opus"), None));
+            wait_until("old instance opus switch in flight", 5, || saw_opus.exists());
+
+            // Simulate release + fresh re-adopt on the same key (drops old `ConfigOwnerGuard` -> alive=false).
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    options: serde_json::from_str(opts_sonnet).unwrap(),
+                    ..Default::default()
+                },
+            );
+
+            std::fs::write(&opus_gate, "go").unwrap();
+            assert_eq!(old_sw.join().unwrap().unwrap(), Switched::Superseded);
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(current_option(&h.options, "model").as_deref(), Some("sonnet"), "re-adopted instance must keep its options");
+                assert_eq!(h.applied_switch_seq, 0, "re-adopted instance must not inherit old instance's applied_switch_seq");
+            }
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+
+        // Part B: Pre-write paused switch invalidated by `release` writes zero RPCs.
+        {
+            let acct = "test-505-config-owner-release-prewrite";
+            let dir = store::test_dir(acct);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let log = dir.join("prewrite-release.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/set_config_option"'*) printf 'SET\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/close"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; esac; done"#,
+                log.display(),
+                opts_opus.replace('"', r#"\""#),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "close": {} } });
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    options: serde_json::from_str(opts_sonnet).unwrap(),
+                    ..Default::default()
+                },
+            );
+
+            let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            set_before_idle_switch_write_hook(
+                key.clone(),
+                1,
+                Some(Box::new(move || {
+                    let _ = paused_tx.send(());
+                    let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                })),
+            );
+
+            let a_cfg = account(acct, "antigravity");
+            let (a_bg, k_bg) = (a_cfg.clone(), key.clone());
+            let sw = std::thread::spawn(move || switch(&a_bg, &k_bg, Switch::Model("opus"), None));
+            paused_rx.recv_timeout(Duration::from_secs(5)).expect("switch paused before write");
+
+            super::super::release(&key, Harness::Antigravity).unwrap();
+            let _ = release_tx.send(());
+            assert_eq!(sw.join().unwrap().unwrap(), Switched::Superseded);
+            assert!(!log.exists(), "invalidated switch must write zero config RPCs after release");
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+    }
+
+    /// PR #505 review #5 & #6:
+    /// - #5a (PartialBase): When a compound `<model>-<level>` switch applies its base model and a
+    ///   newer `Switch::Effort` supersedes its `thought_level` step, the base model is published,
+    ///   stale `pending_model` is cleared, `thought_level` stays at the newer effort, and the
+    ///   compound call returns `Switched::Superseded`.
+    /// - #5b (NotOffered rollback): When a compound switch's `thought_level` isn't offered and rolls
+    ///   back the base model, the rollback options and sequence are published on `Hosted`.
+    /// - #6 (Compound owns `effort_gen`): A newer compound `<model>-<level>` reserves BOTH
+    ///   `model_gen` and `effort_gen`, blocking a paused older `Switch::Effort` at dispatch.
+    #[test]
+    fn compound_model_switch_partial_base_rollback_seq_and_effort_slot_ownership() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A (#5a): PartialBase clears stale `pending_model` and returns `Superseded`.
+        {
+            let acct = "test-505-compound-partial-base";
+            let dir = store::test_dir(acct);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let saw_base = dir.join("saw_base");
+            let base_gate = dir.join("base.gate");
+            let log = dir.join("partial-base.log");
+            let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"gemini-4-neon"},{"value":"haiku"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_base = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"},{"value":"haiku"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_low = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"},{"value":"haiku"}]},{"id":"thought_level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"gemini-4-neon"'*) : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; printf 'SET:base\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}") & ;; *'"value":"low"'*) printf 'SET:low\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"xhigh"'*) printf 'SET:xhigh\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+                saw_base.display(),
+                base_gate.display(),
+                log.display(),
+                opts_base.replace('"', r#"\""#),
+                log.display(),
+                opts_low.replace('"', r#"\""#),
+                log.display(),
+                opts_base.replace('"', r#"\""#),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    pending_model: Some("haiku".into()),
+                    options: serde_json::from_str(opts_init).unwrap(),
+                    ..Default::default()
+                },
+            );
+
+            let a_cfg = account(acct, "antigravity");
+            let (a_c, k_c) = (a_cfg.clone(), key.clone());
+            let compound = std::thread::spawn(move || switch(&a_c, &k_c, Switch::Model("gemini-4-neon-xhigh"), None));
+            wait_until("compound base RPC reached adapter", 5, || saw_base.exists());
+
+            // Newer Effort("low") supersedes the compound `xhigh` step (but NOT its model slot!).
+            assert_eq!(switch(&a_cfg, &key, Switch::Effort("low"), None).unwrap(), Switched::Now);
+
+            std::fs::write(&base_gate, "go").unwrap();
+            assert_eq!(compound.join().unwrap().unwrap(), Switched::Superseded);
+            let log_txt = std::fs::read_to_string(&log).unwrap();
+            assert!(!log_txt.contains("SET:xhigh"), "superseded compound level must not write: {log_txt}");
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(h.pending_model, None, "PartialBase must still clear stale pending_model");
+                assert_eq!(current_option(&h.options, "model").as_deref(), Some("gemini-4-neon"));
+                assert_eq!(current_option(&h.options, "thought_level").as_deref(), Some("low"));
+            }
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+
+        // Part B (#5b): Compound `NotOffered` rollback publishes restored options & write_seq.
+        {
+            let acct = "test-505-compound-rollback-seq";
+            let dir = store::test_dir(acct);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"xhigh"}]}]"#;
+            // After switching to `gemini-4-neon`, adapter does NOT offer `xhigh` (only `medium`)!
+            let opts_base_no_xhigh = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"}]}]"#;
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"gemini-4-neon"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"sonnet"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+                opts_base_no_xhigh.replace('"', r#"\""#),
+                opts_init.replace('"', r#"\""#),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    options: serde_json::from_str(opts_init).unwrap(),
+                    ..Default::default()
+                },
+            );
+            let a_cfg = account(acct, "antigravity");
+            assert!(switch(&a_cfg, &key, Switch::Model("gemini-4-neon-xhigh"), None).is_err());
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(current_option(&h.options, "model").as_deref(), Some("sonnet"), "rollback must restore sonnet");
+                assert!(h.applied_switch_seq >= 2, "rollback must publish rollback write_seq ({})", h.applied_switch_seq);
+            }
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+
+        // Part C (#6): Newer compound model reserves `effort_gen` and rejects paused older Effort at dispatch.
+        {
+            let acct = "test-505-compound-owns-effort-gen";
+            let dir = store::test_dir(acct);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let log = dir.join("compound-effort-gen.log");
+            let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_base = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_xhigh = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"xhigh","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"gemini-4-neon"'*) printf 'SET:base\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"xhigh"'*) printf 'SET:xhigh\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"low"'*) printf 'SET:low\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+                log.display(),
+                opts_base.replace('"', r#"\""#),
+                log.display(),
+                opts_xhigh.replace('"', r#"\""#),
+                log.display(),
+                opts_base.replace('"', r#"\""#),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    options: serde_json::from_str(opts_init).unwrap(),
+                    ..Default::default()
+                },
+            );
+
+            let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            set_before_idle_switch_write_hook(
+                key.clone(),
+                1,
+                Some(Box::new(move || {
+                    let _ = paused_tx.send(());
+                    let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                })),
+            );
+
+            let a_cfg = account(acct, "antigravity");
+            let (a_e, k_e) = (a_cfg.clone(), key.clone());
+            let old_effort = std::thread::spawn(move || switch(&a_e, &k_e, Switch::Effort("low"), None));
+            paused_rx.recv_timeout(Duration::from_secs(5)).expect("older Effort paused before write");
+
+            // Newer compound switch completes both model + xhigh and reserves effort_gen = 2.
+            assert_eq!(switch(&a_cfg, &key, Switch::Model("gemini-4-neon-xhigh"), None).unwrap(), Switched::Now);
+            assert_eq!(current_option(&state().sessions[&key].options, "thought_level").as_deref(), Some("xhigh"));
+
+            // Release older Effort("low") -> MUST be rejected at dispatch without writing `SET:low`!
+            let _ = release_tx.send(());
+            assert_eq!(old_effort.join().unwrap().unwrap(), Switched::Superseded);
+            let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+            assert_eq!(lines, vec!["SET:base", "SET:xhigh"], "older Effort must not write after compound model switch: {lines:?}");
+            assert_eq!(current_option(&state().sessions[&key].options, "thought_level").as_deref(), Some("xhigh"));
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+    }
+
+    /// PR #505 review #7: Invalid model/effort selections are validated BEFORE reserving a slot
+    /// generation (on both the idle path and the queued mid-turn path), so a rejected request never
+    /// supersedes a valid in-flight idle switch.
+    #[test]
+    fn invalid_switch_request_does_not_supersede_inflight_idle_switch() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+
+        for mid_turn in [false, true] {
+            let tag = if mid_turn { "queued" } else { "idle" };
+            let acct = format!("test-505-invalid-switch-no-supersede-{tag}");
+            let dir = store::test_dir(&acct);
+            let key = key_of(Harness::Antigravity, &acct, "s1");
+            let log = dir.join("invalid-no-supersede.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"opus"'*) printf 'SET:opus\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+                log.display(),
+                opts_opus.replace('"', r#"\""#),
+            );
+            let ag = stand_in(&acct, &script, &dir);
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.clone(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    options: serde_json::from_str(opts_sonnet).unwrap(),
+                    ..Default::default()
+                },
+            );
+
+            let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            set_before_idle_switch_write_hook(
+                key.clone(),
+                1,
+                Some(Box::new(move || {
+                    let _ = paused_tx.send(());
+                    let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                })),
+            );
+
+            let a_cfg = account(&acct, "antigravity");
+            let (a_bg, k_bg) = (a_cfg.clone(), key.clone());
+            let valid_sw = std::thread::spawn(move || switch(&a_bg, &k_bg, Switch::Model("opus"), None));
+            paused_rx.recv_timeout(Duration::from_secs(5)).expect("valid opus switch paused before write");
+
+            if mid_turn {
+                set(&key, |h| h.running = true);
+            }
+            assert!(switch(&a_cfg, &key, Switch::Model("not-a-real-model"), None).is_err());
+            if mid_turn {
+                set(&key, |h| h.running = false);
+            }
+
+            let _ = release_tx.send(());
+            assert_eq!(valid_sw.join().unwrap().unwrap(), Switched::Now, "{tag}: invalid switch must not supersede valid switch");
+            assert_eq!(current_option(&state().sessions[&key].options, "model").as_deref(), Some("opus"));
+            assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "SET:opus");
+            drop(ag);
+            cleanup(&acct, &key, &dir);
+        }
+    }
+
+    /// PR #505 review #9: When `queue_switch_locked` clears the last pending switch on an idle
+    /// session parked in `IDLE_DISPATCHES` (`Waiting` with no queued prompts), the empty `Waiting`
+    /// entry is retired immediately so a subsequent explicit `options::switch` runs as `Switched::Now`.
+    #[test]
+    fn reselecting_current_model_clearing_last_pending_switch_retires_empty_waiting_entry() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-505-reselect-retires-waiting";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"},{"value":"haiku"}]}]"#;
+        let opts_haiku = r#"[{"id":"model","category":"model","currentValue":"haiku","options":[{"value":"sonnet"},{"value":"opus"},{"value":"haiku"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"haiku"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+            opts_haiku.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                pending_model: Some("opus".into()),
+                options: serde_json::from_str(opts_sonnet).unwrap(),
+                ..Default::default()
+            },
+        );
+
+        // Park a switch-only `Waiting` entry behind a cleanup block.
+        crate::procs::record_unverifiable_cleanup(acct);
+        queue::flush_queued(ag.clone(), key.clone());
+        assert!(handover::has_waiting_idle_dispatch(&key));
+
+        // Reselect current model ("sonnet") -> clears `pending_model` AND retires empty `Waiting` entry!
+        let a_cfg = account(acct, "antigravity");
+        assert_eq!(switch(&a_cfg, &key, Switch::Model("sonnet"), None).unwrap(), Switched::Unchanged);
+        assert_eq!(state().sessions[&key].pending_model, None);
+        assert!(!state().sessions[&key].dispatch_idle);
+        assert!(!handover::has_active_idle_dispatch(&key), "clearing last pending switch must retire empty Waiting entry");
+
+        // Clear cleanup block -> subsequent explicit switch runs immediately (`Switched::Now`).
+        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        assert_eq!(switch(&a_cfg, &key, Switch::Model("haiku"), None).unwrap(), Switched::Now);
+        assert_eq!(current_option(&state().sessions[&key].options, "model").as_deref(), Some("haiku"));
+        drop(ag);
+        cleanup(acct, &key, &dir);
     }
 }

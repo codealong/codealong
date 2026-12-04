@@ -173,6 +173,7 @@ struct Hosted {
     /// each of the parallel reads Claude Code makes). The first is the one shown. Forms to fill
     /// in wait here too (`Permission::form`).
     permissions: Vec<Permission>,
+    permission_owners: HashMap<i64, Option<Claim>>,
     /// Prompts sent while a turn ran, sent in order once it ends (`acp/queue.rs`).
     queue: Vec<HeldPrompt>,
     /// Monotonic counter bumped on every `queue` mutation/drain so `enqueue_running` never commits
@@ -189,11 +190,11 @@ struct Hosted {
     starting_prompt: Option<queue::StartingPrompt>,
     /// Unsent user prompts returned to the reply box when a turn stopped or failed (`acp/queue.rs`).
     returned: Vec<QueuedMessage>,
-    /// Model and effort switches requested while a turn ran, applied once it ends, plus per-slot
-    /// switch ordering (`switch_slots`, `applied_switch_seq`) and in-flight idle targets (`options.rs`).
+    /// Model and effort switches requested while a turn ran, applied once it ends, plus per-instance
+    /// config owner (`config_owner`, `applied_switch_seq`) and in-flight idle targets (`options.rs`).
     pending_model: Option<String>,
     pending_effort: Option<String>,
-    switch_slots: Arc<options::SwitchSlots>,
+    config_owner: options::ConfigOwnerGuard,
     applied_switch_seq: u64,
     idle_switch_target: (Option<(u64, String)>, Option<(u64, String)>),
     /// Idle switches claimed by `Begin::Start` (before prompt), queued after-prompt switches from
@@ -255,7 +256,8 @@ struct Hosted {
 pub(in crate::acp) enum Activity { Idle, SwitchWorker, PromptTurn }
 impl Hosted {
     pub(in crate::acp) fn activity(&self) -> Activity { if !self.running { Activity::Idle } else if self.switch_worker { Activity::SwitchWorker } else { Activity::PromptTurn } }
-    pub(in crate::acp) fn in_prompt_turn(&self) -> bool { self.activity() == Activity::PromptTurn }
+    pub(in crate::acp) fn in_prompt_turn(&self) -> bool { self.activity() == Activity::PromptTurn && self.turn.as_ref().is_some_and(|t| t.is_sent() && !t.is_settled()) }
+    pub(in crate::acp) fn sync_prompt_blocked(&self) { self.config_owner.0.set_prompt_blocked(self.autonomous_busy || !self.permissions.is_empty()); }
 }
 
 /// A turn's claim on its prompt, from when the turn begins (`begin`), or takes the next prompt
@@ -635,7 +637,7 @@ fn stopped(account: &str, link: &rpc::Link) {
     complete_stopped(account, link);
 }
 /// Marks `h` as actively running an autonomous / out-of-turn harness turn at `now_ms()`.
-fn mark_autonomous(h: &mut Hosted) { (h.autonomous_busy, h.autonomous_at) = (true, now_ms()); }
+fn mark_autonomous(h: &mut Hosted) { (h.autonomous_busy, h.autonomous_at) = (true, now_ms()); h.sync_prompt_blocked(); }
 
 /// The key of the session a message from the account's process `link` is about; none from a
 /// process that isn't the account's (`current`).
@@ -1180,7 +1182,7 @@ fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Opti
     h.turn_switch_err = carried_switch_err;
     if let Some((msg, _)) = held.take() {
         let (deferred_returned, priority) = h.steering.take().map(|s| (s.deferred_returned, s.priority)).unwrap_or_default();
-        h.starting_prompt = Some(queue::StartingPrompt { deferred_returned, priority, ..queue::StartingPrompt::new(msg, Some(turn.clone())) });
+        h.starting_prompt = Some(queue::StartingPrompt { deferred_returned, priority, held: true, ..queue::StartingPrompt::new(msg, Some(turn.clone())) });
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
     if let Some(at) = cut_at {
@@ -1225,7 +1227,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             Begin::Queue if pre_commit.is_some() => return Ok(None),
             Begin::Queue => {}
         }
-        if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _)| (m, a)))? {
+        if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _)| m))? {
             drop(sync);
             notify(Change::Board);
             return Ok(Some(CarriedOn::Sent(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) })));
@@ -1467,7 +1469,7 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
     if cut_mid_work { (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (began, None, None, None, None); } else if paused_cut { h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now))); }
     if cut { (h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying) = (None, None, (None, None), None, false); }
     (h.prompt_id, h.tool, h.recovering_cut, h.carry_on_aborted, h.unflushed_pause) = (None, None, None, false, None);
-    h.permissions.clear();
+    permissions::clear_for_turn(h, turn, cut);
     h.text.clear();
     h.error = match r {
         Ok(v) => match v.get("stopReason").and_then(Value::as_str) {
@@ -1490,6 +1492,51 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
     let queue_changed = h.unflushed_queue | steer::flush_steer_recovery(h) | (failed_outcome && queue::return_on_error(h));
     (cut_mid_work, paused_cut, queue_changed)
 }
+type TurnStepOutcome = (String, Claim, Option<i64>, Option<u64>, Result<Value>);
+
+fn run_turn_step(ag: &Arc<Agent>, key: &str, step: TurnStart) -> Option<TurnStepOutcome> {
+    match step {
+        TurnStart::Resumed(turn, req_id, rx, began, handoff) => {
+            let id = state().sessions.get(key).map(|h| h.id.clone()).unwrap_or_default();
+            let raw = ag.client.finish_request(req_id, rx, None);
+            let r = match handoff { Some(h) => h.on_settled(ag, raw)?, None => raw.map_err(|e| ag.failure("session/prompt", e)) };
+            Some((id, turn, Some(began), Some(req_id), r))
+        }
+        TurnStart::Settled(turn, began, result) => {
+            Some((state().sessions.get(key).map(|h| h.id.clone()).unwrap_or_default(), turn, Some(began), None, result))
+        }
+        TurnStart::Prompt(text, author, turn) => {
+            let (id, began) = {
+                let st = state();
+                let h = st.sessions.get(key);
+                (h.map(|h| h.id.clone()).unwrap_or_default(), h.filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).map(|h| h.since))
+            };
+            ready_model(ag, key, &id, &turn);
+            let Ok(Some((owner, is_held))) = queue::mark_starting_in_flight(key, &turn, began, Some((&text, author))) else { return None };
+            let prompt = prompt_blocks_in(&text, ag.can("image"), &crate::attachments::images_dir(), &crate::attachments::files_dir());
+            let turn_hook = turn.clone();
+            let started = ag.client.try_start_request_if_watched("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, Box::new(move |ans| turn_hook.mark_settled_from_answer(ans)), || (!is_held || !owner.is_prompt_blocked()) && turn.send());
+            let Some(started) = started else {
+                if !queue::repark_blocked_starting(key, &turn, began) { if let Some(b) = began { note_turn(key, b, TurnMark::Done); } }
+                return None;
+            };
+            let (req_id_opt, r) = match started {
+                Ok((req_id, rx)) => {
+                    queue::resolve_starting_sent(key, &turn, req_id);
+                    (Some(req_id), ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e)))
+                }
+                Err((e, wrote_any)) => {
+                    let err = ag.failure("session/prompt", e);
+                    if !wrote_any && queue::resolve_starting_failed_zero_byte_recovery(key, &turn, began, &err) { return None; }
+                    queue::resolve_starting_failed(key, &turn);
+                    (None, Err(err))
+                }
+            };
+            Some((id, turn, began, req_id_opt, r))
+        }
+    }
+}
+
 fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
     std::thread::spawn(move || {
         let account = ag.account.clone();
@@ -1499,60 +1546,10 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 retire_if_stale(&account);
                 return;
             };
-            let (id, turn, began, req_id_opt, r) = match step {
-                TurnStart::Resumed(turn, req_id, rx, began, handoff) => {
-                    let id = state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default();
-                    let raw = ag.client.finish_request(req_id, rx, None);
-                    let Some(r) = (match handoff { Some(h) => h.on_settled(&ag, raw), None => Some(raw.map_err(|e| ag.failure("session/prompt", e))) }) else { return };
-                    (id, turn, Some(began), Some(req_id), r)
-                }
-                TurnStart::Settled(turn, began, result) => {
-                    (state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default(), turn, Some(began), None, result)
-                }
-                TurnStart::Prompt(text, author, turn) => {
-                    let (id, began) = {
-                        let st = state();
-                        let h = st.sessions.get(&key);
-                        (h.map(|h| h.id.clone()).unwrap_or_default(), h.filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).map(|h| h.since))
-                    };
-                    ready_model(&ag, &key, &id, &turn);
-                    // Commit `in_flight` (moving any claimed prompt out of persisted FIFO `queue`)
-                    // and `TurnMark::Active` before writing `session/prompt` to the pipe. If saving
-                    // `in_flight` to `hosted.json` fails, abort before writing to the adapter so the
-                    // prompt cannot run now and also re-run from disk after a restart.
-                    if queue::mark_starting_in_flight(&key, &turn, began, Some((&text, author))).is_err() {
-                        drop(ag);
-                        retire_if_stale(&account);
-                        return;
-                    }
-                    let prompt = prompt_blocks_in(&text, ag.can("image"), &crate::attachments::images_dir(), &crate::attachments::files_dir());
-                    let turn_hook = turn.clone();
-                    let started = ag.client.try_start_request_if_watched("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, Box::new(move |ans| turn_hook.mark_settled_from_answer(ans)), || turn.send());
-                    let Some(started) = started else {
-                        if let Some(b) = began {
-                            note_turn(&key, b, TurnMark::Done);
-                        }
-                        drop(ag);
-                        retire_if_stale(&account);
-                        return;
-                    };
-                    let (req_id_opt, r) = match started {
-                        Ok((req_id, rx)) => {
-                            queue::resolve_starting_sent(&key, &turn, req_id);
-                            (Some(req_id), ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e)))
-                        }
-                        Err((e, wrote_any)) => {
-                            let err = ag.failure("session/prompt", e);
-                            if !wrote_any && queue::resolve_starting_failed_zero_byte_recovery(&key, &turn, began, &err) {
-                                drop(ag);
-                                return;
-                            }
-                            queue::resolve_starting_failed(&key, &turn);
-                            (None, Err(err))
-                        }
-                    };
-                    (id, turn, began, req_id_opt, r)
-                }
+            let Some((id, turn, began, req_id_opt, r)) = run_turn_step(&ag, &key, step) else {
+                drop(ag);
+                retire_if_stale(&account);
+                return;
             };
             #[cfg(test)]
             if let Some(gate) = remember::take_pause_after_prompt(&key) { let _ = gate.recv_timeout(Duration::from_secs(10)); }
@@ -1646,7 +1643,8 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     if !e.ends_with(note) { e.push_str(note); }
                 }
                 let next_claim = Claim::default();
-                let (next, deferred_close, deferred_dispatch) = if let Some(text) = (h.cancelling == 0 && !cleanup_blocked).then(|| queue::take_next_for(h, Some(next_claim.clone()))).flatten() {
+                let can_promote = h.cancelling == 0 && !cleanup_blocked && !h.autonomous_busy && h.permissions.is_empty();
+                let (next, deferred_close, deferred_dispatch) = if let Some(text) = can_promote.then(|| queue::take_next_for(h, Some(next_claim.clone()))).flatten() {
                     let next_since = next_note_id(h, now);
                     h.since = next_since;
                     (h.cut_off, h.not_cut_off) = (None, None);
@@ -1654,9 +1652,10 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     (Some((text, None, next_claim, next_since)), None, handover::IdleAction::None)
                 } else {
                     (h.running, h.turn, h.since, h.inherited_switch) = (false, None, now, (None, None));
-                    let should_close = h.cancelling == 0 && std::mem::take(&mut h.close_after_turn);
+                    let defer_blocked = cleanup_blocked || h.autonomous_busy || !h.permissions.is_empty();
+                    let should_close = h.cancelling == 0 && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn);
                     let close = if should_close { release::claim_close(&mut st, &key) } else { None };
-                    let dispatch = handover::defer_blocked_turn_followup(&mut st, &key, cleanup_blocked);
+                    let dispatch = handover::defer_blocked_turn_followup(&mut st, &key, defer_blocked);
                     (None, close, dispatch)
                 };
                 break (sync, next, deferred_close, deferred_dispatch, cut_mid_work, paused_cut, mark_began, ended_at, queue_changed);
@@ -1898,7 +1897,7 @@ pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
             h.autonomous_busy = false;
             became_idle = true;
         }
-        apply_hosted_overlay(s, h, is_alive, adapter_owned_worker && !harness_busy, seen_at);
+        h.sync_prompt_blocked(); apply_hosted_overlay(s, h, is_alive, adapter_owned_worker && !harness_busy, seen_at);
         if h.cut_off.is_some() {
             if let Some(shown) = s.cut_off {
                 h.cut_off_shown = Some(shown);

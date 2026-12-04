@@ -213,8 +213,10 @@ pub(in crate::acp) fn clear_idle_if_empty_locked(key: &str, h: &mut Hosted) {
     }
 }
 
-/// Coalesces off-reader idle-dispatch re-evaluations by session key so repeated permission
-/// withdrawals never spawn unbounded OS threads or rescan unrelated sibling sessions.
+/// Coalesces off-reader idle-dispatch re-evaluations by session key through `throttle::background`
+/// so repeated permission withdrawals never spawn unbounded OS threads, never rescan unrelated
+/// sibling sessions, and always release worker ownership on thread-start failure or panic while
+/// preserving pending keys for retry.
 pub(in crate::acp) fn schedule_idle_recheck(key: String) {
     static QUEUE: OnceLock<Mutex<(Vec<String>, bool)>> = OnceLock::new();
     let q = QUEUE.get_or_init(|| Mutex::new((Vec::new(), false)));
@@ -231,23 +233,26 @@ pub(in crate::acp) fn schedule_idle_recheck(key: String) {
         }
     };
     if spawn {
-        let _ = std::thread::Builder::new().name("codealong-acp-idle-recheck".into()).spawn(move || loop {
-            let next = {
-                let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
-                if g.0.is_empty() {
+        crate::throttle::background(
+            "codealong-acp-idle-recheck",
+            move || loop {
+                let next = {
+                    let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
+                    if g.0.is_empty() {
+                        g.1 = false;
+                        return;
+                    }
+                    g.0.remove(0)
+                };
+                on_close_finished(&next);
+            },
+            move |res| {
+                if res.is_none() {
+                    let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
                     g.1 = false;
-                    return;
                 }
-                g.0.remove(0)
-            };
-            let action = {
-                let _sync = remember::lock_turn_sync();
-                let mut st = state();
-                let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-                evaluate_idle_dispatch_locked(&mut st, &mut map, &next, None, None, true, false)
-            };
-            execute_idle_action(action);
-        });
+            },
+        );
     }
 }
 
@@ -724,6 +729,8 @@ fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, 
         }
     };
     h.permissions.clear();
+    h.permission_owners.clear();
+    h.sync_prompt_blocked();
     let keep_work = keep_cut_queue || (!h.running && !was_autonomous && !waiting && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_waiting_idle_dispatch(&claim.key));
     if !keep_work && stopped_before_send {
         queue_changed |= queue::return_all(h).0;
@@ -1218,6 +1225,7 @@ fn handle_lookup_error(key: &str, account: &str, expected_cancel_gen: u64, expec
     notify(Change::Board);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn claim_cold_work(
     key: &str,
     account: &str,
@@ -1226,7 +1234,8 @@ fn claim_cold_work(
     worker_id: u64,
     notify_ready_override: Option<bool>,
     acct_cfg: &crate::config::AccountCfg,
-) -> (Option<ClaimedWork>, bool) {
+    mut orig_lookup: Option<queue::AccountLookup>,
+) -> (Option<ClaimedWork>, bool, Option<queue::AccountLookup>) {
     let mut notify_disabled = false;
     let _sync = remember::lock_turn_sync();
     let mut st = state();
@@ -1240,10 +1249,11 @@ fn claim_cold_work(
             && matches!(d.phase, DispatchPhase::Running { worker_id: w, in_flight: false, .. } if w == worker_id)
     });
     if !still_ours {
-        return (None, false);
+        return (None, false, None);
     }
     // Re-check preconditions under `state()` so a close, cleanup block, or missing `NOTIFY`
-    // parks this record cleanly with the already-resolved `AccountCfg` instead of dropping it.
+    // parks this record cleanly without caching a stale `AccountCfg` snapshot (preserving only
+    // an explicit test lookup closure when provided, so production retries re-read live config).
     let notify_ready = notify_ready_override.unwrap_or_else(|| crate::acp::NOTIFY.get().is_some());
     let should_park = st.sessions.get(key).is_some_and(|h| {
         h.cut_off.is_none()
@@ -1259,11 +1269,12 @@ fn claim_cold_work(
         || !notify_ready;
     if should_park {
         if let Some(d) = map.get_mut(key) {
-            let resolved = acct_cfg.clone();
             d.phase = DispatchPhase::Waiting;
-            d.lookup = Some(Box::new(move |_, _| Ok(resolved)));
+            if d.lookup.is_none() {
+                d.lookup = orig_lookup.take();
+            }
         }
-        return (None, false);
+        return (None, false, None);
     }
     let work = st.sessions.get_mut(key).and_then(|h| {
         if h.running
@@ -1315,7 +1326,7 @@ fn claim_cold_work(
     } else {
         map.remove(key);
     }
-    (work, notify_disabled)
+    (work, notify_disabled, orig_lookup)
 }
 
 fn handle_cold_prompt_error(key: &str, account: &str, expected_cancel_gen: u64, expected_queue_gen: u64, msg: HeldPrompt, e: anyhow::Error) {
@@ -1367,9 +1378,9 @@ fn handle_cold_prompt_error(key: &str, account: &str, expected_cancel_gen: u64, 
 }
 
 fn spawn_cold_worker(spec: LaunchSpec) {
-    let LaunchSpec { key, account, cancel_gen: expected_cancel_gen, queue_gen: expected_queue_gen, worker_id, lookup, notify_ready_override } = spec;
+    let LaunchSpec { key, account, cancel_gen: expected_cancel_gen, queue_gen: expected_queue_gen, worker_id, mut lookup, notify_ready_override } = spec;
     let _ = std::thread::Builder::new().name("codealong-acp-idle-priority".into()).spawn(move || {
-        let acct_cfg = match match lookup {
+        let acct_cfg = match match lookup.as_mut() {
             Some(f) => f(&key, &account),
             None => default_account_lookup(&key, &account),
         } {
@@ -1379,7 +1390,8 @@ fn spawn_cold_worker(spec: LaunchSpec) {
                 return;
             }
         };
-        let (claimed, notify_disabled) = claim_cold_work(&key, &account, expected_cancel_gen, expected_queue_gen, worker_id, notify_ready_override, &acct_cfg);
+        let (claimed, notify_disabled, retry_lookup) =
+            claim_cold_work(&key, &account, expected_cancel_gen, expected_queue_gen, worker_id, notify_ready_override, &acct_cfg, lookup);
         if notify_disabled {
             notify(Change::Board);
         }
@@ -1393,6 +1405,13 @@ fn spawn_cold_worker(spec: LaunchSpec) {
             ClaimedWork::Prompt(msg) => {
                 if let Err(e) = crate::acp::send_held(&acct_cfg, &key, msg.clone(), expected_cancel_gen, None) {
                     handle_cold_prompt_error(&key, &account, expected_cancel_gen, expected_queue_gen, msg, e);
+                } else if let Some(f) = retry_lookup {
+                    // Restore only the dynamic test lookup closure (never a frozen `AccountCfg`)
+                    // if `send_held` reparked into `Waiting`, so cold retries re-read live config.
+                    let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(d) = map.get_mut(&key).filter(|d| matches!(d.phase, DispatchPhase::Waiting) && d.lookup.is_none()) {
+                        d.lookup = Some(f);
+                    }
                 }
             }
         }

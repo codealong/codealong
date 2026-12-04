@@ -1285,7 +1285,7 @@ describe('no function outgrows what one reading can hold', { timeout: 300_000 },
 
   it('in the engine: cognitive complexity 50', () => {
     const allowed: Record<string, number> = {
-      'src-tauri/crates/engine/src/acp.rs::run_turn_loop': 130,
+      'src-tauri/crates/engine/src/acp.rs::run_turn_loop': 110,
       'src-tauri/crates/engine/src/acp/handover.rs::hand_over_matching': 70,
       'src-tauri/crates/engine/src/acp/handover.rs::restore_unreused_sessions_with': 130,
       'src-tauri/crates/engine/src/acp/handover.rs::take_over_with_grace': 230,

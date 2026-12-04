@@ -1707,6 +1707,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             steer_recovery,
                             since: s.since,
                             note_seq: s.note_seq.max(s.since),
+                            permission_owners: s.permissions.iter().map(|p| (p.asked_at, Some(turn.clone()))).collect(),
                             permissions: s.permissions,
                             queue: handed_queue,
                             priority_next,
@@ -1729,7 +1730,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             not_cut_off: s.not_cut_off,
                             ..Default::default()
                         };
-                        super::options::reconcile_after_prompt_switch(&mut hosted);
+                        hosted.sync_prompt_blocked(); super::options::reconcile_after_prompt_switch(&mut hosted);
                         st.sessions.insert(s.key.clone(), hosted);
                         if let Some(mark) = s.pending_turn_mark.filter(|_| !suppressed && s.remembered) {
                             to_note_queue_and_mark.push((s.key.clone(), mark));
@@ -1822,6 +1823,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                         prompt_id: None,
                         since: s.since,
                         note_seq: s.note_seq.max(s.since).max(pause.map_or(0, |(id, _)| id)),
+                        permission_owners: s.permissions.iter().map(|p| (p.asked_at, None)).collect(),
                         permissions: s.permissions,
                         queue: handed_queue,
                         priority_next,
@@ -1844,7 +1846,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                         unflushed_pause: pause,
                         ..Default::default()
                     };
-                    super::options::reconcile_after_prompt_switch(&mut hosted);
+                    hosted.sync_prompt_blocked(); super::options::reconcile_after_prompt_switch(&mut hosted);
                     let has_queued = has_idle_work(&hosted);
                     let has_flushable = hosted.pending_model.is_some()
                         || hosted.pending_effort.is_some()
@@ -8712,7 +8714,7 @@ done
 
             // Attach the test account lookup, then clear cleanup WHILE `session/close` is still held.
             let a_lookup = a_cfg.clone();
-            recovered::set_idle_dispatch_lookup(&key, Box::new(move |_, _| Ok(a_lookup)));
+            recovered::set_idle_dispatch_lookup(&key, Box::new(move |_, _| Ok(a_lookup.clone())));
             crate::procs::clear_unverifiable_cleanup_for_test(acct);
             on_cleanup_settled(acct);
             std::thread::sleep(Duration::from_millis(60));
@@ -8904,7 +8906,7 @@ done
 
         let a_cfg = super::super::tests::test_account(acct, "antigravity");
         let a_lookup = a_cfg.clone();
-        queue::flush_queued_inner(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_lookup))), false);
+        queue::flush_queued_inner(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_lookup.clone()))), false);
         super::super::tests::wait_until("unloaded flush registered in WaitingInit", 5, || {
             pending_idle_dispatch_keys(|a| a == acct).contains(&key)
         });
@@ -9495,7 +9497,7 @@ done
             });
             // Park lookup via `flush_queued_with_lookup` while Closing (as any live wake does).
             let a_cfg = super::super::tests::test_account(acct, "antigravity");
-            queue::flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+            queue::flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg.clone()))));
             std::fs::write(&close_gate, "go").unwrap();
             super::super::tests::wait_until("deferred prompt resumes after close clears autonomous_busy", 5, || {
                 !state().sessions[&key].running
@@ -9891,7 +9893,7 @@ done
             saw_close.exists() && state().sessions[&key].teardown == super::super::release::TearDown::Closing
         });
         let a_cfg = super::super::tests::test_account(acct, "antigravity");
-        queue::flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        queue::flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg.clone()))));
 
         // Board scan during `TearDown::Closing` must NOT clear `autonomous_busy`.
         let mut board_sess = crate::model::Session {
@@ -10278,7 +10280,7 @@ done
             saw_close.exists() && state().sessions[&key].teardown == super::super::release::TearDown::Closing
         });
         let a_cfg = super::super::tests::test_account(acct, "antigravity");
-        queue::flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        queue::flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg.clone()))));
 
         // Working scan arrives during `TearDown::Closing` while `autonomous_busy` was false.
         let mut working_sess = crate::model::Session {
@@ -10565,5 +10567,53 @@ done
             drop(ag2);
             super::super::tests::cleanup_session(acct, &key, &dir);
         }
+    }
+
+    /// PR #505 review #12: `schedule_idle_recheck` delegates thread lifecycle to
+    /// `throttle::background`, draining coalesced keys and releasing its running flag so later
+    /// keys scheduled after the drain are still picked up cleanly.
+    #[test]
+    fn schedule_idle_recheck_drains_coalesced_keys_and_releases_worker_for_later_keys() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-505-schedule-idle-recheck-drain";
+        let dir = crate::store::test_dir(acct);
+        let key1 = super::super::key_of(Harness::Antigravity, acct, "s1");
+        let key2 = super::super::key_of(Harness::Antigravity, acct, "s2");
+        let log = dir.join("recheck.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        for (k, id, text) in [(&key1, "s1", "First recheck wave"), (&key2, "s2", "Second recheck wave")] {
+            state().sessions.insert(
+                k.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: id.into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    dispatch_idle: true,
+                    queue: vec![queue::make_as(crate::send::by_codealong(text), Some(queue::QueueAuthor::Codealong))],
+                    ..Default::default()
+                },
+            );
+        }
+
+        // First wave drains `key1` and exits cleanly.
+        schedule_idle_recheck(key1.clone());
+        super::super::tests::wait_until("first wave drained key1", 5, || {
+            !state().sessions[&key1].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("First recheck wave"))
+        });
+        // Second wave after the first worker exited MUST still spawn and drain `key2`.
+        schedule_idle_recheck(key2.clone());
+        super::super::tests::wait_until("second wave drained key2", 5, || {
+            !state().sessions[&key2].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Second recheck wave"))
+        });
+
+        drop(ag);
+        state().sessions.remove(&key2);
+        super::super::tests::cleanup_session(acct, &key1, &dir);
     }
 }

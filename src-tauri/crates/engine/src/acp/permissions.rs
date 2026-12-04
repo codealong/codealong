@@ -12,7 +12,44 @@ use serde_json::{json, Value};
 use crate::rpc;
 use crate::util::{now_ms, truncate};
 
-use super::{check_not_handing_over, current, current_option, forms, mark_autonomous, notify, one_line, retire_if_stale, session_key, set, state, sync_turn, Agent, Change};
+use super::{check_not_handing_over, current, current_option, forms, mark_autonomous, notify, one_line, retire_if_stale, session_key, set, state, sync_turn, Agent, Change, Claim, Hosted};
+
+/// Records which active prompt claim (if any) owns an incoming permission/form (`None` = out of turn).
+pub(super) fn record_owner(h: &mut Hosted, asked_at: i64) {
+    let owner = h.in_prompt_turn().then(|| h.turn.clone()).flatten();
+    h.permission_owners.insert(asked_at, owner);
+}
+
+/// Whether permission `asked_at` is an out-of-turn / autonomous request (either recorded with
+/// `owner == None`, belonging to a different/settled turn, or answered outside an active prompt turn).
+pub(super) fn is_out_of_turn(h: &Hosted, asked_at: i64) -> bool {
+    if !h.in_prompt_turn() {
+        return true;
+    }
+    match h.permission_owners.get(&asked_at) {
+        Some(None) => true,
+        Some(Some(owner)) => !h.turn.as_ref().is_some_and(|cur| cur.is(owner)),
+        None => false,
+    }
+}
+
+/// Clears permissions owned by `turn` on normal turn completion while preserving any out-of-turn
+/// permissions that arrived after `turn` settled (e.g. during post-turn config switches); clears
+/// all permissions on adapter exit (`cut == true`).
+pub(super) fn clear_for_turn(h: &mut Hosted, turn: &Claim, cut: bool) {
+    if cut {
+        h.permissions.clear();
+        h.permission_owners.clear();
+    } else {
+        h.permissions.retain(|p| match h.permission_owners.get(&p.asked_at) {
+            Some(None) => true,
+            Some(Some(owner)) => !owner.is(turn),
+            None => false,
+        });
+        h.permission_owners.retain(|asked_at, _| h.permissions.iter().any(|p| p.asked_at == *asked_at));
+    }
+    h.sync_prompt_blocked();
+}
 
 /// A permission request waiting for an answer, or a form to fill in (`form`), which waits the
 /// same way.
@@ -139,7 +176,9 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
         let Some(h) = st.sessions.get_mut(&key) else { return };
         // After the one before it, in the same millisecond and across reconnections too.
         let asked_at = next_asked_at(h.permissions.last().map_or(0, |p| p.asked_at + 1));
+        record_owner(h, asked_at);
         h.permissions.push(Permission { rpc, tool_call, label, input, options, plan, answering: false, asked_at, form: None });
+        h.sync_prompt_blocked();
         h.in_prompt_turn().then_some(h.since)
     };
     if let Some(b) = began {
@@ -170,7 +209,9 @@ pub(super) fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Valu
         let Some(h) = st.sessions.get_mut(&key) else { return };
         let asked_at = next_asked_at(h.permissions.last().map_or(0, |p| p.asked_at + 1));
         let (tool_call, label, input) = (forms::id_of(&rpc), form.label(), form.says());
+        record_owner(h, asked_at);
         h.permissions.push(Permission { rpc, tool_call, label, input, options: Vec::new(), plan: false, answering: false, asked_at, form: Some(form) });
+        h.sync_prompt_blocked();
         h.in_prompt_turn().then_some(h.since)
     };
     if let Some(b) = began {
@@ -191,6 +232,8 @@ pub(super) fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
         let Some((key, h)) = st.sessions.iter_mut().find(|(_, h)| h.account == account && h.permissions.iter().any(|p| &p.rpc == rpc)) else { return };
         let Some(at) = h.permissions.iter().position(|p| &p.rpc == rpc) else { return };
         let withdrawn = h.permissions.remove(at);
+        h.permission_owners.remove(&withdrawn.asked_at);
+        h.sync_prompt_blocked();
         let sync = h.in_prompt_turn().then(|| (key.clone(), h.since));
         let resume_key = if !h.running && !h.autonomous_busy && h.permissions.is_empty() {
             if super::handover::has_idle_work(h) {
@@ -367,10 +410,13 @@ fn reply_to_instance_with(
             match &written {
                 Ok(()) => {
                     if h.permissions.iter().any(|p| p.asked_at == asked_at) {
-                        if same_agent && !h.in_prompt_turn() {
+                        let out_of_turn = is_out_of_turn(h, asked_at);
+                        if same_agent && out_of_turn {
                             mark_autonomous(h);
                         }
                         h.permissions.retain(|p| p.asked_at != asked_at);
+                        h.permission_owners.remove(&asked_at);
+                        h.sync_prompt_blocked();
                     }
                 }
                 Err(_) => h.permissions.iter_mut().filter(|p| p.asked_at == asked_at).for_each(|p| p.answering = false),

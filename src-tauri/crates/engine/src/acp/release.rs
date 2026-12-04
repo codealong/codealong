@@ -365,6 +365,7 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         if let Some(h) = st.sessions.get_mut(key) {
             h.loaded = false;
             h.teardown = TearDown::Releasing;
+            h.config_owner.0.invalidate();
         }
         (close, account, id, hosted_file)
     };
@@ -375,6 +376,7 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         if let Err(e) = closed {
             set(key, |h| {
                 h.teardown = TearDown::None;
+                h.config_owner = Default::default();
             });
             notify(Change::Board);
             retire_if_stale(&account);
@@ -390,6 +392,7 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
                 drop(_sync);
                 set(key, |h| {
                     h.teardown = TearDown::None;
+                    h.config_owner = Default::default();
                 });
                 notify(Change::Board);
                 retire_if_stale(&account);
