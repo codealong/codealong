@@ -129,16 +129,21 @@ fn archived_entry_with(
 /// the live mirror board. It's opened here, by the app you clicked in, which macOS lets bring what
 /// it opens forward, and the app it landed in is asked to come forward too: the terminals
 /// Codealong scripts bring themselves forward; Rex, driven through its command, can't.
-fn open_and_bring(app: &tauri::AppHandle, board: &model::Board, lane_id: &str, target_id: &str) -> Result<(), String> {
-    if peerfeed::split_remote(lane_id).is_some() {
-        return Err("That's on another device: it opens there, and its sessions show in their panel here.".into());
-    }
-    let archived = match target_id
+/// The session key `open_and_bring` must look up in the archived index when `target_id` names a
+/// session not currently on `lane_id` of `board`, or `None` for a live session or non-session target.
+fn archived_key_for_target<'a>(board: &model::Board, lane_id: &str, target_id: &'a str) -> Option<&'a str> {
+    target_id
         .strip_prefix("s|")
         .and_then(|t| t.rsplit_once('|'))
         .map(|(key, _)| key)
         .filter(|key| board.lanes.iter().find(|l| l.id == lane_id).and_then(|l| l.sessions.iter().find(|s| s.key == *key)).is_none())
-    {
+}
+
+fn open_and_bring(app: &tauri::AppHandle, board: &model::Board, lane_id: &str, target_id: &str) -> Result<(), String> {
+    if peerfeed::split_remote(lane_id).is_some() {
+        return Err("That's on another device: it opens there, and its sessions show in their panel here.".into());
+    }
+    let archived = match archived_key_for_target(board, lane_id, target_id) {
         Some(key) => archived_entry(key)?.map(codealong_engine::archived::ArchivedIndex::from_entry),
         None => None,
     };
@@ -1747,5 +1752,19 @@ mod tests {
 
         let err = archived_entry_with("claude:a:1", |_| Err("server disconnected".into())).unwrap_err();
         assert_eq!(err, "server disconnected");
+    }
+
+    #[test]
+    fn browser_tab_target_resolves_live_without_archive_rpc_and_extracts_archived_key() {
+        let live = model::Session::new(model::Harness::Claude, "claude", "live-1");
+        let mut lane = model::Lane::new("/r/app", "Northwind", "app");
+        lane.sessions.push(live);
+        let board = model::Board { lanes: vec![lane], ..Default::default() };
+
+        // Live session tab target skips archived lookup.
+        assert_eq!(archived_key_for_target(&board, "/r/app", "s|claude:claude:live-1|tab:id:412"), None);
+        // Archived session tab targets extract the exact session key (not `<key>|tab`).
+        assert_eq!(archived_key_for_target(&board, "/r/app", "s|claude:claude:arch-1|tab:id:412"), Some("claude:claude:arch-1"));
+        assert_eq!(archived_key_for_target(&board, "/r/app", "s|claude:claude:arch-1|tab:url:https%3A%2F%2Fexample.com"), Some("claude:claude:arch-1"));
     }
 }

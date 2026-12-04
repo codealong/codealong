@@ -2273,6 +2273,7 @@ done
 
     #[test]
     fn sync_chrome_profile_writes_profiles_bridge_device_id_into_claude_state() {
+        const DEV_ID: &str = "11111111-2222-4333-8444-555555555555";
         let dir = crate::fixtures::scratch("claude-chrome-sync");
         let acct_home = dir.join("claude-work");
         let chrome_root = dir.join("Chrome");
@@ -2280,7 +2281,7 @@ done
         std::fs::create_dir_all(&acct_home).unwrap();
         std::fs::create_dir_all(&ext_dir).unwrap();
         std::fs::write(acct_home.join(".claude.json"), "{\n  \"numStartups\": 2\n}\n").unwrap();
-        std::fs::write(ext_dir.join("000010.log"), b"bridgeDeviceId:\"f6e8a9f0-9db8-4c38-a9f7-3a5c73433240\"").unwrap();
+        std::fs::write(ext_dir.join("000010.log"), crate::chrometabs::tests::make_log(1, &[(b"bridgeDeviceId", 1, format!("\"{DEV_ID}\"").as_bytes())])).unwrap();
 
         let profile = crate::chrome::Profile { id: "Work".into(), name: "Work".into(), dir: "Profile 12".into(), email: None, browser: crate::chrome::Browser::Chrome };
         assert!(sync_chrome_profile_in(&acct_home, &profile, &chrome_root).unwrap());
@@ -2288,7 +2289,7 @@ done
         assert!(!sync_chrome_profile_in(&acct_home, &profile, &chrome_root).unwrap());
 
         let state: Value = serde_json::from_str(&std::fs::read_to_string(acct_home.join(".claude.json")).unwrap()).unwrap();
-        assert_eq!(state.pointer("/chromeExtension/pairedDeviceId").and_then(Value::as_str), Some("f6e8a9f0-9db8-4c38-a9f7-3a5c73433240"));
+        assert_eq!(state.pointer("/chromeExtension/pairedDeviceId").and_then(Value::as_str), Some(DEV_ID));
         assert_eq!(state.pointer("/chromeExtension/pairedDeviceName").and_then(Value::as_str), Some("Work"));
         assert_eq!(state.get("numStartups").and_then(Value::as_u64), Some(2));
     }

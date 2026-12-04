@@ -421,25 +421,27 @@ mod tests {
 
     #[test]
     fn pairs_chrome_device_in_state_file_without_disturbing_other_keys() {
-        let out = with_chrome_extension(STATE, "f6e8a9f0-9db8-4c38-a9f7-3a5c73433240", "Main work").unwrap().unwrap();
+        const DEV_WORK: &str = "11111111-2222-4333-8444-555555555555";
+        const DEV_OTHER: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        let out = with_chrome_extension(STATE, DEV_WORK, "Work Profile").unwrap().unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v.pointer("/chromeExtension/pairedDeviceId").and_then(Value::as_str), Some("f6e8a9f0-9db8-4c38-a9f7-3a5c73433240"));
-        assert_eq!(v.pointer("/chromeExtension/pairedDeviceName").and_then(Value::as_str), Some("Main work"));
+        assert_eq!(v.pointer("/chromeExtension/pairedDeviceId").and_then(Value::as_str), Some(DEV_WORK));
+        assert_eq!(v.pointer("/chromeExtension/pairedDeviceName").and_then(Value::as_str), Some("Work Profile"));
         assert_eq!(v.pointer("/oauthAccount/emailAddress").and_then(Value::as_str), Some("a@b.c"));
         // Already paired to that device ID: no-op even if the display name differs.
-        assert_eq!(with_chrome_extension(&out, "f6e8a9f0-9db8-4c38-a9f7-3a5c73433240", "Browser 1").unwrap(), None);
+        assert_eq!(with_chrome_extension(&out, DEV_WORK, "Browser 1").unwrap(), None);
         // Switching to another Chrome profile updates both fields cleanly.
-        let switched = with_chrome_extension(&out, "06d18cdc-a4d7-48dd-9c9c-b96eeba7b1b5", "Dev").unwrap().unwrap();
+        let switched = with_chrome_extension(&out, DEV_OTHER, "Dev").unwrap().unwrap();
         let v2: Value = serde_json::from_str(&switched).unwrap();
-        assert_eq!(v2.pointer("/chromeExtension/pairedDeviceId").and_then(Value::as_str), Some("06d18cdc-a4d7-48dd-9c9c-b96eeba7b1b5"));
+        assert_eq!(v2.pointer("/chromeExtension/pairedDeviceId").and_then(Value::as_str), Some(DEV_OTHER));
         assert_eq!(v2.pointer("/chromeExtension/pairedDeviceName").and_then(Value::as_str), Some("Dev"));
 
         // Round-trip on disk via `pair_chrome_device_in`.
         let dir = trust_scratch("chrome-pair");
         let file = dir.join(".claude.json");
         std::fs::write(&file, format!("{STATE}\n")).unwrap();
-        assert!(pair_chrome_device_in(&file, "f6e8a9f0-9db8-4c38-a9f7-3a5c73433240", "Main work").unwrap());
-        assert!(!pair_chrome_device_in(&file, "f6e8a9f0-9db8-4c38-a9f7-3a5c73433240", "Main work").unwrap());
+        assert!(pair_chrome_device_in(&file, DEV_WORK, "Work Profile").unwrap());
+        assert!(!pair_chrome_device_in(&file, DEV_WORK, "Work Profile").unwrap());
         assert!(!dir.join(".claude.json.lock").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

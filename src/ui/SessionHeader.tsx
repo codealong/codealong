@@ -58,7 +58,7 @@ import type { Board, DeviceView, Label, Lane, Pr, Session, SessionSpent, SideGla
 import { closedWord, isOpen, newId, nextColor, panelTodos, STATUS_WORD as TODO_WORD } from '../todos';
 import { ArtifactChip } from './ArtifactBits';
 import { BackgroundChip, BackgroundList } from './BackgroundBits';
-import { BrowserTabChip, tabOverflowLine } from './BrowserTabBits';
+import { BrowserTabChip, tabOverflowLine, tabTarget } from './BrowserTabBits';
 import { DeviceBadge } from './DeviceBadge';
 import { InsightChips } from './InsightBits';
 import { OtherOwnerChips, PeerTalkChips, TodoOwnerTag } from './PeerTalkBits';
@@ -755,7 +755,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         ))}
         {!allArtifacts && artifacts.length > CHIPS_SHOWN && <MoreChips names={artifacts.slice(CHIPS_SHOWN).map((a) => a.title)} onShow={() => setAllArtifacts(true)} />}
         {(allTabs ? browserTabs : browserTabs.slice(0, CHIPS_SHOWN)).map((t, i) => (
-          <BrowserTabChip key={`${t.browser}:${t.tabId ?? t.url}:${i}`} tab={t} now={now} remote={!!device} onOpen={() => onOpen(`s|${s.key}|tab|${i}`)} />
+          <BrowserTabChip key={`${t.browser}:${t.tabId ?? t.url}:${i}`} tab={t} now={now} remote={!!device} onOpen={() => onOpen(tabTarget(s.key, t))} />
         ))}
         {!allTabs && browserTabs.length > CHIPS_SHOWN && <MoreChips names={browserTabs.slice(CHIPS_SHOWN).map(tabOverflowLine)} onShow={() => setAllTabs(true)} />}
         <BackgroundChip session={s} now={now} open={tasksShown} onToggle={() => setAllTasks(!tasksShown)} />

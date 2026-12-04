@@ -250,11 +250,19 @@ fn open_with_home_and_restore(
                     return Ok(None);
                 }
                 "chrome" => chrometabs::show(s.chrome.as_ref().ok_or_else(|| anyhow!("That session hasn't used Chrome."))?)?,
-                // A linked browser tab chip in the session's header: jump to that tab without
-                // marking the session seen.
-                a if a.starts_with("tab|") => {
-                    let idx: usize = a.strip_prefix("tab|").and_then(|n| n.parse().ok()).ok_or_else(|| anyhow!("Unknown browser tab."))?;
-                    let tab = s.browser_tabs.get(idx).ok_or_else(|| anyhow!("That browser tab is gone."))?;
+                // A linked browser tab chip in the session's header: targets use `tab:id:<tabId>`
+                // or `tab:url:<encoded>` (3 `|` parts total so `app_commands` parses `<key>`
+                // consistently, and stable across tab reorderings), without marking seen.
+                a if a.starts_with("tab:") => {
+                    let tab = if let Some(id) = a.strip_prefix("tab:id:") {
+                        s.browser_tabs.iter().find(|t| t.tab_id.as_deref() == Some(id))
+                    } else if let Some(raw) = a.strip_prefix("tab:url:") {
+                        let url = urlencoding::decode(raw).map_err(|_| anyhow!("Unknown browser tab."))?;
+                        s.browser_tabs.iter().find(|t| t.url == url.as_ref())
+                    } else {
+                        None
+                    }
+                    .ok_or_else(|| anyhow!("That browser tab is gone."))?;
                     chrometabs::show_browser_tab(tab)?;
                     return Ok(None);
                 }
@@ -701,46 +709,69 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_browser_tab_target_focuses_the_indexed_tab_without_marking_seen() {
+    fn opening_a_browser_tab_target_resolves_stable_id_and_url_across_reorders_without_marking_seen() {
+        let tab_a = crate::model::BrowserTab {
+            browser: crate::model::TabBrowser::Chrome,
+            tab_id: Some("412".into()),
+            window_id: None,
+            url: "http://localhost:5173/welcome".into(),
+            title: "Welcome".into(),
+            profile: Some("Work".into()),
+            profile_dir: Some("Profile 1".into()),
+            open: true,
+            at: 100,
+        };
+        let tab_b = crate::model::BrowserTab {
+            browser: crate::model::TabBrowser::Chrome,
+            tab_id: Some("413".into()),
+            window_id: None,
+            url: "https://admin.example.com/users".into(),
+            title: "Users".into(),
+            profile: Some("Work".into()),
+            profile_dir: Some("Profile 1".into()),
+            open: true,
+            at: 100,
+        };
+        let tab_closed = crate::model::BrowserTab {
+            browser: crate::model::TabBrowser::Chrome,
+            tab_id: None,
+            window_id: None,
+            url: "https://status.example.com/live?x=1#top".into(),
+            title: "Status".into(),
+            profile: Some("Work".into()),
+            profile_dir: Some("Profile 1".into()),
+            open: false,
+            at: 100,
+        };
+        // Even after `set_tabs` reorders `tab_b` to index 0, clicking `tab:id:413` still targets 413.
         let mut s = crate::fixtures::session("claude:claude:tab-1");
-        s.browser_tabs = vec![
-            crate::model::BrowserTab {
-                browser: crate::model::TabBrowser::Chrome,
-                tab_id: Some("412".into()),
-                window_id: None,
-                url: "http://localhost:5173/welcome".into(),
-                title: "Welcome".into(),
-                profile: Some("Work".into()),
-                profile_dir: Some("Profile 1".into()),
-                open: true,
-                at: 100,
-            },
-            crate::model::BrowserTab {
-                browser: crate::model::TabBrowser::Chrome,
-                tab_id: Some("413".into()),
-                window_id: None,
-                url: "https://admin.example.com/users".into(),
-                title: "Users".into(),
-                profile: Some("Work".into()),
-                profile_dir: Some("Profile 1".into()),
-                open: true,
-                at: 100,
-            },
-        ];
+        s.browser_tabs = vec![tab_b, tab_a, tab_closed];
         let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![s])], ..Default::default() };
         let cfg = crate::config::Config::default();
         let played = crate::os::as_if(crate::os::Os::MacOs, || {
             crate::launch::stage::play(
                 Default::default(),
                 |sent: &crate::launch::stage::Sent| if sent.what.starts_with("script#") { Ok("413\n".into()) } else { Ok(String::new()) },
-                || super::open_with(&board, None, &cfg, "/r/app", "s|claude:claude:tab-1|tab|1"),
+                || super::open_with(&board, None, &cfg, "/r/app", "s|claude:claude:tab-1|tab:id:413"),
             )
         });
         assert_eq!(played.got.unwrap(), None, "clicking a browser tab chip must not mark the session seen");
         assert_eq!(played.log.len(), 1);
         assert!(played.log[0].contains("413"));
 
-        let missing = super::open_with(&board, None, &cfg, "/r/app", "s|claude:claude:tab-1|tab|9");
+        // Closed tab without tab_id resolves by encoded URL and reopens cleanly.
+        let closed_target = format!("s|claude:claude:tab-1|tab:url:{}", urlencoding::encode("https://status.example.com/live?x=1#top"));
+        let reopened = crate::os::as_if(crate::os::Os::MacOs, || {
+            crate::launch::stage::play(
+                Default::default(),
+                |_: &crate::launch::stage::Sent| Ok(String::new()),
+                || super::open_with(&board, None, &cfg, "/r/app", &closed_target),
+            )
+        });
+        assert_eq!(reopened.got.unwrap(), None);
+        assert!(reopened.log.iter().any(|l| l.contains("https://status.example.com/live?x=1#top")));
+
+        let missing = super::open_with(&board, None, &cfg, "/r/app", "s|claude:claude:tab-1|tab:id:999");
         assert!(missing.unwrap_err().to_string().contains("gone"));
     }
 }
