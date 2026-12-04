@@ -2,7 +2,8 @@
 //! answer to `account check` too): the live session among the processes above it, or the one
 //! Codealong runs whose id they were given (`by_process`); else the one session whose unanswered
 //! tool call is this command (`running_in`); else `CODEALONG_SESSION`, for a session the board
-//! doesn't show yet. And `whoami`: that session, its worktree, who else runs there, the rest of
+//! doesn't show yet. `codealong browser mcp` finds its session by a call in its turn
+//! (`making_call_with`). And `whoami`: that session, its worktree, who else runs there, the rest of
 //! its project and its todos, which `whoami --context` hands a session as it starts.
 //!
 //! What each harness records of the commands it runs is its own to say (`Adapter::open_calls`,
@@ -181,6 +182,25 @@ const RUNNING_MS: i64 = 5 * 60 * 1000;
 /// are its own process's children isn't asked: that process isn't above this one. Otherwise an
 /// agent that hands another the command in a prompt would match as well.
 fn running_in_with<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a Session>, cfg: &Config, args: &[String], now: i64) -> Option<String> {
+    the_one_calling(board, extra, cfg, now, |a, ctx, s| a.open_calls(ctx, s), |call| runs_command(call, args))
+}
+
+/// The session that made a tool call, when exactly one that could be running it now
+/// (`may_run_this`) has a call `made` says is it in its turn, answered or not: how
+/// `codealong browser mcp` finds an app thread's session, as `running_in_with` finds a command's.
+pub(crate) fn making_call_with<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a Session>, cfg: &Config, made: impl Fn(&str) -> bool, now: i64) -> Option<String> {
+    the_one_calling(board, extra, cfg, now, |a, ctx, s| a.turn_calls(ctx, s), made)
+}
+
+/// The one session that could be running a call now whose `calls` have one that's `hit`.
+fn the_one_calling<'a>(
+    board: &'a Board,
+    extra: impl IntoIterator<Item = &'a Session>,
+    cfg: &Config,
+    now: i64,
+    calls: impl Fn(&dyn crate::harness::Adapter, &crate::harness::Ctx, &Session) -> Vec<String>,
+    hit: impl Fn(&str) -> bool,
+) -> Option<String> {
     let mut seen = std::collections::HashSet::new();
     let hits: Vec<String> = all_sessions(board)
         .into_iter()
@@ -190,7 +210,7 @@ fn running_in_with<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a Ses
         .filter(|s| may_run_this(s, now))
         .filter(|s| {
             let Some(account) = cfg.accounts.iter().find(|a| a.name == s.account) else { return false };
-            crate::harness::adapter(s.harness).open_calls(&crate::harness::Ctx { account }, s).iter().any(|call| runs_command(call, args))
+            calls(crate::harness::adapter(s.harness), &crate::harness::Ctx { account }, s).iter().any(|call| hit(call))
         })
         .map(|s| s.key.clone())
         .collect();

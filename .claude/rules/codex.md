@@ -189,6 +189,11 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   `email`), and `GET chatgpt.com/backend-api/accounts/check/v4-2023-04-27`, which answered 200 over
   HTTP/1.1 with the account keyed by its id, `structure` `personal` for a Pro account
   (2026-11-17): `codex/signin.rs` (module header).
+- An MCP tool call, in the code mode the app's threads and codex-acp's run (0.156.1,
+  2026-12-04), is JavaScript in an `exec` `custom_tool_call`, written before it runs:
+  `await tools.mcp__chrome_devtools__new_page({url:"…"})`, the server's name with `-` as `_`.
+  Each thread starts its own MCP servers, children of the app-server, in the thread's folder and
+  without `CODEX_THREAD_ID`: `codex/conversation.rs` `turn_calls`, `cli/browser.rs`.
 - An account's MCP servers and ChatGPT apps (0.160.1, 2026-10-20): `codex/mcp.rs` (module
   header). Not there: `app/list` also says each app's `isAccessible` and `pluginDisplayNames`;
   `mcpServerStatus/list` names `codex_apps`, the one server the apps go through (525 tools here),

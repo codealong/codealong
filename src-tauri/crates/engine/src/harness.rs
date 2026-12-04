@@ -530,6 +530,14 @@ pub trait Adapter: Sync {
         Vec::new()
     }
 
+    /// The whole input of each tool call of the session's turn, answered or not:
+    /// `codealong browser mcp` finds the session that made a browser call among these when no
+    /// process above it is the session's (cli/browser.rs), and the call may be answered by the
+    /// time it asks. The open ones where a harness says no more.
+    fn turn_calls(&self, ctx: &Ctx, session: &Session) -> Vec<String> {
+        self.open_calls(ctx, session)
+    }
+
     /// Whether the commands a session runs are children of its process (`Session.pid`), so
     /// that a command without that process above it isn't the session's. Not so where tools
     /// run in a service that serves every session.
