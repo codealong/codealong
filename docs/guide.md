@@ -6085,7 +6085,7 @@ standing prompt, the schedules that wake it (a click shows one), the start of it
 in Finder), its earlier sessions with why each was taken over from, what came of what was sent to it
 lately, and how it's set up. A bot with no session opens on that face, under a strip with Wake now,
 Pause bot and Edit, over a box that writes to it, which starts its session; its row's menu has the
-same. A bot's session's menu has Start afresh. In Schedules, one that wakes a bot says so (Wakes the
+same. A bot's session's menu, right-click or its header's …, has Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
 or has no session; New schedule… has Wakes a bot beside the other things a schedule does. The quick
 panel finds a bot's session by the bot's name or `bot:<slug>`, first, under Bots.

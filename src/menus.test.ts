@@ -243,6 +243,21 @@ describe('sessionMenu', () => {
     expect(left).not.toHaveBeenCalled();
   });
 
+  it('opens a bot’s settings from its session’s menu, at its top, where the window has them', () => {
+    const editBot = vi.fn();
+    const own = session({ bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
+    const items = labels(sessionMenu(lane(), own, { ...base, editBot }));
+    expect(items.slice(0, 3)).toEqual(['Start afresh', 'Edit bot…', '-']);
+    sessionActions(lane(), own, { ...base, editBot }).editBot?.run();
+    expect(editBot).toHaveBeenCalledWith('b-sec');
+    // An earlier session of the bot's is the bot's too.
+    expect(sessionActions(lane(), { ...own, bot: { ...own.bot!, current: false } }, { ...base, editBot }).editBot?.label).toBe('Edit bot…');
+    // Not where the window has no bot settings, on another device, or for a session of no bot.
+    expect(sessionActions(lane(), own, base).editBot).toBeUndefined();
+    expect(sessionActions(lane({ device: { short: 'mini', name: 'Mini' } as Lane['device'] }), own, { ...base, editBot }).editBot).toBeUndefined();
+    expect(sessionActions(lane(), session(), { ...base, editBot }).editBot).toBeUndefined();
+  });
+
   it('offers what the session allows', () => {
     const has = (s: Session, label: string, can: Partial<SessionCan> = {}) => labels(sessionMenu(lane(), s, { ...base, ...can })).includes(label);
     expect(has(session({ status: 'idle' }), 'Mark as seen')).toBe(false);
@@ -646,6 +661,7 @@ describe('what each window can do to a session', () => {
     moving: ['main', 'waiting', 'notch', 'peek'],
     boards: ['main'],
     related: ['main'],
+    editBot: ['main'],
   };
 
   // A session of these tests' own (one another test moved offers no other move meanwhile), with
@@ -669,6 +685,7 @@ describe('what each window can do to a session', () => {
     ownTerminal: { run: noop, has: false },
     todos: [{ label: 'Add to todo', items: [] }],
     rename: noop,
+    editBot: noop,
     worktrees: lanes,
     pin: { label: 'Pin session', run: noop },
     desktop: new Set(),
