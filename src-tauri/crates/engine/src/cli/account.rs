@@ -72,7 +72,7 @@ fn described(c: &Client, cfg: &Config) -> Result<Vec<crate::model::AccountInfo>>
             _ => {}
         }
     }
-    Ok(cfg.accounts.iter().map(usage::describe).collect())
+    Ok(usage::describe_all(&cfg.accounts))
 }
 
 #[derive(Serialize, Debug, PartialEq)]

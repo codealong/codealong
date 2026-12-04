@@ -226,11 +226,14 @@ impl Engine {
             made |= artifacts::add(have, a);
         }
         self.dirty_if(made, "an artifact in a line");
-        let mut chrome = self.chrome_use.get(key).cloned().unwrap_or_default();
-        if chrometabs::fold_text(&mut chrome, &text) {
-            self.chrome_use.insert(key.to_string(), chrome);
-            self.look_up_chrome_profile(key);
-            self.mark_dirty("Chrome tabs in a line");
+        if let Some(harness) = harness_of_key(key) {
+            let mut chrome = self.chrome_use.get(key).cloned().unwrap_or_default();
+            let scope = path.to_string_lossy();
+            if chrometabs::fold_text_for(&mut chrome, harness, &scope, &text) {
+                self.chrome_use.insert(key.to_string(), chrome);
+                self.look_up_chrome_profile(key);
+                self.mark_dirty("Chrome tabs in a line");
+            }
         }
         let mut linked_aside = false;
         if crate::aside::child::NEEDLES.iter().any(|n| text.contains(n)) {
@@ -438,7 +441,7 @@ fn read_logs(files: Vec<(PathBuf, String)>) -> ((prlinks::Marks, prlinks::Pushes
     let mut used: HashMap<String, chrometabs::Use> = HashMap::new();
     let mut aside_links: HashMap<String, Vec<String>> = HashMap::new();
     for (key, marks, pushes, pages, chrome, aside_ids) in parallel_map(files, |(path, key)| {
-        let (marks, pushes, pages, chrome, aside_ids) = file_marks(&path);
+        let (marks, pushes, pages, chrome, aside_ids) = file_marks(&path, harness_of_key(&key));
         (!marks.is_empty() || !pushes.is_empty() || !pages.is_empty() || !chrome.is_empty() || !aside_ids.is_empty()).then(|| (key, marks, pushes, pages, chrome, aside_ids))
     }) {
         let have = out.entry(key.clone()).or_default();
@@ -481,9 +484,14 @@ fn read_logs(files: Vec<(PathBuf, String)>) -> ((prlinks::Marks, prlinks::Pushes
     ((out, pushed), made, used, chrome::profiles(), aside_links)
 }
 
+fn harness_of_key(key: &str) -> Option<crate::model::Harness> {
+    let prefix = key.split(':').next()?;
+    crate::harness::named(prefix).map(|ad| ad.harness())
+}
+
 /// A log's PR marks and pushes, the pages on the web it made (in the order its lines name them),
 /// the Chrome tabs it drove, and any Aside session IDs it started, from one read of it.
-fn file_marks(path: &Path) -> (Vec<(String, i64)>, Vec<(String, i64)>, Vec<crate::model::Artifact>, chrometabs::Use, Vec<String>) {
+fn file_marks(path: &Path, harness: Option<crate::model::Harness>) -> (Vec<(String, i64)>, Vec<(String, i64)>, Vec<crate::model::Artifact>, chrometabs::Use, Vec<String>) {
     let needles: Vec<&str> = prlinks::needles()
         .chain(artifacts::needles())
         .chain(chrometabs::NEEDLES.iter().copied())
@@ -495,7 +503,8 @@ fn file_marks(path: &Path) -> (Vec<(String, i64)>, Vec<(String, i64)>, Vec<crate
     let mut chrome = chrometabs::Use::default();
     let mut aside_ids: Vec<String> = Vec::new();
     let source = prlinks::Source::File(path);
-    crate::util::each_line_with(path, &needles, |line| {
+    let scope = path.to_string_lossy();
+    crate::util::each_line_with_while(path, &needles, |line| {
         for m in prlinks::line_marks(line, &source) {
             if !marks.iter().any(|(k, _)| k == &m.0) {
                 marks.push(m);
@@ -503,12 +512,15 @@ fn file_marks(path: &Path) -> (Vec<(String, i64)>, Vec<(String, i64)>, Vec<crate
         }
         pushes.extend(prlinks::line_pushes(line, &source));
         made.extend(artifacts::line_artifact(line));
-        chrometabs::fold(&mut chrome, line);
+        if let Some(h) = harness {
+            chrometabs::fold_line_for(&mut chrome, h, &scope, line);
+        }
         for id in crate::aside::child::extract_ids(line) {
             if !aside_ids.contains(&id) {
                 aside_ids.push(id);
             }
         }
+        chrome.has_pending_calls()
     });
     (marks, pushes, made, chrome, aside_ids)
 }
@@ -593,5 +605,29 @@ mod tests {
         assert!(!worked_in(r#"{"command":"cd /Users/me/projects/spark-org-redis-keys-v2 && git status"}"#, n));
         assert!(!worked_in(r#"{"command":"cd /Users/me/projects/old-spark-org-redis-keys && git status"}"#, n));
         assert!(!worked_in(r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"Bash cd /Users/me/projects/spark-org-redis-keys && ls"}]}}"#, n));
+    }
+
+    #[test]
+    fn file_marks_replays_browser_call_followed_by_keywordless_done_result() {
+        let dir = crate::fixtures::scratch("file-marks-browser-replay");
+        let log = dir.join("transcript_full.jsonl");
+        let plan = serde_json::json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-12-04T16:00:00Z",
+            "tool_calls": [{ "name": "open_browser_url", "args": { "Url": "\"http://localhost:5173/checkout\"" } }]
+        });
+        // Result line has NO browser keyword at all — only `DONE` + `"OK"`.
+        let res = serde_json::json!({
+            "step_index": 2,
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-12-04T16:00:01Z",
+            "content": "OK"
+        });
+        std::fs::write(&log, format!("{plan}\n{res}\n")).unwrap();
+        let (_, _, _, chrome, _) = super::file_marks(&log, Some(crate::model::Harness::Antigravity));
+        assert_eq!(chrome.tabs.len(), 1, "replay through file_marks must match live ingestion: {chrome:?}");
+        assert_eq!(chrome.tabs[0].url, "http://localhost:5173/checkout");
     }
 }

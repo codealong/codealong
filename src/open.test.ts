@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openLabel, openWhere, openWords, where } from './open';
+import { chromeLabel, openLabel, openWhere, openWords, where } from './open';
 import * as fx from './testing/fixtures';
 
 const lane = fx.lane({
@@ -19,6 +19,12 @@ describe('open', () => {
     expect(openWords('s|claude:c:2|resume', 'Ghostty')).toBe('Resume in Ghostty');
     expect(openWords('s|claude:c:2|hosted', 'Ghostty')).toBe('Show in main window');
     expect(openWords('s|x|unknown', 'Ghostty')).toBe('Open');
+  });
+
+  it('keeps live URL-only Chrome tabs labeled as Show in Chrome', () => {
+    expect(chromeLabel({ tabs: [], open: true, url: 'http://localhost:3000/dashboard', title: 'Dashboard', profile: 'Work', at: 1 })).toBe('Show in Chrome (Work)');
+    expect(chromeLabel({ tabs: [12], url: 'https://www.admin.google.com/ac/users', title: 'Users', at: 1 })).toBe('Show in Chrome');
+    expect(chromeLabel({ tabs: [], url: 'https://www.admin.google.com/ac/users', title: 'Users', at: 1 })).toBe('Reopen admin.google.com in Chrome');
   });
 
   it('says why a target can’t open now, and does nothing else', () => {

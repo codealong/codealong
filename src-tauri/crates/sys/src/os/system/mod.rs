@@ -150,6 +150,55 @@ pub fn launchd_env(name: &str) -> Option<String> {
     Some(out.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// Checks whether a Chrome native messaging host (`name`) is registered in the Windows Registry
+/// (`HKCU` / `HKLM` / `WOW6432Node` `Software\Google\Chrome\NativeMessagingHosts\<name>`) and its
+/// manifest file exists on disk. Returns `None` off Windows or when `reg.exe` couldn't be queried.
+pub fn chrome_native_host_registered(name: &str) -> Option<bool> {
+    if super::current() != super::Os::Windows {
+        return None;
+    }
+    let keys = [
+        format!(r"HKCU\Software\Google\Chrome\NativeMessagingHosts\{name}"),
+        format!(r"HKLM\Software\Google\Chrome\NativeMessagingHosts\{name}"),
+        format!(r"HKLM\Software\WOW6432Node\Google\Chrome\NativeMessagingHosts\{name}"),
+    ];
+    let mut verified = false;
+    for key in &keys {
+        match crate::procs::run("reg.exe", &["query", key, "/ve"], None, std::time::Duration::from_secs(3)) {
+            Ok(out) => {
+                verified = true;
+                if let Some(path) = parse_reg_default_path(&out) {
+                    if std::path::Path::new(&path).is_file() {
+                        return Some(true);
+                    }
+                }
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.contains("ERROR:") || msg.to_ascii_lowercase().contains("unable to find") {
+                    verified = true;
+                }
+            }
+        }
+    }
+    verified.then_some(false)
+}
+
+fn parse_reg_default_path(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        for kind in ["REG_SZ", "REG_EXPAND_SZ"] {
+            if let Some((_, rest)) = trimmed.split_once(kind) {
+                let path = rest.trim().trim_matches('"');
+                if !path.is_empty() {
+                    return Some(path.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod common_tests {
     use super::*;
@@ -184,6 +233,44 @@ mod common_tests {
         assert_eq!(as_if(Os::MacOs, || launchd_env("SSH_AUTH_SOCK")).as_deref(), Some("/tmp/ssh.sock"));
         crate::procs::stand_in::set(None);
         assert_eq!(*seen.borrow(), ["/bin/launchctl getenv SSH_AUTH_SOCK"]);
+    }
+
+    #[test]
+    fn windows_chrome_native_host_checks_registry_and_manifest() {
+        let dir = std::env::temp_dir().join(format!("codealong-win-nmh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("host.json");
+        std::fs::write(&manifest, "{}").unwrap();
+        let manifest_str = manifest.to_string_lossy().into_owned();
+
+        // Non-Windows skips reg.exe.
+        assert_eq!(as_if(Os::MacOs, || chrome_native_host_registered("com.example.host")), None);
+
+        // Missing registry key => Some(false).
+        crate::procs::stand_in::set(Some(Box::new(|program, _, _, _| {
+            assert_eq!(program, "reg.exe");
+            Err(anyhow::anyhow!("reg.exe ERROR: The system was unable to find the specified registry key or value."))
+        })));
+        assert_eq!(as_if(Os::Windows, || chrome_native_host_registered("com.example.host")), Some(false));
+
+        // Registered key pointing to existing manifest => Some(true).
+        let p = manifest_str.clone();
+        crate::procs::stand_in::set(Some(Box::new(move |_, args, _, _| {
+            if args.get(1).is_some_and(|k| k.starts_with("HKCU\\")) {
+                Ok(format!("\n{}\n    (Default)    REG_SZ    {p}\n", args[1]))
+            } else {
+                Err(anyhow::anyhow!("reg.exe ERROR: unable to find"))
+            }
+        })));
+        assert_eq!(as_if(Os::Windows, || chrome_native_host_registered("com.example.host")), Some(true));
+
+        // Spawn failure => None (unverified).
+        crate::procs::stand_in::set(Some(Box::new(|_, _, _, _| Err(anyhow::anyhow!("couldn't start reg.exe: not found")))));
+        assert_eq!(as_if(Os::Windows, || chrome_native_host_registered("com.example.host")), None);
+
+        crate::procs::stand_in::set(None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

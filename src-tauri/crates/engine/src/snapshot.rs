@@ -1086,7 +1086,7 @@ fn route_text(args: &Args, rest: &[String]) -> Done {
 
 fn accounts(_: &Args, _: &[String]) -> Done {
     let cfg = config::current().map_err(|e| Stop::Failed(format!("{e:#}")))?;
-    let list: Vec<model::AccountInfo> = cfg.accounts.iter().map(usage::describe).collect();
+    let list: Vec<model::AccountInfo> = usage::describe_all(&cfg.accounts);
     Ok(pretty(&list))
 }
 

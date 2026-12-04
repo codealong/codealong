@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ACCOUNT_HARNESSES, HARNESSES } from '../harness';
 import type { FoundAccount } from '../types';
-import { accountStartPlaces, canSignIn, chromeTagTone, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, offersBrowserProfile, placeName, signedOutNote, startPlaceOf, startPlaces, suggestAccount } from './AccountsSection';
+import { accountStartPlaces, browserProfilesFor, canSignIn, chromeTagTone, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, offersBrowserProfile, placeName, signedOutNote, startPlaceOf, startPlaces, suggestAccount } from './AccountsSection';
 
 describe('ACCOUNT_HARNESSES', () => {
   it('excludes Aside browser integration from coding-subscription accounts', () => {
@@ -166,5 +166,14 @@ describe('chromeTagTone and offersBrowserProfile', () => {
     expect(offersBrowserProfile({ makesPages: false })).toBe(false);
     expect(offersBrowserProfile({ makesPages: true })).toBe(true);
     expect(offersBrowserProfile({ makesPages: false, chromeStatus: { state: 'notConfigured', label: 'Chrome not set up', detail: 'Add MCP.' } })).toBe(true);
+  });
+
+  it('omits Aside profiles for Chrome-only harnesses (Codex, Antigravity) while keeping them for Claude', () => {
+    const mixed = [
+      { id: 'Work', name: 'Work', dir: 'Profile 3', email: 'me@work.example', browser: 'chrome' as const },
+      { id: 'aside:Work', name: 'Work', dir: 'Default', email: 'me@work.example', browser: 'aside' as const },
+    ];
+    expect(browserProfilesFor({ makesPages: true }, mixed).map((p) => p.id)).toEqual(['Work', 'aside:Work']);
+    expect(browserProfilesFor({ makesPages: false }, mixed).map((p) => p.id)).toEqual(['Work']);
   });
 });

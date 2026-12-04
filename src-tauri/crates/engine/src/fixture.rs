@@ -379,7 +379,7 @@ fn sessions(c: &Cast) -> Vec<Session> {
         Session { archived: true, ..stopped(said(c.session("claude", "invoice-spike", INVOICES, "Try a PDF export", Status::Idle, 900, 880), "A PDF export needs a headless browser; left it out.")) },
         // A PR in each state it can be in, each with the session that made it.
         Session {
-            chrome: Some(ChromeTabs { tabs: vec![412, 413], url: "http://localhost:5173/welcome".into(), title: "Welcome to Northwind".into(), profile: Some("Work".into()), profile_dir: Some("Profile 1".into()), at: c.ago(300) }),
+            chrome: Some(ChromeTabs { tabs: vec![412, 413], open: true, url: "http://localhost:5173/welcome".into(), title: "Welcome to Northwind".into(), profile: Some("Work".into()), profile_dir: Some("Profile 1".into()), at: c.ago(300) }),
             browser_tabs: vec![
                 BrowserTab {
                     browser: TabBrowser::Chrome,
