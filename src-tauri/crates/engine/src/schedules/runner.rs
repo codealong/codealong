@@ -1003,7 +1003,7 @@ fn finish_once_in(support: &std::path::Path, ran: &Schedule, now: i64) {
 
 /// Whether a run's record is of one that went: a session started, sent to or gone on with, a
 /// command that ran, or a run waiting for its session, which goes once its turn ends.
-fn went(r: &RunRecord) -> bool {
+pub(crate) fn went(r: &RunRecord) -> bool {
     matches!(r.outcome, Outcome::Started | Outcome::Sent | Outcome::Resumed | Outcome::Ran | Outcome::Queued)
 }
 

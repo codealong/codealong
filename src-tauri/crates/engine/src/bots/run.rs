@@ -37,18 +37,22 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
         let q = waiting(track, &cause, messages, now);
         return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, "Its new session is still starting: it gets this once it has shown.", None)), queued: Some(Some(q)), fired: cause.fired.clone(), ..Done::default() });
     }
-    let sent = prompt::send(&messages);
+    // What waited for its session's turn goes first, with this, where this goes now.
+    let all = with_waiting(track, &messages);
+    let mut cause = cause;
+    cause.codealong |= track.queued.as_ref().is_some_and(|q| q.codealong);
+    let sent = prompt::send(&all);
     let step = match cause.fresh {
         true => runner::start_step(board, cfg, s, "", &[], now, &crate::util::home()),
         false => runner::step(board, cfg, s, track, &sent, &[], now),
     };
     let step = match step {
         Step::Start { mut spec } => {
-            spec.prompt = start_prompt(board, cfg, s, track, &messages, support);
+            spec.prompt = start_prompt(board, cfg, s, track, &all, support);
             Step::Start { spec }
         }
         // Nothing to say to a session that's there.
-        Step::Send { .. } | Step::Resume { .. } if messages.is_empty() => return Some(Done { fired: cause.fired.clone(), ..Done::default() }),
+        Step::Send { .. } | Step::Resume { .. } if all.is_empty() => return Some(Done { fired: cause.fired.clone(), ..Done::default() }),
         other => other,
     };
     let before = runner::target(board, s, Some(track));
@@ -59,12 +63,22 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
     }
     runner::retire(engine, s, before.as_deref(), &mut rec);
     rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
-    let queued = queued.map(|mut q| {
-        q.messages.extend(messages);
-        q.codealong |= cause.codealong;
-        q
-    });
-    Some(Done { thread: runner::thread_after(s, &to), queued: queued.map(Some), record: Some(rec), fired: cause.fired.clone(), ..Done::default() })
+    // Waiting, it waits with what waited (act's queue begins from it); gone, what waited went too.
+    let queued = match queued {
+        Some(mut q) => {
+            q.messages.extend(messages);
+            q.codealong |= cause.codealong;
+            Some(Some(q))
+        }
+        None if track.queued.is_some() && runner::went(&rec) => Some(None),
+        None => None,
+    };
+    Some(Done { thread: runner::thread_after(s, &to), queued, record: Some(rec), fired: cause.fired.clone(), ..Done::default() })
+}
+
+/// What a bot's session is sent now: what waited for its turn to end, then what's new.
+fn with_waiting(track: &Track, messages: &[String]) -> Vec<String> {
+    track.queued.iter().flat_map(|q| q.messages.iter().cloned()).chain(messages.iter().cloned()).collect()
 }
 
 /// What waits for a bot's session: what waited already, and this.
@@ -182,5 +196,26 @@ pub(crate) fn post_from(board: &Board, s: &Schedule, bot: &str, prompt: &str, ca
     match super::post_in(support, asked) {
         Ok(()) => (runner::record(cause, Outcome::Sent, said, item.session.clone()), None, None),
         Err(e) => (runner::record(cause, Outcome::Failed, crate::util::words(e), None), None, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_waited_goes_before_what_is_new() {
+        let track = Track { queued: Some(Queued { messages: vec!["first".into(), "second".into()], ..Queued::default() }), ..Track::default() };
+        assert_eq!(with_waiting(&track, &["third".into()]), vec!["first", "second", "third"]);
+        assert_eq!(with_waiting(&Track::default(), &["only".into()]), vec!["only"]);
+    }
+
+    #[test]
+    fn a_new_session_takes_over_for_why_the_one_before_ended() {
+        let had = Track { thread: Some("k".into()), ..Track::default() };
+        assert_eq!(ended(&had, Some("k"), true), Some(Ended::Fresh));
+        assert_eq!(ended(&had, Some("k"), false), Some(Ended::Stale));
+        assert_eq!(ended(&had, None, false), Some(Ended::Done));
+        assert_eq!(ended(&Track::default(), None, false), None, "its first has none before it");
     }
 }
