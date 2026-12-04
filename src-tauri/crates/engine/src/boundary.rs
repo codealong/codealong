@@ -114,6 +114,22 @@ pub fn stays_inside(cfg: &Config, inside: &RoutingGroupCfg, account_or_group: &s
     }
 }
 
+/// Whether `reader` (an account: the one that draws, say) may read what's written for starts on
+/// `account_or_group` (a bot's standing prompt), as each account a start may land on would have
+/// it: the boundary group of each keeps `reader` inside it, its sign-in qualifying. A group of
+/// every account may land on any; Auto (empty) is what any start may be given already, no
+/// boundary's.
+pub fn reads_for(cfg: &Config, account_or_group: &str, reader: &str, reader_qualifies: bool) -> bool {
+    let on = account_or_group.trim();
+    let members: Vec<&str> = match cfg.routing.groups.iter().find(|g| g.name.trim() == on) {
+        Some(g) if g.members.is_empty() => cfg.accounts.iter().filter(|a| !a.disabled).map(|a| a.name.as_str()).collect(),
+        Some(g) => g.members.iter().map(|m| m.account.trim()).collect(),
+        None if on.is_empty() => return true,
+        None => vec![on],
+    };
+    members.iter().filter_map(|m| group_of(cfg, m)).all(|g| reader_qualifies && lists(g, reader))
+}
+
 /// Whether a session started on `account_or_group` (an orchestrator's, a schedule's) may read
 /// what a session on `account` says, wherever among the group's members it lands: each must be in
 /// the boundary and qualify. Auto (empty) and a group of every account may land outside.
@@ -210,6 +226,31 @@ mod tests {
             RoutingGroupCfg { name: "work-only".into(), members: vec![member("codex-work")], ..RoutingGroupCfg::default() },
         ];
         cfg
+    }
+
+    /// What's written for a bot on a group goes to the drawing account only where every account it
+    /// may start on would let it: its boundary group's own name, or a group of its members, keeps
+    /// it inside.
+    #[test]
+    fn what_a_start_on_a_group_is_given_is_read_inside_its_boundary() {
+        let mut c = cfg();
+        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        c.accounts = ["claude", "claude-work", "codex", "codex-work"].into_iter().map(account).collect();
+        // A bot on the boundary group's own name, or on a group of its members.
+        for on in ["authorized", "work-only", "codex-work"] {
+            assert!(!reads_for(&c, on, "codex", true), "{on}: an account outside");
+            assert!(reads_for(&c, on, "codex-work", true), "{on}: a member");
+            assert!(!reads_for(&c, on, "codex-work", false), "{on}: a member whose sign-in doesn't qualify");
+        }
+        // A group with a member in the boundary is kept as that member is.
+        assert!(!reads_for(&c, "reviewers", "codex", true));
+        assert!(reads_for(&c, "reviewers", "claude-work", true));
+        // Accounts in no boundary, and Auto, keep nothing in.
+        assert!(reads_for(&c, "claude", "codex", false));
+        assert!(reads_for(&c, "", "codex", false));
+        // A group of every account may land inside the boundary.
+        c.routing.groups.push(RoutingGroupCfg { name: "any".into(), ..RoutingGroupCfg::default() });
+        assert!(!reads_for(&c, "any", "codex", true));
     }
 
     fn reader(account: &str, qualifies: bool) -> Reader {

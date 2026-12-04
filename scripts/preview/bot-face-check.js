@@ -54,9 +54,13 @@
     .then(function (dlg) {
       check('a bot with an emoji shows it', onFace(dlg) === 'Its emoji', onFace(dlg));
       check('and no picture or Draw again', !q('.ca-botdlg-faces img', dlg) && !buttonOf(dlg, 'Draw again'));
-      var drawn = all('button', faceSeg(dlg)).filter(function (b) { return /^Drawn by /.test(b.textContent); })[0];
-      check('it can have its face drawn by an account that draws', !!drawn, faceSeg(dlg).textContent);
-      drawn.click();
+      // Named once the settings are read: the account `[emblems]` draws with (setup.ts `drawingAccount`).
+      var drawnBy = function () { return all('button', faceSeg(dlg)).filter(function (b) { return /^Drawn by /.test(b.textContent); })[0]; };
+      return until(drawnBy, 5000, 'its face drawn by the account that draws').then(function (drawn) { return { dlg: dlg, drawn: drawn }; });
+    })
+    .then(function (it) {
+      var dlg = it.dlg;
+      it.drawn.click();
       return wait(50).then(function () {
         check('which says who draws it, and from what', /draws it a picture from its name and standing prompt/.test(q('.ca-botdlg-face small', dlg).textContent), q('.ca-botdlg-face small', dlg).textContent);
         buttonOf(dlg, 'Save').click();

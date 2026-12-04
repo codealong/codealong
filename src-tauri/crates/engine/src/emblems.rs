@@ -787,8 +787,9 @@ pub struct Store {
     coming: std::collections::HashSet<String>,
     /// Sessions whose emblem failed, and when: tried again only after a while.
     failed: HashMap<String, i64>,
-    /// The session whose picture is being drawn.
+    /// The session whose picture is being drawn, and since when (`start_drawing`).
     pub drawing: Option<String>,
+    drawing_since: Option<i64>,
     /// When a drawing last failed.
     draw_failed: Option<i64>,
     /// emblems.json was there and didn't read, so what's kept here isn't all it holds.
@@ -1000,15 +1001,22 @@ impl Store {
         true
     }
 
-    /// A session's picture is drawn: the kept image's name, and what it shows.
+    /// A drawing starts for `key`.
+    pub fn start_drawing(&mut self, key: String, now: i64) {
+        (self.drawing, self.drawing_since) = (Some(key), Some(now));
+    }
+
+    /// A session's picture is drawn: the kept image's name, and what it shows. It's of what the
+    /// session (or bot) was as it started, so one asked for since is drawn again (`bots`).
     pub fn drawn(&mut self, key: &str, picture: String, name: String, now: i64) {
-        self.drawing = None;
+        let since = self.drawing_since.filter(|_| self.drawing.as_deref() == Some(key)).unwrap_or(now);
+        (self.drawing, self.drawing_since) = (None, None);
         self.draw_failed = None;
         self.failed.remove(key);
         let m = self.kept.entry(key.to_string()).or_default();
         m.picture = Some(picture);
         m.drawn = Some(name);
-        m.drawn_at = Some(now);
+        m.drawn_at = Some(since);
         m.seen_at = now;
         self.dirty = true;
     }
@@ -1019,7 +1027,7 @@ impl Store {
 
     /// A session's picture couldn't be drawn: neither it nor another is drawn for a while.
     pub fn draw_failed(&mut self, key: &str, now: i64) {
-        self.drawing = None;
+        (self.drawing, self.drawing_since) = (None, None);
         self.draw_failed = Some(now);
         self.failed(key, now);
     }
@@ -1263,6 +1271,15 @@ mod tests {
         bot.drawn = Some(NOW + 10);
         assert_eq!(store.bots(&botted(true, bot.drawn), NOW + 20), vec![key.clone()]);
         assert_eq!(store.of_bot(&bot).and_then(|e| e.picture).as_deref(), Some("shield.png"));
+        // Asked for again while that drawing is under way: it's of the bot as it was when it
+        // started, so the next is drawn too.
+        store.start_drawing(key.clone(), NOW + 20);
+        bot.drawn = Some(NOW + 30);
+        store.drawn(&key, "lock.png".into(), "lock".into(), NOW + 40);
+        assert_eq!(store.bots(&botted(true, bot.drawn), NOW + 50), vec![key.clone()]);
+        store.start_drawing(key.clone(), NOW + 50);
+        store.drawn(&key, "key.png".into(), "key".into(), NOW + 60);
+        assert!(store.bots(&botted(true, bot.drawn), NOW + 70).is_empty());
         // Set apart from the other bots' pictures, not the sessions'.
         store.drawn(&bot_key("b-2"), "owl.png".into(), "owl".into(), NOW);
         store.drawn(&other.key, "crab.png".into(), "crab".into(), NOW);
