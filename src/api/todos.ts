@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, BotOp, BotOpResult, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotOp, BotOpResult, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -36,6 +36,13 @@ export async function scheduleOp(op: ScheduleOp): Promise<unknown> {
 export async function botOp(op: BotOp): Promise<BotOpResult | null> {
   if (!inTauri) return null;
   return serverCall('bot_op', { op });
+}
+
+/** The emoji Bot settings offers a bot as it's named, likeliest first, those your other bots
+ *  wear last (emblems.rs `suggest_for_bot`). */
+export async function botEmoji(bot: Bot): Promise<string[]> {
+  if (!inTauri) return [];
+  return serverCall('bot_emoji', { bot });
 }
 
 /** The schedules the harnesses keep themselves (schedules/harnesses.rs), read as asked. */

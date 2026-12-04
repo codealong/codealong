@@ -335,9 +335,12 @@ pub fn about(s: &Session) -> Option<&str> {
     [s.first_prompt.as_deref(), s.last_prompt.as_deref()].into_iter().flatten().map(str::trim).find(|p| !p.is_empty())
 }
 
-/// What an emblem is picked for: a session, or a schedule, whose sessions show what it's given.
+/// What an emblem is picked for: a session, or a schedule, whose sessions show what it's given,
+/// or a bot's face.
 pub struct Subject<'a> {
     title: &'a str,
+    /// A bot's face: drawn as a robot of some shape (`draw_prompt`), picked for what it looks after.
+    bot: bool,
     /// What it's asked to do, for what the title doesn't say.
     prompt: Option<&'a str>,
     /// The prompt is only the latest it was given, where its harness keeps only that.
@@ -349,19 +352,19 @@ impl<'a> From<&'a Session> for Subject<'a> {
     fn from(s: &'a Session) -> Subject<'a> {
         let prompt = about(s);
         let latest = prompt.is_some_and(|p| s.first_prompt.as_deref().is_none_or(|f| f.trim() != p));
-        Subject { title: &s.title, prompt, latest, color: s.color.as_deref() }
+        Subject { title: &s.title, bot: false, prompt, latest, color: s.color.as_deref() }
     }
 }
 
 impl<'a> From<&'a Schedule> for Subject<'a> {
     fn from(s: &'a Schedule) -> Subject<'a> {
-        Subject { title: s.name.trim(), prompt: Some(s.run.prompt.trim()).filter(|p| !p.is_empty()), latest: false, color: None }
+        Subject { title: s.name.trim(), bot: false, prompt: Some(s.run.prompt.trim()).filter(|p| !p.is_empty()), latest: false, color: None }
     }
 }
 
 impl<'a> From<&'a crate::bots::Bot> for Subject<'a> {
     fn from(b: &'a crate::bots::Bot) -> Subject<'a> {
-        Subject { title: b.name.trim(), prompt: Some(b.prompt.trim()).filter(|p| !p.is_empty()), latest: false, color: None }
+        Subject { title: b.name.trim(), bot: true, prompt: Some(b.prompt.trim()).filter(|p| !p.is_empty()), latest: false, color: None }
     }
 }
 
@@ -441,22 +444,34 @@ fn emoji_named(name: &str) -> Option<&'static (&'static str, &'static str, &'sta
     EMOJI.iter().find(|e| e.0 == name)
 }
 
-/// Jev's question: which emoji stands for what the session works on.
+/// Jev's question: which emoji stands for what the session works on, or what a bot looks after.
 pub fn emoji_request<'a>(s: impl Into<Subject<'a>>, model: &str) -> Value {
     let s = s.into();
     let mut state = Map::new();
-    state.insert("session title".into(), json!(crate::util::clip(s.title, 200)));
-    if let Some(p) = s.prompt {
-        let said = if s.latest { "latest prompt" } else { "first prompt" };
-        state.insert(said.into(), json!(crate::util::clip(p, 600)));
+    if s.bot {
+        state.insert("bot's name".into(), json!(crate::util::clip(s.title, 200)));
+        if let Some(p) = s.prompt {
+            state.insert("its standing prompt".into(), json!(crate::util::clip(p, 600)));
+        }
+    } else {
+        state.insert("session title".into(), json!(crate::util::clip(s.title, 200)));
+        if let Some(p) = s.prompt {
+            let said = if s.latest { "latest prompt" } else { "first prompt" };
+            state.insert(said.into(), json!(crate::util::clip(p, 600)));
+        }
     }
+    let instructions = if s.bot {
+        "Which emoji best stands for what this bot, an agent kept going under a name of its own, looks after? Go by its subject, not by its being an agent. A playful match is good: a thing its subject brings to mind."
+    } else {
+        "Which emoji best stands for what this coding session works on? Go by its subject, not by the kind of work every session does (writing code, reviewing it, committing). A playful match is good: a thing its subject brings to mind."
+    };
     jev::body(
         model,
         Value::Object(state),
         json!({
             "emoji": {
                 "type": "choice",
-                "instructions": "Which emoji best stands for what this coding session works on? Go by its subject, not by the kind of work every session does (writing code, reviewing it, committing). A playful match is good: a thing its subject brings to mind.",
+                "instructions": instructions,
                 "criteria": Value::Object(EMOJI.iter().map(|(name, _, about)| (name.to_string(), json!(about))).collect()),
             },
         }),
@@ -477,6 +492,9 @@ pub fn pick_emoji(ranking: &[(String, f64)], taken: &[String]) -> Option<&'stati
 /// drawn as `style` says (`DRAWN_STYLE` when it says nothing), and its name after.
 pub fn draw_prompt<'a>(s: impl Into<Subject<'a>>, taken: &[String], style: &str) -> String {
     let s = s.into();
+    if s.bot {
+        return bot_draw_prompt(&s, taken, style);
+    }
     let mut p = String::from("Draw an emblem for a coding session with your image generation tool: one picture. Use the tool directly; don't read any files or skills, and don't write code.\n\n");
     p.push_str(&format!("The session is called “{}”.", crate::util::clip(s.title, 200)));
     if let Some(asked) = s.prompt.filter(|a| a.trim() != s.title.trim()) {
@@ -492,6 +510,45 @@ pub fn draw_prompt<'a>(s: impl Into<Subject<'a>>, taken: &[String], style: &str)
     let style = if style.trim().is_empty() { DRAWN_STYLE } else { style.trim() };
     p.push_str(&format!("\n\nHow to draw it: {style}\n\nOnce it's drawn, answer with only the thing's name, in a word or two."));
     p
+}
+
+/// What the account that draws is asked for a bot's face: a robot, of whatever shape, that stands
+/// for what the bot looks after, so the bots read as bots beside the sessions' emblems and apart
+/// from each other (`taken`, the other bots' pictures), drawn as `style` says, its name after.
+fn bot_draw_prompt(s: &Subject, taken: &[String], style: &str) -> String {
+    let mut p = String::from("Draw a face for a bot with your image generation tool: one picture. Use the tool directly; don't read any files or skills, and don't write code.\n\n");
+    p.push_str(&format!("The bot is an agent that's kept going under a name of its own: “{}”.", crate::util::clip(s.title, 200)));
+    if let Some(told) = s.prompt.filter(|a| a.trim() != s.title.trim()) {
+        p.push_str(&format!(" It's told: “{}”", crate::util::clip(told, 600)));
+    }
+    p.push_str("\n\nDraw a robot, of any shape you like (a round droid, a boxy robot, a little drone, a robot animal), that stands for what it looks after: give it one thing that says so, something it holds or wears, or its shape; a pun is welcome. Draw only that robot, big, filling most of a square picture. It's shown at 16 to 20 pixels, so: one bold shape, no text or letters, no fine detail.");
+    if !taken.is_empty() {
+        p.push_str(&format!(" The other bots are {}, so make it look different from them.", crate::util::listed(taken, "and")));
+    }
+    let style = if style.trim().is_empty() { DRAWN_STYLE } else { style.trim() };
+    p.push_str(&format!("\n\nHow to draw it: {style}\n\nOnce it's drawn, answer with only what it is, in a word or two."));
+    p
+}
+
+/// The emoji for a bot's face, likeliest first, as Jev ranks them for its name and standing
+/// prompt (`emoji_request`), those the other bots wear (`taken`) after the rest: what Bot settings
+/// offers as you name one, and again for another. Read only by a decision model its account and
+/// its folder's project let read it (decisions.rs `for_start`).
+pub fn suggest_for_bot(cfg: &crate::config::Config, board: &Board, bot: &crate::bots::Bot, taken: &[String]) -> Result<Vec<String>> {
+    if bot.name.trim().is_empty() {
+        bail!("Name it first.");
+    }
+    let project = board.lanes.iter().find(|l| !bot.folder.trim().is_empty() && l.path == bot.folder.trim()).map(|l| l.project.as_str());
+    let decider = crate::decisions::for_start(cfg, &bot.account, &[project]).ok_or_else(|| anyhow!("No decision model may read what it's for here, so none picks its emoji: type one."))?;
+    let answer = crate::decisions::ask(jev::Feature::Emblems, &decider, &emoji_request(bot, decider.model()))?;
+    Ok(ranked_for_bot(&jev::choice(&answer, "emoji"), taken))
+}
+
+/// The emoji of a ranking (`jev::choice`), likeliest first, those in `taken` after the rest.
+fn ranked_for_bot(ranking: &[(String, f64)], taken: &[String]) -> Vec<String> {
+    let known: Vec<&str> = ranking.iter().filter_map(|(name, _)| emoji_named(name).map(|e| e.1)).collect();
+    let (free, worn): (Vec<&str>, Vec<&str>) = known.into_iter().partition(|e| !taken.iter().any(|t| t == e));
+    free.into_iter().chain(worn).map(str::to_string).collect()
 }
 
 /// Has `account` draw what `prompt` asks, in `cwd`: the kept picture's name (`<hash>.png`) and
@@ -1293,6 +1350,23 @@ mod tests {
         assert!(store.bots(&botted(false, None), NOW + 30).is_empty());
         assert_eq!(store.of_bot(&bot), None);
         assert!(store.look(board, EmblemKind::Drawn, NOW + 30).contains(&run.key));
+    }
+
+    /// A bot's face is drawn as a robot standing for what it looks after, set apart from the other
+    /// bots, in the style emblems are drawn in; its emoji is asked for by what it looks after, those
+    /// the other bots wear offered last.
+    #[test]
+    fn a_bots_face_is_drawn_as_a_robot_and_its_emoji_picked_for_what_it_looks_after() {
+        let bot = crate::bots::Bot { name: "Release captain".into(), prompt: "Draft release notes from merged PRs.".into(), ..Default::default() };
+        let p = draw_prompt(&bot, &["owl robot".into()], "Pixel art.");
+        assert!(p.contains("Draw a robot") && p.contains("“Release captain”") && p.contains("Draft release notes") && p.contains("owl robot") && p.contains("How to draw it: Pixel art."), "{p}");
+        assert!(!p.contains("coding session"), "{p}");
+        let session = draw_prompt(&session("s", "Fix the build"), &[], "");
+        assert!(!session.contains("robot"), "a session's is still a thing: {session}");
+        let body = emoji_request(&bot, "m");
+        assert_eq!(body["state"]["bot's name"], "Release captain");
+        assert!(body["questions"]["emoji"]["instructions"].as_str().is_some_and(|i| i.contains("bot")));
+        assert_eq!(ranked_for_bot(&ranked(&[("rocket", 0.6), ("scroll", 0.3), ("nonsense", 0.1)]), &["🚀".into()]), ["📜", "🚀"]);
     }
 
     /// A schedule's emblem is picked from its name and prompt, as a session's from its title and

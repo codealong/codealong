@@ -10,9 +10,10 @@ import { editFile, readMarkdown, revealFile } from '../api';
 import { botActions, botHandle, endedWords, noSessionWords, sendToBot, triggersOf } from '../bots';
 import { absolute, ago, agoPhrase, resetsPhrase, tildePath } from '../format';
 import { errorText, type Report } from '../report';
+import { scopeWords } from '../orchestrators';
 import { OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
-import type { BotItem, ScheduleItem } from '../types';
-import { Button, Chip, Icon, Seg, SessionEmblem, cx } from './primitives';
+import type { BotItem, ScheduleItem, Session, SessionBot } from '../types';
+import { Button, Chip, Icon, SessionEmblem, cx } from './primitives';
 import { QueueStrip, type Hotkeys, type Queue } from './SessionPanel';
 import { SessionLink } from './SessionLink';
 
@@ -74,15 +75,35 @@ function setupWords(b: BotItem): string[] {
 
 /** A bot's sections, under its header: in its panel with no session, and in a session's of it. */
 export function BotFace({ bot, schedules, now, onShowSchedule, onEdit }: BotFaceProps) {
-  const notes = useNotes(bot.notes, bot.notesAt);
-  const triggers = triggersOf(bot, schedules);
-  const shown = notes?.split('\n').slice(0, NOTES_LINES).join('\n').trimEnd();
   return (
     <div className="ca-botface">
       <section className="ca-insp-sec">
         <Head label="Standing prompt" action="Edit" onAction={onEdit} />
         <div className="ca-schedinsp-prompt">{bot.prompt}</div>
       </section>
+      <BotWork bot={bot} schedules={schedules} now={now} onShowSchedule={onShowSchedule} />
+      <section className="ca-insp-sec">
+        <Head label="Setup" action="Edit" onAction={onEdit} />
+        <ul className="ca-schedinsp-settings">
+          {setupWords(bot).map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+        {bot.problem && <p className="ca-schedinsp-check is-failing">{bot.problem}</p>}
+      </section>
+    </div>
+  );
+}
+
+/** What a bot does, past how it's set up: the schedules that wake it (a click shows one), the
+ *  start of its notes, its sessions, now and before, and what came of what was sent to it lately.
+ *  Its face shows it (`BotFace`), and its settings, under Its work (BotDialog.tsx). */
+export function BotWork({ bot, schedules, now, onShowSchedule }: Omit<BotFaceProps, 'onEdit'>) {
+  const notes = useNotes(bot.notes, bot.notesAt);
+  const triggers = triggersOf(bot, schedules);
+  const shown = notes?.split('\n').slice(0, NOTES_LINES).join('\n').trimEnd();
+  return (
+    <>
       <section className="ca-insp-sec">
         <Head label="Woken by" />
         {triggers.length === 0 && <p className="ca-schedinsp-note">Nothing wakes it yet: a schedule can (Wakes a bot, in its dialog), and so does what you write to it.</p>}
@@ -155,67 +176,21 @@ export function BotFace({ bot, schedules, now, onShowSchedule, onEdit }: BotFace
           </div>
         </section>
       )}
-      <section className="ca-insp-sec">
-        <Head label="Setup" action="Edit" onAction={onEdit} />
-        <ul className="ca-schedinsp-settings">
-          {setupWords(bot).map((w) => (
-            <li key={w}>{w}</li>
-          ))}
-        </ul>
-        {bot.problem && <p className="ca-schedinsp-check is-failing">{bot.problem}</p>}
-      </section>
-    </div>
+    </>
   );
 }
 
-/** The panel's two faces for a bot's session: its conversation, or its bot. */
-export type BotFaceShown = 'conversation' | 'bot';
-
-/** Over a bot's session's title, where an orchestrator's says what it keeps watch over: that it's a
- *  bot's, which, and which of its sessions this is; a click shows its bot's face. */
-export function BotLine({ bot, n, current, onShow }: { bot: Pick<BotItem, 'name' | 'slug'>; n: number; current: boolean; onShow?: () => void }) {
+/** The chip a bot's session wears first among its header's chips: that it's the bot's, which, and
+ *  for an orchestrator's what it keeps watch over; a click opens the bot's settings, where what
+ *  wakes it, its notes and its earlier sessions are too (BotDialog.tsx). */
+export function BotChip({ bot, orchestrator, now, onOpen }: { bot: SessionBot; orchestrator?: Session['orchestrator']; now: number; onOpen?: () => void }) {
+  const watches = orchestrator ? `, the orchestrator for ${scopeWords(orchestrator.project)}${orchestrator.paused ? ' (off)' : orchestrator.lookedAt ? `, which looked ${agoPhrase(orchestrator.lookedAt, now)}` : ''}` : '';
+  const which = bot.current ? `Session ${bot.n} of the bot ${bot.name}` : `An earlier session (${bot.n}) of the bot ${bot.name}, which another has taken over from`;
   return (
-    <button type="button" className="ca-sessinsp-kin is-parent is-bot" title={`${current ? 'The session' : 'An earlier session'} of the bot ${bot.name} (${botHandle(bot)})${onShow ? '. Click to show the bot.' : ''}`} disabled={!onShow} onClick={onShow}>
-      <span className="ca-sessinsp-kin-phrase">Bot</span>
-      <Icon name="robot" size={11} />
-      <span className="ca-sessinsp-kin-title ca-botline-handle">{botHandle(bot)}</span>
-      <span className="ca-sessinsp-kin-age">{current ? `session ${n}` : `session ${n}, taken over from`}</span>
-    </button>
-  );
-}
-
-/** A bot's chips in its session's header: which of its sessions this is, what wakes it, its notes
- *  and what it may do, then the switch between the session's conversation and its bot. */
-export function BotChips({ bot, n, now, face, onFace }: { bot: BotItem; n: number; now: number; face: BotFaceShown; onFace: (face: BotFaceShown) => void }) {
-  return (
-    <div className="ca-botchips">
-      <Chip className="ca-botchip" title={bot.past.length ? `Its earlier sessions are under Bot: ${bot.past.length}` : 'Its first session'}>
-        <Icon name="history" size={12} />
-        Session {n}
-        {bot.since != null ? ` · ${ago(bot.since, now)}` : ''}
-      </Chip>
-      <Chip className="ca-botchip" title="The schedules that wake it, under Bot">
-        <Icon name="bolt" size={12} />
-        {bot.triggers.length === 1 ? '1 trigger' : `${bot.triggers.length} triggers`}
-      </Chip>
-      {!bot.may.start && !bot.may.send ? null : (
-        <Chip className="ca-botchip" title="A bot never merges, reviews, archives or removes worktrees">
-          <Icon name="lock" size={12} />
-          Never merges
-        </Chip>
-      )}
-      <Seg
-        className="ca-botface-seg"
-        label="Show its conversation or its bot"
-        options={[
-          { id: 'conversation', label: 'Conversation' },
-          { id: 'bot', label: 'Bot' },
-        ]}
-        value={face}
-        onPick={(f) => onFace(f as BotFaceShown)}
-        look="text"
-      />
-    </div>
+    <Chip className="ca-botchip" title={`${which}${watches}`} act={onOpen} does={onOpen ? 'open its settings' : undefined}>
+      <Icon name="robot" size={12} />
+      <span className="ca-botline-handle">{botHandle(bot)}</span>
+    </Chip>
   );
 }
 

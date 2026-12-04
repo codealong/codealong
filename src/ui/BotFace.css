@@ -32,27 +32,9 @@
   margin-top: 4px;
   font: var(--type-meta);
 }
-/* In a session's panel, in its conversation's place: the conversation's own room and edges. */
-.ca-thread.ca-botface-wrap {
-  overflow: auto;
-}
-
-/* What it's named by: `bot:security`, as a command takes it. */
+/* What it's named by: `bot:security`, as a command takes it, in its session's chip. */
 .ca-botline-handle {
   font: var(--type-code-caption);
-}
-
-/* Its chips under a bot's session's title, with the switch between its conversation and its bot
-   at their end. */
-.ca-botchips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-  min-width: 0;
-}
-.ca-botface-seg {
-  margin-left: auto;
 }
 
 /* The panel of a bot with no session: its face over a box that writes to it. */
@@ -79,10 +61,55 @@
   color: var(--ink-3);
 }
 
-/* The dialog: emoji, name and what it's named by on one line. */
+/* The dialog: its tabs and whether its schedules wake it, at its top. */
+.ca-botdlg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.ca-botdlg-state {
+  flex: none;
+}
+/* Its work, as its face had it, in the dialog's room. */
+.ca-botdlg-work {
+  padding: 0;
+}
+
+/* Its face, name and what it's named by on one line: the face an emoji to type, or its picture,
+   with ↻ for another beside it, and what picks it under the line. */
+.ca-botdlg-faceslot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+}
 .ca-botdlg-emoji input {
   width: 3.5em;
   text-align: center;
+}
+.ca-botdlg-again {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.ca-botdlg-again:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.ca-botdlg-again:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ca-botdlg-facesaid {
+  margin-top: calc(-1 * var(--space-2));
+  color: var(--ink-3);
 }
 .ca-botdlg-name {
   flex: 1;
@@ -96,9 +123,4 @@
   font: var(--type-code-caption);
   color: var(--ink-3);
 }
-/* Its face: its emoji or a picture drawn of it, the picture it has and Draw again beside it. */
-.ca-botdlg-faces {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
+

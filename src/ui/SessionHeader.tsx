@@ -49,7 +49,7 @@ import { hearingShows } from '../listening';
 import { cameLines, cameLineWords, cameWord, originWord, startingState, startingTitle, type CameLine, type Kin, type Lineage } from '../lineage';
 import { CHORDS, chordKeys, type SessionActions } from '../menus';
 import { scopeWords } from '../orchestrators';
-import { BotChips, BotLine, type BotFaceShown } from './BotFace';
+import { BotChip } from './BotFace';
 import { showSide } from '../side';
 import { snoozedWords } from '../snooze';
 import { sessionTokens } from '../api';
@@ -114,11 +114,10 @@ export interface SessionHeaderProps {
    *  nothing else is; `onShowSchedule` shows it in the Schedules view. */
   schedule?: { id: string; name: string } | null;
   onShowSchedule?: (id: string) => void;
-  /** The bot whose session it is (bots.ts), as the board has it, and which of the panel's faces
-   *  shows: its conversation or its bot (BotFace.tsx), switched over the conversation. */
+  /** The bot whose session it is (bots.ts), as the board has it, and what opens its settings,
+   *  where the window has them (BotDialog.tsx), from its chip (BotFace.tsx `BotChip`). */
   bot?: BotItem;
-  botFace?: BotFaceShown;
-  onBotFace?: (face: BotFaceShown) => void;
+  onBot?: () => void;
   onShowSession?: (lane: Lane, session: Session) => void;
   onSessionMenu?: (lane: Lane, session: Session) => void;
   /** Opens a pending start's panel (`Board.starting`, StartingPanel.tsx), and its menu on right-click. */
@@ -458,7 +457,7 @@ function SessionLabels({ session: s, relabel, adds }: { session: Session; relabe
   );
 }
 
-export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, botFace, onBotFace, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain }: SessionHeaderProps) {
+export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, onBot, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain }: SessionHeaderProps) {
   const [details, setDetails] = useState(false);
   const [allPrs, setAllPrs] = useState(false);
   const [allTodos, setAllTodos] = useState(false);
@@ -523,8 +522,8 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
       {lineage?.from && <KinRow kin={lineage.from} now={now} parent onShow={onShowSession} onMenu={onSessionMenu} />}
       {!lineage?.from && s.helper?.pr && <ReviewOf pr={s.helper.pr} yours={!!s.helper.yours} prs={prs} onOpenPr={onOpenPr} />}
       {/* Another machine's schedule isn't in this one's Schedules view. */}
-      {s.bot && <BotLine bot={s.bot} n={s.bot.n} current={!!s.bot.current} onShow={onBotFace && (() => onBotFace('bot'))} />}
-      {s.orchestrator && <OrchestratorOf o={s.orchestrator} now={now} onShow={device ? undefined : onShowSchedule} />}
+      {/* A bot's session, an orchestrator's among them, says so in its chip (`BotChip`). */}
+      {s.orchestrator && !s.bot && <OrchestratorOf o={s.orchestrator} now={now} onShow={device ? undefined : onShowSchedule} />}
       {!s.orchestrator && !s.bot && !lineage?.from && !s.helper?.pr && schedule && <FromSchedule schedule={schedule} onShow={onShowSchedule} />}
       <div className="ca-sessinsp-top">
         <SessionGlyph s={s} size={14} />
@@ -645,9 +644,9 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
           </>
         )}
       </div>
-      {bot && s.bot?.current && onBotFace && <BotChips bot={bot} n={s.bot.n} now={now} face={botFace ?? 'conversation'} onFace={onBotFace} />}
       {/* Hidden when it has nothing to show (SessionHeader.css), Jev's chip included. */}
       <div className="ca-sessinsp-links">
+        {s.bot && <BotChip bot={s.bot} orchestrator={s.orchestrator} now={now} onOpen={bot ? onBot : undefined} />}
         {(allPrs ? prs : prs.slice(0, CHIPS_SHOWN)).map((pr) => (
           <PrChipCard key={pr.url} pr={pr} onShow={onShowPr && (() => onShowPr(pr))} onOpen={onOpenPr && (() => onOpenPr(pr))} onMenu={onPrMenu && (() => onPrMenu(pr))} />
         ))}

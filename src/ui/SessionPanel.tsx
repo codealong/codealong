@@ -41,7 +41,6 @@ import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '.
 import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
 import type { Question, ScheduleItem, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
-import { BotFace, type BotFaceShown } from './BotFace';
 import { openBotDialog } from '../botDialog';
 import { TerminalDrawer } from './terminal/TerminalDrawer';
 import { FileTerminalSession } from './fileActions';
@@ -112,11 +111,12 @@ export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' 
   /** Active account-level usage limit that a new turn on this session would hit, when this
    *  session's own last turn didn't stop at a limit (accountLimit.ts `accountLimitFor`). */
   accountLimit?: AccountLimit | null;
+  /** The schedules, for the ones that wake a bot with no session, whose panel is its own
+   *  (MainPanel.tsx `NamedSessionPanel`, BotFace.tsx `BotPanel`). */
+  schedules?: readonly ScheduleItem[];
   /** A panel in the main window, or a card of its own (the bar's peek, the waiting
    *  window), where a right-click anywhere but the box gives the session's menu. */
   variant?: 'panel' | 'card';
-  /** The schedules, for the ones that wake a bot whose session it is (BotFace.tsx). */
-  schedules?: readonly ScheduleItem[];
   /** A card draws at the zoom, in percent, in the windows that float (zoom.ts `cardZoom`); the
    *  main window zooms its whole page instead. */
   zoom?: number;
@@ -509,7 +509,7 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   );
 }
 
-export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, schedules, accountLimit, ...header }: SessionPanelProps) {
+export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, ...header }: SessionPanelProps) {
   const { lane, session: s, apps, now, onOpen, onMenu, device, renaming } = header;
   const listening = useListening(s.key);
   // A dialog opened from inside the card, from a PR's card over its conversation, say, covers it.
@@ -566,15 +566,12 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   // Kept in a window of its own (kept.rs), the panel stays as it was, and its pop-out button shows
   // that its window is open and brings it forward on a click.
   const poppedOut = useKeptSessions(variant === 'panel').has(key);
-  // A bot's session shows its conversation or its bot (BotFace.tsx), switched over it.
-  const [face, setFace] = useState<BotFaceShown>('conversation');
-  const botShown = face === 'bot' && !!header.bot && !!s.bot?.current;
   const popOut = variant === 'panel' ? header.actions?.window?.run : undefined;
   const body = (
     <FileTerminalSession.Provider value={folder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
           <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} />
-          <SessionHeader {...header} botFace={face} onBotFace={header.bot ? setFace : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} />
+          <SessionHeader {...header} onBot={header.bot && variant === 'panel' ? () => header.bot && openBotDialog(header.bot) : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} />
           {home && <SessionViewSwitch sessionKey={key} home={home} view={view} />}
           {inTerminal && home && (
             <SessionTerminal
@@ -587,12 +584,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               }}
             />
           )}
-          {!inTerminal && botShown && header.bot && (
-            <div className="ca-thread ca-botface-wrap">
-              <BotFace bot={header.bot} schedules={schedules} now={now} onShowSchedule={header.onShowSchedule} onEdit={() => header.bot && openBotDialog(header.bot)} />
-            </div>
-          )}
-          {!inTerminal && !botShown && <SessionThread
+          {!inTerminal && <SessionThread
             key={s.key}
             session={s}
             now={now}

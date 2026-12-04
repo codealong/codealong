@@ -1,6 +1,6 @@
 // Checks an orchestrator that wakes a bot (orchestrate.rs `bot`; orchestrators.ts `leadRows`,
-// `keptByOrchestrator`): under its project its session leads Sessions once, its header says both
-// whose bot's session it is and what it keeps watch over, and its menu looks now, starts it afresh
+// `keptByOrchestrator`): under its project its session leads Sessions once, its header's bot chip
+// says whose bot's session it is and what it keeps watch over, with no lines over its title, and its menu looks now, starts it afresh
 // once, and turns the orchestrator off beside them, which pauses its schedule and leaves the session
 // where it is, its bot's; Mark as done and Archive are there, as for any bot's session.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/orchestrator-bot-check.js
@@ -15,11 +15,13 @@
       var listed = all('[id^="row-"]').filter(function (r) { return keyOf(r) === key; });
       check('its session is listed once', listed.length === 1, listed.map(function (r) { return r.id; }).join(' '));
       press(row);
-      return until(function () { return q('.ca-sessinsp-kin.is-orchestrator'); }, 5000, 'its header').then(function () { return row; });
+      return until(function () { return q('.ca-sessinsp-head .ca-botchip'); }, 5000, 'its header’s bot chip').then(function (chip) { return { row: row, chip: chip }; });
     })
-    .then(function (row) {
-      check('its header says whose bot’s session it is', /bot:/.test((q('.ca-sessinsp-kin.is-bot') || {}).textContent || ''), (q('.ca-sessinsp-head') || {}).textContent);
-      check('and what it keeps watch over', /Orchestrator for/.test(q('.ca-sessinsp-kin.is-orchestrator').textContent));
+    .then(function (it) {
+      var row = it.row;
+      check('its chip says whose bot’s session it is', /bot:/.test(it.chip.textContent), it.chip.textContent);
+      check('and what it keeps watch over', /orchestrator for/.test(it.chip.getAttribute('title') || ''), it.chip.getAttribute('title'));
+      check('with no lines over its title', !q('.ca-sessinsp-head .ca-sessinsp-kin.is-bot') && !q('.ca-sessinsp-head .ca-sessinsp-kin.is-orchestrator'));
       rightClick(row);
       return wait(100);
     })

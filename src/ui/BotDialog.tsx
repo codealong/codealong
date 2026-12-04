@@ -1,13 +1,16 @@
-// Making a bot, or changing one (bots.ts): its name, its face (the emoji its sessions wear, or a
-// picture an account that draws makes of it, emblems.rs `Store::of_bot`), what it's named by
+// Making a bot, or changing one (bots.ts): its name, its face (the emoji its sessions wear, picked
+// for its name as it's named, emblems.rs `suggest_for_bot`, or a robot an account that draws makes
+// of it, `Store::of_bot`), whether its schedules wake it (On or Paused, at its top), what it's named by
 // (`bot:<slug>`, made from its name for a new one), where its sessions start, on what and with
 // which standing prompt (AgentPromptBox.tsx, as a schedule's dialog has it), how long a session of
-// it goes on before a new one takes over from its notes, and what it may do. The engine checks
-// what's saved (bots/mod.rs `check`) and says why it can't be. The schedules that wake it are
-// made in Schedules (Wakes a bot).
+// it goes on before a new one takes over from its notes, and what it may do. An existing bot's
+// dialog has Its work beside that: what wakes it, its notes, its sessions and what came of what
+// was sent to it (BotFace.tsx `BotWork`), where its session's panel had a face of its own. The
+// engine checks what's saved (bots/mod.rs `check`) and says why it can't be. The schedules that
+// wake it are made in Schedules (Wakes a bot).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { botOp, getConfig } from '../api';
+import { botEmoji, botOp, getConfig } from '../api';
 import { BOT_PREFIX } from '../bots';
 import { closeBotDialog } from '../botDialog';
 import { tildePath } from '../format';
@@ -16,12 +19,15 @@ import { drawingAccount } from '../setup';
 import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { AccountCfg, Board, Bot, BotItem, Harness, StartPlace } from '../types';
+import type { AccountCfg, Board, Bot, BotItem, Emblem, Harness, StartPlace } from '../types';
+import { useLatest } from '../latest';
+import { errorText } from '../report';
 import { AgentPromptBox } from './AgentPromptBox';
+import { BotWork } from './BotFace';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
 import { chatOption, laneSections } from './pickerOptions';
-import { Button, CheckBox, Dialog, Icon, Seg, SessionEmblem } from './primitives';
+import { Button, CheckBox, Dialog, Icon, Seg, SessionEmblem, Tabs } from './primitives';
 
 const FRESH: { id: string; label: string }[] = [
   { id: '12h', label: 'Half a day' },
@@ -118,9 +124,10 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
   }, []);
   const drawerWord = drawer ? (HARNESS_WORD[drawer.harness as Harness] ?? drawer.harness) : null;
   const canDraw = drawer === undefined ? accounts.some((a) => draws(a.harness)) : !!drawer;
-  const faces = [{ id: 'emoji' as const, label: 'Its emoji' }, ...(canDraw || draft.drawn != null ? [{ id: 'drawn' as const, label: drawerWord ? `Drawn by ${drawerWord}` : 'Drawn' }] : [])];
   const picture = draft.drawn != null && bot?.face?.picture ? bot.face : null;
   const redrawn = draft.drawn != null && bot?.drawn != null && draft.drawn !== bot.drawn;
+  const [tab, setTab] = useState<'settings' | 'work'>('settings');
+  const face = useFaceIdeas(draft, setDraft, !bot?.emoji);
 
   const save = () => {
     setBusy(true);
@@ -158,11 +165,15 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
       }
     >
       <div className="ca-dialog-body ca-scheddlg-body">
+        <DialogTop bot={bot} tab={tab} onTab={setTab} paused={draft.paused} onPaused={(paused) => setDraft((d) => ({ ...d, paused }))} />
+        {tab === 'work' && bot ? (
+          <div className="ca-botface ca-botdlg-work">
+            <BotWork bot={bot} schedules={board.schedules} now={now} />
+          </div>
+        ) : (
+          <>
         <div className="ca-scheddlg-row">
-          <label className="ca-field ca-botdlg-emoji">
-            <span>Emoji</span>
-            <input aria-label="The emoji its sessions show" value={draft.emoji ?? ''} maxLength={8} placeholder="🛡️" onChange={(e) => setDraft({ ...draft, emoji: e.target.value })} />
-          </label>
+          <FaceSlot draft={draft} setDraft={setDraft} picture={picture} redrawn={redrawn} face={face} />
           <label className="ca-field ca-botdlg-name">
             <span>Name</span>
             <input ref={nameRef} value={draft.name} spellCheck={false} placeholder="Security obligations" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
@@ -184,23 +195,7 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
             </span>
           </label>
         </div>
-        <div className="ca-field ca-botdlg-face">
-          <span>Face</span>
-          <div className="ca-botdlg-faces">
-            <Seg label="Its face" options={faces} value={draft.drawn != null ? 'drawn' : 'emoji'} onPick={(f) => setDraft({ ...draft, drawn: f === 'drawn' ? (bot?.drawn ?? Date.now()) : null })} />
-            {picture && <SessionEmblem emblem={picture} of={draft.id} size={20} />}
-            {picture && (
-              <Button variant="ghost" size="sm" disabled={redrawn} onClick={() => setDraft({ ...draft, drawn: Date.now() })}>
-                {redrawn ? 'Drawn again once saved' : 'Draw again'}
-              </Button>
-            )}
-          </div>
-          <small>
-            {draft.drawn != null
-              ? `${drawerWord ?? 'An account that draws'} draws it a picture from its name and standing prompt, as Settings › Appearance has emblems drawn, which its sessions show beside their titles. Its emoji shows until the picture is there.`
-              : 'Its sessions show its emoji beside their titles, in place of emblems of their own.'}
-          </small>
-        </div>
+        <FaceSaid draft={draft} setDraft={setDraft} bot={bot} drawerWord={drawerWord} canDraw={canDraw} redrawn={redrawn} face={face} />
         <div className="ca-scheddlg-row">
           <FieldPicker
             name="Where its sessions start"
@@ -252,14 +247,165 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
               <CheckBox checked={draft.may.send} onChange={(send) => setDraft({ ...draft, may: { ...draft.may, send } })} />
               <span>May message sessions</span>
             </label>
-            <label className="ca-check" title="Its schedules are skipped; what you write still reaches it">
-              <CheckBox checked={draft.paused} onChange={(paused) => setDraft({ ...draft, paused })} />
-              <span>Paused</span>
-            </label>
           </div>
           <small>Whatever it may do, a bot never merges, reviews or approves a PR, removes a worktree or archives a session.</small>
         </div>
+          </>
+        )}
       </div>
     </Dialog>
+  );
+}
+
+/** Its emoji, picked for its name as it's named (emblems.rs `suggest_for_bot`), once the name has
+ *  stood still a moment: while it's one picked for it (`picked`: a new bot's, one with none), a new
+ *  name picks again; one you typed, or it had, stays. `another` goes on to the next of what was
+ *  picked for it, asking for them where nothing has been. */
+function useFaceIdeas(draft: Bot, setDraft: (f: (d: Bot) => Bot) => void, picks: boolean) {
+  const [picked, setPicked] = useState(picks);
+  const [ideas, setIdeas] = useState<string[] | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useLatest(draft);
+  const askedFor = useRef('');
+  const ask = (): Promise<string[]> => {
+    setPicking(true);
+    setError(null);
+    return botEmoji(latest.current).then(
+      (list) => {
+        setPicking(false);
+        setIdeas(list);
+        return list;
+      },
+      (e: unknown) => {
+        setPicking(false);
+        setError(`Couldn't pick one: ${errorText(e)} `);
+        return [];
+      },
+    );
+  };
+  const name = draft.name.trim();
+  useEffect(() => {
+    if (!picked || draft.drawn != null || !name || name === askedFor.current) return;
+    const t = setTimeout(() => {
+      askedFor.current = name;
+      void ask().then((list) => list[0] && setDraft((d) => ({ ...d, emoji: list[0] })));
+    }, NAME_SETTLES_MS);
+    return () => clearTimeout(t);
+    // `ask` reads the draft as it is then (`latest`).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, picked, draft.drawn]);
+  const next = (list: string[]) => {
+    const at = list.indexOf(latest.current.emoji ?? '');
+    const e = list[(at + 1) % list.length];
+    if (e) setDraft((d) => ({ ...d, emoji: e }));
+  };
+  return {
+    picking,
+    error,
+    typed: () => setPicked(false),
+    another: () => {
+      setPicked(true);
+      if (ideas?.length) next(ideas);
+      else void ask().then(next);
+    },
+  };
+}
+
+/** How long a name stands still before an emoji is picked for it. */
+const NAME_SETTLES_MS = 700;
+
+type Face = ReturnType<typeof useFaceIdeas>;
+
+/** The dialog's top: Settings and Its work for a bot there is, and whether its schedules wake it. */
+function DialogTop({ bot, tab, onTab, paused, onPaused }: { bot: BotItem | null; tab: 'settings' | 'work'; onTab: (t: 'settings' | 'work') => void; paused: boolean; onPaused: (paused: boolean) => void }) {
+  return (
+    <div className="ca-botdlg-top">
+      {bot ? (
+        <Tabs
+          label="Bot settings"
+          idBase="ca-botdlg"
+          value={tab}
+          onPick={onTab}
+          tabs={[
+            { id: 'settings', label: 'Settings', title: 'Who it is, where it works and what it may do' },
+            { id: 'work', label: 'Its work', count: bot.triggers.length || null, title: 'What wakes it, its notes, its sessions and what came of what was sent to it' },
+          ]}
+        />
+      ) : (
+        <span />
+      )}
+      <Seg
+        className="ca-botdlg-state"
+        label="Whether its schedules wake it"
+        options={[
+          { id: 'on', label: 'On', title: 'Its schedules wake it' },
+          { id: 'paused', label: 'Paused', title: 'Its schedules are skipped; what you and other sessions write still reaches it' },
+        ]}
+        value={paused ? 'paused' : 'on'}
+        onPick={(v) => onPaused(v === 'paused')}
+      />
+    </div>
+  );
+}
+
+/** Its face, first on the name's line: its picture, or the emoji to type, with ↻ for another. */
+function FaceSlot({ draft, setDraft, picture, redrawn, face }: { draft: Bot; setDraft: (f: (d: Bot) => Bot) => void; picture: Emblem | null; redrawn: boolean; face: Face }) {
+  return (
+    <div className="ca-field ca-botdlg-emoji">
+      <span>Face</span>
+      <span className="ca-botdlg-faceslot">
+        {picture ? (
+          <SessionEmblem emblem={picture} of={draft.id} size={20} />
+        ) : (
+          <input
+            aria-label="The emoji its sessions show"
+            value={draft.emoji ?? ''}
+            maxLength={8}
+            placeholder={face.picking ? '…' : '🤖'}
+            onChange={(e) => {
+              face.typed();
+              const emoji = e.target.value;
+              setDraft((d) => ({ ...d, emoji }));
+            }}
+          />
+        )}
+        <button
+          type="button"
+          className="ca-botdlg-again"
+          title={draft.drawn != null ? (picture ? 'Draw another once you save' : 'It’s drawn once you save') : 'Another emoji for its name'}
+          aria-label={draft.drawn != null ? 'Draw another' : 'Another emoji'}
+          disabled={draft.drawn != null ? !picture || redrawn : face.picking || !draft.name.trim()}
+          onClick={() => (draft.drawn != null ? setDraft((d) => ({ ...d, drawn: Date.now() })) : face.another())}
+        >
+          <Icon name="refresh" size={12} />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/** Under the name's line: what picks its face, and the way to the other kind. */
+function FaceSaid({ draft, setDraft, bot, drawerWord, canDraw, redrawn, face }: { draft: Bot; setDraft: (f: (d: Bot) => Bot) => void; bot: BotItem | null; drawerWord: string | null; canDraw: boolean; redrawn: boolean; face: Face }) {
+  return (
+    <small className="ca-botdlg-facesaid">
+      {draft.drawn != null ? (
+        <>
+          {`${drawerWord ?? 'An account that draws'} draws it as a robot from its name and standing prompt, in the style Settings › Appearance has emblems drawn${redrawn ? ': another once you save' : ''}. Its emoji shows until it's there. `}
+          <button type="button" className="ca-linkbtn" onClick={() => setDraft((d) => ({ ...d, drawn: null }))}>
+            Use its emoji
+          </button>
+        </>
+      ) : (
+        <>
+          {face.error ?? (face.picking ? 'Picking an emoji for its name… ' : 'Its sessions wear it: an emoji picked for its name, ↻ for another, or type your own. ')}
+          {canDraw && (
+            <button type="button" className="ca-linkbtn" onClick={() => setDraft((d) => ({ ...d, drawn: bot?.drawn ?? Date.now() }))}>
+              {`Have ${drawerWord ?? 'an account that draws'} draw it`}
+            </button>
+          )}
+        </>
+      )}
+    </small>
   );
 }

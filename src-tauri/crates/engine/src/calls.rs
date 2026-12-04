@@ -1188,6 +1188,15 @@ calls! {
         schedules::apply_op(op, None, Some(&board), &cfg, util::now_ms(), &schedules::rule::Local).map_err(words)
     }
 
+    /// The emoji Bot settings offers a bot as it's named, likeliest first, those your other bots
+    /// wear last (emblems.rs `suggest_for_bot`).
+    fn bot_emoji(c, bot: crate::bots::Bot) -> Result<Vec<String>, String> {
+        let cfg = config::current().map_err(words)?;
+        let board = c.engine.board();
+        let taken: Vec<String> = board.bots.iter().filter(|b| b.bot.id != bot.id).map(|b| b.bot.emoji.clone()).filter(|e| !e.is_empty()).collect();
+        crate::emblems::suggest_for_bot(&cfg, &board, &bot, &taken).map_err(words)
+    }
+
     /// A change to the bots (bots/mod.rs `Op`): what it came to.
     fn bot_op(c, op: crate::bots::Op) -> Result<crate::bots::OpResult, String> {
         let cfg = config::current().map_err(words)?;
