@@ -1,10 +1,11 @@
-// A dashboard's sections (DashboardsHost.tsx): each a card, its head saying what it is, who wrote
-// it and when (dimmed and dashed once it's stale), and what its kind draws: headline numbers with
-// their lines, items in their groups, a feed, a note. A live section is LiveSection.tsx's, a
-// custom one CustomSection.tsx's. An item picked shows in the panel (ItemPanel.tsx).
+// A dashboard's sections (DashboardsHost.tsx): each a card, its head saying what it is, its foot
+// where it's from and when it was written (dimmed and dashed once it's stale), and what its kind
+// draws: headline numbers with their lines, items in their groups, a feed, a note. A live section is
+// LiveSection.tsx's, a custom one CustomSection.tsx's. An item picked shows in the panel
+// (ItemPanel.tsx).
 
 import type { CSSProperties, ReactNode } from 'react';
-import { dueSaid, groupItems, isStale, linkOf, SEVERITY, sinceSaid, sparkPoints, spanOf, STATUS, trendOf, writerIcon, writerWords } from '../../dashboards/model';
+import { COLUMNS, dueSaid, groupItems, isStale, linkOf, SEVERITY, sinceSaid, sparkPoints, spanOf, STATUS, trendOf, urlIcon, writerWords } from '../../dashboards/model';
 import { ago, agoPhrase } from '../../format';
 import type { DashContent, DashEntry, DashItem, DashSection, DashStat } from '../../types';
 import { Link, Markdown } from '../Markdown';
@@ -14,14 +15,17 @@ import { SessionLink, TodoLink } from '../SessionLink';
 /** How many items an items section shows before Show all. */
 export const ITEMS_SHOWN = 8;
 
-/** A section's card: its head, then what its kind draws. */
-export function SectionCard({ s, now, kind, count, foot, onMenu, children }: { s: DashSection; now: number; kind?: ReactNode; count?: string; foot?: ReactNode; onMenu: () => void; children: ReactNode }) {
+/** A section's card: its head, what its kind draws, and its foot. Headline numbers across the
+ *  whole dashboard need no head: each tile says what it is. Its menu shows when the card is hovered
+ *  (every card has the same one), and a right-click anywhere on it opens it too. */
+export function SectionCard({ s, now, kind, count, more, onMenu, children }: { s: DashSection; now: number; kind?: ReactNode; count?: string; more?: ReactNode; onMenu: () => void; children: ReactNode }) {
   const stale = isStale(s, now);
-  const by = `${writerWords(s.written.by)} · ${ago(s.written.at, now)}`;
+  const span = spanOf(s.width, s.content.kind);
+  const headless = s.content.kind === 'stats' && span === COLUMNS;
   return (
     <section
       className={cx('ca-dash-sec', stale && 'is-stale')}
-      style={{ '--span': spanOf(s.width, s.content.kind) } as CSSProperties}
+      style={{ '--span': span } as CSSProperties}
       aria-label={s.title}
       data-section={s.id}
       onContextMenu={(e) => {
@@ -29,35 +33,73 @@ export function SectionCard({ s, now, kind, count, foot, onMenu, children }: { s
         onMenu();
       }}
     >
-      <header className="ca-dash-sec-head">
-        <span className="ca-dash-sec-title">{s.title}</span>
-        {count && <span className="ca-dash-sec-count">{count}</span>}
-        {kind}
-        <span className={cx('ca-dash-sec-by', stale && 'is-stale')} title={`Written by ${writerWords(s.written.by)} ${agoPhrase(s.written.at, now)}${s.source ? `, from ${s.source}` : ''}${s.staleAfter ? `. Written every ${s.staleAfter} at most` : ''}`}>
-          <Icon name={stale ? 'clock' : writerIcon(s.written.by)} size={12} />
-          {stale ? `Not updated since ${agoPhrase(s.written.at, now)} · ${writerWords(s.written.by)}` : by}
-        </span>
-        <Button variant="ghost" size="sm" icon="dots" aria-label={`${s.title}'s menu`} title="Undo, earlier versions, remove" onClick={onMenu} />
-      </header>
+      {!headless && (
+        <header className="ca-dash-sec-head">
+          <span className="ca-dash-sec-title">{s.title}</span>
+          {count && <span className="ca-dash-sec-count">{count}</span>}
+          {kind}
+          <Button variant="ghost" size="sm" icon="dots" className="ca-dash-sec-menu" aria-label={`${s.title}'s menu`} title="Undo, earlier versions, remove" onClick={onMenu} />
+        </header>
+      )}
       <div className="ca-dash-sec-body">{children}</div>
-      {foot && <footer className="ca-dash-sec-foot">{foot}</footer>}
+      <SectionFoot s={s} now={now} stale={stale} more={more} />
     </section>
   );
 }
 
-/** A link as a dashboard writes it: a PR or a web page, a session or a todo, as the app shows each. */
-export function DashLinkView({ text }: { text: string }) {
+/** A section's foot: Show all when it has more, and where it's from and when it was written, or
+ *  since when it hasn't been. A section with neither a source nor a lapse has none. */
+function SectionFoot({ s, now, stale, more }: { s: DashSection; now: number; stale: boolean; more?: ReactNode }) {
+  if (!more && !s.source && !stale) return null;
+  const who = writerWords(s.written.by);
+  const said = `Written by ${who} ${agoPhrase(s.written.at, now)}${s.source ? `, from ${s.source}` : ''}${s.staleAfter ? `. Written every ${s.staleAfter} at most` : ''}`;
+  return (
+    <footer className="ca-dash-sec-foot">
+      {more ?? <span />}
+      {(s.source || stale) && (
+        <span className={cx('ca-dash-sec-by', stale && 'is-stale')} title={said}>
+          {stale && <Icon name="clock" size={12} />}
+          <span>{[s.source, stale ? `Not updated since ${agoPhrase(s.written.at, now)} · ${who}` : agoPhrase(s.written.at, now)].filter(Boolean).join(' · ')}</span>
+        </span>
+      )}
+    </footer>
+  );
+}
+
+/** A link as a dashboard writes it: a PR or a web page, a session or a todo, as the app shows each.
+ *  In a row (`icon`), a page is its icon and a session or a todo its mark, each saying the rest on
+ *  hover, so a row's words stay its own; a PR stays the chip it always is. */
+export function DashLinkView({ text, icon }: { text: string; icon?: boolean }) {
   const l = linkOf(text);
   if (!l) return <span>{text}</span>;
   switch (l.kind) {
     case 'url':
+      return icon ? (
+        <Link url={l.url}>
+          <span className="ca-dash-linkicon">
+            <Icon name={urlIcon(l.url)} size={14} />
+          </span>
+        </Link>
+      ) : (
+        <Link url={l.url} />
+      );
     case 'pr':
       return <Link url={l.url} />;
     case 'session':
-      return <SessionLink name={l.key} unknown={<code className="ca-ic">{l.key}</code>} />;
+      return <SessionLink name={l.key} unknown={icon ? <UnknownMark name="message-circle" said={l.key} /> : <code className="ca-ic">{l.key}</code>}>{icon ? '' : undefined}</SessionLink>;
     case 'todo':
-      return <TodoLink id={l.id} unknown={<code className="ca-ic">{l.id}</code>} />;
+      return <TodoLink id={l.id} unknown={icon ? <UnknownMark name="list-check" said={l.id} /> : <code className="ca-ic">{l.id}</code>}>{icon ? '' : undefined}</TodoLink>;
   }
+}
+
+/** A session or a todo a row links to that the window doesn't know: its kind's icon, saying what
+ *  was written on hover. */
+function UnknownMark({ name, said }: { name: string; said: string }) {
+  return (
+    <span className="ca-dash-linkicon is-unknown" title={said}>
+      <Icon name={name} size={14} />
+    </span>
+  );
 }
 
 function Spark({ values }: { values: number[] }) {
@@ -140,9 +182,9 @@ export function ItemRow({ i, byDue, lead, now, selected, onPick }: { i: DashItem
       <span className="ca-dash-item-end">
         {status && i.status !== 'open' && <span className={cx('ca-chip ca-dash-tone', status.tone && `is-${status.tone}`)}>{status.label}</span>}
         {i.links.length > 0 && (
-          <span className="ca-dash-links">
-            {i.links.slice(0, 2).map((l) => (
-              <DashLinkView key={l} text={l} />
+          <span className="ca-dash-links is-icons">
+            {i.links.slice(0, 3).map((l) => (
+              <DashLinkView key={l} text={l} icon />
             ))}
           </span>
         )}
@@ -190,9 +232,9 @@ function EntryRow({ e, now }: { e: DashEntry; now: number }) {
       <span className="ca-dash-entry-text">
         <span>{e.text}</span>
         {e.links.length > 0 && (
-          <span className="ca-dash-links">
+          <span className="ca-dash-links is-icons">
             {e.links.map((l) => (
-              <DashLinkView key={l} text={l} />
+              <DashLinkView key={l} text={l} icon />
             ))}
           </span>
         )}
