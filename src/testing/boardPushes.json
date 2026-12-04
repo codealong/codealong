@@ -11,6 +11,7 @@
         "terminalId": ""
       },
       "archivedRev": 0,
+      "bots": [],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -474,6 +475,7 @@
           "terminalId": ""
         },
         "archivedRev": 0,
+        "bots": [],
         "chatShortcut": "",
         "decisions": {
           "default": "jev",
@@ -940,6 +942,7 @@
         "terminalId": ""
       },
       "archivedRev": 0,
+      "bots": [],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -1444,6 +1447,7 @@
         "terminalId": ""
       },
       "archivedRev": 0,
+      "bots": [],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -1947,6 +1951,7 @@
         "terminalId": ""
       },
       "archivedRev": 0,
+      "bots": [],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -2519,6 +2524,7 @@
         "terminalId": ""
       },
       "archivedRev": 0,
+      "bots": [],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -3063,6 +3069,7 @@
         "terminalId": ""
       },
       "archivedRev": 0,
+      "bots": [],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",
@@ -3613,6 +3620,7 @@
         "terminalId": ""
       },
       "archivedRev": 0,
+      "bots": [],
       "chatShortcut": "",
       "decisions": {
         "default": "jev",

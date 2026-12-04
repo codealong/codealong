@@ -384,6 +384,19 @@ waits on the user now, kept to what an orchestrator keeps watch over when one ru
 `codealong hygiene` lists the processes left over from old sessions, with this Mac's load, memory
 and swap (`--kill` ends them).
 
+## Bots
+
+A bot is an agent Codealong keeps going for your user under a name of its own (`bot:security`):
+a standing prompt, notes kept between its sessions, and schedules that wake it (`codealong bot
+list|show|add|edit|pause|resume|fresh|send|notes`). It has one session at a time, and a new one
+takes over after a day or when started afresh. When your first prompt says you're one of
+Codealong's bots: read your notes first and keep them up to date as you go, since the next session
+starts from them; start helpers with `--helper --report` (they report to whichever session of the
+bot's is current); and add follow-ups with `schedule add --to me`, which wakes the bot rather than
+this session. To have a bot do something, `codealong bot send <bot> "<message>"` (or `session send
+bot:<slug>`); to have it do something regularly, `schedule add "<name>" --at … --to-bot <bot>
+--prompt "<what this trigger wants of it>"`.
+
 ## Coordinating
 
 When your user hands you work to split across sessions (to delegate, fan out or run in
@@ -400,7 +413,7 @@ Codealong schedule rather than a loop or cron of your harness's own: it lasts pa
 its runs pick an account with room each time, and your user sees it and every run in the app's
 Schedules view. `codealong schedule add "<name>" --at "weekdays 9:00" --prompt "<what to do>"`
 starts a new session each time; `--thread` keeps one going (once its session is archived, by
-Mark as done or `session done`, the next run starts a new one); `--to me` sends each run to you;
+Mark as done or `session done`, the next run starts a new one); `--to me` sends each run to you (to your bot, when you're one's); `--to-bot <bot>` wakes a bot;
 `--command "<shell command>"` runs a shell command directly with no agent session (good for
 housekeeping scripts that don't need an agent; output and errors are logged in `schedule show`).
 A follow-up on your own work ("check back tomorrow", "once the deploy is out, do this") is

@@ -62,6 +62,8 @@ export interface SchedulesViewProps {
   selectedSession: string | null;
   /** A session's title by its key, for what a schedule sends to. */
   sessionTitle: (key: string) => string | null;
+  /** A bot's name by its id, for a schedule that wakes one (`To::Bot`). */
+  botName?: (id: string) => string | null;
   /** The sessions listed under a schedule (boardLists.ts `scheduleSessions`), and how many more
    *  its fold row lists, or hides while they're listed (`allShown`). */
   sessionsOf: (item: ScheduleItem) => { rows: Placed[]; more: number };
@@ -95,7 +97,7 @@ const sessionRowId = (id: string, key: string) => `schedule-${id}-${key}`;
 type Entry = { id: string; item?: ScheduleItem; harness?: HarnessSchedule; p: Placed | null };
 
 export function SchedulesView(props: SchedulesViewProps) {
-  const { listing, groupActs, sort, slim, harnessItems, problem, now, selectedId, selectedSession, sessionTitle, sessionsOf, placed, allShown, showFinished, onToggleFinished, onToggleAll, onSelect, onEdit, onMenu, onSelectSession, onOpenSession, onSessionMenu, onOpenHarness, onNew } = props;
+  const { listing, groupActs, sort, slim, harnessItems, problem, now, selectedId, selectedSession, sessionTitle, botName, sessionsOf, placed, allShown, showFinished, onToggleFinished, onToggleAll, onSelect, onEdit, onMenu, onSelectSession, onOpenSession, onSessionMenu, onOpenHarness, onNew } = props;
   const list = useRef<HTMLDivElement>(null);
   // Each schedule's sessions, worked out once a render for both its rows and the arrows.
   const sessionsKept = new Map<string, ReturnType<typeof sessionsOf>>();
@@ -168,7 +170,7 @@ export function SchedulesView(props: SchedulesViewProps) {
     const done = s.finished != null;
     const does = (
       <span className="ca-schedrow-does" title={s.run.prompt}>
-        {doesWords(s, sessionTitle)}
+        {doesWords(s, sessionTitle, botName)}
       </span>
     );
     const chips = (

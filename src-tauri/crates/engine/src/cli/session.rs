@@ -491,7 +491,22 @@ struct SendOut {
 }
 
 pub(super) fn session_send(c: &mut Client, a: SendArgs, json: bool) -> Result<()> {
+    // A bot, by name: what's sent goes to the session it keeps going, or starts one.
+    if a.key.trim().starts_with(crate::bots::PREFIX) {
+        let bot = a.key.trim().to_string();
+        return session_send_to_bot(c, &bot, a, json);
+    }
     let to = resolve_any_session(c, &a.key)?;
+    // An earlier session of a bot's is done with: what's sent to it goes to its bot.
+    if let Some((bot, now)) = crate::bots::of_session(&crate::bots::load()?, &crate::schedules::load_runs()?, &to) {
+        if now.as_deref() != Some(to.as_str()) {
+            if !json {
+                eprintln!("{to} was a session of the bot {}{}, which another has taken over from: sent to the bot.", crate::bots::PREFIX, bot.slug);
+            }
+            let id = bot.id.clone();
+            return session_send_to_bot(c, &id, a, json);
+        }
+    }
     let from = find_me(c)?.0;
     if from.as_deref() == Some(to.as_str()) {
         bail!("{to} is the session running this command.");
@@ -508,6 +523,21 @@ pub(super) fn session_send(c: &mut Client, a: SendArgs, json: bool) -> Result<()
         return print_json(&SendOut { to, from, sent });
     }
     println!("{}", sent.message);
+    Ok(())
+}
+
+/// `session send` to a bot (`bot:<slug>`), as `bot send` sends it.
+fn session_send_to_bot(c: &mut Client, bot: &str, a: SendArgs, json: bool) -> Result<()> {
+    orchestrator_guard(c, api::SESSION_SEND)?;
+    let text = with_attachments(read_text(a.message, a.message_file)?.unwrap_or_default(), &a.attach)?;
+    let by = find_me(c)?.0;
+    let cfg = c.cfg()?.clone();
+    let board = c.board()?.clone();
+    let done = crate::bots::apply_op(crate::bots::Op::Send { id: bot.to_string(), text }, by.as_deref(), Some(&board), &cfg, now_ms())?;
+    if json {
+        return print_json(&done);
+    }
+    println!("Sent to the bot: it goes within a few seconds.");
     Ok(())
 }
 

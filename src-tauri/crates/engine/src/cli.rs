@@ -33,6 +33,7 @@ mod account;
 mod analytics;
 mod attach;
 mod board_cmd;
+mod bot;
 mod changes;
 mod client;
 mod devices;
@@ -70,6 +71,7 @@ use crate::util::{expand, now_ms};
 use self::account::*;
 use self::analytics::*;
 use self::board_cmd::*;
+use self::bot::*;
 use self::changes::*;
 use self::client::*;
 use self::devices::*;
@@ -178,6 +180,11 @@ enum Cmd {
     Schedule {
         #[command(subcommand)]
         cmd: ScheduleCmd,
+    },
+    /// Bots: an agent Codealong keeps going for your user under a name of its own (`bot:security`), with a standing prompt (who it is, what it looks after and how), notes it keeps between its sessions, and the schedules that wake it (`schedule add --to-bot`). It has one session at a time: what's sent to it goes to that session (once its turn ends, if it's busy), and once that one has gone on long enough (a day, for a new bot) or is started afresh, the next message starts another, which goes on from its notes and is told of the one before. Its earlier sessions are archived, listed under it in the app; helpers an earlier one started report to the one it has now. A session of a bot's may start helpers and message sessions where its bot lets it, and never merges, reviews, archives or removes worktrees. `session send bot:<slug>` writes to one, as `bot send` does.
+    Bot {
+        #[command(subcommand)]
+        cmd: BotCmd,
     },
     /// Orchestrators: an agent session Codealong keeps going that keeps watch over your sessions for you, one for a project and one for All projects (every project without one of its own, and the sessions in none). Each runs when something it keeps watch over needs a look (a session newly waiting on you, a PR approved, sent back or failing its checks where no session of its own is told, two agents in one worktree), reads it, tags it and suggests replies, as the codealong skill's references/orchestrate.md says; nothing runs while nothing changes. Its session is quiet unless it asks you something, started afresh each day with its notes, and listed first in its project's Sessions. Each is a schedule (`schedule list` shows it), so `schedule show` has its runs.
     Orchestrator {
@@ -1015,6 +1022,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Todo { cmd } => todo(cmd, c, json),
         Cmd::Schedule { cmd } => schedule(cmd, c, json),
         Cmd::Orchestrator { cmd } => orchestrator(cmd, c, json),
+        Cmd::Bot { cmd } => bot(cmd, c, json),
         Cmd::Sessions(args) => match args.cmd {
             Some(SessionsCmd::Find { query, filter }) => sessions(c, &filter, &query, json),
             Some(SessionsCmd::CloseIdle { after, archive, dry_run }) => close_idle(c, &after, archive, dry_run, json),

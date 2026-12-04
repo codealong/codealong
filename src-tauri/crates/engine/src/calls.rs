@@ -1139,6 +1139,13 @@ calls! {
         schedules::apply_op(op, None, Some(&board), &cfg, util::now_ms(), &schedules::rule::Local).map_err(words)
     }
 
+    /// A change to the bots (bots/mod.rs `Op`): what it came to.
+    fn bot_op(c, op: crate::bots::Op) -> Result<crate::bots::OpResult, String> {
+        let cfg = config::current().map_err(words)?;
+        let board = c.engine.board();
+        crate::bots::apply_op(op, None, Some(&board), &cfg, util::now_ms()).map_err(words)
+    }
+
     /// A change to a todo or to the labels. Returns the time of the first board that shows it.
     fn todo_op(c, op: todos::TodoOp) -> Result<i64, String> {
         c.engine.todo(op)

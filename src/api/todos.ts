@@ -1,9 +1,9 @@
-// Todos, schedules, attachments, local file operations, and drag-and-drop.
+// Todos, schedules, bots, attachments, local file operations, and drag-and-drop.
 
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import type { Attachment, BotOp, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -29,6 +29,13 @@ export async function dismissTodoHint(id: string): Promise<void> {
 export async function scheduleOp(op: ScheduleOp): Promise<unknown> {
   if (!inTauri) return null;
   return serverCall('schedule_op', { op });
+}
+
+/** A change to the bots (bots/mod.rs `Op`): what it came to. The board shows it once the engine
+ *  reads bots.json again. */
+export async function botOp(op: BotOp): Promise<unknown> {
+  if (!inTauri) return null;
+  return serverCall('bot_op', { op });
 }
 
 /** The schedules the harnesses keep themselves (schedules/harnesses.rs), read as asked. */

@@ -91,6 +91,19 @@ Commands:
                 from a script (`schedule fire`). Codealong's server runs them, and the
                 app lists them in its Schedules view with each one's runs. What's
                 watched costs no usage: an agent runs only once something happens
+  bot           Bots: an agent Codealong keeps going for your user under a name of its
+                own (`bot:security`), with a standing prompt (who it is, what it looks
+                after and how), notes it keeps between its sessions, and the schedules
+                that wake it (`schedule add --to-bot`). It has one session at a time:
+                what's sent to it goes to that session (once its turn ends, if it's
+                busy), and once that one has gone on long enough (a day, for a new bot)
+                or is started afresh, the next message starts another, which goes on
+                from its notes and is told of the one before. Its earlier sessions are
+                archived, listed under it in the app; helpers an earlier one started
+                report to the one it has now. A session of a bot's may start helpers and
+                message sessions where its bot lets it, and never merges, reviews,
+                archives or removes worktrees. `session send bot:<slug>` writes to one,
+                as `bot send` does
   orchestrator  Orchestrators: an agent session Codealong keeps going that keeps watch
                 over your sessions for you, one for a project and one for All projects
                 (every project without one of its own, and the sessions in none). Each
@@ -1899,7 +1912,13 @@ Options:
 
       --to <TO>
           Send each run to this session instead of starting one: its key, or `me` for
-          the session running this command
+          the session running this command. From a bot's session, `me` is its bot, so a
+          follow-up reaches whichever session the bot keeps going then
+
+      --to-bot <TO_BOT>
+          Wake this bot with each run (`codealong bot list`): its prompt goes to the
+          bot's session, as what this schedule wants of it now, or starts one. The bot's
+          own standing prompt, notes, account and folder are the bot's
 
       --worktree <WORKTREE>
           The worktree its sessions start in: a path, or `.` (a new schedule's)
@@ -2089,7 +2108,13 @@ Options:
 
       --to <TO>
           Send each run to this session instead of starting one: its key, or `me` for
-          the session running this command
+          the session running this command. From a bot's session, `me` is its bot, so a
+          follow-up reaches whichever session the bot keeps going then
+
+      --to-bot <TO_BOT>
+          Wake this bot with each run (`codealong bot list`): its prompt goes to the
+          bot's session, as what this schedule wants of it now, or starts one. The bot's
+          own standing prompt, notes, account and folder are the bot's
 
       --worktree <WORKTREE>
           The worktree its sessions start in: a path, or `.` (a new schedule's)
@@ -2337,6 +2362,470 @@ Usage: codealong schedule times [OPTIONS] [RULE]...
 
 Arguments:
   [RULE]...
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot
+
+```
+Bots: an agent Codealong keeps going for your user under a name of its own
+(`bot:security`), with a standing prompt (who it is, what it looks after and how), notes
+it keeps between its sessions, and the schedules that wake it (`schedule add --to-bot`).
+It has one session at a time: what's sent to it goes to that session (once its turn
+ends, if it's busy), and once that one has gone on long enough (a day, for a new bot) or
+is started afresh, the next message starts another, which goes on from its notes and is
+told of the one before. Its earlier sessions are archived, listed under it in the app;
+helpers an earlier one started report to the one it has now. A session of a bot's may
+start helpers and message sessions where its bot lets it, and never merges, reviews,
+archives or removes worktrees. `session send bot:<slug>` writes to one, as `bot send`
+does
+
+Usage: codealong bot [OPTIONS] <COMMAND>
+
+Commands:
+  list    Every bot: whether it's paused, its session and since when, what waits for it,
+          and the schedules that wake it
+  show    One bot in full: its standing prompt, where its sessions start, the session it
+          keeps going and the ones before it, the schedules that wake it, and what came
+          of what was sent to it lately
+  add     A new bot: an agent Codealong keeps going for your user under a name of its
+          own (`bot:security`), one session at a time. Give it a name and a standing
+          prompt (--prompt or --prompt-file): who it is, what it looks after and how,
+          what each of its sessions starts from. Its sessions start in the worktree
+          you're in (--worktree for another, --chat for none), are quiet, and a new one
+          takes over after a day (--fresh-after), going on from its notes. Wake it with
+          schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made
+          by an agent, it's that agent's. Prints it
+  edit    Change a bot in place: it keeps its id, its sessions and its notes. Only
+          what's given changes; a yes-or-no option is turned off with `=no`
+          (`--quiet=no`). Prints it
+  remove  Remove a bot. Its session goes on as one of your user's, and its notes stay in
+          its folder. The schedules that wake it are removed or changed first
+  pause   Pause a bot: the schedules that wake it are skipped until it's resumed. Your
+          user and other sessions can still write to it
+  resume  Resume a paused bot
+  fresh   Start a bot's session afresh: a new one takes over now, going on from its
+          notes, and the one it had is marked done once the new one has shown. The
+          helpers that one started report to the new one
+  send    Write to a bot: its session gets it once its turn ends, goes on with it out of
+          sight if it stopped, or a new session starts for it. From another session, it
+          goes as that session's words, not your user's
+  notes   Where a bot's notes are, and what they say
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot list
+
+```
+Every bot: whether it's paused, its session and since when, what waits for it, and the
+schedules that wake it
+
+Usage: codealong bot list [OPTIONS]
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot show
+
+```
+One bot in full: its standing prompt, where its sessions start, the session it keeps
+going and the ones before it, the schedules that wake it, and what came of what was sent
+to it lately
+
+Usage: codealong bot show [OPTIONS] <BOT>
+
+Arguments:
+  <BOT>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot add
+
+```
+A new bot: an agent Codealong keeps going for your user under a name of its own
+(`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt
+or --prompt-file): who it is, what it looks after and how, what each of its sessions
+starts from. Its sessions start in the worktree you're in (--worktree for another,
+--chat for none), are quiet, and a new one takes over after a day (--fresh-after), going
+on from its notes. Wake it with schedules (`schedule add --to-bot <bot>`), or write to
+it (`bot send`). Made by an agent, it's that agent's. Prints it
+
+Usage: codealong bot add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Its name, which `bot show`, `edit` and `send` take as well as `bot:<slug>` and
+          its id
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --slug <SLUG>
+          What it's named by: `security` for bot:security. A new bot's is made from its
+          name
+
+      --emoji <EMOJI>
+          An emoji its sessions show beside their titles; empty for none
+
+      --table
+          Tables, even when piped
+
+      --prompt <PROMPT>
+          Its standing prompt: who it is, what it looks after, and how it goes about it
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --prompt-file <PROMPT_FILE>
+          Its standing prompt from a file, or from stdin with `-`
+
+      --worktree <WORKTREE>
+          The worktree its sessions start in: a path, or `.` (a new bot's)
+
+      --chat
+          Its sessions start in no project, each in a folder of its own among
+          Codealong's chats
+
+      --account <ACCOUNT>
+          The account or routing group its sessions start on, picked again at each
+          start; `auto` (a new bot's) picks as the quick panel does
+
+      --model <MODEL>
+          A model to start on
+
+      --effort <EFFORT>
+          How hard Claude Code thinks; an empty one for the account's own
+          
+          [possible values: low, medium, high, xhigh, max, ultra]
+
+      --in <PLACE>
+          Where its sessions run. Without it, or empty, out of sight, as a helper's
+
+          Possible values:
+          - terminal
+          - background: Nothing comes forward: Claude Code's background service, with no
+            terminal until you attach one; any other agent in Codealong's tmux with no
+            window until Show in opens one (a terminal opened behind your windows
+            without tmux, or with `[apps] tmux = "never"`)
+          - claude-app
+          - codex-app
+          - codealong:  In Codealong itself, over the account's Agent Client Protocol
+            adapter
+
+      --fresh-after <FRESH_AFTER>
+          Once its session started this long ago (`1d`, a new bot's, or `12h`), the next
+          message starts another, from its notes; empty for never
+
+      --quiet[=<YES|NO>]
+          Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so
+          it shows only when it asks your user something
+
+      --may-send[=<YES|NO>]
+          Let it message other sessions (a new bot may) or not (`=no`). Whatever it's
+          let do, a bot never merges, reviews or approves a PR, removes a worktree or
+          archives a session
+
+      --may-start[=<YES|NO>]
+          Let it start sessions, helpers among them (a new bot may), or not (`=no`)
+
+      --paused[=<YES|NO>]
+          Paused: the schedules that wake it are skipped
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## codealong bot edit
+
+```
+Change a bot in place: it keeps its id, its sessions and its notes. Only what's given
+changes; a yes-or-no option is turned off with `=no` (`--quiet=no`). Prints it
+
+Usage: codealong bot edit [OPTIONS] <BOT>
+
+Arguments:
+  <BOT>
+          The bot: `bot:<slug>`, its slug, its name or its id
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --name <NAME>
+          A new name for it
+
+      --slug <SLUG>
+          What it's named by: `security` for bot:security. A new bot's is made from its
+          name
+
+      --table
+          Tables, even when piped
+
+      --emoji <EMOJI>
+          An emoji its sessions show beside their titles; empty for none
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --prompt <PROMPT>
+          Its standing prompt: who it is, what it looks after, and how it goes about it
+
+      --prompt-file <PROMPT_FILE>
+          Its standing prompt from a file, or from stdin with `-`
+
+      --worktree <WORKTREE>
+          The worktree its sessions start in: a path, or `.` (a new bot's)
+
+      --chat
+          Its sessions start in no project, each in a folder of its own among
+          Codealong's chats
+
+      --account <ACCOUNT>
+          The account or routing group its sessions start on, picked again at each
+          start; `auto` (a new bot's) picks as the quick panel does
+
+      --model <MODEL>
+          A model to start on
+
+      --effort <EFFORT>
+          How hard Claude Code thinks; an empty one for the account's own
+          
+          [possible values: low, medium, high, xhigh, max, ultra]
+
+      --in <PLACE>
+          Where its sessions run. Without it, or empty, out of sight, as a helper's
+
+          Possible values:
+          - terminal
+          - background: Nothing comes forward: Claude Code's background service, with no
+            terminal until you attach one; any other agent in Codealong's tmux with no
+            window until Show in opens one (a terminal opened behind your windows
+            without tmux, or with `[apps] tmux = "never"`)
+          - claude-app
+          - codex-app
+          - codealong:  In Codealong itself, over the account's Agent Client Protocol
+            adapter
+
+      --fresh-after <FRESH_AFTER>
+          Once its session started this long ago (`1d`, a new bot's, or `12h`), the next
+          message starts another, from its notes; empty for never
+
+      --quiet[=<YES|NO>]
+          Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so
+          it shows only when it asks your user something
+
+      --may-send[=<YES|NO>]
+          Let it message other sessions (a new bot may) or not (`=no`). Whatever it's
+          let do, a bot never merges, reviews or approves a PR, removes a worktree or
+          archives a session
+
+      --may-start[=<YES|NO>]
+          Let it start sessions, helpers among them (a new bot may), or not (`=no`)
+
+      --paused[=<YES|NO>]
+          Paused: the schedules that wake it are skipped
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## codealong bot remove
+
+```
+Remove a bot. Its session goes on as one of your user's, and its notes stay in its
+folder. The schedules that wake it are removed or changed first
+
+Usage: codealong bot remove [OPTIONS] <BOT>
+
+Arguments:
+  <BOT>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot pause
+
+```
+Pause a bot: the schedules that wake it are skipped until it's resumed. Your user and
+other sessions can still write to it
+
+Usage: codealong bot pause [OPTIONS] <BOT>
+
+Arguments:
+  <BOT>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot resume
+
+```
+Resume a paused bot
+
+Usage: codealong bot resume [OPTIONS] <BOT>
+
+Arguments:
+  <BOT>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot fresh
+
+```
+Start a bot's session afresh: a new one takes over now, going on from its notes, and the
+one it had is marked done once the new one has shown. The helpers that one started
+report to the new one
+
+Usage: codealong bot fresh [OPTIONS] <BOT>
+
+Arguments:
+  <BOT>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot send
+
+```
+Write to a bot: its session gets it once its turn ends, goes on with it out of sight if
+it stopped, or a new session starts for it. From another session, it goes as that
+session's words, not your user's
+
+Usage: codealong bot send [OPTIONS] <BOT> [MESSAGE]
+
+Arguments:
+  <BOT>
+          The bot: `bot:<slug>`, its slug, its name or its id
+
+  [MESSAGE]
+          The message; `-` reads it from stdin
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --message-file <MESSAGE_FILE>
+          The message from a file
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot notes
+
+```
+Where a bot's notes are, and what they say
+
+Usage: codealong bot notes [OPTIONS] <BOT>
+
+Arguments:
+  <BOT>
           
 
 Options:

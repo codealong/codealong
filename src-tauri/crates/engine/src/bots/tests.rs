@@ -1,0 +1,314 @@
+use std::collections::HashSet;
+
+use super::*;
+use crate::fixtures::{lane, session};
+use crate::model::{Session, Status};
+use crate::schedules::rule::tests::{ms, Fake};
+use crate::schedules::runner::{self, Job, Note, Step};
+use crate::schedules::{took_over, Ended, PastSession, Queued, Track};
+use crate::util::DAY_MS;
+
+/// A folder of its own for a test's bots.json and schedule-runs.json.
+fn support(name: &str) -> crate::fixtures::Scratch {
+    crate::fixtures::scratch(&format!("bots-{name}"))
+}
+
+fn bot(id: &str, slug: &str) -> Bot {
+    Bot { id: id.into(), slug: slug.into(), name: format!("Bot {slug}"), prompt: "Keep watch.".into(), ..Bot::default() }
+}
+
+fn atlas() -> Config {
+    let account = crate::config::AccountCfg { name: "atlas".into(), harness: "claude".into(), home: "/Users/me/.atlas".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+    Config { accounts: vec![account], ..Config::default() }
+}
+
+#[test]
+fn a_name_makes_a_slug_of_lowercase_letters_digits_and_dashes() {
+    assert_eq!(slug_of("Security obligations"), "security-obligations");
+    assert_eq!(slug_of("  Release  Captain!! "), "release-captain");
+    assert_eq!(slug_of("v2 — deploys"), "v2-deploys");
+    assert_eq!(slug_of("!!!"), "");
+}
+
+#[test]
+fn a_bot_is_found_by_its_id_its_slug_written_either_way_or_its_name() {
+    let file = File { bots: vec![Bot { name: "Security obligations".into(), ..bot("b-1", "security") }, bot("b-2", "release")] };
+    for name in ["b-1", "security", "bot:security", "SECURITY", "security obligations", " Security Obligations "] {
+        assert_eq!(file.find(name).map(|b| b.id.as_str()), Some("b-1"), "{name}");
+    }
+    assert!(file.find("bot:nothing").is_none());
+}
+
+#[test]
+fn a_bot_needs_a_name_a_slug_and_a_standing_prompt() {
+    let cfg = Config::default();
+    assert!(check(&bot("b-1", "security"), &cfg).is_ok());
+    assert!(check(&Bot { name: " ".into(), ..bot("b-1", "security") }, &cfg).unwrap_err().contains("name"));
+    assert!(check(&Bot { prompt: "".into(), ..bot("b-1", "security") }, &cfg).unwrap_err().contains("standing prompt"));
+    for slug in ["", "Security", "-x", "a b", "bot:x"] {
+        assert!(check(&bot("b-1", slug), &cfg).is_err(), "{slug:?}");
+    }
+    assert!(check(&Bot { fresh_after: "soon".into(), ..bot("b-1", "security") }, &cfg).unwrap_err().contains("soon"));
+    assert!(check(&Bot { fresh_after: "".into(), ..bot("b-1", "security") }, &cfg).is_ok(), "empty is never");
+    assert!(check(&Bot { account: "nobody".into(), ..bot("b-1", "security") }, &cfg).unwrap_err().contains("nobody"));
+}
+
+#[test]
+fn a_new_bot_keeps_its_sessions_quiet_a_day_and_may_start_and_send() {
+    let b = Bot::default();
+    assert_eq!(b.fresh_after, "1d");
+    assert!(b.quiet && b.may.send && b.may.start && !b.paused);
+}
+
+#[test]
+fn a_bot_runs_as_a_schedule_that_keeps_one_session_going_with_notes() {
+    let b = Bot { folder: "/r".into(), account: "atlas".into(), model: Some("opus".into()), fresh_after: "12h".into(), quiet: true, paused: true, ..bot("b-1", "security") };
+    let s = schedule(&b);
+    assert_eq!((s.id.as_str(), s.name.as_str(), s.bot.as_deref()), ("b-1", "Bot security", Some("security")));
+    assert_eq!(s.run.to, To::Thread);
+    assert_eq!(s.when, When::Fired);
+    assert_eq!((s.run.folder.as_str(), s.run.account.as_str(), s.run.model.as_deref(), s.run.fresh_after.as_str(), s.run.prompt.as_str()), ("/r", "atlas", Some("opus"), "12h", "Keep watch."));
+    assert!(s.notes && s.quiet && s.paused && s.created_by.is_none());
+    // The scheduler has them with the schedules, and nothing writes them to schedules.json.
+    let all = with_bots(schedules::File { schedules: vec![Schedule { id: "s-1".into(), ..Schedule::default() }], ..schedules::File::default() }, &File { bots: vec![b] });
+    assert_eq!(all.schedules.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), vec!["s-1", "b-1"]);
+    let written = serde_json::to_string(&all.schedules[1]).unwrap();
+    assert!(!written.contains("\"bot\""), "{written}");
+}
+
+#[test]
+fn saving_a_bot_names_it_once_and_refuses_another_by_the_same_name() {
+    let dir = support("save");
+    let cfg = Config::default();
+    let saved = match apply_op_in(&dir, Op::Save { bot: Bot { name: "Security obligations".into(), prompt: "Keep the obligations.".into(), ..Bot::default() } }, None, None, &cfg, 100).unwrap() {
+        OpResult::Bot(b) => b,
+        other => panic!("{other:?}"),
+    };
+    assert!(saved.id.starts_with("b-") && saved.slug == "security-obligations" && saved.created_at == 100 && saved.created_by.is_none());
+    let again = apply_op_in(&dir, Op::Save { bot: Bot { name: "security obligations".into(), prompt: "x".into(), ..Bot::default() } }, None, None, &cfg, 101);
+    assert!(again.unwrap_err().to_string().contains("named"));
+    let slugged = apply_op_in(&dir, Op::Save { bot: Bot { name: "Other".into(), slug: "bot:security-obligations".into(), prompt: "x".into(), ..Bot::default() } }, None, None, &cfg, 102);
+    assert!(slugged.unwrap_err().to_string().contains("bot:security-obligations"));
+    // An edit keeps when and by whom it was made.
+    let edited = match apply_op_in(&dir, Op::Save { bot: Bot { prompt: "Keep them all.".into(), created_at: 0, ..saved.clone() } }, Some("claude:claude:x"), None, &cfg, 200).unwrap() {
+        OpResult::Bot(b) => b,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((edited.created_at, edited.updated_at, edited.created_by.as_deref(), edited.prompt.as_str()), (100, 200, None, "Keep them all."));
+    let paused = apply_op_in(&dir, Op::Pause { id: "bot:security-obligations".into(), paused: true }, None, None, &cfg, 300).unwrap();
+    assert!(matches!(paused, OpResult::Bot(b) if b.paused));
+}
+
+#[test]
+fn what_you_send_a_bot_is_yours_and_another_sessions_is_codealongs() {
+    let dir = support("send");
+    let cfg = Config::default();
+    change_in(&dir, |f| {
+        f.bots.push(bot("b-1", "security"));
+        Ok(())
+    })
+    .unwrap();
+    let yours = match apply_op_in(&dir, Op::Send { id: "security".into(), text: "  Look at the new advisory. ".into() }, None, None, &cfg, 10).unwrap() {
+        OpResult::Sent(f) => f,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((yours.schedule.as_str(), yours.title.as_str(), yours.text.as_str()), ("b-1", "From you", "Look at the new advisory."));
+    assert!(yours.by_hand && !yours.codealong && !yours.fresh);
+    let board = Board { lanes: vec![lane("/r", vec![Session { title: "Fix the login".into(), ..session("claude:claude:x") }])], ..Board::default() };
+    let theirs = match apply_op_in(&dir, Op::Send { id: "b-1".into(), text: "Done with the keys.".into() }, Some("claude:claude:x"), Some(&board), &cfg, 11).unwrap() {
+        OpResult::Sent(f) => f,
+        other => panic!("{other:?}"),
+    };
+    assert!(theirs.codealong && theirs.by_hand);
+    assert_eq!(theirs.text, "From the session “Fix the login” (claude:claude:x):\n\nDone with the keys.");
+    assert!(apply_op_in(&dir, Op::Send { id: "b-1".into(), text: " ".into() }, None, None, &cfg, 12).is_err());
+    let fresh = match apply_op_in(&dir, Op::Fresh { id: "b-1".into() }, None, None, &cfg, 13).unwrap() {
+        OpResult::Sent(f) => f,
+        other => panic!("{other:?}"),
+    };
+    assert!(fresh.fresh && fresh.by_hand);
+    let runs = schedules::load_runs_in(&dir).unwrap();
+    assert_eq!(runs.fired.iter().map(|f| f.id.clone()).collect::<Vec<_>>(), vec![yours.id, theirs.id, fresh.id]);
+}
+
+#[test]
+fn a_bot_a_schedule_wakes_is_removed_only_once_the_schedule_is_gone() {
+    let dir = support("remove");
+    let cfg = Config::default();
+    change_in(&dir, |f| {
+        f.bots.push(bot("b-1", "security"));
+        Ok(())
+    })
+    .unwrap();
+    schedules::change_in(&dir, |f| {
+        f.schedules.push(Schedule { id: "s-1".into(), name: "Weekday sweep".into(), run: schedules::Run { to: To::Bot, bot: "b-1".into(), ..schedules::Run::default() }, ..Schedule::default() });
+        Ok(())
+    })
+    .unwrap();
+    schedules::change_runs_in(&dir, |r| {
+        r.of.insert("b-1".into(), Track { thread: Some("k".into()), ..Track::default() });
+        r.fired.push(Fired { id: "f".into(), schedule: "b-1".into(), ..Fired::default() });
+    })
+    .unwrap();
+    let refused = apply_op_in(&dir, Op::Remove { id: "security".into() }, None, None, &cfg, 1).unwrap_err().to_string();
+    assert!(refused.contains("“Weekday sweep” wakes it"), "{refused}");
+    schedules::change_in(&dir, |f| {
+        f.schedules.clear();
+        Ok(())
+    })
+    .unwrap();
+    assert!(matches!(apply_op_in(&dir, Op::Remove { id: "security".into() }, None, None, &cfg, 2).unwrap(), OpResult::Removed { removed } if removed == "b-1"));
+    assert!(load_in(&dir).unwrap().bots.is_empty());
+    let runs = schedules::load_runs_in(&dir).unwrap();
+    assert!(runs.of.is_empty() && runs.fired.is_empty());
+}
+
+#[test]
+fn a_schedule_that_wakes_a_bot_names_it_by_its_id_and_runs_here_alone() {
+    let dir = support("wakes");
+    let cfg = Config::default();
+    let z = Fake::utc();
+    change_in(&dir, |f| {
+        f.bots.push(bot("b-1", "security"));
+        Ok(())
+    })
+    .unwrap();
+    let mut s = Schedule { name: "Weekday sweep".into(), when: When::Fired, run: schedules::Run { to: To::Bot, bot: "bot:security".into(), prompt: "Sweep.".into(), ..schedules::Run::default() }, ..Schedule::default() };
+    let saved = crate::schedules::save_in(&dir, s.clone(), None, None, &cfg, 5, &z).unwrap();
+    assert_eq!(saved.run.bot, "b-1");
+    s.run.bot = "nobody".into();
+    assert!(crate::schedules::save_in(&dir, s.clone(), None, None, &cfg, 5, &z).unwrap_err().to_string().contains("no bot named nobody"));
+    let shared = Schedule { runs_on: schedules::RunsOn::Every, run: schedules::Run { bot: "b-1".into(), ..s.run.clone() }, ..s };
+    assert!(schedules::check(&shared, &cfg, 5, &z).unwrap_err().contains("this machine alone"));
+}
+
+#[test]
+fn a_new_session_taking_over_puts_the_one_before_on_the_list_and_counts_on() {
+    let mut t = Track::default();
+    took_over(&mut t, "a", None, 10);
+    assert_eq!((t.n, t.was.len()), (1, 0));
+    (t.thread, t.thread_since) = (Some("a".into()), Some(10));
+    took_over(&mut t, "a", Some(Ended::Stale), 15);
+    assert_eq!((t.n, t.was.len()), (1, 0), "the session it has already takes nothing over");
+    took_over(&mut t, "b", Some(Ended::Stale), 20);
+    assert_eq!(t.n, 2);
+    assert_eq!(t.was, vec![PastSession { key: "a".into(), n: 1, from: 10, to: 20, ended: Ended::Stale }]);
+    (t.thread, t.thread_since) = (Some("b".into()), Some(20));
+    for i in 0..60 {
+        let key = format!("k{i}");
+        took_over(&mut t, &key, None, 30 + i);
+        (t.thread, t.thread_since) = (Some(key), Some(30 + i));
+    }
+    assert_eq!(t.was.len(), KEEP_PAST);
+    assert_eq!(t.n, 62);
+    assert_eq!(t.was.last().map(|p| (p.n, p.ended)), Some((61, Ended::Gone)));
+}
+
+#[test]
+fn a_shown_start_takes_over_with_why_the_one_before_was_taken_over_from() {
+    let mut runs = Runs::default();
+    let pending = schedules::RunRecord { at: 50, outcome: schedules::Outcome::Started, pending: Some(schedules::Pending { lane: "/r".into(), account: "atlas".into(), at: 50 }), ends: Some(Ended::Fresh), ..Default::default() };
+    runs.of.insert("b-1".into(), Track { thread: Some("old".into()), thread_since: Some(5), n: 3, runs: vec![pending], ..Track::default() });
+    runner::apply(&mut runs, &Note::Shown { id: "b-1".into(), run_at: 50, key: "new".into(), thread: true });
+    let t = &runs.of["b-1"];
+    assert_eq!(t.thread.as_deref(), Some("new"));
+    assert_eq!(t.n, 4);
+    assert_eq!(t.was.iter().map(|p| (p.key.as_str(), p.n, p.ended)).collect::<Vec<_>>(), vec![("old", 3, Ended::Fresh)]);
+}
+
+#[test]
+fn a_bots_sessions_are_its_own_the_latest_its_current_one() {
+    let file = File { bots: vec![Bot { emoji: "🛡️".into(), ..bot("b-1", "security") }] };
+    let t = Track { thread: Some("now".into()), n: 3, was: vec![PastSession { key: "one".into(), n: 1, ..Default::default() }, PastSession { key: "two".into(), n: 2, ..Default::default() }], ..Track::default() };
+    let runs = Runs { of: [("b-1".to_string(), t)].into(), ..Runs::default() };
+    let by = sessions(&file, &runs);
+    assert_eq!(by["now"].n, 3);
+    assert!(by["now"].current && !by["two"].current && by["one"].n == 1);
+    assert_eq!(by["now"].emoji.as_deref(), Some("🛡️"));
+    // What's sent to an earlier one of its sessions goes to the one it keeps going now.
+    let (found, now) = of_session(&file, &runs, "one").unwrap();
+    assert_eq!((found.id.as_str(), now.as_deref()), ("b-1", Some("now")));
+    assert!(of_session(&file, &runs, "someone-else").is_none());
+}
+
+#[test]
+fn a_bot_never_merges_and_starts_or_sends_only_where_it_may() {
+    use codealong_peer::api;
+    let all = May { send: true, start: true };
+    assert!(refused(api::PR_MERGE, "Security", "security", all).is_some_and(|w| w.contains("never merges")));
+    assert!(refused(api::PR_REVIEW, "Security", "security", all).is_some());
+    assert!(refused(api::WORKTREE_REMOVE, "Security", "security", all).is_some());
+    assert!(refused(api::SESSION_ARCHIVE, "Security", "security", all).is_some());
+    assert!(refused(api::START, "Security", "security", all).is_none());
+    assert!(refused(api::SESSION_SEND, "Security", "security", all).is_none());
+    let none = May::default();
+    assert!(refused(api::START, "Security", "security", none).is_some_and(|w| w.contains("codealong bot edit security --may-start")));
+    assert!(refused(api::SESSION_SEND, "Security", "security", none).is_some_and(|w| w.contains("--may-send")));
+    assert!(refused(api::SESSION_DONE, "Security", "security", none).is_none(), "marking its helper done is its to do");
+}
+
+#[test]
+fn a_bots_session_that_has_gone_on_long_enough_is_taken_over_from_only_once_its_turn_ends() {
+    let s = schedule(&Bot { account: "atlas".into(), ..bot("b-1", "security") });
+    let now = 3 * DAY_MS;
+    let track = Track { thread: Some("k".into()), thread_since: Some(DAY_MS), n: 3, armed_at: 1, ..Track::default() };
+    let on = |status: Status| Board { lanes: vec![lane("/r", vec![Session { status, account: "atlas".into(), ..session("k") }])], github_polled: true, ..Board::default() };
+    let cfg = atlas();
+    assert!(matches!(runner::step(&on(Status::Working), &cfg, &s, &track, "x", &[], now), Step::Wait { key, needs_you: false } if key == "k"));
+    assert!(matches!(runner::step(&on(Status::Needs), &cfg, &s, &track, "x", &[], now), Step::Wait { key, needs_you: true } if key == "k"));
+    assert!(matches!(runner::step(&on(Status::Idle), &cfg, &s, &track, "x", &[], now), Step::Start { .. }));
+    // Not a day on, it's sent to.
+    let lately = Track { thread_since: Some(now - 1000), ..track };
+    assert!(matches!(runner::step(&on(Status::Idle), &cfg, &s, &lately, "x", &[], now), Step::Send { key } if key == "k"));
+}
+
+#[test]
+fn what_was_sent_to_a_bot_goes_in_one_run_yours_even_while_its_paused() {
+    let z = Fake::utc();
+    let now = ms(&z, 2026, 12, 4, 9, 0);
+    let s = schedule(&bot("b-1", "security"));
+    let sent = vec![
+        Fired { id: "f1".into(), schedule: "b-1".into(), title: "From you".into(), text: "Hello".into(), by_hand: true, ..Fired::default() },
+        Fired { id: "f2".into(), schedule: "b-1".into(), title: "Weekday sweep: 9:00".into(), text: "Sweep.".into(), codealong: true, ..Fired::default() },
+    ];
+    let runs = Runs { of: [("b-1".to_string(), Track { armed_at: 1, ..Track::default() })].into(), fired: sent.clone() };
+    let file = schedules::File { schedules: vec![s.clone()], ..schedules::File::default() };
+    let board = Board { github_polled: true, ..Board::default() };
+    let (jobs, _) = runner::plan(&file, &runs, &board, &HashSet::new(), now, &z);
+    match jobs.as_slice() {
+        [Job::Fire { id, cause }] => {
+            assert_eq!(id, "b-1");
+            assert_eq!(cause.found.iter().map(|f| f.text.as_str()).collect::<Vec<_>>(), vec!["Hello", "Sweep."]);
+            assert!(cause.codealong && cause.by_hand && !cause.fresh);
+            assert_eq!(cause.why, "2 messages");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Paused, what a schedule passed it is dropped, and what you sent goes.
+    let paused = schedules::File { schedules: vec![Schedule { paused: true, ..s }], ..schedules::File::default() };
+    let (jobs, notes) = runner::plan(&paused, &runs, &board, &HashSet::new(), now, &z);
+    assert!(notes.contains(&Note::Dropped { fired: vec!["f2".into()] }), "{notes:?}");
+    assert!(matches!(jobs.as_slice(), [Job::Fire { cause, .. }] if cause.found.len() == 1 && cause.why == "From you"));
+}
+
+#[test]
+fn the_windows_have_each_bot_with_its_sessions_triggers_and_what_waits() {
+    let z = Fake::utc();
+    let now = ms(&z, 2026, 12, 4, 9, 0);
+    let bots = File { bots: vec![bot("b-1", "security")] };
+    let trigger = Schedule { id: "s-1".into(), name: "Weekday sweep".into(), when: When::Time { rule: "weekdays 9:00".into() }, run: schedules::Run { to: To::Bot, bot: "b-1".into(), ..schedules::Run::default() }, ..Schedule::default() };
+    let other = Schedule { id: "s-2".into(), ..Schedule::default() };
+    let file = schedules::File { schedules: vec![trigger, other], ..schedules::File::default() };
+    let t = Track { thread: Some("k".into()), thread_since: Some(now - 60_000), n: 2, was: vec![PastSession { key: "a".into(), n: 1, ..Default::default() }], queued: Some(Queued { messages: vec!["one".into(), "two".into()], ..Queued::default() }), ..Track::default() };
+    let runs = Runs { of: [("b-1".to_string(), t)].into(), fired: vec![Fired { schedule: "b-1".into(), ..Fired::default() }, Fired { schedule: "b-1".into(), fresh: true, ..Fired::default() }] };
+    let board = Board { lanes: vec![lane("/r", vec![session("k")])], ..Board::default() };
+    let items = items(&bots, &file, &runs, &board, &Config::default(), now, &z);
+    let item = &items[0];
+    assert_eq!(item.session.as_deref(), Some("k"));
+    assert_eq!((item.n, item.since), (2, Some(now - 60_000)));
+    assert_eq!(item.triggers, vec!["s-1".to_string()]);
+    assert_eq!(item.waiting, 3, "two waiting for its turn, one asked of it, and a start afresh isn't a message");
+    assert_eq!(item.past.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), vec!["a"]);
+    assert!(item.next_at.is_some_and(|at| at > now));
+    assert!(item.notes.ends_with("b-1/notes.md"), "{}", item.notes);
+}

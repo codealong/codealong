@@ -554,6 +554,12 @@ pub struct Session {
     /// from Macs before 2026-11-16.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator: Option<Orchestrator>,
+    /// The bot whose session it is, now or before (the engine's bots.rs): a bot keeps one session
+    /// going at a time, which is listed under it first in Sessions, and its earlier ones are
+    /// archived, listed only under the bot. None for every other session, and from Macs before
+    /// 2026-12-04.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<SessionBot>,
     /// A run of its harness that nobody is at: a script or an agent ran it on a prompt and reads
     /// what comes back itself (`claude -p`, `codex exec`), often hundreds at a time. A turn it
     /// ends is idle rather than Your turn, an error and all; while it doesn't need you it's out
@@ -681,6 +687,32 @@ pub struct Orchestrator {
     /// When it last looked: its latest run that went to its session. None before its first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub looked_at: Option<i64>,
+}
+
+/// The bot a session is a session of (`Session::bot`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionBot {
+    /// Its id, which the windows change it by.
+    pub id: String,
+    /// What it's named by: `security`, written `bot:security`.
+    pub slug: String,
+    pub name: String,
+    /// The emoji its sessions show beside their titles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+    /// This session's number among the bot's sessions, the first being 1.
+    pub n: u32,
+    /// It's the one the bot keeps going now; an earlier one was taken over from.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub current: bool,
+    /// The bot is paused: the schedules that wake it are skipped.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub paused: bool,
 }
 
 /// What a helper session works for: the session whose agent started it, or the PR it reviews.
@@ -951,6 +983,7 @@ impl Session {
             own_worktree: None,
             helper: None,
             orchestrator: None,
+            bot: None,
             headless: false,
             listening: false,
             artifacts: Vec::new(),

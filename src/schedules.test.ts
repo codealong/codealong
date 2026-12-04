@@ -51,6 +51,8 @@ describe('schedules', () => {
     expect(doesWords(item({ run: { ...item({}).run, to: 'session', session: 'gone' }, thread: 'claude:claude:a' }), title)).toBe('Sends to “Fix the header”');
     expect(doesWords(item({ run: { ...item({}).run, to: 'command', command: 'python3 prune.py' } }), title)).toBe('Runs `python3 prune.py` in northwind-app');
     expect(doesWords(item({ run: { ...item({}).run, to: 'command', folder: '', command: 'python3 prune.py' } }), title)).toBe('Runs `python3 prune.py`');
+    expect(doesWords(item({ run: { ...item({}).run, to: 'bot', bot: 'b-1' } }), title, (id) => (id === 'b-1' ? 'Security obligations' : null))).toBe('Wakes the bot “Security obligations”');
+    expect(doesWords(item({ run: { ...item({}).run, to: 'bot', bot: 'b-2' } }), title)).toBe('Wakes a bot that’s gone');
   });
 
   it('folds the finished ones apart, the latest to finish first', () => {
