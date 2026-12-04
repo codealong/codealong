@@ -207,8 +207,8 @@ export function AccountLabel({ session, small = false }: { session: Session; sma
 /** A worktree as a chip, wherever a row names one: its project/repo for disposable worktrees, or
  *  its own name for reusable slots and panels that inspect a specific worktree (`alwaysName`),
  *  with `/ main` on two lines for main checkouts. When a project's org icon is shown, it replaces
- *  the generic folder icon. */
-export function WorktreeChip({ lane, short = false, note, alwaysName = false, onShow, onMenu }: { lane: Lane; short?: boolean; note?: string | null; alwaysName?: boolean; onShow?: () => void; onMenu?: () => void }) {
+ *  the generic folder icon. Another device's says which first, unless its row does (`withDevice`). */
+export function WorktreeChip({ lane, short = false, note, alwaysName = false, withDevice = true, onShow, onMenu }: { lane: Lane; short?: boolean; note?: string | null; alwaysName?: boolean; withDevice?: boolean; onShow?: () => void; onMenu?: () => void }) {
   const branch = branchLabel(lane);
   const shown = useContext(ProjectShown);
   const avatar = useProjectAvatar(lane.project);
@@ -223,7 +223,7 @@ export function WorktreeChip({ lane, short = false, note, alwaysName = false, on
       onMenu={onMenu}
     >
       {!avatar && icon}
-      {lane.device && (
+      {withDevice && lane.device && (
         <span className="ca-wtchip-device">
           <i className={`ca-labeldot is-${lane.device.color}`} aria-hidden="true" />
           {deviceLabel(lane.device.name)}

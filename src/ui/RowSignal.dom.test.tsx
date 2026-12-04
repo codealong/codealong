@@ -428,6 +428,43 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
   });
 });
 
+describe('Another device on a row', () => {
+  it('says the device outside the chips and the branch, which give way when the row is short of room', () => {
+    const device = { name: 'Studio Mac', short: 'Studio', color: 'teal', online: true, lastSeen: null };
+    const lane = fx.lane({ id: '/r/away', project: 'Atlas', repo: 'atlas', callsign: 'kestrel', origin: 'script', reuse: 'open', device });
+    const session = fx.session({ key: 'claude:a:dev', title: 'On the other Mac' });
+    const group = { key: lane.id, by: 'worktree' as const, lane, repo: null, project: null, rows: [session], all: [session], folded: 0, fold: `worktree/${lane.id}`, opened: false };
+    const acts: GroupActs = { onSelect: () => {}, onOpen: () => {}, onOpenTarget: () => {}, onMenu: () => {}, onPrMenu: () => {}, onPrShow: () => {}, onPrOpen: () => {}, onToggle: () => {}, onCollapse: () => {}, collapsed: () => true };
+    const view = mount(
+      <>
+        <div id="slim">
+          <AgentRow lane={lane} session={session} domId="row-d1" now={fx.NOW} slim selected={false} onSelect={() => {}} onOpen={() => {}} />
+        </div>
+        <div id="two">
+          <AgentRow lane={lane} session={session} domId="row-d2" now={fx.NOW} selected={false} onSelect={() => {}} onOpen={() => {}} />
+        </div>
+        <div id="head">
+          <GroupBlock g={group} acts={acts} now={fx.NOW} rows none="No worktree">
+            {null}
+          </GroupBlock>
+        </div>
+      </>,
+    );
+    try {
+      for (const id of ['slim', 'two', 'head']) {
+        const badges = [...view.el.querySelectorAll(`#${id} .ca-devbadge`)];
+        expect(badges, id).toHaveLength(1);
+        expect(badges[0].closest('.ca-chips, .ca-lane-sub'), id).toBeNull();
+        // Said once: the worktree's chip leaves it to the badge.
+        expect(view.el.querySelector(`#${id} .ca-wtchip-device`), id).toBeNull();
+      }
+      expect(view.el.querySelector('#slim .ca-wtchip-name')?.textContent).toBe('kestrel');
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
 describe('SchedulesView orchestrator display and search parity', () => {
   it('renders stored orchestrator names directly so searching by the displayed row title always matches', () => {
     const atlasBare: ScheduleItem = {

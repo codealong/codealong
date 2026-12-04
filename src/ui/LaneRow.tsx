@@ -34,7 +34,6 @@ import { cmd } from '../platform';
 import { useListening } from '../listening';
 import { ListeningChip } from './Listening';
 import { scopeWords } from '../orchestrators';
-import { deviceLabel } from '../devices';
 
 /** `web · billing`: the repo, and the branch when the worktree's name doesn't already say it. */
 function laneSub(lane: Lane): { sub: string; branch: string | null } {
@@ -172,8 +171,9 @@ function WorktreeHeadView({ lane, now, count, collapsed = false, onCollapse, rol
           <ProjectPrefix project={lane.project} beside={[lane.repo, name]} withIcon={!avatar} />
           <span className="ca-grouphead-name">{name}</span>
           <span className="ca-grouphead-count">{count}</span>
+          {/* Its device stands on its own: what's beside it gives way, and it doesn't. */}
+          {lane.device && <DeviceBadge device={lane.device} now={now} />}
           <span className="ca-lane-sub ca-grouphead-sub" title={branch ?? lane.path}>
-            {lane.device && <DeviceBadge device={lane.device} now={now} />}
             {sub}
           </span>
           <span className="ca-chips ca-grouphead-chips">
@@ -308,6 +308,8 @@ interface SessionLinesProps {
   now: number;
   /** Strip the leading `{for:...}` from detail when the row's age column shows turn duration. */
   stripFor?: boolean;
+  /** The device it's on, when that's another: before its chips, so it never folds away with them. */
+  device?: ReactNode;
   /** Where it is, first on the second line: its worktree, unless its group's heading says it. */
   where?: ReactNode;
   /** What shows at the second line's end: its worktree's PR and diff. */
@@ -348,7 +350,7 @@ interface SessionLinesProps {
  * the top, snooze, quiet, its agent's seen, todo, labels and Jev's read, then its account), with `end` at the second line's end. A search
  * that found it by what was said puts the line that has the words between them.
  */
-function SessionLines({ s, now, stripFor = false, where, end, todos, onShowTodo, onFilterLabel, onOpen, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, said, movedTo, onShowMoved }: SessionLinesProps) {
+function SessionLines({ s, now, stripFor = false, device, where, end, todos, onShowTodo, onFilterLabel, onOpen, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, said, movedTo, onShowMoved }: SessionLinesProps) {
   return (
     <>
       <div className="ca-agentrow-line1">
@@ -356,6 +358,7 @@ function SessionLines({ s, now, stripFor = false, where, end, todos, onShowTodo,
       </div>
       {said && <SaidText said={said} className="ca-agentrow-said" />}
       <div className="ca-lane-line2">
+        {device}
         <span className="ca-chips ca-lane-lead ca-agentrow-chips">
           {where}
           <MovedChip to={movedTo} onShow={onShowMoved} inRow />
@@ -646,20 +649,14 @@ function SessionLabelChips({ labels, onFilter }: { labels: Label[] | undefined; 
 
 /** Where a session's row says it is: its worktree, or for an orchestrator, what it keeps watch over.
  *  An orchestrator lives among Codealong's chats, so under All projects its chip says its scope
- *  instead of Elsewhere / Chats. */
+ *  instead of Elsewhere / Chats. Its device is the row's own badge, which never folds away. */
 function PlaceChip({ session: s, lane, short = false, alwaysName = false }: { session: Session; lane: Lane; short?: boolean; alwaysName?: boolean }) {
   const o = s.orchestrator;
-  if (!o) return <WorktreeChip lane={lane} short={short} alwaysName={alwaysName} />;
+  if (!o) return <WorktreeChip lane={lane} short={short} alwaysName={alwaysName} withDevice={false} />;
   const words = scopeWords(o.project);
   return (
     <Chip className="ca-wtchip" title={`The orchestrator for ${words}: it keeps watch over ${o.project ? `${o.project}’s` : 'your projects’'} sessions for you`}>
       <Icon name="compass" size={12} />
-      {lane.device && (
-        <span className="ca-wtchip-device">
-          <i className={`ca-labeldot is-${lane.device.color}`} aria-hidden="true" />
-          {deviceLabel(lane.device.name)}
-        </span>
-      )}
       <span className="ca-wtchip-name">{words}</span>
     </Chip>
   );
@@ -700,6 +697,9 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
   const where = nested ? !!elsewhere : !inWorktree && (!inRepo || (!!lane.reuse && lane.origin !== 'main') || !!lane.device || !!s.orchestrator || !!s.bot);
   const runSince = !started && listedStatus(s) === 'working' ? workingSince(s) : null;
   const pr = !nested && !inWorktree && lane.pr && <PrChip pr={lane.pr} compact onMenu={onPrMenu} onShow={onPrShow} onOpen={onPrOpen} inRow />;
+  // Another device's session says so outside its chips, which fold away when the row is short of
+  // room; under its worktree's heading, or its session's row for a helper, that says it already.
+  const device = !nested && !inWorktree && lane.device && <DeviceBadge device={lane.device} now={now} />;
   return (
     <Row
       id={domId}
@@ -741,6 +741,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
               <PeerChatterChip session={s} />
               {where && <PlaceChip session={s} lane={lane} short alwaysName={!!(nested && elsewhere)} />}
             </span>
+            {device}
             {pr}
           </div>
           {said && <SaidText said={said} className="ca-agentrow-said" />}
@@ -751,6 +752,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
             s={s}
             now={now}
             stripFor={runSince != null}
+            device={device}
             where={where && <PlaceChip session={s} lane={lane} />}
             end={
               !inWorktree && (
