@@ -130,6 +130,21 @@ pub fn proc_start_ms(pid: u32) -> Option<i64> {
     Some((ticks(created).checked_sub(EPOCH_TICKS)? / 10_000) as i64)
 }
 
+/// Checks `proc` against its creation FILETIME start key.
+pub(crate) fn verified_status_inner(proc: super::VerifiedProc) -> super::ProcStatus {
+    match proc_start_key(proc.pid) {
+        Some(key) if key == proc.start_key => super::ProcStatus::SameAlive,
+        Some(_) => super::ProcStatus::Gone,
+        None => {
+            if alive(proc.pid) {
+                super::ProcStatus::Unknown
+            } else {
+                super::ProcStatus::Gone
+            }
+        }
+    }
+}
+
 /// Sends `sig` to `proc` after verifying its creation FILETIME start key still matches.
 pub(crate) fn signal_verified_inner(proc: super::VerifiedProc, sig: super::Signal) -> bool {
     proc_start_key(proc.pid) == Some(proc.start_key) && super::signal(proc.pid, sig).is_ok()

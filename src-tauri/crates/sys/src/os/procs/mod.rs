@@ -299,23 +299,7 @@ pub fn verified_status(proc: VerifiedProc) -> ProcStatus {
     if proc.pid <= 1 {
         return ProcStatus::Gone;
     }
-    match proc_start_key(proc.pid) {
-        Some(key) if key == proc.start_key => {
-            if is_zombie(proc.pid) {
-                ProcStatus::Gone
-            } else {
-                ProcStatus::SameAlive
-            }
-        }
-        Some(_) => ProcStatus::Gone,
-        None => {
-            if alive(proc.pid) && !is_zombie(proc.pid) {
-                ProcStatus::Unknown
-            } else {
-                ProcStatus::Gone
-            }
-        }
-    }
+    verified_status_inner(proc)
 }
 
 /// Whether `proc` is still the same live (non-zombie) process instance.
@@ -333,6 +317,12 @@ pub fn signal_verified(proc: VerifiedProc, sig: Signal) -> bool {
     signal_verified_inner(proc, sig)
 }
 
+/// Consecutive `ProcStatus::Unknown` checks required before treating an unreadable live PID as
+/// persistently unverifiable (so transient `SIGKILL` teardown states like macOS `P_WEXIT` or
+/// Linux mid-exit procfs reads resolve cleanly to `Gone` on the next poll tick instead of falsely
+/// tainting `workers_verified()`).
+const UNKNOWN_CONFIRM_TICKS: u8 = 10;
+
 /// Shared ownership and verified-descendant state for a POSIX process tree (`Group`,
 /// `rpc::Owner::Handed`, and `procs::ChildTree`): tracks a direct child leader, its pinned
 /// process group (when `own_group` is true), and verified escaped descendants so capture,
@@ -341,7 +331,8 @@ pub struct ProcessTree {
     pid: u32,
     own_group: bool,
     captured: bool,
-    escaped: Vec<VerifiedProc>,
+    /// `(proc, consecutive_unknown_checks)`.
+    escaped: Vec<(VerifiedProc, u8)>,
     incomplete: bool,
 }
 
@@ -410,8 +401,8 @@ impl ProcessTree {
         match snapshot_descendants(self.pid) {
             Some(list) => {
                 for proc in list {
-                    if !self.escaped.contains(&proc) {
-                        self.escaped.push(proc);
+                    if !self.escaped.iter().any(|(p, _)| *p == proc) {
+                        self.escaped.push((proc, 0));
                     }
                 }
             }
@@ -419,16 +410,26 @@ impl ProcessTree {
         }
     }
 
-    /// Drops escaped descendants confirmed gone/replaced; marks verification incomplete if any
-    /// captured PID is still live but its start identity can no longer be queried.
+    /// Drops escaped descendants confirmed gone/replaced; retains transient `Unknown` entries
+    /// (such as processes mid-`SIGKILL` teardown) without signaling them until they either resolve
+    /// to `Gone` or persist for `UNKNOWN_CONFIRM_TICKS`, at which point verification is marked
+    /// incomplete and the entry is dropped so the reaper does not spin forever.
     pub fn prune_escaped(&mut self) {
         let mut incomplete = false;
-        self.escaped.retain(|&p| match verified_status(p) {
-            ProcStatus::SameAlive => true,
+        self.escaped.retain_mut(|(p, unknown_ticks)| match verified_status(*p) {
+            ProcStatus::SameAlive => {
+                *unknown_ticks = 0;
+                true
+            }
             ProcStatus::Gone => false,
             ProcStatus::Unknown => {
-                incomplete = true;
-                false
+                *unknown_ticks = unknown_ticks.saturating_add(1);
+                if *unknown_ticks >= UNKNOWN_CONFIRM_TICKS {
+                    incomplete = true;
+                    false
+                } else {
+                    true
+                }
             }
         });
         if incomplete {
@@ -436,12 +437,13 @@ impl ProcessTree {
         }
     }
 
-    /// Signals tracked escaped descendants still matching their verified start key.
+    /// Signals tracked escaped descendants confirmed `SameAlive` (skipping entries currently in
+    /// transient `Unknown` state).
     pub fn kill_escaped(&mut self) -> bool {
         self.prune_escaped();
         let mut ok = true;
-        for &proc in &self.escaped {
-            if !signal_verified(proc, Signal::Kill) && verified_status(proc) == ProcStatus::SameAlive {
+        for &(proc, unknown_ticks) in &self.escaped {
+            if unknown_ticks == 0 && !signal_verified(proc, Signal::Kill) && verified_status(proc) == ProcStatus::SameAlive {
                 ok = false;
             }
         }
@@ -498,19 +500,19 @@ impl ProcessTree {
 
     #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn kill_escaped_readonly(&self) {
-        for &proc in &self.escaped {
+        for &(proc, _) in &self.escaped {
             signal_verified(proc, Signal::Kill);
         }
     }
 
     #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn any_escaped_alive(&self) -> bool {
-        self.escaped.iter().any(|&p| verified_status(p) == ProcStatus::SameAlive)
+        self.escaped.iter().any(|&(p, _)| verified_status(p) == ProcStatus::SameAlive)
     }
 
     #[cfg(all(test, target_os = "macos"))]
     fn push_escaped_for_test(&mut self, proc: VerifiedProc) {
-        self.escaped.push(proc);
+        self.escaped.push((proc, 0));
     }
 }
 
@@ -554,8 +556,14 @@ mod proc_tree_tests {
                 let mut tree = ProcessTree::new(999_999, true);
                 assert!(tree.workers_verified());
                 tree.push_escaped_for_test(VerifiedProc { pid: root_pid, start_key: 1 });
+                // First prune keeps the entry pending (does not falsely report gone or immediately
+                // taint a transient teardown); sustained `Unknown` marks `incomplete` and drops it.
                 tree.prune_escaped();
-                assert!(!tree.workers_verified(), "ProcStatus::Unknown must mark ProcessTree incomplete");
+                assert!(tree.workers_verified(), "single transient Unknown stays pending before confirming");
+                for _ in 1..UNKNOWN_CONFIRM_TICKS {
+                    tree.prune_escaped();
+                }
+                assert!(!tree.workers_verified(), "sustained ProcStatus::Unknown must mark ProcessTree incomplete");
                 assert!(!tree.any_escaped_alive(), "Unknown PID is dropped after marking incomplete so reaper does not spin");
             }
         }

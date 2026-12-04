@@ -29,6 +29,28 @@ pub fn proc_start_key(pid: u32) -> Option<u64> {
     Some((info.pbi_start_tvsec as u64).saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec as u64))
 }
 
+/// Checks `proc` against `bsd_info` and `kinfo_proc` so zombies and vanished processes report
+/// `Gone` while live processes whose start key cannot be queried report `Unknown`.
+pub(crate) fn verified_status_inner(proc: super::VerifiedProc) -> super::ProcStatus {
+    match proc_start_key(proc.pid) {
+        Some(key) if key == proc.start_key => {
+            if is_zombie(proc.pid) {
+                super::ProcStatus::Gone
+            } else {
+                super::ProcStatus::SameAlive
+            }
+        }
+        Some(_) => super::ProcStatus::Gone,
+        None => {
+            if is_zombie(proc.pid) || !super::alive(proc.pid) {
+                super::ProcStatus::Gone
+            } else {
+                super::ProcStatus::Unknown
+            }
+        }
+    }
+}
+
 /// Sends `sig` to `proc` after verifying its kernel start key still matches (macOS has no `pidfd`
 /// syscall to bind identity across signal delivery).
 pub(crate) fn signal_verified_inner(proc: super::VerifiedProc, sig: super::Signal) -> bool {
@@ -90,7 +112,7 @@ pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
             // SAFETY: `proc_listchildpids` writes at most `bytes` into zeroed `buf`.
             let n = unsafe { libc::proc_listchildpids(parent_pid as libc::pid_t, buf.as_mut_ptr() as *mut libc::c_void, bytes) };
             if n < 0 {
-                if parent_pid != root_pid && (is_zombie(parent_pid) || !super::alive(parent_pid)) {
+                if is_zombie(parent_pid) || (parent_pid != root_pid && !super::alive(parent_pid)) {
                     break Vec::new();
                 }
                 return None;
@@ -125,7 +147,13 @@ pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
                 }
                 None => {
                     if !is_zombie(kid) && super::alive(kid) {
-                        return None;
+                        // A child in `P_WEXIT` (mid-exit teardown on EOF/SIGKILL) briefly fails
+                        // `proc_pidinfo` before becoming zombie/gone; recheck once before treating
+                        // it as a genuinely unreadable live process.
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        if bsd_info(kid).is_none() && !is_zombie(kid) && super::alive(kid) {
+                            return None;
+                        }
                     }
                 }
             }

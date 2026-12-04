@@ -5144,7 +5144,19 @@ done
                 let acct = "test-451-pending-cleanup";
                 let key = format!("{acct}:s-ling");
                 let path = dir.join("hosted-f6.json");
-                let ag = fake_adapter(acct, "exec 1>&-; sleep 30");
+                // Spawn grouped with a no-op reader callback so `stopped()` cannot race and
+                // consume `fail_next_abort()` or detach `acct` before `hand_over_with` runs.
+                let cmd = super::super::tests::stand_in_sh("exec 1>&-; sleep 30");
+                let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+                let ag = Arc::new(Agent {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    client,
+                    caps: Mutex::new(Value::Null),
+                    leases: std::sync::atomic::AtomicUsize::new(0),
+                });
                 let pid = ag.client.pid();
                 let claim = Claim::already_sent();
                 {
