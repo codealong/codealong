@@ -223,6 +223,20 @@ pub fn snapshot_descendants(root_pid: u32) -> super::DescendantScan {
     if proc_start_key(root_pid) != Some(root_start) {
         return super::DescendantScan { procs: Vec::new(), complete: false };
     }
+    walk_descendants(root_pid, root_start, &by_ppid, complete, |pid, start| proc_start_key(pid) == Some(start))
+}
+
+/// Walks `by_ppid` from `(root_pid, root_start)`, validating each intermediate parent's identity
+/// via `parent_still_matches` before accepting its children so a recycled intermediate parent PID
+/// during `/proc` enumeration can never cause an unrelated replacement process's children to be
+/// signaled.
+fn walk_descendants(
+    root_pid: u32,
+    root_start: u64,
+    by_ppid: &HashMap<u32, Vec<(u32, u64, bool)>>,
+    mut complete: bool,
+    mut parent_still_matches: impl FnMut(u32, u64) -> bool,
+) -> super::DescendantScan {
     let mut seen = std::collections::HashSet::from([root_pid]);
     let mut queue = vec![(root_pid, root_start)];
     let mut out = Vec::new();
@@ -230,20 +244,23 @@ pub fn snapshot_descendants(root_pid: u32) -> super::DescendantScan {
     while idx < queue.len() {
         let (parent_pid, parent_start) = queue[idx];
         idx += 1;
-        if let Some(children) = by_ppid.get(&parent_pid) {
-            for &(kid, kid_start, zombie) in children {
-                if kid_start < parent_start || !seen.insert(kid) {
-                    continue;
-                }
-                if out.len() >= 1024 {
-                    complete = false;
-                    return super::DescendantScan { procs: out, complete };
-                }
-                if !zombie {
-                    out.push(super::VerifiedProc { pid: kid, start_key: kid_start });
-                }
-                queue.push((kid, kid_start));
+        let Some(children) = by_ppid.get(&parent_pid) else { continue };
+        if parent_pid != root_pid && !parent_still_matches(parent_pid, parent_start) {
+            complete = false;
+            continue;
+        }
+        for &(kid, kid_start, zombie) in children {
+            if kid_start < parent_start || !seen.insert(kid) {
+                continue;
             }
+            if out.len() >= 1024 {
+                complete = false;
+                return super::DescendantScan { procs: out, complete };
+            }
+            if !zombie {
+                out.push(super::VerifiedProc { pid: kid, start_key: kid_start });
+            }
+            queue.push((kid, kid_start));
         }
     }
     super::DescendantScan { procs: out, complete }
@@ -500,6 +517,28 @@ mod tests {
         // Matching start key delivers SIGKILL via pidfd_open + pidfd_send_signal.
         assert!(super::super::signal_verified(super::super::VerifiedProc { pid, start_key: key }, super::super::Signal::Kill));
         let _ = child.wait();
+    }
+
+    #[test]
+    fn walk_descendants_rejects_children_of_recycled_intermediate_parent() {
+        let mut by_ppid: HashMap<u32, Vec<(u32, u64, bool)>> = HashMap::new();
+        // Root 100 (start 10) -> intermediate 200 (start 20) and sibling 201 (start 21).
+        by_ppid.insert(100, vec![(200, 20, false), (201, 21, false)]);
+        // Replacement process reused PID 200 and spawned child 300 (start 30); sibling 201 spawned 301 (start 31).
+        by_ppid.insert(200, vec![(300, 30, false)]);
+        by_ppid.insert(201, vec![(301, 31, false)]);
+        // Intermediate 200 fails identity recheck (recycled); sibling 201 still matches.
+        let scan = walk_descendants(100, 10, &by_ppid, true, |pid, start| match pid {
+            200 => false,
+            201 => start == 21,
+            _ => true,
+        });
+        assert!(!scan.complete, "recycled intermediate parent must mark scan incomplete");
+        let pids: Vec<u32> = scan.procs.iter().map(|p| p.pid).collect();
+        assert!(pids.contains(&200));
+        assert!(pids.contains(&201));
+        assert!(pids.contains(&301), "verified sibling's child must still be preserved");
+        assert!(!pids.contains(&300), "replacement intermediate parent's child must NOT be accepted for signaling");
     }
 
     #[test]

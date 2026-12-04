@@ -751,8 +751,8 @@ impl Group {
     }
 
     /// Windows does not hand pipes across `exec`; export matches `Group`'s POSIX signature.
-    pub fn export_state(&self) -> (bool, Vec<(u32, u64)>, bool) {
-        (true, Vec::new(), false)
+    pub fn export_state(&self) -> super::CleanupState {
+        super::CleanupState { pid: 0, own_group: true, escaped_procs: Vec::new(), incomplete: false }
     }
 
     /// Terminates every process in the job object.

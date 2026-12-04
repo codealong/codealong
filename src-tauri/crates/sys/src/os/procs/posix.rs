@@ -300,8 +300,8 @@ impl Group {
         self.tree.workers_verified()
     }
 
-    /// Exports `(own_group, escaped_procs, incomplete)` for carrying pending cleanup across `exec`.
-    pub fn export_state(&self) -> (bool, Vec<(u32, u64)>, bool) {
+    /// Exports the tree's owned `CleanupState` for carrying pending cleanup across `exec`.
+    pub fn export_state(&self) -> super::CleanupState {
         self.tree.export_state()
     }
 
