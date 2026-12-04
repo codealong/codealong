@@ -140,6 +140,9 @@ fn start_prompt(board: &Board, cfg: &Config, s: &Schedule, track: &Track, messag
         .filter(|x| x.helper.as_ref().and_then(|h| h.parent.as_deref()).is_some_and(|p| theirs.contains(&p)) && x.live && matches!(x.status, Status::Working | Status::Needs))
         .map(|x| prompt::Helper { key: x.key.clone(), title: x.title.clone() })
         .collect();
+    // Started afresh or woken with nothing sent: what it's to do is in its notes.
+    let nothing = ["Nothing was sent with this start: go on from your notes.".to_string()];
+    let messages = if messages.is_empty() { &nothing[..] } else { messages };
     prompt::start(&s.name, s.bot.as_deref().unwrap_or_default(), &s.run.prompt, &notes, track.n + 1, before.as_ref(), &helpers, messages)
 }
 

@@ -532,6 +532,19 @@ pub enum Ended {
     Gone,
 }
 
+/// The session a schedule keeps going now in place of `key`, one it kept going before (`Track::was`):
+/// a bot's, an orchestrator's or a thread's. Where what was for that one goes: its helpers' reports,
+/// and the rows they're listed under. None for a session that's no schedule's earlier one, or while
+/// its schedule keeps none.
+pub fn successor(runs: &Runs, key: &str) -> Option<String> {
+    runs.of.values().find(|t| t.was.iter().any(|p| p.key == key)).and_then(|t| t.thread.clone()).filter(|now| now != key)
+}
+
+/// Whether `key` is a session a schedule keeps going, or kept going before another took over.
+pub fn kept(runs: &Runs, key: &str) -> bool {
+    runs.of.values().any(|t| t.thread.as_deref() == Some(key) || t.was.iter().any(|p| p.key == key))
+}
+
 /// Notes a new session taking over the one a schedule kept going (a start, not a copy that goes
 /// on with it): the one before goes on its list, and the new one is numbered after it.
 pub fn took_over(t: &mut Track, key: &str, ended: Option<Ended>, now: i64) {

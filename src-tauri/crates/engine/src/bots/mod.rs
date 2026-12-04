@@ -545,8 +545,8 @@ pub fn of_session<'a>(bots: &'a File, runs: &Runs, key: &str) -> Option<(&'a Bot
 /// that one's helpers say goes, and its follow-ups. None for a session that's no bot's earlier
 /// one, or while the bot has none.
 pub fn successor(bots: &File, runs: &Runs, key: &str) -> Option<String> {
-    let (_, now) = of_session(bots, runs, key)?;
-    now.filter(|n| n != key)
+    of_session(bots, runs, key)?;
+    schedules::successor(runs, key)
 }
 
 /// The bot that had `key` as one of its earlier sessions, as the board has the bots.

@@ -1357,10 +1357,11 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
     let key = match s.run.to {
         To::New => None,
         To::Thread => match target(board, s, Some(track)) {
-            // A bot's session that has gone on long enough is taken over from once its turn has
-            // ended: while it's at work or waiting on you, what's sent to it waits, so nothing it
-            // asked you is put away unanswered.
-            Some(k) if s.bot.is_some() && busy(board, &k) => Some(k),
+            // A session kept going (a bot's, an orchestrator's, a thread's) that has gone on long
+            // enough is taken over from once its turn has ended: while it's at work or waiting on
+            // you, the run waits for it, so nothing it asked you is put away unanswered and no turn
+            // is cut short.
+            Some(k) if busy(board, &k) => Some(k),
             k => k.filter(|_| !stale(s, track, now)),
         },
         To::Bot => return Step::Bot { bot: s.run.bot.clone() },
@@ -2167,6 +2168,37 @@ mod tests {
     }
 
     const HOME: &str = "/Users/me";
+
+    #[test]
+    fn a_kept_session_that_has_gone_on_long_enough_is_taken_over_from_once_its_turn_ends() {
+        let s = Schedule { run: Run { to: To::Thread, account: "atlas".into(), place: Some(Place::Terminal), prompt: "Look".into(), fresh_after: "1d".into(), ..Run::default() }, ..schedule("a", When::Fired) };
+        let track = Track { thread: Some("k".into()), thread_since: Some(1), ..armed(1) };
+        let now = 2 * DAY_MS;
+        let on = |status: Status| Board { lanes: vec![lane("/r", vec![Session { status, account: "atlas".into(), ..session("k") }])], ..board() };
+        let step_on = |b: &Board| step_in(b, &atlas(), &s, &track, "Look", &[], now, std::path::Path::new(HOME));
+        // At work, or waiting on you: the run waits, so no turn is cut short and nothing asked is
+        // put away unanswered.
+        assert!(matches!(step_on(&on(Status::Working)), Step::Wait { key, needs_you: false } if key == "k"));
+        assert!(matches!(step_on(&on(Status::Needs)), Step::Wait { key, needs_you: true } if key == "k"));
+        // Its turn over, a new one takes over.
+        assert!(matches!(step_on(&on(Status::Idle)), Step::Start { .. }));
+        // Not a day on, it's sent to.
+        let lately = Track { thread_since: Some(now - 1000), ..track.clone() };
+        assert!(matches!(step_in(&on(Status::Idle), &atlas(), &s, &lately, "Look", &[], now, std::path::Path::new(HOME)), Step::Send { key } if key == "k"));
+    }
+
+    #[test]
+    fn the_session_kept_going_now_stands_for_the_ones_before_it() {
+        let t = Track { thread: Some("now".into()), was: vec![PastSession { key: "one".into(), n: 1, ..Default::default() }], ..Track::default() };
+        let runs = Runs { of: [("a".to_string(), t), ("b".to_string(), Track { thread: Some("other".into()), ..Track::default() })].into(), ..Runs::default() };
+        assert_eq!(successor(&runs, "one").as_deref(), Some("now"));
+        assert_eq!(successor(&runs, "now"), None, "the one it keeps now is its own");
+        assert_eq!(successor(&runs, "someone"), None);
+        assert!(kept(&runs, "one") && kept(&runs, "now") && kept(&runs, "other") && !kept(&runs, "someone"));
+        // A schedule keeping none now has nothing to stand for its earlier ones.
+        let none = Runs { of: [("a".to_string(), Track { was: vec![PastSession { key: "one".into(), n: 1, ..Default::default() }], ..Track::default() })].into(), ..Runs::default() };
+        assert_eq!(successor(&none, "one"), None);
+    }
 
     #[test]
     fn a_thread_goes_on_until_its_session_is_archived() {

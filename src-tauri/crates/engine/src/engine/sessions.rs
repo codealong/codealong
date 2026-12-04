@@ -205,9 +205,10 @@ impl Engine {
             }
             let parent = store.helper_of(&s.key).and_then(|(p, report)| {
                 let resolved = moves.follow(p, |k| keys.contains(k));
-                // A helper an earlier session of a bot's started works for the bot: for the
-                // session it keeps going now, which it's listed under and reports to.
-                let resolved = crate::bots::successor(&self.bots, &self.schedule_runs, &resolved).filter(|k| keys.contains(k)).unwrap_or(resolved);
+                // A helper an earlier session of a bot's (an orchestrator's, a thread's) started
+                // works for it: for the session it keeps going now, which it's listed under and
+                // reports to.
+                let resolved = crate::schedules::successor(&self.schedule_runs, &resolved).filter(|k| keys.contains(k)).unwrap_or(resolved);
                 (resolved != s.key).then_some((resolved, report))
             });
             // While the bot has no session, its earlier one stands for it: what its helpers say
@@ -687,6 +688,22 @@ mod tests {
         let out = e.apply_origins(vec![sess("h", false)], &store);
         let h = out.iter().find(|s| s.key == "claude:claude:h").unwrap();
         assert_eq!(h.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:old"));
+    }
+
+    #[test]
+    fn a_helper_an_earlier_session_of_a_thread_started_is_listed_under_the_one_it_has_now() {
+        use super::*;
+        use crate::model::OriginHow;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let past = crate::schedules::PastSession { key: "claude:claude:old".into(), n: 1, ..Default::default() };
+        e.schedule_runs.of.insert("s-1".into(), crate::schedules::Track { thread: Some("claude:claude:new".into()), n: 2, was: vec![past], ..Default::default() });
+        let mut store = origins::Store::default();
+        store.sessions.insert("claude:claude:h".into(), origins::Entry { from: "claude:claude:old".into(), how: OriginHow::Started, at: 1, helper: true, report: true, known: true });
+        let sess = |id: &str, archived| Session { archived, ..Session::new(Harness::Claude, "claude", id) };
+        let out = e.apply_origins(vec![sess("old", true), sess("new", false), sess("h", false)], &store);
+        let h = out.iter().find(|s| s.key == "claude:claude:h").unwrap();
+        assert_eq!(h.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:new"));
     }
 
     /// A session an agent started and you moved to another account stays that agent's start: a
