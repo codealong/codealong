@@ -287,9 +287,17 @@ struct Byline {
     name: String,
 }
 
-/// An agent's byline. `from` is the sending session's key; the board names it. With `fyi`,
-/// tells the receiver it's a one-way notice and not to reply unless blocked.
+/// An agent's byline. `from` is the original sending session's key; the board names it. When
+/// `origins` shows the sender moved to another session, attribution (`who`) preserves the original
+/// sender identity while the link and reply command point to its current copy so recipients can
+/// answer without hitting a moved-session error. With `fyi`, tells the receiver it's a one-way
+/// notice and not to reply unless blocked.
+#[cfg(test)]
 fn byline(board: &Board, from: Option<&str>, fyi: bool) -> Byline {
+    byline_with_origins(board, None, from, fyi)
+}
+
+fn byline_with_origins(board: &Board, origins: Option<&crate::origins::Store>, from: Option<&str>, fyi: bool) -> Byline {
     let Some(key) = from else {
         let tail = if fyi { " This is an FYI; do not reply unless something is blocked." } else { " Reply only if it asks a question or needs a decision; don't send acknowledgements." };
         return Byline {
@@ -297,18 +305,19 @@ fn byline(board: &Board, from: Option<&str>, fyi: bool) -> Byline {
             name: "codealong".into(),
         };
     };
-    let author = board.session(key).map(|(_, s)| s);
+    let reply_key = origins.map(|o| o.follow_move(key, |k| board.session(k).is_some())).unwrap_or_else(|| key.to_string());
+    let author = board.session(key).or_else(|| board.session(&reply_key)).map(|(_, s)| s);
     let who = match author {
         Some(s) => format!("{} ({} on {}, session {key})", quoted(&s.title), s.harness.word(), s.account),
         None => format!("session {key}"),
     };
     // The answer's command comes last: `sender_key_of` reads the key from the last `codealong
     // session send` in the line, and a title, which `who` and the link both have, can name one.
-    let link = session_link(author.map(|s| s.title.as_str()), key);
+    let link = session_link(author.map(|s| s.title.as_str()), &reply_key);
     let intro = if fyi {
-        format!("This message is from another agent, {who}, sent with `codealong session send --fyi`; it isn't from your user. Name that session to your user as `{link}`. This is an FYI; do not reply unless something is blocked (if blocked, run `codealong session send {key} \"<your answer>\"`).")
+        format!("This message is from another agent, {who}, sent with `codealong session send --fyi`; it isn't from your user. Name that session to your user as `{link}`. This is an FYI; do not reply unless something is blocked (if blocked, run `codealong session send {reply_key} \"<your answer>\"`).")
     } else {
-        format!("This message is from another agent, {who}, sent with `codealong session send`; it isn't from your user. Name that session to your user as `{link}`. Reply only if it asks a question or needs a decision; don't send acknowledgements. To answer it, run `codealong session send {key} \"<your answer>\"`.")
+        format!("This message is from another agent, {who}, sent with `codealong session send`; it isn't from your user. Name that session to your user as `{link}`. Reply only if it asks a question or needs a decision; don't send acknowledgements. To answer it, run `codealong session send {reply_key} \"<your answer>\"`.")
     };
     Byline { intro, name: author.map(|s| s.title.clone()).unwrap_or_else(|| key.to_string()) }
 }
@@ -428,12 +437,12 @@ struct Message<'a> {
 }
 
 /// Formats `text` with the byline `sender` gets (agent, FYI, side conversation, or Codealong),
-/// returning both the attributed text and its `Byline` metadata. Shared by `Message::new` and
-/// `format_for_question` so attribution stays in one place.
-fn attributed_text<'a>(board: &Board, text: &'a str, sender: &Sender) -> (Cow<'a, str>, Option<Byline>) {
+/// returning both the attributed text and its `Byline` metadata. Shared by `Message::new_with_origins`
+/// and `format_for_question` so attribution stays in one place.
+fn attributed_text<'a>(board: &Board, origins: Option<&crate::origins::Store>, text: &'a str, sender: &Sender) -> (Cow<'a, str>, Option<Byline>) {
     match sender {
         Sender::Agent(from) | Sender::AgentFyi(from) => {
-            let b = byline(board, from.as_deref(), sender.is_fyi());
+            let b = byline_with_origins(board, origins, from.as_deref(), sender.is_fyi());
             (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
         }
         Sender::Side(side) => {
@@ -454,7 +463,11 @@ fn attributed_text<'a>(board: &Board, text: &'a str, sender: &Sender) -> (Cow<'a
 
 impl<'a> Message<'a> {
     fn new(board: &Board, cfg: &Config, text: &'a str, sender: &'a Sender, now: bool) -> Message<'a> {
-        let (text, byline) = attributed_text(board, text, sender);
+        Self::new_with_origins(board, None, cfg, text, sender, now)
+    }
+
+    fn new_with_origins(board: &Board, origins: Option<&crate::origins::Store>, cfg: &Config, text: &'a str, sender: &'a Sender, now: bool) -> Message<'a> {
+        let (text, byline) = attributed_text(board, origins, text, sender);
         let bypasses = match sender {
             Sender::Agent(from) | Sender::AgentFyi(from) => from
                 .as_deref()
@@ -485,7 +498,8 @@ impl<'a> Message<'a> {
 /// Formats `text` with the byline `sender` gets (side conversation, agent, or Codealong) and
 /// expands any attachments, for delivering it as the answer to an open question prompt.
 pub(crate) fn format_for_question(board: &Board, text: &str, sender: &Sender) -> String {
-    let (raw, _) = attributed_text(board, text.trim(), sender);
+    let origins = crate::origins::current();
+    let (raw, _) = attributed_text(board, Some(&origins), text.trim(), sender);
     attachments::expand(&raw, Style::Path)
 }
 
@@ -707,31 +721,34 @@ fn send_from<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: im
 }
 
 fn send_from_opts<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: impl Fn() -> B, cfg: &Config, session_key: &str, text: &str, sender: Sender, now: bool, forward_moves: bool) -> Result<Sent> {
-    send_from_opts_with(engine, board, crate::origins::current, cfg, session_key, text, sender, now, forward_moves)
+    send_from_opts_with(engine, board, || Ok(crate::origins::current()), cfg, session_key, None, text, sender, now, forward_moves)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_from_opts_with<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
     engine: Option<&crate::engine::Handle>,
     board: impl Fn() -> B,
-    origins: impl Fn() -> O,
+    origins: impl Fn() -> Result<O>,
     cfg: &Config,
     session_key: &str,
+    leg: Option<usize>,
     text: &str,
     sender: Sender,
     now: bool,
     forward_moves: bool,
 ) -> Result<Sent> {
     let b = board();
+    let orig = origins()?;
     let (target, note) = if forward_moves {
-        resolve_moved_target(origins().borrow(), b.borrow(), session_key, &sender)?
+        resolve_moved_target(orig.borrow(), b.borrow(), session_key, &sender)?
     } else {
-        ensure_not_moved_exact(origins().borrow(), b.borrow(), session_key)?;
+        ensure_not_moved_exact_from(orig.borrow(), b.borrow(), session_key, leg)?;
         (session_key.to_string(), None)
     };
     if let Some((_, s)) = b.borrow().session(&target) {
         ensure_not_flagged(cfg, s, &sender)?;
     }
-    send_resolved_opts(engine, board, origins, cfg, &target, note, text, sender, now, !forward_moves)
+    send_resolved_opts(engine, board, origins, cfg, &target, leg, note, text, sender, now, !forward_moves)
 }
 
 /// After the automation check, or a deliberate Send review click. The click changes only
@@ -742,31 +759,33 @@ fn send_allowed<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board:
 }
 
 fn send_resolved<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: impl Fn() -> B, cfg: &Config, key: &str, note: Option<String>, text: &str, sender: Sender, now: bool) -> Result<Sent> {
-    send_resolved_opts(engine, board, crate::origins::current, cfg, key, note, text, sender, now, false)
+    send_resolved_opts(engine, board, || Ok(crate::origins::current()), cfg, key, None, note, text, sender, now, false)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn send_resolved_opts<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
     engine: Option<&crate::engine::Handle>,
     board: impl Fn() -> B,
-    origins: impl Fn() -> O,
+    origins: impl Fn() -> Result<O>,
     cfg: &Config,
     key: &str,
+    leg: Option<usize>,
     note: Option<String>,
     text: &str,
     sender: Sender,
     now: bool,
     exact_recipient: bool,
 ) -> Result<Sent> {
-    let mut sent = join_with_policy(key, text.trim(), exact_recipient, || {
+    let mut sent = join_with_policy(key, text.trim(), exact_recipient, &sender, now, || {
         at_the_box(key, || {
             let b = board();
             // Revalidate exact-recipient dispatch AFTER acquiring the session's input box AND
-            // immediately before any route commits to sending, using authoritative `origins`
-            // chains regardless of delayed board publication.
+            // immediately before any route commits to sending, using a checked read of the
+            // authoritative `origins` chains so corrupt/unreadable move history fails closed.
             let check_exact = || {
                 if exact_recipient {
-                    ensure_not_moved_exact(origins().borrow(), b.borrow(), key)?;
+                    let orig = origins()?;
+                    ensure_not_moved_exact_from(orig.borrow(), b.borrow(), key, leg)?;
                 }
                 Ok(())
             };
@@ -856,10 +875,10 @@ pub fn ensure_not_moved(origins: &crate::origins::Store, board: &Board, key: &st
 }
 
 /// Authoritative move check for exact-recipient dispatch (outbox / `use_held`): enforces recorded
-/// move chains in `origins` immediately without waiting for `copy` to appear on the published
-/// board, carrying handover's authoritative `escalates` verdict on `SessionMoved`.
-pub fn ensure_not_moved_exact(origins: &crate::origins::Store, board: &Board, key: &str) -> Result<()> {
-    if let Some((copy, escalates)) = origins.moved_to_recorded(key, |k| board.session(k).is_some()) {
+/// move chains in `origins` from `leg` (catching round trips `A -> B -> A` as well as unpublished
+/// moves), carrying the combined worst-case `escalates` verdict across every intervening leg.
+pub fn ensure_not_moved_exact_from(origins: &crate::origins::Store, board: &Board, key: &str, leg: Option<usize>) -> Result<()> {
+    if let Some((copy, escalates)) = origins.moved_to_recorded_from(key, leg, |k| board.session(k).is_some()) {
         return Err(SessionMoved { from: key.to_string(), to: copy.clone(), message: moved_words(board, key, &copy), escalates }.into());
     }
     Ok(())
@@ -880,12 +899,12 @@ pub fn send_here(engine: &crate::engine::Handle, key: &str, text: &str, sender: 
     send_from_opts(Some(engine), || engine.board(), &cfg, key, text, sender, now, true)
 }
 
-/// Like `send_here`, bound strictly to `key` without forwarding across a session move: used by
-/// `outbox.rs` so a permission-escalating move that drops a held entry after pre-send persistence
-/// can never still forward that message onto the moved copy.
-pub(crate) fn send_here_exact(engine: &crate::engine::Handle, key: &str, text: &str, sender: Sender, now: bool) -> Result<Sent> {
+/// Like `send_here`, bound strictly to `(key, leg)` without forwarding across a session move and
+/// failing closed if `origins.json` cannot be read: used by `outbox.rs` and `use_held` so a move
+/// or round trip after claim acquisition can never forward a held message onto a moved copy.
+pub(crate) fn send_here_exact_from(engine: &crate::engine::Handle, key: &str, leg: Option<usize>, text: &str, sender: Sender, now: bool) -> Result<Sent> {
     let cfg = crate::config::current()?;
-    send_from_opts(Some(engine), || engine.board(), &cfg, key, text, sender, now, false)
+    send_from_opts_with(Some(engine), || engine.board(), crate::origins::current_checked, &cfg, key, leg, text, sender, now, false)
 }
 
 /// How a message from you would reach the session with this key, for its box to say before you
@@ -938,13 +957,19 @@ fn way_of(route: &Route, terminal: &dyn Fn(u32) -> Option<&'static str>, resume_
     })
 }
 
-/// A send on its way, which a send of the same text to the same session waits on.
+/// A send on its way, which a send of the same text, sender, and delivery options to the same
+/// session waits on.
 struct Flight {
     key: String,
     text: String,
-    /// Exact-recipient dispatches (`send_here_exact`) never join an ordinary send's flight so a
-    /// held claim cannot skip exact-recipient move validation by inheriting an ordinary leader.
+    /// Exact-recipient dispatches (`send_here_exact_from`) never join an ordinary send's flight so
+    /// a held claim cannot skip exact-recipient move validation by inheriting an ordinary leader.
     exact: bool,
+    /// Distinct senders never share a flight so boundary checks, permission class, and attribution
+    /// always run under the caller's own identity.
+    sender: Sender,
+    /// Immediate steer (`now`) and queued delivery never share a flight.
+    now: bool,
     outcome: Mutex<Option<std::result::Result<Sent, Unsent>>>,
     landed: Condvar,
     /// How many sends joined it.
@@ -991,19 +1016,29 @@ impl Unsent {
 /// it waits for that one and says how it went.
 #[cfg(test)]
 fn join(key: &str, text: &str, send: impl FnOnce() -> Result<Sent>) -> Result<Sent> {
-    join_with_policy(key, text, false, send)
+    join_with_policy(key, text, false, &Sender::You, false, send)
 }
 
-/// Like `join`, isolating flights by exact-recipient policy (`exact`) so an exact-recipient send
-/// never joins an ordinary send's flight and skips exact move validation.
-fn join_with_policy(key: &str, text: &str, exact: bool, send: impl FnOnce() -> Result<Sent>) -> Result<Sent> {
+/// Like `join`, isolating flights by exact-recipient policy (`exact`), sender identity (`sender`),
+/// and delivery mode (`now`) so two callers with different authorization, attribution, or delivery
+/// options never share a flight outcome.
+fn join_with_policy(key: &str, text: &str, exact: bool, sender: &Sender, now: bool, send: impl FnOnce() -> Result<Sent>) -> Result<Sent> {
     let lock = || FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
     let (flight, joined) = {
         let mut all = lock();
-        match all.iter().find(|f| f.key == key && f.text == text && f.exact == exact) {
+        match all.iter().find(|f| f.key == key && f.text == text && f.exact == exact && f.sender == *sender && f.now == now) {
             Some(f) => (f.clone(), true),
             None => {
-                let f = Arc::new(Flight { key: key.to_string(), text: text.to_string(), exact, outcome: Mutex::new(None), landed: Condvar::new(), joined: Default::default() });
+                let f = Arc::new(Flight {
+                    key: key.to_string(),
+                    text: text.to_string(),
+                    exact,
+                    sender: sender.clone(),
+                    now,
+                    outcome: Mutex::new(None),
+                    landed: Condvar::new(),
+                    joined: Default::default(),
+                });
                 all.push(f.clone());
                 (f, false)
             }
@@ -1068,7 +1103,7 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
     }
     let account = crate::harness::account_of(cfg, session).ok_or_else(|| anyhow!("There's no account named {} in config.toml.", session.account))?;
     let origins = crate::origins::current();
-    let mut msg = Message::new(board, cfg, text, sender, now);
+    let mut msg = Message::new_with_origins(board, Some(&origins), cfg, text, sender, now);
     if from_its_helper(board, cfg, &origins, sender, session_key) || to_its_helper(board, &origins, sender, session_key) {
         msg.bypasses = true;
     }
@@ -2995,10 +3030,11 @@ mod tests {
                     if calls_send.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                         first_check_tx.send(()).unwrap();
                     }
-                    snap
+                    Ok(snap)
                 },
                 &cfg,
                 &old_key,
+                Some(0),
                 "Helper note",
                 Sender::Agent(Some("claude:claude:helper".into())),
                 false,
@@ -3025,48 +3061,122 @@ mod tests {
     }
 
     #[test]
-    fn exact_send_does_not_join_ordinary_flight_on_same_box() {
-        let key = "claude:claude:flight-policy-isolation";
-        let text = "Same payload";
-        let (leader_in_tx, leader_in_rx) = std::sync::mpsc::channel();
-        let (leader_go_tx, leader_go_rx) = std::sync::mpsc::channel();
+    fn exact_send_fails_closed_when_origins_store_is_unreadable_or_corrupt() {
+        let dir = crate::store::test_dir("send-corrupt-origins");
+        let origins_path = dir.join("origins.json");
+        std::fs::write(&origins_path, "{ not valid json").unwrap();
 
-        // Ordinary leader (`exact: false`) enters `join_with_policy` and holds `at_the_box`.
-        let leader = std::thread::spawn(move || {
-            join_with_policy(key, text, false, || {
-                at_the_box(key, || {
-                    leader_in_tx.send(()).unwrap();
-                    leader_go_rx.recv().unwrap();
-                    Ok(sent("Ordinary leader succeeded.".into()))
+        let old = Session { title: "Northwind deploy plan".into(), live: true, status: Status::Idle, ..Session::new(Harness::Claude, "claude", "corrupt-origins-old") };
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![old.clone()])], ..Board::default() };
+        let cfg = Config::default();
+
+        let err = send_from_opts_with(
+            None,
+            || board.clone(),
+            || crate::origins::current_checked_at(&origins_path),
+            &cfg,
+            &old.key,
+            Some(0),
+            "Helper note",
+            Sender::Agent(Some("claude:claude:helper".into())),
+            false,
+            false,
+        )
+        .unwrap_err();
+        assert!(!err.is::<SessionMoved>(), "corrupt origins must fail as a retriable read error, not SessionMoved: {err:#}");
+        assert!(err.to_string().contains("origins") || err.to_string().contains("expected") || err.to_string().contains("key"), "unexpected error: {err:#}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flight_matching_isolates_exact_policy_sender_identity_and_now_option() {
+        let assert_isolated = |case: &str, leader_exact: bool, leader_sender: Sender, leader_now: bool, second_exact: bool, second_sender: Sender, second_now: bool| {
+            let key = format!("claude:claude:flight-isolation-{case}");
+            let text = "Same payload";
+            let (leader_in_tx, leader_in_rx) = std::sync::mpsc::channel();
+            let (second_own_flight_tx, second_own_flight_rx) = std::sync::mpsc::channel();
+            let (leader_go_tx, leader_go_rx) = std::sync::mpsc::channel();
+
+            let k1 = key.clone();
+            let leader = std::thread::spawn(move || {
+                join_with_policy(&k1, text, leader_exact, &leader_sender, leader_now, || {
+                    at_the_box(&k1, || {
+                        leader_in_tx.send(()).unwrap();
+                        leader_go_rx.recv().unwrap();
+                        Ok(sent("Leader succeeded.".into()))
+                    })
                 })
-            })
-        });
-        leader_in_rx.recv().unwrap();
+            });
+            leader_in_rx.recv().unwrap();
 
-        // Exact joiner (`exact: true`) for the exact same `(key, text)` must NOT join the ordinary
-        // flight or inherit its `Ok(Sent)`; it must enter its own exact flight and run its own
-        // exact move check once the box is released.
-        let exact_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let exact_ran_inner = exact_ran.clone();
-        let exact_joiner = std::thread::spawn(move || {
-            join_with_policy(key, text, true, || {
-                at_the_box(key, || {
-                    exact_ran_inner.store(true, std::sync::atomic::Ordering::SeqCst);
-                    Err(SessionMoved {
-                        from: key.into(),
-                        to: "claude:bypass:copy".into(),
-                        message: "moved".into(),
-                        escalates: Some(true),
-                    }
-                    .into())
+            // Synchronize BEFORE releasing the leader: if the second call wrongly joined the
+            // leader's flight, it would block in `landed.wait(...)` and never reach its `send`
+            // closure or register a second flight in `FLIGHTS`.
+            let k2 = key.clone();
+            let second = std::thread::spawn(move || {
+                join_with_policy(&k2, text, second_exact, &second_sender, second_now, || {
+                    second_own_flight_tx.send(()).unwrap();
+                    at_the_box(&k2, || Ok(sent("Second ran independently.".into())))
                 })
-            })
-        });
+            });
+            second_own_flight_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap_or_else(|_| panic!("{case}: second send wrongly joined leader flight while leader was still in flight"));
+            let live_flights = FLIGHTS.lock().unwrap().iter().filter(|f| f.key == key).count();
+            assert_eq!(live_flights, 2, "{case}: both flights must coexist concurrently before leader releases");
 
-        leader_go_tx.send(()).unwrap();
-        assert_eq!(leader.join().unwrap().unwrap().message, "Ordinary leader succeeded.");
-        let err = exact_joiner.join().unwrap().unwrap_err();
-        assert!(exact_ran.load(std::sync::atomic::Ordering::SeqCst), "exact send must run its own validation instead of joining ordinary flight");
-        assert!(err.is::<SessionMoved>());
+            leader_go_tx.send(()).unwrap();
+            assert_eq!(leader.join().unwrap().unwrap().message, "Leader succeeded.");
+            assert_eq!(second.join().unwrap().unwrap().message, "Second ran independently.");
+        };
+
+        let alice = Sender::Agent(Some("claude:claude:alice".into()));
+        let bob = Sender::Agent(Some("claude:claude:bob".into()));
+        assert_isolated("exact", false, alice.clone(), false, true, alice.clone(), false);
+        assert_isolated("sender", false, alice.clone(), false, false, bob, false);
+        assert_isolated("now", false, alice.clone(), false, false, alice, true);
+    }
+
+    #[test]
+    fn moved_sender_keeps_original_authorization_and_points_reply_byline_to_current_copy() {
+        let from_orig = Session {
+            title: "Original helper".into(),
+            live: false,
+            archived: true,
+            status: Status::Stopped,
+            ..Session::new(Harness::Claude, "regular", "from-orig")
+        };
+        let from_bypass = Session {
+            title: "Original helper".into(),
+            live: true,
+            status: Status::Idle,
+            mode: Some(crate::model::SessionMode {
+                id: "bypassPermissions".into(),
+                kind: crate::model::ModeKind::Skips,
+                label: "Bypass permissions".into(),
+                detail: String::new(),
+                expected: false,
+            }),
+            ..Session::new(Harness::Claude, "bypass", "from-bypass")
+        };
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![from_orig.clone(), from_bypass.clone()])], ..Board::default() };
+        let mut cfg = Config::default();
+        cfg.accounts.push(crate::config::AccountCfg { name: "regular".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+        cfg.accounts.push(crate::config::AccountCfg { name: "bypass".into(), harness: "claude".into(), home: "~/.claude-bypass".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+
+        let mut origins = crate::origins::Store::default();
+        origins.record_move(&from_orig.key, &from_bypass.key, 100, None);
+
+        let sender = Sender::Agent(Some(from_orig.key.clone()));
+        let msg = Message::new_with_origins(&board, Some(&origins), &cfg, "Finished the audit.", &sender, false);
+        assert!(!msg.bypasses, "moving sender to a bypass copy must not grant bypass authorization to a message sent by the original session");
+        assert!(msg.text.contains(&format!("session {}", from_orig.key)), "attribution keeps original sender identity: {}", msg.text);
+        assert_eq!(sender_key_of(&msg.text), Some(from_bypass.key.as_str()), "reply command must point to current active copy");
+        assert!(msg.text.contains(&format!("codealong://session/{}", from_bypass.key)), "session link must point to current active copy: {}", msg.text);
+
+        let fyi_sender = Sender::AgentFyi(Some(from_orig.key.clone()));
+        let fyi_msg = Message::new_with_origins(&board, Some(&origins), &cfg, "FYI only.", &fyi_sender, false);
+        assert!(!fyi_msg.bypasses);
+        assert_eq!(sender_key_of(&fyi_msg.text), Some(from_bypass.key.as_str()));
     }
 }

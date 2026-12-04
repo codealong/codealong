@@ -2162,7 +2162,6 @@ mod tests {
                 title: "Src".into(),
                 by: By::Agent,
                 from: Some("claude:c:helper".into()),
-                notify_to: None,
                 text: "run it".into(),
                 now: false,
                 fyi: false,
@@ -2170,7 +2169,7 @@ mod tests {
                 failures: 0,
                 next_at: 0,
                 attempted: false,
-                deferred_to: None,
+                leg: None,
             }),
             Holding::Held
         );
@@ -2197,7 +2196,6 @@ mod tests {
                 title: "Src".into(),
                 by: By::Side,
                 from: Some("s-1".into()),
-                notify_to: None,
                 text: "canary".into(),
                 now: false,
                 fyi: false,
@@ -2205,7 +2203,7 @@ mod tests {
                 failures: 0,
                 next_at: 0,
                 attempted: false,
-                deferred_to: None,
+                leg: None,
             }),
             Holding::Held
         );

@@ -752,22 +752,49 @@ pub fn forget(key: &str, id: &str) -> Result<()> {
 }
 
 fn forget_with_path(path: &Path, key: &str, id: &str) -> Result<()> {
-    let owner = verified_forget_owner(key, id);
-    stop_closing(&owner, id);
-    {
+    forget_with_path_hook(path, key, id, || {})
+}
+
+/// Coordinates ownership verification, closing-process removal, tombstone installation, and disk
+/// deletion under `persist()` (locking strictly `persist()` -> `state()`) so a concurrent
+/// `follow_with_path` cannot slip between ownership verification and cleanup, and a wrong-owner
+/// call neither touches another session's conversation nor installs a tombstone in `forgotten`.
+fn forget_with_path_hook(path: &Path, key: &str, id: &str, after_owner_check: impl FnOnce()) -> Result<()> {
+    let (stopped, forgot) = {
+        let mut p = persist();
+        let on_disk = store::read::<Vec<Kept>>(path, WHAT)?.unwrap_or_default();
+        let st = state();
+        let Some(owner) = verified_forget_owner(&p, &st, &on_disk, key, id) else {
+            return Ok(());
+        };
+        drop(st);
+        after_owner_check();
         let mut st = state();
+        let stopped = st.take_closing_for(&owner, id);
         if st.keeping.get(id).is_some_and(|k| k.key == owner) {
             st.keeping.remove(id);
         }
+        drop(st);
+        p.forgotten.insert((key.to_string(), id.to_string()));
+        p.forgotten.insert((owner.clone(), id.to_string()));
+        let forgot = forget_in(path, &owner, id);
+        *kept_cache() = None;
+        (stopped, forgot)
+    };
+    if let Some(mut o) = stopped {
+        if let Some(proc) = o.proc.take() {
+            end(proc);
+        }
+        o.side.running = false;
+        notify(o.side);
     }
-    let forgot = forget_at_owner(path, key, &owner, id);
-    *kept_cache() = None;
     changed();
     forgot
 }
 
 /// Stops the one closed and still answering whose session is `key` and record is `id`, if there is
 /// one: forgotten, what it would say isn't wanted either.
+#[cfg(test)]
 fn stop_closing(key: &str, id: &str) {
     let stopped = state().take_closing_for(key, id);
     if let Some(mut o) = stopped {
@@ -835,17 +862,23 @@ fn persist() -> std::sync::MutexGuard<'static, Persist> {
     PERSIST.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Resolves the verified current owner for `forget(key, id)`: follows `moved_to[key]` ONLY when
-/// conversation `id` is recorded as having moved from `key`, preventing a stale `forget(A, id_b)`
-/// from deleting a conversation created later on `B`.
-fn verified_forget_owner(key: &str, id: &str) -> String {
-    let p = persist();
+/// Resolves the verified current owner for `forget(key, id)` while `persist()` and `state()` are
+/// held:
+/// - If conversation `id` is recorded as having moved from `key`, returns its current destination
+///   (`moved_to[key]`, or `key` if a move-back returned it to `key`).
+/// - Otherwise returns `Some(key)` ONLY when `(key, id)` actually exists in `state` (`open`,
+///   `closing`, or `keeping`) or in `on_disk` (`sides.json`).
+/// - Returns `None` for any unverified / wrong-owner call so no closing copy is touched, no disk
+///   record is deleted, and no tombstone is installed in `Persist::forgotten`.
+fn verified_forget_owner(p: &Persist, st: &State, on_disk: &[Kept], key: &str, id: &str) -> Option<String> {
     if p.moved_ids.get(id).is_some_and(|owners| owners.contains(key)) {
-        if let Some(moved) = p.moved_to.get(key) {
-            return moved.clone();
-        }
+        return Some(p.moved_to.get(key).cloned().unwrap_or_else(|| key.to_string()));
     }
-    key.to_string()
+    let owns_locally = st.open.get(key).is_some_and(|o| o.side.id == id)
+        || st.closing.iter().any(|o| o.side.key == key && o.side.id == id)
+        || st.keeping.get(id).is_some_and(|k| k.key == key)
+        || on_disk.iter().any(|k| k.key == key && k.id == id);
+    owns_locally.then(|| key.to_string())
 }
 
 /// Keeps it at `path`, resolving any move recorded by `follow` under the persistence lock, unless
@@ -864,18 +897,10 @@ fn keep_at(path: &Path, mut kept: Kept) -> Result<()> {
     keep_in(path, kept)
 }
 
-/// Forgets `id` belonging to `key` at `path`, verifying ownership when `key` moved.
+/// Forgets `id` belonging to `key` at `path`, verifying ownership under `persist()`.
 #[cfg(test)]
 fn forget_at(path: &Path, key: &str, id: &str) -> Result<()> {
-    let owner = verified_forget_owner(key, id);
-    forget_at_owner(path, key, &owner, id)
-}
-
-fn forget_at_owner(path: &Path, key: &str, owner: &str, id: &str) -> Result<()> {
-    let mut p = persist();
-    p.forgotten.insert((key.to_string(), id.to_string()));
-    p.forgotten.insert((owner.to_string(), id.to_string()));
-    forget_in(path, owner, id)
+    forget_with_path(path, key, id)
 }
 
 /// Writes a side conversation in place of what was kept of it, the latest last, and lets the
@@ -949,55 +974,59 @@ fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) {
         return;
     }
     let mut any = false;
-    let mut moved_ids: Vec<String> = Vec::new();
     {
-        let mut st = state();
-        let rekey = |o: &mut Open| {
-            o.side.key = copy.to_string();
-            o.pending_id = None;
-            for (_, pid) in &mut o.queue {
-                *pid = None;
-            }
-            if let Some(p) = o.proc.as_mut() {
-                if !p.keys.iter().any(|k| k == from) {
-                    p.keys.push(from.to_string());
-                }
-                if !p.keys.iter().any(|k| k == copy) {
-                    p.keys.push(copy.to_string());
-                }
-            }
-        };
-        if !st.open.contains_key(copy) {
-            if let Some(mut open) = st.open.remove(from) {
-                moved_ids.push(open.side.id.clone());
-                rekey(&mut open);
-                st.open.insert(copy.to_string(), open);
-                any = true;
-            }
-        }
-        for o in &mut st.closing {
-            if o.side.key == from {
-                moved_ids.push(o.side.id.clone());
-                rekey(o);
-                any = true;
-            }
-        }
-        for k in st.keeping.values_mut() {
-            if k.key == from {
-                moved_ids.push(k.id.clone());
-                k.key = copy.to_string();
-                any = true;
-            }
-        }
-    }
-    {
+        // Lock strictly `persist()` -> `state()` (matching `forget_with_path_hook`) so a move
+        // cannot slip between `forget`'s ownership check and its closing/disk cleanup.
         let mut p = persist();
+        let mut moved_ids: Vec<String> = Vec::new();
+        {
+            let mut st = state();
+            let rekey = |o: &mut Open| {
+                o.side.key = copy.to_string();
+                o.pending_id = None;
+                for (_, pid) in &mut o.queue {
+                    *pid = None;
+                }
+                if let Some(p) = o.proc.as_mut() {
+                    if !p.keys.iter().any(|k| k == from) {
+                        p.keys.push(from.to_string());
+                    }
+                    if !p.keys.iter().any(|k| k == copy) {
+                        p.keys.push(copy.to_string());
+                    }
+                }
+            };
+            if !st.open.contains_key(copy) {
+                if let Some(mut open) = st.open.remove(from) {
+                    moved_ids.push(open.side.id.clone());
+                    rekey(&mut open);
+                    st.open.insert(copy.to_string(), open);
+                    any = true;
+                }
+            }
+            for o in &mut st.closing {
+                if o.side.key == from {
+                    moved_ids.push(o.side.id.clone());
+                    rekey(o);
+                    any = true;
+                }
+            }
+            for k in st.keeping.values_mut() {
+                if k.key == from {
+                    moved_ids.push(k.id.clone());
+                    k.key = copy.to_string();
+                    any = true;
+                }
+            }
+        }
         for dst in p.moved_to.values_mut() {
             if dst == from {
                 *dst = copy.to_string();
             }
         }
         p.moved_to.insert(from.to_string(), copy.to_string());
+        // A round trip (`A -> B -> A`) makes `A` active again rather than a self-looping alias.
+        p.moved_to.retain(|k, v| k != v);
         let moved_forgotten: Vec<String> = p.forgotten.iter().filter(|(k, _)| k == from).map(|(_, id)| id.clone()).collect();
         for id in moved_forgotten {
             p.forgotten.insert((copy.to_string(), id));
@@ -2464,11 +2493,80 @@ mod tests {
         assert!(past_in(&path, new_key).iter().all(|k| k.id != side_a.id), "moved record on B must be deleted");
 
         // 2. Create a brand-new conversation `id_b` on `new_key` AFTER `old_key -> new_key`:
-        // `forget(old_key, id_b)` must NOT stop or delete `id_b` because it never belonged to `old_key`.
+        // `forget(old_key, id_b)` must NOT stop or delete `id_b` AND must NOT install a tombstone
+        // in `forgotten`, so when `new_key` later moves back to `old_key`, subsequent turns of
+        // `id_b` still save under `old_key`.
         let id_b = "conv-created-on-b";
         keep_at(&path, Kept { id: id_b.into(), key: new_key.into(), title: "B".into(), started_at: 10, last_at: 20, turns: vec![Turn { question: "on B".into(), answer: "yes".into(), done: true, error: None, tool: None, tools: vec![], at: 10 }], answering: false, answered_at: None }).unwrap();
         forget_with_path(&path, old_key, id_b).unwrap();
         assert!(past_in(&path, new_key).iter().any(|k| k.id == id_b), "conversation created on B after move must stay untouched");
+
+        follow_with_path(new_key, old_key, Some(&path));
+        keep_at(
+            &path,
+            Kept {
+                id: id_b.into(),
+                key: old_key.into(),
+                title: "B".into(),
+                started_at: 10,
+                last_at: 30,
+                turns: vec![
+                    Turn { question: "on B".into(), answer: "yes".into(), done: true, error: None, tool: None, tools: vec![], at: 10 },
+                    Turn { question: "back on A".into(), answer: "still saved".into(), done: true, error: None, tool: None, tools: vec![], at: 25 },
+                ],
+                answering: false,
+                answered_at: None,
+            },
+        )
+        .unwrap();
+        let moved_back = past_in(&path, old_key);
+        let saved_b = moved_back.iter().find(|k| k.id == id_b).expect("subsequent turn after move-back must not be swallowed by a wrong-owner tombstone");
+        assert_eq!(saved_b.turns.len(), 2);
+        assert_eq!(saved_b.turns[1].answer, "still saved");
+
+        // 3. A concurrent `follow_with_path` racing between `forget`'s ownership check and its
+        // closing/disk cleanup cannot slip in between: `persist()` serializes the whole forget so
+        // the closing copy is stopped and deleted cleanly on both keys.
+        let race_old = "claude:one:forget-race-a";
+        let race_new = "claude:two:forget-race-b";
+        let race_side = ask_with_pending(race_old, "racing", None, None, None, silent).unwrap();
+        close(race_old);
+        keep_at(
+            &path,
+            Kept {
+                id: race_side.id.clone(),
+                key: race_old.into(),
+                title: "Race".into(),
+                started_at: 40,
+                last_at: 45,
+                turns: vec![Turn { question: "racing".into(), answer: "in flight".into(), done: true, error: None, tool: None, tools: vec![], at: 40 }],
+                answering: false,
+                answered_at: None,
+            },
+        )
+        .unwrap();
+        let (follow_done_tx, follow_done_rx) = std::sync::mpsc::channel();
+        let (follow_handle_tx, follow_handle_rx) = std::sync::mpsc::channel();
+        let follow_path = path.clone();
+        forget_with_path_hook(&path, race_old, &race_side.id, || {
+            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            let h = std::thread::spawn(move || {
+                started_tx.send(()).unwrap();
+                follow_with_path(race_old, race_new, Some(&follow_path));
+                let _ = follow_done_tx.send(());
+            });
+            started_rx.recv().unwrap();
+            // If `persist()` had been released before cleanup, `follow_with_path` would complete
+            // right here and move the closing copy + disk record to `race_new` before cleanup ran.
+            let slipped_in = follow_done_rx.recv_timeout(Duration::from_millis(50)).is_ok();
+            assert!(!slipped_in, "follow_with_path must wait on persist() until forget completes its cleanup");
+            follow_handle_tx.send(h).unwrap();
+        })
+        .unwrap();
+        follow_handle_rx.recv().unwrap().join().unwrap();
+        assert!(!state().closing.iter().any(|o| o.side.id == race_side.id), "closing copy must be stopped despite concurrent follow");
+        assert!(past_in(&path, race_old).iter().all(|k| k.id != race_side.id), "record on old key must be deleted");
+        assert!(past_in(&path, race_new).iter().all(|k| k.id != race_side.id), "record must not survive on moved key");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
