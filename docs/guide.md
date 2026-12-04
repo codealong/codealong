@@ -4902,7 +4902,9 @@ and chrome-devtools-mcp as it is, and tells Codealong's server the session's pag
 the server finds the session by the command's process, as `codealong whoami` does, and keeps its
 pages a month (`browser-pages.json`), those of an earlier run of the server (a resumed session's)
 kept closed. Clicking a chip brings forward the tab showing that page, or opens it again. Its pages
-follow a session that also used Claude in Chrome's.
+follow a session that also used Claude in Chrome's. Only a session with a process of its own (one in
+a terminal, or one Codealong runs) is found that way: a thread in the Codex app runs in the app's
+server, so it can drive Chrome, but its pages don't show on its card.
 
 ### On Linux
 
