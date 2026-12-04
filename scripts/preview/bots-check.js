@@ -5,7 +5,8 @@
 // asking nothing of a session; a bot's session's header has a chip that says whose it is, with no
 // lines over its title and no switch from its conversation, and opens the bot's settings, where Its
 // work has what wakes it and its earlier sessions; its menu starts it afresh as the bot's, and
-// opens the bot's settings.
+// opens the bot's settings, where May wake sessions is off until you turn it on, and only while
+// it may message sessions.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bots-check.js
 (function () {
   window.__BOTS__ = {};
@@ -103,6 +104,13 @@
     })
     .then(function (dlg) {
       check('Edit bot… opens its bot’s settings', /Security obligations/.test((q('.ca-botdlg-name input', dlg) || {}).value || ''), (q('.ca-botdlg-name input', dlg) || {}).value);
-      done();
+      var option = function (label) { return all('.ca-check', dlg).filter(function (l) { return l.textContent.trim() === label; })[0]; };
+      var wake = option('May wake sessions');
+      check('its messages go as yours only once you let it', !!wake && !q('input', wake).checked && !q('input', wake).disabled, wake && wake.outerHTML.slice(0, 200));
+      q('input', option('May message sessions')).click();
+      return wait(50).then(function () {
+        check('and never while it may not message sessions', q('input', option('May wake sessions')).disabled);
+        done();
+      });
     }, stopped);
 })();

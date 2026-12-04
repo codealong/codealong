@@ -604,7 +604,7 @@ function withExperiments(board) {
       if (latest && !orch.off) Object.assign(latest, { bot: { id: orchBot, slug: slug, name: orchName, emoji: '🧭', n: 3, current: true, paused: false }, emblem: face });
       out.bots = (out.bots || []).concat([{
         id: orchBot, slug: slug, name: orchName, emoji: '🧭', face: face, prompt: 'You’re Codealong’s orchestrator for ' + (project || 'All projects') + '.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false,
-        may: { send: false, start: false }, createdAt: 0, updatedAt: 0, session: latest && !orch.off ? latest.key : undefined, n: 3, waiting: 0, triggers: [id], past: [], runs: [], notes: '/Users/me/Library/Application Support/Codealong/bots/' + orchBot + '/notes.md',
+        may: { send: false, start: false, wake: false }, createdAt: 0, updatedAt: 0, session: latest && !orch.off ? latest.key : undefined, n: 3, waiting: 0, triggers: [id], past: [], runs: [], notes: '/Users/me/Library/Application Support/Codealong/bots/' + orchBot + '/notes.md',
       }]);
     }
     out.schedules = (out.schedules || []).concat([{
@@ -672,13 +672,13 @@ function withBots(out, opts) {
   out.bots = (out.bots || []).concat([
     {
       id: 'b-rel', slug: 'release', name: 'Release captain', emoji: '🚀', face: { emoji: '🚀', name: 'Release captain' }, prompt: 'You’re Kestrel’s release captain. When a release is tagged, draft its notes from the PRs merged since the last one, and open them as a PR. Never merge or tag a release yourself.',
-      folder: kestrel.path, account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true }, createdAt: now - 30 * day, updatedAt: now - 3 * day,
+      folder: kestrel.path, account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: now - 30 * day, updatedAt: now - 3 * day,
       n: 6, waiting: 0, triggers: ['s-bot-rel'], nextAt: now + 4 * day, past: [{ key: 'claude:claude:rel-6', n: 6, from: now - 3 * day - 8 * hour, to: now - 3 * day, ended: 'done' }], runs: [],
       project: kestrel.project, worktree: kestrel.id, notes: notes + 'b-rel/notes.md', notesAt: now - 3 * day,
     },
     {
       id: sec.id, slug: sec.slug, name: sec.name, emoji: sec.emoji, face: secFace, drawn: opts.drawn ? now - 2 * day : undefined, prompt: 'You keep Northwind’s security obligations: triage new advisories, keep the main checkouts current, and post the monthly alert counts. Start a helper for each item that needs work, and keep your notes current.',
-      folder: home.lane.path, account: '', freshAfter: '1d', quiet: true, paused: !!opts.paused, may: { send: true, start: true }, createdAt: now - 21 * day, updatedAt: now - day,
+      folder: home.lane.path, account: '', freshAfter: '1d', quiet: true, paused: !!opts.paused, may: { send: true, start: true, wake: false }, createdAt: now - 21 * day, updatedAt: now - day,
       session: key, n: 14, since: now - 6 * hour, waiting: 0, triggers: ['s-bot-sweep', 's-bot-scan'], nextAt: now + 17 * hour,
       past: [past(13, 30 * hour, 6 * hour, 'stale'), past(12, 50 * hour, 30 * hour, 'fresh')],
       runs: [{ at: now - 14 * min, why: 'Vulnerability scan: Its watch found: GHSA-8m2c', outcome: 'sent', said: 'Sent.', session: key }, { at: now - 6 * hour, why: 'Weekday sweep: 9:00', outcome: 'started', said: 'On claude, opus', session: key }],

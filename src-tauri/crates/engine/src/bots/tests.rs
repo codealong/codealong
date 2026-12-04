@@ -54,10 +54,10 @@ fn a_bot_needs_a_name_a_slug_and_a_standing_prompt() {
 }
 
 #[test]
-fn a_new_bot_keeps_its_sessions_quiet_a_day_and_may_start_and_send() {
+fn a_new_bot_keeps_its_sessions_quiet_a_day_and_may_start_and_send_but_not_wake() {
     let b = Bot::default();
     assert_eq!(b.fresh_after, "1d");
-    assert!(b.quiet && b.may.send && b.may.start && !b.paused);
+    assert!(b.quiet && b.may.send && b.may.start && !b.may.wake && !b.paused);
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn an_agents_bot_is_sent_as_codealongs_and_its_sessions_are_the_bots() {
 #[test]
 fn a_bot_never_merges_and_starts_or_sends_only_where_it_may() {
     use codealong_peer::api;
-    let all = May { send: true, start: true };
+    let all = May { send: true, start: true, wake: false };
     assert!(refused(api::PR_MERGE, "Security", "security", all).is_some_and(|w| w.contains("never merges")));
     assert!(refused(api::PR_REVIEW, "Security", "security", all).is_some());
     assert!(refused(api::WORKTREE_REMOVE, "Security", "security", all).is_some());

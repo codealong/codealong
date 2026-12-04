@@ -108,7 +108,7 @@ pub fn bot(scope: &Orchestrates, account: &str, model: Option<String>, bots: &cr
         model: model.filter(|m| !m.trim().is_empty()),
         fresh_after: FRESH_AFTER.to_string(),
         quiet: true,
-        may: crate::bots::May { send: scope.send, start: scope.start },
+        may: crate::bots::May { send: scope.send, start: scope.start, wake: false },
         ..crate::bots::Bot::default()
     }
 }

@@ -5230,7 +5230,8 @@ their chips say so too (*The session panel*), and so does `codealong changes`.
 `codealong start`: the session that started another, and the ones it started, when the start said
 which session it made (as for helpers, below), as well as `--report` news from a session's helpers.
 `resume_for_sessions_it_started = false` as well turns it off, and nothing is sent to a session
-that isn't running, as for any other agent's message.
+that isn't running, as for any other agent's message. A bot you let wake sessions (May wake
+sessions, below) has a stopped session resumed for its message whatever these say.
 
 Messages held for a session that waits on you: an agent's message (or a side conversation's, when
 it doesn't resolve an open question as above) for a session waiting on you to answer a prompt, a
@@ -6013,6 +6014,8 @@ its key, ⇧⌘E, which marks its session done too.)
 It never messages or starts a session for you unless you let it (`--may-send`, `--may-start`, or
 May message sessions and May start sessions in its bot's settings): Codealong turns down what it asks for
 until then, and a merge, a PR review or approval, or removing a worktree always, whoever told it to.
+Its messages resume a stopped session, or reach one that skips permission prompts without asking you,
+only as any agent's do, unless you let it wake sessions (May wake sessions in its bot's settings, *Bots*).
 Where Codealong itself gets in its way (a command that misleads, output it has to filter, a session
 shown in the wrong state), it notes it and suggests the fix once; with your go-ahead and leave to
 start sessions, it starts one for it where Improve Codealong would. What runs on a loop besides
@@ -6112,6 +6115,14 @@ What's sent goes as whose it is: what you send as yours, what a schedule you mad
 its line, and what another session, a schedule or bot an agent made, or a helper sends as Codealong's. A bot's
 session may start sessions and message others (`--may-start`, `--may-send`, on for a new bot); it never
 merges, reviews or approves a PR, removes a worktree or archives a session, whatever it's told.
+
+May wake sessions (`--may-wake`, off for a new bot) lets a bot's messages go as yours would: a
+session that has stopped is resumed for one even with `[sessions] resume_for_any_session` off, and
+one that skips permission prompts takes one at once rather than holding it for you to allow. Its
+user turns it on, in the bot's settings or with `codealong bot edit <bot> --may-wake` in a terminal
+of their own; an agent's session, the bot's own among them, may only turn it off. Turn it on for a
+bot whose standing prompt you trust with that: what it reads (a pull request's comments, a page)
+can steer what it sends. A bot without it that's refused a resume is told the command to give you.
 
 ### Coordinating work
 
