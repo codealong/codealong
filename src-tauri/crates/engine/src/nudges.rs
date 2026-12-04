@@ -651,17 +651,18 @@ fn agents_in(body: &str) -> (Vec<String>, String) {
 /// is told as their agent's; a review's text with an agent's review in it may hold words of
 /// theirs too (a draft's, or what they wrote as they submitted it), so it's told as theirs with
 /// the agent's in it, which isn't their word.
-fn told(author: &str, done: &str, body: &str, whole: bool) -> String {
+fn told(author: &str, done: &str, body: &str, whole: bool) -> (String, bool) {
     let (agents, text) = agents_in(body);
     if agents.is_empty() {
-        return format!("{author} {done}: “{}”", excerpt(&text));
+        return (format!("{author} {done}: “{}”", excerpt(&text)), false);
     }
     let names = agents.join(" and ");
-    if whole {
+    let line = if whole {
         format!("{author}'s agent ({names}) {done}, from {author}'s account; an agent's review, not {author}'s word: “{}”", excerpt(&text))
     } else {
         format!("{author} {done}, with their agent's review ({names}) in it; the agent's review isn't {author}'s word: “{}”", excerpt(&text))
-    }
+    };
+    (line, true)
 }
 
 fn excerpt(body: &str) -> String {
@@ -719,7 +720,7 @@ fn news(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Option<&str>, 
 fn news_filtered(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Option<&str>, about: NudgeAbout, approval_told: Option<i64>, allowed_bots: &[String], ignored_comments: &HashSet<String>) -> Option<(String, bool)> {
     let why = &keep(about, pr.state.is_open(), why.clone());
     let mut items: Vec<String> = Vec::new();
-    let (mut approved_said, mut changes_said, mut approval) = (false, false, false);
+    let (mut approved_said, mut changes_said, mut approval, mut has_agent_review) = (false, false, false, false);
     if let (Some(since), Some(d)) = (why.since, detail) {
         let fresh = |at: Option<i64>| at.is_some_and(|t| t > since);
         // A review's own words come as a comment at the same time by the same author.
@@ -751,7 +752,11 @@ fn news_filtered(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Optio
             }
             approval |= r.state == "APPROVED";
             match body.and_then(|id| d.comments.iter().find(|c| c.id == id)) {
-                Some(c) => items.push(told(&r.author, words, &c.body, false)),
+                Some(c) => {
+                    let (line, from_agent) = told(&r.author, words, &c.body, false);
+                    has_agent_review |= from_agent;
+                    items.push(line);
+                }
                 None => items.push(format!("{} {words}.", r.author)),
             }
         }
@@ -767,10 +772,17 @@ fn news_filtered(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Optio
         for c in comments {
             let done = c.path.as_ref().map_or_else(|| "commented".to_string(), |path| format!("commented on {path}"));
             match c.in_review.as_deref().and_then(|r| agent_reviews.get(r)).filter(|_| c.path.is_some() && agents_in(&c.body).0.is_empty()) {
-                Some(names) => items.push(format!("{} {done}, in a review with their agent's review ({names}) in it; it may be the agent's, not {}'s word: “{}”", c.author, c.author, excerpt(&c.body))),
+                Some(names) => {
+                    has_agent_review = true;
+                    items.push(format!("{} {done}, in a review with their agent's review ({names}) in it; it may be the agent's, not {}'s word: “{}”", c.author, c.author, excerpt(&c.body)));
+                }
                 // A review's own text is told with its review; any other comment with an agent's
                 // review in it is one Codealong posted whole.
-                None => items.push(told(&c.author, &done, &c.body, c.review.is_none() && c.path.is_none())),
+                None => {
+                    let (line, from_agent) = told(&c.author, &done, &c.body, c.review.is_none() && c.path.is_none());
+                    has_agent_review |= from_agent;
+                    items.push(line);
+                }
             }
         }
     }
@@ -803,12 +815,17 @@ fn news_filtered(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Optio
     let whose = if pr.mine { "your PR" } else { "PR" };
     // Where it stands would say the conflict again.
     let standing = if pr.state.is_open() && !conflicts { standing(pr) } else { "" };
+    let weigh = if has_agent_review {
+        "Weigh any agent review findings against complexity and risk — fix concrete defects, and push back or ask your user instead of adding disproportionate state, scaffolding, or mock internals. "
+    } else {
+        ""
+    };
     let next = if why.ended.is_some() || !pr.state.is_open() {
         format!("Nothing more is wanted on it, unless you were told otherwise. {QUIET}")
     } else if pr.state == PrState::Approved && !changes_said && !why.changes && why.failed.is_empty() && !conflicts {
         format!("{NOT_A_MERGE} {QUIET}")
     } else {
-        format!("Take it from there, unless you were told to leave it to someone else. {NOT_A_MERGE}")
+        format!("{weigh}Take it from there, unless you were told to leave it to someone else. {NOT_A_MERGE}")
     };
     // A comment's further lines go under its happening, so a list in a comment doesn't read as
     // more happenings (`glance`).
@@ -2013,6 +2030,10 @@ mod tests {
         ] {
             assert!(text.contains(&said), "{said}\nin\n{text}");
         }
+        assert!(text.contains("Weigh any agent review findings against complexity and risk"), "{text}");
+        let human_only = detail(Vec::new(), vec![comment("h1", "wes", "Please rename this.", UPDATED + 1, None, false)]);
+        let human_text = words(&open, &Why { since: Some(UPDATED), ..Why::default() }, Some(&human_only), Some("me"), NudgeAbout::Everything).unwrap();
+        assert!(!human_text.contains("Weigh any agent review findings"), "{human_text}");
     }
 
     #[test]

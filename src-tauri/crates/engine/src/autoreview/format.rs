@@ -109,7 +109,7 @@ pub fn first_prompt(pr: &PrItem, head: &str, since: Option<&str>, holds: bool, l
             Some(c) => out += &format!("What changed since then is in {c}. "),
             None => out += "Its branch was rewritten since then, so review the whole diff. ",
         }
-        out += "Start with which of its findings are fixed and which aren't.\n\n";
+        out += "Start with which of its findings are fixed and which aren't. For the new commits, only request changes for an unresolved earlier blocker or a concrete, high-impact regression — don't hunt for rarer variants or deeper corner cases inside a fix that already addresses the finding.\n\n";
     }
     out += &format!("{}\n\n{HANDS_OFF} {} {SKIP}", instructions.trim(), last_message(login, goes));
     out
@@ -128,7 +128,7 @@ pub fn again_prompt(pr: &PrItem, head: &str, since: Option<&str>, login: &str, g
         (None, _) => out += "\n\n",
     }
     out += &format!(
-        "Review it again, starting with which of your earlier findings are fixed and which aren't, then anything new, as you were asked to:\n\n{}\n\n{HANDS_OFF} {} {SKIP}",
+        "Review it again, starting with which of your earlier findings are fixed and which aren't. For the new commits, only request changes for an unresolved earlier blocker or a concrete, high-impact regression — don't hunt for rarer variants or deeper corner cases inside a fix that already addresses the finding. Apply these rules:\n\n{}\n\n{HANDS_OFF} {} {SKIP}",
         instructions.trim(),
         last_message(login, goes)
     );
