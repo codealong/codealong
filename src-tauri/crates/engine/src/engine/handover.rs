@@ -40,11 +40,19 @@ impl Escalation {
     }
 }
 
-/// Evaluates whether moving `from -> copy` escalates permissions using the published `board`,
-/// `archived` sessions (in case `from` was already archived), and `cfg` / `agentmove::escalates_to`
-/// (in case `copy` has not yet appeared on a published board). Returns `Escalation::Unknown` when
-/// the destination's permissions cannot yet be established so callers defer forwarding rather than
-/// guessing safe.
+fn confirmed_mode(s: &Session) -> Option<ModeKind> {
+    s.mode.as_ref().filter(|m| !m.expected).map(|m| m.kind)
+}
+
+fn is_confirmed_non_skipping(kind: ModeKind) -> bool {
+    matches!(kind, ModeKind::Plan | ModeKind::ReadOnly | ModeKind::Asks | ModeKind::Edits | ModeKind::Auto)
+}
+
+/// Evaluates whether moving `from -> copy` escalates permissions using affirmative confirmed
+/// evidence from the published `board`, `archived` sessions, and `cfg`. Unrecognized custom ACP
+/// modes (`ModeKind::Other`), unconfirmed predicted mode switches (`SessionMode::expected`), and
+/// unpublished destinations whose worktree settings aren't yet known return `Escalation::Unknown`
+/// rather than guessing `Safe`.
 pub(crate) fn escalates_permissions(
     cfg: &Config,
     board: &Board,
@@ -55,7 +63,7 @@ pub(crate) fn escalates_permissions(
     let from_session = board.session(from).or_else(|| archived.get(from));
     let from_acct = from_session.and_then(|(_, s)| cfg.accounts.iter().find(|a| a.name == s.account));
     let from_skips = from_session.map(|(_, s)| {
-        s.mode.as_ref().is_some_and(|m| m.kind == ModeKind::Skips)
+        confirmed_mode(s) == Some(ModeKind::Skips)
             || from_acct.is_some_and(|acct| harness::adapter(s.harness).skips_permission_prompts(&harness::Ctx { account: acct }, s))
     });
     if from_skips == Some(true) {
@@ -67,28 +75,39 @@ pub(crate) fn escalates_permissions(
     let copy_acct = copy_acct_name.and_then(|name| cfg.accounts.iter().find(|a| a.name == name));
 
     let copy_skips: Option<bool> = if let Some((_, s)) = copy_session {
-        if s.mode.as_ref().is_some_and(|m| m.kind == ModeKind::Skips)
+        let custom_acp = s.hosted && copy_acct.is_some_and(|acct| acct.acp.as_deref().is_some_and(|c| !c.trim().is_empty()));
+        if confirmed_mode(s) == Some(ModeKind::Skips)
+            || custom_acp
             || copy_acct.is_some_and(|acct| harness::adapter(s.harness).skips_permission_prompts(&harness::Ctx { account: acct }, s))
         {
             Some(true)
-        } else if s.mode.is_some() {
+        } else if confirmed_mode(s).is_some_and(is_confirmed_non_skipping) {
             Some(false)
+        } else if s.mode.is_some() {
+            // Either `ModeKind::Other` (unknown custom ACP mode) or `expected: true` (unconfirmed
+            // predicted switch): never record `Safe` without affirmative confirmation.
+            None
         } else if let Some(acct) = copy_acct {
             let place = if s.hosted { crate::start::Place::Codealong } else { crate::start::Place::Terminal };
-            if place == crate::start::Place::Codealong && acct.acp.as_deref().is_some_and(|c| !c.trim().is_empty()) {
-                Some(true)
+            if s.cwd.is_empty() {
+                None
             } else {
                 harness::of(acct).map(|a| a.starts_skipping_permissions(acct, std::path::Path::new(&s.cwd), place))
             }
         } else {
             None
         }
-    } else if let (Some((_, from_s)), Some(src_acct), Some(dst_acct)) = (from_session, from_acct, copy_acct) {
+    } else if let Some(dst_acct) = copy_acct {
+        // Destination is not yet published on the board, so we don't have its actual worktree
+        // folder (`move_to_folder` can launch in a different worktree with its own permission
+        // settings). Only report `Escalates` when the account itself skips unconditionally
+        // (custom ACP launcher or account-level bypass flags); otherwise keep `Unknown` until the
+        // destination appears on the board.
         let place = if crate::acp::hosts(copy) { crate::start::Place::Codealong } else { crate::start::Place::Terminal };
-        if place == crate::start::Place::Codealong && dst_acct.acp.as_deref().is_some_and(|c| !c.trim().is_empty()) {
+        if (place == crate::start::Place::Codealong && dst_acct.acp.as_deref().is_some_and(|c| !c.trim().is_empty()))
+            || harness::of(dst_acct).is_some_and(|a| a.starts_skipping_permissions(dst_acct, std::path::Path::new(""), place))
+        {
             Some(true)
-        } else if harness::of(dst_acct).is_some() {
-            Some(crate::agentmove::escalates_to(from_s, src_acct, dst_acct, std::path::Path::new(&from_s.cwd), place))
         } else {
             None
         }
@@ -96,10 +115,10 @@ pub(crate) fn escalates_permissions(
         None
     };
 
-    match (from_skips, copy_skips) {
-        (_, Some(false)) => Escalation::Safe,
-        (_, Some(true)) => Escalation::Escalates,
-        (_, None) => Escalation::Unknown,
+    match copy_skips {
+        Some(false) => Escalation::Safe,
+        Some(true) => Escalation::Escalates,
+        None => Escalation::Unknown,
     }
 }
 
@@ -156,7 +175,7 @@ impl Engine {
         crate::terminals::follow(from, copy);
         crate::side::follow(from, copy);
         crate::boards::follow(from, copy);
-        crate::outbox::follow(from, copy, escalation);
+        crate::outbox::reconcile_moves();
         if let Err(e) = crate::schedules::runner::copy_takes_place(board, from, copy) {
             eprintln!("Moved {from}, but couldn't send its schedules' runs to {copy}: {e:#}");
         }
@@ -263,6 +282,34 @@ mod tests {
 
         // Missing destination whose target account is unknown -> Unknown (defers forwarding).
         assert_eq!(escalates_permissions(&cfg, &board, &empty_archived, &a.key, "claude:unknown-acct:new"), Escalation::Unknown);
+
+        // Missing destination on a non-bypass account (e.g. `move_to_folder` to another worktree
+        // whose local settings aren't known yet) -> Unknown (never prematurely records Safe!).
+        assert_eq!(escalates_permissions(&cfg, &board, &empty_archived, &a.key, "claude:safe:other-worktree"), Escalation::Unknown);
+
+        // Custom ACP `ModeKind::Other` and unconfirmed predicted switches (`expected: true`) must
+        // NEVER be treated as affirmative `Safe` (or as confirmed bypass on the source).
+        let custom_other = Session {
+            hosted: true,
+            mode: Some(SessionMode { kind: ModeKind::Other, label: "Custom".into(), detail: String::new(), id: "custom".into(), expected: false }),
+            ..Session::new(Harness::Claude, "custom-acp", "other-1")
+        };
+        let expected_asks = Session {
+            mode: Some(SessionMode { kind: ModeKind::Asks, label: "Ask".into(), detail: String::new(), id: "default".into(), expected: true }),
+            ..Session::new(Harness::Claude, "safe", "exp-asks")
+        };
+        let expected_skips_src = Session {
+            mode: Some(SessionMode { kind: ModeKind::Skips, label: "Bypass".into(), detail: String::new(), id: "bypass".into(), expected: true }),
+            ..Session::new(Harness::Claude, "safe", "exp-skips-src")
+        };
+        cfg.accounts.push(crate::config::AccountCfg { name: "custom-acp".into(), harness: "claude".into(), home: "/tmp/no-home-custom".into(), command: None, start: None, acp: Some("/usr/local/bin/custom-acp".into()), monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+        let custom_board = Board {
+            lanes: vec![crate::fixtures::lane("/r", vec![a.clone(), b.clone(), custom_other.clone(), expected_asks.clone(), expected_skips_src.clone()])],
+            ..Board::default()
+        };
+        assert_eq!(escalates_permissions(&cfg, &custom_board, &empty_archived, &a.key, &custom_other.key), Escalation::Escalates, "custom ACP launcher with ModeKind::Other must escalate");
+        assert_eq!(escalates_permissions(&cfg, &custom_board, &empty_archived, &a.key, &expected_asks.key), Escalation::Unknown, "unconfirmed predicted mode switch on destination must stay Unknown");
+        assert_eq!(escalates_permissions(&cfg, &custom_board, &empty_archived, &expected_skips_src.key, &b.key), Escalation::Escalates, "unconfirmed predicted bypass on source must not make move to bypass Safe");
 
         // Archived bypass source omitted from live board moving to bypass destination -> Safe (never falsely Escalates!).
         let board_without_b = Board { lanes: vec![crate::fixtures::lane("/r", vec![c.clone()])], ..Board::default() };

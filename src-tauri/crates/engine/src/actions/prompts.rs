@@ -231,14 +231,23 @@ pub(crate) fn finalize_use_held(
     }
 }
 
+/// Whether `answer_question_with_message` is delivering a fresh side-conversation reply or a
+/// message already claimed from the outbox (with its authoritative `origins` leg index).
+#[derive(Clone, Copy)]
+enum HeldDispatch {
+    Fresh,
+    Claimed(Option<usize>),
+}
+
 /// Resolves the open question `pending_id` (bound to `expected_instance` under the ACP reply lock
 /// when present) on session `key` using a message (`formatted` carries its sender byline for
 /// `deny_saying` / `answer_saying_instance` / `aside::answer_saying`; `raw` is the un-bylined text
-/// for the follow-up send when the harness has to decline first). When `already_held` is true
-/// (called from `use_held`), the follow-up send is strictly bound to `key` (`send_here_exact`) so
-/// a mid-wait move cannot forward a claimed held message onto a bypass-permissions copy, and a
-/// post-Escape timeout returns `QuestionDelivery::StillHeld` so the caller releases its claim and
-/// preserves the original outbox entry.
+/// for the follow-up send when the harness has to decline first). When `dispatch` is
+/// `HeldDispatch::Claimed(leg)` (called from `use_held`), the follow-up send is strictly bound to
+/// `(key, leg)` (`send_here_exact_from`) so a mid-wait move or round trip cannot forward a claimed
+/// held message onto a bypass-permissions copy, and a post-Escape timeout returns
+/// `QuestionDelivery::StillHeld` so the caller releases its claim and preserves the original
+/// outbox entry.
 #[allow(clippy::too_many_arguments)]
 fn answer_question_with_message(
     engine: &Handle,
@@ -249,7 +258,7 @@ fn answer_question_with_message(
     raw: &str,
     formatted: &str,
     sender: send::Sender,
-    already_held: bool,
+    dispatch: HeldDispatch,
 ) -> Result<QuestionDelivery, String> {
     if acp::hosts(key) {
         match aside::answer_saying(engine, key, pending_id, formatted, &sender)? {
@@ -281,10 +290,9 @@ fn answer_question_with_message(
         let board = engine.board();
         let (s, _) = harness::find(&board, &current_cfg, key).map_err(words)?;
         if !send::waits_on_you(s) {
-            let res = if already_held {
-                send::send_here_exact(engine, key, raw, sender.clone(), false)
-            } else {
-                send::send_here(engine, key, raw, sender.clone(), false)
+            let res = match dispatch {
+                HeldDispatch::Claimed(leg) => send::send_here_exact_from(engine, key, leg, raw, sender.clone(), false),
+                HeldDispatch::Fresh => send::send_here(engine, key, raw, sender.clone(), false),
             };
             let outcome = classify_post_escape_send(res, &said, |from, copy| {
                 let (b, archived) = engine.snapshot();
@@ -297,7 +305,7 @@ fn answer_question_with_message(
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    if already_held {
+    if matches!(dispatch, HeldDispatch::Claimed(_)) {
         return Ok(QuestionDelivery::StillHeld);
     }
     // If the harness still hasn't cleared its waiting flag after Escape, fall back to the outbox
@@ -336,7 +344,7 @@ fn try_answer_question_from_side(engine: &Handle, c: &Call, key: &str, text: &st
         },
         hosted_accepts_message,
         |target, pending_id, expected_instance, raw, formatted, sender| {
-            answer_question_with_message(engine, c, target, pending_id, expected_instance, raw, formatted, sender, false)
+            answer_question_with_message(engine, c, target, pending_id, expected_instance, raw, formatted, sender, HeldDispatch::Fresh)
         },
     )
 }
@@ -414,7 +422,7 @@ pub(super) fn use_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     };
     let sender = held.sender();
     let formatted = send::format_for_question(&engine.board(), &held.text, &sender);
-    let outcome = answer_question_with_message(engine, c, key, &p.pending_id, expected_instance, &held.text, &formatted, sender, true);
+    let outcome = answer_question_with_message(engine, c, key, &p.pending_id, expected_instance, &held.text, &formatted, sender, HeldDispatch::Claimed(held.leg));
     let (resp, answered) = finalize_use_held(outcome, |end| crate::outbox::finish_claim_as(engine, &p.held_id, end));
     if answered {
         forget_suggested(engine, c.from, key);
