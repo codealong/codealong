@@ -408,14 +408,14 @@ link_pull_request() {
   codealong pr link "$1" --session me >/dev/null 2>&1 || true
 }
 
-# Whether a kept own-PR review's `note` (with empty `sent`) means automatic handback is
-# permanently paused or off, as opposed to `project::back_note`'s pending-delivery message
-# ("It goes to the PR's primary session once that runs here…").
+# Whether a kept own-PR review's `note` (with empty `sent`) means automatic handback was
+# intentionally paused, turned off, or triaged away — never a pending-delivery message or a
+# delivery error ("It couldn't be handed to…").
 handback_paused() {
   [ -z "$1" ] && [ -n "$2" ] || return 1
   case "$2" in
-    "It goes to "* | "It goes back to "*) return 1 ;;
-    *) return 0 ;;
+    "Automatic handback paused"* | "Handing reviews back is off"* | "Triaged without interrupting"*) return 0 ;;
+    *) return 1 ;;
   esac
 }
 
@@ -499,9 +499,10 @@ EOF
       fi
       return 0
     fi
-    # Already past the first review round (round 2+ underway/done on the fix commit, or round 1
-    # finished on an earlier commit): queue immediately rather than blocking a second time.
-    if [ "${rounds:-0}" -ge 2 ] || { [ "$rhead" != "$head" ] && [ "${rounds:-0}" -ge 1 ] && [ "$stage" != queued ] && [ "$stage" != reviewing ]; }; then
+    # Already completed a review round on an earlier commit (the author pushed a follow-up fix
+    # commit): queue immediately rather than blocking a second time. Never bypass on `rounds >= 2`
+    # for the SAME head, which can occur after a failed attempt retried on the initial commit.
+    if [ "$rhead" != "$head" ] && [ "${rounds:-0}" -ge 1 ] && [ "$stage" != queued ] && [ "$stage" != reviewing ]; then
       return 0
     fi
     if [ "$rhead" != "$head" ] || [ "$stage" = queued ] || [ "$stage" = reviewing ]; then
@@ -1201,22 +1202,30 @@ main() {
   queue="$(gh api graphql -F owner="${repo%%/*}" -F name="${repo#*/}" -f query='query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { mergeQueue(branch: "main") { id } } }' --jq '.data.repository.mergeQueue.id // empty' 2>"$log")" || { cat "$log" >&2; die "Couldn't ask GitHub for main's merge queue."; }
   [ -n "$queue" ] || die "main has no merge queue on $repo, so nothing would check this before it merged: docs/development.md, *Keeping main working*, says how it's set up."
 
-  local was_draft=0
+  local was_draft=0 is_draft
   number="$(pull_request)" || exit 1
   if [ -n "$number" ]; then
     pr_url="https://github.com/$repo/pull/$number"
     may_take "$number"
-    # Mark an existing draft ready BEFORE wait_review so Codealong's own-PR review (which skips
-    # drafts by default) observes it ready before we evaluate the gate.
-    if [ "$(gh pr view "$number" --json isDraft --jq '.isDraft // false' 2>/dev/null)" = true ]; then
-      gh pr ready "$number" >/dev/null 2>&1 || true
-      was_draft=1
-    fi
   fi
   still_here "$head" || die "This checkout moved or changed before the branch was pushed: look at what's here now, and run scripts/land.sh again."
   push_branch
   if [ -z "$number" ]; then
     number="$(open_pull_request)" || exit 1
+  else
+    # Mark an existing draft ready AFTER push_branch succeeds and BEFORE wait_review so a rejected
+    # push never readies the old commit and Codealong observes the ready transition before gating.
+    is_draft="$(gh pr view "$number" --json isDraft --jq '.isDraft // false' 2>"$log")" || {
+      cat "$log" >&2
+      die "Couldn't read whether pull request #$number ($pr_url) is a draft."
+    }
+    if [ "$is_draft" = true ]; then
+      if ! gh pr ready "$number" >/dev/null 2>"$log"; then
+        cat "$log" >&2
+        die "Couldn't mark draft pull request #$number ($pr_url) ready for review."
+      fi
+      was_draft=1
+    fi
   fi
   pr_url="https://github.com/$repo/pull/$number"
   link_pull_request "$pr_url"
