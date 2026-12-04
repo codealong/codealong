@@ -55,11 +55,13 @@
         if (s.browserTabs && s.browserTabs.length > 0) {
           check('its header lists its linked browser tabs as chips', tabChips.length === Math.min(3, s.browserTabs.length), String(tabChips.length));
           if (tabChips.length > 0) {
-            check('hovering a browser tab chip shows its URL', tabChips[0].title.indexOf(s.browserTabs[0].url) >= 0, tabChips[0].title);
+            var first = s.browserTabs[0];
+            var wantTab = first.tabId ? 's|' + s.key + '|tab:id:' + first.tabId : 's|' + s.key + '|tab:url:' + encodeURIComponent(first.url);
+            check('hovering a browser tab chip shows its URL', tabChips[0].title.indexOf(first.url) >= 0, tabChips[0].title);
             tabChips[0].click();
-            return wait(100).then(function () {
-              check('clicking a browser tab chip opens its indexed tab target', opens().pop() === 's|' + s.key + '|tab|0', opens().join());
-            });
+            return until(function () { return opens().indexOf(wantTab) >= 0; }, 3000)
+              .then(function () { check('clicking a browser tab chip opens its stable tab target', true); })
+              .catch(function () { check('clicking a browser tab chip opens its stable tab target', false, opens().join()); });
           }
         }
       });

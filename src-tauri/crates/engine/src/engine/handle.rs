@@ -730,7 +730,7 @@ impl Handle {
     pub fn save_accounts(&self, accounts: Vec<AccountCfg>) -> Result<()> {
         config::save_accounts(&accounts)?;
         if !crate::os::in_tests() {
-            harness::sync_chrome_profiles(&accounts);
+            harness::schedule_chrome_profile_sync(accounts);
         }
         Ok(())
     }

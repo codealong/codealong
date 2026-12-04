@@ -198,7 +198,7 @@ describe('the session header’s cut-off banner', () => {
 });
 
 describe('the session header’s browser tab chips', () => {
-  it('renders open and closed browser tab chips, expands overflow, and opens the clicked tab target', () => {
+  it('renders open and closed browser tab chips, expands overflow, and opens stable tab targets', () => {
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);
     const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
@@ -223,11 +223,12 @@ describe('the session header’s browser tab chips', () => {
     expect(chips()[0].classList.contains('is-open')).toBe(true);
     expect(chips()[0].querySelector('.ca-tabchip-profile')?.textContent).toBe('Work');
     expect(chips()[0].title).toContain('http://localhost:5173/welcome');
-    expect(chips()[0].title).toContain('Click to show this tab in Chrome (Work).');
+    expect(chips()[0].title).toContain('Last reported open in Chrome (Work)');
+    expect(chips()[0].title).toContain('Click to show or reopen this tab in Chrome (Work).');
     expect(chips()[2].title).toContain('https://docs.northwind.test/api');
 
     act(() => chips()[1].click());
-    expect(opened).toEqual(['s|claude:claude:tab-sess|tab|1']);
+    expect(opened).toEqual(['s|claude:claude:tab-sess|tab:id:413']);
 
     const more = el.querySelector<HTMLButtonElement>('.ca-sessinsp-links .ca-sessinsp-more')!;
     expect(more.textContent).toBe('+1');
@@ -239,7 +240,42 @@ describe('the session header’s browser tab chips', () => {
     expect(chips()[3].title).toContain('https://status.northwind.test');
     expect(chips()[3].title).toContain('Click to reopen it in Chrome (Work).');
     act(() => chips()[3].click());
-    expect(opened).toEqual(['s|claude:claude:tab-sess|tab|1', 's|claude:claude:tab-sess|tab|3']);
+    expect(opened).toEqual(['s|claude:claude:tab-sess|tab:id:413', 's|claude:claude:tab-sess|tab:url:https%3A%2F%2Fstatus.northwind.test']);
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('keeps remote loopback tabs non-interactive while allowing remote public web tabs', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: 'mac2:/r/app', project: 'Northwind' });
+    const tabs = [
+      { browser: 'chrome' as const, tabId: '412', windowId: null, url: 'http://localhost:5173/welcome', title: 'Local Dev', profile: 'Work', profileDir: 'Profile 1', open: true, at: fx.NOW - 60_000 },
+      { browser: 'chrome' as const, tabId: '413', windowId: null, url: 'https://admin.northwind.test/users', title: 'Admin', profile: 'Work', profileDir: 'Profile 1', open: true, at: fx.NOW - 60_000 },
+    ];
+    const session = fx.session({ key: 'mac2:claude:claude:tab-sess', browserTabs: tabs });
+    const device = { key: 'mac2-key', short: 'mac2', name: 'Studio', color: 'blue', online: true, via: null, since: fx.NOW - 60_000, lastSeen: fx.NOW, remoteControl: true, app: '0.40', linkedBack: true, loading: false, usage: [], kind: 'mac', projects: [] };
+    const opened: string[] = [];
+
+    act(() =>
+      root.render(
+        <SessionHeader lane={lane} session={session} apps={fx.board().apps} now={fx.NOW} device={device} onOpen={(id) => opened.push(id)} />,
+      ),
+    );
+
+    const chips = [...el.querySelectorAll<HTMLElement>('.ca-sessinsp-links .ca-tabchip')];
+    expect(chips.length).toBe(2);
+    // Remote loopback tab renders as a non-interactive <span> with no context menu.
+    expect(chips[0].tagName).toBe('SPAN');
+    expect(chips[0].title).toContain('Local to that device');
+    const ctxEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    chips[0].dispatchEvent(ctxEvent);
+    expect(ctxEvent.defaultPrevented).toBe(false);
+    // Remote public URL renders as an interactive <button> that opens in the local browser.
+    expect(chips[1].tagName).toBe('BUTTON');
+    expect(chips[1].title).toContain('Click to open it in the browser.');
+    expect(opened).toEqual([]);
 
     act(() => root.unmount());
     el.remove();

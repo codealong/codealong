@@ -1808,6 +1808,58 @@ pub fn of(account: &AccountCfg) -> Option<&'static dyn Adapter> {
     named(&account.harness)
 }
 
+/// Single serialized, coalescing queue for config-driven Chrome profile pairing so rapid reloads
+/// or account saves never race detached workers out of order: the latest submitted account list
+/// always wins.
+struct ChromePairQueue {
+    pending: std::sync::Mutex<Option<Vec<AccountCfg>>>,
+    wake: std::sync::Condvar,
+}
+
+impl ChromePairQueue {
+    fn new() -> Self {
+        Self { pending: std::sync::Mutex::new(None), wake: std::sync::Condvar::new() }
+    }
+
+    fn enqueue(&self, accounts: Vec<AccountCfg>) {
+        let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(accounts);
+        self.wake.notify_one();
+    }
+
+    fn take_pending(&self) -> Option<Vec<AccountCfg>> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    /// Processes queued batches until empty, applying `apply` to each latest snapshot.
+    fn drain_with(&self, mut apply: impl FnMut(&[AccountCfg])) {
+        while let Some(accounts) = self.take_pending() {
+            apply(&accounts);
+        }
+    }
+}
+
+/// Submits `accounts` to the single serialized Chrome-profile pairing worker, coalescing rapid
+/// config reloads and account saves so the newest selection always wins.
+pub fn schedule_chrome_profile_sync(accounts: Vec<AccountCfg>) {
+    static QUEUE: std::sync::OnceLock<std::sync::Arc<ChromePairQueue>> = std::sync::OnceLock::new();
+    let queue = QUEUE.get_or_init(|| {
+        let q = std::sync::Arc::new(ChromePairQueue::new());
+        let worker = std::sync::Arc::clone(&q);
+        let _ = std::thread::Builder::new().name("codealong-chrome-pair".into()).spawn(move || loop {
+            {
+                let mut guard = worker.pending.lock().unwrap_or_else(|e| e.into_inner());
+                while guard.is_none() {
+                    guard = worker.wake.wait(guard).unwrap_or_else(|e| e.into_inner());
+                }
+            }
+            worker.drain_with(sync_chrome_profiles);
+        });
+        q
+    });
+    queue.enqueue(accounts);
+}
+
 /// Syncs every account's configured `chrome_profile` to its harness state (e.g. Claude Code's
 /// paired Claude in Chrome browser), logging any failure without aborting.
 pub fn sync_chrome_profiles(accounts: &[AccountCfg]) {
@@ -2159,5 +2211,36 @@ mod tests {
         assert_eq!(count(&open_database(&path).unwrap()), 2);
         assert!(!dir.join("it's a db.db-shm").exists() && !dir.join("it's a db.db-wal").exists(), "reading it left nothing beside it");
         assert!(open_database(&dir.join("missing.db")).is_none());
+    }
+
+    #[test]
+    fn chrome_pair_queue_coalesces_rapid_updates_so_latest_wins() {
+        let acct = |profile: &str| AccountCfg {
+            name: "claude".into(),
+            harness: "claude".into(),
+            home: "~/.claude".into(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: Some(profile.into()),
+        };
+        let q = ChromePairQueue::new();
+        // Rapid consecutive updates before the worker drains collapse to the latest selection.
+        q.enqueue(vec![acct("Personal")]);
+        q.enqueue(vec![acct("Work")]);
+        let mut seen = Vec::new();
+        q.drain_with(|accounts| {
+            seen.push(accounts[0].chrome_profile.clone().unwrap());
+            // A newer update arriving while the worker runs is applied next in order.
+            if seen.len() == 1 {
+                q.enqueue(vec![acct("Staging")]);
+                q.enqueue(vec![acct("Dev")]);
+            }
+        });
+        assert_eq!(seen, vec!["Work", "Dev"]);
     }
 }

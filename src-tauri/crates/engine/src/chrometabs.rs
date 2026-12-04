@@ -331,21 +331,31 @@ impl Clues {
             }
         }
         files.sort();
+        let mut device_seqs: HashMap<(usize, String), (u64, u8)> = HashMap::new();
         for (_, i, p) in files {
             if let Ok(bytes) = std::fs::read(&p) {
                 s.take(&bytes, i);
-                for (k, typ, v) in decode_leveldb_file(&p, &bytes) {
-                    if typ != 1 {
-                        continue;
-                    }
-                    if k == b"bridgeDeviceId" {
-                        if let Some(id) = uuid_in(&v) {
-                            s.devices.insert(id, i);
+                if let Some(entries) = decode_leveldb_file(&p, &bytes) {
+                    for (k, seq, typ, v) in entries {
+                        if k == b"bridgeDeviceId" {
+                            if typ == 1 {
+                                if let Some(id) = uuid_in(&v) {
+                                    let slot = device_seqs.entry((i, id)).or_insert((0, 0));
+                                    if seq >= slot.0 {
+                                        *slot = (seq, typ);
+                                    }
+                                }
+                            }
+                        } else if typ == 1 && k == b"tabGroups" {
+                            s.take(&v, i);
                         }
-                    } else if k == b"tabGroups" {
-                        s.take(&v, i);
                     }
                 }
+            }
+        }
+        for ((i, id), (_, typ)) in device_seqs {
+            if typ == 1 {
+                s.devices.insert(id, i);
             }
         }
         s
@@ -437,53 +447,73 @@ pub struct BridgeDevice {
     pub display_name: Option<String>,
 }
 
+/// One decoded LevelDB record: `(user_key, sequence_number, value_type, value)`.
+/// `value_type` is `1` for Put and `0` for Delete.
+type LdbRecord = (Vec<u8>, u64, u8, Vec<u8>);
+
 /// Reads the Claude in Chrome `bridgeDeviceId` and display name for Chrome profile folder `dir`
-/// (`Default`, `Profile 12`, …) under `root`, or `None` when the extension isn't set up there.
+/// (`Default`, `Profile 12`, …) under `root`, or `None` when the extension isn't set up there or
+/// its LevelDB files cannot be decoded cleanly. Tracks the highest LevelDB sequence number per
+/// key across all `.ldb` tables and `.log` WAL files so deletions and replacements always win.
 pub fn profile_bridge_device_in(root: &Path, dir: &str) -> Option<BridgeDevice> {
-    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
+    let mut best: Option<(u64, BridgeDevice)> = None;
     for ext in EXTENSIONS {
-        let Ok(entries) = std::fs::read_dir(root.join(dir).join("Local Extension Settings").join(ext)) else { continue };
+        let ext_dir = root.join(dir).join("Local Extension Settings").join(ext);
+        let Ok(entries) = std::fs::read_dir(&ext_dir) else { continue };
+        let mut files: Vec<std::path::PathBuf> = Vec::new();
         for e in entries.flatten() {
             let p = e.path();
             if matches!(p.extension().and_then(|x| x.to_str()), Some("log" | "ldb")) {
-                let at = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-                files.push((at, p));
+                files.push(p);
             }
         }
-    }
-    files.sort();
-    let mut device_id: Option<String> = None;
-    let mut display_name: Option<String> = None;
-    let mut default_name: Option<String> = None;
-    for (_, p) in files {
-        let Ok(bytes) = std::fs::read(&p) else { continue };
-        let entries = decode_leveldb_file(&p, &bytes);
-        if entries.is_empty() {
-            // Raw fallback for synthetic/uncompressed files that don't carry a full SSTable footer.
-            for at in memchr::memmem::find_iter(&bytes, b"bridgeDeviceId") {
-                let after = &bytes[at + 14..bytes.len().min(at + 14 + 48)];
-                if let Some(id) = uuid_in(after) {
-                    device_id = Some(id);
-                }
-            }
+        if files.is_empty() {
             continue;
         }
-        for (k, typ, v) in entries {
-            match k.as_slice() {
-                b"bridgeDeviceId" => {
-                    device_id = if typ == 1 { uuid_in(&v) } else { None };
+        files.sort();
+        // Track highest `(seq, typ, value)` per key within this extension's LevelDB database.
+        let mut latest: HashMap<&'static [u8], (u64, u8, Vec<u8>)> = HashMap::new();
+        let mut ok = true;
+        for p in files {
+            let Ok(bytes) = std::fs::read(&p) else {
+                ok = false;
+                break;
+            };
+            let Some(records) = decode_leveldb_file(&p, &bytes) else {
+                ok = false;
+                break;
+            };
+            for (k, seq, typ, v) in records {
+                let target: &'static [u8] = match k.as_slice() {
+                    b"bridgeDeviceId" => b"bridgeDeviceId",
+                    b"bridgeDisplayName" => b"bridgeDisplayName",
+                    b"bridgeDefaultDisplayName" => b"bridgeDefaultDisplayName",
+                    _ => continue,
+                };
+                match latest.get(target) {
+                    Some((prev_seq, _, _)) if *prev_seq > seq => {}
+                    _ => {
+                        latest.insert(target, (seq, typ, v));
+                    }
                 }
-                b"bridgeDisplayName" => {
-                    display_name = if typ == 1 { parse_json_str(&v) } else { None };
-                }
-                b"bridgeDefaultDisplayName" => {
-                    default_name = if typ == 1 { parse_json_str(&v) } else { None };
-                }
-                _ => {}
             }
         }
+        if !ok {
+            // Fail closed on undecodable storage so we never write a stale or deleted pairing.
+            return None;
+        }
+        let Some((id_seq, id_typ, id_val)) = latest.get(b"bridgeDeviceId".as_slice()) else { continue };
+        if *id_typ != 1 {
+            continue;
+        }
+        let Some(device_id) = uuid_in(id_val) else { continue };
+        let get_str = |key: &[u8]| latest.get(key).filter(|(_, typ, _)| *typ == 1).and_then(|(_, _, v)| parse_json_str(v));
+        let display_name = get_str(b"bridgeDisplayName").or_else(|| get_str(b"bridgeDefaultDisplayName"));
+        if best.as_ref().is_none_or(|(prev, _)| *id_seq >= *prev) {
+            best = Some((*id_seq, BridgeDevice { device_id, display_name }));
+        }
     }
-    Some(BridgeDevice { device_id: device_id?, display_name: display_name.or(default_name) })
+    best.map(|(_, dev)| dev)
 }
 
 fn parse_json_str(b: &[u8]) -> Option<String> {
@@ -495,13 +525,13 @@ fn parse_json_str(b: &[u8]) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-/// Decodes key/value records `(user_key, value_type, value)` (`1` = Put, `0` = Delete) from a
-/// LevelDB `.ldb` SSTable or `.log` WAL file. Returns empty on corrupt or unframed files.
-fn decode_leveldb_file(path: &Path, bytes: &[u8]) -> Vec<(Vec<u8>, u8, Vec<u8>)> {
+/// Decodes key/value records `(user_key, seq, value_type, value)` from a LevelDB `.ldb` SSTable
+/// or `.log` WAL file. Returns `None` on corrupt or unreadable files.
+fn decode_leveldb_file(path: &Path, bytes: &[u8]) -> Option<Vec<LdbRecord>> {
     match path.extension().and_then(|x| x.to_str()) {
         Some("ldb") => decode_ldb_entries(bytes),
         Some("log") => decode_log_entries(bytes),
-        _ => Vec::new(),
+        _ => Some(Vec::new()),
     }
 }
 
@@ -530,7 +560,7 @@ fn snappy_decompress(src: &[u8]) -> Option<Vec<u8>> {
     }
     let mut out = Vec::with_capacity(ulen.min(64 * 1024));
     while i < src.len() {
-        let tag = src[i];
+        let tag = *src.get(i)?;
         i += 1;
         match tag & 3 {
             0 => {
@@ -538,22 +568,22 @@ fn snappy_decompress(src: &[u8]) -> Option<Vec<u8>> {
                     l if l < 60 => l + 1,
                     l => {
                         let n = l - 59;
-                        if i + n > src.len() {
-                            return None;
-                        }
+                        let len_bytes = src.get(i..i.checked_add(n)?)?;
                         let mut v = 0usize;
-                        for k in 0..n {
-                            v |= usize::from(src[i + k]) << (k * 8);
+                        for (k, &b) in len_bytes.iter().enumerate() {
+                            v |= usize::from(b) << (k * 8);
                         }
-                        i += n;
+                        i = i.checked_add(n)?;
                         v.checked_add(1)?
                     }
                 };
-                if i + len > src.len() || out.len() + len > ulen {
+                let next_i = i.checked_add(len)?;
+                let lit = src.get(i..next_i)?;
+                if out.len().checked_add(len)? > ulen {
                     return None;
                 }
-                out.extend_from_slice(&src[i..i + len]);
-                i += len;
+                out.extend_from_slice(lit);
+                i = next_i;
             }
             t => {
                 let (len, off) = match t {
@@ -563,18 +593,17 @@ fn snappy_decompress(src: &[u8]) -> Option<Vec<u8>> {
                         ((((tag >> 2) & 7) as usize) + 4, ((usize::from(tag & 0xe0)) << 3) | usize::from(b))
                     }
                     2 => {
-                        let lo = *src.get(i)?;
-                        let hi = *src.get(i + 1)?;
+                        let bytes: [u8; 2] = src.get(i..i.checked_add(2)?)?.try_into().ok()?;
                         i += 2;
-                        (((tag >> 2) as usize) + 1, usize::from(u16::from_le_bytes([lo, hi])))
+                        (((tag >> 2) as usize) + 1, usize::from(u16::from_le_bytes(bytes)))
                     }
                     _ => {
-                        let bytes: [u8; 4] = src.get(i..i + 4)?.try_into().ok()?;
+                        let bytes: [u8; 4] = src.get(i..i.checked_add(4)?)?.try_into().ok()?;
                         i += 4;
                         (((tag >> 2) as usize) + 1, usize::try_from(u32::from_le_bytes(bytes)).ok()?)
                     }
                 };
-                if off == 0 || off > out.len() || out.len() + len > ulen {
+                if off == 0 || off > out.len() || out.len().checked_add(len)? > ulen {
                     return None;
                 }
                 for _ in 0..len {
@@ -588,8 +617,9 @@ fn snappy_decompress(src: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn decode_ldb_block(data: &[u8], off: usize, sz: usize) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
-    let raw = data.get(off..off.checked_add(sz)?)?;
-    let ctype = *data.get(off + sz)?;
+    let block_end = off.checked_add(sz)?;
+    let raw = data.get(off..block_end)?;
+    let ctype = *data.get(block_end)?;
     let owned;
     let blk: &[u8] = match ctype {
         0 => raw,
@@ -599,11 +629,9 @@ fn decode_ldb_block(data: &[u8], off: usize, sz: usize) -> Option<Vec<(Vec<u8>, 
         }
         _ => return None,
     };
-    if blk.len() < 4 {
-        return None;
-    }
-    let n_restarts = u32::from_le_bytes(blk[blk.len() - 4..].try_into().ok()?) as usize;
-    let end = blk.len().checked_sub(4)?.checked_sub(n_restarts.checked_mul(4)?)?;
+    let tail_start = blk.len().checked_sub(4)?;
+    let n_restarts = u32::from_le_bytes(blk.get(tail_start..)?.try_into().ok()?) as usize;
+    let end = tail_start.checked_sub(n_restarts.checked_mul(4)?)?;
     let mut p = 0;
     let mut key = Vec::new();
     let mut rows = Vec::new();
@@ -611,56 +639,52 @@ fn decode_ldb_block(data: &[u8], off: usize, sz: usize) -> Option<Vec<(Vec<u8>, 
         let shared = usize::try_from(read_varint(blk, &mut p)?).ok()?;
         let non_shared = usize::try_from(read_varint(blk, &mut p)?).ok()?;
         let vlen = usize::try_from(read_varint(blk, &mut p)?).ok()?;
-        if shared > key.len() || p + non_shared + vlen > end {
+        let key_end = p.checked_add(non_shared)?;
+        let val_end = key_end.checked_add(vlen)?;
+        if shared > key.len() || val_end > end {
             return None;
         }
         key.truncate(shared);
-        key.extend_from_slice(&blk[p..p + non_shared]);
-        p += non_shared;
-        let val = blk[p..p + vlen].to_vec();
-        p += vlen;
+        key.extend_from_slice(blk.get(p..key_end)?);
+        let val = blk.get(key_end..val_end)?.to_vec();
+        p = val_end;
         rows.push((key.clone(), val));
     }
     Some(rows)
 }
 
-fn decode_ldb_entries(data: &[u8]) -> Vec<(Vec<u8>, u8, Vec<u8>)> {
+fn decode_ldb_entries(data: &[u8]) -> Option<Vec<LdbRecord>> {
     const MAGIC: &[u8; 8] = b"\x57\xfb\x80\x8b\x24\x75\x47\xdb";
-    if data.len() < 48 || &data[data.len() - 8..] != MAGIC {
-        return Vec::new();
+    let footer_start = data.len().checked_sub(48)?;
+    let magic_start = data.len().checked_sub(8)?;
+    if data.get(magic_start..)? != MAGIC {
+        return None;
     }
-    let footer = &data[data.len() - 48..data.len() - 8];
+    let footer = data.get(footer_start..magic_start)?;
     let mut pos = 0;
-    let (Some(_), Some(_), Some(idx_off), Some(idx_sz)) = (
-        read_varint(footer, &mut pos),
-        read_varint(footer, &mut pos),
-        read_varint(footer, &mut pos).and_then(|v| usize::try_from(v).ok()),
-        read_varint(footer, &mut pos).and_then(|v| usize::try_from(v).ok()),
-    ) else {
-        return Vec::new();
-    };
-    let Some(index_rows) = decode_ldb_block(data, idx_off, idx_sz) else { return Vec::new() };
+    let _meta_off = read_varint(footer, &mut pos)?;
+    let _meta_sz = read_varint(footer, &mut pos)?;
+    let idx_off = usize::try_from(read_varint(footer, &mut pos)?).ok()?;
+    let idx_sz = usize::try_from(read_varint(footer, &mut pos)?).ok()?;
+    let index_rows = decode_ldb_block(data, idx_off, idx_sz)?;
     let mut out = Vec::new();
     for (_, handle) in index_rows {
         let mut hp = 0;
-        let (Some(off), Some(sz)) = (
-            read_varint(&handle, &mut hp).and_then(|v| usize::try_from(v).ok()),
-            read_varint(&handle, &mut hp).and_then(|v| usize::try_from(v).ok()),
-        ) else {
-            continue;
-        };
-        let Some(rows) = decode_ldb_block(data, off, sz) else { continue };
+        let off = usize::try_from(read_varint(&handle, &mut hp)?).ok()?;
+        let sz = usize::try_from(read_varint(&handle, &mut hp)?).ok()?;
+        let rows = decode_ldb_block(data, off, sz)?;
         for (k, v) in rows {
-            if k.len() >= 8 {
-                let typ = k[k.len() - 8];
-                out.push((k[..k.len() - 8].to_vec(), typ, v));
-            }
+            let user_len = k.len().checked_sub(8)?;
+            let tag = u64::from_le_bytes(k.get(user_len..)?.try_into().ok()?);
+            let typ = (tag & 0xff) as u8;
+            let seq = tag >> 8;
+            out.push((k[..user_len].to_vec(), seq, typ, v));
         }
     }
-    out
+    Some(out)
 }
 
-fn decode_log_entries(data: &[u8]) -> Vec<(Vec<u8>, u8, Vec<u8>)> {
+fn decode_log_entries(data: &[u8]) -> Option<Vec<LdbRecord>> {
     const BLOCK: usize = 32 * 1024;
     let mut out = Vec::new();
     let mut cur = Vec::new();
@@ -668,23 +692,28 @@ fn decode_log_entries(data: &[u8]) -> Vec<(Vec<u8>, u8, Vec<u8>)> {
     let mut block_start = 0;
     while block_start < data.len() {
         let block = &data[block_start..(block_start + BLOCK).min(data.len())];
-        let mut p = 0;
-        while p + 7 <= block.len() {
-            let len = u16::from_le_bytes([block[p + 4], block[p + 5]]) as usize;
-            let rtype = block[p + 6];
+        let mut p: usize = 0;
+        while let Some(hdr) = block.get(p..p.checked_add(7)?) {
+            let len = u16::from_le_bytes([hdr[4], hdr[5]]) as usize;
+            let rtype = hdr[6];
             if len == 0 && rtype == 0 {
                 break;
             }
-            if p + 7 + len > block.len() {
-                break;
-            }
-            let payload = &block[p + 7..p + 7 + len];
-            p += 7 + len;
+            let payload_start = p.checked_add(7)?;
+            let payload_end = payload_start.checked_add(len)?;
+            let Some(payload) = block.get(payload_start..payload_end) else {
+                // Incomplete trailing WAL record at end of file; stop reading instead of failing.
+                if block_start + BLOCK >= data.len() {
+                    break;
+                }
+                return None;
+            };
+            p = payload_end;
             match rtype {
                 1 => {
                     cur.clear();
                     in_frag = false;
-                    decode_write_batch(payload, &mut out);
+                    decode_write_batch(payload, &mut out)?;
                 }
                 2 => {
                     cur.clear();
@@ -694,44 +723,43 @@ fn decode_log_entries(data: &[u8]) -> Vec<(Vec<u8>, u8, Vec<u8>)> {
                 3 if in_frag => cur.extend_from_slice(payload),
                 4 if in_frag => {
                     cur.extend_from_slice(payload);
-                    decode_write_batch(&cur, &mut out);
+                    decode_write_batch(&cur, &mut out)?;
                     cur.clear();
                     in_frag = false;
                 }
-                _ => {
-                    cur.clear();
-                    in_frag = false;
-                }
+                _ => return None,
             }
         }
         block_start += BLOCK;
     }
-    out
+    Some(out)
 }
 
-fn decode_write_batch(batch: &[u8], out: &mut Vec<(Vec<u8>, u8, Vec<u8>)>) {
-    if batch.len() < 12 {
-        return;
-    }
-    let count = u32::from_le_bytes(batch[8..12].try_into().unwrap_or([0; 4])) as usize;
+fn decode_write_batch(batch: &[u8], out: &mut Vec<LdbRecord>) -> Option<()> {
+    let base_seq = u64::from_le_bytes(batch.get(0..8)?.try_into().ok()?);
+    let count = u32::from_le_bytes(batch.get(8..12)?.try_into().ok()?) as usize;
     let mut p = 12;
-    for _ in 0..count {
-        let Some(&typ) = batch.get(p) else { break };
-        p += 1;
-        let Some(klen) = read_varint(batch, &mut p).and_then(|v| usize::try_from(v).ok()) else { break };
-        let Some(key) = batch.get(p..p.saturating_add(klen)) else { break };
-        p += klen;
+    for idx in 0..count {
+        let seq = base_seq.checked_add(idx as u64)?;
+        let &typ = batch.get(p)?;
+        p = p.checked_add(1)?;
+        let klen = usize::try_from(read_varint(batch, &mut p)?).ok()?;
+        let key_end = p.checked_add(klen)?;
+        let key = batch.get(p..key_end)?;
+        p = key_end;
         match typ {
             1 => {
-                let Some(vlen) = read_varint(batch, &mut p).and_then(|v| usize::try_from(v).ok()) else { break };
-                let Some(val) = batch.get(p..p.saturating_add(vlen)) else { break };
-                p += vlen;
-                out.push((key.to_vec(), 1, val.to_vec()));
+                let vlen = usize::try_from(read_varint(batch, &mut p)?).ok()?;
+                let val_end = p.checked_add(vlen)?;
+                let val = batch.get(p..val_end)?;
+                p = val_end;
+                out.push((key.to_vec(), seq, 1, val.to_vec()));
             }
-            0 => out.push((key.to_vec(), 0, Vec::new())),
-            _ => break,
+            0 => out.push((key.to_vec(), seq, 0, Vec::new())),
+            _ => return None,
         }
     }
+    Some(())
 }
 
 /// The first UUID in `b`, lowercase as the extension writes them.
@@ -779,67 +807,38 @@ const SHOW_TAB: &str = r#"on run argv
 	return ""
 end run"#;
 
-/// AppleScript for focusing an already-open tab in a Chromium browser (`com.google.Chrome` or
-/// `at.studio.AsideBrowser`) by URL: checks `wantWin` (when non-empty) first, then every window,
-/// trying exact URL first and fragment/trailing-slash normalized URL second. Uses a literal
-/// bundle id so AppleScript resolves Chromium's scripting dictionary at compile time.
-fn show_url_script(bundle_id: &str) -> String {
-    format!(
-        r##"on stripBase(u)
-	set t to u as text
-	set AppleScript's text item delimiters to "#"
-	set t to text item 1 of t
-	set AppleScript's text item delimiters to ""
-	if (length of t) > 1 and (character -1 of t) is "/" then set t to text 1 thru -2 of t
-	return t
-end stripBase
-on run argv
-	if application id "{bundle_id}" is not running then return ""
-	set wantWin to item 1 of argv
-	set wantUrl to item 2 of argv
-	set wantBase to my stripBase(wantUrl)
-	tell application id "{bundle_id}"
-		set wins to every window
-		set winOrder to {{}}
-		if wantWin is not "" then
-			repeat with w in wins
-				if ((id of w) as text) is wantWin then set end of winOrder to w
-			end repeat
-		end if
-		repeat with w in wins
-			if wantWin is "" or ((id of w) as text) is not wantWin then set end of winOrder to w
-		end repeat
-		repeat with pass from 1 to 2
-			repeat with w in winOrder
-				set ts to every tab of w
-				repeat with i from 1 to count of ts
-					set u to URL of item i of ts
-					set matched to (u is wantUrl)
-					if not matched and pass is 2 then set matched to (my stripBase(u) is wantBase)
-					if matched then
-						try
-							if minimized of w then set minimized of w to false
-						end try
-						set active tab index of w to i
-						set index of w to 1
-						activate
-						return "ok"
-					end if
-				end repeat
+/// AppleScript for focusing an already-open tab in Chrome by exact URL when the session's
+/// Chrome profile is unknown (`profile_dir` is `None`). Matches exact URL only so hash-routed
+/// SPAs never jump to a different route.
+const SHOW_EXACT_URL: &str = r#"on run argv
+	if application id "com.google.Chrome" is not running then return ""
+	set wantUrl to item 1 of argv
+	tell application id "com.google.Chrome"
+		repeat with w in every window
+			set ts to every tab of w
+			repeat with i from 1 to count of ts
+				if (URL of item i of ts) is wantUrl then
+					try
+						if minimized of w then set minimized of w to false
+					end try
+					set active tab index of w to i
+					set index of w to 1
+					activate
+					return "ok"
+				end if
 			end repeat
 		end repeat
 	end tell
 	return ""
-end run"##
-    )
-}
+end run"#;
 
-/// Brings a single linked browser tab (`BrowserTab`) forward in Chrome, falling back to
-/// matching an already-open tab by URL or reopening its web URL in that tab's Chrome profile.
+/// Brings a single linked browser tab (`BrowserTab`) forward in Chrome, or reopens its exact web
+/// URL in that tab's Chrome profile when closed. Never searches across profiles by URL when
+/// `profile_dir` is known, so a closed Work tab won't raise a Personal window with the same URL.
 pub fn show_browser_tab(tab: &BrowserTab) -> Result<()> {
     let TabBrowser::Chrome = tab.browser;
     if crate::os::is_macos() {
-        // For live Chrome tabs, try exact tabId first (survives URL navigations within the tab).
+        // For live Chrome tabs, try exact tabId first (unique across all profiles' windows).
         if tab.open {
             if let Some(tid) = tab.tab_id.as_deref().filter(|id| id.parse::<i64>().is_ok()) {
                 if !crate::launch::osascript_in("Chrome", SHOW_TAB, &[tid])?.trim().is_empty() {
@@ -847,11 +846,9 @@ pub fn show_browser_tab(tab: &BrowserTab) -> Result<()> {
                 }
             }
         }
-        // Otherwise match an already-open tab by windowId + URL (then any window) before reopening.
-        if !tab.url.trim().is_empty() {
-            let wid = tab.window_id.map(|w| w.to_string()).unwrap_or_default();
-            let script = show_url_script("com.google.Chrome");
-            if crate::launch::osascript_in("Chrome", &script, &[wid.as_str(), tab.url.as_str()]).is_ok_and(|out| out.trim() == "ok") {
+        // Only match by exact URL across Chrome windows when no specific profile is known.
+        if tab.profile_dir.is_none() && !tab.url.trim().is_empty() {
+            if crate::launch::osascript_in("Chrome", SHOW_EXACT_URL, &[tab.url.as_str()]).is_ok_and(|out| out.trim() == "ok") {
                 return Ok(());
             }
         }
@@ -891,7 +888,7 @@ pub fn show(c: &ChromeTabs) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn line(v: serde_json::Value) -> String {
@@ -1052,7 +1049,7 @@ mod tests {
     /// Encodes a minimal uncompressed LevelDB SSTable (`.ldb`) with prefix compression, matching
     /// Chrome's real `Local Extension Settings` storage where `bridgeDeviceId` shares the
     /// `bridgeDe` prefix with `bridgeDefaultDisplayName`.
-    fn make_ldb(entries: &[(&[u8], u8, &[u8])]) -> Vec<u8> {
+    fn make_ldb(entries: &[(&[u8], u64, u8, &[u8])]) -> Vec<u8> {
         fn put_varint(buf: &mut Vec<u8>, mut v: u64) {
             loop {
                 let mut b = (v & 0x7f) as u8;
@@ -1084,11 +1081,10 @@ mod tests {
         }
         let data_rows: Vec<(Vec<u8>, Vec<u8>)> = entries
             .iter()
-            .enumerate()
-            .map(|(i, (k, typ, v))| {
+            .map(|(k, seq, typ, v)| {
                 let mut ik = k.to_vec();
-                ik.push(*typ);
-                ik.extend_from_slice(&((i as u64 + 1) << 8).to_le_bytes()[1..8]);
+                let tag = (*seq << 8) | u64::from(*typ);
+                ik.extend_from_slice(&tag.to_le_bytes());
                 (ik, v.to_vec())
             })
             .collect();
@@ -1116,39 +1112,107 @@ mod tests {
         out
     }
 
+    /// Encodes a LevelDB WAL (`.log`) full record containing one WriteBatch starting at `base_seq`.
+    pub(crate) fn make_log(base_seq: u64, ops: &[(&[u8], u8, &[u8])]) -> Vec<u8> {
+        fn put_varint(buf: &mut Vec<u8>, mut v: u64) {
+            loop {
+                let mut b = (v & 0x7f) as u8;
+                v >>= 7;
+                if v != 0 {
+                    b |= 0x80;
+                }
+                buf.push(b);
+                if v == 0 {
+                    break;
+                }
+            }
+        }
+        let mut batch = Vec::new();
+        batch.extend_from_slice(&base_seq.to_le_bytes());
+        batch.extend_from_slice(&(ops.len() as u32).to_le_bytes());
+        for (k, typ, v) in ops {
+            batch.push(*typ);
+            put_varint(&mut batch, k.len() as u64);
+            batch.extend_from_slice(k);
+            if *typ == 1 {
+                put_varint(&mut batch, v.len() as u64);
+                batch.extend_from_slice(v);
+            }
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc placeholder
+        out.extend_from_slice(&(batch.len() as u16).to_le_bytes());
+        out.push(1); // kFullType
+        out.extend_from_slice(&batch);
+        out
+    }
+
     #[test]
-    fn decodes_prefix_compressed_ldb_and_snappy_blocks_for_bridge_device_id() {
+    fn decodes_prefix_compressed_ldb_snappy_and_sequence_ordered_updates() {
+        const ID_OLD: &str = "11111111-2222-4333-8444-555555555555";
+        const ID_NEW: &str = "22222222-3333-4444-8555-666666666666";
+        const ID_WAL: &str = "33333333-4444-4555-8666-777777777777";
         let root = crate::fixtures::scratch("chrometabs-ldb");
         let dir = root.join("Profile 12").join("Local Extension Settings").join(EXTENSIONS[0]);
         std::fs::create_dir_all(&dir).unwrap();
-        // `bridgeDefaultDisplayName` precedes `bridgeDeviceId`, causing LevelDB to prefix-compress
-        // `bridgeDeviceId` down to `viceId` (shared prefix `bridgeDe`).
+        // LevelDB sorts same-key versions newest first (descending seq): seq 20 must beat seq 10
+        // even though seq 10 appears later in the block.
         let ldb = make_ldb(&[
-            (b"bridgeDefaultDisplayName", 1, br#""Gordon's MacBook Pro""#),
-            (b"bridgeDeviceId", 1, br#""f6e8a9f0-9db8-4c38-a9f7-3a5c73433240""#),
-            (b"bridgeDisplayName", 1, br#""Main work""#),
+            (b"bridgeDefaultDisplayName", 5, 1, br#""Test MacBook""#),
+            (b"bridgeDeviceId", 20, 1, format!("\"{ID_NEW}\"").as_bytes()),
+            (b"bridgeDeviceId", 10, 1, format!("\"{ID_OLD}\"").as_bytes()),
+            (b"bridgeDisplayName", 21, 1, br#""Work Profile""#),
         ]);
         // Verify raw bytes really don't contain the literal "bridgeDeviceId" string.
         assert!(memchr::memmem::find(&ldb, b"bridgeDeviceId").is_none());
-        std::fs::write(dir.join("000141.ldb"), &ldb).unwrap();
+        let ldb_path = dir.join("000141.ldb");
+        std::fs::write(&ldb_path, &ldb).unwrap();
 
         let dev = profile_bridge_device_in(&root, "Profile 12").unwrap();
-        assert_eq!(dev.device_id, "f6e8a9f0-9db8-4c38-a9f7-3a5c73433240");
-        assert_eq!(dev.display_name.as_deref(), Some("Main work"));
+        assert_eq!(dev.device_id, ID_NEW);
+        assert_eq!(dev.display_name.as_deref(), Some("Work Profile"));
 
         // Clues also maps that device ID to Profile 12.
         let mut clues = Clues::read_in(&root, &["Profile 12".to_string()]);
-        let u = Use { device: Some("f6e8a9f0-9db8-4c38-a9f7-3a5c73433240".into()), ..Default::default() };
+        let u = Use { device: Some(ID_NEW.into()), ..Default::default() };
         assert_eq!(clues.profile_of(&u).as_deref(), Some("Profile 12"));
 
+        // A WAL replacement with higher seq (30) supersedes the compacted table even if the table
+        // has a newer file mtime.
+        let log_path = dir.join("000142.log");
+        std::fs::write(&log_path, make_log(30, &[(b"bridgeDeviceId", 1, format!("\"{ID_WAL}\"").as_bytes())])).unwrap();
+        let dev2 = profile_bridge_device_in(&root, "Profile 12").unwrap();
+        assert_eq!(dev2.device_id, ID_WAL);
+
+        // A WAL deletion tombstone with higher seq (40) clears the device ID instead of restoring
+        // the older `.ldb` record.
+        std::fs::write(&log_path, make_log(40, &[(b"bridgeDeviceId", 0, b"")])).unwrap();
+        assert_eq!(profile_bridge_device_in(&root, "Profile 12"), None);
+
+        // Corrupt `.ldb` fails closed (`None`) instead of resurrecting stale raw bytes.
+        std::fs::write(&log_path, make_log(50, &[(b"bridgeDeviceId", 1, format!("\"{ID_WAL}\"").as_bytes())])).unwrap();
+        std::fs::write(&ldb_path, b"corrupt-table-with-bridgeDeviceId-11111111-2222-4333-8444-555555555555").unwrap();
+        assert_eq!(profile_bridge_device_in(&root, "Profile 12"), None);
+
+        // Malformed block with overflowing varint lengths returns None without panicking.
+        let mut bad_block = vec![0x00]; // shared = 0
+        bad_block.extend_from_slice(&[0xff; 9]);
+        bad_block.push(0x01); // non_shared = u64::MAX
+        bad_block.extend_from_slice(&[0xff; 9]);
+        bad_block.push(0x01); // vlen = u64::MAX
+        bad_block.extend_from_slice(&0u32.to_le_bytes()); // restart[0]
+        bad_block.extend_from_slice(&1u32.to_le_bytes()); // num_restarts = 1
+        let blk_len = bad_block.len();
+        bad_block.push(0); // uncompressed
+        assert_eq!(decode_ldb_block(&bad_block, 0, blk_len), None);
+
         // Verify Snappy literal + copy decompression round-trip.
-        // Encodes "hello hello!" (12 bytes): literal "hello " (6 bytes, tag=(5<<2)=20), copy len=5 off=6 (tag=(1<<2)|1=5, off=6), literal "!" (1 byte, tag=0).
         let snappy = [12u8, 20, b'h', b'e', b'l', b'l', b'o', b' ', 5, 6, 0, b'!'];
         assert_eq!(snappy_decompress(&snappy).as_deref(), Some(&b"hello hello!"[..]));
     }
 
     #[test]
-    fn show_browser_tab_focuses_chrome_by_id_then_url_fallback() {
+    fn show_browser_tab_focuses_by_id_and_avoids_cross_profile_url_hijack() {
         use crate::launch::stage::{play, Sent, Setup};
         let chrome_tab = BrowserTab {
             browser: TabBrowser::Chrome,
@@ -1171,15 +1235,26 @@ mod tests {
         assert_eq!(hit_id.log.len(), 1);
         assert!(hit_id.log[0].contains("412"));
 
-        // Closed/stale tabId falls back to focusing an already-open tab by URL before reopening.
-        let closed_tab = BrowserTab { open: false, tab_id: None, ..chrome_tab };
+        // Closed tab WITH a known `profile_dir` skips cross-profile URL search and reopens directly.
+        let closed_profiled = BrowserTab { open: false, tab_id: None, ..chrome_tab.clone() };
+        let reopened = crate::os::as_if(crate::os::Os::MacOs, || {
+            play(Setup::default(), |_: &Sent| Ok(String::new()), || {
+                show_browser_tab(&closed_profiled)
+            })
+        });
+        reopened.got.unwrap();
+        assert!(!reopened.log.iter().any(|l| l.starts_with("script#")), "must not search other profiles by URL: {:?}", reopened.log);
+        assert!(reopened.log.iter().any(|l| l.contains("http://localhost:5173/welcome")));
+
+        // Closed tab WITHOUT a known `profile_dir` checks exact URL match in Chrome first.
+        let closed_unprofiled = BrowserTab { open: false, tab_id: None, profile: None, profile_dir: None, ..chrome_tab };
         let hit_url = crate::os::as_if(crate::os::Os::MacOs, || {
             play(Setup::default(), |s: &Sent| if s.what.starts_with("script#") { Ok("ok\n".into()) } else { Ok(String::new()) }, || {
-                show_browser_tab(&closed_tab)
+                show_browser_tab(&closed_unprofiled)
             })
         });
         hit_url.got.unwrap();
         assert_eq!(hit_url.log.len(), 1);
-        assert!(hit_url.log[0].contains("http://localhost:5173/welcome"));
+        assert!(hit_url.log[0].starts_with("script#") && hit_url.log[0].contains("http://localhost:5173/welcome"));
     }
 }
