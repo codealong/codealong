@@ -27,7 +27,7 @@ use serde_json::Value;
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
 pub(super) use recovered::{
-    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, is_idle_dispatch_carried, on_cleanup_settled, on_close_finished, resume_unblocked_idle_dispatches, IdleAction,
+    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, has_waiting_idle_dispatch, is_idle_dispatch_carried, on_cleanup_settled, on_close_finished, park_waiting_idle_dispatch_locked, resume_unblocked_idle_dispatches, IdleAction,
 };
 #[cfg(test)]
 pub(super) use recovered::{
@@ -1692,44 +1692,43 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             None => (None, None),
                         };
                         let persist_queue = s.queue_dirty || !handed_queue.is_empty() || !priority_next.is_empty() || !live_returned.is_empty() || s.starting_prompt.is_some() || steer_recovery.is_some();
-                        st.sessions.insert(
-                            s.key.clone(),
-                            Hosted {
-                                account: h.account.clone(),
-                                id: s.id,
-                                cwd: s.cwd,
-                                loaded: s.loaded,
-                                held: s.held,
-                                close_after_turn: false,
-                                running: true,
-                                turn: Some(turn.clone()),
-                                prompt_id: Some(req_id),
-                                steer_recovery,
-                                since: s.since,
-                                note_seq: s.note_seq.max(s.since),
-                                permissions: s.permissions,
-                                queue: handed_queue,
-                                priority_next,
-                                starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt::new(msg, Some(turn.clone()))),
-                                returned: live_returned,
-                                pending_model: s.pending_model,
-                                pending_effort: s.pending_effort,
-                                after_prompt_switch: s.after_prompt_switch,
-                                turn_switch_err: s.turn_switch_err,
-                                replaying: false,
-                                text: s.text,
-                                tool: s.tool,
-                                error: s.error,
-                                options: s.options,
-                                no_model: s.no_model,
-                                remembered: s.remembered,
-                                #[cfg(test)]
-                                remembered_file: s.remembered_file,
-                                cut_off: None,
-                                not_cut_off: s.not_cut_off,
-                                ..Default::default()
-                            },
-                        );
+                        let mut hosted = Hosted {
+                            account: h.account.clone(),
+                            id: s.id,
+                            cwd: s.cwd,
+                            loaded: s.loaded,
+                            held: s.held,
+                            close_after_turn: false,
+                            running: true,
+                            turn: Some(turn.clone()),
+                            prompt_id: Some(req_id),
+                            steer_recovery,
+                            since: s.since,
+                            note_seq: s.note_seq.max(s.since),
+                            permissions: s.permissions,
+                            queue: handed_queue,
+                            priority_next,
+                            starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt::new(msg, Some(turn.clone()))),
+                            returned: live_returned,
+                            pending_model: s.pending_model,
+                            pending_effort: s.pending_effort,
+                            after_prompt_switch: s.after_prompt_switch,
+                            turn_switch_err: s.turn_switch_err,
+                            replaying: false,
+                            text: s.text,
+                            tool: s.tool,
+                            error: s.error,
+                            options: s.options,
+                            no_model: s.no_model,
+                            remembered: s.remembered,
+                            #[cfg(test)]
+                            remembered_file: s.remembered_file,
+                            cut_off: None,
+                            not_cut_off: s.not_cut_off,
+                            ..Default::default()
+                        };
+                        super::options::reconcile_after_prompt_switch(&mut hosted);
+                        st.sessions.insert(s.key.clone(), hosted);
                         if let Some(mark) = s.pending_turn_mark.filter(|_| !suppressed && s.remembered) {
                             to_note_queue_and_mark.push((s.key.clone(), mark));
                         } else if persist_queue {
@@ -1804,50 +1803,52 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                         );
                     }
                 } else {
-                    let has_queued = s.pending_model.is_some() || s.pending_effort.is_some() || !priority_next.is_empty() || !handed_queue.is_empty();
-                    let has_flushable = s.pending_model.is_some() || s.pending_effort.is_some() || (!s.autonomous_busy && (!priority_next.is_empty() || !handed_queue.is_empty()));
                     let persist_queue = s.queue_dirty || !priority_next.is_empty() || !handed_queue.is_empty() || !s.returned.is_empty();
                     let pause = s.unflushed_pause;
                     let remembered = s.remembered;
                     let key = s.key.clone();
-                    st.sessions.insert(
-                        s.key,
-                        Hosted {
-                            account: h.account.clone(),
-                            id: s.id,
-                            cwd: s.cwd,
-                            loaded: s.loaded,
-                            held: s.held,
-                            close_after_turn: false,
-                            running: false,
-                            autonomous_busy: s.autonomous_busy,
-                            turn: None,
-                            prompt_id: None,
-                            since: s.since,
-                            note_seq: s.note_seq.max(s.since).max(pause.map_or(0, |(id, _)| id)),
-                            permissions: s.permissions,
-                            queue: handed_queue,
-                            priority_next,
-                            returned: s.returned,
-                            pending_model: s.pending_model,
-                            pending_effort: s.pending_effort,
-                            after_prompt_switch: if pause.is_some() { None } else { s.after_prompt_switch },
-                            dispatch_idle: has_queued && pause.is_none() && s.cut_off.is_none(),
-                            replaying: false,
-                            text: s.text,
-                            tool: s.tool,
-                            error: s.error,
-                            options: s.options,
-                            no_model: s.no_model,
-                            remembered,
-                            #[cfg(test)]
-                            remembered_file: s.remembered_file,
-                            cut_off: if pause.is_some() { None } else { s.cut_off },
-                            not_cut_off: s.not_cut_off.or_else(|| pause.map(|(_, at)| at)),
-                            unflushed_pause: pause,
-                            ..Default::default()
-                        },
-                    );
+                    let mut hosted = Hosted {
+                        account: h.account.clone(),
+                        id: s.id,
+                        cwd: s.cwd,
+                        loaded: s.loaded,
+                        held: s.held,
+                        close_after_turn: false,
+                        running: false,
+                        autonomous_busy: s.autonomous_busy,
+                        turn: None,
+                        prompt_id: None,
+                        since: s.since,
+                        note_seq: s.note_seq.max(s.since).max(pause.map_or(0, |(id, _)| id)),
+                        permissions: s.permissions,
+                        queue: handed_queue,
+                        priority_next,
+                        returned: s.returned,
+                        pending_model: s.pending_model,
+                        pending_effort: s.pending_effort,
+                        after_prompt_switch: if pause.is_some() { None } else { s.after_prompt_switch },
+                        dispatch_idle: false,
+                        replaying: false,
+                        text: s.text,
+                        tool: s.tool,
+                        error: s.error,
+                        options: s.options,
+                        no_model: s.no_model,
+                        remembered,
+                        #[cfg(test)]
+                        remembered_file: s.remembered_file,
+                        cut_off: if pause.is_some() { None } else { s.cut_off },
+                        not_cut_off: s.not_cut_off.or_else(|| pause.map(|(_, at)| at)),
+                        unflushed_pause: pause,
+                        ..Default::default()
+                    };
+                    super::options::reconcile_after_prompt_switch(&mut hosted);
+                    let has_queued = has_idle_work(&hosted);
+                    let has_flushable = hosted.pending_model.is_some()
+                        || hosted.pending_effort.is_some()
+                        || (!hosted.autonomous_busy && hosted.permissions.is_empty() && has_queued);
+                    hosted.dispatch_idle = has_queued && pause.is_none() && s.cut_off.is_none();
+                    st.sessions.insert(s.key, hosted);
                     if let Some((cancel_id, at)) = pause {
                         if remembered {
                             to_flush_pause.push((key.clone(), cancel_id, at));
@@ -8766,6 +8767,119 @@ done
         }
     }
 
+    #[test]
+    fn reusable_adapter_handover_promotes_orphaned_after_prompt_switch_when_bound_prompt_removed() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A: `queue::unqueue` removing bound prompt A while turn runs promotes A's switches before B.
+        {
+            let acct = "test-unqueue-promotes-orphan-after-prompt";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+            let msg_a = queue::make_as("Bound prompt A".into(), Some(queue::QueueAuthor::User));
+            let msg_b = queue::make_as("Surviving prompt B".into(), Some(queue::QueueAuthor::User));
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    running: true,
+                    queue: vec![msg_a.clone(), msg_b.clone()],
+                    after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
+                        Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }),
+                        Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "high".into() }),
+                    ),
+                    ..Default::default()
+                },
+            );
+            queue::unqueue(&key, &msg_a.id).unwrap();
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![msg_b.id.as_str()]);
+                assert_eq!(h.after_prompt_switch, None);
+                assert_eq!(h.pending_model.as_deref(), Some("sonnet"));
+                assert_eq!(h.pending_effort.as_deref(), Some("high"));
+            }
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+
+        // Part B: Reusable-adapter `take_over` where bound prompt A is absent and B survives promotes
+        // A's switches into `pending_model` / `pending_effort` so B runs with the promoted selection!
+        {
+            let acct = "test-reusable-takeover-promotes-orphan-after-prompt";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+            let turn_gate = dir.join("turn.gate");
+            let saw_turn = dir.join("saw.turn");
+            let log = dir.join("reusable-orphan.log");
+            let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"opus"},{"value":"sonnet"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+            let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"opus"},{"value":"sonnet"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+            let opts_high = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"opus"},{"value":"sonnet"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"medium"},{"value":"high"}]}]"#;
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) if echo "$line" | grep -q "Initial turn"; then : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; printf 'T0_DONE\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}") & else printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"; fi;; *'"value":"sonnet"'*) printf 'SET:sonnet\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"high"'*) printf 'SET:high\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+                saw_turn.display(),
+                turn_gate.display(),
+                log.display(),
+                log.display(),
+                log.display(),
+                opts_sonnet.replace('"', r#"\""#),
+                log.display(),
+                opts_high.replace('"', r#"\""#),
+            );
+            let ag = fake_adapter(acct, &script);
+            let msg_b = queue::make_as(crate::send::by_codealong("Surviving prompt B on reusable adapter"), Some(queue::QueueAuthor::Codealong));
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    options: serde_json::from_str(opts_opus).unwrap(),
+                    ..Default::default()
+                },
+            );
+            let a_cfg = super::super::tests::test_account(acct, "antigravity");
+            super::super::send(&a_cfg, &key, "Initial turn", None).unwrap();
+            assert!(wait_until(Duration::from_secs(5), || saw_turn.exists() && state().sessions[&key].prompt_id.is_some()));
+            super::super::set(&key, |h| {
+                h.queue = vec![msg_b.clone()];
+                h.after_prompt_switch = super::super::options::AfterPromptSwitch::from_slots(
+                    Some(super::super::options::BoundSwitch { prompt_id: "removed-prompt-a".into(), value: "sonnet".into() }),
+                    Some(super::super::options::BoundSwitch { prompt_id: "removed-prompt-a".into(), value: "high".into() }),
+                );
+            });
+
+            let (handed, _rec) = hand_over_with(|a| a == acct);
+            assert_eq!(handed.len(), 1, "adapter must be reusable for handover");
+            drop(ag);
+            assert_eq!(take_over_with(handed, true), 1);
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(h.after_prompt_switch, None, "orphaned switch promoted on reusable reattachment");
+                assert_eq!(h.pending_model.as_deref(), Some("sonnet"));
+                assert_eq!(h.pending_effort.as_deref(), Some("high"));
+            }
+
+            std::fs::write(&turn_gate, "go").unwrap();
+            assert!(wait_until(Duration::from_secs(5), || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 4)
+            }));
+            let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+            assert_eq!(lines.len(), 4, "expected T0_DONE, SET sonnet, SET high, PROMPT B: {lines:?}");
+            assert_eq!(lines[0], "T0_DONE");
+            assert_eq!(lines[1], "SET:sonnet");
+            assert_eq!(lines[2], "SET:high");
+            assert!(lines[3].contains("Surviving prompt B on reusable adapter"));
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+    }
+
     /// PR #493 review #5: `flush_queued_inner(..., false)` on an unloaded session preserves its
     /// `WaitingInit` registration (instead of erasing it via `FlushClaim::Skip`) and delivers
     /// exactly one prompt once init flushes deferred dispatches.
@@ -9393,5 +9507,62 @@ done
             drop(ag);
             super::super::tests::cleanup_session(acct, &key, &dir);
         }
+    }
+
+    #[test]
+    fn cleanup_settling_before_autonomous_turn_ends_keeps_loaded_prompt_parked_until_overlay_idle() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-cleanup-before-autonomous-idle-keeps-prompt-parked";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("auto-cleanup.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let msg = queue::make_as(crate::send::by_codealong("Prompt waits for autonomous idle after cleanup"), Some(queue::QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: false,
+                autonomous_busy: true,
+                autonomous_at: 1000,
+                queue: vec![msg],
+                ..Default::default()
+            },
+        );
+
+        // 1. Block cleanup and register waiting idle dispatch (creating the `Waiting` entry in map).
+        crate::procs::record_unverifiable_cleanup(acct);
+        assert!(!dispatch_idle_session(&key, None, None));
+        assert!(has_waiting_idle_dispatch(&key));
+
+        // 2. Cleanup settles FIRST while `autonomous_busy` is STILL true: prompt must stay parked!
+        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        on_cleanup_settled(acct);
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!log.exists(), "cleanup settlement must NOT launch prompt while autonomous_busy is true");
+        assert!(has_waiting_idle_dispatch(&key));
+
+        // 3. `overlay_at` observes harness idle -> clears `autonomous_busy` and dispatches prompt once!
+        let mut s = crate::fixtures::session("s1");
+        s.key = key.clone();
+        s.account = acct.into();
+        s.status = crate::model::Status::Idle;
+        s.turn_open = false;
+        super::super::overlay_at(&mut s, 2000, 2000);
+        assert!(wait_until(Duration::from_secs(5), || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Prompt waits for autonomous idle after cleanup"))
+        }));
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }

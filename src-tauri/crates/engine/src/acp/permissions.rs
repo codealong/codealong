@@ -183,7 +183,7 @@ pub(super) fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Valu
 /// call it asked about is aborted): it no longer waits on that answer, so the request goes, and
 /// is answered as cancelled, since JSON-RPC answers every request.
 pub(super) fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
-    let (withdrawn, sync) = {
+    let (withdrawn, sync, resume_idle) = {
         let mut st = state();
         if !current(&st, account, link) {
             return;
@@ -192,7 +192,8 @@ pub(super) fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
         let Some(at) = h.permissions.iter().position(|p| &p.rpc == rpc) else { return };
         let withdrawn = h.permissions.remove(at);
         let sync = h.running.then(|| (key.clone(), h.since));
-        (withdrawn, sync)
+        let resume_idle = !h.running && !h.autonomous_busy && h.permissions.is_empty() && super::handover::has_idle_work(h);
+        (withdrawn, sync, resume_idle)
     };
     if let Some((key, b)) = sync {
         sync_turn(&key, b);
@@ -200,6 +201,10 @@ pub(super) fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
     let _ = link.respond(rpc, withdrawn.called_off());
     notify(Change::Board);
     retire_if_stale(account);
+    if resume_idle {
+        let acct = account.to_string();
+        std::thread::spawn(move || super::handover::resume_unblocked_idle_dispatches(&acct));
+    }
 }
 
 /// The answers a permission request offers, in order.

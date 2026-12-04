@@ -440,6 +440,7 @@ fn enqueue_running_with(
                 mark_steering_superseded(h, new_pr_key.as_deref());
                 if let Some(old_id) = replaced_id.as_deref() {
                     rename_steer_anchor(h, old_id, &msg.id);
+                    super::options::reconcile_after_prompt_switch(h);
                 }
             }
             true
@@ -1207,6 +1208,7 @@ pub fn unqueue(key: &str, id: &str) -> Result<Unqueued> {
         };
         if let Some(pos) = h.queue.iter().position(|m| m.id == id) {
             h.queue.remove(pos);
+            super::options::reconcile_after_prompt_switch(h);
             h.queue_gen = h.queue_gen.wrapping_add(1);
             if !super::handover::has_idle_work(h) {
                 h.dispatch_idle = false;
@@ -2846,6 +2848,183 @@ done
         assert!(lines[1].starts_with("SET:") && lines[1].contains("\"value\":\"opus\""));
         assert!(lines[2].contains("Automated prompt survives cleanup+EOF"));
         drop(dead_ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn writable_adapter_exiting_after_parking_behind_cleanup_preserves_switch_and_prompt() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-writable-exit-after-park-preserves-work";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        // Live WRITABLE adapter stays open until `exit_gate` is written.
+        let exit_gate = dir.join("exit.gate");
+        let live_ag = super::super::tests::stand_in(
+            acct,
+            &format!("while [ ! -f '{}' ]; do sleep 0.02; done", exit_gate.display()),
+            &dir,
+        );
+        assert!(live_ag.client.is_writable());
+
+        let repl_log = dir.join("repl-after-writable-exit.log");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let repl_script = dir.join("repl.sh");
+        std::fs::write(
+            &repl_script,
+            format!(
+                r#"#!/bin/sh
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"agentCapabilities\":{{\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}" ;;
+        *'"method":"session/resume"'*) printf 'RESUME\n' >> '{log}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}" ;;
+        *'"method":"session/set_config_option"'*) printf 'SET:%s\n' "$line" >> '{log}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_opus}}}}}" ;;
+        *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{log}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}" ;;
+    esac
+done
+"#,
+                log = repl_log.display(),
+                opts = opts.replace('"', r#"\""#),
+                opts_opus = opts_opus.replace('"', r#"\""#),
+            ),
+        )
+        .unwrap();
+        let a_cfg = super::super::tests::test_account_with_acp(acct, "antigravity", &format!("sh '{}'", repl_script.display()));
+
+        let auto_q = make_as(crate::send::by_codealong("Prompt survives writable adapter exit after park"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                pending_model: Some("opus".into()),
+                queue: vec![auto_q],
+                remembered: true,
+                remembered_file: Some(hosted_path),
+                ..Default::default()
+            },
+        );
+
+        // 1. Park dispatch while adapter is still writable and cleanup is blocked (`loaded`/`held` stay true).
+        crate::procs::record_unverifiable_cleanup(acct);
+        flush_queued_with_lookup(live_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        {
+            let h = &state().sessions[&key];
+            assert!(h.loaded && h.held, "writable adapter keeps loaded/held while parked");
+            assert!(super::super::handover::has_waiting_idle_dispatch(&key));
+        }
+
+        // 2. Now the writable adapter exits (`let_go_session` runs): waiting work must survive!
+        std::fs::write(&exit_gate, "go").unwrap();
+        super::super::tests::wait_until("writable adapter exited and detached", 5, || !state().agents.contains_key(acct));
+        {
+            let h = &state().sessions[&key];
+            assert!(!h.loaded && !h.held);
+            assert_eq!(h.queue.len(), 1, "let_go_session must preserve parked waiting automated prompt");
+            assert_eq!(h.pending_model.as_deref(), Some("opus"), "let_go_session must preserve parked waiting switch");
+        }
+
+        // 3. Cleanup settles -> replacement adapter resumes, applies opus, and receives prompt once!
+        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        super::super::handover::on_cleanup_settled(acct);
+        super::super::tests::wait_until("replacement delivers switch + prompt once", 10, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&repl_log).is_ok_and(|s| s.lines().count() >= 3)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&repl_log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 3, "expected RESUME, SET opus, PROMPT once: {lines:?}");
+        assert_eq!(lines[0], "RESUME");
+        assert!(lines[1].starts_with("SET:") && lines[1].contains("\"value\":\"opus\""));
+        assert!(lines[2].contains("Prompt survives writable adapter exit after park"));
+        drop(live_ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn loaded_session_with_open_permission_parks_queued_prompt_until_resolved_and_idle() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-loaded-open-permission-parks-prompt";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("perm-park.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; *'"id":77'* ) printf 'PERM_ANSWERED\n' >> '{}';; esac; done"#,
+            log.display(),
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let msg = make_as(crate::send::by_codealong("Prompt waits for permission + idle"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: false,
+                permissions: vec![super::super::permissions::Permission {
+                    rpc: serde_json::json!(77),
+                    tool_call: "tc-77".into(),
+                    label: "Bash".into(),
+                    input: None,
+                    options: vec![super::super::permissions::Offered {
+                        id: "allow".into(),
+                        kind: "allow_once".into(),
+                        name: "Allow".into(),
+                    }],
+                    plan: false,
+                    answering: false,
+                    asked_at: 1000,
+                    form: None,
+                }],
+                queue: vec![msg],
+                ..Default::default()
+            },
+        );
+
+        // Pre-init flush + init must park while the open permission is waiting on the user.
+        flush_queued_inner(ag.clone(), key.clone(), None, false);
+        assert_eq!(
+            super::super::handover::flush_deferred_idle_dispatches_with(|a| a == acct, |_, _| Err(anyhow!("no lookup"))),
+            0
+        );
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        assert!(!log.exists(), "no prompt may be sent while permission is open");
+        assert!(super::super::handover::has_waiting_idle_dispatch(&key));
+
+        // Answer permission -> enters autonomous work; prompt still waits until overlay observes idle.
+        super::super::permissions::answer(&key, "tc-77", codealong_peer::api::Answer::Allow).unwrap();
+        assert!(state().sessions[&key].permissions.is_empty());
+        assert!(state().sessions[&key].autonomous_busy);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        assert!(!std::fs::read_to_string(&log).unwrap_or_default().contains("PROMPT:"), "must wait for autonomous turn after permission answer");
+
+        // Overlay observes harness idle -> clears autonomous_busy and dispatches the queued prompt once!
+        let mut s = crate::fixtures::session("s1");
+        s.key = key.clone();
+        s.account = acct.into();
+        s.status = crate::model::Status::Idle;
+        s.turn_open = false;
+        let scan_after = state().sessions[&key].autonomous_at + 10;
+        super::super::overlay_at(&mut s, scan_after, scan_after);
+        super::super::tests::wait_until("queued prompt sent once after permission resolved and idle", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Prompt waits for permission + idle"))
+        });
+        let prompts: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().filter(|l| l.starts_with("PROMPT:")).map(str::to_string).collect();
+        assert_eq!(prompts.len(), 1);
+        drop(ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }

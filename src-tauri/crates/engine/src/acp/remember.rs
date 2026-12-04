@@ -388,10 +388,11 @@ pub(super) fn reconcile_unflushed_switches_locked(_sync: &SyncGuard, key: &str) 
                 after.and_then(|a| a.effort_target()).map(|(id, v)| (id.to_string(), v.to_string())),
                 h.turn_switch_err.clone(),
                 h.dispatch_idle,
+                h.unflushed_queue,
             )
         })
     };
-    let Some((pending_model, pending_effort, after_model, after_effort, turn_switch_err, dispatch_idle)) = live else {
+    let Some((pending_model, pending_effort, after_model, after_effort, turn_switch_err, dispatch_idle, unflushed_queue)) = live else {
         return;
     };
     let mut map = unflushed_queues().lock().unwrap_or_else(|e| e.into_inner());
@@ -408,7 +409,8 @@ pub(super) fn reconcile_unflushed_switches_locked(_sync: &SyncGuard, key: &str) 
     };
     q.turn_switch_err = turn_switch_err;
     q.dispatch_idle_priority = dispatch_idle;
-    let empty = q.queue.is_empty()
+    let empty = !unflushed_queue
+        && q.queue.is_empty()
         && q.priority_next.is_empty()
         && q.returned.is_empty()
         && q.clear_turn_began.is_none()

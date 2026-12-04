@@ -177,11 +177,30 @@ pub(in crate::acp) fn attach_idle_dispatch_turn(key: &str, turn: &Claim) {
     }
 }
 
-pub(in crate::acp) fn clear_active_idle_dispatch_for_turn(key: &str, turn: &Claim) {
+pub(in crate::acp) fn clear_active_idle_dispatch_for_turn(key: &str, turn: &Claim) -> bool {
     let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
     let matches = map.get(key).is_some_and(|d| matches!(&d.phase, DispatchPhase::Running { turn: Some(t), .. } if t.is(turn)));
     if matches {
         map.remove(key);
+    }
+    matches
+}
+
+pub(in crate::acp) fn has_waiting_idle_dispatch(key: &str) -> bool {
+    idle_dispatches()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .is_some_and(|d| !d.carried_by_handover && matches!(d.phase, DispatchPhase::Waiting))
+}
+
+/// Transitions `key`'s dispatch record to `DispatchPhase::Waiting` while holding `state()`
+/// (used when a loaded switch worker finishes options while an autonomous turn or permission holds
+/// a remaining queued prompt).
+pub(in crate::acp) fn park_waiting_idle_dispatch_locked(key: &str, h: &mut Hosted) {
+    let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+    if !map.get(key).is_some_and(|d| d.carried_by_handover) {
+        park_waiting_dispatch(&mut map, key, h, None);
     }
 }
 
@@ -273,7 +292,7 @@ fn evaluate_idle_dispatch_locked(
         map.remove(key);
         return IdleAction::None;
     }
-    if only_if_marked && !map.contains_key(key) && (!h.dispatch_idle || h.autonomous_busy) {
+    if only_if_marked && !map.contains_key(key) && !h.dispatch_idle {
         return IdleAction::None;
     }
     if h.teardown.is_active() {
@@ -287,13 +306,11 @@ fn evaluate_idle_dispatch_locked(
     if !cur_writable && (h.loaded || h.held) && !h.autonomous_busy && h.permissions.is_empty() {
         (h.loaded, h.held, h.close_after_turn) = (false, false, false);
     }
-    if h.autonomous_busy && (!h.loaded || !cur_writable || (h.pending_model.is_none() && h.pending_effort.is_none())) {
-        h.dispatch_idle = true;
-        map.remove(key);
-        return IdleAction::None;
-    }
+    let has_pending_switch = h.pending_model.is_some() || h.pending_effort.is_some();
+    let autonomous_or_perm_blocks = (h.autonomous_busy || !h.permissions.is_empty())
+        && (!h.loaded || !cur_writable || !has_pending_switch);
     let notify_ready = notify_override.unwrap_or_else(|| crate::acp::NOTIFY.get().is_some());
-    if h.loading > 0 || h.cancelling > 0 || is_cleanup_blocked(&account) || !notify_ready {
+    if autonomous_or_perm_blocks || h.loading > 0 || h.cancelling > 0 || is_cleanup_blocked(&account) || !notify_ready {
         park_waiting_dispatch(map, key, h, lookup);
         return IdleAction::None;
     }
@@ -651,7 +668,7 @@ pub(in crate::acp) fn pending_idle_dispatch_keys(pick: impl Fn(&str) -> bool) ->
                 && !d.carried_by_handover
                 && pick(&d.account)
                 && !is_cleanup_blocked(&d.account)
-                && st.sessions.get(*k).is_some_and(|h| !h.teardown.is_active())
+                && st.sessions.get(*k).is_some_and(|h| !h.teardown.is_active() && !h.autonomous_busy && h.permissions.is_empty())
         })
         .map(|(k, _)| k.clone())
         .collect()
@@ -1004,7 +1021,7 @@ fn claim_cold_work(
         h.cut_off.is_none()
             && h.unflushed_pause.is_none()
             && !h.running
-            && (h.teardown == TearDown::Closing || h.loading > 0 || h.cancelling > 0)
+            && (h.teardown == TearDown::Closing || h.autonomous_busy || !h.permissions.is_empty() || h.loading > 0 || h.cancelling > 0)
     }) || is_cleanup_blocked(account)
         || !notify_ready;
     if should_park {

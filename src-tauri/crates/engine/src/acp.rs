@@ -189,10 +189,11 @@ struct Hosted {
     /// Unsent user prompts returned to the reply box when a turn stopped or failed (`acp/queue.rs`).
     returned: Vec<QueuedMessage>,
     /// Model and effort switches requested while a turn ran, applied once it ends, plus
-    /// `switch_gen` and in-flight idle target `(gen, value)` per slot (`options.rs`).
+    /// `switch_gen`, `applied_switch_gen`, and in-flight idle target `(gen, value)` (`options.rs`).
     pending_model: Option<String>,
     pending_effort: Option<String>,
     switch_gen: u64,
+    applied_switch_gen: u64,
     idle_switch_target: (Option<(u64, String)>, Option<(u64, String)>),
     /// Idle switches claimed by `Begin::Start` (before prompt), queued after-prompt switches from
     /// handover recovery, whether a switch RPC is active, and whether this turn is a switch worker.
@@ -661,7 +662,7 @@ fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, 
     let mut queue_changed = h.unflushed_queue | remember::has_unflushed_queue(&claim.key) | steer::flush_steer_recovery(h);
     let timed_out_steer_id = if h.running {
         let (now, mut suppress_err) = (now_ms(), false);
-        if let Some(turn) = claim.turn { (stopped_before_send, mark, keep_cut_queue, suppress_err) = detach_running_turn(h, turn, waiting, verified, preserve_cut_queue, now); }
+        if let Some(turn) = claim.turn { handover::clear_active_idle_dispatch_for_turn(&claim.key, &turn); (stopped_before_send, mark, keep_cut_queue, suppress_err) = detach_running_turn(h, turn, waiting, verified, preserve_cut_queue, now); }
         let timed_out = h.superseded.take().and_then(|s| s.timed_out_steer_id());
         (h.prompt_id, h.running, h.since) = (None, false, now);
         if !suppress_err { h.error = Some("Its agent stopped.".into()); }
@@ -675,14 +676,11 @@ fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, 
         h.superseded.take().and_then(|s| s.timed_out_steer_id())
     };
     h.permissions.clear();
-    if !keep_cut_queue && stopped_before_send { queue_changed |= queue::return_all(h).0; }
-    else {
-        if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.is_none()) { h.starting_prompt = None; }
-        queue_changed |= if keep_cut_queue { !h.queue.is_empty() || !h.priority_next.is_empty() } else { queue::return_waiting(h).0 };
-    }
+    let keep_work = keep_cut_queue || (!h.running && !was_autonomous && !waiting && h.cut_off.is_none() && h.unflushed_pause.is_none() && handover::has_waiting_idle_dispatch(&claim.key));
+    if !keep_work && stopped_before_send { queue_changed |= queue::return_all(h).0; } else { if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.is_none()) { h.starting_prompt = None; } queue_changed |= if keep_work { !h.queue.is_empty() || !h.priority_next.is_empty() } else { queue::return_waiting(h).0 }; }
     if let Some(steer_id) = timed_out_steer_id { queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None); }
     (h.inherited_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.idle_switch_target) = ((None, None), false, false, None, (None, None));
-    if !keep_cut_queue { (h.pending_model, h.pending_effort, h.after_prompt_switch) = (None, None, None); }
+    if !keep_work { (h.pending_model, h.pending_effort, h.after_prompt_switch) = (None, None, None); }
     (claim.key, mark, queue_changed)
 }
 
@@ -1821,6 +1819,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
     let live_agent = st.agents.get(&account).filter(|ag| !ag.client.is_closed()).cloned();
     let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
     if h.turn.as_ref().is_some_and(Claim::stop) {
+        if let Some(t) = h.turn.as_ref() { handover::clear_active_idle_dispatch_for_turn(key, t); }
         let stopped_cut = h.recovering_cut.take();
         let at = now_ms();
         let cancel_id = next_note_id(h, stopped_cut.map_or(at, |old_cut| at.max(old_cut.saturating_add(1))));
@@ -1829,9 +1828,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
         h.cancel_gen = h.cancel_gen.wrapping_add(1);
         let queue_changed = queue::return_all(h).0;
         h.not_cut_off = Some(h.not_cut_off.map_or(at, |was| was.max(at)));
-        if stopped_cut.is_some() {
-            h.unflushed_pause = Some((cancel_id, at));
-        }
+        if stopped_cut.is_some() { h.unflushed_pause = Some((cancel_id, at)); }
         let asked = live_agent.filter(|_| h.autonomous_busy || !h.permissions.is_empty()).map(|ag| {
             h.cancelling += 1;
             CancelAsked { ag, id: h.id.clone(), permissions: std::mem::take(&mut h.permissions), cancel_id, at }
