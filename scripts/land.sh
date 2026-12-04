@@ -31,12 +31,15 @@
 #      you've rebased it, replacing what this script itself pushed there before and nothing
 #      else.
 #   3. It opens the branch's pull request, or takes the one that's open for it (of this
-#      repository's own branch; not one someone has set to merge by itself), and, once that
-#      has passed its own run of CI, puts it in the queue as the commit pushed here and no
-#      other. One that's in the queue already, as a commit this branch adds to (a review's
-#      fixes, committed on top), is taken out of it first: GitHub takes no push to a queued
-#      pull request's branch, and the queue would land what it has without them. It's queued
-#      again as the new commit, its checks run again. One queued as a commit this branch
+#      repository's own branch; not one someone has set to merge by itself). For code changes
+#      without --reviewed-by/--no-review/--no-wait, when Codealong's own-PR review is active, it
+#      waits for the first review pass before queueing: if changes are requested, it stops before
+#      the merge queue so fixes land on the same pull request in one CI run. Otherwise, once the
+#      pull request has passed its own run of CI, it puts it in the queue as the commit pushed
+#      here and no other. One that's in the queue already, as a commit this branch adds to (a
+#      review's fixes, committed on top), is taken out of it first: GitHub takes no push to a
+#      queued pull request's branch, and the queue would land what it has without them. It's
+#      queued again as the new commit, its checks run again. One queued as a commit this branch
 #      doesn't have isn't touched. CI leaves a pull request this opened to
 #      the queue's run (it knows it by a line of its description), so nothing runs twice and
 #      its own run is moments. The queue writes the commits on top of main (a rebase, no merge
@@ -403,6 +406,124 @@ open_pull_request() {
 link_pull_request() {
   command -v codealong >/dev/null 2>&1 || return 0
   codealong pr link "$1" --session me >/dev/null 2>&1 || true
+}
+
+# Waits for Codealong's automatic own-PR review of `$head` before entering main's merge queue, so
+# blocking findings are fixed on the same PR before burning a CI run or spawning a follow-up PR.
+# Skipped for non-code changes, when --reviewed-by / --no-review / --no-wait is passed, when
+# CODEALONG_LAND_NO_REVIEW=1, when `codealong` isn't running or doesn't auto-review this PR, or
+# when the PR already completed a review round on an earlier commit (at most one pre-queue gate
+# per PR). Fails open on timeout so a stuck reviewer never blocks landing.
+wait_review() {
+  local number="$1" plan_words
+  [ -z "$reviewed" ] && [ -z "$unreviewed" ] && [ "$no_wait" = 0 ] && [ "${CODEALONG_LAND_NO_REVIEW:-0}" = 0 ] || return 0
+  command -v codealong >/dev/null 2>&1 || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  changed "$head" "$main_at" || return 0
+  plan_words="$(plan_of <"$list")" || return 0
+  case " $plan_words " in *" code "*) ;; *) return 0 ;; esac
+
+  local began=$SECONDS start_wait="${CODEALONG_LAND_REVIEW_START:-90}" max_wait="${CODEALONG_LAND_REVIEW_WAIT:-900}"
+  local said=0 out status parsed kind stage rhead suggests rounds sent_to note send_wait
+  while :; do
+    out="$(codealong pr show "$pr_url" --json 2>"$log")"
+    status=$?
+    if [ "$status" != 0 ] || [ -z "$out" ]; then
+      if grep -q "doesn't read" "$log" 2>/dev/null && [ $((SECONDS - began)) -lt "$start_wait" ]; then
+        if [ "$said" = 0 ]; then
+          echo "Pull request #$number ($pr_url): waiting for agent review before queueing…"
+          said=1
+        fi
+        pause
+        continue
+      fi
+      return 0
+    fi
+    parsed="$(printf '%s' "$out" | python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("none")
+    sys.exit(0)
+ar = d.get("autoReview")
+if not isinstance(ar, dict):
+    print("none")
+    sys.exit(0)
+sep = "\x1f"
+def clean(v):
+    return str(v or "").replace(sep, " ").replace("\n", " ").replace("\r", " ")
+print(sep.join([
+    "ok",
+    clean(ar.get("stage")),
+    clean(ar.get("head")),
+    clean(ar.get("suggests")),
+    str(ar.get("rounds") or 0),
+    clean(ar.get("sent")),
+    clean(ar.get("note")),
+]))
+' 2>/dev/null)" || return 0
+    IFS=$'\x1f' read -r kind stage rhead suggests rounds sent_to note <<EOF
+$parsed
+EOF
+    # PR is listed on the board without autoReview: own-PR automatic review is off for it.
+    [ "$kind" = ok ] || return 0
+    # Already completed at least one review round on an earlier commit (author addressed round 1
+    # and pushed a follow-up commit): queue immediately rather than blocking a second time.
+    if [ "$rhead" != "$head" ] && [ "${rounds:-0}" -ge 1 ] && [ "$stage" != queued ] && [ "$stage" != reviewing ]; then
+      return 0
+    fi
+    if [ "$rhead" != "$head" ] || [ "$stage" = queued ] || [ "$stage" = reviewing ]; then
+      if [ "$said" = 0 ]; then
+        echo "Pull request #$number ($pr_url): waiting for agent review of $(short "$head") before queueing…"
+        said=1
+      fi
+      if [ $((SECONDS - began)) -ge "$max_wait" ]; then
+        echo "Agent review of pull request #$number didn't finish within ${max_wait}s; queueing anyway."
+        return 0
+      fi
+      pause
+      continue
+    fi
+    if [ "$stage" = kept ] && [ "$suggests" = request-changes ]; then
+      # If Codealong paused automatic handback (e.g. session cap hit), don't block landing.
+      if [ -z "$sent_to" ] && [ -n "$note" ]; then
+        echo "Pull request #$number: $note Proceeding to queue."
+        return 0
+      fi
+      # Wait briefly for Job::Send to deliver the review file to the session before exiting.
+      if [ -z "$sent_to" ] && [ $((SECONDS - began)) -lt "$max_wait" ]; then
+        send_wait=$((SECONDS + ${CODEALONG_LAND_SEND_WAIT:-30}))
+        while [ "$SECONDS" -lt "$send_wait" ]; do
+          pause
+          out="$(codealong pr show "$pr_url" --json 2>/dev/null)" || break
+          parsed="$(printf '%s' "$out" | python3 -I -c '
+import json, sys
+sep = "\x1f"
+def clean(v):
+    return str(v or "").replace(sep, " ").replace("\n", " ").replace("\r", " ")
+try:
+    ar = json.load(sys.stdin).get("autoReview") or {}
+    print(clean(ar.get("sent")) + sep + clean(ar.get("note")))
+except Exception:
+    print(sep)
+' 2>/dev/null)"
+          IFS=$'\x1f' read -r sent_to note <<EOF
+$parsed
+EOF
+          [ -z "$sent_to" ] && [ -z "$note" ] || break
+        done
+        if [ -z "$sent_to" ] && [ -n "$note" ]; then
+          echo "Pull request #$number: $note Proceeding to queue."
+          return 0
+        fi
+      fi
+      echo "Agent review requested changes on pull request #$number ($pr_url) at $(short "$head"), so it wasn't queued yet." >&2
+      echo "Fix what holds up on this branch, commit, and run scripts/land.sh again (or pass --reviewed-by \"<agent>\" if nothing holds up)." >&2
+      exit 4
+    fi
+    return 0
+  done
 }
 
 # Where a pull request stands, as seven words: its state (OPEN, MERGED, CLOSED), its place in
@@ -1059,6 +1180,7 @@ main() {
   fi
   pr_url="https://github.com/$repo/pull/$number"
   link_pull_request "$pr_url"
+  wait_review "$number"
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   # Noted before it's queued, so a landing that reached GitHub is always one this can take up
   # again; taken back when it turns out not to have been queued.

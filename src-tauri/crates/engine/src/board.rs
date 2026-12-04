@@ -2042,7 +2042,9 @@ mod tests {
                     submitted: None,
                     by_hand: false,
                     from: None,
+                    diff_hash: None,
                 }],
+                origin: None,
             },
         );
         // An old finished review from another removed worktree must not come back.
@@ -2062,7 +2064,9 @@ mod tests {
                     submitted: None,
                     by_hand: false,
                     from: None,
+                    diff_hash: None,
                 }],
+                origin: None,
             },
         );
 
@@ -2147,7 +2151,9 @@ mod tests {
                     submitted: None,
                     by_hand: false,
                     from: None,
+                    diff_hash: None,
                 }],
+                origin: None,
             },
         );
         let pending_new = Session {

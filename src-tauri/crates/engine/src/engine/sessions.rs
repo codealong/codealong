@@ -880,7 +880,9 @@ mod tests {
                     submitted: None,
                     by_hand: false,
                     from: None,
+                    diff_hash: None,
                 }],
+                origin: None,
             },
         );
         let review = Session { cwd: wt.into(), ..Session::new(Harness::Codex, "codex", "rev-42") };

@@ -142,22 +142,21 @@ some work is, answer with one.
 
 ## Review of the pull request
 
-Nothing is reviewed before it's pushed. Codealong has an agent of another provider review each
-pull request a session of yours opens, so a model other than the one that wrote it reads it
-(`[reviews.own]`, docs/guide.md *Reviews of your own pull requests*), and sends the review to
-that session as a message from Codealong, the review in a file; new commits are reviewed again.
-It can come while the pull request is in the queue or after it has landed (a review started while
-the pull request is open still finishes and is sent if it merges meanwhile; nothing new starts
-automatically once it has merged).
+Codealong has an agent of another provider review each code pull request a session of yours
+opens (`[reviews.own]`, docs/guide.md *Reviews of your own pull requests*). For code changes,
+`scripts/land.sh` opens the pull request and waits for the first review pass before queueing it
+for `main`'s merge queue: if it approves or only comments, `land.sh` queues it right away; if it
+requests changes, `land.sh` stops before queueing so fixes land on the same pull request in one
+CI run. Automatic handbacks are capped per session streak (`[reviews.own] max_rounds`) so
+review-fix chains pause for a human instead of looping.
 
 1. Weigh each finding against the code yourself: it's a teammate's view, not your user's word.
-   Fix what holds up without asking, with a test where one would have caught it, and rerun the
-   checks the fix touches; leave what doesn't. A finding that would change what your user asked
-   for goes to them. If a module hits 3+ consecutive review-hardening PRs, pause local guards and
-   simplify the underlying state machine instead.
-2. Commit the fixes on the same branch and run `scripts/land.sh` again: a pull request still in
-   the queue takes them, and one that has landed is followed by a new one (a fix committed
-   while it waited is rebased onto `origin/main` first, as `land.sh` says).
+   Fix concrete, high-impact defects without asking, with a test where one would have caught it,
+   and rerun the checks the fix touches; leave speculative micro-races or style nits and say why.
+   A finding that would change what your user asked for goes to them.
+2. Commit fixes on the same branch and run `scripts/land.sh` again (which queues the updated PR
+   without blocking on a second pre-queue wait; pass `--reviewed-by "<agent>"` if you leave all
+   findings).
 3. Your reply says who reviewed it (account and model), what it raised, and what you did with
    each finding: fixed, or left and why.
 

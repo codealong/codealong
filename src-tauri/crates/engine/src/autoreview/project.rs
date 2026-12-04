@@ -8,6 +8,33 @@ pub(super) fn end(r: &mut Round, stage: ReviewStage, note: Option<String>, now: 
     r.ended_at = Some(now);
 }
 
+/// Records the parts returned when a review round starts, storing its normalized `diff_hash` so
+/// pure rebases onto a newer base commit can skip redundant re-reviews.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn record_started(t: &mut Tracked, pr: &PrItem, head: &str, by_hand: bool, seat: &Seat, parts: Vec<Part>, diff_hash: Option<String>, now: i64) -> Result<(), Said> {
+    for p in &parts {
+        if let Some(s) = &p.session {
+            t.sessions.insert(p.who.clone(), s.clone());
+        }
+    }
+    let failed: Vec<String> = parts.iter().filter(|p| p.state == PartState::Failed).map(|p| p.note.clone().unwrap_or_else(|| "it didn't start".into())).collect();
+    let none = failed.len() == parts.len();
+    let after = t.rounds.last().filter(|r| r.head == head && r.errored()).map(|r| after_error(r, seat.instead_of.as_deref()));
+    let mut r = Round::new(head, if none { ReviewStage::Failed } else { ReviewStage::Reviewing }, now);
+    let said = if none {
+        r.note = Some(failed.join(" "));
+        Err(Said { text: format!("Codealong couldn't start a review of {}: {}", pr.key, failed.join("; ")), again: Some(pr.key.clone()) })
+    } else {
+        r.note = after;
+        Ok(())
+    };
+    r.parts = parts;
+    r.by_hand = by_hand;
+    r.diff_hash = diff_hash;
+    t.rounds.push(r);
+    said
+}
+
 /// The PR each session reviews, by the session's key: every session a round of a PR's reviews
 /// asked, and the one kept for its next round; and among `sessions`, one no round holds whose
 /// first prompt opens as a review of a PR here does, started since its first round

@@ -162,7 +162,7 @@ pub fn path() -> PathBuf {
 const WHAT: &str = "a list of reviews";
 
 /// How many rounds run at once, at most.
-const AT_ONCE: usize = 2;
+const AT_ONCE: usize = 4;
 /// How long a round's working reviewer can go without writing anything before its round stops
 /// holding one of the `AT_ONCE` places (`Part::silent`). It keeps its round: it may be at a long
 /// command, or at a prompt its records don't show, as Cursor's command line writes nothing while
@@ -224,6 +224,9 @@ const MADE_WAY: &str = "New commits came in before it was done, so it's left for
 /// Why a review of a PR of yours isn't handed back: it found nothing that needs fixing (`clean`).
 const NOTHING_TO_RAISE: &str = "It found nothing to raise, so it isn't sent.";
 
+/// Why a round was skipped because its normalized patch content matched the last reviewed commit.
+const UNCHANGED_DIFF: &str = "Skipped: the diff didn't change since the last reviewed commit (rebase only).";
+
 /// Why a round ended when automatic reviews were turned off mid-flight: benign, not a reviewer
 /// failure (`failure_streak_notices`).
 const TURNED_OFF: &str = "Automatic reviews were turned off before it was done.";
@@ -248,7 +251,7 @@ const SUBMITS_WITHIN_MS: i64 = 2 * 60_000;
 /// What the reviewer is called when config.toml names no account: the one Auto would start.
 pub const AUTO: &str = "auto";
 /// What a reviewer is told to do when `[reviews] prompt` doesn't say (Settings shows it to edit).
-pub const INSTRUCTIONS: &str = "Look for bugs, security and data risks, missing tests, and anything that doesn't do what the PR says it does. Read the code around the changes too, and raise where they don't fit it in a way that will cost whoever works on it next: something put where the codebase doesn't keep that kind of thing, or reaching across a boundary it keeps; a way of doing things other than the one the code around it holds to, or than the repo's written rules (a CLAUDE.md, AGENTS.md or contributing guide) ask for; something the codebase already has, written again; a tiny file peeled off only to dodge a file-length limit rather than a cohesive part; silent data-loss or concurrency traps (non-atomic or unlocked writes, overwriting corrupt files, blocking I/O on a UI thread, or test guards that fail across crate boundaries); and more machinery than the change needs. Leave out differences of taste that no rule of the repo's settles, praise and a summary of the PR, and if you find nothing worth raising, say so in a sentence.";
+pub const INSTRUCTIONS: &str = "Focus on concrete, merge-blocking defects: real bugs, security or data-loss risks, broken requirements, missing tests for changed behavior, and clear violations of written repo rules (CLAUDE.md, AGENTS.md, contributing guides) or architectural boundaries (wrong module, duplicate mechanism, unlocked/non-atomic shared-file writes, blocking UI-thread I/O, or limit-dodging tiny files). Cap blocking findings at the 5 highest-impact issues. Apply proportionality: do not request extra locks, state flags, or scaffolding for speculative multi-thread micro-races when the trigger is theoretical or the fix adds more complexity than the risk justifies — note advisory or architectural concerns under `Verdict: comment` instead. Leave out differences of taste, praise, and a summary of the PR; if nothing blocks merge, say so in a sentence.";
 
 /// What the reviewer is told to do: `[reviews] prompt`, else `INSTRUCTIONS`.
 pub fn instructions(cfg: &ReviewsCfg) -> &str {
@@ -502,12 +505,16 @@ pub struct Round {
     /// machine's as your machines weigh them (`shared_review`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// Normalized SHA-256 fingerprint of the PR diff this round reviewed (`diff_fingerprint`), so
+    /// pure rebases onto a newer base commit skip redundant re-reviews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_hash: Option<String>,
 }
 
 impl Round {
     fn new(head: &str, stage: ReviewStage, at: i64) -> Round {
         let ended_at = (stage != ReviewStage::Reviewing).then_some(at);
-        Round { head: head.to_string(), stage, at, ended_at, comment: None, note: None, parts: Vec::new(), sent: None, submitted: None, by_hand: false, from: None }
+        Round { head: head.to_string(), stage, at, ended_at, comment: None, note: None, parts: Vec::new(), sent: None, submitted: None, by_hand: false, from: None, diff_hash: None }
     }
 
     /// It ended because its reviewer's turn stopped with an error (`ERRORED`).
@@ -571,6 +578,10 @@ pub struct Tracked {
     /// Oldest first: the last is where it stands.
     #[serde(default)]
     pub rounds: Vec<Round>,
+    /// Primary session key on this machine for an own PR (`own::note_origin`), so clean approvals
+    /// reset consecutive-handback streaks (`own::session_send_capped`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 impl Tracked {
@@ -603,6 +614,11 @@ impl Tracked {
     /// didn't get done read nothing to start from.
     fn done_head(&self) -> Option<&str> {
         self.rounds.iter().rev().find(|r| matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept)).map(|r| r.head.as_str())
+    }
+
+    /// Normalized diff fingerprint of the latest completed review round (`diff_fingerprint`).
+    fn last_done_diff_hash(&self) -> Option<&str> {
+        self.rounds.iter().rev().find(|r| matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept)).and_then(|r| r.diff_hash.as_deref())
     }
 
     /// Takes its latest round up again in the session it gave up on, which went on after: the
@@ -800,8 +816,9 @@ fn review_seat(board: &Board, pr: &PrItem, mut seat: Seat, by_hand: bool) -> Opt
 pub enum Job {
     /// Start a round at `head`, asking `seat`. `since`: the commit the PR's last review that got
     /// done was of. `by_hand`: asked for with Review with… (`review_now`), which needs no
-    /// `[reviews] auto` and reviews a commit again.
-    Review { pr: PrItem, head: String, since: Option<String>, seat: Seat, by_hand: bool },
+    /// `[reviews] auto` and reviews a commit again. `prev_diff_hash`: normalized diff fingerprint
+    /// of the latest completed round, to skip pure rebases.
+    Review { pr: PrItem, head: String, since: Option<String>, prev_diff_hash: Option<String>, seat: Seat, by_hand: bool },
     /// The round's part `part` ended its turn in `session`: read the review it wrote after `at`.
     Read { pr: PrItem, head: String, part: usize, session: String, at: i64 },
     /// The round's part `part` was cut off partway in `session`: tell it to carry on, on `model`
@@ -847,6 +864,10 @@ impl Job {
 pub enum Went {
     /// A round is under way: the reviewer's part, asked or not.
     Started(Vec<Part>),
+    /// Like `Started`, with the normalized diff fingerprint of the commit being reviewed.
+    StartedDiff { parts: Vec<Part>, diff_hash: String },
+    /// Skipped before starting a reviewer: the normalized diff matched the last reviewed commit.
+    UnchangedDiff(String),
     /// Nothing was started, and why.
     NotStarted(String),
     /// Nothing was started because GitHub couldn't be reached to read the PR, and why
@@ -1295,7 +1316,7 @@ fn waits_to_be_allowed(s: &Session) -> bool {
 /// unread, and its PR's author waited on it (2026-11-12). A round stuck while the PR moved on,
 /// its reviewer neither at work nor done, ends, for the next, once what its reviewer waits on has
 /// been offered to its harness to allow.
-fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, verify_on: bool, now: i64) -> Next {
+fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, cfg: &ReviewsCfg, now: i64) -> Next {
     let working = |k: &str| board.session(k).is_some_and(|(_, s)| s.status == Status::Working);
     let to_allow = |k: &str| board.session(k).is_some_and(|(_, s)| waits_to_be_allowed(s));
     let ended = |p: &Part| p.session.as_deref().and_then(|k| board.session(k)).is_some_and(|(_, s)| turn_ended(s, p.at));
@@ -1360,7 +1381,7 @@ fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, ver
     }
     if let Some((i, p)) = r.parts.iter().enumerate().find(|(_, p)| p.state == PartState::Done) {
         let review = p.review.clone().unwrap_or_default();
-        if verify_on && !p.verified && !clean(&review) {
+        if cfg.verify && !p.verified && own::needs_verify(pr.mine, &review, &cfg.own) {
             return Next::Job(Job::Verify { pr: pr.clone(), head: r.head.clone(), part: i, review });
         }
         return Next::Job(Job::Post { pr: pr.clone(), head: r.head.clone(), review, agent: p.label(), round: r.at, by_hand: r.by_hand });
@@ -1541,6 +1562,7 @@ impl Reviewer {
             // A review another machine wrote of a PR of yours this one owns is kept here, to go
             // back to its primary session as one written here would.
             if pr.mine && origin(&board.lanes, pr).is_some() {
+                changed |= own::note_origin(&mut self.store, &key, &board.lanes, pr);
                 changed |= own::import(&mut self.store, &key, pr, &board.machines, &cfg.own);
             }
             let want = wanted_here(cfg, board, pr, now);
@@ -1554,7 +1576,7 @@ impl Reviewer {
                     changed = true;
                     continue;
                 }
-                match next(r, board, pr, &head, want, cfg.verify, now) {
+                match next(r, board, pr, &head, want, cfg, now) {
                     Next::Job(Job::CarryOn { .. }) if !r.by_hand && !active.contains(&key) && active.len() >= AT_ONCE => {}
                     Next::Job(job) => {
                         if matches!(job, Job::CarryOn { .. }) {
@@ -1569,7 +1591,7 @@ impl Reviewer {
                 }
                 continue;
             }
-            if let Some(job) = self.send_due(board, cfg, pr, &head) {
+            if let Some(job) = self.send_or_cap(board, cfg, pr, &head, now, &mut changed) {
                 self.busy.insert(key);
                 jobs.push(job);
                 continue;
@@ -1599,17 +1621,18 @@ impl Reviewer {
                 continue;
             }
             let again = t.is_some_and(|t| !t.rounds.is_empty());
-            if (again && now - held_since < QUIET_MS) || running.len() >= AT_ONCE {
+            if (again && now - held_since < own::quiet_ms(pr.mine)) || running.len() >= AT_ONCE {
                 continue;
             }
             let seat = seat_in(cfg, t, board, pr, now);
             if seat_paused(&seat, accounts, groups, home) {
                 continue;
             }
+            let prev_diff_hash = t.and_then(Tracked::last_done_diff_hash).map(String::from);
             running.insert(key.clone());
             active.insert(key.clone());
             self.busy.insert(key);
-            jobs.push(Job::Review { pr: pr.clone(), since: since_done(t, &head), head, seat, by_hand: false });
+            jobs.push(Job::Review { pr: pr.clone(), since: since_done(t, &head), prev_diff_hash, head, seat, by_hand: false });
         }
         // Beside the PRs' jobs: a close changes nothing of their rounds.
         jobs.extend(self.closes(board, &under_way));
@@ -1693,6 +1716,19 @@ impl Reviewer {
         true
     }
 
+    /// Returns a `Job::Send` when due, or suppresses automatic handback and annotates the round
+    /// when its origin session has reached `max_rounds` consecutive handbacks in this repo.
+    fn send_or_cap(&mut self, board: &Board, cfg: &ReviewsCfg, pr: &PrItem, head: &str, now: i64, changed: &mut bool) -> Option<Job> {
+        let job = self.send_due(board, cfg, pr, head)?;
+        let Job::Send { ref session, .. } = job else { return Some(job) };
+        let by_hand = self.store.prs.get(&pr_key(&pr.key)).and_then(|t| t.rounds.last()).is_some_and(|r| r.by_hand);
+        if !by_hand && own::cap_send_if_needed(&mut self.store, pr, head, session, cfg.own.max_rounds, now) {
+            *changed = true;
+            return None;
+        }
+        Some(job)
+    }
+
     /// The send due for a PR of yours at `head` (`to_send`): to its primary session, once
     /// that runs here and doesn't wait on you, while sending is on and the PR is open or merged.
     fn send_due(&self, board: &Board, cfg: &ReviewsCfg, pr: &PrItem, head: &str) -> Option<Job> {
@@ -1730,25 +1766,15 @@ impl Reviewer {
         let again = |text: String| Said { text, again: Some(pr.key.clone()) };
         match (job, went) {
             (Job::Review { head, by_hand, seat, .. }, Went::Started(parts)) => {
-                for p in &parts {
-                    if let Some(s) = &p.session {
-                        t.sessions.insert(p.who.clone(), s.clone());
-                    }
-                }
-                let failed: Vec<String> = parts.iter().filter(|p| p.state == PartState::Failed).map(|p| p.note.clone().unwrap_or_else(|| "it didn't start".into())).collect();
-                let none = failed.len() == parts.len();
-                // A review of the commit again after a turn that stopped with an error says so on
-                // the PR's card while it's under way.
-                let after = t.rounds.last().filter(|r| r.head == *head && r.errored()).map(|r| after_error(r, seat.instead_of.as_deref()));
-                let mut r = Round::new(head, if none { ReviewStage::Failed } else { ReviewStage::Reviewing }, now);
-                if none {
-                    r.note = Some(failed.join(" "));
-                    said = Err(again(format!("Codealong couldn't start a review of {}: {}", pr.key, failed.join("; "))));
-                } else {
-                    r.note = after;
-                }
-                r.parts = parts;
-                r.by_hand = *by_hand;
+                said = record_started(t, pr, head, *by_hand, seat, parts, None, now);
+            }
+            (Job::Review { head, by_hand, seat, .. }, Went::StartedDiff { parts, diff_hash }) => {
+                said = record_started(t, pr, head, *by_hand, seat, parts, Some(diff_hash), now);
+            }
+            (Job::Review { head, .. }, Went::UnchangedDiff(diff_hash)) => {
+                let mut r = Round::new(head, ReviewStage::Skipped, now);
+                r.note = Some(UNCHANGED_DIFF.into());
+                r.diff_hash = Some(diff_hash);
                 t.rounds.push(r);
             }
             (Job::Review { head, .. }, Went::NotStarted(why) | Went::Unreachable(why)) => {
@@ -2034,7 +2060,7 @@ mod tests {
     fn kinds(jobs: &[Job]) -> Vec<String> {
         jobs.iter()
             .map(|j| match j {
-                Job::Review { pr, head, since, seat, by_hand } => {
+                Job::Review { pr, head, since, seat, by_hand, .. } => {
                     let session = seat.session.as_deref().map(|k| format!(" in {k}")).unwrap_or_default();
                     let instead = seat.instead_of.as_deref().map(|a| format!(" instead of {a}")).unwrap_or_default();
                     let hand = if *by_hand { " by hand" } else { "" };
@@ -2154,16 +2180,15 @@ mod tests {
     fn cleanup_blocked_reviewers_do_not_consume_at_once_slots_or_timeout_as_stuck() {
         let acct = "test-493-autoreview-capacity-and-stuck";
         let mut r = Reviewer::default();
-        let mut b = board(vec![pr(7, HEAD), pr(8, HEAD)], vec![]);
+        let initial: Vec<PrItem> = (1..=AT_ONCE as u64).map(|n| pr(n, HEAD)).collect();
+        let mut b = board(initial, vec![]);
         let jobs = r.due(&b, &on(), NOW);
-        assert_eq!(jobs.len(), AT_ONCE, "two PRs fill AT_ONCE initially");
-        let s1 = "claude:a:rev-7";
-        let s2 = "claude:a:rev-8";
-        r.told(&jobs[0], Went::Started(vec![started(AUTO, s1, NOW)]), NOW).unwrap();
-        r.told(&jobs[1], Went::Started(vec![started(AUTO, s2, NOW)]), NOW).unwrap();
-        for key in [s1, s2] {
+        assert_eq!(jobs.len(), AT_ONCE, "AT_ONCE PRs fill slots initially");
+        for (i, job) in jobs.iter().enumerate() {
+            let key = format!("claude:a:rev-{}", i + 1);
+            r.told(job, Went::Started(vec![started(AUTO, &key, NOW)]), NOW).unwrap();
             b.lanes[0].sessions.push(Session {
-                key: key.into(),
+                key,
                 account: acct.into(),
                 hosted: true,
                 live: false,
@@ -2173,52 +2198,58 @@ mod tests {
         }
         crate::procs::record_unverifiable_cleanup(acct);
 
-        // 1. Add a 3rd PR: the two cleanup-blocked rounds must NOT hold `AT_ONCE` slots.
-        b.prs.push(pr(9, HEAD));
-        let due_third = r.due(&b, &on(), NOW + 60_000);
-        assert!(
-            matches!(due_third.as_slice(), [Job::Review { pr, .. }] if pr.number == 9),
-            "cleanup-blocked rounds must not starve a healthy account's PR #9: {due_third:?}"
-        );
-        // Keep replacement PR #9 actively working so we verify returning CarryOns reacquire AT_ONCE.
-        let s9 = "claude:healthy:rev-9";
-        r.told(&due_third[0], Went::Started(vec![started(AUTO, s9, NOW + 60_000)]), NOW + 60_000).unwrap();
-        b.lanes[0].sessions.push(Session {
-            key: s9.into(),
-            account: "healthy".into(),
-            hosted: true,
-            live: true,
-            ..session(Status::Working, NOW + 60_000)
-        });
+        // 1. Add AT_ONCE - 1 healthy PRs (3 when AT_ONCE=4): cleanup-blocked rounds must NOT starve them.
+        let healthy_nums: Vec<u64> = (100..100 + (AT_ONCE as u64 - 1)).collect();
+        for &n in &healthy_nums {
+            b.prs.push(pr(n, HEAD));
+        }
+        let due_healthy = r.due(&b, &on(), NOW + 60_000);
+        assert_eq!(due_healthy.len(), healthy_nums.len(), "cleanup-blocked rounds must not starve healthy PRs: {due_healthy:?}");
+        for (job, &n) in due_healthy.iter().zip(&healthy_nums) {
+            let key = format!("claude:healthy:rev-{n}");
+            r.told(job, Went::Started(vec![started(AUTO, &key, NOW + 60_000)]), NOW + 60_000).unwrap();
+            b.lanes[0].sessions.push(Session {
+                key,
+                account: "healthy".into(),
+                hosted: true,
+                live: true,
+                ..session(Status::Working, NOW + 60_000)
+            });
+        }
 
         // 2. Advance the reviewer's clock past `STUCK_MS` (6h+): waiting rounds must NOT fail as STUCK.
         let after_stuck = NOW + STUCK_MS + 60_000;
-        b.lanes[0].sessions.iter_mut().find(|s| s.key == s9).unwrap().last_activity = after_stuck;
-        assert!(r.due(&b, &on(), after_stuck).is_empty(), "still blocked after STUCK_MS while #9 works");
-        for pr_key in ["o/r#7", "o/r#8"] {
+        for &n in &healthy_nums {
+            let key = format!("claude:healthy:rev-{n}");
+            b.lanes[0].sessions.iter_mut().find(|s| s.key == key).unwrap().last_activity = after_stuck;
+        }
+        assert!(r.due(&b, &on(), after_stuck).is_empty(), "still blocked after STUCK_MS while healthy PRs work");
+        for n in 1..=AT_ONCE as u64 {
+            let pr_key = format!("o/r#{n}");
             assert_eq!(
-                r.store.prs[pr_key].rounds[0].stage,
+                r.store.prs[&pr_key].rounds[0].stage,
                 ReviewStage::Reviewing,
                 "cleanup-waiting round {pr_key} must NOT be marked STUCK after STUCK_MS"
             );
         }
 
-        // 3. Once cleanup settles while #9 is STILL running, returning rounds must reacquire
-        // `AT_ONCE` capacity: only ONE of #7/#8 may emit `Job::CarryOn` on this tick (1 working + 1 CarryOn == AT_ONCE).
+        // 3. Once cleanup settles while AT_ONCE - 1 healthy PRs are STILL running, returning rounds
+        // must reacquire `AT_ONCE` capacity: only ONE waiting round may emit `Job::CarryOn`.
         crate::procs::clear_unverifiable_cleanup_for_test(acct);
         let resumed_first = r.due(&b, &on(), after_stuck + 1_000);
         assert_eq!(
             resumed_first.len(),
             1,
-            "returning CarryOns must respect AT_ONCE while replacement PR #9 is still running: {resumed_first:?}"
+            "returning CarryOns must respect AT_ONCE while healthy PRs are still running: {resumed_first:?}"
         );
         assert!(matches!(resumed_first[0], Job::CarryOn { .. }));
 
-        // Once #9 finishes, the remaining parked round can also emit `Job::CarryOn`.
-        b.prs.retain(|p| p.number != 9);
-        b.lanes[0].sessions.retain(|s| s.key != s9);
-        r.store.prs.remove("o/r#9");
-        r.busy.remove("o/r#9");
+        // Once one healthy PR finishes, another parked round can also emit `Job::CarryOn`.
+        let done_n = healthy_nums[0];
+        b.prs.retain(|p| p.number != done_n);
+        b.lanes[0].sessions.retain(|s| s.key != format!("claude:healthy:rev-{done_n}"));
+        r.store.prs.remove(&format!("o/r#{done_n}"));
+        r.busy.remove(&format!("o/r#{done_n}"));
         let resumed_second = r.due(&b, &on(), after_stuck + 2_000);
         assert_eq!(resumed_second.len(), 1);
         assert!(matches!(resumed_second[0], Job::CarryOn { .. }));
@@ -2255,17 +2286,16 @@ mod tests {
     #[test]
     fn two_fresh_cut_off_reviews_within_show_ms_both_resume_immediately() {
         let mut r = Reviewer::default();
-        let mut b = board(vec![pr(7, HEAD), pr(8, HEAD)], vec![]);
+        let initial: Vec<PrItem> = (1..=AT_ONCE as u64).map(|n| pr(n, HEAD)).collect();
+        let mut b = board(initial.clone(), vec![]);
         let jobs = r.due(&b, &on(), NOW);
         assert_eq!(jobs.len(), AT_ONCE);
-        let s1 = "claude:a:fresh-7";
-        let s2 = "claude:a:fresh-8";
-        r.told(&jobs[0], Went::Started(vec![started(AUTO, s1, NOW)]), NOW).unwrap();
-        r.told(&jobs[1], Went::Started(vec![started(AUTO, s2, NOW)]), NOW).unwrap();
-        // Cut both off immediately before either is ever observed Working (so both are still inside SHOW_MS).
-        for key in [s1, s2] {
+        for (i, job) in jobs.iter().enumerate() {
+            let key = format!("claude:a:fresh-{}", i + 1);
+            r.told(job, Went::Started(vec![started(AUTO, &key, NOW)]), NOW).unwrap();
+            // Cut all off immediately before any is observed Working (still inside SHOW_MS).
             b.lanes[0].sessions.push(Session {
-                key: key.into(),
+                key,
                 account: "a".into(),
                 hosted: true,
                 live: false,
@@ -2274,19 +2304,19 @@ mod tests {
             });
         }
         let resumed = r.due(&b, &on(), NOW + 60_000);
-        assert_eq!(resumed.len(), 2, "both fresh cuts inside SHOW_MS must emit CarryOn immediately: {resumed:?}");
+        assert_eq!(resumed.len(), AT_ONCE, "all fresh cuts inside SHOW_MS must emit CarryOn immediately: {resumed:?}");
         assert!(resumed.iter().all(|j| matches!(j, Job::CarryOn { .. })));
 
-        // Also verify within-SHOW_MS replacement PR still caps returning cleanup-blocked CarryOns at AT_ONCE.
+        // Also verify within-SHOW_MS replacement PRs still cap returning cleanup-blocked CarryOns at AT_ONCE.
         let acct = "test-500-within-show-ms-cap";
         let mut r2 = Reviewer::default();
-        let mut b2 = board(vec![pr(7, HEAD), pr(8, HEAD)], vec![]);
+        let mut b2 = board(initial, vec![]);
         let jobs2 = r2.due(&b2, &on(), NOW);
-        r2.told(&jobs2[0], Went::Started(vec![started(AUTO, s1, NOW)]), NOW).unwrap();
-        r2.told(&jobs2[1], Went::Started(vec![started(AUTO, s2, NOW)]), NOW).unwrap();
-        for key in [s1, s2] {
+        for (i, job) in jobs2.iter().enumerate() {
+            let key = format!("claude:a:fresh2-{}", i + 1);
+            r2.told(job, Went::Started(vec![started(AUTO, &key, NOW)]), NOW).unwrap();
             b2.lanes[0].sessions.push(Session {
-                key: key.into(),
+                key,
                 account: acct.into(),
                 hosted: true,
                 live: false,
@@ -2295,22 +2325,27 @@ mod tests {
             });
         }
         crate::procs::record_unverifiable_cleanup(acct);
-        b2.prs.push(pr(9, HEAD));
-        let due_third = r2.due(&b2, &on(), NOW + 60_000);
-        assert!(matches!(due_third.as_slice(), [Job::Review { pr, .. }] if pr.number == 9));
-        let s9 = "claude:healthy:fresh-9";
-        r2.told(&due_third[0], Went::Started(vec![started(AUTO, s9, NOW + 60_000)]), NOW + 60_000).unwrap();
-        b2.lanes[0].sessions.push(Session {
-            key: s9.into(),
-            account: "healthy".into(),
-            hosted: true,
-            live: true,
-            ..session(Status::Working, NOW + 60_000)
-        });
-        // Clear cleanup while STILL inside SHOW_MS: #9 is Working, so only 1 of #7/#8 may CarryOn.
+        let healthy_nums: Vec<u64> = (100..100 + (AT_ONCE as u64 - 1)).collect();
+        for &n in &healthy_nums {
+            b2.prs.push(pr(n, HEAD));
+        }
+        let due_healthy = r2.due(&b2, &on(), NOW + 60_000);
+        assert_eq!(due_healthy.len(), healthy_nums.len());
+        for (job, &n) in due_healthy.iter().zip(&healthy_nums) {
+            let key = format!("claude:healthy:fresh-{n}");
+            r2.told(job, Went::Started(vec![started(AUTO, &key, NOW + 60_000)]), NOW + 60_000).unwrap();
+            b2.lanes[0].sessions.push(Session {
+                key,
+                account: "healthy".into(),
+                hosted: true,
+                live: true,
+                ..session(Status::Working, NOW + 60_000)
+            });
+        }
+        // Clear cleanup while STILL inside SHOW_MS: AT_ONCE - 1 healthy PRs are Working, so only 1 may CarryOn.
         crate::procs::clear_unverifiable_cleanup_for_test(acct);
         let capped = r2.due(&b2, &on(), NOW + 61_000);
-        assert_eq!(capped.len(), 1, "returning CarryOns inside SHOW_MS must still respect AT_ONCE while #9 works: {capped:?}");
+        assert_eq!(capped.len(), 1, "returning CarryOns inside SHOW_MS must still respect AT_ONCE: {capped:?}");
         assert!(matches!(capped[0], Job::CarryOn { .. }));
     }
 
@@ -2321,35 +2356,42 @@ mod tests {
     fn cleanup_settling_between_slot_count_and_job_selection_honors_at_once() {
         let acct_blocked = "test-503-settle-mid-pass";
         let mut r = Reviewer::default();
-        let mut b = board(vec![pr(1, HEAD), pr(2, HEAD)], vec![]);
+        let initial: Vec<PrItem> = (1..=AT_ONCE as u64).map(|n| pr(n, HEAD)).collect();
+        let mut b = board(initial, vec![]);
         let jobs = r.due(&b, &on(), NOW);
         assert_eq!(jobs.len(), AT_ONCE);
-        let s1 = "claude:healthy:mid-1";
-        let s2 = format!("claude:{acct_blocked}:mid-2");
-        r.told(&jobs[0], Went::Started(vec![started(AUTO, s1, NOW)]), NOW).unwrap();
-        r.told(&jobs[1], Went::Started(vec![started(AUTO, &s2, NOW)]), NOW).unwrap();
-        // #1 is actively Working; #2 is cut off on a cleanup-blocked account.
-        b.lanes[0].sessions.push(Session {
-            key: s1.into(),
-            account: "healthy".into(),
-            hosted: true,
-            live: true,
-            ..session(Status::Working, NOW + 1_000)
-        });
-        b.lanes[0].sessions.push(Session {
-            key: s2,
-            account: acct_blocked.into(),
-            hosted: true,
-            live: false,
-            cut_off: Some(NOW + 1),
-            ..session(Status::Error, NOW + 1)
-        });
-        // Add a third fresh PR waiting for a slot.
-        b.prs.push(pr(3, HEAD));
+        // First AT_ONCE - 1 PRs are actively Working; the last one is cut off on a cleanup-blocked account.
+        for (i, job) in jobs.iter().enumerate() {
+            let n = i + 1;
+            if n < AT_ONCE {
+                let key = format!("claude:healthy:mid-{n}");
+                r.told(job, Went::Started(vec![started(AUTO, &key, NOW)]), NOW).unwrap();
+                b.lanes[0].sessions.push(Session {
+                    key,
+                    account: "healthy".into(),
+                    hosted: true,
+                    live: true,
+                    ..session(Status::Working, NOW + 1_000)
+                });
+            } else {
+                let key = format!("claude:{acct_blocked}:mid-{n}");
+                r.told(job, Went::Started(vec![started(AUTO, &key, NOW)]), NOW).unwrap();
+                b.lanes[0].sessions.push(Session {
+                    key,
+                    account: acct_blocked.into(),
+                    hosted: true,
+                    live: false,
+                    cut_off: Some(NOW + 1),
+                    ..session(Status::Error, NOW + 1)
+                });
+            }
+        }
+        // Add an extra fresh PR waiting for a slot.
+        b.prs.push(pr(AT_ONCE as u64 + 1, HEAD));
         crate::procs::record_unverifiable_cleanup(acct_blocked);
 
-        // Settle cleanup right AFTER `running`/`active` are computed (both start at 1 for #1) and
-        // BEFORE the loop visits #2 (`CarryOn`) and #3 (`Review`).
+        // Settle cleanup right AFTER `running`/`active` are computed (both start at AT_ONCE - 1)
+        // and BEFORE the loop visits the cut-off PR (`CarryOn`) and the extra PR (`Review`).
         AFTER_SLOT_COUNT_HOOK.with(|slot| {
             *slot.borrow_mut() = Some(Box::new(move || {
                 crate::procs::clear_unverifiable_cleanup_for_test(acct_blocked);
@@ -2360,9 +2402,9 @@ mod tests {
         assert_eq!(
             due.len(),
             1,
-            "CarryOn for #2 must consume the remaining AT_ONCE slot so fresh #3 does not also start: {due:?}"
+            "CarryOn must consume the remaining AT_ONCE slot so fresh PR does not also start: {due:?}"
         );
-        assert!(matches!(&due[0], Job::CarryOn { pr, .. } if pr.number == 2));
+        assert!(matches!(&due[0], Job::CarryOn { pr, .. } if pr.number == AT_ONCE as u64));
     }
 
     /// Each PR goes as its repo's settings say: your table for the repo turns reviews on there
@@ -2513,7 +2555,7 @@ mod tests {
         round.parts = vec![started(AUTO, S, NOW), started(AUTO, "codex:codex:linked", NOW)];
         let mut next = Round::new(NEXT, ReviewStage::Failed, NOW + 1);
         next.parts = vec![Part::failed(AUTO, "no account".into(), NOW + 1)];
-        let tracked = |sessions: BTreeMap<String, String>| Tracked { sessions, rounds: vec![round.clone(), next.clone()] };
+        let tracked = |sessions: BTreeMap<String, String>| Tracked { sessions, rounds: vec![round.clone(), next.clone()], origin: None };
         let store = Store { prs: [("o/r#7".to_string(), tracked(BTreeMap::new()))].into() };
         let board_with = |pr: PrItem| {
             let reviews = [review(S, &opens), review("codex:codex:kept", &opens), review("codex:codex:guessed", &opens), review("codex:codex:linked", "Investigate (https://github.com/o/r/pull/7)")];
@@ -2728,7 +2770,7 @@ mod tests {
         assert!(clean("Nothing to raise.\n\nVerdict: approve") && clean("LGTM: fine") && !clean("Two problems.\nVerdict: comment"));
         let files = Reading { md: "m".into(), diff: "d".into(), changes: None };
         for goes in [Goes::Post(ReviewPost::Draft), Goes::Post(ReviewPost::None), Goes::Back("Codex".into())] {
-            assert!(first_prompt(&pr(7, HEAD), HEAD, None, true, "gwen", &goes, INSTRUCTIONS, &files).contains("`Verdict: approve` when nothing you found needs fixing"), "{goes:?}");
+            assert!(first_prompt(&pr(7, HEAD), HEAD, None, true, "gwen", &goes, INSTRUCTIONS, &files).contains("`Verdict: approve` when nothing blocks merge"), "{goes:?}");
         }
     }
 
@@ -2926,7 +2968,7 @@ mod tests {
         let mut r = Reviewer::default();
         assert!(r.due(&done, &off, NOW).is_empty(), "nothing starts by itself");
         let seat = named_seat("claude", "", "", None);
-        let job = Job::Review { pr: pr(7, HEAD), head: HEAD.into(), since: None, seat: seat.clone(), by_hand: true };
+        let job = Job::Review { pr: pr(7, HEAD), head: HEAD.into(), since: None, prev_diff_hash: None, seat: seat.clone(), by_hand: true };
         r.told(&job, Went::Started(vec![started("claude", S, NOW)]), NOW).unwrap();
         assert!(r.store.prs["o/r#7"].rounds[0].by_hand);
         read(&mut r, &done, &off, NOW + 61_000, "Fine.\n\nVerdict: approve", "Claude Code");
@@ -2940,7 +2982,7 @@ mod tests {
         assert_eq!(prs[0].auto_review.as_ref().map(|a| (a.stage, a.suggests)), Some((ReviewStage::Drafted, Some(Verdict::Approve))));
         // A round reviews turned off left under way stays as it is.
         let mut r = Reviewer::default();
-        let auto = Job::Review { pr: pr(7, HEAD), head: HEAD.into(), since: None, seat, by_hand: false };
+        let auto = Job::Review { pr: pr(7, HEAD), head: HEAD.into(), since: None, prev_diff_hash: None, seat, by_hand: false };
         r.told(&auto, Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
         assert!(r.due(&done, &off, NOW + 61_000).is_empty());
         let jobs = r.due(&done, &on(), NOW + 61_000);
@@ -2954,7 +2996,7 @@ mod tests {
         // What was started for it is closed by the next look, its session not on the board.
         assert_eq!(kinds(&r.due(&board(vec![pr(7, HEAD)], vec![]), &off, NOW + 62_500)), [format!("close o/r#7 {S}")]);
         assert!(r.due(&board(vec![pr(7, HEAD)], vec![]), &off, NOW + 62_600).is_empty(), "once");
-        let hand = Job::Review { pr: pr(7, HEAD), head: HEAD.into(), since: None, seat: named_seat("claude", "", "", None), by_hand: true };
+        let hand = Job::Review { pr: pr(7, HEAD), head: HEAD.into(), since: None, prev_diff_hash: None, seat: named_seat("claude", "", "", None), by_hand: true };
         r.told(&hand, Went::Started(vec![started("claude", S, NOW + 63_000)]), NOW + 63_000).unwrap();
         assert!(r.clear_for_hand("o/r#7", false, NOW + 64_000).is_err(), "one asked for by hand goes on");
         // A drafted review's mark names its round, after the commit's: another Mac still finds the
@@ -2974,7 +3016,7 @@ mod tests {
         let b = board(vec![mine(7, HEAD)], vec![maker, session(Status::Unread, NOW + 60_000)]);
         let off = ReviewsCfg { verify: false, ..ReviewsCfg::default() };
         assert!(off.own.send && !off.own.auto);
-        let job = Job::Review { pr: mine(7, HEAD), head: HEAD.into(), since: None, seat: named_seat("codex", "", "", None), by_hand: true };
+        let job = Job::Review { pr: mine(7, HEAD), head: HEAD.into(), since: None, prev_diff_hash: None, seat: named_seat("codex", "", "", None), by_hand: true };
         r.told(&job, Went::Started(vec![started("codex", S, NOW)]), NOW).unwrap();
         read(&mut r, &b, &off, NOW + 61_000, "Two problems.", "Codex");
         let post = r.due(&b, &off, NOW + 62_000).pop().unwrap();
@@ -2982,7 +3024,7 @@ mod tests {
         assert_eq!(kinds(&r.due(&b, &off, NOW + 64_000)), [format!("send 7 1111111 by Codex to {MAKER}")]);
         // An automatic one isn't, with reviews of your PRs off, and says so.
         let mut r = Reviewer::default();
-        let auto = Job::Review { pr: mine(7, HEAD), head: HEAD.into(), since: None, seat: named_seat("codex", "", "", None), by_hand: false };
+        let auto = Job::Review { pr: mine(7, HEAD), head: HEAD.into(), since: None, prev_diff_hash: None, seat: named_seat("codex", "", "", None), by_hand: false };
         r.told(&auto, Went::Started(vec![started("codex", S, NOW)]), NOW).unwrap();
         read(&mut r, &b, &own(), NOW + 61_000, "Two problems.", "Codex");
         let post = r.due(&b, &own(), NOW + 62_000).pop().unwrap();
@@ -3271,18 +3313,28 @@ mod tests {
     #[test]
     fn a_few_rounds_run_at_once_and_one_waiting_on_you_holds_no_place() {
         let mut r = Reviewer::default();
-        let prs = vec![pr(3, HEAD), pr(1, HEAD), pr(2, HEAD)];
+        let extra = AT_ONCE as u64 + 1;
+        let mut prs = vec![pr(extra, HEAD)];
+        prs.extend((1..=AT_ONCE as u64).map(|n| pr(n, HEAD)));
         let jobs = r.due(&board(prs.clone(), vec![]), &on(), NOW);
-        // The longest waiting first.
-        assert_eq!(kinds(&jobs), ["review 1 1111111 since None by auto", "review 2 1111111 since None by auto"]);
+        // The longest waiting first, up to AT_ONCE.
+        let expected: Vec<String> = (1..=AT_ONCE as u64).map(|n| format!("review {n} 1111111 since None by auto")).collect();
+        assert_eq!(kinds(&jobs), expected);
         r.told(&jobs[0], Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
-        r.told(&jobs[1], Went::Started(vec![started(AUTO, "claude:claude:two", NOW)]), NOW).unwrap();
-        let two = at("claude:claude:two", Status::Working, NOW);
-        assert!(r.due(&board(prs.clone(), vec![session(Status::Working, NOW), two.clone()]), &on(), NOW + 1).is_empty());
-        // One waits on you to allow something: the third starts, and what it waits on is offered
+        let mut others = Vec::new();
+        for (i, job) in jobs.iter().enumerate().skip(1) {
+            let key = format!("claude:claude:s{}", i + 1);
+            r.told(job, Went::Started(vec![started(AUTO, &key, NOW)]), NOW).unwrap();
+            others.push(at(&key, Status::Working, NOW));
+        }
+        let mut all_working = vec![session(Status::Working, NOW)];
+        all_working.extend(others.clone());
+        assert!(r.due(&board(prs.clone(), all_working), &on(), NOW + 1).is_empty());
+        // One waits on you to allow something: the extra PR starts, and what it waits on is offered
         // to its harness to allow (`Job::Allow`).
-        let waits = Session { asks: false, ..session(Status::Needs, NOW + 5) };
-        assert_eq!(kinds(&r.due(&board(prs, vec![waits, two]), &on(), NOW + 6)), [format!("allow 1 in {S}"), "review 3 1111111 since None by auto".into()]);
+        let mut with_wait = vec![Session { asks: false, ..session(Status::Needs, NOW + 5) }];
+        with_wait.extend(others);
+        assert_eq!(kinds(&r.due(&board(prs, with_wait), &on(), NOW + 6)), [format!("allow 1 in {S}"), format!("review {extra} 1111111 since None by auto")]);
     }
 
     /// What a reviewer waits on is offered to its harness to allow (a web search, which Cursor's
@@ -3440,17 +3492,26 @@ mod tests {
     #[test]
     fn a_working_reviewer_that_writes_nothing_for_a_while_holds_no_place() {
         let mut r = Reviewer::default();
-        let prs = vec![pr(3, HEAD), pr(1, HEAD), pr(2, HEAD)];
+        let extra = AT_ONCE as u64 + 1;
+        let mut prs = vec![pr(extra, HEAD)];
+        prs.extend((1..=AT_ONCE as u64).map(|n| pr(n, HEAD)));
         let jobs = r.due(&board(prs.clone(), vec![]), &on(), NOW);
         r.told(&jobs[0], Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
-        r.told(&jobs[1], Went::Started(vec![started(AUTO, "claude:claude:two", NOW)]), NOW).unwrap();
-        let two = |activity: i64| at("claude:claude:two", Status::Working, activity);
         let late = NOW + SILENT_MS + 1_000;
-        // Both wrote something lately: both hold their places.
-        assert!(r.due(&board(prs.clone(), vec![session(Status::Working, late - 1_000), two(late - 1_000)]), &on(), late).is_empty());
-        // One has been silent since it was asked: the third starts, and the silent one's round
-        // goes on.
-        assert_eq!(kinds(&r.due(&board(prs.clone(), vec![session(Status::Working, NOW + 5), two(late - 1_000)]), &on(), late)), ["review 3 1111111 since None by auto"]);
+        let mut active_others = Vec::new();
+        for (i, job) in jobs.iter().enumerate().skip(1) {
+            let key = format!("claude:claude:s{}", i + 1);
+            r.told(job, Went::Started(vec![started(AUTO, &key, NOW)]), NOW).unwrap();
+            active_others.push(at(&key, Status::Working, late - 1_000));
+        }
+        // All wrote something lately: all hold their places.
+        let mut all_active = vec![session(Status::Working, late - 1_000)];
+        all_active.extend(active_others.clone());
+        assert!(r.due(&board(prs.clone(), all_active), &on(), late).is_empty());
+        // One has been silent since it was asked: the extra starts, and the silent one's round goes on.
+        let mut with_silent = vec![session(Status::Working, NOW + 5)];
+        with_silent.extend(active_others);
+        assert_eq!(kinds(&r.due(&board(prs.clone(), with_silent), &on(), late)), [format!("review {extra} 1111111 since None by auto")]);
         assert_eq!(r.store.prs["o/r#1"].rounds[0].stage, ReviewStage::Reviewing);
     }
 
@@ -3573,8 +3634,11 @@ mod tests {
         r.told(&jobs[0], Went::NoReview, NOW + 10_500).unwrap();
         let round = &r.store.prs["o/r#7"].rounds[0];
         assert_eq!((round.stage, round.parts[0].state), (ReviewStage::Reviewing, PartState::Reviewing));
-        let more = board(vec![pr(7, HEAD), pr(8, HEAD), pr(9, HEAD)], seen_idle.lanes[0].sessions.clone());
-        assert_eq!(kinds(&r.due(&more, &on(), NOW + 11_000)), ["review 8 1111111 since None by auto"], "its place is kept while it starts");
+        let mut more_prs = vec![pr(7, HEAD)];
+        more_prs.extend((8..8 + AT_ONCE as u64).map(|n| pr(n, HEAD)));
+        let more = board(more_prs, seen_idle.lanes[0].sessions.clone());
+        let expected_more: Vec<String> = (8..8 + (AT_ONCE as u64 - 1)).map(|n| format!("review {n} 1111111 since None by auto")).collect();
+        assert_eq!(kinds(&r.due(&more, &on(), NOW + 11_000)), expected_more, "its place is kept while it starts");
         // Its turn shows, and ends with its review: read and posted.
         assert!(r.due(&board(vec![pr(7, HEAD)], vec![session(Status::Working, NOW + 40_000)]), &on(), NOW + 41_000).is_empty());
         let done = board(vec![pr(7, HEAD)], vec![session(Status::Unread, NOW + 400_000)]);
@@ -3821,8 +3885,11 @@ mod tests {
         let mut r = asked();
         carried(&mut r, NOW + 60_000, S);
         assert!(r.due(&board(vec![pr(7, HEAD)], vec![cut(NOW + 60_000)]), &cfg, NOW + 90_001).is_empty(), "told already");
-        let more = board(vec![pr(7, HEAD), pr(8, HEAD), pr(9, HEAD)], vec![cut(NOW + 60_000)]);
-        assert_eq!(kinds(&r.due(&more, &cfg, NOW + 90_002)), ["review 8 1111111 since None by auto opus at high"], "its place is kept while it starts");
+        let mut more_prs = vec![pr(7, HEAD)];
+        more_prs.extend((8..8 + AT_ONCE as u64).map(|n| pr(n, HEAD)));
+        let more = board(more_prs.clone(), vec![cut(NOW + 60_000)]);
+        let expected_more: Vec<String> = (8..8 + (AT_ONCE as u64 - 1)).map(|n| format!("review {n} 1111111 since None by auto opus at high")).collect();
+        assert_eq!(kinds(&r.due(&more, &cfg, NOW + 90_002)), expected_more, "its place is kept while it starts");
         let done = board(vec![pr(7, HEAD)], vec![session(Status::Unread, NOW + 120_000)]);
         assert_eq!(kinds(&r.due(&done, &cfg, NOW + 120_001)), [format!("read 7 part 0 in {S}")]);
 
@@ -3832,8 +3899,10 @@ mod tests {
         assert_eq!(kinds(&again), [format!("carry on 7 part 0 in {S} on Some(\"opus\") at Some(\"high\")")], "cut off before the carry-on was heard from");
 
         let mut r = asked();
-        let jobs = r.due(&board(vec![pr(7, HEAD), pr(8, HEAD), pr(9, HEAD)], vec![cut(NOW + 60_000)]), &cfg, NOW + 60_001);
-        assert_eq!(kinds(&jobs), [format!("carry on 7 part 0 in {S} on Some(\"opus\") at Some(\"high\")"), "review 8 1111111 since None by auto opus at high".into()]);
+        let jobs = r.due(&board(more_prs, vec![cut(NOW + 60_000)]), &cfg, NOW + 60_001);
+        let mut expected_carry = vec![format!("carry on 7 part 0 in {S} on Some(\"opus\") at Some(\"high\")")];
+        expected_carry.extend(expected_more);
+        assert_eq!(kinds(&jobs), expected_carry);
 
         let mut r = asked();
         let mut when = NOW;
@@ -3906,7 +3975,7 @@ mod tests {
     #[test]
     fn a_round_reads_the_changes_since_the_last_review_that_got_done() {
         let round = |stage: ReviewStage, head: &str| Round::new(head, stage, NOW);
-        let t = |rounds: Vec<Round>| Tracked { sessions: BTreeMap::new(), rounds };
+        let t = |rounds: Vec<Round>| Tracked { sessions: BTreeMap::new(), rounds, origin: None };
         let made_way = Round { note: Some(MADE_WAY.into()), ..round(ReviewStage::Failed, NEXT) };
         assert_eq!(since_done(Some(&t(vec![made_way.clone()])), "3333333"), None);
         assert_eq!(since_done(Some(&t(vec![round(ReviewStage::Posted, HEAD), made_way.clone()])), "3333333").as_deref(), Some(HEAD));
@@ -4130,17 +4199,21 @@ mod tests {
     #[test]
     fn a_round_with_nothing_at_work_on_it_for_hours_is_given_up_on() {
         let mut r = Reviewer::default();
-        let jobs = r.due(&board(vec![pr(7, HEAD), pr(8, HEAD)], vec![]), &on(), NOW);
-        assert_eq!(jobs.len(), 2);
-        r.told(&jobs[0], Went::Started(vec![started(AUTO, "claude:claude:seven", NOW)]), NOW).unwrap();
-        r.told(&jobs[1], Went::Started(vec![started(AUTO, "claude:claude:eight", NOW)]), NOW).unwrap();
-        // Both left the board, their sessions gone: they hold the two places until they're given
+        let initial: Vec<PrItem> = (1..=AT_ONCE as u64).map(|n| pr(n, HEAD)).collect();
+        let jobs = r.due(&board(initial, vec![]), &on(), NOW);
+        assert_eq!(jobs.len(), AT_ONCE);
+        for (i, job) in jobs.iter().enumerate() {
+            r.told(job, Went::Started(vec![started(AUTO, &format!("claude:claude:s{}", i + 1), NOW)]), NOW).unwrap();
+        }
+        // All left the board, their sessions gone: they hold all AT_ONCE places until they're given
         // up on, and what was started for them is closed then.
-        let later = board(vec![pr(9, HEAD)], vec![]);
+        let later = board(vec![pr(99, HEAD)], vec![]);
         assert!(r.due(&later, &on(), NOW + STUCK_MS).is_empty());
-        assert_eq!(kinds(&r.due(&later, &on(), NOW + STUCK_MS + 1)), ["review 9 1111111 since None by auto", "close o/r#7 claude:claude:seven", "close o/r#8 claude:claude:eight"]);
-        for key in ["o/r#7", "o/r#8"] {
-            let round = &r.store.prs[key].rounds[0];
+        let mut expected = vec!["review 99 1111111 since None by auto".to_string()];
+        expected.extend((1..=AT_ONCE as u64).map(|n| format!("close o/r#{n} claude:claude:s{n}")));
+        assert_eq!(kinds(&r.due(&later, &on(), NOW + STUCK_MS + 1)), expected);
+        for n in 1..=AT_ONCE as u64 {
+            let round = &r.store.prs[&format!("o/r#{n}")].rounds[0];
             assert_eq!((round.stage, round.note.as_deref(), round.parts[0].state), (ReviewStage::Failed, Some(STUCK), PartState::Failed));
         }
 
@@ -4218,7 +4291,7 @@ mod tests {
         r.due(&board(vec![pr(7, HEAD)], vec![stopped.clone(), second.clone()]), &on(), asked + 25_001);
         assert_eq!(r.store.prs["o/r#7"].rounds[1].stage, ReviewStage::Failed);
         let third = asked + 30_000;
-        let again = Job::Review { pr: pr(7, HEAD), head: HEAD.into(), since: None, seat: seat(&on(), None), by_hand: true };
+        let again = Job::Review { pr: pr(7, HEAD), head: HEAD.into(), since: None, prev_diff_hash: None, seat: seat(&on(), None), by_hand: true };
         let pending = Pending { lane: "/r".into(), account: "claude".into(), at: third };
         r.told(&again, Went::Started(vec![Part::asked(AUTO, None, Some(pending), third)]), third).unwrap();
         let shown = board(vec![pr(7, HEAD)], vec![stopped, second, review("claude:claude:third", Status::Working, third + 20_000)]);
@@ -4608,7 +4681,7 @@ mod tests {
         round.parts = vec![started(AUTO, "claude:claude:first", NOW)];
         let mut next = Round::new(NEXT, ReviewStage::Reviewing, NOW + 1);
         next.parts = vec![started(AUTO, S, NOW + 1), Part::failed(AUTO, "no account".into(), NOW + 1)];
-        let tracked = Tracked { sessions: [(AUTO.to_string(), S.to_string())].into(), rounds: vec![round, next] };
+        let tracked = Tracked { sessions: [(AUTO.to_string(), S.to_string())].into(), rounds: vec![round, next], origin: None };
         let store = Store { prs: [("o/r#7".to_string(), tracked), ("o/r#8".to_string(), Tracked::default())].into() };
         let got = reviewers(&store, &[]);
         assert_eq!(got.len(), 2);
@@ -4644,7 +4717,7 @@ mod tests {
         let long = |end: &str| format!("{}/{}{end}", "o".repeat(39), "r".repeat(100));
         let cut = asked(&PrItem { repo_slug: long("a"), ..pr(7, HEAD) });
         assert!(cut.ends_with('…'), "{cut}");
-        let tracked = || Tracked { sessions: BTreeMap::new(), rounds: vec![Round::new(HEAD, ReviewStage::Failed, NOW)] };
+        let tracked = || Tracked { sessions: BTreeMap::new(), rounds: vec![Round::new(HEAD, ReviewStage::Failed, NOW)], origin: None };
         let store_of = |ends: &[&str]| Store { prs: ends.iter().map(|end| (format!("{}#7", long(end)), tracked())).collect() };
         let late = [stray("codex:codex:cut", &cut, NOW + 5)];
         assert_eq!(reviewers(&store_of(&["a"]), &late).get("codex:codex:cut").copied(), Some(format!("{}#7", long("a")).as_str()));
@@ -5379,7 +5452,9 @@ mod tests {
                     submitted: None,
                     by_hand: false,
                     from: None,
+                    diff_hash: None,
                 }],
+                origin: None,
             },
         );
         let main = crate::board::LaneSeed {
@@ -5469,7 +5544,9 @@ mod tests {
                     submitted: None,
                     by_hand: false,
                     from: None,
+                    diff_hash: None,
                 }],
+                origin: None,
             },
         );
         let pending_s = Session {
@@ -5504,23 +5581,24 @@ mod tests {
             submitted: None,
             by_hand: false,
             from: None,
+            diff_hash: None,
         };
         let mut store = Store::default();
         let accounts = vec![AccountCfg { name: "kestrel".into(), harness: "codex".into(), home: "/Users/me/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }];
         // Two failures aren't a streak yet.
-        store.prs.insert("o/r#1".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:a"), None, "reviewers", Some("Its session is gone."), NOW - 3_600_000)] });
-        store.prs.insert("o/r#2".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:b"), None, "reviewers", Some("Its session is gone."), NOW - 2_400_000)] });
+        store.prs.insert("o/r#1".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:a"), None, "reviewers", Some("Its session is gone."), NOW - 3_600_000)], origin: None });
+        store.prs.insert("o/r#2".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:b"), None, "reviewers", Some("Its session is gone."), NOW - 2_400_000)], origin: None });
         // Another harness succeeding and a benign MADE_WAY round neither break nor trigger a streak.
-        store.prs.insert("o/r#3".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("codex:kestrel:c"), None, "reviewers", None, NOW - 1_800_000)] });
-        store.prs.insert("o/r#4".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:d"), None, "reviewers", Some(MADE_WAY), NOW - 1_200_000)] });
+        store.prs.insert("o/r#3".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("codex:kestrel:c"), None, "reviewers", None, NOW - 1_800_000)], origin: None });
+        store.prs.insert("o/r#4".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:d"), None, "reviewers", Some(MADE_WAY), NOW - 1_200_000)], origin: None });
         assert!(failure_streak_notices(&store, &accounts, NOW).is_empty());
 
         // A third failure with the same reason triggers a notice for Cursor alone.
-        store.prs.insert("o/r#5".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:e"), None, "reviewers", Some("Its session is gone."), NOW - 600_000)] });
+        store.prs.insert("o/r#5".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:e"), None, "reviewers", Some("Its session is gone."), NOW - 600_000)], origin: None });
         // Another machine's imported failure isn't counted here.
         let mut remote = round(ReviewStage::Failed, Some("cursor:cursor:r"), None, "reviewers", Some("Its session is gone."), NOW - 500_000);
         remote.from = Some("Studio".into());
-        store.prs.insert("o/r#6".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![remote] });
+        store.prs.insert("o/r#6".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![remote], origin: None });
 
         let said = failure_streak_notices(&store, &accounts, NOW);
         assert_eq!(said.len(), 1);
@@ -5534,7 +5612,7 @@ mod tests {
         // A hand-started review (`by_hand: true`) neither triggers nor clears an automatic streak.
         let mut manual_ok = round(ReviewStage::Kept, Some("cursor:cursor:hand-ok"), None, "reviewers", None, NOW - 200_000);
         manual_ok.by_hand = true;
-        store.prs.insert("o/r#6b".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![manual_ok] });
+        store.prs.insert("o/r#6b".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![manual_ok], origin: None });
         let still_said = failure_streak_notices(&store, &accounts, NOW);
         assert_eq!(still_said.len(), 1);
         assert_eq!(still_said[0].key, "review-streak:cursor");
@@ -5543,18 +5621,18 @@ mod tests {
         for i in 0..3 {
             let mut m = round(ReviewStage::Failed, Some("cursor:cursor:m"), None, "reviewers", Some("Its session is gone."), NOW - (3 - i) * 60_000);
             m.by_hand = true;
-            manual_only.prs.insert(format!("o/r#{}", 30 + i), Tracked { sessions: BTreeMap::new(), rounds: vec![m] });
+            manual_only.prs.insert(format!("o/r#{}", 30 + i), Tracked { sessions: BTreeMap::new(), rounds: vec![m], origin: None });
         }
         assert!(failure_streak_notices(&manual_only, &accounts, NOW).is_empty(), "hand-started failures don't claim automatic reviews keep failing");
 
         // A succeeding automatic review on Cursor clears the streak immediately.
-        store.prs.insert("o/r#7".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("cursor:cursor:ok"), None, "reviewers", None, NOW - 100_000)] });
+        store.prs.insert("o/r#7".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("cursor:cursor:ok"), None, "reviewers", None, NOW - 100_000)], origin: None });
         assert!(failure_streak_notices(&store, &accounts, NOW).is_empty());
 
         // A pending-only failure streak is attributed through `accounts`.
         for (i, n) in [10, 11, 12].into_iter().enumerate() {
             let p = Pending { lane: "/Users/me/projects/northwind".into(), account: "kestrel".into(), at: NOW - (3 - i as i64) * 60_000 };
-            store.prs.insert(format!("o/r#{n}"), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, None, Some(p), "reviewers", Some(NEVER_SHOWED), NOW - (3 - i as i64) * 60_000)] });
+            store.prs.insert(format!("o/r#{n}"), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, None, Some(p), "reviewers", Some(NEVER_SHOWED), NOW - (3 - i as i64) * 60_000)], origin: None });
         }
         let codex = failure_streak_notices(&store, &accounts, NOW);
         assert_eq!(codex.len(), 1);
@@ -5580,7 +5658,9 @@ mod tests {
                     submitted: None,
                     by_hand: false,
                     from: None,
+                    diff_hash: None,
                 }],
+                origin: None,
             });
         }
         let routed_said = failure_streak_notices(&routed, &accounts, NOW);
@@ -5609,7 +5689,9 @@ mod tests {
                     submitted: None,
                     by_hand: false,
                     from: None,
+                    diff_hash: None,
                 }],
+                origin: None,
             });
         }
         let multi_said = failure_streak_notices(&multi, &accounts, NOW);
@@ -5670,5 +5752,87 @@ mod tests {
         assert!(matches!(resumed.as_slice(), [Job::Review { head, by_hand: false, .. }] if head == HEAD), "expected HEAD to start after restore, got {resumed:?}");
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn session_handback_cap_pauses_multi_pr_review_chains_and_resets_after_approval() {
+        let mut r = Reviewer::default();
+        let cfg = ReviewsCfg { verify: false, own: crate::config::OwnReviewsCfg { auto: true, max_rounds: 2, ..Default::default() }, ..ReviewsCfg::default() };
+        let maker = Session { status: Status::Idle, last_activity: NOW, live: true, ..fixtures::session(MAKER) };
+        let run_pr = |r: &mut Reviewer, num: u64, t: i64, review: &str| {
+            let b = board(vec![mine(num, HEAD)], vec![maker.clone()]);
+            let j = r.due(&b, &cfg, t).pop().expect("review job");
+            r.told(&j, Went::StartedDiff { parts: vec![started(AUTO, S, t)], diff_hash: format!("hash-{num}") }, t).unwrap();
+            let done = board(vec![mine(num, HEAD)], vec![maker.clone(), session(Status::Unread, t + 10_000)]);
+            read(r, &done, &cfg, t + 11_000, review, "Codex");
+            let post = r.due(&done, &cfg, t + 12_000).pop().expect("post job");
+            let note = own::not_sent_note(review, &cfg.own);
+            r.told(&post, Went::Kept(note), t + 13_000).unwrap();
+            r.due(&done, &cfg, t + 14_000)
+        };
+
+        // PR #10 and PR #11 both request changes and hand back to MAKER (2 consecutive sends).
+        let s1 = run_pr(&mut r, 10, NOW, "Bug 1.\n\nVerdict: request changes");
+        assert_eq!(kinds(&s1), [format!("send 10 1111111 by Codex to {MAKER}")]);
+        r.told(&s1[0], Went::Sent(MAKER.into()), NOW + 15_000).unwrap();
+
+        let s2 = run_pr(&mut r, 11, NOW + 60_000, "Bug 2.\n\nVerdict: request changes");
+        assert_eq!(kinds(&s2), [format!("send 11 1111111 by Codex to {MAKER}")]);
+        r.told(&s2[0], Went::Sent(MAKER.into()), NOW + 75_000).unwrap();
+
+        // PR #12 from the same session hits max_rounds = 2 consecutive handbacks: suppressed & noted.
+        let s3 = run_pr(&mut r, 12, NOW + 120_000, "Bug 3.\n\nVerdict: request changes");
+        assert!(s3.is_empty(), "3rd consecutive handback must be suppressed: {s3:?}");
+        assert_eq!(
+            r.store.prs["o/r#12"].rounds[0].note.as_deref(),
+            Some("Automatic handback paused after 2 consecutive review handbacks in this session; review kept here for your call.")
+        );
+
+        // PR #13 approves cleanly: resets the streak, so PR #14 can hand back again.
+        let s4 = run_pr(&mut r, 13, NOW + 180_000, "Looks good.\n\nVerdict: approve");
+        assert!(s4.is_empty());
+        let s5 = run_pr(&mut r, 14, NOW + 240_000, "Real bug.\n\nVerdict: request changes");
+        assert_eq!(kinds(&s5), [format!("send 14 1111111 by Codex to {MAKER}")]);
+    }
+
+    #[test]
+    fn unchanged_diff_skips_rebase_re_review_and_preserves_last_done_diff_hash() {
+        let mut r = Reviewer::default();
+        let cfg = own();
+        let maker = Session { status: Status::Idle, last_activity: NOW, live: true, ..fixtures::session(MAKER) };
+        let b1 = board(vec![mine(7, HEAD)], vec![maker.clone()]);
+        let j1 = r.due(&b1, &cfg, NOW).pop().unwrap();
+        r.told(&j1, Went::StartedDiff { parts: vec![started(AUTO, S, NOW)], diff_hash: "abc123".into() }, NOW).unwrap();
+        let done1 = board(vec![mine(7, HEAD)], vec![maker.clone(), session(Status::Unread, NOW + 10_000)]);
+        read(&mut r, &done1, &cfg, NOW + 11_000, "All good.\n\nVerdict: approve", "Codex");
+        let post1 = r.due(&done1, &cfg, NOW + 12_000).pop().unwrap();
+        r.told(&post1, Went::Kept(Some(NOTHING_TO_RAISE.into())), NOW + 13_000).unwrap();
+
+        // Rebased commit NEXT: settles after OWN_QUIET_MS (30s, not 5m) and passes prev_diff_hash.
+        let b2 = board(vec![mine(7, NEXT)], vec![maker.clone()]);
+        assert!(r.due(&b2, &cfg, NOW + 20_000).is_empty(), "waits OWN_QUIET_MS");
+        let j2 = r.due(&b2, &cfg, NOW + 20_000 + own::OWN_QUIET_MS).pop().expect("starts after OWN_QUIET_MS");
+        assert!(matches!(&j2, Job::Review { prev_diff_hash, .. } if prev_diff_hash.as_deref() == Some("abc123")));
+        r.told(&j2, Went::UnchangedDiff("abc123".into()), NOW + 55_000).unwrap();
+        let skipped_round = r.store.prs["o/r#7"].rounds.last().unwrap();
+        assert_eq!((skipped_round.stage, skipped_round.note.as_deref()), (ReviewStage::Skipped, Some(UNCHANGED_DIFF)));
+        // A second rebase still sees the last completed round's diff_hash.
+        assert_eq!(r.store.prs["o/r#7"].last_done_diff_hash(), Some("abc123"));
+        assert_eq!(r.store.prs["o/r#7"].done_head(), Some(HEAD));
+    }
+
+    #[test]
+    fn own_comment_only_review_skips_verify_when_send_comments_is_off() {
+        let mut r = Reviewer::default();
+        let cfg = ReviewsCfg { verify: true, own: crate::config::OwnReviewsCfg { auto: true, send_comments: false, ..Default::default() }, ..ReviewsCfg::default() };
+        let maker = Session { status: Status::Idle, last_activity: NOW, live: true, ..fixtures::session(MAKER) };
+        let b = board(vec![mine(7, HEAD)], vec![maker.clone()]);
+        let j = r.due(&b, &cfg, NOW).pop().unwrap();
+        r.told(&j, Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
+        let done = board(vec![mine(7, HEAD)], vec![maker, session(Status::Unread, NOW + 10_000)]);
+        read(&mut r, &done, &cfg, NOW + 11_000, "Small suggestion.\n\nVerdict: comment", "Codex");
+        // Goes straight to Job::Post without spending a Job::Verify pass.
+        let next_job = r.due(&done, &cfg, NOW + 12_000).pop().unwrap();
+        assert!(matches!(next_job, Job::Post { .. }), "expected Post without Verify, got {next_job:?}");
     }
 }

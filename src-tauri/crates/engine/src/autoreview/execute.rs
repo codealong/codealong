@@ -232,8 +232,9 @@ pub(super) fn ask(engine: &Handle, board: &Board, cfg: &Config, pr: &PrItem, hea
 
 /// Starts a round: reads the PR, then asks the reviewer (`ask`). One asked for `by_hand` starts
 /// whatever `[reviews] auto` says, while the PR is open or merged, and reviews a commit reviewed
-/// already.
-pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&str>, seat: &Seat, by_hand: bool) -> Went {
+/// already. Automatic rounds whose normalized diff matches `prev_diff_hash` skip without starting
+/// a reviewer (pure rebase onto a newer base commit).
+pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&str>, prev_diff_hash: Option<&str>, seat: &Seat, by_hand: bool) -> Went {
     let board = engine.board();
     let cfg = match crate::config::current() {
         Ok(c) => c,
@@ -254,6 +255,10 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
             return if crate::github::unreachable(&why) { Went::Unreachable(why) } else { Went::NotStarted(why) };
         }
     };
+    let diff_hash = diff_fingerprint(&diff);
+    if !by_hand && prev_diff_hash.is_some_and(|prev| prev == diff_hash) {
+        return Went::UnchangedDiff(diff_hash);
+    }
     if let Some(link) = posted_already(pr, head, &detail, by_hand) {
         return match reviews.post {
             ReviewPost::Draft => Went::Drafted(draft_link(pr)),
@@ -267,7 +272,7 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
     };
     let fresh = engine.board();
     let Some(seat) = review_seat(&fresh, pr, seat, by_hand) else { return Went::Later };
-    Went::Started(vec![ask(engine, &fresh, &cfg, pr, head, since, &login, &files, &seat)])
+    Went::StartedDiff { parts: vec![ask(engine, &fresh, &cfg, pr, head, since, &login, &files, &seat)], diff_hash }
 }
 
 /// A review of commit `head` already among the PR's comments, by its link: posted from another Mac
@@ -782,16 +787,16 @@ pub fn review_now(engine: &Handle, reviewer: &Mutex<Reviewer>, key: &str, accoun
             None => past_error(seat_for(&reviews, t, &board.lanes, pr), t, &board),
         };
         let since = since_done(t, &head);
-        let job = Job::Review { pr: pr.clone(), head, since, seat, by_hand: true };
+        let job = Job::Review { pr: pr.clone(), head, since, prev_diff_hash: None, seat, by_hand: true };
         r.busy.insert(k.clone());
         job
     };
     let Job::Review { head, since, seat, .. } = &job else { unreachable!() };
-    let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| review(engine, pr, head, since.as_deref(), seat, true))).unwrap_or_else(|_| Went::NotStarted("It stopped partway.".into()));
+    let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| review(engine, pr, head, since.as_deref(), None, seat, true))).unwrap_or_else(|_| Went::NotStarted("It stopped partway.".into()));
     let failed = match &went {
         Went::NotStarted(why) | Went::Unreachable(why) => Some(why.clone()),
         Went::Later => Some("It moved on as it was asked: try again.".into()),
-        Went::Started(parts) if parts.iter().all(|p| p.state == PartState::Failed) => Some(parts.iter().filter_map(|p| p.note.as_deref()).collect::<Vec<_>>().join(" ")),
+        Went::Started(parts) | Went::StartedDiff { parts, .. } if parts.iter().all(|p| p.state == PartState::Failed) => Some(parts.iter().filter_map(|p| p.note.as_deref()).collect::<Vec<_>>().join(" ")),
         _ => None,
     };
     let mut r = reviewer.lock().unwrap_or_else(|e| e.into_inner());
@@ -905,7 +910,7 @@ pub fn send_now(engine: &Handle, reviewer: &Mutex<Reviewer>, key: &str) -> Resul
 /// until a later job goes through.
 pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
     let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &job {
-        Job::Review { pr, head, since, seat, by_hand } => review(engine, pr, head, since.as_deref(), seat, *by_hand),
+        Job::Review { pr, head, since, prev_diff_hash, seat, by_hand } => review(engine, pr, head, since.as_deref(), prev_diff_hash.as_deref(), seat, *by_hand),
         Job::Read { session, at, .. } => read(engine, session, *at),
         Job::CarryOn { pr, session, model, effort, .. } => carry_on(engine, pr, session, model.as_deref(), effort.as_deref()),
         Job::Verify { pr, head, review, .. } => Went::Verified(verify::run_verify(engine, pr, head, review)),
