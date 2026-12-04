@@ -13,9 +13,10 @@ use crate::model::{OriginHow, SessionOrigin};
 /// - `Pending`: source has not yet been archived in its native harness.
 /// - `ArchivedInHarness`: native harness archived the source (`only_here = false`).
 /// - `OnlyHere`: native harness kept the source (or has none), so Codealong archives it locally (`only_here = true`).
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum ArchiveState {
+    #[default]
     Pending,
     ArchivedInHarness,
     OnlyHere,
@@ -55,14 +56,9 @@ pub enum MovePhase {
         was_pinned: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         only_here: bool,
-        /// Explicit native-archive outcome (`None` only when deserialized from pre-v0.42 dev
-        /// builds that lacked `archive`; upgraded in `ensure_move_ids`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        archive: Option<ArchiveState>,
-        /// Dev-build interim migration field for PR #512 (`needs_archive` in snake_case, which
-        /// Serde omitted when false); remove after v0.42.0 ships.
-        #[serde(default, alias = "needs_archive", alias = "needsArchive", skip_serializing)]
-        legacy_needs_archive: Option<bool>,
+        /// Canonical native-archive outcome (`Pending` until archived in harness or kept `OnlyHere`).
+        #[serde(default)]
+        archive: ArchiveState,
         /// True until `begin_handover_commit` evaluates permission escalation and commits the leg
         /// for outbox routing (`MoveResolution::Provisional`); false once only ownership writes
         /// remain to finish.
@@ -78,8 +74,7 @@ impl MovePhase {
         Self::Transferring {
             was_pinned,
             only_here: archive.effective_only_here(only_here),
-            archive: Some(archive),
-            legacy_needs_archive: None,
+            archive,
             awaiting_commit,
         }
     }
@@ -97,44 +92,25 @@ impl MovePhase {
         }
     }
 
-    /// Resolves the effective `ArchiveState` for a `Transferring` variant, preserving settled
-    /// dev-build records (`awaiting_commit == false` with omitted `needs_archive: false`) while
-    /// treating pre-commit recovery (`awaiting_commit == true` or `needs_archive: true`) as
-    /// `ArchiveState::Pending`.
-    fn normalized_archive(archive: Option<ArchiveState>, legacy: Option<bool>, only_here: bool, awaiting_commit: bool) -> ArchiveState {
-        if let Some(a) = archive {
-            return a;
-        }
-        match legacy {
-            Some(true) => ArchiveState::Pending,
-            Some(false) => if only_here { ArchiveState::OnlyHere } else { ArchiveState::ArchivedInHarness },
-            None if awaiting_commit => ArchiveState::Pending,
-            None => if only_here { ArchiveState::OnlyHere } else { ArchiveState::ArchivedInHarness },
-        }
-    }
-
     /// Monotonically advances `self` toward `Committed`, preserving transfer flags when merging
     /// two `Transferring` states (`archive` settles monotonically from `Pending` to its recorded
     /// `ArchivedInHarness` or `OnlyHere` outcome, and `awaiting_commit` clears once settled).
     pub(super) fn advance_to(&mut self, next: MovePhase) -> bool {
         if let (
-            Self::Transferring { was_pinned, only_here, archive, legacy_needs_archive, awaiting_commit },
-            Self::Transferring { was_pinned: nw, only_here: no, archive: narch, legacy_needs_archive: nleg, awaiting_commit: na },
+            Self::Transferring { was_pinned, only_here, archive, awaiting_commit },
+            Self::Transferring { was_pinned: nw, only_here: no, archive: narch, awaiting_commit: na },
         ) = (&mut *self, next)
         {
-            let before = (*was_pinned, *only_here, *archive, *legacy_needs_archive, *awaiting_commit);
-            let cur_a = Self::normalized_archive(*archive, *legacy_needs_archive, *only_here, *awaiting_commit);
-            let next_a = Self::normalized_archive(narch, nleg, no, na);
-            let merged_a = match (cur_a, next_a) {
+            let before = (*was_pinned, *only_here, *archive, *awaiting_commit);
+            let merged_a = match (*archive, narch) {
                 (ArchiveState::Pending, other) => other,
                 (settled, _) => settled,
             };
             *was_pinned |= nw;
-            *archive = Some(merged_a);
-            *legacy_needs_archive = None;
+            *archive = merged_a;
             *only_here = merged_a.effective_only_here(*only_here || no);
             *awaiting_commit &= na;
-            return (*was_pinned, *only_here, *archive, *legacy_needs_archive, *awaiting_commit) != before;
+            return (*was_pinned, *only_here, *archive, *awaiting_commit) != before;
         }
         if next.rank() > self.rank() {
             *self = next;
@@ -214,8 +190,19 @@ pub enum MoveResolution {
     },
 }
 
+/// Which endpoint supplied the evidence for a `Safe` (`escalates = Some(false)`) verdict, so the
+/// write-lock revisit check can accept destination-proven safety (`!to_revisited`) even when
+/// `from` was revisited with no recorded departure `from_skips`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SafeBasis {
+    /// Source already skipped permission prompts at departure.
+    Source,
+    /// Unchanged destination demonstrably requires permission prompts (non-bypass).
+    Destination,
+}
+
 /// A specific unresolved (`escalates == None`) hop `(from -> to)` identified by its durable
-/// destination `leg_id` (plus the source's departure `from_skips` snapshot when recorded), so
+/// destination `leg_id` (plus departure `from_skips` and whether `from` was revisited later), so
 /// resolving permissions updates only the exact occurrence the evidence describes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnresolvedHop {
@@ -223,6 +210,7 @@ pub struct UnresolvedHop {
     pub to: String,
     pub leg_id: u64,
     pub from_skips: Option<bool>,
+    pub from_revisited: bool,
 }
 
 /// Ordered legs of one logical conversation moved across accounts, harnesses, or worktrees.
@@ -314,15 +302,15 @@ fn default_true() -> bool {
     true
 }
 
-/// Lookup result for the latest persisted leg matching `(from -> to)` when claiming handover.
+/// Lookup result for an exact durable `leg_id` in `Store::chains`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LegArchiveLookup {
+pub enum LegLookup {
     /// Active `Transferring` or `Launching` leg with its durable ID, archive state, and whether
     /// retiring/archiving `from` is still safe (`retire_source`).
     Active { leg_id: u64, archive: ArchiveState, retire_source: bool },
-    /// Leg already reached `MovePhase::Committed`; caller must treat it as finished without
-    /// re-running ownership writes or rewriting `SeenState::only_here`.
-    AlreadyCommitted(u64),
+    /// Leg already reached `MovePhase::Committed`, was pruned, or was rolled back: caller must
+    /// treat it as finished without creating a phantom move or rewriting `SeenState::only_here`.
+    Finished,
 }
 
 /// Outcome of merging one `UnpersistedMove` overlay against `Store::chains`.
@@ -390,14 +378,6 @@ impl Store {
                         leg.phase = MovePhase::Launching;
                     }
                 }
-                if let MovePhase::Transferring { only_here, archive, legacy_needs_archive, awaiting_commit, .. } = &mut leg.phase {
-                    if archive.is_none() {
-                        let resolved = MovePhase::normalized_archive(*archive, *legacy_needs_archive, *only_here, *awaiting_commit);
-                        *archive = Some(resolved);
-                        *legacy_needs_archive = None;
-                        *only_here = resolved.effective_only_here(*only_here);
-                    }
-                }
                 if !leg.unpersisted && leg.id == 0 {
                     let id = self.alloc_move_id();
                     self.chains[ci].legs[li].id = id;
@@ -436,8 +416,7 @@ impl Store {
                 if dst.unpersisted {
                     continue;
                 }
-                if let MovePhase::Transferring { was_pinned, only_here, archive, legacy_needs_archive, awaiting_commit } = dst.phase {
-                    let resolved = MovePhase::normalized_archive(archive, legacy_needs_archive, only_here, awaiting_commit);
+                if let MovePhase::Transferring { was_pinned, only_here, archive, .. } = dst.phase {
                     let src_key = &c.legs[i - 1].key;
                     let retire_source = !c.legs[i..].iter().any(|l| l.phase != MovePhase::Launching && &l.key == src_key);
                     out.push(ResolvedHandover {
@@ -447,8 +426,8 @@ impl Store {
                         copy: dst.key.clone(),
                         head: head.clone(),
                         was_pinned,
-                        only_here: resolved.effective_only_here(only_here),
-                        archive: resolved,
+                        only_here: archive.effective_only_here(only_here),
+                        archive,
                         retire_source,
                     });
                 }
@@ -490,28 +469,30 @@ impl Store {
         false
     }
 
-    /// Latest durable leg matching `(from -> to)` in `Store::chains`, distinguishing an active
-    /// `Launching`/`Transferring` leg from an already-`Committed` leg so a synchronous caller
-    /// arriving after recovery finished never invents `ArchivedInHarness` or rewrites `only_here`.
-    pub fn latest_leg_lookup(&self, from: &str, to: &str) -> Option<LegArchiveLookup> {
+    /// Exact lookup of durable `leg_id` in `Store::chains`: distinguishes an active
+    /// `Launching`/`Transferring` leg from one already `Committed`, pruned, or rolled back without
+    /// ever inferring identity from endpoints (so a delayed `BeginHandOver(A, B, Some(id))` after
+    /// `A -> B -> A` committed never creates a phantom move or retires active `A`).
+    pub fn leg_lookup_by_id(&self, leg_id: u64) -> LegLookup {
+        if leg_id == 0 {
+            return LegLookup::Finished;
+        }
         for c in self.chains.iter().rev() {
-            for i in (1..c.legs.len()).rev() {
-                let dst = &c.legs[i];
-                if !dst.unpersisted && dst.id > 0 && c.legs[i - 1].key == from && dst.key == to {
-                    let retire_source = !c.legs[i..].iter().any(|l| l.phase != MovePhase::Launching && l.key == from);
-                    return Some(match dst.phase {
-                        MovePhase::Committed if retire_source => LegArchiveLookup::AlreadyCommitted(dst.id),
-                        MovePhase::Committed => continue,
-                        MovePhase::Launching => LegArchiveLookup::Active { leg_id: dst.id, archive: ArchiveState::Pending, retire_source },
-                        MovePhase::Transferring { only_here, archive, legacy_needs_archive, awaiting_commit, .. } => {
-                            let state = MovePhase::normalized_archive(archive, legacy_needs_archive, only_here, awaiting_commit);
-                            LegArchiveLookup::Active { leg_id: dst.id, archive: state, retire_source }
-                        }
-                    });
+            if let Some(i) = c.legs.iter().position(|l| !l.unpersisted && l.id == leg_id) {
+                if i < 1 {
+                    return LegLookup::Finished;
                 }
+                let src_key = &c.legs[i - 1].key;
+                let dst = &c.legs[i];
+                let retire_source = !c.legs[i..].iter().any(|l| l.phase != MovePhase::Launching && &l.key == src_key);
+                return match dst.phase {
+                    MovePhase::Committed => LegLookup::Finished,
+                    MovePhase::Launching => LegLookup::Active { leg_id, archive: ArchiveState::Pending, retire_source },
+                    MovePhase::Transferring { archive, .. } => LegLookup::Active { leg_id, archive, retire_source },
+                };
             }
         }
-        None
+        LegLookup::Finished
     }
 
     /// Departure and revisit context for exact leg `leg_id`: returns
@@ -630,6 +611,7 @@ impl Store {
         seen_through: Option<i64>,
         escalates: Option<bool>,
         from_skips: Option<bool>,
+        safe_by_destination: bool,
         phase: MovePhase,
     ) -> Option<bool> {
         for chain in self.chains.iter_mut().rev() {
@@ -647,6 +629,7 @@ impl Store {
             let effective_from_skips = existing_from_skips.or(safe_from_skips);
             let safe_escalates = match escalates {
                 Some(true) => Some(true),
+                Some(false) if safe_by_destination => (!to_revisited).then_some(false),
                 Some(false) if to_revisited && effective_from_skips != Some(true) => None,
                 Some(false) if from_revisited && existing_from_skips.is_none() => None,
                 other => other,
@@ -658,10 +641,9 @@ impl Store {
     }
 
     /// Like `record_move_with`, also capturing whether `from` skipped permission prompts at
-    /// departure time (`from_skips`) and advancing the leg to `phase` (e.g.
-    /// `MovePhase::Transferring { awaiting_commit: false, .. }` during `hand_over_session`).
-    /// When `existing_leg_id` is `Some(id)`, updates that exact leg IN PLACE (even if subsequent
-    /// moves like `B -> C` have already appended after it) without creating a duplicate chain.
+    /// departure time (`from_skips`), whether a `Safe` verdict was proven by an unchanged
+    /// non-bypass destination (`safe_by_destination`), and advancing the leg to `phase`.
+    /// When `existing_leg_id` is `Some(id)`, updates that exact leg IN PLACE without duplicating.
     #[allow(clippy::too_many_arguments)]
     pub fn record_move_with_source_phase(
         &mut self,
@@ -672,11 +654,12 @@ impl Store {
         seen_through: Option<i64>,
         escalates: Option<bool>,
         from_skips: Option<bool>,
+        safe_by_destination: bool,
         phase: MovePhase,
     ) -> (bool, Option<u64>) {
         if let Some(id) = existing_leg_id {
             self.ensure_move_ids();
-            return match self.update_exact_leg_revisit_safe(id, from, to, seen_through, escalates, from_skips, phase) {
+            return match self.update_exact_leg_revisit_safe(id, from, to, seen_through, escalates, from_skips, safe_by_destination, phase) {
                 Some(updated) => (updated, Some(id)),
                 // Exact leg ID was requested but is absent from this snapshot: defer instead of
                 // falling through to endpoint-based insertion and duplicating a chain.
@@ -697,7 +680,7 @@ impl Store {
         escalates: Option<bool>,
         from_skips: Option<bool>,
     ) -> bool {
-        self.record_move_with_source_phase(None, from, to, at, seen_through, escalates, from_skips, MovePhase::Committed).0
+        self.record_move_with_source_phase(None, from, to, at, seen_through, escalates, from_skips, false, MovePhase::Committed).0
     }
 
     /// Records the native-harness archive outcome (`ArchivedInHarness` or `OnlyHere`) on `leg_id`
@@ -706,11 +689,9 @@ impl Store {
         self.ensure_move_ids();
         for chain in self.chains.iter_mut().rev() {
             if let Some(leg) = chain.legs.iter_mut().find(|l| l.id == leg_id) {
-                if let MovePhase::Transferring { only_here, archive, legacy_needs_archive, awaiting_commit, .. } = &mut leg.phase {
-                    let cur = MovePhase::normalized_archive(*archive, *legacy_needs_archive, *only_here, *awaiting_commit);
-                    if cur.is_pending() && !state.is_pending() {
-                        *archive = Some(state);
-                        *legacy_needs_archive = None;
+                if let MovePhase::Transferring { only_here, archive, .. } = &mut leg.phase {
+                    if archive.is_pending() && !state.is_pending() {
+                        *archive = state;
                         *only_here = state.effective_only_here(*only_here);
                         return true;
                     }
@@ -721,22 +702,17 @@ impl Store {
         false
     }
 
-    /// Marks the ownership transfer for leg `leg_id` (or the matching tail `(from -> to)`)
-    /// complete (`MovePhase::Committed`).
-    pub fn complete_handover_leg(&mut self, from: &str, to: &str, leg_id: Option<u64>) -> bool {
+    /// Marks ownership handover complete (`MovePhase::Committed`) for exact durable `leg_id`.
+    /// Never matches by endpoints so a transient write failure on an earlier leg can never commit
+    /// a later move sharing the same endpoints (`A -> B -> A -> B`).
+    pub fn complete_handover_leg(&mut self, leg_id: u64) -> bool {
+        if leg_id == 0 {
+            return false;
+        }
         self.ensure_move_ids();
         for chain in self.chains.iter_mut().rev() {
-            if let Some(id) = leg_id {
-                if let Some(leg) = chain.legs.iter_mut().find(|l| l.id == id && l.key == to) {
-                    return leg.phase.advance_to(MovePhase::Committed);
-                }
-            } else if chain.legs.len() >= 2
-                && chain.legs[chain.legs.len() - 2].key == from
-                && chain.legs[chain.legs.len() - 1].key == to
-            {
-                if let Some(last) = chain.legs.last_mut() {
-                    return last.phase.advance_to(MovePhase::Committed);
-                }
+            if let Some(leg) = chain.legs.iter_mut().find(|l| !l.unpersisted && l.id == leg_id) {
+                return leg.phase.advance_to(MovePhase::Committed);
             }
         }
         false
@@ -858,7 +834,7 @@ impl Store {
         // update ONLY that exact leg in place; if absent and above `pruned_through`, return
         // `Deferred` so `change_in_with_pending` retains it for retry instead of dropping it.
         if let Some(id) = m.existing_leg_id {
-            return match self.update_exact_leg_revisit_safe(id, &m.from, &m.to, m.seen_through, m.escalates, m.from_skips, m.phase) {
+            return match self.update_exact_leg_revisit_safe(id, &m.from, &m.to, m.seen_through, m.escalates, m.from_skips, m.safe_by_destination, m.phase) {
                 Some(true) => MergeOutcome::Applied,
                 Some(false) => MergeOutcome::AlreadyReflected,
                 None if id <= self.pruned_through => MergeOutcome::AlreadyReflected,
@@ -1090,19 +1066,14 @@ impl Store {
 
     /// Whether hop `i -> i + 1` in `chain` is eligible for deferred permission resolution from
     /// live/archived board state: requires a durable, committed, unresolved destination leg whose
-    /// `to` key was NOT revisited later AND either `from_skips` was durably captured at departure
-    /// OR `from` was NOT revisited later (so a later visit to `from` with different permissions
-    /// cannot misclassify this earlier departure).
+    /// `to` key was NOT revisited later (so even when `from` was revisited with `from_skips = None`,
+    /// an unchanged destination `to` can still establish `Safe` by destination or `Escalates`).
     fn hop_eligible(chain: &MoveChain, i: usize) -> bool {
-        let Some(prev) = chain.legs.get(i) else { return false };
         let Some(dst) = chain.legs.get(i + 1) else { return false };
         if dst.is_provisional() || dst.unpersisted || dst.id == 0 || dst.escalates.is_some() {
             return false;
         }
-        if chain.legs[i + 2..].iter().any(|later| later.key == dst.key) {
-            return false;
-        }
-        dst.from_skips.is_some() || chain.legs[i + 1..].iter().all(|later| later.key != prev.key)
+        !chain.legs[i + 2..].iter().any(|later| later.key == dst.key)
     }
 
     /// Resolves every move recorded strictly after `(key, leg_id)` in `Store::chains`, combining
@@ -1113,9 +1084,18 @@ impl Store {
     pub fn moves_from(&self, key: &str, leg_id: Option<u64>) -> MoveResolution {
         let (chain, idx) = match self.resolve_leg(key, leg_id) {
             Ok(Some(found)) => found,
-            Ok(None) => return MoveResolution::Stayed,
+            Ok(None) => {
+                return if self.deferred_sources.contains(key) {
+                    MoveResolution::StaleSnapshot
+                } else {
+                    MoveResolution::Stayed
+                };
+            }
             Err(res) => return res,
         };
+        if chain.legs[idx..].iter().any(|l| self.deferred_sources.contains(&l.key)) {
+            return MoveResolution::StaleSnapshot;
+        }
         if idx + 1 >= chain.legs.len() {
             return MoveResolution::Stayed;
         }
@@ -1152,21 +1132,25 @@ impl Store {
             if !Self::hop_eligible(chain, i) {
                 continue;
             }
+            let src = &chain.legs[i];
             let dst = &chain.legs[i + 1];
+            let from_revisited = chain.legs[i + 2..].iter().any(|later| later.key == src.key);
             hops.push(UnresolvedHop {
-                from: chain.legs[i].key.clone(),
+                from: src.key.clone(),
                 to: dst.key.clone(),
                 leg_id: dst.id,
                 from_skips: dst.from_skips,
+                from_revisited,
             });
         }
         hops
     }
 
     /// Updates ONLY the exact unresolved (`escalates == None`, committed) leg identified by
-    /// `hop.leg_id`, rechecking eligibility (`hop_eligible`) under `origins.json`'s write lock so
-    /// a concurrent move-back cannot invalidate the evidence.
-    pub fn update_leg_escalation(&mut self, hop: &UnresolvedHop, escalates: bool) -> bool {
+    /// `hop.leg_id`, rechecking revisit eligibility under `origins.json`'s write lock so a
+    /// concurrent move-back cannot let a source-based `Safe` verdict slip through while still
+    /// accepting a destination-proven `Safe` verdict (`safe_by_destination`) when `to` is unchanged.
+    pub fn update_leg_escalation(&mut self, hop: &UnresolvedHop, escalates: bool, safe_by_destination: bool) -> bool {
         self.ensure_move_ids();
         let mut changed = false;
         for chain in &mut self.chains {
@@ -1176,6 +1160,10 @@ impl Store {
                     && chain.legs[i + 1].id == hop.leg_id
                     && Self::hop_eligible(chain, i)
                 {
+                    let from_revisited = chain.legs[i + 2..].iter().any(|later| later.key == hop.from);
+                    if !escalates && !safe_by_destination && from_revisited && chain.legs[i + 1].from_skips.is_none() {
+                        continue;
+                    }
                     chain.legs[i + 1].escalates = Some(escalates);
                     changed = true;
                 }

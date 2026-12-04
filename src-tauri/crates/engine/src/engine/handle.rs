@@ -597,12 +597,17 @@ impl Handle {
         let _ = self.tx.send(Msg::TodoStarted { ids, lane, session, pending });
     }
 
-    /// Hands a moved session over to `copy`: begins or updates the durable leg under the Engine's
-    /// single leg owner, archives `from` in its harness when this caller owns archiving, and
-    /// finishes the leg (`engine/handover.rs`).
+    /// Hands a moved session over to `copy` without a pre-registered move leg (e.g. wake/resume).
     pub fn hand_over(&self, from: &str, copy: &str) -> Result<Option<i64>> {
+        self.hand_over_leg(from, copy, None)
+    }
+
+    /// Hands a moved session over to `copy`, carrying the durable `leg_id` allocated at launch
+    /// when present so delayed delivery after a round trip never creates a phantom move, and
+    /// running native-harness archiving through the per-key serializer (`archive_leg_serialized`).
+    pub fn hand_over_leg(&self, from: &str, copy: &str, leg_id: Option<u64>) -> Result<Option<i64>> {
         let (ctx, crx) = channel();
-        if self.tx.send(Msg::BeginHandOver { from: from.to_string(), copy: copy.to_string(), was_pinned: false, reply: ctx }).is_err() {
+        if self.tx.send(Msg::BeginHandOver { from: from.to_string(), copy: copy.to_string(), leg_id, was_pinned: false, reply: ctx }).is_err() {
             bail!("Codealong's engine stopped.");
         }
         let Ok(start) = crx.recv_timeout(SHOWN_WAIT) else {
@@ -611,14 +616,12 @@ impl Handle {
         match start {
             handover::HandOverStart::Done(at) => Ok(Some(at)),
             handover::HandOverStart::Archive { leg_id, from } => {
-                let result = match self.archive_in_harness(&from, true) {
-                    Ok(None) => crate::origins::ArchiveState::ArchivedInHarness,
-                    Ok(Some(_)) => crate::origins::ArchiveState::OnlyHere,
-                    Err(e) => {
-                        eprintln!("Moved {from}, but couldn't archive it in its harness: {e:#}");
-                        crate::origins::ArchiveState::Pending
-                    }
-                };
+                let result = handover::archive_leg_serialized(
+                    leg_id,
+                    &from,
+                    &|id| crate::origins::current().leg_retires_source(id),
+                    &|k, archived| self.archive_in_harness_unlocked(k, archived),
+                );
                 let (tx, rx) = channel();
                 if self.tx.send(Msg::FinishHandoverArchive { leg_id, from, result, reply: Some(tx) }).is_err() {
                     bail!("Codealong's engine stopped.");
@@ -664,6 +667,12 @@ impl Handle {
     }
 
     fn archive_in_harness(&self, key: &str, archived: bool) -> Result<Option<String>> {
+        let lock = handover::archive_key_lock(key);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.archive_in_harness_unlocked(key, archived)
+    }
+
+    fn archive_in_harness_unlocked(&self, key: &str, archived: bool) -> Result<Option<String>> {
         #[cfg(test)]
         if self.in_memory {
             return Ok(None);

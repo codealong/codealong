@@ -131,7 +131,13 @@ pub(super) fn handoff_session(engine: &Handle, c: &Call) -> Result<Value, String
 /// archived. Resumes that go on as a copy (schedules, PR nudges, agent wakes, send resumes,
 /// automatic reviews) hand over the same way through `Handle::hand_over` (`engine/handover.rs`).
 pub(crate) fn hand_over(engine: &Handle, key: &str, copy: &str) {
-    if let Err(e) = engine.hand_over(key, copy) {
+    hand_over_leg(engine, key, copy, None);
+}
+
+/// Like `hand_over`, carrying the durable `origins::MoveLeg::id` allocated when the move was
+/// registered at launch so delayed handover never creates a phantom move after a round trip.
+pub(crate) fn hand_over_leg(engine: &Handle, key: &str, copy: &str, leg_id: Option<u64>) {
+    if let Err(e) = engine.hand_over_leg(key, copy, leg_id) {
         eprintln!("Moved {key}, but couldn't hand it over to {copy}: {e:#}");
     }
 }

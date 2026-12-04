@@ -1257,13 +1257,19 @@ pub(crate) fn send_due_on(outbox_lock: &Mutex<Outbox>, engine: &Handle, board: &
             let (_, archived) = engine.snapshot();
             let mut resolved_any = false;
             for hop in hops {
-                match crate::engine::escalates_permissions_with_source(&cfg, board, &archived, &hop.from, hop.from_skips, &hop.to) {
+                let source = match (hop.from_skips, hop.from_revisited) {
+                    (Some(v), _) => crate::engine::SourceBypass::Known(v),
+                    (None, true) => crate::engine::SourceBypass::RevisitUnknown,
+                    (None, false) => crate::engine::SourceBypass::LookupBoard,
+                };
+                let (verdict, basis) = crate::engine::escalates_permissions_detailed(&cfg, board, &archived, &hop.from, source, &hop.to);
+                match verdict {
                     Escalation::Safe => {
-                        crate::origins::resolve_leg_escalation(&hop, false);
+                        crate::origins::resolve_leg_escalation(&hop, false, basis == Some(crate::origins::SafeBasis::Destination));
                         resolved_any = true;
                     }
                     Escalation::Escalates => {
-                        crate::origins::resolve_leg_escalation(&hop, true);
+                        crate::origins::resolve_leg_escalation(&hop, true, false);
                         resolved_any = true;
                     }
                     Escalation::Unknown => {}
@@ -2040,7 +2046,7 @@ mod tests {
         let hops = two_out.unresolved_hops(&two_origins);
         assert_eq!(
             hops,
-            vec![crate::origins::UnresolvedHop { from: TO.to_string(), to: bypass_copy.to_string(), leg_id: b_leg_id, from_skips: None }]
+            vec![crate::origins::UnresolvedHop { from: TO.to_string(), to: bypass_copy.to_string(), leg_id: b_leg_id, from_skips: None, from_revisited: false }]
         );
         // Reload from disk (`held-messages.json` + `origins.json`): still deferred!
         let persisted: Vec<Held> = serde_json::from_str(&serde_json::to_string(&two_out.held).unwrap()).unwrap();
@@ -2048,7 +2054,7 @@ mod tests {
         assert!(!reloaded.reconcile_with(&two_origins, NOW + 30));
         assert!(reloaded.due_with(&two_origins, &idle, NOW + 35).is_empty(), "agent mail must stay deferred after reload too");
         // Once A -> B resolves as Escalates, agent mail drops with notice instead of dispatching on C!
-        assert!(two_origins.update_leg_escalation(&hops[0], true));
+        assert!(two_origins.update_leg_escalation(&hops[0], true, false));
         assert!(reloaded.reconcile_with(&two_origins, NOW + 40));
         assert!(reloaded.held.iter().all(|h| h.to != TO && h.to != third_copy));
         assert!(reloaded.take_dropped().iter().any(|d| d.contains("bypass-permissions")));

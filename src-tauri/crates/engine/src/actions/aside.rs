@@ -195,6 +195,7 @@ fn revalidate_aside(
 ) -> Result<Option<AsideAnswer>, String> {
     match check_aside() {
         None => return Ok(Some(AsideAnswer::NotAside)),
+        Some(Err(e)) if e.is::<crate::harness::AsideRecordUnavailable>() => return Ok(Some(AsideAnswer::Retry)),
         Some(Err(_)) => return Ok(Some(AsideAnswer::Stale)),
         Some(Ok(_)) if has_blocking_pending() => return Ok(Some(AsideAnswer::Stale)),
         Some(Ok(_)) => {}
@@ -343,6 +344,56 @@ mod tests {
         .unwrap();
         assert_eq!(displaced, AsideAnswer::Stale);
         assert!(!steered && !sent, "displaced aside must neither steer nor send");
+
+        // Case 3 (Finding 7, PR #516): Temporarily missing/unreadable rollout returns typed
+        // `AsideRecordUnavailable` -> classified as `AsideAnswer::Retry` (NOT `Stale`), so a
+        // side reply aborts cleanly with retry instead of falling through to `send_or_hold`!
+        let unavailable = answer_saying_with(
+            &|| false,
+            &|| Some(Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable))),
+            &|| true,
+            "Answer for A",
+            &ok_check,
+            &unknown_esc,
+            &|| (),
+            &|_| true,
+            direct,
+            |_, _| {
+                steered = true;
+                Ok(Some(send::sent("Steered.".into())))
+            },
+            |_, _| {
+                sent = true;
+                Ok(Some(send::sent("Sent.".into())))
+            },
+        )
+        .unwrap();
+        assert_eq!(unavailable, AsideAnswer::Retry, "temporarily missing rollout must return Retry, never Stale");
+        assert!(!steered && !sent);
+
+        // Verify Codex's real `aside_reply` distinguishes a missing rollout (`AsideRecordUnavailable`)
+        // from a parsed rollout whose question cleared/changed.
+        let missing_home = crate::store::test_dir("codex-aside-missing-rollout");
+        let acct = crate::config::AccountCfg {
+            name: "cx".into(),
+            harness: "codex".into(),
+            home: missing_home.display().to_string(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        };
+        let sess = crate::fixtures::session("codex:cx:missing-thread");
+        let codex_err = harness::adapter(crate::model::Harness::Codex)
+            .aside_reply(&harness::Ctx { account: &acct }, &sess, "aside-call_1", None)
+            .expect("aside id should be recognized")
+            .unwrap_err();
+        assert!(codex_err.is::<crate::harness::AsideRecordUnavailable>(), "missing rollout must return AsideRecordUnavailable: {codex_err:#}");
+        let _ = std::fs::remove_dir_all(&missing_home);
     }
 
     #[test]

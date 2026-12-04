@@ -84,9 +84,10 @@ impl Engine {
         let now_inst = Instant::now();
         let mut flushed = false;
         if origins::has_unpersisted() && self.handovers.should_flush_unpersisted(now_inst) {
-            flushed = origins::flush_unpersisted();
-            self.handovers.note_flush_attempt(now_inst, flushed);
-            if flushed {
+            let outcome = origins::flush_unpersisted();
+            self.handovers.note_flush_attempt(now_inst, !outcome.remaining);
+            if outcome.changed {
+                flushed = true;
                 crate::outbox::reconcile_moves();
             }
         }

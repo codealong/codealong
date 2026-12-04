@@ -398,9 +398,6 @@ fn has_yours(b: &BoardDoc) -> bool {
 /// What was taken off a canvas is taken off its board.
 fn try_from_canvases(text: &str) -> Result<BoardsFile> {
     let mut file = BoardsFile { version: 1, ..Default::default() };
-    if text.trim().is_empty() {
-        return Ok(file);
-    }
     let root: Value = serde_json::from_str(text)?;
     let Some(obj) = root.as_object() else {
         bail!("canvas.json doesn't hold a JSON object");
@@ -427,18 +424,16 @@ fn from_canvases(text: &str) -> BoardsFile {
     try_from_canvases(text).unwrap_or_else(|_| BoardsFile { version: 1, ..Default::default() })
 }
 
-/// Reads the file under its lock, lets `f` change it, and saves it when `f` says it changed.
+/// Reads the file under its lock (strict on any present legacy `canvas.json` so a corrupt or
+/// empty legacy file is never silently overwritten with an empty `boards.json`), lets `f` change
+/// it, and saves it when `f` says it changed.
 fn change<R>(f: impl FnOnce(&mut BoardsFile) -> Result<(bool, R)>) -> Result<R> {
     change_in(&path(), f)
 }
 
 fn change_in<R>(p: &Path, f: impl FnOnce(&mut BoardsFile) -> Result<(bool, R)>) -> Result<R> {
-    change_in_with(p, false, f)
-}
-
-fn change_in_with<R>(p: &Path, strict_canvases: bool, f: impl FnOnce(&mut BoardsFile) -> Result<(bool, R)>) -> Result<R> {
     let _lock = store::lock(p)?;
-    let mut file = read_in_with(p, strict_canvases)?;
+    let mut file = read_in_with(p, true)?;
     let (changed, out) = f(&mut file)?;
     if changed {
         file.version = VERSION;
@@ -499,7 +494,7 @@ pub(crate) fn follow_in(path: &Path, from: &str, copy: &str) -> Result<()> {
     if from.is_empty() || copy.is_empty() || from == copy {
         return Ok(());
     }
-    if let Err(e) = change_in_with(path, true, |file| Ok((follow_file(file, from, copy), ()))) {
+    if let Err(e) = change_in(path, |file| Ok((follow_file(file, from, copy), ()))) {
         eprintln!("Couldn't update boards for moved session {from} -> {copy}: {e:#}");
         return Err(e);
     }
@@ -1169,16 +1164,23 @@ mod tests {
         assert_eq!(after.boards[0].added, vec!["session:codex:codex:b"]);
         let _ = std::fs::remove_dir_all(&dir);
 
-        // Finding 15 (PR #512) & Finding 12 (PR #513): Legacy layout with ONLY `canvas.json`
-        // (no `boards.json` yet) fails with `Err` if `canvas.json` is corrupt (so handover stays
-        // pending instead of committing past a corrupt legacy file), and once repaired, migrates
-        // and re-keys the moved session card into `boards.json`!
+        // Finding 15 (PR #512), Finding 12 (PR #513), & Findings 9 & 10 (PR #516): Legacy layout
+        // with ONLY `canvas.json` (no `boards.json` yet) fails with `Err` if `canvas.json` is
+        // corrupt, zero-byte, or whitespace-only — on BOTH `follow_in` AND ordinary mutations
+        // (`change_in` / `BoardOp::Create`) so nothing overwrites the legacy file with an empty
+        // `boards.json` — and once repaired, migrates and re-keys the session card into `boards.json`!
         let legacy_dir = crate::store::test_dir("boards-follow-legacy-canvas");
         let legacy_boards = legacy_dir.join("boards.json");
         let legacy_canvas = legacy_dir.join("canvas.json");
-        std::fs::write(&legacy_canvas, "{corrupt canvas json").unwrap();
-        assert!(follow_in(&legacy_boards, "claude:one:a", "codex:codex:b").is_err(), "corrupt legacy canvas.json must propagate Err");
-        assert!(!legacy_boards.exists(), "must not create empty boards.json over corrupt canvas.json");
+        for bad in ["{corrupt canvas json", "", "   \n\t "] {
+            std::fs::write(&legacy_canvas, bad).unwrap();
+            assert!(follow_in(&legacy_boards, "claude:one:a", "codex:codex:b").is_err(), "unparseable/empty canvas.json ({bad:?}) must propagate Err on follow_in");
+            assert!(
+                change_in(&legacy_boards, |file| apply_to(file, BoardOp::Create { board: BoardDoc::new("New", "Northwind") }, 1, |_| "b-new".into())).is_err(),
+                "ordinary board mutation must NOT write empty boards.json over corrupt/empty canvas.json ({bad:?})"
+            );
+            assert!(!legacy_boards.exists(), "must not create empty boards.json over corrupt/empty canvas.json");
+        }
         let canvas_doc = json!({
             "canvases": {
                 "Northwind": {

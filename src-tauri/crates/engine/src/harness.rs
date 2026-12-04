@@ -52,6 +52,20 @@ pub struct Drawn {
     pub said: String,
 }
 
+/// Typed error returned by `Adapter::aside_reply` when the session's record file is temporarily
+/// missing or unreadable (as opposed to parsing cleanly and proving the question changed/cleared),
+/// so aside delivery retries instead of classifying a transient record hiccup as `Stale`.
+#[derive(Debug)]
+pub struct AsideRecordUnavailable;
+
+impl std::fmt::Display for AsideRecordUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Couldn't read that session's record right now; try again.")
+    }
+}
+
+impl std::error::Error for AsideRecordUnavailable {}
+
 pub trait Adapter: Sync {
     fn harness(&self) -> Harness;
 
