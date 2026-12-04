@@ -10389,7 +10389,11 @@ done
 
         // Release the first worker; `send_held` sees `carried_by_handover` and backs off cleanly.
         let _ = release_tx.send(());
-        wait_until("first worker exits cleanly", 5, || !super::super::handover::has_active_idle_dispatch(&key));
+        wait_until("first worker exits cleanly", 5, || {
+            state().sessions.get(&key).is_none_or(|h| h.steering.is_none())
+                && !super::super::handover::has_active_idle_dispatch(&key)
+                && !super::super::handover::is_idle_dispatch_carried(&key)
+        });
         assert!(state().sessions[&key].error.is_none(), "backed-off worker must not record an error");
 
         // Replacement server applies `recovered2` and runs the automated prompt ONCE.
@@ -11732,7 +11736,11 @@ done
         assert_eq!(recovered2.len(), 1);
         assert!(recovered2[0].priority_next_ids.contains(&prio_a.id), "priority_next_ids must preserve dequeued priority A: {:?}", recovered2[0].priority_next_ids);
         let _ = release_tx.send(());
-        wait_until("first worker backed off", 5, || !super::super::handover::has_active_idle_dispatch(&key));
+        wait_until("first worker backed off", 5, || {
+            state().sessions.get(&key).is_none_or(|h| h.steering.is_none())
+                && !super::super::handover::has_active_idle_dispatch(&key)
+                && !super::super::handover::is_idle_dispatch_carried(&key)
+        });
 
         let log = dir.join("priority-order.log");
         let script = format!(

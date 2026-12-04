@@ -8088,12 +8088,15 @@ done
         let (lookup_entered_tx, lookup_entered_rx) = std::sync::mpsc::channel();
         let (lookup_release_tx, lookup_release_rx) = std::sync::mpsc::channel();
         let lookup_release_rx = Mutex::new(lookup_release_rx);
+        let gate_first = std::sync::atomic::AtomicBool::new(true);
         assert_eq!(
             flush_deferred_idle_dispatches_with(
                 |a| a == acct,
                 move |_, _| {
-                    let _ = lookup_entered_tx.send(());
-                    let _ = lookup_release_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                    if gate_first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        let _ = lookup_entered_tx.send(());
+                        let _ = lookup_release_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                    }
                     Ok(a_cfg.clone())
                 },
             ),
