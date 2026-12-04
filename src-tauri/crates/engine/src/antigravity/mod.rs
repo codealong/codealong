@@ -1485,7 +1485,12 @@ impl crate::harness::Adapter for Antigravity {
     fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
         let file = mcp_config_file(&account.home_path(), &crate::util::home());
         match crate::mcp::json_file(&file) {
-            Ok(v) => crate::mcp::Mcp::new(account, v.map(|v| crate::mcp::servers_in(&v["mcpServers"], &crate::util::tilde(&file))).unwrap_or_default(), None),
+            Ok(v) => {
+                let playwright_non_chrome = v.as_ref().is_some_and(|v| crate::chrome::playwright_targets_non_chrome(&v["mcpServers"]));
+                let mut out = crate::mcp::Mcp::new(account, v.map(|v| crate::mcp::servers_in(&v["mcpServers"], &crate::util::tilde(&file))).unwrap_or_default(), None);
+                out.playwright_non_chrome = playwright_non_chrome;
+                out
+            }
             Err(why) => crate::mcp::Mcp::new(account, Vec::new(), Some(why)),
         }
     }
@@ -1692,23 +1697,16 @@ impl crate::harness::Adapter for Antigravity {
     }
 }
 
-/// The `mcp_config.json` Antigravity reads: prefers an existing shared
-/// `~/.gemini/config/mcp_config.json`, then an existing `<account_home>/mcp_config.json` (so a
-/// `~/.gemini/config` directory created only for skills never hides an account's MCP servers),
-/// before choosing `~/.gemini/config/mcp_config.json` when that folder exists, else the account
-/// folder.
+/// The `mcp_config.json` Antigravity reads: `~/.gemini/config/mcp_config.json` whenever the
+/// shared `~/.gemini/config` folder exists, falling back to `<account_home>/mcp_config.json` only
+/// for pre-migration layouts without `~/.gemini/config`. Verified with `agy mcp list`
+/// (2026-12-04): current `agy` never falls back to `<account_home>/mcp_config.json`.
 fn mcp_config_file(account_home: &Path, user_home: &Path) -> PathBuf {
-    let shared = user_home.join(".gemini/config/mcp_config.json");
-    let local = account_home.join("mcp_config.json");
-    if shared.is_file() {
-        shared
-    } else if local.is_file() {
-        local
-    } else if shared.parent().is_some_and(Path::is_dir) {
-        shared
-    } else {
-        local
+    let shared = user_home.join(".gemini/config");
+    if shared.is_dir() {
+        return shared.join("mcp_config.json");
     }
+    account_home.join("mcp_config.json")
 }
 
 fn antigravity_chrome_status(account_home: &Path, user_home: &Path, env: &crate::chrome::Env) -> crate::model::ChromeStatus {
@@ -3766,20 +3764,23 @@ mod tests {
         assert_eq!(on_with_mcp.state, ChromeState::Ready);
         assert_eq!(on_with_mcp.setup, None);
 
-        // Existing account mcp_config.json wins over a shared ~/.gemini/config dir that has no
-        // mcp_config.json yet (e.g. created only for skills).
+        // Shared ~/.gemini/config wins even when only skills exist there and a stale pre-migration
+        // <account_home>/mcp_config.json is still on disk (verified with `agy mcp list`).
         let skills_home = dir.join("skills-layout");
         let skills_acct = skills_home.join(".gemini/antigravity");
         std::fs::create_dir_all(skills_home.join(".gemini/config/skills")).unwrap();
         std::fs::create_dir_all(&skills_acct).unwrap();
         let local_mcp = skills_acct.join("mcp_config.json");
-        std::fs::write(&local_mcp, r#"{"mcpServers":{"northwind":{"command":"northwind"}}}"#).unwrap();
-        assert_eq!(mcp_config_file(&skills_acct, &skills_home), local_mcp);
+        std::fs::write(&local_mcp, r#"{"mcpServers":{"stale-legacy":{"command":"npx","args":["chrome-devtools-mcp"]}}}"#).unwrap();
+        let shared_mcp = skills_home.join(".gemini/config/mcp_config.json");
+        assert_eq!(mcp_config_file(&skills_acct, &skills_home), shared_mcp);
+        // Stale legacy file must not satisfy Chrome status or be rewritten by setup.
+        assert_eq!(antigravity_chrome_status(&skills_acct, &skills_home, &on_env).setup, Some(ChromeSetupKind::AddChromeMcp));
 
-        // Disabled custom chrome-devtools server is surfaced explicitly and re-enabled in place
-        // without discarding its custom command, args, or env.
+        // Disabled custom chrome-devtools server in the active shared config is surfaced
+        // explicitly and re-enabled in place without discarding its custom command, args, or env.
         std::fs::write(
-            &local_mcp,
+            &shared_mcp,
             r#"{"mcpServers":{"chrome-devtools":{"command":"/opt/custom-devtools","args":["--browserUrl","http://127.0.0.1:9333"],"env":{"FOO":"bar"},"disabled":true}}}"#,
         )
         .unwrap();
@@ -3788,8 +3789,8 @@ mod tests {
         assert_eq!(disabled_st.label, "Chrome MCP disabled");
         assert_eq!(disabled_st.setup, Some(ChromeSetupKind::AddChromeMcp));
 
-        assert_eq!(add_chrome_devtools_mcp_in(&local_mcp).unwrap(), AgMcpChange::Reenabled);
-        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&local_mcp).unwrap()).unwrap();
+        assert_eq!(add_chrome_devtools_mcp_in(&shared_mcp).unwrap(), AgMcpChange::Reenabled);
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&shared_mcp).unwrap()).unwrap();
         assert_eq!(saved["mcpServers"]["chrome-devtools"]["command"], "/opt/custom-devtools");
         assert_eq!(saved["mcpServers"]["chrome-devtools"]["env"]["FOO"], "bar");
         assert!(saved["mcpServers"]["chrome-devtools"].get("disabled").is_none(), "{saved}");

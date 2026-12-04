@@ -181,6 +181,9 @@ pub struct Use {
     browsers: Vec<(String, String)>,
     /// Browser tool calls whose results haven't arrived yet.
     calls: Vec<PendingCall>,
+    /// Monotonic counter incremented on every pushed pending call so `file_marks` can bound its
+    /// keywordless pass-through window per new call without re-parsing the rest of a huge file.
+    calls_pushed: u64,
     /// When it last used Chrome.
     pub at: i64,
     /// The profile's folder, once the extension's storage or History said (`Clues::profile_of`).
@@ -194,6 +197,10 @@ impl Use {
 
     pub fn has_pending_calls(&self) -> bool {
         !self.calls.is_empty()
+    }
+
+    pub fn pending_generation(&self) -> u64 {
+        self.calls_pushed
     }
 
     /// What the board shows, or none when there's nothing to bring back: no tab open, and no
@@ -327,6 +334,7 @@ fn push_call(u: &mut Use, call: PendingCall) {
         u.calls.remove(0);
     }
     u.calls.push(call);
+    u.calls_pushed = u.calls_pushed.saturating_add(1);
 }
 
 fn take_call(u: &mut Use, id: &str) -> Option<PendingCall> {
@@ -1903,6 +1911,25 @@ pub(crate) mod tests {
         assert!(fold(&mut u, &err_res));
         assert!(u.tabs.is_empty());
         assert!(u.for_board(&[]).is_none());
+
+        // An image-only `tool_result` (no text block, e.g. a screenshot) must still consume its
+        // pending call so replay doesn't keep passing every later transcript line through.
+        assert!(fold(&mut u, &call_line("shot-1", "computer")));
+        assert!(u.has_pending_calls());
+        let img_res = line(serde_json::json!({
+            "type": "user",
+            "timestamp": "2026-09-30T17:02:00.000Z",
+            "message": {
+                "role": "user",
+                "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": "shot-1",
+                    "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AA==" } }]
+                }]
+            }
+        }));
+        assert!(fold(&mut u, &img_res));
+        assert!(!u.has_pending_calls(), "image-only tool_result must consume pending call");
     }
 
     #[test]

@@ -556,9 +556,6 @@ struct Engine {
     helper_origins: Mutex<HashMap<String, String>>,
     /// Chrome's profiles, as of the last lookup of a session's.
     chrome_profiles: Vec<chrome::Profile>,
-    /// Accounts whose MCP config runs Playwright against a non-Chrome browser (`firefox`,
-    /// `webkit`, etc.) so their Playwright sessions don't emit `TabBrowser::Chrome` chips.
-    playwright_non_chrome: HashSet<String>,
     /// Session key → the tab group its profile was last looked up for, and when.
     chrome_lookups: HashMap<String, (Option<i64>, Instant)>,
     /// Links to PRs made or taken away by hand (`pr-links.json`).
@@ -745,7 +742,6 @@ impl Engine {
             run_origins: Mutex::default(),
             helper_origins: Mutex::default(),
             chrome_profiles: Vec::new(),
-            playwright_non_chrome: HashSet::new(),
             chrome_lookups: HashMap::new(),
             pr_store: prlinks::LinkStore::default(),
             reviews: autoreview::Store::default(),
@@ -1240,13 +1236,11 @@ impl Engine {
                     self.dirty_if(changed, "limit resets");
                 }
                 Ok(Msg::McpRead(list)) => {
-                    let changed = self.mcp.on_read(list) | self.refresh_playwright_non_chrome();
+                    let changed = self.mcp.on_read(list);
                     self.dirty_if(changed, "MCP");
                 }
                 Ok(Msg::RereadMcp(name)) => {
                     self.mcp.reread(&name);
-                    let changed = self.refresh_playwright_non_chrome();
-                    self.dirty_if(changed, "MCP");
                     self.read_mcp();
                 }
                 Ok(Msg::Screens(found)) => {
@@ -1486,27 +1480,8 @@ impl Engine {
             harness::schedule_chrome_profile_sync(self.cfg.accounts.clone());
         }
         self.previews.chrome_profiles = self.cfg.projects.iter().filter_map(|p| Some((p.name.clone(), p.chrome_profile.clone()?))).collect();
-        self.refresh_playwright_non_chrome();
         perf::set_enabled(self.cfg.debug.perf_log);
         search::configure(search::Scope { accounts: harness::all_accounts(&self.cfg), days: self.cfg.search.days });
-    }
-
-    /// Refreshes which accounts configure Playwright MCP against a non-Chrome browser so
-    /// `with_chrome` suppresses `TabBrowser::Chrome` chips for those accounts without disk I/O
-    /// on every board build.
-    fn refresh_playwright_non_chrome(&mut self) -> bool {
-        let next: HashSet<String> = self
-            .cfg
-            .accounts
-            .iter()
-            .filter(|a| !a.disabled && harness::of(a).is_some_and(|h| h.playwright_targets_non_chrome(a)))
-            .map(|a| a.name.clone())
-            .collect();
-        if next == self.playwright_non_chrome {
-            return false;
-        }
-        self.playwright_non_chrome = next;
-        true
     }
 
     /// Every folder config.toml lists is known from then on, so an account you take out isn't

@@ -28,8 +28,10 @@ pub fn read(account: &AccountCfg) -> Mcp {
         Vec::new()
     });
     let file = home.join("config.toml");
+    let mut playwright_non_chrome = false;
     match config(&file) {
         Ok(config) => {
+            playwright_non_chrome = crate::chrome::playwright_targets_non_chrome(&config["mcp_servers"]);
             servers.extend(servers_in(&config["mcp_servers"], &tilde(&file)));
             for (name, marketplace) in plugins(&config) {
                 if let Some(dir) = plugin_dir(&home, &marketplace, &name) {
@@ -39,7 +41,9 @@ pub fn read(account: &AccountCfg) -> Mcp {
         }
         Err(why) => notes.push(why),
     }
-    Mcp::new(account, servers, (!notes.is_empty()).then(|| notes.join("; ")))
+    let mut out = Mcp::new(account, servers, (!notes.is_empty()).then(|| notes.join("; ")));
+    out.playwright_non_chrome = playwright_non_chrome;
+    out
 }
 
 /// The ChatGPT apps the account can call.
@@ -93,13 +97,6 @@ fn plugin_dir(home: &Path, marketplace: &str, name: &str) -> Option<PathBuf> {
 
 const CODEX_EXTENSIONS: [&str; 2] = ["hehggadaopoacecdllhhajmbjkdcmajg", "odlomjlbamekndcpllcnffbgeohgkmjh"];
 const CODEX_NATIVE_HOST: &str = "com.openai.codexextension";
-
-/// Whether `account`'s Codex `config.toml` configures an enabled Playwright MCP server for a
-/// non-Chrome browser (`--browser firefox`, `webkit`, etc.).
-pub fn playwright_targets_non_chrome(account: &AccountCfg) -> bool {
-    let file = account.home_path().join("config.toml");
-    config(&file).ok().is_some_and(|cfg| crate::chrome::playwright_targets_non_chrome(&cfg["mcp_servers"]))
-}
 
 /// Chrome browser automation readiness for a Codex account: checks `[mcp_servers]` for
 /// `chrome-devtools-mcp` / `@playwright/mcp` (Chrome) and `[plugins."browser@openai-bundled"]` +

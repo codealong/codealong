@@ -777,7 +777,7 @@ mod tests {
     }
 
     fn mcp_reading(account: &str, names: &[&str]) -> Mcp {
-        Mcp { account: account.into(), servers: names.iter().map(|n| Server::new(*n, "test")).collect(), note: None, as_of: Some(NOW), stale: None }
+        Mcp { account: account.into(), servers: names.iter().map(|n| Server::new(*n, "test")).collect(), note: None, as_of: Some(NOW), stale: None, playwright_non_chrome: false }
     }
 
     fn req(key: &str, at: i64, needs_confirm: bool, escalates: bool) -> MoveRequest {

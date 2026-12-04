@@ -22,7 +22,9 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   login keychain (service `gemini`, account `antigravity`; go-keyring, whose item `security
   find-generic-password` without `-w` finds without a prompt) and deleted the file, on a sign-in
   on 2026-10-13. `~/.gemini/config` holds the skills, plugins and MCP servers both share (`mcp_config.json`, which
-  was in the app's own folder before; `antigravity.rs` `Antigravity::mcp`). The
+  was in the app's own folder before; `antigravity.rs` `Antigravity::mcp`). Checked with `agy mcp list`
+  (2026-12-04): `agy` only loads `~/.gemini/config/mcp_config.json` and does not fall back to
+  `<account_home>/mcp_config.json` even when `~/.gemini/config` has no `mcp_config.json` yet. The
   command line can't go on with one of the app's conversations ("trajectory not found").
 - `conversation_summaries.db` (SQLite in WAL mode, written by gorm), its columns, statuses and
   times, and each folder's table listing the other's conversations: `antigravity.rs`

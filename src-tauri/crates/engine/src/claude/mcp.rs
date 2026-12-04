@@ -27,14 +27,21 @@ pub fn read(account: &AccountCfg) -> Mcp {
     // An API key has no claude.ai account to connect anything to.
     let mut servers = if account.per_token { Vec::new() } else { connectors(account).unwrap_or_else(|why| { notes.push(why); Vec::new() }) };
     let state = state_file(&home);
+    let mut playwright_non_chrome = false;
     match json_file(&state) {
-        Ok(v) => servers.extend(v.map(|v| servers_in(&v["mcpServers"], &tilde(&state))).unwrap_or_default()),
+        Ok(Some(v)) => {
+            playwright_non_chrome = crate::chrome::playwright_targets_non_chrome(&v["mcpServers"]);
+            servers.extend(servers_in(&v["mcpServers"], &tilde(&state)));
+        }
+        Ok(None) => {}
         Err(why) => notes.push(why),
     }
     for (name, dir) in super::skills::plugins(&home) {
         servers.extend(plugin_folder(&dir, ".claude-plugin", &name));
     }
-    Mcp::new(account, servers, (!notes.is_empty()).then(|| notes.join("; ")))
+    let mut out = Mcp::new(account, servers, (!notes.is_empty()).then(|| notes.join("; ")));
+    out.playwright_non_chrome = playwright_non_chrome;
+    out
 }
 
 /// The claude.ai connectors the account has connected, or why they couldn't be read.

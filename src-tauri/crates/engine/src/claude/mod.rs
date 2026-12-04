@@ -1233,11 +1233,6 @@ impl crate::harness::Adapter for ClaudeCode {
         setup_claude_chrome(account, kind)
     }
 
-    fn playwright_targets_non_chrome(&self, account: &AccountCfg) -> bool {
-        let state = trust::state_file(&account.home_path());
-        crate::mcp::json_file(&state).ok().flatten().is_some_and(|v| crate::chrome::playwright_targets_non_chrome(&v["mcpServers"]))
-    }
-
     fn browser_events(&self, line: &str, _scope: &str) -> Vec<crate::chrometabs::Event> {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
         let Some(parts) = v.pointer("/message/content").and_then(Value::as_array) else { return Vec::new() };
@@ -1253,7 +1248,7 @@ impl crate::harness::Adapter for ClaudeCode {
                 }
                 Some("tool_result") => {
                     let Some(id) = p.get("tool_use_id").and_then(Value::as_str) else { continue };
-                    let Some(text) = p.get("content").and_then(crate::chrometabs::text_from_content) else { continue };
+                    let text = p.get("content").and_then(crate::chrometabs::text_from_content).unwrap_or_default();
                     let is_error = p.get("is_error").and_then(Value::as_bool) == Some(true);
                     out.push(crate::chrometabs::Event::Result { id: id.to_string(), text, is_error, succeeded: !is_error, at });
                 }

@@ -57,6 +57,12 @@ pub struct Mcp {
     pub as_of: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale: Option<String>,
+    /// True when the account's MCP config runs Playwright against a non-Chrome browser (Firefox,
+    /// WebKit, Edge), computed on the background `read_mcp` thread so `with_chrome` suppresses
+    /// `TabBrowser::Chrome` chips without touching disk on the engine thread.
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts-bindings", ts(skip))]
+    pub playwright_non_chrome: bool,
 }
 
 impl Mcp {
@@ -65,11 +71,11 @@ impl Mcp {
     pub fn new(account: &AccountCfg, servers: Vec<Server>, note: Option<String>) -> Mcp {
         let mut seen = std::collections::HashSet::new();
         let servers = servers.into_iter().filter(|s| seen.insert(key(&s.name))).collect();
-        Mcp { account: account.name.clone(), servers, note, as_of: Some(now_ms()), stale: None }
+        Mcp { account: account.name.clone(), servers, note, as_of: Some(now_ms()), stale: None, playwright_non_chrome: false }
     }
 
     pub fn unknown(account: &AccountCfg, note: impl Into<String>) -> Mcp {
-        Mcp { account: account.name.clone(), servers: Vec::new(), note: Some(note.into()), as_of: None, stale: None }
+        Mcp { account: account.name.clone(), servers: Vec::new(), note: Some(note.into()), as_of: None, stale: None, playwright_non_chrome: false }
     }
 }
 
@@ -78,9 +84,14 @@ impl crate::accountpoll::Reading for Mcp {
         &self.account
     }
 
-    /// A read that missed some of them (the connectors, say) keeps the last whole one.
+    /// A read that missed some of them (the connectors, say) keeps the last whole one, while
+    /// preserving any fresh local `playwright_non_chrome` reading when local servers were parsed.
     fn keeping(&self, prev: &Mcp) -> Option<Mcp> {
-        (self.note.is_some() && prev.note.is_none()).then(|| Mcp { stale: self.note.clone(), ..prev.clone() })
+        (self.note.is_some() && prev.note.is_none()).then(|| Mcp {
+            stale: self.note.clone(),
+            playwright_non_chrome: self.playwright_non_chrome || (self.servers.is_empty() && prev.playwright_non_chrome),
+            ..prev.clone()
+        })
     }
 }
 
