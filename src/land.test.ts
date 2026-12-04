@@ -825,8 +825,20 @@ rm "$tmp/behind"
 prs="$(cat "$tmp/last")"
 echo "asked again: $(scripts/land.sh 2>&1 | landed), $(($(cat "$tmp/last") - prs)) more pull requests"
 # Stopped while it waited for its pull request to show the push (here its note is written as a
-# run stopped there leaves it), and taken up again with GitHub still behind: waited for as
-# before, not taken for someone else's push.
+# run stopped there leaves it), and taken up again with GitHub still behind and origin not
+# answering once where the branch is: waited for as before, not taken for someone else's push.
+# (A git whose ls-remote fails as many times as "unreachable" says.)
+step mkdir "$tmp/flaky"
+cat >"$tmp/flaky/git" <<'GIT'
+#!/bin/bash
+if [ "$1" = ls-remote ] && [ -f "$FAKE/unreachable" ] && [ "$(cat "$FAKE/unreachable")" -gt 0 ]; then
+  echo $(($(cat "$FAKE/unreachable") - 1)) >"$FAKE/unreachable"
+  echo "fatal: unable to access origin" >&2
+  exit 128
+fi
+exec "$REAL_GIT" "$@"
+GIT
+step chmod +x "$tmp/flaky/git"
 step git worktree add -q "$tmp/resumed" -b resumed origin/main
 step cd "$tmp/resumed"
 here
@@ -837,8 +849,9 @@ echo 99 >"$tmp/behind"
 scripts/land.sh >/dev/null 2>&1
 echo "$(cat "$tmp/pr") $(git rev-parse HEAD) $(date -u +%Y-%m-%dT%H:%M:%SZ) resumed" >"$tmp/main/.git/codealong-landing/$(printf %s resumed | git hash-object --stdin).sent"
 echo 2 >"$tmp/behind"
-echo "taken up with its pull request still behind: $(scripts/land.sh 2>&1 | landed) ($(cat "$tmp/behind") looks left behind)"
-rm "$tmp/behind"
+echo 1 >"$tmp/unreachable"
+echo "taken up with its pull request still behind: $(PATH="$tmp/flaky:$PATH" REAL_GIT="$real" scripts/land.sh 2>&1 | landed) ($(cat "$tmp/behind") looks left behind, $(cat "$tmp/unreachable") failing)"
+rm "$tmp/behind" "$tmp/unreachable"
 # Someone else pushes to its branch just after this landing has: said, and nothing is asked of
 # the pull request.
 step git worktree add -q "$tmp/elbowed" -b elbowed origin/main
@@ -921,7 +934,7 @@ test('a landing queues its pull request as the commit that was asked for, on a m
     'its pull request a push behind: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>). (0 looks left behind)',
     'its pull request behind for two minutes: 3 1 0 (0 queued)',
     'asked again: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>)., 0 more pull requests',
-    'taken up with its pull request still behind: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>). (0 looks left behind)',
+    'taken up with its pull request still behind: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>). (0 looks left behind, 0 failing)',
     "someone else's push just after this one: 1 1 0 (0 queued), theirs on origin: someone else's",
     'from main: 1',
     'main, at the end: resumed: one,stuck: one,trailing: one,shown late: one,linkfail: one,ignoring: one,main: keeps a directory,again: fixed,again: one,twin: one,main: once more,early: one,main: meanwhile,shared: one,main: late,main: the same file,main: ab,half: one,main, on the same lines,docs: four,docs: three,a script, fixed,a script,main moved again,docs: two,main moved,first,',
