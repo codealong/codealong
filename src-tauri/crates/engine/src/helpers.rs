@@ -187,6 +187,11 @@ pub struct Reporter {
     owed: HashMap<String, Owed>,
     /// Sessions resumed as a copy, each with its copy and when (`went_on_as`).
     copies: CopyTracker,
+    /// The copies sessions went on as (`copies`, origins.json's handovers) that have shown on the
+    /// board, with when each was made, for `COPY_MS`: off the board again (marked done or
+    /// archived: the board keeps no archived sessions), one isn't waited for as one still to show
+    /// is.
+    shown: HashMap<String, i64>,
     /// The stuck starts told of, by the session that asked and when it did.
     told_stuck: HashSet<(String, i64)>,
     /// When each stuck start was first found stuck here, by the session that asked and when it
@@ -351,6 +356,11 @@ impl Reporter {
         let pending = &starts.pending[..];
         self.wake.observe(board.rev);
         self.copies.prune(now);
+        self.shown.retain(|_, at| now - *at < COPY_MS);
+        let heads = starts.chains.iter().filter(|c| c.legs.len() >= 2).filter_map(|c| c.legs.last()).map(|h| (h.key.as_str(), h.at));
+        for (copy, at) in self.copies.iter().map(|(_, c)| c).chain(heads).filter(|(copy, at)| now - at < COPY_MS && board.session(copy).is_some()) {
+            self.shown.insert(copy.to_string(), at);
+        }
         // Combine this reporter's own copies with recent external handovers in `starts.chains`
         // whose active head hasn't appeared on the board yet (e.g. the intermediate `"handover"`
         // board published right after `actions::hand_over` archives `from`). Newer timestamps win
@@ -407,8 +417,10 @@ impl Reporter {
         let resumes = |s: &Session| may_resume && !board.sessions.blocks(s) && reaches_stopped.is_none_or(|f| f(s));
         // Where news for a session goes (`route`). A copy a bot's session was handed over to that
         // hasn't shown yet is waited for, as any session's copy is: its runs name it at once, and
-        // sent to the bot meanwhile, the bot would start a second session.
-        let route_of = |k: &str| route(board, k, pending_copies.values().any(|(copy, _)| *copy == k), &resumes);
+        // sent to the bot meanwhile, the bot would start a second session. One that has shown
+        // and gone again isn't coming (`shown`).
+        let shown = &self.shown;
+        let route_of = |k: &str| route(board, k, !shown.contains_key(k) && pending_copies.values().any(|(copy, _)| *copy == k), &resumes);
         let can_owe = |k: &str, news: &News| match route_of(k) {
             Route::Runs | Route::Copy | Route::Bot(_) => true,
             Route::Resumes(s) => wakes_stopped(news, s),
@@ -560,6 +572,7 @@ impl Reporter {
         };
         let seen = &self.seen;
         let mut gathering = None;
+        let mut copy_due = None;
         let mut out = Vec::new();
         for (k, o) in self.owed.iter_mut() {
             // A helper the user took over (`Helper::yours`) is theirs to talk to, not reporting
@@ -579,6 +592,12 @@ impl Reporter {
             // Nor is a session that hadn't shown once it has.
             o.notes.retain(|_, n| !matches!(n.news, News::Unseen { .. }) || board.session(&n.helper).is_none());
             let to = route_of(k);
+            // Held for a copy until it shows, or until it's waited for no longer: looked at again
+            // then, though no board comes by.
+            if matches!(to, Route::Copy) {
+                let until = pending_copies.values().filter(|(copy, _)| *copy == k).map(|(_, at)| at + COPY_MS).max();
+                copy_due = until.into_iter().chain(copy_due).min();
+            }
             // Held for a copy that hasn't shown yet. (One with nobody to tell was dropped above,
             // unless it's mid-send.)
             if o.sending.is_some() || o.notes.is_empty() || o.retry.is_waiting(now) || waits(k) || matches!(to, Route::Copy | Route::Nowhere) {
@@ -595,7 +614,7 @@ impl Reporter {
             o.sending = Some(notes.clone());
             out.push(Job { session: k.clone(), notes, stopped: !matches!(to, Route::Runs) });
         }
-        self.wake.schedule([gathering, unseen_due].into_iter().flatten().min());
+        self.wake.schedule([gathering, unseen_due, copy_due].into_iter().flatten().min());
         out.sort_by(|a, b| a.session.cmp(&b.session));
         out
     }
@@ -2166,6 +2185,47 @@ mod tests {
         let jobs = r.due(&store, &shown, NOW + 7_000);
         assert_eq!(news(&jobs), [(COPY.to_string(), News::Ended)]);
         assert!(matches!(plan_delivery(&store, &shown, None, &jobs[0], NOW + 7_000), DeliveryPlan::Send { ref target, .. } if target == COPY));
+    }
+
+    /// A bot's copy that showed, then was marked done or retired by the bot's next session within
+    /// `COPY_MS` of its handover, isn't coming back: what its helpers say goes to the bot, not held
+    /// for the copy as one still to show is.
+    #[test]
+    fn a_bots_copy_that_showed_and_went_isnt_waited_for() {
+        const COPY: &str = "claude:claude:boss-copy";
+        let helper = |status: Status, activity: i64| Session { helper: Some(Helper { parent: Some(COPY.into()), pr: None, report: true, yours: false }), ..rev(status, 10, activity) };
+        let past = |k: &str| crate::schedules::PastSession { key: k.into(), n: 1, ..Default::default() };
+        let item = |kept: &str, was: Vec<crate::schedules::PastSession>| crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..crate::bots::Bot::default() }, kept: Some(kept.into()), past: was, ..Default::default() };
+        let published = |sessions: Vec<Session>, bot: crate::bots::Item| {
+            let mut b = Board { bots: vec![bot], ..board(sessions) };
+            crate::archived::ArchivedIndex::extract(&mut b);
+            b
+        };
+        let mut store = Store::default();
+        store.record_move(BOSS, COPY, NOW, None);
+        let copy = Session { key: COPY.into(), ..boss(Status::Idle) };
+        let gone = Session { archived: true, live: false, ..copy.clone() };
+        for (bot, why) in [(item(COPY, Vec::new()), "marked done"), (item("claude:claude:next", vec![past(COPY)]), "retired by the bot's next session")] {
+            let mut r = Reporter::default();
+            r.due(&store, &published(vec![copy.clone(), helper(Status::Working, 20)], bot.clone()), NOW + 1_000);
+            let b = published(vec![gone.clone(), helper(Status::Idle, 40)], bot);
+            let jobs = r.due(&store, &b, NOW + 60_000);
+            assert_eq!(news(&jobs), [(COPY.to_string(), News::Ended)], "{why}");
+            assert!(matches!(plan_delivery(&store, &b, None, &jobs[0], NOW + 60_000), DeliveryPlan::Bot { .. }), "{why}");
+        }
+    }
+
+    /// News held for a copy that hasn't shown is looked at again once it's waited for no longer,
+    /// though no board comes by then.
+    #[test]
+    fn news_held_for_a_copy_is_looked_at_again_once_its_wait_is_over() {
+        const COPY: &str = "claude:claude:boss-copy";
+        let mut store = Store::default();
+        store.record_move(BOSS, COPY, NOW, None);
+        let mut r = Reporter::default();
+        r.due(&store, &board(vec![rev(Status::Working, 10, 20)]), NOW + 1_000);
+        assert!(r.due(&store, &board(vec![rev(Status::Idle, 10, 40)]), NOW + 2_000).is_empty(), "held for the copy");
+        assert_eq!(r.wake(), Some(NOW + COPY_MS));
     }
 
     /// Whether a bot has a boundary helper's words is said as they go, by its accounts
