@@ -876,6 +876,13 @@ impl crate::harness::Adapter for Codex {
         false
     }
 
+    /// A thread whose latest turn ran with full access and no approvals, as its rollout says
+    /// (`effective_skips_permissions`): a message it sends claims that, as a Claude Code session's
+    /// in Bypass does (send.rs `Message`).
+    fn skips_permission_prompts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
+        self.effective_skips_permissions(ctx, s) == Some(true)
+    }
+
     fn effective_skips_permissions(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<bool> {
         if let Ok(path) = record(self, ctx, s) {
             match rollout::effective_skips_permissions(&path, MODE_TAIL) {

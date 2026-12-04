@@ -3184,6 +3184,34 @@ mod tests {
         assert_isolated("now", false, None, alice.clone(), false, false, None, alice, true);
     }
 
+    /// An agent in Antigravity or Codex that runs without asking claims that for its message, as
+    /// one in Claude Code's Bypass does: an orchestrator on Antigravity's always-proceed had every
+    /// message held by the sessions that skip prompts, and none of the stopped ones resumed.
+    #[test]
+    fn a_sender_that_skips_prompts_on_any_harness_claims_it() {
+        let mode = |kind: crate::model::ModeKind| Some(crate::model::SessionMode { id: "m".into(), kind, label: String::new(), detail: String::new(), expected: false });
+        let sender = |harness: Harness, account: &str, id: &str, kind: crate::model::ModeKind| Session { live: true, status: Status::Idle, mode: mode(kind), ..Session::new(harness, account, id) };
+        let sessions = vec![
+            sender(Harness::Antigravity, "agy", "agy-proceeds", crate::model::ModeKind::Skips),
+            sender(Harness::Antigravity, "agy", "agy-asks", crate::model::ModeKind::Asks),
+            sender(Harness::Codex, "cx", "cx-full", crate::model::ModeKind::Skips),
+            sender(Harness::Codex, "cx", "cx-asks", crate::model::ModeKind::Asks),
+        ];
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", sessions.clone())], ..Board::default() };
+        let mut cfg = Config::default();
+        for (name, harness) in [("agy", "antigravity"), ("cx", "codex")] {
+            cfg.accounts.push(crate::config::AccountCfg { name: name.into(), harness: harness.into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+        }
+        let claims = |key: &str| {
+            let from = Sender::Agent(Some(key.into()));
+            Message::new_with_origins(&board, None, &cfg, "Done.", &from, false).bypasses
+        };
+        assert!(claims(&sessions[0].key), "Antigravity always proceeding");
+        assert!(!claims(&sessions[1].key), "Antigravity asking");
+        assert!(claims(&sessions[2].key), "Codex with full access");
+        assert!(!claims(&sessions[3].key), "Codex asking");
+    }
+
     #[test]
     fn moved_sender_keeps_original_authorization_and_points_reply_byline_to_current_copy() {
         let from_orig = Session {
