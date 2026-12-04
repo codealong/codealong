@@ -287,7 +287,7 @@ fn evaluate_idle_dispatch_locked(
     if !cur_writable && (h.loaded || h.held) && !h.autonomous_busy && h.permissions.is_empty() {
         (h.loaded, h.held, h.close_after_turn) = (false, false, false);
     }
-    if h.autonomous_busy {
+    if h.autonomous_busy && (!h.loaded || !cur_writable || (h.pending_model.is_none() && h.pending_effort.is_none())) {
         h.dispatch_idle = true;
         map.remove(key);
         return IdleAction::None;
