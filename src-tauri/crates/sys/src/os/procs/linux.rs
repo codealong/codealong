@@ -218,10 +218,10 @@ pub fn snapshot_descendants(root_pid: u32) -> super::DescendantScan {
         }
     }
     // Verify `root_pid` still refers to the same process instance (either running or un-reaped
-    // zombie); a leader that turned zombie mid-scan is normal on EOF/crash and its children seen
-    // in `by_ppid` remain valid.
+    // zombie). If its start key changed mid-scan, `by_ppid` could hold children of a replacement
+    // root process, so discard this scan's candidates and keep only previously verified workers.
     if proc_start_key(root_pid) != Some(root_start) {
-        complete = false;
+        return super::DescendantScan { procs: Vec::new(), complete: false };
     }
     let mut seen = std::collections::HashSet::from([root_pid]);
     let mut queue = vec![(root_pid, root_start)];

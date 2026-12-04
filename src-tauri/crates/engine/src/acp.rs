@@ -610,11 +610,11 @@ fn watch_stopped(account: &str, ag: &Arc<Agent>) {
     ag.client.ensure_reaper(ag.client.link(), move || complete_stopped(&acct, &done.client));
 }
 fn complete_stopped(account: &str, link: &rpc::Link) {
-    let detached = { let mut st = state(); if !current(&st, account, link) { return; } let_go(&mut st, account) };
+    let detached = { let mut st = state(); if handover::is_handing_over_account(account) || !current(&st, account, link) { return; } let_go(&mut st, account) };
     remember::persist_let_go(detached);
     notify(Change::Board);
 }
-fn complete_stopped_from_handover(account: &str, link: &rpc::Link) { complete_stopped(account, link); }
+fn complete_stopped_from_handover(account: &str, link: &rpc::Link) { let detached = { let mut st = state(); if !current(&st, account, link) { return; } let_go(&mut st, account) }; remember::persist_let_go(detached); notify(Change::Board); }
 /// An account's process ended. Its requests fail first, and its sessions stop until sent to again.
 fn stopped(account: &str, link: &rpc::Link) {
     let Some(ag) = state().agents.get(account).filter(|a| std::ptr::eq::<rpc::Link>(&*a.client, link)).cloned() else { return };

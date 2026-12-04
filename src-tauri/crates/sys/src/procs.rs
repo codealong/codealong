@@ -812,6 +812,10 @@ pub struct ChildTree {
     label: String,
     tree: crate::os::procs::ProcessTree,
     is_child: bool,
+    #[cfg(any(test, feature = "in-tests"))]
+    hold_reap: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    #[cfg(any(test, feature = "in-tests"))]
+    signaled: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 impl ChildTree {
@@ -823,7 +827,7 @@ impl ChildTree {
 
     /// As `snapshot`, seeding previously captured escaped descendant identities and incomplete
     /// verification state carried across a server `exec` handover (so escaped workers stay tracked
-    /// even if the leader is already a zombie).
+    /// even if the leader is already a zombie or relinquished as `pid == 0`).
     pub fn snapshot_with(pid: u32, handed_own_group: bool, escaped_procs: &[(u32, u64)], incomplete: bool) -> Self {
         let me = std::process::id();
         let is_child = pid > 1 && crate::os::procs::peek_child(pid) != crate::os::procs::ChildState::NotChild;
@@ -832,10 +836,20 @@ impl ChildTree {
         tree.seed_escaped(escaped_procs, incomplete);
         if is_child {
             tree.capture_once();
-        } else {
-            tree.mark_incomplete();
+        } else if pid > 0 || !escaped_procs.is_empty() || incomplete {
+            // Relinquish numeric leader ownership permanently so retries and handovers never
+            // re-check or signal a recycled PID; keep only verified `escaped_procs`.
+            tree.drop_leader();
         }
-        Self { label: String::new(), tree, is_child }
+        Self {
+            label: String::new(),
+            tree,
+            is_child,
+            #[cfg(any(test, feature = "in-tests"))]
+            hold_reap: None,
+            #[cfg(any(test, feature = "in-tests"))]
+            signaled: None,
+        }
     }
 
     /// Tags this `ChildTree` with a caller label (e.g. ACP account name) so pending orphan
@@ -855,20 +869,31 @@ impl ChildTree {
         self.tree.mark_incomplete();
     }
 
+    #[cfg(any(test, feature = "in-tests"))]
+    #[doc(hidden)]
+    pub fn with_reap_gate(mut self, hold: std::sync::Arc<std::sync::atomic::AtomicBool>, signaled: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        self.hold_reap = Some(hold);
+        self.signaled = Some(signaled);
+        self
+    }
+
     /// Polls once during graceful stdin-EOF disposal, refreshing newly spawned live descendants
     /// while the child is still running. Returns `Some(verified)` once exited and reaped (or no
     /// longer our direct child), or `None` while still retiring.
     pub fn poll_graceful(&mut self) -> Option<bool> {
         let pid = self.tree.pid();
         if pid == 0 {
-            return Some(true);
+            return Some(!self.tree.is_incomplete() && !self.tree.has_retained_escaped());
         }
         if !self.is_child {
             return Some(false);
         }
         self.tree.capture_refresh();
         match crate::os::procs::peek_child(pid) {
-            crate::os::procs::ChildState::NotChild => Some(false),
+            crate::os::procs::ChildState::NotChild => {
+                self.tree.drop_leader();
+                Some(false)
+            }
             crate::os::procs::ChildState::Running => {
                 self.tree.prune_escaped();
                 None
@@ -910,8 +935,8 @@ impl ChildTree {
 
     /// Force-kills every `ChildTree` in `trees` up front and polls all of them together against
     /// ONE shared `timeout` deadline so multiple stuck survivors never add serial waits. Any trees
-    /// still alive at the deadline are enqueued into the shared orphan reaper with `false` in the
-    /// returned per-tree verification vector.
+    /// still alive at the deadline (or escaped-only cleanups with retained entries) are enqueued
+    /// into the shared orphan reaper with `false` in the returned per-tree verification vector.
     pub fn terminate_all_within(trees: Vec<Self>, timeout: Duration) -> Vec<bool> {
         struct Pending {
             idx: usize,
@@ -922,13 +947,14 @@ impl ChildTree {
         let mut pending: Vec<Pending> = Vec::with_capacity(trees.len());
         for (idx, mut ct) in trees.into_iter().enumerate() {
             let pid = ct.tree.pid();
-            if pid == 0 {
-                results[idx] = true;
+            if pid == 0 && !ct.tree.has_retained_escaped() {
+                results[idx] = !ct.tree.is_incomplete();
                 continue;
             }
-            if !ct.is_child {
+            if !ct.is_child || pid == 0 {
+                ct.tree.drop_leader();
                 let _ = ct.tree.kill_escaped();
-                if ct.tree.any_escaped_alive() {
+                if ct.tree.has_retained_escaped() {
                     enqueue_orphan_reaper(ct.label, ct.tree);
                 }
                 results[idx] = false;
@@ -936,14 +962,27 @@ impl ChildTree {
             }
             ct.tree.capture_refresh();
             if crate::os::procs::peek_child(pid) == crate::os::procs::ChildState::NotChild {
+                ct.tree.drop_leader();
                 let _ = ct.tree.kill_escaped();
-                if ct.tree.any_escaped_alive() {
+                if ct.tree.has_retained_escaped() {
                     enqueue_orphan_reaper(ct.label, ct.tree);
                 }
                 results[idx] = false;
                 continue;
             }
-            let kill_ok = ct.tree.kill_tree(|| crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_ok() || !pid_alive(pid) || crate::os::procs::is_zombie(pid));
+            #[cfg(any(test, feature = "in-tests"))]
+            let held = ct.hold_reap.as_ref().is_some_and(|h| h.load(std::sync::atomic::Ordering::SeqCst));
+            #[cfg(not(any(test, feature = "in-tests")))]
+            let held = false;
+            #[cfg(any(test, feature = "in-tests"))]
+            if let Some(sig) = &ct.signaled {
+                sig.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            let kill_ok = if held {
+                true
+            } else {
+                ct.tree.kill_tree(|| crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_ok() || !pid_alive(pid) || crate::os::procs::is_zombie(pid))
+            };
             pending.push(Pending { idx, ct, kill_ok });
         }
         if pending.is_empty() {
@@ -953,11 +992,17 @@ impl ChildTree {
         loop {
             let mut i = 0;
             while i < pending.len() {
+                #[cfg(any(test, feature = "in-tests"))]
+                if pending[i].ct.hold_reap.as_ref().is_some_and(|h| h.load(std::sync::atomic::Ordering::SeqCst)) {
+                    i += 1;
+                    continue;
+                }
                 let pid = pending[i].ct.tree.pid();
                 if crate::os::procs::peek_child(pid) == crate::os::procs::ChildState::NotChild {
                     let mut p = pending.swap_remove(i);
+                    p.ct.tree.drop_leader();
                     let _ = p.ct.tree.kill_escaped();
-                    if p.ct.tree.any_escaped_alive() {
+                    if p.ct.tree.has_retained_escaped() {
                         enqueue_orphan_reaper(p.ct.label, p.ct.tree);
                     }
                     results[p.idx] = false;
@@ -974,6 +1019,10 @@ impl ChildTree {
                 break;
             }
             for p in &mut pending {
+                #[cfg(any(test, feature = "in-tests"))]
+                if p.ct.hold_reap.as_ref().is_some_and(|h| h.load(std::sync::atomic::Ordering::SeqCst)) {
+                    continue;
+                }
                 let pid = p.ct.tree.pid();
                 let _ = p.ct.tree.kill_tree(|| crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_ok() || !pid_alive(pid) || crate::os::procs::is_zombie(pid));
             }
@@ -992,11 +1041,26 @@ fn orphan_reapers() -> &'static std::sync::Mutex<Vec<(String, crate::os::procs::
     QUEUE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
 }
 
+#[cfg(any(test, feature = "in-tests"))]
+static HOLD_ORPHAN_REAPER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(test, feature = "in-tests"))]
+#[doc(hidden)]
+pub fn set_hold_orphan_reaper(hold: bool) {
+    HOLD_ORPHAN_REAPER.store(hold, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Whether any timed-out `ChildTree` cleanup is still queued or actively reaping in the background
 /// (used by server handover so consecutive upgrades do not treat the server as idle and drop
 /// pending worker cleanup).
 pub fn has_pending_orphan_reapers() -> bool {
     !orphan_reapers().lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+/// Whether a timed-out `ChildTree` cleanup for `label` (e.g. an ACP account) is still pending in
+/// the background orphan reaper.
+pub fn has_pending_orphan_for(label: &str) -> bool {
+    orphan_reapers().lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(l, _)| l == label)
 }
 
 /// Drains pending background `ChildTree` cleanups matching `pick(label)` so a server `exec`
@@ -1018,14 +1082,6 @@ pub fn take_pending_orphan_reapers(pick: impl Fn(&str) -> bool) -> Vec<OrphanCle
     taken
 }
 
-#[cfg(any(test, feature = "in-tests"))]
-#[doc(hidden)]
-pub fn enqueue_pending_orphan_for_test(label: impl Into<String>, pid: u32, own_group: bool, escaped_procs: &[(u32, u64)], incomplete: bool) {
-    let mut tree = crate::os::procs::ProcessTree::new(pid, own_group);
-    tree.seed_escaped(escaped_procs, incomplete);
-    orphan_reapers().lock().unwrap_or_else(|e| e.into_inner()).push((label.into(), tree));
-}
-
 /// Keeps timed-out `ChildTree`s in a shared retryable reaper queue so spawning at most one thread
 /// covers all lingering children, queued and currently reaping entries stay visible to
 /// `has_pending_orphan_reapers` / `take_pending_orphan_reapers`, and a transient thread-spawn
@@ -1040,6 +1096,11 @@ fn enqueue_orphan_reaper(label: String, tree: crate::os::procs::ProcessTree) {
     if std::thread::Builder::new()
         .name("child-tree-reaper".into())
         .spawn(move || loop {
+            #[cfg(any(test, feature = "in-tests"))]
+            if HOLD_ORPHAN_REAPER.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(15));
+                continue;
+            }
             let empty = {
                 let mut pending = queue.lock().unwrap_or_else(|e| e.into_inner());
                 pending.retain_mut(|(_, t)| {

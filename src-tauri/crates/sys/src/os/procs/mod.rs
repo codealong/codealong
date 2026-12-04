@@ -373,6 +373,25 @@ impl ProcessTree {
         self.incomplete = true;
     }
 
+    pub fn is_incomplete(&self) -> bool {
+        self.incomplete
+    }
+
+    /// Permanently relinquishes leader/group ownership once `peek_child` reports `NotChild` (or
+    /// when starting from an unowned PID), converting this tree into an escaped-only cleanup that
+    /// operates exclusively on verified `escaped` identities and can never signal a recycled PID.
+    pub fn drop_leader(&mut self) {
+        self.pid = 0;
+        self.own_group = false;
+        self.incomplete = true;
+    }
+
+    /// Whether any escaped descendant identities remain retained (including transient `Unknown`
+    /// entries awaiting confirmation ticks).
+    pub(crate) fn has_retained_escaped(&self) -> bool {
+        !self.escaped.is_empty()
+    }
+
     /// Seeds previously captured escaped descendant identities and incomplete state (e.g. carried
     /// across a server `exec` handover after an `abort()` or `take_over` timeout).
     pub fn seed_escaped(&mut self, procs: &[(u32, u64)], incomplete: bool) {
@@ -403,7 +422,7 @@ impl ProcessTree {
             return;
         }
         match peek_child(self.pid) {
-            ChildState::NotChild => self.incomplete = true,
+            ChildState::NotChild => self.drop_leader(),
             ChildState::Exited => {}
             ChildState::Running => self.scan_descendants(),
         }
@@ -480,11 +499,22 @@ impl ProcessTree {
 
     /// Captures descendants if needed, kills the pinned process group (when owned and still our
     /// direct child), kills verified escaped descendants, and kills the leader via `kill_leader`.
+    /// When leader ownership has been relinquished (`pid == 0`), operates on `escaped` only.
     pub fn kill_tree(&mut self, kill_leader: impl FnOnce() -> bool) -> bool {
+        if self.pid <= 1 {
+            return self.kill_escaped();
+        }
         self.capture_once();
+        if self.pid <= 1 {
+            return self.kill_escaped();
+        }
         let child_state = peek_child(self.pid);
+        if child_state == ChildState::NotChild {
+            self.drop_leader();
+            return self.kill_escaped();
+        }
         let mut ok = true;
-        if self.own_group && child_state != ChildState::NotChild {
+        if self.own_group {
             if signal_group(self.pid, Signal::Kill).is_err() && group_alive(self.pid) {
                 ok = false;
             }
@@ -492,7 +522,7 @@ impl ProcessTree {
         if !self.kill_escaped() {
             ok = false;
         }
-        if child_state != ChildState::NotChild && !kill_leader() {
+        if !kill_leader() {
             ok = false;
         }
         ok
@@ -503,6 +533,9 @@ impl ProcessTree {
     /// `reap_leader` ONLY once the group and escaped list are empty so PGID `pid` stays pinned.
     pub fn try_reap_tree(&mut self, reap_leader: impl FnOnce() -> bool) -> bool {
         self.prune_escaped();
+        if self.pid <= 1 {
+            return self.escaped.is_empty();
+        }
         match peek_child(self.pid) {
             ChildState::Running => false,
             ChildState::Exited => {
@@ -515,11 +548,9 @@ impl ProcessTree {
                 reap_leader()
             }
             ChildState::NotChild => {
+                self.drop_leader();
                 if !self.escaped.is_empty() {
                     return false;
-                }
-                if self.own_group {
-                    self.incomplete = true;
                 }
                 reap_leader()
             }
@@ -557,13 +588,21 @@ mod proc_tree_tests {
         assert!(!unowned.own_group());
         assert!(!unowned.workers_verified());
 
-        // A live PID that is not our direct child (our own PID) must never be enumerated and must
-        // mark verification incomplete.
+        // A live PID that is not our direct child (our own PID) must never be enumerated, must
+        // permanently drop leader ownership (`pid == 0`), and must mark verification incomplete.
         let me = std::process::id();
         let mut not_child = ProcessTree::new(me, true);
-        // `me` may equal our PGID in some harnesses, so test with an explicit non-child PID too.
         not_child.capture_once();
+        assert_eq!(not_child.pid(), 0, "NotChild must permanently drop leader PID so retries never signal a recycled PID");
+        assert!(!not_child.own_group());
         assert!(!not_child.workers_verified());
+        // Escaped-only cleanup after `drop_leader` must never invoke `kill_leader`.
+        let mut leader_killed = false;
+        let _ = not_child.kill_tree(|| {
+            leader_killed = true;
+            true
+        });
+        assert!(!leader_killed, "escaped-only ProcessTree must never signal leader");
 
         // On macOS, PID 1 is alive (`EPERM`) and `proc_start_key(1)` returns `None`, so
         // `verified_status` reports `ProcStatus::Unknown` and `prune_escaped` marks `incomplete`.

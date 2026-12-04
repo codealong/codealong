@@ -477,11 +477,12 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
     }
     let left = drain_deadline.saturating_duration_since(Instant::now());
     let drained = super::steer::wait_pending_rollbacks(left, &pick);
-    // Snapshot undispatched idle work (queued reviews, pending model/effort switches) under
-    // `TURN_SYNC` BEFORE detaching unwritable skipped adapters, so `let_go` never discards queued
-    // non-user prompts or switches before they are captured in `recovered`.
+    let unwritable_accounts: HashSet<String> = skipped.iter().filter(|ag| !ag.client.is_writable()).map(|ag| ag.account.clone()).collect();
     let mut handed_live: HashSet<String> = HashSet::new();
-    let mut recovered: Vec<HandedRecoveredQueue> = {
+    // Snapshot ONLY idle queued work / switches on unwritable skipped accounts BEFORE detaching
+    // them (`let_go` drains queued non-user prompts and clears pending switches); dirty running
+    // sessions are snapshotted AFTER `let_go` so `recovered` always reflects final post-detach state.
+    let pre_detach_idle = {
         let sync = super::remember::lock_turn_sync();
         if !drained || super::steer::has_pending_drain(&pick) {
             super::steer::persist_timed_out_rollbacks(&sync, &pick);
@@ -494,89 +495,64 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
                 if s.pending_turn_mark.is_none() {
                     s.pending_turn_mark = super::remember::pending_turn_mark(&s.key);
                 }
-                // Every session carried in a live `Handed` adapter (running or loaded idle) is owned
-                // by `HandedSession` and flushed once in `take_over`; never duplicate it in `recovered`.
                 handed_live.insert(s.key.clone());
             }
         }
-        let mut rec: Vec<HandedRecoveredQueue> = super::remember::snapshot_unflushed_queues(&pick).into_iter().filter(|q| !handed_live.contains(&q.key)).collect();
-        let active_idle: HashMap<String, u64> = recovered::mark_active_idle_for_handover(&pick, &handed_live).into_iter().collect();
-        let idle_keys: Vec<String> = {
-            let st = state();
-            st.sessions
-                .iter()
-                .filter(|(k, h)| {
-                    pick(&h.account)
-                        && !handed_live.contains(*k)
-                        && !h.autonomous_busy
-                        && (((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h))
-                            && (h.dispatch_idle
-                                || skipped_accounts.contains(&h.account)
-                                || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg)))
-                            || (has_uncommitted_pickup(h)
-                                && (skipped_accounts.contains(&h.account)
-                                    || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg))))
-                })
-                .map(|(k, _)| k.clone())
-                .collect()
-        };
-        for key in idle_keys {
-            if let Some(snap) = super::remember::snapshot_live_idle_dispatch_locked(&sync, &key) {
-                if let Some(existing) = rec.iter_mut().find(|q| q.key == key) {
-                    *existing = snap;
-                } else {
-                    rec.push(snap);
-                }
-            }
-        }
-        rec
+        recovered::snapshot_unwritable_idle(&sync, &unwritable_accounts, &handed_live)
     };
-    // Drain unwritable/closed skipped adapters (including lingering post-timeout reapers): finish
-    // cleanup now when possible, or detach with an unverified recovery block and carry the child's
-    // PID, process group, and captured escaped descendant identities across `exec`.
-    for ag in &skipped {
+    drain_unwritable_and_orphans(&skipped, &pick, &mut handed);
+    let sync = super::remember::lock_turn_sync();
+    let recovered = recovered::collect_final_recovered(&sync, &pick, &handed_live, &skipped_accounts, pre_detach_idle);
+    (handed, recovered)
+}
+
+/// Drains unwritable/closed skipped adapters (finishing cleanup now or detaching with an
+/// unverified recovery block and carrying PID/group/escaped identities across `exec`) and exports
+/// any previously timed-out `ChildTree` orphan reapers matching `pick`.
+fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> bool, handed: &mut Vec<Handed>) {
+    for ag in skipped {
         if ag.client.is_writable() {
             continue;
         }
         if ag.client.is_terminated() || ag.client.abort_within(Duration::from_secs(1)) {
             super::complete_stopped_from_handover(&ag.account, &ag.client);
-        } else if let Some((own_group, escaped_procs, verification_incomplete)) = ag.client.disarm_for_handover() {
-            let detached = {
-                let mut st = state();
-                if super::current(&st, &ag.account, &ag.client) {
-                    super::let_go_with_verified(&mut st, &ag.account, false)
-                } else {
-                    Vec::new()
-                }
-            };
-            super::remember::persist_let_go(detached);
-            let pid = ag.client.pid();
-            if pid > 1 || !escaped_procs.is_empty() {
-                handed.push(Handed {
-                    account: ag.account.clone(),
-                    who: ag.who.clone(),
-                    packages: ag.packages.clone(),
-                    told: ag.told.clone(),
-                    pid,
-                    own_group,
-                    escaped_procs,
-                    verification_incomplete,
-                    caps: ag.caps.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-                    next_id: 1,
-                    pending_ids: Vec::new(),
-                    unread: Vec::new(),
-                    sessions: Vec::new(),
-                    stdin_fd: -1,
-                    stdout_fd: -1,
-                });
-            }
-        } else {
+            continue;
+        }
+        let Some((own_group, escaped_procs, verification_incomplete)) = ag.client.disarm_for_handover() else {
             super::complete_stopped_from_handover(&ag.account, &ag.client);
+            continue;
+        };
+        let detached = {
+            let mut st = state();
+            if super::current(&st, &ag.account, &ag.client) {
+                super::let_go_with_verified(&mut st, &ag.account, false)
+            } else {
+                Vec::new()
+            }
+        };
+        super::remember::persist_let_go(detached);
+        let pid = ag.client.pid();
+        if pid > 1 || !escaped_procs.is_empty() {
+            handed.push(Handed {
+                account: ag.account.clone(),
+                who: ag.who.clone(),
+                packages: ag.packages.clone(),
+                told: ag.told.clone(),
+                pid,
+                own_group,
+                escaped_procs,
+                verification_incomplete,
+                caps: ag.caps.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                next_id: 1,
+                pending_ids: Vec::new(),
+                unread: Vec::new(),
+                sessions: Vec::new(),
+                stdin_fd: -1,
+                stdout_fd: -1,
+            });
         }
     }
-    // Carry any previously timed-out `ChildTree` cleanups still queued/reaping in this server so
-    // consecutive upgrades never lose remaining worker identities.
-    for orphan in crate::procs::take_pending_orphan_reapers(&pick) {
+    for orphan in crate::procs::take_pending_orphan_reapers(pick) {
         if orphan.pid > 1 || !orphan.escaped_procs.is_empty() {
             handed.push(Handed {
                 account: orphan.label,
@@ -597,15 +573,6 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
             });
         }
     }
-    // Merge any new `UNFLUSHED_QUEUES` entries created by failed `persist_let_go` writes above
-    // without overwriting pre-detach idle snapshots already captured in `recovered`.
-    let _sync = super::remember::lock_turn_sync();
-    for q in super::remember::snapshot_unflushed_queues(&pick) {
-        if !handed_live.contains(&q.key) && !recovered.iter().any(|existing| existing.key == q.key) {
-            recovered.push(q);
-        }
-    }
-    (handed, recovered)
 }
 
 pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
@@ -1907,8 +1874,26 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
         for key in to_flush {
             flush_queued(ag.clone(), key);
         }
+        recovered::set_cleanup_blocked(&h.account, true);
         taken += 1;
     }
+    restored_unreused |= finish_retiring_and_unreattached(retiring, unreattached, retire_grace, notify_ready);
+    if taken > 0 || restored_unreused {
+        notify(Change::Board);
+    }
+    taken
+}
+
+/// Polls all retiring stale idle adapters concurrently against one shared `retire_grace` deadline
+/// while nonblockingly draining their stdout pipes, then terminates any survivors and unreattached
+/// adapters together against one shared 2s deadline and updates cleanup-blocked account state.
+fn finish_retiring_and_unreattached(
+    mut retiring: Vec<RetiringAdapter>,
+    mut unreattached: Vec<(String, Vec<HandedSession>, crate::procs::ChildTree)>,
+    retire_grace: Duration,
+    notify_ready: bool,
+) -> bool {
+    let mut restored_unreused = false;
     if !retiring.is_empty() {
         let deadline = Instant::now() + retire_grace;
         loop {
@@ -1922,6 +1907,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                 if let Some(terminated) = retiring[i].snap.poll_graceful() {
                     let item = retiring.swap_remove(i);
                     drop(item.stdout);
+                    recovered::set_cleanup_blocked(&item.account, terminated);
                     restored_unreused |= restore_unreused_sessions_with(&item.account, item.sessions, terminated, notify_ready);
                 } else {
                     i += 1;
@@ -1946,13 +1932,11 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
         }
         let terminated = crate::procs::ChildTree::terminate_all_within(snaps, Duration::from_secs(2));
         for ((account, sessions), ok) in meta.into_iter().zip(terminated) {
+            recovered::set_cleanup_blocked(&account, ok);
             restored_unreused |= restore_unreused_sessions_with(&account, sessions, ok, notify_ready);
         }
     }
-    if taken > 0 || restored_unreused {
-        notify(Change::Board);
-    }
-    taken
+    restored_unreused
 }
 
 #[cfg(test)]
@@ -5569,55 +5553,331 @@ done
                 assert!(!crate::procs::pid_alive(pid), "next server must reap leader {pid}");
             }
 
-            // 3. Consecutive upgrades while a timed-out `ChildTree` is in the orphan reaper keep
-            // `any_running() == true` and carry the pending cleanup across the second handover.
+            // 3. Shared-deadline `terminate_all_within` signals BOTH held trees before either wait
+            // finishes, enqueues BOTH into `orphan_reapers()` on the single deadline timeout, keeps
+            // `any_running() == true`, and carries BOTH across consecutive upgrades.
             {
                 let acct = "test-458-orphan-upgrade";
-                let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-                crate::os::procs::own_group(&mut cmd);
-                // Trap SIGTERM so nothing exits early; we only kill with SIGKILL, and use timeout 0
-                // so `terminate_all_within` immediately enqueues into the orphan reaper.
-                cmd.args(["-c", "sleep 30"]);
-                let child = cmd.spawn().unwrap();
-                let pid = child.id();
-                std::mem::forget(child);
-                let ct = crate::procs::ChildTree::snapshot(pid, true).with_label(acct);
-                // Zero timeout guarantees `terminate_all_within` returns `false` and enqueues `ct`
-                // into the orphan reaper (even if it is killed shortly after).
+                let mut cmd1 = Command::new(crate::procs::posix_tool("sh"));
+                crate::os::procs::own_group(&mut cmd1);
+                cmd1.args(["-c", "sleep 30"]);
+                let child1 = cmd1.spawn().unwrap();
+                let pid1 = child1.id();
+                std::mem::forget(child1);
+
                 let mut cmd2 = Command::new(crate::procs::posix_tool("sh"));
                 crate::os::procs::own_group(&mut cmd2);
                 cmd2.args(["-c", "sleep 30"]);
                 let child2 = cmd2.spawn().unwrap();
                 let pid2 = child2.id();
                 std::mem::forget(child2);
-                let ct2 = crate::procs::ChildTree::snapshot(pid2, true).with_label(acct);
-                // Exercise shared-deadline `terminate_all_within` on two live children at once.
-                let results = crate::procs::ChildTree::terminate_all_within(vec![ct, ct2], Duration::from_secs(2));
-                assert_eq!(results, vec![true, true], "shared-deadline terminate_all_within must kill and reap both trees");
-                assert!(!crate::procs::pid_alive(pid));
-                assert!(!crate::procs::pid_alive(pid2));
 
-                // Simulate a timed-out `ChildTree` sitting in the orphan reaper across a second
-                // consecutive upgrade: `any_running()` must stay true, `hand_over_with` must export
-                // its PID + escaped worker identity + incomplete flag, and the next `take_over`
-                // must kill the worker and reap the child.
-                let mut wcmd = Command::new(crate::procs::posix_tool("sh"));
-                crate::os::procs::own_group(&mut wcmd);
-                wcmd.args(["-c", "sleep 30"]);
-                let wchild = wcmd.spawn().unwrap();
-                let wpid = wchild.id();
-                std::mem::forget(wchild);
-                let wkey = crate::os::procs::proc_start_key(wpid).expect("worker start key");
-                crate::procs::enqueue_pending_orphan_for_test(acct, wpid, true, &[(wpid, wkey)], true);
-                assert!(any_running(), "pending orphan reaper must keep any_running() == true");
+                let hold = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                let signaled = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let ct1 = crate::procs::ChildTree::snapshot(pid1, true).with_label(acct).with_reap_gate(hold.clone(), signaled.clone());
+                let ct2 = crate::procs::ChildTree::snapshot(pid2, true).with_label(acct).with_reap_gate(hold.clone(), signaled.clone());
+
+                // Hold the background orphan reaper too so both timed-out trees stay queued for the
+                // consecutive upgrade check below.
+                crate::procs::set_hold_orphan_reaper(true);
+                let results = crate::procs::ChildTree::terminate_all_within(vec![ct1, ct2], Duration::from_millis(60));
+                assert_eq!(signaled.load(Ordering::SeqCst), 2, "both trees must be signaled up front before the shared deadline expires");
+                assert_eq!(results, vec![false, false], "held trees must time out together on the single shared deadline");
+                assert!(any_running(), "timed-out orphan reapers must keep any_running() == true");
+                assert!(crate::procs::has_pending_orphan_for(acct));
+
+                // Consecutive upgrade exports BOTH timed-out trees from the real orphan queue.
                 let (carried, _) = hand_over_with(|a| a == acct);
-                assert_eq!(carried.len(), 1, "second consecutive upgrade must carry pending orphan cleanup");
-                assert_eq!(carried[0].pid, wpid);
-                assert!(carried[0].own_group);
-                assert_eq!(carried[0].escaped_procs, vec![(wpid, wkey)]);
-                assert!(carried[0].verification_incomplete);
+                crate::procs::set_hold_orphan_reaper(false);
+                assert_eq!(carried.len(), 2, "second consecutive upgrade must carry both timed-out trees");
+                let carried_pids: HashSet<u32> = carried.iter().map(|h| h.pid).collect();
+                assert_eq!(carried_pids, HashSet::from([pid1, pid2]));
                 assert_eq!(take_over(carried), 0);
-                assert!(!crate::procs::pid_alive(wpid), "next server's take_over must kill and reap carried orphan");
+                assert!(!crate::procs::pid_alive(pid1), "next server's take_over must kill and reap carried tree 1");
+                assert!(!crate::procs::pid_alive(pid2), "next server's take_over must kill and reap carried tree 2");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Regression tests for PR #466 review findings:
+    /// - Already-dirty running session on an unwritable skipped adapter does NOT replay stale
+    ///   pre-detach queue state whether `persist_let_go` succeeds or fails.
+    /// - `complete_stopped` yields while `hand_over_with` owns an account, so concurrent EOF /
+    ///   reaper callbacks cannot wipe queued reviews or pending switches before the handover snapshot.
+    /// - When a disarmed skipped adapter's cleanup returns `ok == false` during `take_over`,
+    ///   `take_over_recovered_queues_with` withholds automatic idle dispatch so no replacement
+    ///   adapter starts while the old worker may still be alive.
+    #[test]
+    fn pr466_review() {
+        let dir = crate::store::test_dir("acp-pr466-review");
+
+        if crate::os::procs::supports_pipe_handover() {
+            // 1a. Dirty running session on unwritable skipped adapter + `persist_let_go` SUCCEEDS:
+            // `let_go` moves the queued user message into `returned` and flushes disk; `recovered`
+            // must NOT replay the stale pre-detach runnable queue.
+            {
+                let acct = "test-466-dirty-run-ok";
+                let key = format!("claude:{acct}:s-run-ok");
+                let hosted_path = dir.join("hosted-run-ok.json");
+                let rem = super::super::Remembered::new(Harness::Claude, acct.into(), "s-run-ok".into(), "/w".into());
+                super::super::remember_in(&hosted_path, rem).unwrap();
+
+                let cmd = super::super::tests::stand_in_sh("exec 1>&-; sleep 30");
+                let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+                let ag = Arc::new(Agent {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    client,
+                    caps: Mutex::new(Value::Null),
+                    leases: std::sync::atomic::AtomicUsize::new(0),
+                });
+                assert!(wait_until(Duration::from_secs(5), || ag.client.is_closed()));
+                let claim = Claim::already_sent();
+                let mut h = Hosted {
+                    account: acct.into(),
+                    id: "s-run-ok".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    held: true,
+                    running: true,
+                    turn: Some(claim),
+                    prompt_id: Some(1),
+                    since: 1000,
+                    note_seq: 1000,
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    ..Default::default()
+                };
+                let user_msg = queue::enqueue(&mut h, "Queued user follow-up".into(), Some(super::super::QueueAuthor::User));
+                {
+                    let mut st = state();
+                    st.agents.insert(acct.into(), ag.clone());
+                    st.sessions.insert(key.clone(), h);
+                }
+                // Record a pre-detach dirty entry in `UNFLUSHED_QUEUES` holding the runnable queue.
+                super::super::remember::record_unflushed_queue(HandedRecoveredQueue {
+                    key: key.clone(),
+                    account: acct.into(),
+                    id: "s-run-ok".into(),
+                    cwd: "/w".into(),
+                    queue: vec![user_msg.clone().into()],
+                    priority_next: Vec::new(),
+                    priority_next_ids: Vec::new(),
+                    returned: Vec::new(),
+                    pending_model: None,
+                    pending_effort: None,
+                    after_prompt_model: None,
+                    after_prompt_effort: None,
+                    turn_switch_err: None,
+                    clear_turn_began: None,
+                    pending_turn_mark: None,
+                    dispatch_idle_priority: false,
+                });
+
+                let (_handed, recovered) = hand_over_with(|a| a == acct);
+                assert!(recovered.is_empty(), "successful persist_let_go must clear dirty running entry instead of replaying stale runnable queue: {recovered:?}");
+                let disk = super::super::remember::load_remembered_in(&hosted_path, 2000);
+                assert!(disk[0].queue.is_empty());
+                assert_eq!(disk[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Queued user follow-up"]);
+                state().sessions.remove(&key);
+            }
+
+            // 1b. Dirty running session on unwritable skipped adapter + `persist_let_go` FAILS:
+            // `recovered` must reflect the FINAL post-`let_go` state (draft in `returned`, empty
+            // runnable `queue`), NOT the stale pre-detach runnable queue.
+            {
+                let acct = "test-466-dirty-run-fail";
+                let key = format!("{acct}:s-run-fail");
+                let bad_path = dir.join("unwritable-run-fail-dir");
+                std::fs::create_dir_all(&bad_path).unwrap();
+
+                let cmd = super::super::tests::stand_in_sh("exec 1>&-; sleep 30");
+                let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+                let ag = Arc::new(Agent {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    client,
+                    caps: Mutex::new(Value::Null),
+                    leases: std::sync::atomic::AtomicUsize::new(0),
+                });
+                assert!(wait_until(Duration::from_secs(5), || ag.client.is_closed()));
+                let claim = Claim::already_sent();
+                let mut h = Hosted {
+                    account: acct.into(),
+                    id: "s-run-fail".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    held: true,
+                    running: true,
+                    turn: Some(claim),
+                    prompt_id: Some(1),
+                    since: 1000,
+                    note_seq: 1000,
+                    remembered: true,
+                    remembered_file: Some(bad_path.clone()),
+                    ..Default::default()
+                };
+                let user_msg = queue::enqueue(&mut h, "Draft moved on let_go".into(), Some(super::super::QueueAuthor::User));
+                {
+                    let mut st = state();
+                    st.agents.insert(acct.into(), ag.clone());
+                    st.sessions.insert(key.clone(), h);
+                }
+                super::super::remember::record_unflushed_queue(HandedRecoveredQueue {
+                    key: key.clone(),
+                    account: acct.into(),
+                    id: "s-run-fail".into(),
+                    cwd: "/w".into(),
+                    queue: vec![user_msg.clone().into()],
+                    priority_next: Vec::new(),
+                    priority_next_ids: Vec::new(),
+                    returned: Vec::new(),
+                    pending_model: None,
+                    pending_effort: None,
+                    after_prompt_model: None,
+                    after_prompt_effort: None,
+                    turn_switch_err: None,
+                    clear_turn_began: None,
+                    pending_turn_mark: None,
+                    dispatch_idle_priority: false,
+                });
+
+                let (_handed, recovered) = hand_over_with(|a| a == acct);
+                assert_eq!(recovered.len(), 1);
+                assert!(recovered[0].queue.is_empty(), "failed persist_let_go must carry empty runnable queue after let_go moved draft to returned");
+                assert_eq!(recovered[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Draft moved on let_go"]);
+                super::super::remember::clear_unflushed_queue(&key);
+                state().sessions.remove(&key);
+            }
+
+            // 2. Concurrent `complete_stopped` during handover yields instead of wiping idle queued
+            // review + pending model switch before `hand_over_with` snapshots them.
+            {
+                let acct = "test-466-eof-race";
+                let key = format!("{acct}:s-race");
+                let cmd = super::super::tests::stand_in_sh("exec 1>&-; sleep 30");
+                let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+                let ag = Arc::new(Agent {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    client,
+                    caps: Mutex::new(Value::Null),
+                    leases: std::sync::atomic::AtomicUsize::new(0),
+                });
+                assert!(wait_until(Duration::from_secs(5), || ag.client.is_closed()));
+                let mut h = Hosted {
+                    account: acct.into(),
+                    id: "s-race".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    held: true,
+                    running: false,
+                    since: 1000,
+                    note_seq: 1000,
+                    pending_model: Some("claude-opus-4-6".into()),
+                    ..Default::default()
+                };
+                let review = queue::enqueue(&mut h, crate::send::by_codealong("Review during EOF handover race"), Some(super::super::QueueAuthor::Codealong));
+                {
+                    let mut st = state();
+                    st.agents.insert(acct.into(), ag.clone());
+                    st.sessions.insert(key.clone(), h);
+                }
+                let _ho = enter_handing_over_account_for_test(acct);
+                super::super::complete_stopped(acct, &ag.client);
+                {
+                    let st = state();
+                    assert!(st.agents.contains_key(acct), "complete_stopped must yield while account is handing over");
+                    let h = &st.sessions[&key];
+                    assert_eq!(h.pending_model.as_deref(), Some("claude-opus-4-6"));
+                    assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
+                }
+                drop(_ho);
+                let (_handed, recovered) = hand_over_with(|a| a == acct);
+                assert_eq!(recovered.len(), 1);
+                assert_eq!(recovered[0].pending_model.as_deref(), Some("claude-opus-4-6"));
+                assert_eq!(recovered[0].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
+                super::super::remember::clear_unflushed_queue(&key);
+                state().sessions.remove(&key);
+            }
+
+            // 3. Disarmed skipped adapter whose cleanup remains unverified (`ok == false`) blocks
+            // automatic idle dispatch of separately carried queued reviews in `take_over_recovered_queues_with`.
+            {
+                let acct = "test-466-cleanup-blocks-idle";
+                let key = format!("{acct}:s-blocked-idle");
+                let hosted_path = dir.join("hosted-blocked-idle.json");
+                let rem = super::super::Remembered::new(Harness::Claude, acct.into(), "s-blocked-idle".into(), "/w".into());
+                super::super::remember_in(&hosted_path, rem).unwrap();
+
+                let cmd = super::super::tests::stand_in_sh("exec 1>&-; sleep 30");
+                let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+                let ag = Arc::new(Agent {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    client,
+                    caps: Mutex::new(Value::Null),
+                    leases: std::sync::atomic::AtomicUsize::new(0),
+                });
+                let pid = ag.client.pid();
+                assert!(wait_until(Duration::from_secs(5), || ag.client.is_closed()));
+                let mut h = Hosted {
+                    account: acct.into(),
+                    id: "s-blocked-idle".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    held: true,
+                    running: false,
+                    since: 1000,
+                    note_seq: 1000,
+                    pending_model: Some("claude-opus-4-6".into()),
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    ..Default::default()
+                };
+                let review = queue::enqueue(&mut h, crate::send::by_codealong("Queued review blocked until cleanup verifies"), Some(super::super::QueueAuthor::Codealong));
+                {
+                    let mut st = state();
+                    st.agents.insert(acct.into(), ag.clone());
+                    st.sessions.insert(key.clone(), h);
+                }
+                // Force `hand_over_with`'s 1s drain to disarm and emit an unreattached `Handed` with
+                // `verification_incomplete = true` so `take_over` returns `ok == false` for `acct`.
+                ag.client.fail_next_abort();
+                let (mut handed, recovered) = hand_over_with(|a| a == acct);
+                assert_eq!(handed.len(), 1);
+                assert_eq!(recovered.len(), 1);
+                assert!(recovered[0].dispatch_idle_priority);
+                handed[0].verification_incomplete = true;
+                assert_eq!(take_over(handed), 0);
+                assert!(recovered::is_cleanup_blocked(acct), "unverified unreattached cleanup must mark account cleanup-blocked");
+
+                // Restore recovered queue: queued review and model switch stay preserved, while
+                // automatic idle dispatch is withheld (`dispatch_idle == false`, nothing scheduled).
+                state().sessions.remove(&key);
+                let cold = super::super::remember::load_remembered_in(&hosted_path, 2000).remove(0).into_hosted(2000);
+                state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+                assert_eq!(take_over_recovered_queues_with(recovered, false), 1);
+                {
+                    let h = &state().sessions[&key];
+                    assert!(!h.dispatch_idle, "cleanup-blocked account must not arm automatic idle dispatch");
+                    assert_eq!(h.pending_model.as_deref(), Some("claude-opus-4-6"));
+                    assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
+                }
+                assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty(), "no replacement adapter may be scheduled while cleanup is unverified");
+                assert!(!crate::procs::pid_alive(pid));
+                recovered::set_cleanup_blocked(acct, true);
+                super::super::remember::clear_unflushed_queue(&key);
+                state().sessions.remove(&key);
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
