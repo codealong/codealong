@@ -169,9 +169,9 @@ pub(super) enum SendGate {
     Defer,
 }
 
-/// Enforces `max_rounds` across PRs of the same repo and session, including sends already queued
-/// earlier in the same `due_with` pass (`pending_sends`).
-pub(super) fn check_send_cap(store: &mut Store, pr: &PrItem, head: &str, session: &str, max_rounds: u32, now: i64, pending_sends: &mut HashMap<(String, String), usize>) -> SendGate {
+/// Enforces `max_rounds` across PRs of the same repo and session, including in-flight sends
+/// (`sending_to`) from earlier iterations of this tick or earlier ticks still running.
+pub(super) fn check_send_cap(store: &mut Store, pr: &PrItem, head: &str, session: &str, max_rounds: u32, now: i64, sending_to: &mut HashMap<String, (String, String)>) -> SendGate {
     if max_rounds == 0 {
         return SendGate::Allow;
     }
@@ -182,12 +182,12 @@ pub(super) fn check_send_cap(store: &mut Store, pr: &PrItem, head: &str, session
         }
         return SendGate::Capped;
     }
-    let key = (pr.repo_slug.to_ascii_lowercase(), session.to_string());
-    let in_flight = pending_sends.get(&key).copied().unwrap_or(0);
+    let repo = pr.repo_slug.to_ascii_lowercase();
+    let in_flight = sending_to.values().filter(|(r, s)| *r == repo && s == session).count();
     if streak + in_flight >= max_rounds as usize {
         return SendGate::Defer;
     }
-    *pending_sends.entry(key).or_default() += 1;
+    sending_to.insert(pr_key(&pr.key), (repo, session.to_string()));
     SendGate::Allow
 }
 

@@ -255,11 +255,6 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
             return if crate::github::unreachable(&why) { Went::Unreachable(why) } else { Went::NotStarted(why) };
         }
     };
-    let whole_diff = !md.contains("GitHub wouldn't give the whole diff");
-    let diff_hash = whole_diff.then(|| diff_fingerprint(&diff)).flatten();
-    if !by_hand && diff_hash.is_some() && prev_diff_hash == diff_hash.as_deref() {
-        return Went::UnchangedDiff(diff_hash.unwrap());
-    }
     if let Some(link) = posted_already(pr, head, &detail, by_hand) {
         return match reviews.post {
             ReviewPost::Draft => Went::Drafted(draft_link(pr)),
@@ -267,6 +262,13 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
         };
     }
     let changes = since.and_then(|s| crate::github::changes_since(&pr.repo_slug, s, head).ok().flatten());
+    let whole_diff = !md.contains("GitHub wouldn't give the whole diff");
+    let diff_hash = whole_diff.then(|| diff_fingerprint(&diff)).flatten();
+    // Only skip on an unchanged diff fingerprint when the branch was rewritten (rebased /
+    // force-pushed, so `changes_since` returned None), never on a direct follow-up commit.
+    if !by_hand && since.is_some() && changes.is_none() && diff_hash.is_some() && prev_diff_hash == diff_hash.as_deref() {
+        return Went::UnchangedDiff(diff_hash.unwrap());
+    }
     let files = match keep_files(pr, head, &md, &diff, changes.as_deref()) {
         Ok(f) => f,
         Err(e) => return Went::NotStarted(e),

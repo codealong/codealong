@@ -939,6 +939,9 @@ enum Next {
 #[derive(Default)]
 pub struct Reviewer {
     store: Store,
+    /// PRs (`pr_key`) with an in-flight `Job::Send`, mapped to `(repo_slug_lower, session_key)`
+    /// so `check_send_cap` honors `max_rounds` across ticks while a send (and its triage) runs.
+    sending_to: HashMap<String, (String, String)>,
     /// Where the store is saved; none in tests.
     path: Option<PathBuf>,
     /// PRs with a job under way, by key.
@@ -1543,7 +1546,6 @@ impl Reviewer {
         #[cfg(test)]
         tests::run_after_slot_count_hook();
         let mut jobs = Vec::new();
-        let mut pending_sends: HashMap<(String, String), usize> = HashMap::new();
         let mut prs: Vec<&PrItem> = board.prs.iter().collect();
         // The longest waiting first.
         prs.sort_by_key(|p| (p.requested_at.unwrap_or(p.updated_at), p.key.clone()));
@@ -1592,7 +1594,7 @@ impl Reviewer {
                 }
                 continue;
             }
-            if let Some(job) = self.send_or_cap(board, cfg, pr, &head, now, &mut pending_sends, &mut changed) {
+            if let Some(job) = self.send_or_cap(board, cfg, pr, &head, now, &mut changed) {
                 self.busy.insert(key);
                 jobs.push(job);
                 continue;
@@ -1717,17 +1719,16 @@ impl Reviewer {
         true
     }
 
-    /// Returns a `Job::Send` when due, defers if another send in this tick fills `max_rounds`, or
+    /// Returns a `Job::Send` when due, defers if another in-flight send fills `max_rounds`, or
     /// suppresses and annotates the round once `max_rounds` consecutive handbacks have completed.
-    #[allow(clippy::too_many_arguments)]
-    fn send_or_cap(&mut self, board: &Board, cfg: &ReviewsCfg, pr: &PrItem, head: &str, now: i64, pending_sends: &mut HashMap<(String, String), usize>, changed: &mut bool) -> Option<Job> {
+    fn send_or_cap(&mut self, board: &Board, cfg: &ReviewsCfg, pr: &PrItem, head: &str, now: i64, changed: &mut bool) -> Option<Job> {
         let job = self.send_due(board, cfg, pr, head)?;
         let Job::Send { ref session, .. } = job else { return Some(job) };
         let by_hand = self.store.prs.get(&pr_key(&pr.key)).and_then(|t| t.rounds.last()).is_some_and(|r| r.by_hand);
         if by_hand {
             return Some(job);
         }
-        match own::check_send_cap(&mut self.store, pr, head, session, cfg.own.max_rounds, now, pending_sends) {
+        match own::check_send_cap(&mut self.store, pr, head, session, cfg.own.max_rounds, now, &mut self.sending_to) {
             own::SendGate::Allow => Some(job),
             own::SendGate::Capped => {
                 *changed = true;
@@ -1760,6 +1761,9 @@ impl Reviewer {
         let Some(pr) = job.pr() else { return Ok(()) };
         let key = pr_key(&pr.key);
         self.busy.remove(&key);
+        if matches!(job, Job::Send { .. }) {
+            self.sending_to.remove(&key);
+        }
         // A start that couldn't reach GitHub is tried again a few times before it's given up on;
         // one that got further, or found nothing to do, counts its tries afresh.
         let unreachable = matches!(went, Went::Unreachable(_));
@@ -5858,6 +5862,8 @@ mod tests {
         let batch = r.due(&both, &cfg, NOW + 51_000);
         assert_eq!(batch.len(), 1, "must not exceed max_rounds=1 in a single tick: {batch:?}");
         assert!(matches!(batch[0], Job::Send { .. }));
+        // A second board tick while the first send is still in flight must also keep #11 deferred.
+        assert!(r.due(&both, &cfg, NOW + 51_500).is_empty(), "in-flight send reservation must hold across ticks");
         // The deferred PR was not prematurely annotated before the first send settled.
         assert_eq!(r.store.prs["o/r#11"].rounds[0].note, None);
         // Once the first send succeeds, the next tick caps and annotates the second PR.

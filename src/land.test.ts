@@ -904,7 +904,10 @@ case "$1 $2" in
     echo "$n" >"$f/n"; echo "$n" >"$f/pr"; echo "$6" >"$f/head"
     echo "https://github.com/acme/northwind/pull/$n"
     ;;
-  "pr ready") touch "$f/readied" ;;
+  "pr ready")
+    [ ! -f "$f/ready_fail" ] || { echo "ready failed" >&2; exit 1; }
+    touch "$f/readied"
+    ;;
   "pr view")
     if [ -f "$f/is_draft" ] && [ ! -f "$f/readied" ]; then echo true; else echo false; fi
     ;;
@@ -962,6 +965,14 @@ if [ "$1" = pr ] && [ "$2" = show ]; then
       # Real project::back_note while delivery is pending: must NOT bypass the gate!
       echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"note":"It goes to the PR'\''s primary session once that runs here and doesn'\''t wait on you."}}'
       ;;
+    delivery_err)
+      # Delivery error note must NOT bypass the gate!
+      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"note":"It couldn'\''t be handed to the PR'\''s primary session: timed out."}}'
+      ;;
+    retry_same_head)
+      # Failed attempt + automatic retry on the SAME head (rounds=2): must still stop on request-changes!
+      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":2,"sent":"claude:claude:me"}}'
+      ;;
     round2_underway)
       # Round 2 already started on the fix commit: must NOT block a second time!
       echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":2,"sent":"claude:claude:me"}}'
@@ -1011,7 +1022,8 @@ scripts/land.sh >"$tmp/out" 2>&1
 rc=$?
 echo "after-fix: rc=$rc enqueues=$(cat "$tmp/enqueues" 2>/dev/null || echo 0) landed=$(grep -c '^Landed:' "$tmp/out")"
 
-# 1b. Pending-delivery back_note ("It goes to the PR's primary session...") must NOT bypass the gate.
+# 1b. Pending-delivery back_note and delivery-error note must NOT bypass the gate, nor rounds=2 on
+#     the same head after a failed attempt + retry.
 step git worktree add -q "$tmp/pending" -b pending origin/main
 step cd "$tmp/pending"
 echo "export const p = 1;" >src/p.ts
@@ -1027,7 +1039,37 @@ after_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
 echo "pending-note: rc=$rc delta_enqueues=$((after_eq - before_eq)) msg=$(grep -c 'wasn.t queued yet' "$tmp/out")"
 rm -f "$tmp/pr"
 
-# 1c. Existing draft PR is marked ready BEFORE wait_review, then stops on request-changes with 0 enqueues.
+step git worktree add -q "$tmp/delerr" -b delerr origin/main
+step cd "$tmp/delerr"
+echo "export const e = 1;" >src/e.ts
+step git add -A
+step git commit -q -m "delerr: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo delivery_err >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+before_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+after_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
+echo "delivery-err: rc=$rc delta_enqueues=$((after_eq - before_eq)) msg=$(grep -c 'wasn.t queued yet' "$tmp/out")"
+rm -f "$tmp/pr"
+
+step git worktree add -q "$tmp/retry2" -b retry2 origin/main
+step cd "$tmp/retry2"
+echo "export const r2 = 1;" >src/r2.ts
+step git add -A
+step git commit -q -m "retry2: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo retry_same_head >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+before_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+after_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
+echo "retry-same-head: rc=$rc delta_enqueues=$((after_eq - before_eq)) msg=$(grep -c 'wasn.t queued yet' "$tmp/out")"
+rm -f "$tmp/pr"
+
+# 1c. Existing draft PR is marked ready AFTER push and BEFORE wait_review; a failed ready stops.
 step git worktree add -q "$tmp/draftpr" -b draftpr origin/main
 step cd "$tmp/draftpr"
 echo "export const d = 1;" >src/d.ts
@@ -1035,11 +1077,14 @@ step git add -A
 step git commit -q -m "draft: one"
 step git push -q origin HEAD:refs/heads/draftpr
 echo 77 >"$tmp/pr"; echo draftpr >"$tmp/head"
-touch "$tmp/is_draft"
+touch "$tmp/is_draft" "$tmp/ready_fail"
 rm -f "$tmp/readied"
 git rev-parse HEAD >"$tmp/rev_head"
 echo draft_then_changes >"$tmp/mode"
 echo 0 >"$tmp/show_n"
+scripts/land.sh >"$tmp/out" 2>&1
+echo "draft-ready-fail: rc=$? readied=$([ -f "$tmp/readied" ] && echo 1 || echo 0)"
+rm -f "$tmp/ready_fail"
 before_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
 scripts/land.sh >"$tmp/out" 2>&1
 rc=$?
@@ -1091,6 +1136,9 @@ test('land.sh waits for code PR review before queueing and stops on request-chan
     'request-changes: rc=4 enqueues=0 msg=1',
     'after-fix: rc=0 enqueues=1 landed=1',
     'pending-note: rc=4 delta_enqueues=0 msg=1',
+    'delivery-err: rc=4 delta_enqueues=0 msg=1',
+    'retry-same-head: rc=4 delta_enqueues=0 msg=1',
+    'draft-ready-fail: rc=1 readied=0',
     'draft-pr: rc=4 readied=1 delta_enqueues=0',
     'approve: rc=0 landed=1',
     'capped: rc=0 landed=1 noted=1',
