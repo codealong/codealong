@@ -28,8 +28,8 @@ export function onDashboardsChanged(cb: (changed: { project: string; id: string;
   return onWindowEvent('dashboards-changed', cb);
 }
 
-/** Where the app serves a custom section's page (dashpage.rs), as written `at`, so a new version
- *  is loaded afresh. */
-export function dashPageUrl(id: string, section: string, at: number): string {
-  return `${convertFileSrc(`${id}.${section}`, 'codealong-dash')}?at=${at}`;
+/** Where the app serves a custom section's page (dashpage.rs), with `version` saying which of its
+ *  pages it is, so a new page is loaded afresh and new data alone isn't. */
+export function dashPageUrl(id: string, section: string, version: string): string {
+  return `${convertFileSrc(`${id}.${section}`, 'codealong-dash')}?v=${version}`;
 }

@@ -3,7 +3,7 @@
 // another window or from the command (dashboards/mod.rs `changed`). A change made here goes to
 // the engine and is read back, so what's shown is always what the engine kept.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { dashboardGet, dashboardOp, dashboardsList, onDashboardsChanged } from '../api';
 import { useLatest } from '../latest';
 import { ALL_PROJECTS } from '../quick';
@@ -41,13 +41,19 @@ export function useDashboards(project: string, on: boolean): DashboardsHandle {
   const [whole, setWhole] = useState<{ dashboard: Dashboard | null; error: string | null } | null>(null);
   const [picked, setPicked] = useStored(SHOWN_KEY, textByName, {} as Record<string, string>);
   const projectNow = useLatest(project);
+  // Each read's number: an answer to a read made before another's is let go, so an older answer
+  // that comes in last never puts back what a newer one showed.
+  const listRead = useRef(0);
+  const wholeRead = useRef(0);
 
   const readList = useCallback(
     (p: string) => {
+      const n = ++listRead.current;
+      const latest = () => n === listRead.current && p === projectNow.current;
       dashboardsList(p).then(
-        (listed) => setHeld((h) => (p !== projectNow.current ? h : { project: p, listed, error: null })),
+        (listed) => latest() && setHeld({ project: p, listed, error: null }),
         // A list that doesn't read leaves what's shown, and says why.
-        (e: unknown) => setHeld((h) => (p !== projectNow.current ? h : { project: p, listed: h?.project === p ? h.listed : [], error: errorText(e) })),
+        (e: unknown) => latest() && setHeld((h) => ({ project: p, listed: h?.project === p ? h.listed : [], error: errorText(e) })),
       );
     },
     [projectNow],
@@ -63,10 +69,12 @@ export function useDashboards(project: string, on: boolean): DashboardsHandle {
 
   const readWhole = useCallback(
     (id: string | null) => {
+      const n = ++wholeRead.current;
       if (!id) return setWhole(null);
+      const latest = () => n === wholeRead.current && id === shownNow.current;
       dashboardGet(id).then(
-        (dashboard) => id === shownNow.current && setWhole({ dashboard, error: null }),
-        (e: unknown) => id === shownNow.current && setWhole({ dashboard: null, error: errorText(e) }),
+        (dashboard) => latest() && setWhole({ dashboard, error: null }),
+        (e: unknown) => latest() && setWhole({ dashboard: null, error: errorText(e) }),
       );
     },
     [shownNow],

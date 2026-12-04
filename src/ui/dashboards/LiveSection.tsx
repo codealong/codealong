@@ -1,13 +1,15 @@
 // A live section's sessions (dashboards/live.ts): the sessions on one of the project's boards, the
 // work that moved on latest first, each as its status, its title, where it works and how long ago.
-// A click shows it in Codealong, a double-click opens it where it lives.
+// A click shows it in Codealong, a double-click opens it where it lives: a click waits a moment for
+// a second (`chipHandlers`), since showing it leaves this view and the second would land nowhere.
 
 import { boardNamed, liveSessions } from '../../dashboards/live';
 import type { BoardDoc } from '../../boards/model';
 import type { Subject } from '../../boards/rules';
 import { ago } from '../../format';
 import type { Placed } from '../../lanes';
-import { SessionGlyph, WorktreeChip } from '../primitives';
+import { useRef } from 'react';
+import { chipHandlers, SessionGlyph, WorktreeChip, type ClickWait } from '../primitives';
 
 export interface LiveProps {
   board: string;
@@ -35,16 +37,23 @@ export function LiveBody({ p, live }: { p: LiveProps; live: ReturnType<typeof li
   return (
     <>
       {live.rows.map((r) => (
-        <button key={r.session.key} type="button" className="ca-dash-live-row" title="Click to show it, double-click to open it where it lives" onClick={() => p.onShow(r)} onDoubleClick={() => p.onOpen(r)}>
-          <SessionGlyph s={r.session} size={12} />
-          <span className="ca-dash-live-title">{r.session.title || 'Untitled session'}</span>
-          <span className="ca-chips">
-            <WorktreeChip lane={r.lane} short />
-            <span className="ca-dash-age">{ago(r.session.lastActivity, p.now)}</span>
-          </span>
-        </button>
+        <LiveRow key={r.session.key} r={r} p={p} />
       ))}
       {live.more > 0 && <div className="ca-dash-said">and {live.more} more on {live.doc.name}</div>}
     </>
+  );
+}
+
+export function LiveRow({ r, p }: { r: Placed; p: Pick<LiveProps, 'now' | 'onShow' | 'onOpen'> }) {
+  const wait: ClickWait = useRef(null);
+  return (
+    <button type="button" className="ca-dash-live-row" title="Click to show it, double-click to open it where it lives" {...chipHandlers(() => p.onShow(r), false, { run: () => p.onOpen(r), wait })}>
+      <SessionGlyph s={r.session} size={12} />
+      <span className="ca-dash-live-title">{r.session.title || 'Untitled session'}</span>
+      <span className="ca-chips">
+        <WorktreeChip lane={r.lane} short />
+        <span className="ca-dash-age">{ago(r.session.lastActivity, p.now)}</span>
+      </span>
+    </button>
   );
 }

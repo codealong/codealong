@@ -13,8 +13,7 @@ use serde_json::Value;
 
 use crate::config::Config;
 use crate::dashboards::{self, check, Body, Content, Dashboard, Entry, GroupBy, Keeper, Op, Stat, Tone, Width, Writer};
-use crate::server::{self, Request};
-use crate::start::lane_for_path;
+use crate::server;
 use crate::util::{ago_words, now_ms};
 
 use super::*;
@@ -252,7 +251,13 @@ pub(super) fn dashboard(cmd: DashboardCmd, c: &mut Client, json: bool) -> Result
         }
         DashboardCmd::Undo { dashboard, section, version, at } => {
             let d = find_dash(c, &dashboard, &at)?;
-            let out = apply_dash(c, Op::Restore { id: d.id.clone(), section: section.clone(), index: version })?;
+            // `history` numbers the versions; the engine goes by when each was written, so one
+            // rolled away meanwhile is turned down rather than another put back.
+            let at = match version {
+                None => None,
+                Some(n) => Some(d.section(&section).and_then(|s| s.history.get(n)).map(|v| v.written.at).ok_or_else(|| anyhow!("{section} has no version {n}: `codealong dashboard history` numbers them."))?),
+            };
+            let out = apply_dash(c, Op::Restore { id: d.id.clone(), section: section.clone(), version: at })?;
             let by = out.dashboard.as_ref().and_then(|d| d.section(&section)).map(|s| format!(" It's as {} wrote it {}.", s.written.by.words(), ago_words(s.written.at, now_ms()))).unwrap_or_default();
             say(json, &out, format!("Put back an earlier version of {section}.{by}\n"))
         }
@@ -320,17 +325,9 @@ fn say_written(json: bool, out: &dashboards::Applied, section: &str) -> Result<(
     let s = d.section(section).ok_or_else(|| anyhow!("{section} wasn't written."))?;
     let mut line = format!("Wrote {section} ({}) on {}.", held(&s.body.content), d.name);
     if let Some(r) = &out.replaced {
-        line.push_str(&format!(" It replaced what {} wrote {}: `codealong dashboard undo {} {section}` puts that back.", r.by.words(), ago_words(r.at, now_ms()), quoted(&d.name)));
+        line.push_str(&format!(" It replaced what {} wrote {}: `codealong dashboard undo {} {section}` puts that back.", r.by.words(), ago_words(r.at, now_ms()), d.id));
     }
     say(json, out, format!("{line}\n"))
-}
-
-fn quoted(name: &str) -> String {
-    if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        name.to_string()
-    } else {
-        format!("{name:?}")
-    }
 }
 
 /// What a section holds, in a few words.
@@ -382,31 +379,26 @@ fn writer(c: &mut Client) -> Writer {
     Writer::You
 }
 
-/// The project a command is about: --project as the app names it (`all` for All projects), else
-/// the project of the worktree the current folder is in.
+/// The project a command is about, as `codealong board` has it: --project as the app names it
+/// (`all` for All projects), else the project of the worktree the current folder is in.
 fn dash_project(c: &mut Client, at: &DashAt) -> Result<Option<String>> {
-    let Some(asked) = at.project.as_deref().map(str::trim) else {
-        return Ok(std::env::current_dir().ok().and_then(|d| lane_for_path(c.board().ok()?, &d).map(|l| l.project.clone())).filter(|p| !p.is_empty()));
-    };
-    if asked.eq_ignore_ascii_case("all") || asked.eq_ignore_ascii_case(crate::route::ALL_PROJECTS) {
-        return Ok(Some(crate::route::ALL_PROJECTS.to_string()));
-    }
-    let projects: Vec<String> = c.board()?.projects.iter().map(|p| p.name.clone()).collect();
-    match projects.iter().find(|p| p.eq_ignore_ascii_case(asked)) {
-        Some(p) => Ok(Some(p.clone())),
-        None => bail!("There's no project {asked}. The projects are {}, and all.", projects.join(", ")),
-    }
+    board_project(c, &BoardAt { project: at.project.clone() })
 }
 
-/// The dashboard a command names: by its id, by its name in the project it's about, or by a name
-/// only one project has. A name none has is turned down, saying what there is: only `new` makes
-/// one.
+/// The dashboard a command names: by its id, by its name in the project it's about, or, but with
+/// --project given, by a name only one project has. A name none has is turned down, saying what
+/// there is: only `new` makes one.
 fn find_dash(c: &mut Client, name: &str, at: &DashAt) -> Result<Dashboard> {
     let project = dash_project(c, at)?;
-    dash_named(name, project.as_deref(), dashboards::all())
+    let scan = dashboards::scan();
+    for (file, why) in &scan.unread {
+        eprintln!("dashboards/{file} doesn't read, so it's left out: {why}");
+    }
+    dash_named(name, project.as_deref(), at.project.is_some(), scan.dashboards)
 }
 
-fn dash_named(name: &str, project: Option<&str>, all: Vec<Dashboard>) -> Result<Dashboard> {
+/// `strict`: the project was named, and a dashboard of another project of that name isn't it.
+fn dash_named(name: &str, project: Option<&str>, strict: bool, all: Vec<Dashboard>) -> Result<Dashboard> {
     let name = name.trim();
     if let Some(d) = all.iter().find(|d| d.id == name) {
         return Ok(d.clone());
@@ -415,7 +407,7 @@ fn dash_named(name: &str, project: Option<&str>, all: Vec<Dashboard>) -> Result<
     if let Some(d) = project.and_then(|p| all.iter().filter(|d| d.project == p).find(named)) {
         return Ok(d.clone());
     }
-    let hits: Vec<&Dashboard> = all.iter().filter(named).collect();
+    let hits: Vec<&Dashboard> = all.iter().filter(|d| !strict || project.is_none_or(|p| d.project == p)).filter(named).collect();
     match hits.as_slice() {
         [one] => Ok((*one).clone()),
         [] => {
@@ -434,12 +426,13 @@ fn apply_dash(c: &mut Client, op: Op) -> Result<dashboards::Applied> {
     if c.app.is_none() {
         return dashboards::apply(op, now_ms());
     }
-    match server::ask(&Request::call("dashboard_op", serde_json::json!({ "op": op }))) {
-        Some(Ok(v)) => serde_json::from_value(v).context("reading the server's reply"),
-        Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) => bail!("The Codealong that's running is older than this command and has no dashboards. Update it, or quit it and open it again."),
-        Some(Err(e)) => bail!("{e}"),
-        None => bail!("Codealong's server stopped answering."),
-    }
+    c.call_server_typed("dashboard_op", serde_json::json!({ "op": op })).map_err(|e| {
+        if e.to_string().starts_with(server::UNKNOWN_REQUEST) {
+            anyhow!("The Codealong that's running is older than this command and has no dashboards. Update it, or quit it and open it again.")
+        } else {
+            e
+        }
+    })
 }
 
 fn dash_list(c: &mut Client, at: &DashAt, json: bool) -> Result<()> {
@@ -562,9 +555,9 @@ fn content_of_kind(kind: KindArg, text: Option<&str>, data: Option<&str>, a: &Pu
     };
     let parse = |v: Value| serde_json::from_value::<Content>(v).map_err(|e| anyhow!("That isn't what `put --kind` reads: {e}. `codealong dashboard schema` shows the shapes."));
     match kind {
-        KindArg::Stats => parse(serde_json::json!({ "kind": "stats", "stats": array_or(list("the headline numbers")?, "stats") })),
-        KindArg::Items => parse(serde_json::json!({ "kind": "items", "items": array_or(list("the items")?, "items") })),
-        KindArg::Feed => parse(serde_json::json!({ "kind": "feed", "entries": array_or(list("the entries")?, "entries") })),
+        KindArg::Stats => parse(serde_json::json!({ "kind": "stats", "stats": listed(list("the headline numbers")?, "stats")? })),
+        KindArg::Items => parse(serde_json::json!({ "kind": "items", "items": listed(list("the items")?, "items")? })),
+        KindArg::Feed => parse(serde_json::json!({ "kind": "feed", "entries": listed(list("the entries")?, "entries")? })),
         KindArg::Note => Ok(Content::Note { text: need("the note's Markdown")?.trim_end().to_string() }),
         KindArg::Live => Ok(Content::Live { board: a.board.clone().ok_or_else(|| anyhow!("A live section needs --board: one of the project's boards, by its name or id."))?, since: a.since.clone() }),
         KindArg::Custom => {
@@ -577,11 +570,17 @@ fn content_of_kind(kind: KindArg, text: Option<&str>, data: Option<&str>, a: &Pu
     }
 }
 
-/// A list given as an array, or as an object holding it under `key`.
-fn array_or(v: Value, key: &str) -> Value {
+/// A list given as an array, or as an object holding one under `key`. Anything else, a
+/// collector's error say, is turned down rather than taken for an empty list, which would write
+/// over what the section shows.
+fn listed(v: Value, key: &str) -> Result<Value> {
     match v {
-        Value::Object(mut m) => m.remove(key).unwrap_or(Value::Array(vec![])),
-        other => other,
+        Value::Array(_) => Ok(v),
+        Value::Object(mut m) => match m.remove(key) {
+            Some(list @ Value::Array(_)) => Ok(list),
+            _ => bail!("--kind {key} reads a list, or an object holding one under `{key}`; this object has none: {}. Nothing was written.", crate::util::one_line(&Value::Object(m).to_string(), 200)),
+        },
+        other => bail!("--kind {key} reads a list, not {}. Nothing was written.", crate::util::one_line(&other.to_string(), 200)),
     }
 }
 
@@ -641,12 +640,14 @@ mod tests {
     #[test]
     fn a_dashboard_is_named_by_its_id_or_its_name_and_a_name_none_has_is_turned_down() {
         let all = vec![dash("d-1", "Security", "Northwind"), dash("d-2", "Security", "Atlas"), dash("d-3", "Release health", "Atlas")];
-        assert_eq!(dash_named("d-2", None, all.clone()).unwrap().id, "d-2");
-        assert_eq!(dash_named("security", Some("Atlas"), all.clone()).unwrap().id, "d-2");
-        assert_eq!(dash_named("Release health", Some("Northwind"), all.clone()).unwrap().id, "d-3", "a name only one project has");
-        let two = dash_named("Security", None, all.clone()).unwrap_err().to_string();
+        assert_eq!(dash_named("d-2", None, false, all.clone()).unwrap().id, "d-2");
+        assert_eq!(dash_named("security", Some("Atlas"), false, all.clone()).unwrap().id, "d-2");
+        assert_eq!(dash_named("Release health", Some("Northwind"), false, all.clone()).unwrap().id, "d-3", "from a folder of Northwind, a name only one project has");
+        let named = dash_named("Release health", Some("Northwind"), true, all.clone()).unwrap_err().to_string();
+        assert!(named.contains("There's no dashboard Release health in Northwind"), "with --project Northwind, Atlas's isn't it: {named}");
+        let two = dash_named("Security", None, false, all.clone()).unwrap_err().to_string();
         assert!(two.contains("2 projects have a dashboard called Security"), "{two}");
-        let none = dash_named("Secruity", Some("Northwind"), all).unwrap_err().to_string();
+        let none = dash_named("Secruity", Some("Northwind"), false, all).unwrap_err().to_string();
         assert!(none.contains("There's no dashboard Secruity in Northwind: there's Security.") && none.contains("Only `codealong dashboard new` makes one"), "{none}");
     }
 
@@ -672,6 +673,12 @@ mod tests {
         let custom = body_from(Some("<p>hi</p>"), Some(r#"{"n": 3}"#), &put_args(Some(KindArg::Custom))).unwrap();
         assert_eq!(custom.content, Content::Custom { html: "<p>hi</p>".into(), data: serde_json::json!({ "n": 3 }) });
         assert!(body_from(None, None, &put_args(Some(KindArg::Live))).unwrap_err().to_string().contains("needs --board"));
+        // A collector's error isn't an empty list.
+        let error = body_from(Some(r#"{"error": "rate limited"}"#), None, &put_args(Some(KindArg::Items))).unwrap_err().to_string();
+        assert!(error.contains("this object has none") && error.contains("rate limited") && error.contains("Nothing was written"), "{error}");
+        assert!(body_from(Some("null"), None, &put_args(Some(KindArg::Items))).is_err());
+        let held = body_from(Some(r#"{"items": [{"title": "A"}]}"#), None, &put_args(Some(KindArg::Items))).unwrap();
+        assert!(matches!(&held.content, Content::Items { items, .. } if items.len() == 1));
         let wrong = body_from(Some(r#"{"kind": "chart"}"#), None, &put_args(None)).unwrap_err().to_string();
         assert!(wrong.contains("dashboard schema"), "{wrong}");
     }

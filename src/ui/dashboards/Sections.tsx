@@ -8,7 +8,7 @@ import { dueSaid, groupItems, isStale, linkOf, SEVERITY, sinceSaid, sparkPoints,
 import { ago, agoPhrase } from '../../format';
 import type { DashContent, DashEntry, DashItem, DashSection, DashStat } from '../../types';
 import { Link, Markdown } from '../Markdown';
-import { cx, Icon } from '../primitives';
+import { Button, cx, Icon } from '../primitives';
 import { SessionLink, TodoLink } from '../SessionLink';
 
 /** How many items an items section shows before Show all. */
@@ -37,9 +37,7 @@ export function SectionCard({ s, now, kind, count, foot, onMenu, children }: { s
           <Icon name={stale ? 'clock' : writerIcon(s.written.by)} size={12} />
           {stale ? `Not updated since ${agoPhrase(s.written.at, now)} · ${writerWords(s.written.by)}` : by}
         </span>
-        <button type="button" className="ca-btn ca-btn--ghost ca-btn--sm is-icon" aria-label={`${s.title}'s menu`} title="Undo, earlier versions, remove" onClick={onMenu}>
-          <Icon name="dots" size={14} />
-        </button>
+        <Button variant="ghost" size="sm" icon="dots" aria-label={`${s.title}'s menu`} title="Undo, earlier versions, remove" onClick={onMenu} />
       </header>
       <div className="ca-dash-sec-body">{children}</div>
       {foot && <footer className="ca-dash-sec-foot">{foot}</footer>}

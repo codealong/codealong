@@ -1792,7 +1792,7 @@ export type DashLogLine = {
  */
 at: string, text: string, };
 
-export type DashOp = { "op": "create", name: string, project: string, keeper: DashKeeper | null, } | { "op": "rename", id: string, name: string, } | { "op": "project", id: string, project: string, } | { "op": "delete", id: string, } | { "op": "keeper", id: string, keeper: DashKeeper | null, } | { "op": "put", id: string, section: string, body: DashBody, by: DashWriter, } | { "op": "stat", id: string, section: string, title: string | null, stat: DashStat, by: DashWriter, } | { "op": "log", id: string, section: string, title: string | null, entry: DashEntry, by: DashWriter, } | { "op": "remove", id: string, section: string, } | { "op": "restore", id: string, section: string, index: number | null, } | { "op": "order", id: string, sections: Array<string>, };
+export type DashOp = { "op": "create", name: string, project: string, keeper: DashKeeper | null, } | { "op": "rename", id: string, name: string, } | { "op": "project", id: string, project: string, } | { "op": "delete", id: string, } | { "op": "keeper", id: string, keeper: DashKeeper | null, } | { "op": "put", id: string, section: string, body: DashBody, by: DashWriter, } | { "op": "stat", id: string, section: string, title: string | null, stat: DashStat, by: DashWriter, } | { "op": "log", id: string, section: string, title: string | null, entry: DashEntry, by: DashWriter, } | { "op": "remove", id: string, section: string, } | { "op": "restore", id: string, section: string, version: number | null, } | { "op": "order", id: string, sections: Array<string>, };
 
 export type DashPoint = { at: number, value: number, };
 

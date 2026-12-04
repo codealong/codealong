@@ -10,10 +10,15 @@
 //! would stop its scripts. The frame's sandbox gives it an origin of its own, and Tauri gives only
 //! a window's main frame its calls (`initialization_script` is main-frame only), so it reaches the
 //! window by messages alone (`BRIDGE`).
+//!
+//! That last holds where the webview keeps a script to the main frame: WKWebView on macOS and
+//! WebKitGTK on Linux do (wry's `for_main_only`), but wry's WebView2 backend puts every start-up
+//! script into every frame (webview2/mod.rs, wry 0.58), so on Windows a page could be given
+//! Tauri's calls. There no page is served (`served_on`), until WebView2 is shown to keep them out.
 
 use tauri::http::{header, Response, StatusCode};
 
-use crate::view;
+use crate::{os, view};
 
 /// What a page may do.
 const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
@@ -22,10 +27,16 @@ const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 
 const BRIDGE: &str = include_str!("dashbridge.js");
 const BASE: &str = "<style>:root{color-scheme:light dark}body{margin:0;font:13px/18px -apple-system,system-ui,sans-serif;color:var(--ink);background:transparent}</style>";
 
+/// Whether this OS's webview keeps the app's calls out of a page's frame.
+fn served_on(os: os::Os) -> bool {
+    !matches!(os, os::Os::Windows)
+}
+
 pub fn serve(request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
     let path = request.uri().path().trim_start_matches('/').to_string();
     std::thread::spawn(move || {
-        let (status, body) = match page(&path) {
+        let page = if served_on(os::current()) { page(&path) } else { Err("Custom sections aren't shown on Windows yet.".to_string()) };
+        let (status, body) = match page {
             Ok(html) => (StatusCode::OK, html),
             Err(why) => (StatusCode::NOT_FOUND, format!("<!doctype html><p style=\"font:12px system-ui;color:gray\">{}</p>", escaped(&why))),
         };
@@ -81,6 +92,12 @@ mod tests {
         assert_eq!(bridged("<html><body>hi</body></html>"), "<html>[bridge]<body>hi</body></html>");
         assert_eq!(bridged("<header>Top</header>"), "<!doctype html><meta charset=\"utf-8\">[bridge]<header>Top</header>");
         assert_eq!(bridged("<div id=chart></div><script>draw()</script>"), "<!doctype html><meta charset=\"utf-8\">[bridge]<div id=chart></div><script>draw()</script>");
+    }
+
+    #[test]
+    fn no_page_is_served_where_the_webview_gives_every_frame_its_calls() {
+        assert!(served_on(os::Os::MacOs) && served_on(os::Os::Linux));
+        assert!(!served_on(os::Os::Windows));
     }
 
     #[test]
