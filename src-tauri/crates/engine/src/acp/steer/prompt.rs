@@ -1673,9 +1673,7 @@ pub(in crate::acp) fn finish_prompt_steer_as(
     prep: PromptSteerPrep,
     queued: Option<(HeldPrompt, Vec<String>, Vec<String>)>,
     timeout: Duration,
-    images: &Path,
-    files: &Path,
-    pre_write: Option<&dyn Fn() -> bool>,
+    images: &Path, files: &Path, pre_write: Option<&dyn Fn() -> bool>,
 ) -> Result<PromptSteerResult> {
     struct RetireOnDrop(String);
     impl Drop for RetireOnDrop {
