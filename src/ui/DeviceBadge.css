@@ -35,8 +35,13 @@
   padding: 0 8px 0 7px;
   font-size: 12px;
 }
-.ca-lane-sub .ca-devbadge {
-  margin-right: 6px;
+/* On a row it stands apart from the chips, which fold away when the row is short of room, and
+   from a worktree heading's branch, which shortens first (LaneRow.tsx): it never gives way. */
+.ca-grouphead-line > .ca-devbadge,
+.ca-agentrow-line1 > .ca-devbadge,
+.ca-lane-line2 > .ca-devbadge {
+  align-self: center;
+  vertical-align: 0;
 }
 /* Right after a worktree's name in a PR's or a todo's tree (PanelSession.tsx `PanelPlace`), what
    the panel says of the worktree still at the row's end. */
