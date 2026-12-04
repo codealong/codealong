@@ -632,8 +632,8 @@ fn profile_for_home<'a>(cfg: &'a crate::config::Config, home: &Path) -> Option<&
 }
 
 /// Ensures the Chrome profile configured for the account at `home` (`CLAUDE_CONFIG_DIR` or
-/// `~/.claude`) has an open window (in the background), used by the `PreToolUse` hook before a
-/// Claude in Chrome tool runs.
+/// `~/.claude`) has an open window, used by the `PreToolUse` hook before a Claude in Chrome tool
+/// runs.
 pub fn ensure_chrome_profile_for_home(home: &Path) -> bool {
     let Ok(cfg) = crate::config::current() else { return false };
     let Some(profile) = profile_for_home(&cfg, home) else { return false };
@@ -643,9 +643,9 @@ pub fn ensure_chrome_profile_for_home(home: &Path) -> bool {
 /// Ensures the Chrome profile named by `wanted` (from an account's `chrome_profile`) has an open
 /// window so Claude in Chrome's extension is loaded before a `mcp__claude-in-chrome__*` tool runs.
 /// Fast-paths in <1 ms when already open or when the profile doesn't have Claude in Chrome;
-/// otherwise opens the profile in the background under a per-profile lock with a cooldown,
-/// restores the prior frontmost app if an already-running Chrome took focus, and waits briefly
-/// for Chrome to load the extension and connect.
+/// otherwise opens the profile with `open -g -n` on macOS (keeping cold launches in the
+/// background; an already-running Chrome may still bring the new window forward) under a
+/// per-profile lock with a cooldown, waiting briefly for Chrome to load the extension and connect.
 /// Returns `true` when it launched Chrome, `false` when already ready, skipped, or cooled down.
 pub fn ensure_chrome_profile_open(wanted: &str) -> bool {
     let Ok(profile) = chrome::resolve(wanted) else { return false };
@@ -663,8 +663,6 @@ pub fn ensure_chrome_profile_open(wanted: &str) -> bool {
         crate::os::files::write_locked,
         chrome::open_profile_background,
         std::thread::sleep,
-        crate::os::app_info::frontmost,
-        crate::os::app_info::activate_force,
     )
 }
 
@@ -678,8 +676,6 @@ fn ensure_chrome_profile_open_with(
     probe: impl Fn(&Path) -> Option<bool>,
     mut open: impl FnMut(&chrome::Profile) -> Result<()>,
     mut sleep: impl FnMut(std::time::Duration),
-    frontmost: impl Fn() -> Option<String>,
-    mut restore_frontmost: impl FnMut(&str),
 ) -> bool {
     if profile.browser != chrome::Browser::Chrome {
         return false;
@@ -704,17 +700,15 @@ fn ensure_chrome_profile_open_with(
     if profile_bridge_device_in(root, &profile.dir).is_none() {
         return false;
     }
-    let mut prev_front = frontmost().filter(|id| id != chrome::BUNDLE_ID);
     if let Err(e) = open(profile) {
         eprintln!("Couldn't open Chrome profile {} for Claude in Chrome: {e:#}", profile.name);
         return false;
     }
     let _ = std::fs::write(stamp_path, b"1");
-    wait_after_chrome_open(root, &profile.dir, initial_lock, timings, &probe, &mut sleep, &frontmost, &mut prev_front, &mut restore_frontmost);
+    wait_after_chrome_open(root, &profile.dir, initial_lock, timings, &probe, &mut sleep);
     true
 }
 
-#[allow(clippy::too_many_arguments)]
 fn wait_after_chrome_open(
     root: &Path,
     dir: &str,
@@ -722,25 +716,13 @@ fn wait_after_chrome_open(
     timings: ChromeOpenTimings,
     probe: &impl Fn(&Path) -> Option<bool>,
     sleep: &mut impl FnMut(std::time::Duration),
-    frontmost: &impl Fn() -> Option<String>,
-    prev_front: &mut Option<String>,
-    restore_frontmost: &mut impl FnMut(&str),
 ) {
-    let mut maybe_restore = || {
-        if let Some(prev) = prev_front.as_deref() {
-            if frontmost().as_deref() == Some(chrome::BUNDLE_ID) {
-                restore_frontmost(prev);
-                *prev_front = None;
-            }
-        }
-    };
     let poll = timings.poll_interval.max(std::time::Duration::from_millis(1));
     if initial_lock == ExtensionLockState::Held {
         // Profile was already loaded in memory, just missing from `last_active_profiles`.
         let budget = timings.wait_timeout.min(CHROME_OPEN_ACTIVE_WAIT);
         let mut waited = std::time::Duration::ZERO;
         while waited < budget {
-            maybe_restore();
             if chrome::active_profiles_in(root).is_some_and(|list| list.iter().any(|p| p == dir)) {
                 break;
             }
@@ -751,12 +733,10 @@ fn wait_after_chrome_open(
         if !settle.is_zero() {
             sleep(settle);
         }
-        maybe_restore();
     } else {
         let mut waited = std::time::Duration::ZERO;
         let mut ready = false;
         while waited < timings.wait_timeout {
-            maybe_restore();
             if profile_extension_lock_state_with(root, dir, probe) == ExtensionLockState::Held {
                 ready = true;
                 break;
@@ -767,7 +747,6 @@ fn wait_after_chrome_open(
         if ready && !timings.bridge_settle.is_zero() {
             sleep(timings.bridge_settle);
         }
-        maybe_restore();
     }
 }
 
@@ -1628,21 +1607,16 @@ pub(crate) mod tests {
                 Ok(())
             },
             |d| sleeps.borrow_mut().push(d),
-            || Some("com.example.editor".into()),
-            |_| panic!("must not restore focus when no launch happened"),
         );
         assert!(!did);
         assert_eq!(opened.get(), 0);
         assert!(sleeps.borrow().is_empty());
 
-        // 2. Closed (not in last_active_profiles, LOCK unlocked): opens in background, restores
-        // focus once if already-running Chrome activates itself, polls until LOCK becomes held on
-        // the 2nd check, then sleeps bridge_settle and records cooldown.
+        // 2. Closed (not in last_active_profiles, LOCK unlocked): opens, polls until LOCK becomes
+        // held on the 2nd check, then sleeps bridge_settle and records cooldown.
         write_state(&["Profile 14"]);
         let locked = Cell::new(false);
         let polls = Cell::new(0usize);
-        let front = RefCell::new(Some("com.example.editor".to_string()));
-        let restored = RefCell::new(Vec::<String>::new());
         let did = ensure_chrome_profile_open_with(
             &root,
             &profile,
@@ -1652,8 +1626,6 @@ pub(crate) mod tests {
             |p| p.exists().then_some(locked.get()),
             |_| {
                 opened.set(opened.get() + 1);
-                // Simulate an already-running Chrome activating itself when creating the window.
-                *front.borrow_mut() = Some(chrome::BUNDLE_ID.to_string());
                 Ok(())
             },
             |d| {
@@ -1663,15 +1635,9 @@ pub(crate) mod tests {
                     locked.set(true);
                 }
             },
-            || front.borrow().clone(),
-            |id| {
-                restored.borrow_mut().push(id.to_string());
-                *front.borrow_mut() = Some(id.to_string());
-            },
         );
         assert!(did);
         assert_eq!(opened.get(), 1);
-        assert_eq!(*restored.borrow(), vec!["com.example.editor".to_string()]);
         assert_eq!(*sleeps.borrow(), vec![Duration::from_millis(50), Duration::from_millis(50), Duration::from_millis(150)]);
         assert!(stamp.is_file());
 
@@ -1689,8 +1655,6 @@ pub(crate) mod tests {
                 Ok(())
             },
             |d| sleeps.borrow_mut().push(d),
-            || None,
-            |_| {},
         );
         assert!(!did_cool);
         assert_eq!(opened.get(), 1);
@@ -1706,8 +1670,6 @@ pub(crate) mod tests {
             || t0,
             |p| p.exists().then_some(false),
             |_| Err(anyhow!("boom")),
-            |_| {},
-            || None,
             |_| {},
         );
         assert!(!did_err);
@@ -1727,8 +1689,6 @@ pub(crate) mod tests {
                 Ok(())
             },
             |d| sleeps.borrow_mut().push(d),
-            || None,
-            |_| {},
         );
         assert!(!did_no_ext);
         assert_eq!(opened.get(), 1);
@@ -1751,8 +1711,6 @@ pub(crate) mod tests {
                 Ok(())
             },
             |d| sleeps.borrow_mut().push(d),
-            || None,
-            |_| {},
         );
         assert!(!did_unpaired);
         assert_eq!(opened.get(), 1);
@@ -1771,8 +1729,6 @@ pub(crate) mod tests {
                 opened.set(opened.get() + 1);
                 Ok(())
             },
-            |_| {},
-            || None,
             |_| {},
         );
         assert!(!did_aside);
