@@ -435,8 +435,12 @@ struct Message<'a> {
     /// permission prompts takes it without holding it for you (and can be resumed for it when
     /// stopped): you, Codealong itself, a side conversation, an agent whose own session skips
     /// prompts too, or a message along a known helper or PR-review link (`from_its_helper`,
-    /// `to_its_helper`).
+    /// `to_its_helper`), or a bot that may wake sessions (`from_bot`).
     bypasses: bool,
+    /// The bot whose session sent it (`bots::keeping`), by its slug, and whether its messages go
+    /// as yours would (`Bot::wakes`): a stopped session is resumed for one whatever `[sessions]
+    /// resume_for_any_session` says (`wakes`).
+    from_bot: Option<(String, bool)>,
 }
 
 /// Formats `text` with the byline `sender` gets (agent, FYI, side conversation, or Codealong),
@@ -471,15 +475,20 @@ impl<'a> Message<'a> {
 
     fn new_with_origins(board: &Board, origins: Option<&crate::origins::Store>, cfg: &Config, text: &'a str, sender: &'a Sender, now: bool) -> Message<'a> {
         let (text, byline) = attributed_text(board, origins, text, sender);
-        let bypasses = match sender {
-            Sender::Agent(from) | Sender::AgentFyi(from) => from
-                .as_deref()
-                .and_then(|k| crate::harness::find(board, cfg, k).ok())
-                .is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx { account: &account }, s)),
-            Sender::Side(_) | Sender::Codealong | Sender::You => true,
-            Sender::Elsewhere => false,
+        let from_bot = match sender {
+            Sender::Agent(Some(from)) | Sender::AgentFyi(Some(from)) => crate::bots::keeping(board, from).map(|b| (b.slug.clone(), b.wakes())),
+            _ => None,
         };
-        Message { text, sender, now, byline, bypasses }
+        let bypasses = from_bot.as_ref().is_some_and(|b| b.1)
+            || match sender {
+                Sender::Agent(from) | Sender::AgentFyi(from) => from
+                    .as_deref()
+                    .and_then(|k| crate::harness::find(board, cfg, k).ok())
+                    .is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx { account: &account }, s)),
+                Sender::Side(_) | Sender::Codealong | Sender::You => true,
+                Sender::Elsewhere => false,
+            };
+        Message { text, sender, now, byline, bypasses, from_bot }
     }
 
     fn from_agent(&self) -> bool {
@@ -1393,7 +1402,8 @@ enum Link {
 /// Where an agent's message resumes the session it's for, which isn't running, and how a start
 /// links them: a message from any session, with `[sessions] resume_for_any_session` on, else only
 /// one along a start that said which session it made (`origins::Store::known_starter_of`), with
-/// `[sessions] resume_for_sessions_it_started` on. Agents hand each other work and report on it
+/// `[sessions] resume_for_sessions_it_started` on, or one from a bot you let wake sessions
+/// (`Message::from_bot`). Agents hand each other work and report on it
 /// (`codealong session send`), and Claude Code's background service ends a job left idle at its
 /// prompt for an hour, so the session a message is for has often stopped: a session waiting to
 /// hear back would never hear, and one handed more of its work could only be replaced by a new one
@@ -1424,9 +1434,13 @@ fn wakes(cfg: &Config, origins: &crate::origins::Store, exists: impl Fn(&str) ->
     let title = quoted(&session.title);
     let instead = "Its user can resume it, or `codealong start` starts a new session.";
     let sessions = &cfg.sessions;
-    if !sessions.resume_for_any_session {
+    let waking_bot = msg.from_bot.as_ref().is_some_and(|b| b.1);
+    if !sessions.resume_for_any_session && !waking_bot {
         let whom = match link {
-            Link::Neither => bail!("{title} isn't running, and its user turned off resuming a session for another session's message (`[sessions] resume_for_any_session`), so nothing was sent. {instead}"),
+            Link::Neither => match &msg.from_bot {
+                Some((slug, _)) => bail!("{title} isn't running, and its user turned off resuming a session for another session's message (`[sessions] resume_for_any_session`), so nothing was sent. {instead} Its user can let this bot's messages resume sessions in the bot's settings (May wake sessions), or with `codealong bot edit {slug} --may-wake` in their own terminal."),
+                None => bail!("{title} isn't running, and its user turned off resuming a session for another session's message (`[sessions] resume_for_any_session`), so nothing was sent. {instead}"),
+            },
             _ if sessions.resume_for_sessions_it_started => None,
             Link::StartedYours => Some("one it started"),
             Link::YoursStarted => Some("the one that started it"),
@@ -2391,6 +2405,44 @@ mod tests {
 
     fn board_with(s: Session) -> Board {
         Board { lanes: vec![crate::fixtures::lane("/w", vec![s])], ..Board::default() }
+    }
+
+    /// A bot you let wake sessions (`--may-wake`) has a stopped session resumed for its message
+    /// with resuming for another session's turned off, even one that skips permission prompts,
+    /// whose permission class its message claims. One you haven't let is refused, saying how you
+    /// would; an earlier session of the bot's goes no further than any agent's.
+    #[test]
+    fn a_bot_let_wake_sessions_has_a_stopped_one_resumed_for_its_message() {
+        let notes = Session { title: "Release notes".into(), live: false, status: Status::Stopped, ..Session::new(Harness::Claude, "claude2", "notes") };
+        let (now, before) = ("antigravity:agy:watch-now", "antigravity:agy:watch-before");
+        let with_bot = |send: bool, wake: bool| Board {
+            bots: vec![crate::bots::Item {
+                bot: crate::bots::Bot { id: "b-1".into(), slug: "watch".into(), may: crate::bots::May { send, start: false, wake }, ..crate::bots::Bot::default() },
+                session: Some(now.into()),
+                kept: Some(now.into()),
+                past: vec![crate::schedules::PastSession { key: before.into(), ..Default::default() }],
+                ..Default::default()
+            }],
+            ..board_with(notes.clone())
+        };
+        let mut cfg = Config::default();
+        cfg.sessions.resume_for_any_session = false;
+        let origins = crate::origins::Store::default();
+        let message = |board: &Board, from: &str, holds: bool| {
+            let sender = Sender::Agent(Some(from.into()));
+            let msg = Message::new(board, &cfg, "PR #12 merged.", &sender, false);
+            let woken = wakes(&cfg, &origins, |k| board.session(k).is_some(), &msg, &notes, &[Route::Resume], || holds, || Some(Place::Background)).map_err(|e| e.to_string());
+            (msg.bypasses, woken)
+        };
+        assert_eq!(message(&with_bot(true, true), now, true), (true, Ok(Some((Place::Background, Link::Neither)))));
+        let (bypasses, refused) = message(&with_bot(true, false), now, false);
+        assert!(!bypasses);
+        assert!(refused.as_ref().unwrap_err().contains("`codealong bot edit watch --may-wake`"), "{refused:?}");
+        let (bypasses, refused) = message(&with_bot(false, true), now, false);
+        assert!(!bypasses && refused.is_err(), "it may not message sessions at all");
+        let (bypasses, refused) = message(&with_bot(true, true), before, false);
+        assert!(!bypasses);
+        assert!(refused.as_ref().is_err_and(|e| !e.contains("--may-wake")), "{refused:?}");
     }
 
     /// A session that isn't running is resumed out of sight for any session's message, as the

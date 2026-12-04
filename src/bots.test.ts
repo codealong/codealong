@@ -8,7 +8,7 @@ import type { SessionItem } from './ui/SessionsView';
 const NOW = 1_800_000_000_000;
 
 function bot(id: string, over: Partial<BotItem> = {}): BotItem {
-  return { id, slug: id, name: `Bot ${id}`, prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', ...over };
+  return { id, slug: id, name: `Bot ${id}`, prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', ...over };
 }
 
 describe('the bots a view lists', () => {

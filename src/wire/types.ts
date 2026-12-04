@@ -1476,7 +1476,15 @@ send: boolean,
 /**
  * Start sessions: helpers, forks, `codealong start`.
  */
-start: boolean, };
+start: boolean, 
+/**
+ * With `send`, its messages go as yours would (`wakes`): a session that has stopped is
+ * resumed for one whatever `[sessions] resume_for_any_session` says, and one that skips
+ * permission prompts takes one without holding it for you. Off for a new bot, and only you
+ * turn it on (cli/bot.rs), since what the bot reads (a PR's comments, a page) can steer what
+ * it sends.
+ */
+wake: boolean, };
 
 export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, };
 

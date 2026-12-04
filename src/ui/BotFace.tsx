@@ -70,6 +70,7 @@ function setupWords(b: BotItem): string[] {
   if (b.quiet) out.push('Its sessions are quiet: they show only when they ask you something.');
   const may = [b.may.start && 'start sessions', b.may.send && 'message sessions'].filter(Boolean);
   out.push(`${may.length ? `It may ${may.join(' and ')}; it` : 'It'} never merges, reviews, archives or removes worktrees.`);
+  if (b.may.send && b.may.wake) out.push('Its messages go as yours would: they resume sessions that have stopped, and sessions that skip permission prompts take them without asking you.');
   return out;
 }
 

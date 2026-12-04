@@ -150,7 +150,7 @@ impl Default for Bot {
             fresh_after: FRESH_AFTER.to_string(),
             quiet: true,
             paused: false,
-            may: May { send: true, start: true },
+            may: May { send: true, start: true, wake: false },
             created_at: 0,
             updated_at: 0,
             created_by: None,
@@ -168,6 +168,12 @@ pub struct May {
     pub send: bool,
     /// Start sessions: helpers, forks, `codealong start`.
     pub start: bool,
+    /// With `send`, its messages go as yours would (`wakes`): a session that has stopped is
+    /// resumed for one whatever `[sessions] resume_for_any_session` says, and one that skips
+    /// permission prompts takes one without holding it for you. Off for a new bot, and only you
+    /// turn it on (cli/bot.rs), since what the bot reads (a PR's comments, a page) can steer what
+    /// it sends.
+    pub wake: bool,
 }
 
 /// The schedule a bot runs as in the scheduler (runner.rs): one that keeps a session going, run
@@ -583,6 +589,20 @@ pub fn passes_on<'a>(bots: &'a File, runs: &Runs, key: &str, there: impl FnOnce(
 /// or the one its runs have it keeping going, there or not (`Item::kept`).
 pub fn had<'a>(board: &'a Board, key: &str) -> Option<&'a Item> {
     board.bots.iter().find(|b| b.kept.as_deref() == Some(key) || b.past.iter().any(|p| p.key == key))
+}
+
+/// The bot whose session `key` is now (`Item::session`): not one whose earlier session it is, nor
+/// one while another session takes over for it.
+pub fn keeping<'a>(board: &'a Board, key: &str) -> Option<&'a Bot> {
+    board.bots.iter().find(|b| b.session.as_deref() == Some(key)).map(|b| &b.bot)
+}
+
+impl Bot {
+    /// Its messages go as yours would (`May::wake`, with `May::send`): send.rs resumes a stopped
+    /// session for one, and claims the permission class of the session it's for.
+    pub fn wakes(&self) -> bool {
+        self.may.send && self.may.wake
+    }
 }
 
 /// Why a bot's session may not ask for a request (actions.rs, as the `codealong` command it runs

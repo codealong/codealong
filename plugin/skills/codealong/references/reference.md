@@ -2614,6 +2614,14 @@ Options:
       --may-start[=<YES|NO>]
           Let it start sessions, helpers among them (a new bot may), or not (`=no`)
 
+      --may-wake[=<YES|NO>]
+          Let its messages go as your user's would (a new bot's don't), or not (`=no`):
+          with --may-send, a session that has stopped is resumed for one even with
+          `[sessions] resume_for_any_session` off, and one that skips permission prompts
+          takes one without asking its user first. Only your user turns it on, from
+          their own terminal or the bot's settings: an agent's session may only turn it
+          off
+
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped
 
@@ -2712,6 +2720,14 @@ Options:
 
       --may-start[=<YES|NO>]
           Let it start sessions, helpers among them (a new bot may), or not (`=no`)
+
+      --may-wake[=<YES|NO>]
+          Let its messages go as your user's would (a new bot's don't), or not (`=no`):
+          with --may-send, a session that has stopped is resumed for one even with
+          `[sessions] resume_for_any_session` off, and one that skips permission prompts
+          takes one without asking its user first. Only your user turns it on, from
+          their own terminal or the bot's settings: an agent's session may only turn it
+          off
 
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped
@@ -3355,8 +3371,10 @@ Commands:
               answer says so: it takes a while to start, and spends its account's usage.
               Its user can turn that off (`[sessions] resume_for_any_session`), and with
               only `resume_for_sessions_it_started` on it's done just for the session
-              that started yours and the ones yours started (`codealong start`); the
-              error says why when nothing was sent
+              that started yours and the ones yours started (`codealong start`), or for
+              a bot's session whose user lets it wake sessions (`bot edit --may-wake`,
+              which also has sessions that skip permission prompts take its messages
+              without asking); the error says why when nothing was sent
   pending     What a session waits on its user for, when Codealong can see it
               (`pending`): the tool call it asks to run (`id`, which `session answer`
               names; `label`, the call in a line; `input`, all of it; `cannot`, why
@@ -3627,7 +3645,9 @@ false) Codealong resumes out of sight with the message, telling it it had stoppe
 the answer says so: it takes a while to start, and spends its account's usage. Its user
 can turn that off (`[sessions] resume_for_any_session`), and with only
 `resume_for_sessions_it_started` on it's done just for the session that started yours
-and the ones yours started (`codealong start`); the error says why when nothing was sent
+and the ones yours started (`codealong start`), or for a bot's session whose user lets
+it wake sessions (`bot edit --may-wake`, which also has sessions that skip permission
+prompts take its messages without asking); the error says why when nothing was sent
 
 Usage: codealong session send [OPTIONS] <KEY> [MESSAGE]
 

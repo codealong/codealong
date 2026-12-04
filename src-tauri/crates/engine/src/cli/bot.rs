@@ -103,6 +103,9 @@ pub(super) struct BotOptions {
     /// Let it start sessions, helpers among them (a new bot may), or not (`=no`).
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) may_start: Option<bool>,
+    /// Let its messages go as your user's would (a new bot's don't), or not (`=no`): with --may-send, a session that has stopped is resumed for one even with `[sessions] resume_for_any_session` off, and one that skips permission prompts takes one without asking its user first. Only your user turns it on, from their own terminal or the bot's settings: an agent's session may only turn it off.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) may_wake: Option<bool>,
     /// Paused: the schedules that wake it are skipped.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) paused: Option<bool>,
@@ -171,10 +174,15 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             }
             return Ok(());
         }
-        BotCmd::Add(a) => Op::Save { bot: with_bot_options(c, Bot { name: a.name, ..Bot::default() }, a.options, true)? },
+        BotCmd::Add(a) => {
+            let b = with_bot_options(c, Bot { name: a.name, ..Bot::default() }, a.options, true)?;
+            only_yours_wakes(c, false, &b)?;
+            Op::Save { bot: b }
+        }
         BotCmd::Edit(e) => {
             let was = bots::load()?.find(&e.bot).cloned().ok_or_else(|| no_bot(&e.bot))?;
             let mut b = with_bot_options(c, was.clone(), e.options, false)?;
+            only_yours_wakes(c, was.may.wake, &b)?;
             if let Some(name) = e.name {
                 b.name = name;
             }
@@ -222,6 +230,19 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         OpResult::Removed { .. } => println!("Removed. Its notes are still in its folder."),
         OpResult::Sent(f) if c.app.is_none() => println!("{}. Codealong's server isn't running: it goes once the server starts.", if f.fresh { "Asked" } else { "Sent" }),
         OpResult::Sent(f) => println!("{}: it goes within a few seconds. `codealong bot show` has how it went.", if f.fresh { "Asked" } else { "Sent" }),
+    }
+    Ok(())
+}
+
+/// A bot's messages going as your user's would (`May::wake`) is your user's to turn on, never an
+/// agent's: the bot's own session could otherwise let itself, steered by what it reads. Turning it
+/// off is anyone's.
+fn only_yours_wakes(c: &mut Client, was: bool, b: &Bot) -> Result<()> {
+    if !b.may.wake || was {
+        return Ok(());
+    }
+    if find_me(c)?.0.is_some() {
+        bail!("Only your user can let a bot's messages go as theirs (--may-wake): in the bot's settings in Codealong, or with `codealong bot edit {} --may-wake` in their own terminal. Nothing was changed.", b.slug);
     }
     Ok(())
 }
@@ -280,7 +301,7 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
         after => starts.push_str(&format!("; a new session after {after}")),
     }
     println!("{starts}");
-    let may: Vec<&str> = [(b.may.start, "start sessions"), (b.may.send, "message sessions")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
+    let may: Vec<&str> = [(b.may.start, "start sessions"), (b.may.send, "message sessions"), (b.wakes(), "resume stopped sessions and message ones that skip permission prompts as you")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
     println!("May: {}never merge, review, archive or remove worktrees", if may.is_empty() { String::new() } else { format!("{}; ", may.join(", ")) });
     if let Some(p) = &item.problem {
         println!("Can't start a session: {p}");
@@ -363,6 +384,9 @@ fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> 
     }
     if let Some(start) = o.may_start {
         b.may.start = start;
+    }
+    if let Some(wake) = o.may_wake {
+        b.may.wake = wake;
     }
     if let Some(paused) = o.paused {
         b.paused = paused;

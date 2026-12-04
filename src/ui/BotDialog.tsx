@@ -68,7 +68,7 @@ export function botOfItem(b: BotItem): Bot {
 
 /** A new bot's draft, starting in `folder`. */
 export function newBot(folder: string): Bot {
-  return { id: '', slug: '', name: '', prompt: '', folder, account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true }, createdAt: 0, updatedAt: 0 };
+  return { id: '', slug: '', name: '', prompt: '', folder, account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0 };
 }
 
 /** What a name comes to as a slug, as the engine makes one (bots/mod.rs `slug_of`). */
@@ -246,6 +246,10 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
             <label className="ca-check" title="It may message other sessions (codealong session send)">
               <CheckBox checked={draft.may.send} onChange={(send) => setDraft({ ...draft, may: { ...draft.may, send } })} />
               <span>May message sessions</span>
+            </label>
+            <label className="ca-check" title="Its messages go as yours would: a session that has stopped is resumed for one, and one that skips permission prompts takes one without asking you first. Only you can turn this on.">
+              <CheckBox checked={draft.may.send && draft.may.wake} disabled={!draft.may.send} onChange={(wake) => setDraft({ ...draft, may: { ...draft.may, wake } })} />
+              <span>May wake sessions</span>
             </label>
           </div>
           <small>Whatever it may do, a bot never merges, reviews or approves a PR, removes a worktree or archives a session.</small>
