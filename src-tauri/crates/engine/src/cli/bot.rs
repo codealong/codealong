@@ -150,7 +150,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             if json {
                 return print_json(item);
             }
-            show(c, item, now)?;
+            show(item, now)?;
             return Ok(());
         }
         BotCmd::Notes { bot } => {
@@ -246,7 +246,7 @@ fn saved_line(b: &Bot) -> String {
     format!("{}: {}{}{}.{}", b.name, bots::PREFIX, b.slug, if b.emoji.is_empty() { String::new() } else { format!(" {}", b.emoji) }, if b.paused { " It's paused." } else { "" })
 }
 
-fn show(c: &mut Client, item: &bots::Item, now: i64) -> Result<()> {
+fn show(item: &bots::Item, now: i64) -> Result<()> {
     let b = &item.bot;
     println!("{} ({}{}, {})", b.name, bots::PREFIX, b.slug, b.id);
     if b.paused {
