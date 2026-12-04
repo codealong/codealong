@@ -82,7 +82,7 @@ impl Engine {
     /// cross-provider move whose target session just appeared.
     fn link_origins(&mut self, board: &Board) -> bool {
         let store = origins::current();
-        if store.pending.is_empty() {
+        if store.pending.is_empty() && store.committing_handovers.is_empty() {
             return false;
         }
         let lanes = todos::LaneIndex::of(&board.lanes);

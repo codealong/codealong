@@ -2138,7 +2138,8 @@ done
             failures: 0,
             next_at: 0,
             attempted: true,
-            leg: None,
+            leg_id: None,
+            legacy_leg: None,
             legacy_deferred_to: None,
         };
         assert_eq!(out.hold(h), crate::outbox::Holding::Held);

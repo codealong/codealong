@@ -1258,6 +1258,37 @@ impl crate::harness::Adapter for Antigravity {
             cmd.split_whitespace().any(|w| matches!(w, "--dangerously-skip-permissions" | "--yolo" | "always-proceed" | "--mode=always-proceed"))
         })
     }
+    fn effective_skips_permissions(&self, ctx: &crate::harness::Ctx, session: &Session) -> Option<bool> {
+        let mode = session.mode.as_ref().filter(|m| !m.expected)?;
+        if mode.kind == crate::model::ModeKind::Skips {
+            return Some(true);
+        }
+        // Hosted Antigravity displays ACP `default` mode as `ModeKind::Asks`, yet `acp::auto_allows`
+        // auto-approves tool calls in that same mode when `settings.json` sets `toolPermission:
+        // "always-proceed"`. Use the exact same settings rule here.
+        if session.hosted && (mode.id == "default" || mode.kind == crate::model::ModeKind::Asks) {
+            return acp::default_mode_skips(&ctx.account.home_path());
+        }
+        self.effective_skips_permissions_without_account(session)
+    }
+    fn effective_skips_permissions_without_account(&self, session: &Session) -> Option<bool> {
+        let mode = session.mode.as_ref().filter(|m| !m.expected)?;
+        if mode.kind == crate::model::ModeKind::Skips {
+            return Some(true);
+        }
+        if session.hosted && (mode.id == "default" || mode.kind == crate::model::ModeKind::Asks) {
+            return None;
+        }
+        match mode.kind {
+            crate::model::ModeKind::Plan
+            | crate::model::ModeKind::ReadOnly
+            | crate::model::ModeKind::Asks
+            | crate::model::ModeKind::Edits
+            | crate::model::ModeKind::Auto => Some(false),
+            crate::model::ModeKind::Skips => Some(true),
+            crate::model::ModeKind::Other => None,
+        }
+    }
 
     fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
     fn name_kept(&self) -> &'static str { "Antigravity keeps it with the conversation, for agy and the Antigravity app." }

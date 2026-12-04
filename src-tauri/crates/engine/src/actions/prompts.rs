@@ -232,11 +232,11 @@ pub(crate) fn finalize_use_held(
 }
 
 /// Whether `answer_question_with_message` is delivering a fresh side-conversation reply or a
-/// message already claimed from the outbox (with its authoritative `origins` leg index).
+/// message already claimed from the outbox (with its authoritative durable `origins::MoveLeg::id`).
 #[derive(Clone, Copy)]
 enum HeldDispatch {
     Fresh,
-    Claimed(Option<usize>),
+    Claimed(Option<u64>),
 }
 
 /// Resolves the open question `pending_id` (bound to `expected_instance` under the ACP reply lock
@@ -453,7 +453,7 @@ pub(super) fn use_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     };
     let sender = held.sender();
     let formatted = send::format_for_question(&engine.board(), &held.text, &sender);
-    let outcome = answer_question_with_message(engine, c, key, &p.pending_id, expected_instance, &held.text, &formatted, sender, HeldDispatch::Claimed(held.leg));
+    let outcome = answer_question_with_message(engine, c, key, &p.pending_id, expected_instance, &held.text, &formatted, sender, HeldDispatch::Claimed(held.leg_id));
     let (resp, answered) = finalize_use_held(outcome, |end| crate::outbox::finish_claim_as(engine, &p.held_id, end));
     if answered {
         forget_suggested(engine, c.from, key);

@@ -969,8 +969,11 @@ pub fn mode_at_end(path: &Path, max: u64) -> Option<String> {
     })
 }
 
-/// Effective permission-bypass verdict from the rollout's latest `turn_context` or
-/// `thread_settings_applied` record, independent of `collaboration_mode.mode` ("plan"):
+/// Effective permission-bypass verdict from the rollout's single LATEST applicable `turn_context`
+/// or `thread_settings_applied` record, independent of `collaboration_mode.mode` ("plan"):
+/// - Selects the newest applicable permission record FIRST, then classifies it ONCE so an
+///   unrecognized newer custom profile returns `None` (`Unknown`) instead of skipping back to an
+///   older `workspace-write` turn.
 /// - `Some(true)` for `danger-full-access` (even when `named_mode` shows `Plan`)
 /// - `Some(false)` for confirmed sandboxed modes (`read-only`, `workspace-write` including
 ///   `never` / "Never ask", `untrusted`, or `on-request` with `auto_review`/`guardian_subagent`)
@@ -978,16 +981,31 @@ pub fn mode_at_end(path: &Path, max: u64) -> Option<String> {
 pub fn effective_skips_permissions(path: &Path, max: u64) -> Option<bool> {
     let tail = crate::util::read_last(path, max).ok()?;
     let text = tail.text();
-    text.lines().rev().filter(|l| l.contains("turn_context") || l.contains("thread_settings_applied")).find_map(|line| {
-        let v: Value = serde_json::from_str(line).ok()?;
-        match v.get("type").and_then(Value::as_str) {
-            Some("turn_context") => v.get("payload").and_then(|p| effective_skips_from_payload(p, turn_sandbox(p))),
-            _ => event_payload(&v)
-                .filter(|p| p.get("type").and_then(Value::as_str) == Some("thread_settings_applied"))
-                .and_then(|p| p.get("thread_settings"))
-                .and_then(|t| effective_skips_from_payload(t, Some(settings_sandbox(t)?))),
-        }
-    })
+    let (payload, sandbox) = text
+        .lines()
+        .rev()
+        .filter(|l| l.contains("turn_context") || l.contains("thread_settings_applied"))
+        .find_map(|line| {
+            let v: Value = serde_json::from_str(line).ok()?;
+            match v.get("type").and_then(Value::as_str) {
+                Some("turn_context") => {
+                    let p = v.get("payload")?;
+                    let sb = turn_sandbox(p);
+                    if sb.is_none() && p.get("approval_policy").is_none() {
+                        return None;
+                    }
+                    Some((p.clone(), sb.map(str::to_string)))
+                }
+                _ => {
+                    let t = event_payload(&v)
+                        .filter(|p| p.get("type").and_then(Value::as_str) == Some("thread_settings_applied"))?
+                        .get("thread_settings")?;
+                    let sb = settings_sandbox(t)?;
+                    Some((t.clone(), Some(sb.to_string())))
+                }
+            }
+        })?;
+    effective_skips_from_payload(&payload, sandbox.as_deref())
 }
 
 fn effective_skips_from_payload(p: &Value, sandbox: Option<&str>) -> Option<bool> {
@@ -2390,5 +2408,32 @@ mod tests {
         assert_eq!((inc_steer.last_error.as_deref(), inc_steer.api_error.as_ref()), (None, None));
         assert_eq!((cold_steer.last_error.as_deref(), cold_steer.api_error.as_ref()), (None, None));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn effective_skips_permissions_classifies_only_the_latest_permission_record() {
+        let dir = crate::fixtures::scratch("codex-effective-skips-order");
+        let ws_turn = r#"{"type":"turn_context","payload":{"sandbox_policy":{"type":"workspace-write"},"approval_policy":"on-request"}}"#;
+        let custom_settings = r#"{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"active_permission_profile":{"id":"corp-custom"},"approval_policy":"never"}}}"#;
+        let ws_never_turn = r#"{"type":"turn_context","payload":{"sandbox_policy":{"type":"workspace-write"},"approval_policy":"never"}}"#;
+        let plan_full_turn = r#"{"type":"turn_context","payload":{"collaboration_mode":{"mode":"plan"},"sandbox_policy":{"type":"danger-full-access"},"approval_policy":"never"}}"#;
+
+        // Order 1: workspace-write followed by custom profile with approval_policy=never -> MUST
+        // return `None` (Unknown), NOT skip back to the older workspace-write record!
+        let p1 = dir.join("order1.jsonl");
+        std::fs::write(&p1, format!("{ws_turn}\n{custom_settings}\n")).unwrap();
+        assert_eq!(effective_skips_permissions(&p1, 1 << 16), None);
+
+        // Order 2: custom profile followed by confirmed workspace-write + never -> Some(false).
+        let p2 = dir.join("order2.jsonl");
+        std::fs::write(&p2, format!("{custom_settings}\n{ws_never_turn}\n")).unwrap();
+        assert_eq!(effective_skips_permissions(&p2, 1 << 16), Some(false));
+
+        // Plan mode over danger-full-access -> Some(true).
+        let p3 = dir.join("order3.jsonl");
+        std::fs::write(&p3, format!("{ws_turn}\n{plan_full_turn}\n")).unwrap();
+        assert_eq!(effective_skips_permissions(&p3, 1 << 16), Some(true));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

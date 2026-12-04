@@ -2169,7 +2169,8 @@ mod tests {
                 failures: 0,
                 next_at: 0,
                 attempted: false,
-                leg: None,
+                leg_id: None,
+                legacy_leg: None,
                 legacy_deferred_to: None,
             }),
             Holding::Held
@@ -2204,7 +2205,8 @@ mod tests {
                 failures: 0,
                 next_at: 0,
                 attempted: false,
-                leg: None,
+                leg_id: None,
+                legacy_leg: None,
                 legacy_deferred_to: None,
             }),
             Holding::Held
