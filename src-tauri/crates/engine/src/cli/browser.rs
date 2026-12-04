@@ -26,9 +26,8 @@ use super::*;
 /// What chrome-devtools-mcp is told to connect to when the arguments don't say: the Chrome the
 /// user has open, with its sign-ins, once they've turned on remote debugging at
 /// chrome://inspect/#remote-debugging and allowed it. Arguments that pick another browser leave
-/// it out.
+/// it out (`devtools::picks_a_browser`).
 const CONNECT: &str = "--autoConnect";
-const PICKS_A_BROWSER: [&str; 12] = ["--autoConnect", "--auto-connect", "--browserUrl", "--browser-url", "-u", "--wsEndpoint", "--ws-endpoint", "-w", "--isolated", "--executablePath", "--executable-path", "-e"];
 
 /// How long the server has to take a session's pages, and how often, and how many times, pages no
 /// session was found for are sent again: a session the board doesn't show yet shows in seconds.
@@ -42,7 +41,7 @@ const TRIES: u32 = 24;
 fn command(extra: &[String]) -> std::process::Command {
     let mut cmd = std::process::Command::new(if crate::os::is_windows() { "npx.cmd" } else { "npx" });
     cmd.args(["-y", &format!("chrome-devtools-mcp@{}", crate::devtools::VERSION), "--no-usage-statistics", "--backgroundNewPages"]);
-    if !extra.iter().any(|a| PICKS_A_BROWSER.iter().any(|p| a == p || a.starts_with(&format!("{p}=")))) {
+    if !crate::devtools::picks_a_browser(extra) {
         cmd.arg(CONNECT);
     }
     cmd.args(extra);
