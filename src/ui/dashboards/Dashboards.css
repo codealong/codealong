@@ -11,7 +11,8 @@
 .ca-dash-headmeta { margin-left: auto; font: var(--type-meta); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .ca-dash { flex: 1; min-height: 0; overflow: auto; padding: var(--space-4) var(--space-5) var(--space-6); }
-.ca-dash-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
+/* The cards of a row are as tall as its tallest, so no row leaves the ground showing under one. */
+.ca-dash-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-3); }
 .ca-dash-grid > .ca-dash-sec { grid-column: span var(--span, 6); }
 /* Narrow, every section takes the whole width. */
 @container board (max-width: 720px) {
@@ -21,18 +22,26 @@
 .ca-dash-empty h3 { margin: 0; font: var(--type-heading); color: var(--ink); }
 .ca-dash-empty p { margin: 0; }
 
-/* A section: a card, its head saying what it is and who wrote it when. */
+/* A section: a card, its head saying what it is, its foot where it's from and when it was
+   written. Its menu, the same on every card, shows when the card is hovered or has focus. */
 .ca-dash-sec { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); display: flex; flex-direction: column; min-width: 0; overflow: hidden; container: dashsec / inline-size; }
 .ca-dash-sec.is-stale { border-style: dashed; }
 .ca-dash-sec-head { display: flex; align-items: center; gap: var(--space-2); padding: 8px var(--space-2) 8px var(--space-3); border-bottom: 1px solid var(--line); min-height: 36px; box-sizing: border-box; }
 .ca-dash-sec-title { font: var(--type-heading-sm); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ca-dash-sec-count { font: var(--type-meta); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ca-dash-sec-by { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); font: var(--type-caption); color: var(--ink-3); white-space: nowrap; min-width: 0; overflow: hidden; }
-.ca-dash-sec-by .ca-icon { color: var(--ink-3); flex: none; }
+.ca-dash-sec-menu { margin-left: auto; opacity: 0; transition: opacity var(--dur-fast) ease-out; }
+.ca-dash-sec:hover .ca-dash-sec-menu,
+.ca-dash-sec:focus-within .ca-dash-sec-menu { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .ca-dash-sec-menu { transition: none; }
+}
+.ca-dash-sec-body { flex: 1 1 auto; min-height: 0; }
+.ca-dash-sec-foot { padding: 6px var(--space-3) 8px; border-top: 1px solid var(--line); font: var(--type-caption); color: var(--ink-3); display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.ca-dash-sec-foot > :first-child { flex: none; }
+.ca-dash-sec-by { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; min-width: 0; overflow: hidden; }
+.ca-dash-sec-by > span { overflow: hidden; text-overflow: ellipsis; }
+.ca-dash-sec-by .ca-icon { flex: none; }
 .ca-dash-sec-by.is-stale { color: var(--attn); }
-.ca-dash-sec-by.is-stale .ca-icon { color: var(--attn); }
-.ca-dash-sec-foot { padding: 6px var(--space-3) 8px; border-top: 1px solid var(--line); font: var(--type-caption); color: var(--ink-3); display: flex; align-items: center; gap: var(--space-2); }
-.ca-dash-sec-foot > :last-child { margin-left: auto; text-align: right; }
 .ca-dash-sec.is-stale .ca-dash-sec-body { opacity: 0.6; }
 .ca-chip.ca-dash-kind { padding: 0 7px 0 6px; flex: none; }
 .ca-chip.ca-dash-kind.is-live { background: var(--pr-open-tint); color: var(--pr-open); }
@@ -78,13 +87,11 @@ button.ca-dash-stat:hover { background: var(--surface-hover); }
 .ca-dash-item-sub { font: var(--type-meta); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ca-dash-item-end { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ca-dash-age { font: var(--type-meta); color: var(--ink-3); font-variant-numeric: tabular-nums; min-width: 22px; text-align: right; }
-/* In a narrow section an item's title comes first: its links give way (its panel has them), then
-   its status. */
-@container dashsec (max-width: 560px) {
-  .ca-dash-item-end .ca-dash-links { display: none; }
-}
+/* In a narrow section an item's title comes first: its status and its links give way (its panel
+   has them). */
 @container dashsec (max-width: 400px) {
-  .ca-dash-item-end .ca-dash-tone { display: none; }
+  .ca-dash-item-end .ca-dash-tone,
+  .ca-dash-item-end .ca-dash-links { display: none; }
 }
 .ca-dash-flag { width: 6px; height: 6px; border-radius: 3px; background: var(--attn-solid); flex: none; }
 .ca-tag.ca-dash-sev { justify-self: start; }
@@ -111,6 +118,19 @@ button.ca-dash-stat:hover { background: var(--surface-hover); }
 
 .ca-dash-note { padding: var(--space-3); }
 .ca-dash-links { display: flex; flex-wrap: wrap; gap: var(--space-1) 10px; font: var(--type-meta); min-width: 0; }
+/* In a row, a link is its icon or its mark (Sections.tsx `DashLinkView`), what it goes to said on
+   hover; a PR keeps its chip. */
+.ca-dash-links.is-icons { flex-wrap: nowrap; align-items: center; gap: 2px; }
+.ca-dash-links.is-icons .ca-md-a:has(> .ca-dash-linkicon),
+.ca-dash-links.is-icons .ca-sesslink,
+.ca-dash-links.is-icons .ca-todolink { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: var(--radius-sm); color: var(--ink-3); text-decoration: none; }
+.ca-dash-links.is-icons .ca-md-a:has(> .ca-dash-linkicon):hover,
+.ca-dash-links.is-icons .ca-sesslink:hover,
+.ca-dash-links.is-icons .ca-todolink:hover { background: var(--surface-hover); color: var(--ink); }
+.ca-dash-links.is-icons .ca-sesslink-marks,
+.ca-dash-links.is-icons .ca-todolink .ca-todoglyph { margin-right: 0; vertical-align: 0; }
+.ca-dash-linkicon { display: inline-grid; place-items: center; }
+.ca-dash-linkicon.is-unknown { width: 22px; height: 22px; color: var(--ink-3); }
 
 /* A live section: the board's sessions. */
 .ca-dash-live-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; width: 100%; min-height: 32px; padding: 6px var(--space-3); box-sizing: border-box; border: 0; background: none; text-align: left; color: inherit; font: inherit; }

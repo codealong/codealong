@@ -2716,10 +2716,12 @@ project or deletes it.
 A dashboard is a list of sections, each of one kind, drawn the same way on every dashboard:
 
 - **Headline numbers**: tiles, each a value in its tone (good, info, warn, bad) with a line
-  under it. A value that's a number keeps its history, and its tile draws the line of it.
+  under it. A value that's a number keeps its history, and its tile draws the line of it. A row
+  of them across the whole dashboard has no title over it: each tile says what it is.
 - **Items**: obligations, vulnerabilities, findings, each led by its severity or its due date,
-  with its status, its tags and its links (a PR, a session or a todo shows as the app shows it
-  anywhere). They can go in groups: by due date (Overdue, the next 14 days, Later), by severity,
+  with its status, its tags and its links: a PR as its chip, a session or a todo as its mark,
+  and a web page as an icon (a file on GitHub, GitHub, another page), each saying the rest on
+  hover. They can go in groups: by due date (Overdue, the next 14 days, Later), by severity,
   by status or by a group of their own. A section shows its first eight; Show all, the rest.
 - **A feed**: what happened, the latest first, each entry saying who wrote it.
 - **A note**, in Markdown.
@@ -2734,11 +2736,12 @@ A dashboard is a list of sections, each of one kind, drawn the same way on every
   only when its page changes, not for new data. Not on Windows yet, whose webview doesn't keep
   the app's own calls out of a page's frame.
 
-Each section says who wrote it (a session, a bot, a schedule or you) and when, and where what it
-holds comes from. One that says how often it's written (`staleAfter`) and went longer is dashed
-and dimmed, saying since when, the bar counts it, and a notice says which sections are out of
-date. A section's menu (⋯, or a right-click on it) has Undo, back to the version before, saying
-whose it was; its earlier versions (it keeps five); and Remove.
+The sections of a row are as tall as each other. A section's foot says where what it holds comes
+from and when it was written, and who wrote it (a session, a bot, a schedule or you) on hover. One
+that says how often it's written (`staleAfter`) and went longer is dashed and dimmed, its foot
+saying since when, the bar counts it, and a notice says which sections are out of date. A
+section's menu (⋯, which shows when you hover the section, or a right-click on it) has Undo, back
+to the version before, saying whose it was; its earlier versions (it keeps five); and Remove.
 
 Click an item for its panel: its detail, its links, its history and where its words came from.
 Start a session on this opens the quick panel with the item quoted in the prompt, saying it's what

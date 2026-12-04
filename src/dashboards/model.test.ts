@@ -7,7 +7,7 @@ import type { Dashboard, DashItem, DashSection, DashWriter } from '../types';
 import { askOf, heardNow, MUTED_MS, pageVersion } from '../ui/dashboards/CustomSection';
 import { boardNamed, liveSessions } from './live';
 import { dashboardMenu, sectionMenu } from './menus';
-import { botMessage, dueSaid, durationMs, groupItems, isStale, linkOf, refreshMessage, spanOf, sparkPoints, startPrompt, trendOf, writerWords } from './model';
+import { botMessage, dueSaid, durationMs, groupItems, isStale, linkOf, refreshMessage, spanOf, sparkPoints, startPrompt, trendOf, urlIcon, writerWords } from './model';
 
 // Noon on a Thursday, December 4th 2026, here.
 const NOW = new Date(2026, 11, 4, 12, 0, 0).getTime();
@@ -93,6 +93,14 @@ describe('a dashboard as the view shows it', () => {
     expect(linkOf('todo:t-1')).toEqual({ kind: 'todo', id: 't-1' });
     expect(linkOf('https://github.com/advisories/GHSA-x')).toEqual({ kind: 'url', url: 'https://github.com/advisories/GHSA-x' });
     expect(linkOf('javascript:alert(1)')).toBeNull();
+  });
+
+  it('shows a web link in a row as the icon of where it goes', () => {
+    expect(urlIcon('https://github.com/northwind/compliance/blob/main/procedures/access-review.md')).toBe('file-text');
+    expect(urlIcon('https://github.com/northwind/compliance/tree/main/procedures')).toBe('file-text');
+    expect(urlIcon('https://github.com/northwind/api/actions/runs/123')).toBe('brand-github');
+    expect(urlIcon('https://github.com/orgs/northwind/security/alerts/dependabot')).toBe('brand-github');
+    expect(urlIcon('https://status.northwind.example/incidents/4')).toBe('external');
   });
 });
 

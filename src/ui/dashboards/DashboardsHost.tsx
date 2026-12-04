@@ -291,15 +291,8 @@ function SectionView({ s, ctx }: { s: DashSection; ctx: SectionCtx }) {
         {shownAll ? 'Show fewer' : `Show all ${n}`}
       </button>
     ) : null;
-  const foot = (left: ReactNode) =>
-    left || s.source ? (
-      <>
-        {left ?? <span />}
-        {s.source && <span>{s.source}</span>}
-      </>
-    ) : undefined;
-  const card = (body: ReactNode, extra: { count?: string; kind?: ReactNode; foot?: ReactNode } = {}) => (
-    <SectionCard s={s} now={now} onMenu={() => ctx.menu(s)} count={extra.count} kind={extra.kind} foot={extra.foot ?? foot(null)}>
+  const card = (body: ReactNode, extra: { count?: string; kind?: ReactNode; more?: ReactNode } = {}) => (
+    <SectionCard s={s} now={now} onMenu={() => ctx.menu(s)} count={extra.count} kind={extra.kind} more={extra.more}>
       {body}
     </SectionCard>
   );
@@ -309,10 +302,10 @@ function SectionView({ s, ctx }: { s: DashSection; ctx: SectionCtx }) {
     case 'items': {
       const flagged = c.items.filter((i) => i.flag).length;
       const picked = ctx.picked?.section === s.id ? ctx.picked.item : null;
-      return card(<ItemsBody content={c} now={now} all={shownAll} picked={picked} onPick={(i: DashItem) => ctx.pick(s.id, i.id)} />, { count: `${c.items.length}${flagged ? ` · ${flagged} flagged` : ''}`, foot: foot(more(c.items.length)) });
+      return card(<ItemsBody content={c} now={now} all={shownAll} picked={picked} onPick={(i: DashItem) => ctx.pick(s.id, i.id)} />, { count: `${c.items.length}${flagged ? ` · ${flagged} flagged` : ''}`, more: more(c.items.length) });
     }
     case 'feed':
-      return card(<FeedBody entries={c.entries} now={now} all={shownAll} />, { foot: foot(more(c.entries.length)) });
+      return card(<FeedBody entries={c.entries} now={now} all={shownAll} />, { more: more(c.entries.length) });
     case 'note':
       return card(<NoteBody text={c.text} />);
     case 'live': {

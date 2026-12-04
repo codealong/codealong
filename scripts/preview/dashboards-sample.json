@@ -38,7 +38,7 @@
             "groupBy": "none",
             "items": [
               { "id": "unsigned-webhooks", "title": "Webhooks are sent unsigned", "sub": "Pen test, finding 4", "detail": "Outgoing webhooks carry no signature, so a receiver can't tell ours from a forged one. Rated critical because order webhooks move money.", "severity": "critical", "status": "inProgress", "since": "-6d", "tags": ["northwind-api"], "links": ["pr:northwind/northwind-api#57"], "flag": true, "log": [{ "at": "Nov 28", "text": "Found in the pen test" }, { "at": "Dec 1", "text": "bot:security started a session to fix it" }, { "at": "Dec 2", "text": "#57 opened" }] },
-              { "id": "query-parser", "title": "Prototype pollution in the query-string parser", "sub": "GitHub alert · 3.4.0 → 3.4.2", "severity": "critical", "status": "open", "since": "-0d", "tags": ["northwind-app"], "links": [], "flag": true, "log": [] },
+              { "id": "query-parser", "title": "Prototype pollution in the query-string parser", "sub": "GitHub alert · 3.4.0 → 3.4.2", "severity": "critical", "status": "open", "since": "-0d", "tags": ["northwind-app"], "links": ["https://github.com/northwind/northwind-app/security/dependabot/12"], "flag": true, "log": [] },
               { "id": "rate-limit", "title": "Public API has no rate limit", "sub": "Pen test, finding 7", "severity": "high", "status": "inProgress", "since": "-9d", "tags": ["northwind-app"], "links": ["pr:northwind/northwind-app#405"], "flag": false, "log": [] },
               { "id": "form-spam", "title": "Contact form relays spam", "sub": "Reported by a customer", "severity": "high", "status": "waiting", "since": "-3d", "tags": ["kestrel-site"], "links": [], "flag": false, "log": [] },
               { "id": "upload-size", "title": "Importer accepts files of any size", "sub": "GitHub code scanning", "severity": "high", "status": "open", "since": "-4d", "tags": ["atlas-core"], "links": ["pr:atlas/atlas-core#88"], "flag": false, "log": [] },
@@ -59,7 +59,7 @@
             "kind": "items",
             "groupBy": "due",
             "items": [
-              { "id": "access-review", "title": "Quarterly access review", "sub": "14 of 22 accounts confirmed", "status": "inProgress", "due": "+11d", "tags": [], "links": [], "flag": false, "log": [] },
+              { "id": "access-review", "title": "Quarterly access review", "sub": "14 of 22 accounts confirmed", "status": "inProgress", "due": "+11d", "tags": [], "links": ["https://github.com/northwind/northwind-compliance/blob/main/procedures/access-review.md"], "flag": false, "log": [] },
               { "id": "vendor-review", "title": "Vendor security review", "sub": "3 of 5 vendors answered", "status": "waiting", "due": "+13d", "tags": [], "links": [], "flag": false, "log": [] },
               { "id": "pen-test", "title": "Pen test scoping call", "sub": "Yearly · book the testers", "due": "+37d", "tags": [], "links": [], "flag": false, "log": [] },
               { "id": "rotate-keys", "title": "Rotate signing keys", "sub": "Every 90 days · last Nov 2", "due": "+58d", "tags": [], "links": [], "flag": false, "log": [] }

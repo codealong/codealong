@@ -3,8 +3,10 @@
 // dashboard's bar with its Refresh; its sections as their kinds draw them (headline numbers with
 // their lines, items with their severity or their due date in groups, a note, the sessions on one of
 // the project's boards, a page of the writer's own in a frame sandboxed to its scripts, whose asks
-// wait on you in a dialog), each saying who wrote it and when, and a stale one saying it's out of
-// date; an item picked opening its panel,
+// wait on you in a dialog), the headline numbers with no head, each card's foot saying where it's
+// from and when it was written, and a stale one saying it's out of date; each card's menu out of
+// sight until it's hovered; the cards of a row as tall as each other; an item's web link as its
+// icon; an item picked opening its panel,
 // whose Start a session on this puts the item in the quick panel quoted as what the dashboard says;
 // and a dashboard with nothing on it yet saying how it's written.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DASHBOARDS=scripts/preview/dashboards-sample.json PREVIEW_BOARDS=scripts/preview/dashboards-boards.json scripts/preview.sh dashboards '' scripts/preview/dashboards-check.js
@@ -32,15 +34,25 @@
       check('headline numbers, each a tile', tiles.length === 4, String(tiles.length));
       check('a bad one in its tone, with the line of its history', tiles[0].classList.contains('is-bad') && !!tiles[0].querySelector('.ca-dash-spark polyline') && /^7/.test(tiles[0].querySelector('.ca-dash-stat-value').textContent), tiles[0].outerHTML.slice(0, 200));
       check('the writer’s own points drawn where it gave them', !!tiles[3].querySelector('.ca-dash-spark'), tiles[3].outerHTML.slice(0, 200));
-      check('who wrote it and when', /Collect security data · 3h/.test(head.querySelector('.ca-dash-sec-by').textContent), head.querySelector('.ca-dash-sec-by').textContent);
+      check('headline numbers across the dashboard have no head: the tiles say what they are', !head.querySelector('.ca-dash-sec-head'), head.innerHTML.slice(0, 200));
+      var from = head.querySelector('.ca-dash-sec-foot .ca-dash-sec-by');
+      check('its foot says where it’s from and when, and who wrote it on hover', !!from && /GitHub alerts and obligations\.yaml · 3h ago/.test(from.textContent) && /Written by Collect security data/.test(from.title), from ? from.textContent + ' | ' + from.title : 'no foot');
 
       var vulns = section('vulnerabilities');
       var items = all('.ca-dash-item', vulns);
       check('the items, each led by its severity', items.length === 7 && items[0].querySelector('.ca-dash-sev').textContent === 'Critical', items.map(function (i) { return i.textContent; }).join(' | ').slice(0, 300));
       check('flagged ones marked, and counted in its head', all('.ca-dash-flag', vulns).length === 2 && /2 flagged/.test(vulns.querySelector('.ca-dash-sec-count').textContent));
       check('a PR it links to shown as the app shows PRs', !!items[0].querySelector('.ca-prlink'), items[0].innerHTML.slice(0, 300));
+      var linked = items.filter(function (i) { return i.getAttribute('data-item') === 'query-parser'; })[0];
+      var icon = linked && linked.querySelector('.ca-dash-links .ca-dash-linkicon');
+      check('a web link shown as the icon of where it goes, not its address', !!icon && !/https?:/.test(linked.textContent) && /dependabot\/12/.test(icon.parentNode.getAttribute('title') || ''), linked ? linked.innerHTML.slice(0, 400) : 'no row');
+      var menu = vulns.querySelector('.ca-dash-sec-menu');
+      check('its menu is out of sight until the card is hovered', !!menu && getComputedStyle(menu).opacity === '0', menu ? getComputedStyle(menu).opacity : 'no menu');
 
       var obligations = section('obligations');
+      var tall = function (el) { return Math.round(el.getBoundingClientRect().height); };
+      check('the cards of a row are as tall as each other', tall(vulns) === tall(obligations) && tall(section('summary')) === tall(section('findings')), [tall(vulns), tall(obligations), tall(section('summary')), tall(section('findings'))].join(' '));
+      check('a file it links to shown as a file', !!obligations.querySelector('[data-item="access-review"] .ca-dash-linkicon'), obligations.innerHTML.slice(0, 300));
       var groups = all('.ca-dash-group', obligations).map(function (g) { return g.textContent; });
       check('by due date in groups, overdue saying there’s nothing overdue', groups[0] === 'Overdue· nothing overdue' && groups[1] === 'Next 14 days' && groups[2] === 'Later', groups.join(' | '));
       check('each led by its day and how far off', /^[A-Z][a-z]{2} \d+in 11 days$/.test(obligations.querySelector('.ca-dash-due').textContent), obligations.querySelector('.ca-dash-due').textContent);

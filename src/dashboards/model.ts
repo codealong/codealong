@@ -45,11 +45,6 @@ export function writerWords(w: DashWriter): string {
   }
 }
 
-/** The icon beside a writer. */
-export function writerIcon(w: DashWriter): string {
-  return w.kind === 'session' ? (w.bot ? 'robot' : 'message-circle') : w.kind === 'schedule' ? 'calendar' : 'user';
-}
-
 /** A severity as its tag says it, and its tone. */
 export const SEVERITY: Record<DashSeverity, { label: string; tone: DashTone | null }> = {
   critical: { label: 'Critical', tone: 'bad' },
@@ -177,6 +172,14 @@ export function linkOf(text: string): DashLink | null {
   const todo = /^todo:(\S+)$/.exec(t);
   if (todo) return { kind: 'todo', id: todo[1] };
   return null;
+}
+
+/** The icon a web link shows as in an item's row: a file on GitHub, anything else there, or
+ *  another page. */
+export function urlIcon(url: string): string {
+  if (/^https?:\/\/github\.com\/[^/]+\/[^/]+\/(blob|tree)\//.test(url)) return 'file-text';
+  if (/^https?:\/\/github\.com\//.test(url)) return 'brand-github';
+  return 'external';
 }
 
 /** Each line of `text` as a quote in Markdown. */
