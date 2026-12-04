@@ -171,8 +171,7 @@ fn deserialize_handed_queue<'de, D: serde::Deserializer<'de>>(d: D) -> std::resu
 }
 
 /// One account's running adapter process and its sessions as handed across a server `exec`.
-/// `stdin_fd`, `stdout_fd` and `lifeline_fd` travel via `HandOverSocket` (`serve.rs`) rather than
-/// JSON.
+/// `stdin_fd`, `stdout_fd` and `lifeline_fd` travel via `HandOverSocket` (`serve.rs`), not JSON.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Handed {
     pub account: String,
@@ -204,19 +203,15 @@ pub struct Handed {
     pub stdin_fd: Fd,
     #[serde(skip)]
     pub stdout_fd: Fd,
-    /// The watcher in the adapter's group that ends it should the server go (`os::procs::Lifeline`),
-    /// this process's child as the adapter is: 0 for none, as from a build before there were any.
+    /// The watcher in the adapter's group (`os::procs::Lifeline`), this process's child: 0 for none.
     #[serde(default)]
     pub watcher: u32,
-    /// A copy of the end of the watcher's pipe, which keeps it waiting through the exec (-1 for
-    /// none); `take_lifeline` takes it on.
+    /// A copy of the end of the watcher's pipe, keeping it waiting through the exec (-1 for none).
     #[serde(skip, default = "no_fd")]
     pub lifeline_fd: Fd,
 }
 
-fn no_fd() -> Fd {
-    -1
-}
+fn no_fd() -> Fd { -1 }
 
 /// Tells each adapter's watcher to go, leaving its group be, for a build that takes none on
 /// (`Request::HandOver`): the adapters go on unwatched there, as before there were watchers.
@@ -229,24 +224,20 @@ pub fn release_lifelines(agents: &mut [Handed]) {
     }
 }
 
-/// The watcher that came with `h`'s adapter, its pipe's end taken out of `h`: told to go once the
-/// adapter is seen out, and ending its group should this server go first.
+/// The watcher that came with `h`'s adapter, its pipe's end taken out of `h`.
 fn take_lifeline(h: &mut Handed) -> Option<crate::os::procs::Lifeline> {
     let fd = std::mem::replace(&mut h.lifeline_fd, -1);
-    // SAFETY: the copy `serve.rs::take_handover` (or a turned-down hand-over) gave `h` alone, taken
-    // out of it here; the watcher is this process's child, as the adapter is.
+    // SAFETY: a copy given to `h` alone, taken out of it here; the watcher is this process's child.
     unsafe { crate::os::procs::Lifeline::from_handed(h.watcher, fd) }
 }
 
 impl Handed {
-    /// Whether all that goes with the adapter came: its pipes, and its watcher's where it has one.
-    /// A watcher whose pipe's end didn't come is ending the adapter's group already.
+    /// Whether its pipes came, and its watcher's where it has one: without it, that's ending it.
     fn arrived_whole(&self) -> bool {
         self.stdin_fd >= 0 && self.stdout_fd >= 0 && (self.watcher <= 1 || self.lifeline_fd >= 0)
     }
 
-    /// Closes what came with the adapter: a watcher whose pipe's end closes so ends the adapter's
-    /// group, as nothing here sees it out.
+    /// Closes what came with the adapter; a watcher whose pipe so closes ends the adapter's group.
     fn close_fds(&mut self) {
         for fd in [&mut self.stdin_fd, &mut self.stdout_fd, &mut self.lifeline_fd] {
             if *fd >= 0 {
