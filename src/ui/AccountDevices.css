@@ -28,3 +28,8 @@
   gap: var(--space-1);
   flex: none;
 }
+
+/* Sign in…, beside a Mac where the account wants it: a button that doesn't make the line taller. */
+.ca-acct-mac-signin {
+  margin-block: -4px;
+}

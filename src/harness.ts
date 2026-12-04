@@ -74,6 +74,10 @@ export const EDITS: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[
  *  where the others hold it until the turn ends (harness.rs `takes_between_steps`). */
 export const TAKES_BETWEEN_STEPS: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].takesBetweenSteps);
 
+/** Harnesses whose accounts can be signed in from another device: the machine they're on runs
+ *  the sign-in and you sign in on the provider's page here (`Adapter::remote_sign_in`). */
+export const SIGNS_IN_ELSEWHERE: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].signsInElsewhere);
+
 /** What a message the session's harness holds waits for, as the end of a sentence. */
 export function heldUntil(harness: Harness | null): string {
   return harness && TAKES_BETWEEN_STEPS.includes(harness) ? 'its current step ends' : 'this turn ends';

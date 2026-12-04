@@ -174,6 +174,16 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   `KnownPlan` (`is_workspace_account`) in openai/codex `codex-rs/protocol/src/auth.rs`; the model
   catalog in its binary (`available_in_plans`) names more it doesn't know (`finserv`, `law`,
   `quorum`, `free_workspace`).
+- Signing an account in for you at another device (0.173.0, 2026-12-04): `codex login
+  --device-auth` prints `1. Open this link in your browser and sign in to your account`,
+  `https://auth.openai.com/codex/device`, `2. Enter this one-time code (expires in 15 minutes)`
+  and the code (`JB0K-TOE3M`), then waits, and signs in by itself once you've entered it there
+  (`Successfully logged in`, ending 0; `Error logging in: …`, 1). Plain `codex login` serves
+  `localhost` here and says to use `--device-auth` "On a remote or headless machine". The
+  app-server has the same as `account/login/start` `{type: "chatgptDeviceCode"}` (answering
+  `loginId`, `verificationUrl`, `userCode`, then `account/login/completed`), unused so far. Its
+  output was read as far as the code here, signing nothing in: `codex/mod.rs`
+  (`remote_sign_in`, `device_code`).
 - Who an account is signed in as and on what plan, for `codealong account check` and boundary
   groups: the access token's claims (`chatgpt_account_id`, `chatgpt_plan_type`, the profile's
   `email`), and `GET chatgpt.com/backend-api/accounts/check/v4-2023-04-27`, which answered 200 over

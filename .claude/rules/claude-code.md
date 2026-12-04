@@ -191,6 +191,19 @@ over all seven. Before changing one of them, read the file that names it below; 
   notice applies, with `domain_excluded` for emails whose domain is left out of training,
   `notice_is_grace_period`, `notice_reminder_frequency`); it answered 403 to both accounts'
   OAuth tokens here (2026-10-13), so Codealong goes by the account settings alone.
+- Signing an account in for you at another device (2.1.335, 2026-12-04): `claude auth login`
+  (`--claudeai` by default, no picker, unlike `/login`) with `BROWSER=true`, which Claude Code's
+  own background service sets too, opens nothing and prints `If the browser didn't open, visit:`
+  and the page (also as an OSC 8 link), then `Paste code here if prompted > `. That page's
+  sign-in ends on a page of Anthropic's (`platform.claude.com/oauth/code/callback`) showing a
+  code (`<code>#<state>`) to paste there; the one it would have opened ends on `localhost` here,
+  of no use from elsewhere. `CLAUDE_CODE_FULL_SIGN_IN_LINK=1` prints the page's whole URL. A
+  paste that isn't such a code prints "That doesn't look like the full code. Copy all of it,
+  including the # in the middle." and asks again; one turned down prints `Couldn't log in: …`
+  and ends 1; one taken, `Login successful.` and 0. It ran in a throwaway `CLAUDE_CONFIG_DIR`
+  here as far as a made-up code: `signinrun.rs` (its ignored test), `claude/mod.rs`
+  (`remote_sign_in`). `claude setup-token` is a full-screen screen with the same page and box,
+  which prints a token of a year and keeps it nowhere: not for this.
 - Who an account is signed in as and on what plan, for `codealong account check` and boundary
   groups: the state file's `oauthAccount` (`organizationType` `claude_team` for a Team seat here),
   and `GET https://api.anthropic.com/api/oauth/profile` with the sign-in's token, as Claude Code

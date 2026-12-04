@@ -221,6 +221,20 @@ pub const SIDE_PAST: &str = "side-past";
 /// Forgets one of a session's kept side conversations (`key`, `id`), stopping it if it was closed
 /// and is still answering.
 pub const SIDE_FORGET: &str = "side-forget";
+/// Signs one of the device's accounts in (`params::AccountSignIn`) for you at another device: its
+/// harness's own sign-in runs there, out of sight, and the answer (`SignInRun`) carries the page it
+/// prints for a browser anywhere, where you sign in with the provider. The sign-in is made and kept
+/// on the device asked and never leaves it. Asked again for the same account, it starts afresh.
+/// It signs an account in as whoever signs in on the page, so another device needs remote
+/// control. Machines before 2026-12-04 refuse these as requests they don't know.
+pub const ACCOUNT_SIGN_IN: &str = "account-sign-in";
+/// Hands a running sign-in (`params::SignInStep`, `id`) the code its page gave you (`code`),
+/// answering the `SignInRun` once its harness has taken it or turned it down.
+pub const ACCOUNT_SIGN_IN_CODE: &str = "account-sign-in-code";
+/// How a running sign-in (`id`) stands, answering its `SignInRun`.
+pub const ACCOUNT_SIGN_IN_STATE: &str = "account-sign-in-state";
+/// Stops a running sign-in (`id`) that isn't done.
+pub const ACCOUNT_SIGN_IN_CANCEL: &str = "account-sign-in-cancel";
 
 /// What each request carries, as its makers write it (the engine's windows and command, and a
 /// device that only watches, client.rs) and the device asked reads it (the engine's actions.rs).
@@ -752,6 +766,23 @@ pub mod params {
         pub seen: bool,
     }
 
+    /// `account-sign-in`: the account, by the name the device asked has it by.
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    pub struct AccountSignIn {
+        pub account: String,
+    }
+
+    /// `account-sign-in-code`, `account-sign-in-state`, `account-sign-in-cancel`: the sign-in, by
+    /// its id (`SignInRun::id`), and for `account-sign-in-code` the code its page gave you.
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    pub struct SignInStep {
+        pub id: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub code: String,
+    }
+
     /// `side-forget`: the kept side conversation, by its id (`SideKept::id`).
     #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
     #[serde(default)]
@@ -777,7 +808,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 58] = [
+pub const REQUESTS: [(&str, Reach); 62] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_PENDING, Reach::Read),
@@ -839,6 +870,11 @@ pub const REQUESTS: [(&str, Reach); 58] = [
     (PR_MERGE, Reach::Control),
     (IMAGE_KEEP, Reach::Control),
     (WORKTREE_REMOVE, Reach::Control),
+    // Whoever signs in on the page is who the account is then, there.
+    (ACCOUNT_SIGN_IN, Reach::Control),
+    (ACCOUNT_SIGN_IN_CODE, Reach::Control),
+    (ACCOUNT_SIGN_IN_STATE, Reach::Control),
+    (ACCOUNT_SIGN_IN_CANCEL, Reach::Control),
 ];
 
 /// Who may make `method` of a device; None for a request this crate doesn't know.
@@ -1276,6 +1312,45 @@ pub struct Done {
     /// session leaving its list says it was done.
     #[serde(default)]
     pub noted: bool,
+}
+
+/// A sign-in running on a device for you at another (`account-sign-in`): where it stands, and what
+/// to do in a browser for it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct SignInRun {
+    pub id: String,
+    pub account: String,
+    pub state: SignInState,
+    /// The provider's page to sign in on, in a browser anywhere; empty until the harness prints it.
+    pub url: String,
+    /// A code to enter on that page (Codex's device code).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub code: Option<String>,
+    /// The page gives a code to hand back (`account-sign-in-code`), as Claude Code's does.
+    pub paste: bool,
+    /// Why it failed, or the harness's last words, in a sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub said: Option<String>,
+}
+
+/// Where a sign-in run stands.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+pub enum SignInState {
+    /// Its harness hasn't printed the page yet.
+    #[default]
+    Starting,
+    /// The page is out: it waits for you to sign in there (and hand back its code).
+    Waiting,
+    /// The code went in, and the harness is signing in with it.
+    SigningIn,
+    Done,
+    Failed,
 }
 
 /// What removing a worktree came to (`worktree-remove`), or with `dry_run` would.

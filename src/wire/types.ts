@@ -6188,6 +6188,26 @@ asOf: number | null,
  */
 note?: string | null, };
 
+export type SignInRun = { id: string, account: string, state: SignInState, 
+/**
+ * The provider's page to sign in on, in a browser anywhere; empty until the harness prints it.
+ */
+url: string, 
+/**
+ * A code to enter on that page (Codex's device code).
+ */
+code?: string, 
+/**
+ * The page gives a code to hand back (`account-sign-in-code`), as Claude Code's does.
+ */
+paste: boolean, 
+/**
+ * Why it failed, or the harness's last words, in a sentence.
+ */
+said?: string, };
+
+export type SignInState = "starting" | "waiting" | "signing-in" | "done" | "failed";
+
 export type SignedInAs = { email?: string, 
 /**
  * The provider's id for it.
