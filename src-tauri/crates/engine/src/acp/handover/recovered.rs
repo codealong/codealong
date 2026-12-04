@@ -256,7 +256,7 @@ pub(super) fn collect_final_recovered(
                     && !h.autonomous_busy
                     && (((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h))
                         && (h.dispatch_idle || skipped_accounts.contains(&h.account) || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg)))
-                        || (super::has_uncommitted_pickup(h) && (skipped_accounts.contains(&h.account) || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg))))
+                        || super::has_uncommitted_pickup(h))
             })
             .map(|(k, _)| k.clone())
             .collect()
@@ -357,6 +357,34 @@ pub fn take_over_recovered_queues(recovered: Vec<HandedRecoveredQueue>) -> usize
     take_over_recovered_queues_with(recovered, crate::acp::NOTIFY.get().is_some())
 }
 
+fn apply_recovered_switches(entry: &mut Hosted, r: &HandedRecoveredQueue) {
+    if r.pending_model.is_some() {
+        entry.pending_model = r.pending_model.clone();
+    }
+    if r.pending_effort.is_some() {
+        entry.pending_effort = r.pending_effort.clone();
+    }
+    if r.after_prompt_model.is_some() || r.after_prompt_effort.is_some() {
+        if let Some(pid) = entry.priority_next.first().or_else(|| entry.queue.first()).map(|m| m.id.clone()) {
+            entry.after_prompt_switch = Some(crate::acp::options::AfterPromptSwitch {
+                prompt_id: pid,
+                model: r.after_prompt_model.clone(),
+                effort: r.after_prompt_effort.clone(),
+            });
+        } else {
+            if r.after_prompt_model.is_some() {
+                entry.pending_model = r.after_prompt_model.clone();
+            }
+            if r.after_prompt_effort.is_some() {
+                entry.pending_effort = r.after_prompt_effort.clone();
+            }
+        }
+    }
+    if r.turn_switch_err.is_some() {
+        entry.turn_switch_err = r.turn_switch_err.clone();
+    }
+}
+
 pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueue>, notify_ready: bool) -> usize {
     if recovered.is_empty() {
         return 0;
@@ -386,21 +414,6 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                 ..Default::default()
             });
             if !entry.running {
-                if r.pending_model.is_some() {
-                    entry.pending_model = r.pending_model.clone();
-                }
-                if r.pending_effort.is_some() {
-                    entry.pending_effort = r.pending_effort.clone();
-                }
-                if r.after_prompt_model.is_some() {
-                    entry.after_prompt_switch.0 = r.after_prompt_model.clone();
-                }
-                if r.after_prompt_effort.is_some() {
-                    entry.after_prompt_switch.1 = r.after_prompt_effort.clone();
-                }
-                if r.turn_switch_err.is_some() {
-                    entry.turn_switch_err = r.turn_switch_err.clone();
-                }
                 let latest = entry.note_seq.max(entry.cut_off.unwrap_or(0));
                 let has_pause = entry.cut_off.is_none() && (entry.not_cut_off.is_some() || entry.unflushed_pause.is_some());
                 // Apply the same monotonic turn-order guard as `remember::apply_turn_mark` using
@@ -449,14 +462,15 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                     // A winning pause/recovery-block stays in force regardless of whether the
                     // incoming recovered-queue snapshot carries Active, RestoreActive, an older
                     // Done, Paused, or no turn mark at all: preserve existing drafts, move any
-                    // carryover prompts into `returned`, keep runnable queues empty, and never
-                    // arm `dispatch_idle_priority`.
+                    // carryover prompts into `returned`, keep runnable queues empty, clear stale
+                    // recovered switches/errors, and never arm `dispatch_idle_priority`.
                     merge_returned(&mut entry.returned, r.returned.clone());
                     let mut all_q = priority_next;
                     all_q.extend(queue);
                     queue::return_from(&mut entry.returned, all_q);
                     entry.queue.clear();
                     entry.priority_next.clear();
+                    (entry.pending_model, entry.pending_effort, entry.after_prompt_switch, entry.turn_switch_err) = (None, None, None, None);
                     if let Some((cid, at)) = entry.unflushed_pause {
                         disk_turn_mark = Some((cid, TurnMark::Paused(at)));
                         flush_unflushed_pause = Some((cid, at));
@@ -466,6 +480,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                     entry.priority_next = priority_next;
                     entry.steering = None;
                     entry.returned = r.returned.clone();
+                    apply_recovered_switches(entry, &r);
                 }
                 entry.queue_gen = entry.queue_gen.wrapping_add(1);
                 if r.dispatch_idle_priority && !blocked && !is_cleanup_blocked(&account) && entry.cut_off.is_none() && has_idle_work(entry) {
@@ -525,6 +540,34 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
     restored
 }
 
+pub(in crate::acp) fn register_active_idle_dispatch(key: &str, account: &str, cancel_gen: u64, queue_gen: u64) {
+    active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).insert(
+        key.to_string(),
+        ActiveIdleDispatch {
+            account: account.to_string(),
+            cancel_gen,
+            queue_gen,
+            pending_init: false,
+            carried_by_handover: false,
+            in_flight: false,
+            turn: None,
+        },
+    );
+}
+
+pub(in crate::acp) fn dispatch_unloaded_idle(
+    key: String,
+    account: String,
+    expected_cancel_gen: u64,
+    expected_queue_gen: u64,
+    lookup: Option<queue::AccountLookup>,
+) {
+    match lookup {
+        Some(f) => dispatch_recovered_idle_with_lookup(key, account, expected_cancel_gen, expected_queue_gen, f),
+        None => dispatch_recovered_idle_priority(key, account, expected_cancel_gen, expected_queue_gen),
+    }
+}
+
 /// Runs a one-shot idle priority or follow-up prompt carried across `exec` for a skipped adapter
 /// whose original turn had already ended cleanly (`turn: None` on disk): flushes directly only when
 /// this session is already loaded in an alive adapter; otherwise goes through the load-aware
@@ -558,7 +601,7 @@ fn dispatch_recovered_idle_with_lookup(
         }
     };
     if let Some(ag) = loaded_agent {
-        queue::flush_queued(ag, key);
+        queue::flush_queued_with_lookup(ag, key, Some(Box::new(lookup)));
         return;
     }
     let _ = std::thread::Builder::new().name("codealong-acp-idle-priority".into()).spawn(move || {

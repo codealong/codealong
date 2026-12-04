@@ -27,7 +27,7 @@ use serde_json::Value;
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
 pub(super) use recovered::{
-    attach_idle_dispatch_turn, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, flush_deferred_idle_dispatches, is_idle_dispatch_carried,
+    attach_idle_dispatch_turn, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, dispatch_unloaded_idle, flush_deferred_idle_dispatches, is_idle_dispatch_carried, register_active_idle_dispatch,
 };
 #[cfg(test)]
 pub(super) use recovered::{
@@ -261,7 +261,8 @@ pub(super) fn has_uncommitted_pickup(h: &Hosted) -> bool {
             || h.pending_model.is_some()
             || h.pending_effort.is_some()
             || h.inherited_switch.0.is_some()
-            || h.inherited_switch.1.is_some())
+            || h.inherited_switch.1.is_some()
+            || h.turn_switch_err.is_some())
 }
 
 /// Handles a pickup failure in `send_or_carry_on` that occurred because a server handover started
@@ -283,7 +284,7 @@ pub(super) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) 
     if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
         (h.running, h.turn, h.prompt_id, h.inherited_applying, h.switch_worker) = (false, None, None, false, false);
         if in_progress {
-            let had_starting = h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
+            let starting_id = h.starting_prompt.as_ref().filter(|s| !s.in_flight).map(|s| s.msg.id.clone());
             if let Some(sp) = h.starting_prompt.take().filter(|s| !s.in_flight) {
                 if sp.priority {
                     h.priority_next.insert(0, sp.msg);
@@ -291,16 +292,18 @@ pub(super) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) 
                     h.queue.insert(0, sp.msg);
                 }
             }
-            if had_starting {
-                let after_model = h.pending_model.take();
-                let after_effort = h.pending_effort.take();
+            if let Some(sp_id) = starting_id {
+                let prev_after = h.after_prompt_switch.take();
+                let after_model = h.pending_model.take().or_else(|| prev_after.as_ref().and_then(|a| a.model.clone()));
+                let after_effort = h.pending_effort.take().or_else(|| prev_after.and_then(|a| a.effort));
                 h.pending_model = h.inherited_switch.0.take();
                 h.pending_effort = h.inherited_switch.1.take();
-                if h.after_prompt_switch.0.is_none() {
-                    h.after_prompt_switch.0 = after_model;
-                }
-                if h.after_prompt_switch.1.is_none() {
-                    h.after_prompt_switch.1 = after_effort;
+                if after_model.is_some() || after_effort.is_some() {
+                    h.after_prompt_switch = Some(super::options::AfterPromptSwitch {
+                        prompt_id: sp_id,
+                        model: after_model,
+                        effort: after_effort,
+                    });
                 }
             } else {
                 if h.pending_model.is_none() {
@@ -312,7 +315,7 @@ pub(super) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) 
             }
             h.dispatch_idle = true;
         } else {
-            (h.starting_prompt, h.inherited_switch, h.after_prompt_switch) = (None, (None, None), (None, None));
+            (h.starting_prompt, h.inherited_switch, h.after_prompt_switch) = (None, (None, None), None);
         }
     }
     true
@@ -6063,5 +6066,250 @@ done
             state().sessions.remove(&k);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn ho_account(name: &str, harness: &str, acp_cmd: Option<&str>) -> crate::config::AccountCfg {
+        let mut v = json!({ "name": name, "harness": harness, "home": "/h" });
+        if let Some(cmd) = acp_cmd {
+            v["acp"] = json!(cmd);
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn ho_cleanup(account: &str, key: &str, dir: &std::path::Path) {
+        if let Some(ag) = state().agents.remove(account) {
+            ag.client.abort();
+        }
+        state().sessions.remove(key);
+        clear_active_idle_dispatch(key);
+        super::super::remember::clear_unflushed_queue(key);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ordinary_send_blocked_in_resume_carries_queued_automated_followup_across_handover() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-ordinary-resume-queued-auto-handover";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        let rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        super::super::remember::remember_in(&hosted_path, rem).unwrap();
+
+        let saw_resume = dir.join("saw_resume");
+        let resume_gate = dir.join("resume_gate");
+        let script1 = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/resume"'*)
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            saw = saw_resume.display(),
+            gate = resume_gate.display(),
+        );
+        let ag1 = super::super::tests::stand_in(acct, &script1, &dir);
+        *ag1.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold = super::super::remember::load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        let a_cfg = ho_account(acct, "antigravity", None);
+        let (a_bg, k_bg) = (a_cfg.clone(), key.clone());
+        let send_t = std::thread::spawn(move || super::super::send(&a_bg, &k_bg, "Ordinary direct prompt", None));
+        assert!(wait_until(Duration::from_secs(5), || saw_resume.exists()));
+
+        let auto_text = crate::send::by_codealong("Automated follow-up behind ordinary resume");
+        let q = super::super::send_as(&a_cfg, &key, &auto_text, None, Some(queue::QueueAuthor::Codealong)).unwrap();
+        assert!(q.queued.is_some());
+        assert!(state().sessions[&key].starting_prompt.is_none());
+
+        assert!(any_running());
+        let (handed, recovered) = hand_over_with(|a| a == acct);
+        assert!(handed.is_empty());
+        assert_eq!(recovered.len(), 1, "queued automated follow-up behind ordinary resume must be carried");
+        assert!(recovered[0].dispatch_idle_priority);
+        assert_eq!(recovered[0].queue.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec![auto_text.as_str()]);
+
+        std::fs::write(&resume_gate, "go").unwrap();
+        ag1.client.abort();
+        let _ = send_t.join().unwrap();
+        drop(ag1);
+        state().agents.remove(acct);
+
+        let log2 = dir.join("replacement.log");
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log2.display(),
+        );
+        let ag2 = super::super::tests::stand_in(acct, &script2, &dir);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold2 = super::super::remember::load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold2 });
+        let round_tripped: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        assert_eq!(take_over_recovered_queues_with(round_tripped, false), 1);
+        assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+        assert!(wait_until(Duration::from_secs(5), || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log2).is_ok_and(|s| s.contains("Automated follow-up behind ordinary resume"))
+        }));
+        assert_eq!(std::fs::read_to_string(&log2).unwrap().lines().count(), 1);
+        drop(ag2);
+        ho_cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn ordinary_cold_send_blocked_in_initialize_carries_queued_automated_followup_across_handover() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-cold-send-blocked-in-initialize";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        let rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        super::super::remember::remember_in(&hosted_path, rem).unwrap();
+
+        let saw_init = dir.join("saw_init");
+        let init_gate = dir.join("init_gate");
+        let script_file = dir.join("fake-acp-init.sh");
+        std::fs::write(
+            &script_file,
+            format!(
+                r#"#!/bin/sh
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*)
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            exit 1
+            ;;
+    esac
+done
+"#,
+                saw = saw_init.display(),
+                gate = init_gate.display(),
+            ),
+        )
+        .unwrap();
+        let acp_cmd = format!("sh '{}'", script_file.display());
+        let a_cfg = ho_account(acct, "antigravity", Some(&acp_cmd));
+        let cold = super::super::remember::load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+
+        // Start an ordinary cold send whose adapter spawns via `agent(a)` and blocks in
+        // `initialize` BEFORE `keep_agent`: neither `st.agents` nor `ACTIVE_IDLE_DISPATCH` has it.
+        let (a_bg, k_bg) = (a_cfg.clone(), key.clone());
+        let send_t = std::thread::spawn(move || super::super::send(&a_bg, &k_bg, "Cold send in initialize", None));
+        assert!(wait_until(Duration::from_secs(5), || saw_init.exists()));
+        assert!(!state().agents.contains_key(acct), "adapter must not be registered before initialize finishes");
+        assert!(!has_active_idle_dispatch(&key), "ordinary cold send has no active idle dispatch");
+
+        // Queue an automated follow-up while `initialize` is blocked.
+        let auto_text = crate::send::by_codealong("Automated follow-up during initialize");
+        let q = super::super::send_as(&a_cfg, &key, &auto_text, None, Some(queue::QueueAuthor::Codealong)).unwrap();
+        assert!(q.queued.is_some());
+
+        assert!(any_running());
+        let (handed, recovered) = hand_over_with(|a| a == acct);
+        assert!(handed.is_empty());
+        assert_eq!(recovered.len(), 1, "unregistered cold send in initialize must still carry queued automated follow-up");
+        assert!(recovered[0].dispatch_idle_priority);
+        assert_eq!(recovered[0].queue.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec![auto_text.as_str()]);
+
+        std::fs::write(&init_gate, "go").unwrap();
+        let _ = send_t.join().unwrap();
+
+        // Simulate restart on replacement server: cold-load disk row + take_over_recovered_queues.
+        let log2 = dir.join("after-init-ho.log");
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log2.display(),
+        );
+        let ag2 = super::super::tests::stand_in(acct, &script2, &dir);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold2 = super::super::remember::load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold2 });
+        let round_tripped: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        let a_repl = ho_account(acct, "antigravity", None);
+        assert_eq!(take_over_recovered_queues_with(round_tripped, false), 1);
+        assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_repl.clone())), 1);
+        assert!(wait_until(Duration::from_secs(5), || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log2).is_ok_and(|s| s.contains("Automated follow-up during initialize"))
+        }));
+        drop(ag2);
+        ho_cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn blocked_recovered_queue_does_not_leak_switches_or_switch_error_to_next_send() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-blocked-recovered-no-switch-leak";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        let mut rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        rem.paused_turn = Some(2000);
+        rem.paused_at = Some(2000);
+        super::super::remember::remember_in(&hosted_path, rem).unwrap();
+
+        let cold = super::super::remember::load_remembered_in(&hosted_path, 2500)[0].clone().into_hosted(2500);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        let old_prompt = queue::make_as("Old queued prompt".into(), Some(queue::QueueAuthor::User));
+        let carried = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![old_prompt.clone()],
+            dispatch_idle_priority: true,
+            pending_model: Some("opus".into()),
+            pending_effort: Some("high".into()),
+            after_prompt_model: Some("haiku".into()),
+            after_prompt_effort: Some("low".into()),
+            turn_switch_err: Some("Queued switch failed: old error.".into()),
+            ..Default::default()
+        };
+        assert_eq!(take_over_recovered_queues_with(vec![carried], false), 1);
+        {
+            let h = &state().sessions[&key];
+            assert!(h.queue.is_empty());
+            assert_eq!(h.returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![old_prompt.id.as_str()]);
+            assert_eq!(h.pending_model, None, "blocked snapshot must not restore pending_model");
+            assert_eq!(h.pending_effort, None, "blocked snapshot must not restore pending_effort");
+            assert_eq!(h.after_prompt_switch, None, "blocked snapshot must not restore after_prompt_switch");
+            assert_eq!(h.turn_switch_err, None, "blocked snapshot must not restore turn_switch_err");
+        }
+
+        // Next manual send must run cleanly with NO old switches and NO old switch error.
+        let log = dir.join("fresh-send.log");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"},{"value":"haiku"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"high"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*) printf 'SET:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            opts.replace('"', r#"\""#),
+            log.display(),
+            opts.replace('"', r#"\""#),
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let a_cfg = ho_account(acct, "antigravity", None);
+        super::super::send(&a_cfg, &key, "Fresh manual prompt", None).unwrap();
+        assert!(wait_until(Duration::from_secs(5), || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Fresh manual prompt"))
+        }));
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 1, "fresh manual send after blocked snapshot must not send any old switch RPC: {lines:?}");
+        assert!(lines[0].starts_with("PROMPT:"));
+        assert_eq!(state().sessions[&key].error, None, "fresh manual send must not inherit old turn_switch_err");
+        drop(ag);
+        ho_cleanup(acct, &key, &dir);
     }
 }
