@@ -57,10 +57,10 @@ pub(crate) fn signal_verified_inner(proc: super::VerifiedProc, sig: super::Signa
     proc_start_key(proc.pid) == Some(proc.start_key) && super::signal(proc.pid, sig).is_ok()
 }
 
-/// Whether any non-zombie process other than `exclude` currently belongs to process group `pgid`.
+/// Whether any non-zombie process but those in `exclude` currently belongs to process group `pgid`.
 /// Clears and checks `errno` around `proc_listpgrppids` because macOS `libproc` translates kernel
 /// errors to a zero return value; returns `None` if enumeration fails or truncates.
-pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
+pub fn other_group_members(pgid: u32, exclude: &[u32]) -> Option<bool> {
     other_group_members_with(pgid, exclude, |g, buf| {
         let bytes = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
         // SAFETY: `__error()` returns this thread's `errno` slot; `proc_listpgrppids` writes at
@@ -73,7 +73,7 @@ pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
     })
 }
 
-fn other_group_members_with(pgid: u32, exclude: u32, mut list_pgrp: impl FnMut(u32, &mut [libc::pid_t]) -> (libc::c_int, libc::c_int)) -> Option<bool> {
+fn other_group_members_with(pgid: u32, exclude: &[u32], mut list_pgrp: impl FnMut(u32, &mut [libc::pid_t]) -> (libc::c_int, libc::c_int)) -> Option<bool> {
     if pgid <= 1 {
         return Some(false);
     }
@@ -89,7 +89,7 @@ fn other_group_members_with(pgid: u32, exclude: u32, mut list_pgrp: impl FnMut(u
         }
         let full = pids[cap - 1] != 0 || (n as usize) >= pids.len() * std::mem::size_of::<libc::pid_t>();
         if !full {
-            return Some(pids.iter().any(|&p| p > 0 && p as u32 != exclude && !is_zombie(p as u32)));
+            return Some(pids.iter().any(|&p| p > 0 && !exclude.contains(&(p as u32)) && !is_zombie(p as u32)));
         }
         if cap >= 4096 {
             return None;
@@ -647,11 +647,11 @@ mod tests {
     #[test]
     fn list_pids_errno_distinguishes_empty_from_error() {
         // Non-existent PGID returns empty (`Some(false)`), not `None`.
-        assert_eq!(other_group_members(999_999, 0), Some(false));
+        assert_eq!(other_group_members(999_999, &[]), Some(false));
         // A libproc zero return accompanied by `EPERM` must report failure (`None`), not empty.
-        assert_eq!(other_group_members_with(42, 0, |_, _| (0, libc::EPERM)), None);
+        assert_eq!(other_group_members_with(42, &[], |_, _| (0, libc::EPERM)), None);
         // `ESRCH` on a vanished PGID still maps cleanly to confirmed empty.
-        assert_eq!(other_group_members_with(42, 0, |_, _| (0, libc::ESRCH)), Some(false));
+        assert_eq!(other_group_members_with(42, &[], |_, _| (0, libc::ESRCH)), Some(false));
         // A live child with zero children scans as complete and empty; injecting `(0, EPERM)` on
         // the same live child must report `complete == false`.
         let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().expect("spawn sleep");

@@ -188,6 +188,13 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   queued work is kept until every hosted session on that account is idle, preserving its original
   stamp/capabilities across further hand-overs too, and then retired cleanly so the next use
   starts the updated package (`acp/handover.rs` `take_over`, `acp.rs` `retire_if_stale`).
+- Each adapter leads a process group of its own with a watcher in it (`os/procs/lifeline.rs`)
+  that ends the group, SIGTERM then SIGKILL five seconds later, when the server goes without
+  handing the adapter over, a crash or SIGKILL included: what the adapter started (its `claude`
+  or `codex app-server`, MCP servers, shells) no longer outlives the server. A hand-over passes
+  the watcher's pipe on with the adapter's (serve.rs `acp-life:`). Since 2026-12-04 that SIGTERM
+  comes as the adapters' input closes when the server ends; what follows about quitting was seen
+  before then, and whether the records still read so isn't checked.
 - When the app quits, each adapter's input closes and codex-acp 1.13.1 interrupts the turns it
   runs: the rollout ends the turn with `turn_aborted`, `reason: "interrupted"`, as a Stop does, and
   its log has `write_stdin failed: Unknown process id …` for the commands it was running and

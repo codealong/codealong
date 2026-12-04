@@ -171,7 +171,8 @@ fn deserialize_handed_queue<'de, D: serde::Deserializer<'de>>(d: D) -> std::resu
 }
 
 /// One account's running adapter process and its sessions as handed across a server `exec`.
-/// `stdin_fd` and `stdout_fd` travel via `HandOverSocket` (`serve.rs`) rather than JSON.
+/// `stdin_fd`, `stdout_fd` and `lifeline_fd` travel via `HandOverSocket` (`serve.rs`) rather than
+/// JSON.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Handed {
     pub account: String,
@@ -203,11 +204,39 @@ pub struct Handed {
     pub stdin_fd: Fd,
     #[serde(skip)]
     pub stdout_fd: Fd,
+    /// The watcher in the adapter's process group that ends it should the server go
+    /// (`os::procs::Lifeline`), the next build's child as the adapter is: 0 for none, as from a
+    /// server before there were watchers.
+    #[serde(default, skip_serializing_if = "is_no_watcher")]
+    pub watcher: u32,
+    /// A copy of the end of the watcher's pipe, which keeps it waiting through the exec (-1 for
+    /// none); `take_lifeline` takes it on.
+    #[serde(skip, default = "no_fd")]
+    pub lifeline_fd: Fd,
+}
+
+fn is_no_watcher(watcher: &u32) -> bool {
+    *watcher == 0
+}
+
+fn no_fd() -> Fd {
+    -1
+}
+
+/// The watcher that came with `h`'s adapter, its pipe's end taken out of `h`: told to go once the
+/// adapter is seen out, and ending its group should this server go first.
+fn take_lifeline(h: &mut Handed) -> Option<crate::os::procs::Lifeline> {
+    let fd = std::mem::replace(&mut h.lifeline_fd, -1);
+    // SAFETY: the copy `serve.rs::take_handover` (or a turned-down hand-over) gave `h` alone, taken
+    // out of it here; the watcher is this process's child, as the adapter is.
+    unsafe { crate::os::procs::Lifeline::from_handed(h.watcher, fd) }
 }
 
 impl Handed {
+    /// Closes what came with the adapter: a watcher whose pipe's end closes so ends the adapter's
+    /// group, as nothing here sees it out.
     fn close_fds(&mut self) {
-        for fd in [&mut self.stdin_fd, &mut self.stdout_fd] {
+        for fd in [&mut self.stdin_fd, &mut self.stdout_fd, &mut self.lifeline_fd] {
             if *fd >= 0 {
                 // SAFETY: each non-negative descriptor is uniquely owned by this `Handed`.
                 unsafe { crate::os::pty::close(*fd) };
@@ -482,6 +511,8 @@ fn cleanup_only_handed(account: String, ag: Option<&Agent>, cleanup: crate::proc
         sessions: Vec::new(),
         stdin_fd: -1,
         stdout_fd: -1,
+        watcher: 0,
+        lifeline_fd: -1,
     }
 }
 
@@ -597,6 +628,8 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
             sessions: Vec::new(),
             stdin_fd: client.stdin_fd,
             stdout_fd: client.stdout_fd,
+            watcher: client.watcher,
+            lifeline_fd: client.lifeline_fd,
         };
         let reject_handed = |ag: &Agent, mut handed: Handed| {
             // Reclaim process-tree ownership BEFORE closing the dup'd pipe fds so live descendants
@@ -607,6 +640,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                 escaped_procs: std::mem::take(&mut handed.escaped_procs),
                 incomplete: handed.verification_incomplete,
             });
+            ag.client.keep_lifeline(take_lifeline(&mut handed));
             handed.close_fds();
         };
         if !settled {
@@ -1486,7 +1520,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
     let mut unreattached: Vec<(String, Vec<HandedSession>, crate::procs::ChildTree)> = Vec::new();
     for mut h in handed {
         if h.stdin_fd < 0 || h.stdout_fd < 0 {
-            let snap = snapshot_handed_tree(&h);
+            let snap = snapshot_handed_tree(&h).with_lifeline(take_lifeline(&mut h));
             h.close_fds();
             unreattached.push((h.account, std::mem::take(&mut h.sessions), snap));
             continue;
@@ -1503,7 +1537,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
             let can_restart = stale_told || (stale_packages && pkgs_ready);
             if can_restart && !has_active_work(&h) {
                 eprintln!("ACP adapter for {} {reason} and is idle; letting it restart.", h.account);
-                let snap = snapshot_handed_tree(&h);
+                let snap = snapshot_handed_tree(&h).with_lifeline(take_lifeline(&mut h));
                 // Close ONLY stdin first and keep draining stdout nonblockingly during `retire_grace`
                 // so final notifications written during `dispose()` never trigger `EPIPE`/`SIGPIPE`.
                 // SAFETY: `h.stdin_fd` is owned exclusively by `h` and cleared immediately.
@@ -1579,6 +1613,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
         // Snapshot process ownership BEFORE `from_handed_watched` can close the fds on error so a
         // parent exiting on EOF cannot hide surviving worker children from cleanup.
         let pre_snap = snapshot_handed_tree(&h);
+        let lifeline = take_lifeline(&mut h);
         // Gate the reader thread's callbacks until `ag` and its sessions are installed in `state()`
         // so a buffered `$/cancel_request` or update isn't dropped by `current()`.
         let ready = Arc::new((Mutex::new(false), Condvar::new()));
@@ -1607,10 +1642,11 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
             Ok(pair) => pair,
             Err(e) => {
                 eprintln!("Couldn't take ACP adapter for {} over: {e}", h.account);
-                unreattached.push((h.account, std::mem::take(&mut h.sessions), pre_snap));
+                unreattached.push((h.account, std::mem::take(&mut h.sessions), pre_snap.with_lifeline(lifeline)));
                 continue;
             }
         };
+        client.keep_lifeline(lifeline);
         let session_keys: Vec<&str> = h.sessions.iter().map(|s| s.key.as_str()).collect();
         super::steer::migrate_handed_caps(&mut h.caps, h.packages.as_deref(), h.who.as_ref().map(|(harness, _)| *harness), &session_keys);
         let ag = Arc::new(Agent { account: h.account.clone(), who: h.who, packages: h.packages, told: h.told, client, caps: Mutex::new(h.caps), leases: std::sync::atomic::AtomicUsize::new(0) });
@@ -2034,11 +2070,12 @@ cat >/dev/null
         // Hand over this test account and round-trip its JSON manifest as `serve.rs` does.
         let handed = hand_over_matching(|a| a == account);
         assert_eq!(handed.len(), 1);
-        let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
+        let (stdin_fd, stdout_fd, lifeline_fd) = (handed[0].stdin_fd, handed[0].stdout_fd, handed[0].lifeline_fd);
         let json = serde_json::to_vec(&handed).unwrap();
         let mut restored: Vec<Handed> = serde_json::from_slice(&json).unwrap();
         restored[0].stdin_fd = stdin_fd;
         restored[0].stdout_fd = stdout_fd;
+        restored[0].lifeline_fd = lifeline_fd;
         // Clear in-memory session to simulate a fresh server process (with a stale `cut_off` from
         // hosted.json that `take_over` must clear).
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-handover".into(), cwd: "/w".into(), remembered: true, cut_off: Some(1234), ..Default::default() });
@@ -3005,7 +3042,7 @@ done
 
         let handed = hand_over_matching(|a| a == account);
         assert_eq!(handed.len(), 1);
-        let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
+        let (stdin_fd, stdout_fd, lifeline_fd) = (handed[0].stdin_fd, handed[0].stdout_fd, handed[0].lifeline_fd);
         let bytes = serde_json::to_vec(&handed).unwrap();
 
         // Direction 1: rollback to an older build whose `HandedSession.queue` is `Vec<String>`.
@@ -3026,6 +3063,7 @@ done
         let mut legacy: Vec<Handed> = serde_json::from_value(serde_json::Value::Array(raw)).unwrap();
         legacy[0].stdin_fd = stdin_fd;
         legacy[0].stdout_fd = stdout_fd;
+        legacy[0].lifeline_fd = lifeline_fd;
         legacy[0].sessions[0].remembered_file = Some(hosted_path.clone());
         state().sessions.remove(&key);
         drop(ag);
@@ -3102,7 +3140,7 @@ done
         handed[0].who = Some((crate::model::Harness::Claude, dir.clone()));
         assert!(handed[0].sessions[0].priority_next.is_empty(), "priority_next must stay empty on wire so PR #367 rollback doesn't double-dispatch");
         assert_eq!(handed[0].sessions[0].priority_next_ids, vec![prio.id.clone()]);
-        let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
+        let (stdin_fd, stdout_fd, lifeline_fd) = (handed[0].stdin_fd, handed[0].stdout_fd, handed[0].lifeline_fd);
         let bytes = serde_json::to_vec(&handed).unwrap();
 
         // Rollback check 1 (older pre-#367 reader): ignores `priority_next` and `priority_next_ids`,
@@ -3144,6 +3182,7 @@ done
         let mut restored: Vec<Handed> = serde_json::from_slice(&bytes).unwrap();
         restored[0].stdin_fd = stdin_fd;
         restored[0].stdout_fd = stdout_fd;
+        restored[0].lifeline_fd = lifeline_fd;
         state().sessions.remove(&key);
         drop(ag);
 
@@ -3571,6 +3610,8 @@ done
             }],
             stdin_fd: -1,
             stdout_fd: -1,
+            watcher: 0,
+            lifeline_fd: -1,
         };
 
         assert_eq!(take_over(vec![handed]), 0);
@@ -4304,6 +4345,8 @@ done
                 }],
                 stdin_fd: -1,
                 stdout_fd: -1,
+                watcher: 0,
+                lifeline_fd: -1,
             };
             assert_eq!(take_over(vec![handed]), 0);
             assert!(!crate::procs::pid_alive(worker_pid), "owned process group kill must terminate worker {worker_pid} even after parent exited on EOF");
@@ -5041,6 +5084,8 @@ done
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
+                    watcher: 0,
+                    lifeline_fd: -1,
                 };
                 assert_eq!(take_over(vec![handed]), 0);
                 assert!(!crate::procs::pid_alive(wpid), "escaped worker {wpid} in another process group must be killed");
@@ -5164,6 +5209,8 @@ done
                     }],
                     stdin_fd: rpc_h.stdin_fd,
                     stdout_fd: rpc_h.stdout_fd,
+                    watcher: rpc_h.watcher,
+                    lifeline_fd: rpc_h.lifeline_fd,
                 };
                 assert_eq!(take_over(vec![handed]), 1);
                 let ag = state().agents[acct].clone();
@@ -5221,6 +5268,8 @@ done
                     sessions: Vec::new(),
                     stdin_fd: rpc_h.stdin_fd,
                     stdout_fd: rpc_h.stdout_fd,
+                    watcher: rpc_h.watcher,
+                    lifeline_fd: rpc_h.lifeline_fd,
                 };
                 assert_eq!(take_over(vec![stale]), 0);
                 assert_eq!(std::fs::read_to_string(&disposed_file).ok().as_deref(), Some("disposed"), "stale idle adapter must receive stdin EOF and run dispose() before SIGKILL");
@@ -5475,6 +5524,8 @@ done
                     sessions: Vec::new(),
                     stdin_fd: h.stdin_fd,
                     stdout_fd: h.stdout_fd,
+                    watcher: h.watcher,
+                    lifeline_fd: h.lifeline_fd,
                 };
                 let batch = vec![
                     mk(acct1, h1, Some(json!({"old": 1}))),
@@ -6109,6 +6160,8 @@ done
                     sessions: Vec::new(),
                     stdin_fd: -1,
                     stdout_fd: -1,
+                    watcher: 0,
+                    lifeline_fd: -1,
                 };
                 assert_eq!(take_over(vec![mk(true), mk(false)]), 0);
                 assert!(recovered::is_cleanup_blocked(acct), "[incomplete, verified] must leave account blocked");
@@ -6445,6 +6498,8 @@ done
                     sessions: Vec::new(),
                     stdin_fd: -1,
                     stdout_fd: -1,
+                    watcher: 0,
+                    lifeline_fd: -1,
                 };
                 let clean_sibling = Handed {
                     account: acct.into(),
@@ -6500,6 +6555,8 @@ done
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
+                    watcher: 0,
+                    lifeline_fd: -1,
                 };
                 assert_eq!(take_over_with(vec![failed, clean_sibling], false), 0);
                 assert!(recovered::is_cleanup_blocked(acct));
@@ -6881,6 +6938,8 @@ done
                     sessions: Vec::new(),
                     stdin_fd: -1,
                     stdout_fd: -1,
+                    watcher: 0,
+                    lifeline_fd: -1,
                 };
                 let running_sibling = Handed {
                     account: acct.into(),
@@ -6936,6 +6995,8 @@ done
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
+                    watcher: 0,
+                    lifeline_fd: -1,
                 };
                 assert_eq!(take_over_with(vec![failed, running_sibling], false), 0);
                 assert!(recovered::is_cleanup_blocked(acct));
@@ -7232,6 +7293,8 @@ done
             }],
             stdin_fd: rpc_h.stdin_fd,
             stdout_fd: rpc_h.stdout_fd,
+            watcher: rpc_h.watcher,
+            lifeline_fd: rpc_h.lifeline_fd,
         };
         assert_eq!(take_over_with(vec![live_handed], true), 1);
         // Existing turn settles to idle cleanly WITHOUT sending the queued follow-up while blocked.
@@ -7455,6 +7518,8 @@ done
             }],
             stdin_fd: rpc_h.stdin_fd,
             stdout_fd: rpc_h.stdout_fd,
+            watcher: rpc_h.watcher,
+            lifeline_fd: rpc_h.lifeline_fd,
         };
         assert_eq!(take_over_with(vec![handed], false), 1);
         assert_eq!(recovered::pending_idle_dispatch_keys(|a| a == acct), vec![key.clone()], "unloaded handed idle session must defer until acp::init");
@@ -9014,6 +9079,8 @@ done
             }],
             stdin_fd: rpc_h.stdin_fd,
             stdout_fd: rpc_h.stdout_fd,
+            watcher: rpc_h.watcher,
+            lifeline_fd: rpc_h.lifeline_fd,
         };
         assert_eq!(take_over_with(vec![handed], true), 1);
         let live = state().agents[acct].clone();

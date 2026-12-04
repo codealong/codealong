@@ -396,7 +396,7 @@ pub fn hand_over() -> String {
         Ok(pair) => pair,
         Err(e) => return format!("couldn't make the socket to hand state over in: {e}"),
     };
-    let mut to_send: Vec<(String, os::procs::Fd)> = Vec::with_capacity(handed.terminals.len() + handed.agents.len() * 2);
+    let mut to_send: Vec<(String, os::procs::Fd)> = Vec::with_capacity(handed.terminals.len() + handed.agents.len() * 3);
     for h in &handed.terminals {
         to_send.push((h.glance.id.clone(), h.fd));
     }
@@ -406,6 +406,11 @@ pub fn hand_over() -> String {
         }
         if a.stdout_fd >= 0 {
             to_send.push((format!("acp-out:{}", a.account), a.stdout_fd));
+        }
+        // The end of the pipe the watcher in the adapter's group waits on: while the socket and
+        // then the next build hold it, the watcher sees nothing as this process becomes that build.
+        if a.lifeline_fd >= 0 {
+            to_send.push((format!("acp-life:{}", a.account), a.lifeline_fd));
         }
     }
     let mut sent = 0;
@@ -435,9 +440,13 @@ pub fn hand_over() -> String {
             if a.stdout_fd >= 0 {
                 os::pty::close(a.stdout_fd);
             }
+            if a.lifeline_fd >= 0 {
+                os::pty::close(a.lifeline_fd);
+            }
         }
         a.stdin_fd = -1;
         a.stdout_fd = -1;
+        a.lifeline_fd = -1;
     }
     drop(give);
     let _ = std::fs::create_dir_all(&dir);
@@ -494,12 +503,16 @@ fn take_handover() {
     for a in &mut handed.agents {
         a.stdin_fd = fds.remove(&format!("acp-in:{}", a.account)).unwrap_or(-1);
         a.stdout_fd = fds.remove(&format!("acp-out:{}", a.account)).unwrap_or(-1);
+        a.lifeline_fd = fds.remove(&format!("acp-life:{}", a.account)).unwrap_or(-1);
     }
     for fd in fds.into_values() {
         // SAFETY: as above: handed over with no terminal or adapter listed for it.
         unsafe { os::pty::close(fd) };
     }
-    let theirs: Vec<u32> = handed.terminals.iter().map(|h| h.pid).chain(handed.agents.iter().map(|a| a.pid)).collect();
+    // An adapter's watcher is waited on with its adapter (`acp::take_over`), unless its pipe's end
+    // didn't come: then it ends the adapter's group, and is reaped here like the rest.
+    let watchers = handed.agents.iter().filter(|a| a.lifeline_fd >= 0).map(|a| a.watcher);
+    let theirs: Vec<u32> = handed.terminals.iter().map(|h| h.pid).chain(handed.agents.iter().map(|a| a.pid)).chain(watchers).collect();
     let me = std::process::id();
     let strays: Vec<u32> = crate::procs::list(Duration::from_secs(5)).lines.iter().filter(|p| p.ppid == me && !theirs.contains(&p.pid)).map(|p| p.pid).collect();
     for pid in strays {

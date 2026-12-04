@@ -20,6 +20,10 @@ pub use windows::*;
 mod posix;
 #[cfg(unix)]
 pub use posix::*;
+#[cfg(unix)]
+mod lifeline;
+#[cfg(unix)]
+pub use lifeline::Lifeline;
 
 /// What a process is told (`signal`): POSIX's signals. Windows has none of them; there, those that
 /// end a process end it, Continue does nothing (nothing is stopped there), and an interrupt
@@ -354,6 +358,9 @@ pub struct ProcessTree {
     /// `(proc, consecutive_unknown_checks)`.
     escaped: Vec<(VerifiedProc, u8)>,
     incomplete: bool,
+    /// The watcher in the group that ends it should this process go (`Lifeline`): left out of
+    /// the group's members, and told to go once the rest have.
+    lifeline: Option<Lifeline>,
 }
 
 impl ProcessTree {
@@ -364,6 +371,7 @@ impl ProcessTree {
             captured: false,
             escaped: Vec::new(),
             incomplete: false,
+            lifeline: None,
         }
     }
 
@@ -396,6 +404,42 @@ impl ProcessTree {
         self.pid = 0;
         self.own_group = false;
         self.incomplete = true;
+        // The group is let go of, its watcher with it: what's left of it is the watcher's to end.
+        self.lifeline = None;
+    }
+
+    /// The watcher that ends the group should this process go, if it has one.
+    pub fn lifeline(&mut self) -> Option<&mut Lifeline> {
+        self.lifeline.as_mut()
+    }
+
+    /// Takes `lifeline` as the group's watcher: a server hand-over's (`Lifeline::from_handed`), or
+    /// the one started with the group. A group has one, and only one this tree owns: another is
+    /// told to go, leaving the group be.
+    pub fn keep_lifeline(&mut self, mut lifeline: Lifeline) {
+        if self.lifeline.is_some() || !self.own_group {
+            lifeline.release();
+            return;
+        }
+        self.lifeline = Some(lifeline);
+    }
+
+    /// What's left in the group once its work is done: the leader, a zombie until reaped, and the
+    /// watcher, which stays until it's told to go.
+    fn spared(&self) -> [u32; 2] {
+        [self.pid, self.lifeline.as_ref().map_or(0, Lifeline::pid)]
+    }
+
+    /// Tells the watcher to go once the rest of the group has, and whether it has gone: the
+    /// leader is reaped only after it, so the group the watcher would signal is never another's.
+    fn release_lifeline(&mut self) -> bool {
+        let Some(lifeline) = self.lifeline.as_mut() else { return true };
+        lifeline.release();
+        if !lifeline.try_reap() {
+            return false;
+        }
+        self.lifeline = None;
+        true
     }
 
     /// Whether any escaped descendant identities remain retained (including transient `Unknown`
@@ -540,7 +584,7 @@ impl ProcessTree {
             // zombie leader remains in `pgid`; treat that as an error only when the leader is
             // still alive or another non-zombie group member may remain.
             if signal_group(self.pid, Signal::Kill).is_err()
-                && ((!is_zombie(self.pid) && group_alive(self.pid)) || other_group_members(self.pid, self.pid) != Some(false))
+                && ((!is_zombie(self.pid) && group_alive(self.pid)) || other_group_members(self.pid, &self.spared()) != Some(false))
             {
                 ok = false;
             }
@@ -568,7 +612,10 @@ impl ProcessTree {
                 if !self.escaped.is_empty() {
                     return false;
                 }
-                if self.own_group && other_group_members(self.pid, self.pid) != Some(false) {
+                if self.own_group && other_group_members(self.pid, &self.spared()) != Some(false) {
+                    return false;
+                }
+                if !self.release_lifeline() {
                     return false;
                 }
                 reap_leader()

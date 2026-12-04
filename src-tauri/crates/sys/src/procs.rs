@@ -871,6 +871,16 @@ impl ChildTree {
         self
     }
 
+    /// Takes on the watcher a server hand-over passed on with this child (`Lifeline::from_handed`),
+    /// so it's told to go once the tree is seen out, and ends the group should this process go
+    /// first.
+    pub fn with_lifeline(mut self, lifeline: Option<crate::os::procs::Lifeline>) -> Self {
+        if let Some(lifeline) = lifeline {
+            self.tree.keep_lifeline(lifeline);
+        }
+        self
+    }
+
     pub fn own_group(&self) -> bool {
         self.tree.own_group()
     }

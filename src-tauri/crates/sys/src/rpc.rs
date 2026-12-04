@@ -139,6 +139,25 @@ impl Owner {
         }
     }
 
+    /// The watcher that ends the child's group should this process go (`procs::Lifeline`).
+    fn lifeline(&mut self) -> Option<&mut procs::Lifeline> {
+        match self {
+            Owner::Child { group: Some(g), .. } => g.lifeline(),
+            Owner::Handed(tree) => tree.lifeline(),
+            Owner::Child { group: None, .. } | Owner::GroupOnly(_) | Owner::HandedOut => None,
+        }
+    }
+
+    /// Takes on a watcher a server hand-over passed on with the child. One that has none to
+    /// watch, its child gone or handed on, is told to go, leaving the group be.
+    fn keep_lifeline(&mut self, mut lifeline: procs::Lifeline) {
+        match self {
+            Owner::Child { group: Some(g), .. } => g.keep_lifeline(lifeline),
+            Owner::Handed(tree) => tree.keep_lifeline(lifeline),
+            Owner::Child { group: None, .. } | Owner::GroupOnly(_) | Owner::HandedOut => lifeline.release(),
+        }
+    }
+
     fn export_cleanup_state(&self, pid: u32, workers_verified: &AtomicBool) -> procs::CleanupState {
         let verified = workers_verified.load(Ordering::SeqCst);
         let mut state = match self {
@@ -281,6 +300,11 @@ pub struct Handed {
     pub verification_incomplete: bool,
     pub stdin_fd: Fd,
     pub stdout_fd: Fd,
+    /// The watcher that ends the child's group should the server go (`procs::Lifeline`), and a
+    /// copy of its pipe's writing end, for the next build to take on (`Client::keep_lifeline`):
+    /// 0 and -1 for a child with none.
+    pub watcher: u32,
+    pub lifeline_fd: Fd,
     pub next_id: u64,
     pub pending_ids: Vec<u64>,
     pub unread: Vec<u8>,
@@ -1016,12 +1040,14 @@ impl Client {
         };
         let stdin_fd = procs::dup_pipe(stdin_guard.pipe_mut());
         let stdout_fd = procs::dup_pipe(&stdout);
-        let (Some(stdin_fd), Some(stdout_fd)) = (stdin_fd, stdout_fd) else {
-            if let Some(fd) = stdin_fd {
-                // SAFETY: closing a dup'd descriptor we just made and aren't using.
-                unsafe { crate::os::pty::close(fd) };
-            }
-            if let Some(fd) = stdout_fd {
+        // The watcher's pipe goes with the child's, so it sees nothing as the server becomes the
+        // next build. Its own end stays the watcher's until the hand-over is committed below.
+        let lifeline = match lock(&self.child).lifeline() {
+            Some(l) => l.copy_for_hand_over(),
+            None => Some((0, -1)),
+        };
+        let (Some(stdin_fd), Some(stdout_fd), Some((watcher, lifeline_fd))) = (stdin_fd, stdout_fd, lifeline) else {
+            for fd in [stdin_fd, stdout_fd, lifeline.map(|(_, fd)| fd)].into_iter().flatten().filter(|&fd| fd >= 0) {
                 // SAFETY: closing a dup'd descriptor we just made and aren't using.
                 unsafe { crate::os::pty::close(fd) };
             }
@@ -1035,6 +1061,9 @@ impl Client {
         let cleanup = {
             let mut owner = lock(&self.child);
             let cleanup = owner.export_cleanup_state(self.pid, &self.workers_verified);
+            if let Some(l) = owner.lifeline() {
+                l.let_go();
+            }
             self.handed_out.store(true, Ordering::SeqCst);
             *owner = Owner::HandedOut;
             cleanup
@@ -1063,10 +1092,22 @@ impl Client {
             verification_incomplete: cleanup.incomplete,
             stdin_fd,
             stdout_fd,
+            watcher,
+            lifeline_fd,
             next_id,
             pending_ids,
             unread,
         })
+    }
+
+    /// Takes on the watcher a server hand-over passed on with this child (`Handed::watcher`,
+    /// `Lifeline::from_handed`), once its client is made again (`from_handed_with_cleanup`) or
+    /// its hand-over turned down (`reclaim_rejected_hand_over`): it's told to go once the child's
+    /// tree is seen out, and ends the group should the server go first.
+    pub fn keep_lifeline(&self, lifeline: Option<procs::Lifeline>) {
+        if let Some(lifeline) = lifeline {
+            lock(&self.link.child).keep_lifeline(lifeline);
+        }
     }
 
     /// Reclaims process-tree ownership when a caller rejects an already-transferred `Handed`
@@ -1310,6 +1351,13 @@ impl Link {
         if spawned.is_err() {
             self.reaper_spawned.store(false, Ordering::SeqCst);
         }
+    }
+
+    /// The pid of the watcher that ends the child's group should this process go, while it has one.
+    #[cfg(any(test, feature = "in-tests"))]
+    #[doc(hidden)]
+    pub fn lifeline_pid(&self) -> Option<u32> {
+        lock(&self.child).lifeline().map(|l| l.pid())
     }
 
     #[cfg(any(test, feature = "in-tests"))]
@@ -2704,7 +2752,8 @@ mod tests {
         const TEST: &str = "rpc::tests::spawn_grouped_kills_worker_when_owner_exits_without_drop";
         match std::env::var(ROLE).ok().as_deref() {
             Some("worker") => {
-                std::thread::sleep(Duration::from_secs(30));
+                // Far longer than the test waits for it to be ended, so it can't end by itself.
+                std::thread::sleep(Duration::from_secs(300));
                 return;
             }
             Some("launcher") => {
@@ -2719,7 +2768,8 @@ mod tests {
                     .unwrap();
                 let out = std::env::var(FILE).unwrap();
                 std::fs::write(&out, worker.id().to_string()).unwrap();
-                // Exit without waiting so the worker is orphaned inside the Job Object and ignores EOF.
+                // Exit without waiting so the worker is orphaned in the group (the Job Object on
+                // Windows) and ignores EOF.
                 std::process::exit(0);
             }
             Some("owner") => {
@@ -2739,15 +2789,14 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(15));
                 };
                 assert!(crate::procs::pid_alive(worker_pid));
-                // Keep `client` alive across `process::exit(0)` so `Client::drop` does not run:
-                // on Windows, OS handle teardown triggers `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+                // Keep `client` alive across `process::exit(0)` so `Client::drop` does not run, as a
+                // crash wouldn't run it: on Windows, OS handle teardown triggers
+                // `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; on macOS and Linux the watcher in the group
+                // sees its pipe end and signals the group.
                 std::mem::forget(client);
                 std::process::exit(0);
             }
             _ => {}
-        }
-        if !crate::os::is_windows() {
-            return;
         }
         let dir = crate::store::test_dir("rpc-kill-on-close");
         let file = dir.join("worker.pid");
@@ -2760,12 +2809,17 @@ mod tests {
             .unwrap();
         assert!(status.success(), "owner helper must exit cleanly");
         let worker_pid: u32 = std::fs::read_to_string(&file).unwrap().trim().parse().unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
+        // Generous: the watcher's SIGTERM is at once, but a busy Mac can take seconds to show it.
+        let until = Instant::now() + Duration::from_secs(30);
         while Instant::now() < until && crate::procs::pid_alive(worker_pid) {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(!crate::procs::pid_alive(worker_pid), "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE must terminate native worker pid {worker_pid} when owner exits without Drop");
+        let survived = crate::procs::pid_alive(worker_pid);
+        if survived {
+            let _ = procs::signal(worker_pid, procs::Signal::Kill);
+        }
         let _ = std::fs::remove_dir_all(&dir);
+        assert!(!survived, "the Job Object's kill on close, or the group's watcher, must end worker pid {worker_pid} when its owner exits without Drop");
     }
 
     #[cfg(unix)]
@@ -2797,5 +2851,72 @@ mod tests {
         let _ = crate::os::procs::signal(bg_pid, crate::os::procs::Signal::Kill);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(still_alive, "ungrouped Client::spawn must not kill detached background children on abort/drop");
+    }
+
+    fn spawn_grouped_test_client(cmd: Command) -> Client {
+        let _guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        Client::spawn_grouped(cmd, Stderr::Tail, Wire::JsonRpc2, |_, _| {}).unwrap()
+    }
+
+    fn wait_terminated(link: &Link) {
+        // Far short of the grace the tests give, which is what it would take were the watcher a
+        // member to wait for; generous for a busy Mac.
+        let until = Instant::now() + Duration::from_secs(30);
+        while !link.is_terminated() {
+            assert!(Instant::now() < until, "the child was never seen out");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The group's watcher is no member to wait for: a grouped child that leaves as its input
+    /// closes is seen out at once, its watcher told to go and reaped with it.
+    #[test]
+    fn a_grouped_child_that_leaves_is_seen_out_with_its_watcher() {
+        if crate::os::is_windows() {
+            return;
+        }
+        let client = spawn_grouped_test_client(Command::new(crate::procs::posix_tool("cat")));
+        let link = client.link();
+        let watcher = link.lifeline_pid().expect("a grouped child has a watcher");
+        assert_eq!(procs::group_of(watcher), Some(client.pid()), "the watcher is in the child's group");
+        client.end(Duration::from_secs(600));
+        wait_terminated(&link);
+        assert_eq!(link.lifeline_pid(), None);
+    }
+
+    /// A hand-over takes the watcher with the child: the old build's end of its pipe closes as
+    /// the exec would close it, and the watcher, waiting on the copy the next build takes on,
+    /// leaves the child be. The next build sees the child out with its watcher as the old would
+    /// have.
+    #[test]
+    fn a_handed_over_child_keeps_its_watcher() {
+        if crate::os::is_windows() {
+            return;
+        }
+        let dir = crate::store::test_dir("rpc-lifeline-hand-over");
+        let said = dir.join("said");
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        // What ended `cat`: its input closing, or a SIGTERM to the group (the trap runs once
+        // `cat` has gone, and the script goes on).
+        cmd.args(["-c", r#"trap 'echo term >> "$1"' TERM; cat >/dev/null; echo eof >> "$1""#, "sh"]).arg(&said);
+        let client = spawn_grouped_test_client(cmd);
+        let watcher = client.link().lifeline_pid().expect("a grouped child has a watcher");
+        let handed = client.hand_over().expect("client hands over");
+        assert_eq!(handed.watcher, watcher);
+        assert!(handed.lifeline_fd >= 0);
+        drop(client);
+        let cleanup = procs::CleanupState { pid: handed.pid, own_group: handed.own_group, escaped_procs: handed.escaped_procs.clone(), incomplete: handed.verification_incomplete };
+        // SAFETY: `handed` owns the dup'd descriptors exclusively.
+        let (resumed, _) = unsafe { Client::from_handed_with_cleanup(cleanup, handed.stdin_fd, handed.stdout_fd, handed.next_id, &handed.pending_ids, handed.unread, Wire::JsonRpc2, HashMap::new(), |_, _| {}) }.unwrap();
+        // SAFETY: as above.
+        resumed.keep_lifeline(unsafe { procs::Lifeline::from_handed(handed.watcher, handed.lifeline_fd) });
+        let link = resumed.link();
+        assert_eq!(link.lifeline_pid(), Some(watcher));
+        resumed.end(Duration::from_secs(600));
+        wait_terminated(&link);
+        let said = std::fs::read_to_string(&said).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(said.trim(), "eof", "the child left as its input closed, never signalled by its watcher");
+        assert_eq!(link.lifeline_pid(), None);
     }
 }
