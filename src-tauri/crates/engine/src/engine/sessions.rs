@@ -571,7 +571,7 @@ mod tests {
         let page = |url: &str| crate::devtools::Page { id: Some(2), url: url.into(), title: "App".into(), open: true, at: now_ms() };
         let codex = crate::fixtures::session("a");
         e.take_browser_pages(&codex.key, "1-1", vec![page("http://localhost:5173/")]);
-        let mut claude = crate::fixtures::session("b");
+        let claude = crate::fixtures::session("b");
         let used = "Tab Context:\n- Executed on tabId: 7\n- Available tabs:\n  • tabId 7: \"Docs\" (\"https://docs.example.com/\")";
         let mut u = chrometabs::Use::default();
         let id = "toolu_1";
