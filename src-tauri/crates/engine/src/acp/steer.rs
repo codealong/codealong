@@ -459,6 +459,7 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
 }
 
 mod prompt;
+mod recovery;
 
 pub(super) use prompt::{
     flush_steer_recovery, merge_snapshot_returned, notify_superseded, snapshot_has_returned, snapshot_recovery, snapshot_recovery_chain_returned, take_superseded_held, visit_recovery_chain,
