@@ -46,8 +46,8 @@
               { "id": "old-tls", "title": "Staging allows TLS 1.1", "severity": "medium", "status": "open", "since": "-16d", "tags": ["northwind-api"], "links": [], "flag": false, "log": [] }
             ]
           },
-          "written": { "by": { "kind": "schedule", "id": "s-collect", "name": "Collect security data" }, "at": -190 },
-          "history": [{ "title": "Vulnerabilities", "width": "half", "content": { "kind": "items", "groupBy": "none", "items": [] }, "written": { "by": { "kind": "schedule", "id": "s-collect", "name": "Collect security data" }, "at": -1630 } }],
+          "written": { "by": { "kind": "schedule", "id": "s-collect", "name": "Collect security data" }, "at": -190, "rev": 2 },
+          "history": [{ "title": "Vulnerabilities", "width": "half", "content": { "kind": "items", "groupBy": "none", "items": [] }, "written": { "by": { "kind": "schedule", "id": "s-collect", "name": "Collect security data" }, "at": -1630, "rev": 1 } }],
           "trends": {}
         },
         {

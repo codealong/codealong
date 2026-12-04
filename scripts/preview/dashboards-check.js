@@ -2,8 +2,9 @@
 // project's dashboards under it in the sidebar, the one with flagged items counting them; a
 // dashboard's bar with its Refresh; its sections as their kinds draw them (headline numbers with
 // their lines, items with their severity or their due date in groups, a note, the sessions on one of
-// the project's boards, a page of the writer's own in a frame sandboxed to its scripts), each saying
-// who wrote it and when, and a stale one saying it's out of date; an item picked opening its panel,
+// the project's boards, a page of the writer's own in a frame sandboxed to its scripts, whose asks
+// wait on you in a dialog), each saying who wrote it and when, and a stale one saying it's out of
+// date; an item picked opening its panel,
 // whose Start a session on this puts the item in the quick panel quoted as what the dashboard says;
 // and a dashboard with nothing on it yet saying how it's written.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DASHBOARDS=scripts/preview/dashboards-sample.json PREVIEW_BOARDS=scripts/preview/dashboards-boards.json scripts/preview.sh dashboards '' scripts/preview/dashboards-check.js
@@ -50,11 +51,30 @@
 
       var frame = section('findings').querySelector('iframe');
       check('a custom section is its writer’s page, in a frame sandboxed to its scripts', !!frame && frame.getAttribute('sandbox') === 'allow-scripts', frame ? frame.outerHTML.slice(0, 200) : 'no frame');
+      window.__frame = frame;
 
       var live = section('recent');
       var rows = all('.ca-dash-live-row', live);
       check('a live section lists the board’s sessions', rows.length === 3 && /Live · Security, 14d/.test(live.textContent), live.textContent.slice(0, 300));
 
+      // What the page asks waits on you: nothing is opened until you press the window's own button.
+      var ask = function (url) { window.dispatchEvent(new MessageEvent('message', { data: { codealong: 1, ask: 'open', url: url }, source: window.__frame.contentWindow })); };
+      ask('https://example.com/a');
+      return until(function () { return q('.ca-dialog .ca-dash-asked'); }, 3000, 'the page’s ask put to you');
+    })
+    .then(function (said) {
+      check('a page’s ask is put to you, saying what it asks', /example\.com\/a/.test(said.textContent) && /asks to open a page in your browser/.test(q('.ca-dialog').textContent), q('.ca-dialog').textContent.slice(0, 200));
+      check('and nothing is opened meanwhile', sent('open_url').length === 0, JSON.stringify(sent('open_url')));
+      all('.ca-dialog button').filter(function (b) { return b.textContent === 'Cancel'; })[0].click();
+      return until(function () { return !q('.ca-dialog'); }, 3000, 'the dialog to close');
+    })
+    .then(function () {
+      window.dispatchEvent(new MessageEvent('message', { data: { codealong: 1, ask: 'open', url: 'https://example.com/b' }, source: window.__frame.contentWindow }));
+      return wait(300);
+    })
+    .then(function () {
+      check('a page turned down isn’t heard again at once', !q('.ca-dialog') && sent('open_url').length === 0);
+      var items = all('.ca-dash-item', section('vulnerabilities'));
       items[0].querySelector('.ca-dash-item-pick').click();
       return until(function () { return q('.ca-dash-panel'); }, 3000, 'the item’s panel');
     })

@@ -295,7 +295,10 @@ function dashboardOp(op) {
     if (op.op === 'remove') d.sections = d.sections.filter(function (s) { return s.id !== op.section; });
     if (op.op === 'restore') {
       var s = d.sections.filter(function (x) { return x.id === op.section; })[0];
-      var back = s.history.splice(op.index == null ? s.history.length - 1 : op.index, 1)[0];
+      // By the version's number, as the engine goes by it.
+      var at = op.version == null ? s.history.length - 1 : s.history.findIndex(function (v) { return v.written.rev === op.version; });
+      if (at < 0) return Promise.reject(op.section + ' keeps no version ' + op.version + '.');
+      var back = s.history.splice(at, 1)[0];
       s.history.push(Object.assign({}, s, { history: undefined, trends: undefined, id: undefined }));
       Object.assign(s, back);
     }

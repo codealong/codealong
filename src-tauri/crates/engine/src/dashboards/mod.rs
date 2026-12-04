@@ -316,6 +316,10 @@ impl Writer {
 pub struct Written {
     pub by: Writer,
     pub at: i64,
+    /// The section's version number, each write's its own: what Undo and History name a version by,
+    /// two written in the same millisecond too.
+    #[serde(default)]
+    pub rev: u64,
 }
 
 /// What a writer gives a section: all of it but who wrote it.
@@ -391,6 +395,11 @@ impl Section {
 
     fn version(&self) -> Version {
         Version { body: self.body.clone(), written: self.written.clone() }
+    }
+
+    /// The number the next write takes: after every one it has or keeps.
+    fn next_rev(&self) -> u64 {
+        self.history.iter().map(|v| v.written.rev).chain([self.written.rev]).max().unwrap_or(0) + 1
     }
 
     /// Keeps what it holds now as a version, unless the same writer wrote it moments ago.
@@ -534,11 +543,11 @@ pub enum Op {
     Log { id: String, section: String, title: Option<String>, entry: Entry, by: Writer },
     /// Takes a section off.
     Remove { id: String, section: String },
-    /// Puts back one of a section's earlier versions, named by when it was written (`version`,
-    /// its `written.at`; none for the latest), keeping what it holds now as a version in its
-    /// place. A version no longer kept is turned down, so a pick made before another write rolled
-    /// the history can't put back another.
-    Restore { id: String, section: String, version: Option<i64> },
+    /// Puts back one of a section's earlier versions, by its number (`version`, its
+    /// `written.rev`; none for the latest), keeping what it holds now as a version in its place.
+    /// A version no longer kept is turned down, so a pick made before another write rolled the
+    /// history can't put back another.
+    Restore { id: String, section: String, version: Option<u64> },
     /// The order of its sections; the ones it leaves out go after, as they were.
     Order { id: String, sections: Vec<String> },
 }
@@ -580,12 +589,31 @@ pub struct Scan {
 
 fn scan_in(dir: &Path) -> Scan {
     let mut out = Scan::default();
-    let Ok(entries) = std::fs::read_dir(dir) else { return out };
-    for p in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")) {
-        match store::read::<Dashboard>(&p, "a dashboard") {
+    // No folder is no dashboards yet; one that can't be listed is a trouble, not an empty one.
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return out,
+        Err(e) => {
+            out.unread.push((String::new(), format!("the folder can't be listed: {e}")));
+            return out;
+        }
+    };
+    for entry in entries {
+        let p = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => {
+                out.unread.push((String::new(), format!("a file in it can't be listed: {e}")));
+                continue;
+            }
+        };
+        if !p.extension().is_some_and(|x| x == "json") {
+            continue;
+        }
+        let file = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match read_as(&p) {
             Ok(Some(d)) => out.dashboards.push(d),
             Ok(None) => {}
-            Err(e) => out.unread.push((p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), format!("{e:#}"))),
+            Err(e) => out.unread.push((file, format!("{e:#}"))),
         }
     }
     out.dashboards.sort_by(|a, b| a.project.cmp(&b.project).then(a.created_at.cmp(&b.created_at)).then_with(|| a.id.cmp(&b.id)));
@@ -626,7 +654,18 @@ pub fn get(id: &str) -> Result<Dashboard> {
 
 fn get_in(dir: &Path, id: &str) -> Result<Dashboard> {
     check::id(id)?;
-    store::read::<Dashboard>(&file_in(dir, id), "a dashboard")?.ok_or_else(|| anyhow!("There's no dashboard {id}."))
+    read_as(&file_in(dir, id))?.ok_or_else(|| anyhow!("There's no dashboard {id}."))
+}
+
+/// A dashboard's file, read: one whose id isn't its file's name (copied by hand, say) doesn't
+/// read, since a change made to it would go to the dashboard its id names.
+fn read_as(path: &Path) -> Result<Option<Dashboard>> {
+    let Some(d) = store::read::<Dashboard>(path, "a dashboard")? else { return Ok(None) };
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if d.id != stem {
+        bail!("its id is {}, not its file's name", d.id);
+    }
+    Ok(Some(d))
 }
 
 /// A custom section's page, as its writer gave it.
@@ -641,10 +680,7 @@ pub fn template(id: &str, section: &str) -> Result<String> {
 
 /// Makes a change.
 pub fn apply(op: Op, now: i64) -> Result<Applied> {
-    let applied = apply_in(&folder(), op, now)?;
-    // The notices read the folder again: a change can't leave them as the file isn't.
-    forget();
-    Ok(applied)
+    apply_in(&folder(), op, now)
 }
 
 pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
@@ -658,7 +694,7 @@ pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
     let _names = matches!(op, Op::Rename { .. } | Op::Project { .. }).then(|| names_lock(dir)).transpose()?;
     let path = file_in(dir, &id);
     let _lock = store::lock(&path)?;
-    let mut d = store::read::<Dashboard>(&path, "a dashboard")?.ok_or_else(|| anyhow!("There's no dashboard {id}. `codealong dashboard list` lists a project's, and `codealong dashboard new` makes one."))?;
+    let mut d = read_as(&path)?.ok_or_else(|| anyhow!("There's no dashboard {id}. `codealong dashboard list` lists a project's, and `codealong dashboard new` makes one."))?;
     if let Op::Delete { .. } = op {
         std::fs::remove_file(&path)?;
         return Ok(Applied { dashboard: None, id, project: d.project, left: None, replaced: None });
@@ -750,9 +786,10 @@ fn change(d: &mut Dashboard, op: Op, now: i64) -> Result<Option<Written>> {
 fn write(d: &mut Dashboard, id: &str, body: Body, by: Writer, now: i64, only: Option<&str>) -> Result<Option<Written>> {
     if let Some(s) = d.sections.iter_mut().find(|s| s.id == id) {
         let replaced = (!s.written.by.same(&by)).then(|| s.written.clone());
+        let rev = s.next_rev();
         s.keep_version(&by, now);
         s.body = body;
-        s.written = Written { by, at: now };
+        s.written = Written { by, at: now, rev };
         s.note_points(now, only);
         s.prune_trends();
         return Ok(replaced);
@@ -760,7 +797,7 @@ fn write(d: &mut Dashboard, id: &str, body: Body, by: Writer, now: i64, only: Op
     if d.sections.len() >= check::MOST_SECTIONS {
         bail!("{} has {} sections, the most a dashboard has: remove one first.", d.name, check::MOST_SECTIONS);
     }
-    let mut s = Section { id: id.to_string(), body, written: Written { by, at: now }, history: vec![], trends: BTreeMap::new() };
+    let mut s = Section { id: id.to_string(), body, written: Written { by, at: now, rev: 1 }, history: vec![], trends: BTreeMap::new() };
     s.note_points(now, only);
     d.sections.push(s);
     Ok(None)
@@ -775,7 +812,7 @@ fn set_stat(d: &mut Dashboard, id: &str, title: Option<String>, stat: Stat, by: 
     };
     let mut stat = stat;
     if stat.id.trim().is_empty() {
-        stat.id = check::slug(&stat.label);
+        stat.id = check::id_of(&stat.label);
     }
     let set = stat.id.clone();
     match stats.iter_mut().find(|s| s.id == stat.id) {
@@ -815,7 +852,7 @@ fn log(d: &mut Dashboard, id: &str, title: Option<String>, entry: Entry, by: Wri
     write(d, id, body, by, now, None)
 }
 
-fn restore(d: &mut Dashboard, id: &str, version: Option<i64>, now: i64) -> Result<()> {
+fn restore(d: &mut Dashboard, id: &str, version: Option<u64>, now: i64) -> Result<()> {
     let name = d.name.clone();
     let s = d.sections.iter_mut().find(|s| s.id == id).ok_or_else(|| anyhow!("{name} has no section {id}."))?;
     if s.history.is_empty() {
@@ -823,7 +860,7 @@ fn restore(d: &mut Dashboard, id: &str, version: Option<i64>, now: i64) -> Resul
     }
     let at = match version {
         None => s.history.len() - 1,
-        Some(v) => s.history.iter().position(|h| h.written.at == v).ok_or_else(|| anyhow!("That version of {id} isn't kept any more: `codealong dashboard history` lists the ones that are."))?,
+        Some(v) => s.history.iter().position(|h| h.written.rev == v).ok_or_else(|| anyhow!("{id} keeps no version {v} (any more): `codealong dashboard history` lists the ones it does."))?,
     };
     let back = s.history.remove(at);
     s.history.push(s.version());
@@ -855,7 +892,8 @@ struct Seen {
     unread: Vec<String>,
 }
 
-/// How long the notices go by one read of the folder, which a change here starts again at once.
+/// How long the notices go by one read of the folder: staleness is a matter of hours, and a
+/// read a minute bounds what publishing the board spends on it, however often dashboards change.
 const READ_EVERY_MS: i64 = 60_000;
 
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
@@ -874,16 +912,9 @@ fn seen_in(scan: Scan, at: i64) -> Seen {
     Seen { at, sections, unread: scan.unread.into_iter().map(|(f, _)| f).collect() }
 }
 
-/// Has the next notices read the folder again.
-fn forget() {
-    if let Ok(mut seen) = SEEN.lock() {
-        *seen = None;
-    }
-}
-
 /// One notice for the sections that went unwritten longer than they say they may, naming each,
-/// and for the files that don't read. The folder is read again a minute on, or after a change
-/// here, so a write by any writer, the command's straight to the file too, is seen.
+/// and for the files that don't read. The folder is read again a minute on, so a write by any
+/// writer, the command's straight to the file too, is seen.
 pub fn stale_notices(now: i64) -> Vec<Notice> {
     let Ok(mut held) = SEEN.lock() else { return vec![] };
     if held.as_ref().is_none_or(|s| now - s.at > READ_EVERY_MS) {
@@ -899,7 +930,7 @@ fn notices_of(seen: &Seen, now: i64) -> Vec<Notice> {
         .filter(|s| now - s.written.at > s.within)
         .map(|s| format!("{} in {} ({}), last written by {} {}", s.section, s.dashboard, s.project, s.written.by.words(), crate::util::ago_words(s.written.at, now)))
         .collect();
-    late.extend(seen.unread.iter().map(|f| format!("dashboards/{f} doesn't read, so it isn't shown")));
+    late.extend(seen.unread.iter().map(|f| if f.is_empty() { "the dashboards folder can't be listed whole".to_string() } else { format!("dashboards/{f} doesn't read, so it isn't shown") }));
     if late.is_empty() {
         return vec![];
     }

@@ -67,8 +67,8 @@ Its HTML runs in a frame that can reach neither the network nor Codealong. It st
 `window.codealong`: `codealong.onData(fn)` calls `fn` with the section's `data` (and again with
 each new version), and `open(url)`, `show("pr:…" | "session:…" | "todo:…")` and `start(prompt)`
 ask the window to open a web link, show something in Codealong, or put a prompt in the quick
-panel for your user to read and send. The window does those only just after your user clicks in
-the page, once a second at most: call them from a click handler. A write of new `data` alone
+panel. The window puts each to your user in a dialog and does it only if they say so; while one
+is up, a page's others are dropped. Call them from a click, never by themselves. A write of new `data` alone
 reaches the page through `onData` without loading it again. Custom pages aren't shown on Windows
 yet. The app's colors are CSS variables on `:root`: `--ink`,
 `--ink-2`, `--ink-3`, `--surface`, `--line`, `--chart-1` to `--chart-6`, and the tones `--good`,

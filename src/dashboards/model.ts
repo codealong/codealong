@@ -149,7 +149,9 @@ export function groupItems(items: DashItem[], by: DashGroupBy, now: number): Ite
  *  engine keeps; none for fewer than three. */
 export function trendOf(section: DashSection, stat: DashStat): number[] {
   const own = stat.trend ?? [];
-  const values = own.length > 0 ? own : (section.trends[stat.id] ?? []).map((p) => p.value);
+  // The history kept under its id alone, never one an object has of its own (`constructor`).
+  const kept = Object.hasOwn(section.trends, stat.id) ? section.trends[stat.id] : [];
+  const values = own.length > 0 ? own : kept.map((p) => p.value);
   return values.length >= 3 ? values : [];
 }
 
@@ -179,8 +181,9 @@ export function linkOf(text: string): DashLink | null {
 
 /** Each line of `text` as a quote in Markdown. */
 function quoted(text: string): string {
+  // Every way a line can end, so no line of a writer's words sits outside the quote.
   return text
-    .split('\n')
+    .split(/\r\n|\r|\n/)
     .map((l) => (l.trim() ? `> ${l}` : '>'))
     .join('\n');
 }

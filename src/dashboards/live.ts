@@ -5,17 +5,18 @@
 import type { BoardDoc } from '../boards/model';
 import { memberTest, type Subject } from '../boards/rules';
 import type { Placed } from '../lanes';
-import { inProject } from '../quick';
+import { ALL_PROJECTS, inProject } from '../quick';
 import { durationMs } from './model';
 
 /** How many sessions a live section shows. */
 export const LIVE_MOST = 12;
 
-/** The board a live section names: by its id, else by its name, the dashboard's project's first. */
+/** The board a live section names: by its id, else by its name among the dashboard's project's
+ *  boards (every project's for a dashboard in All projects). Another project's board of that name
+ *  isn't it: the section says there's none. */
 export function boardNamed(boards: readonly BoardDoc[], name: string, project: string): BoardDoc | null {
   const n = name.trim().toLowerCase();
-  const named = boards.filter((b) => b.id === name.trim() || b.name.toLowerCase() === n);
-  return named.find((b) => b.id === name.trim()) ?? named.find((b) => b.project === project) ?? named[0] ?? null;
+  return boards.find((b) => b.id === name.trim()) ?? boards.find((b) => b.name.toLowerCase() === n && (project === ALL_PROJECTS || b.project === project)) ?? null;
 }
 
 /** The sessions a board holds, whose work moved on within `since` (all of them without it), the

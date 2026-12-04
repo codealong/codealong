@@ -90,17 +90,17 @@ pub(super) enum DashboardCmd {
         #[command(flatten)]
         at: DashAt,
     },
-    /// Put back a section's last version, or with --version one of `history`'s, keeping what it holds now as a version (so `undo` again goes back to it).
+    /// Put back a section's last version, or with --version one of `history`'s by its number, keeping what it holds now as a version (so `undo` again goes back to it).
     Undo {
         dashboard: String,
         section: String,
-        /// The version to put back, as `history` numbers them.
+        /// The version to put back, by its number as `history` prints it.
         #[arg(long)]
-        version: Option<usize>,
+        version: Option<u64>,
         #[command(flatten)]
         at: DashAt,
     },
-    /// A section's versions: what it holds now, then the earlier ones it keeps (its last 5), each with who wrote it and when.
+    /// A section's versions: what it holds now, then the earlier ones it keeps (its last 5), each with its number, who wrote it and when.
     History {
         dashboard: String,
         section: String,
@@ -251,13 +251,9 @@ pub(super) fn dashboard(cmd: DashboardCmd, c: &mut Client, json: bool) -> Result
         }
         DashboardCmd::Undo { dashboard, section, version, at } => {
             let d = find_dash(c, &dashboard, &at)?;
-            // `history` numbers the versions; the engine goes by when each was written, so one
-            // rolled away meanwhile is turned down rather than another put back.
-            let at = match version {
-                None => None,
-                Some(n) => Some(d.section(&section).and_then(|s| s.history.get(n)).map(|v| v.written.at).ok_or_else(|| anyhow!("{section} has no version {n}: `codealong dashboard history` numbers them."))?),
-            };
-            let out = apply_dash(c, Op::Restore { id: d.id.clone(), section: section.clone(), version: at })?;
+            // A version is named by its number, as `history` prints it: one rolled away meanwhile is
+            // turned down rather than another put back.
+            let out = apply_dash(c, Op::Restore { id: d.id.clone(), section: section.clone(), version })?;
             let by = out.dashboard.as_ref().and_then(|d| d.section(&section)).map(|s| format!(" It's as {} wrote it {}.", s.written.by.words(), ago_words(s.written.at, now_ms()))).unwrap_or_default();
             say(json, &out, format!("Put back an earlier version of {section}.{by}\n"))
         }
@@ -391,10 +387,16 @@ fn dash_project(c: &mut Client, at: &DashAt) -> Result<Option<String>> {
 fn find_dash(c: &mut Client, name: &str, at: &DashAt) -> Result<Dashboard> {
     let project = dash_project(c, at)?;
     let scan = dashboards::scan();
-    for (file, why) in &scan.unread {
-        eprintln!("dashboards/{file} doesn't read, so it's left out: {why}");
-    }
+    say_unread(&scan.unread);
     dash_named(name, project.as_deref(), at.project.is_some(), scan.dashboards)
+}
+
+/// Says, on stderr, what in the folder doesn't read and so is left out.
+fn say_unread(unread: &[(String, String)]) {
+    for (file, why) in unread {
+        let what = if file.is_empty() { "Part of the dashboards folder".to_string() } else { format!("dashboards/{file}") };
+        eprintln!("{what} doesn't read, so it's left out: {why}");
+    }
 }
 
 /// `strict`: the project was named, and a dashboard of another project of that name isn't it.
@@ -437,6 +439,7 @@ fn apply_dash(c: &mut Client, op: Op) -> Result<dashboards::Applied> {
 
 fn dash_list(c: &mut Client, at: &DashAt, json: bool) -> Result<()> {
     let project = dash_project(c, at)?.ok_or_else(|| anyhow!("Give --project (or `all`): this folder isn't in a worktree of a project."))?;
+    say_unread(&dashboards::scan().unread);
     let listed = dashboards::list(&project, now_ms());
     if json {
         return print_json(&listed);
@@ -479,9 +482,9 @@ fn dash_history(d: &Dashboard, section: &str, json: bool) -> Result<()> {
         return print_json(&serde_json::json!({ "now": { "written": s.written, "body": s.body }, "versions": s.history }));
     }
     let now = now_ms();
-    println!("now: {} · by {} {}", held(&s.body.content), s.written.by.words(), ago_words(s.written.at, now));
-    for (i, v) in s.history.iter().enumerate().rev() {
-        println!("{i}: {} · by {} {}", held(&v.body.content), v.written.by.words(), ago_words(v.written.at, now));
+    println!("version {} (now): {} · by {} {}", s.written.rev, held(&s.body.content), s.written.by.words(), ago_words(s.written.at, now));
+    for v in s.history.iter().rev() {
+        println!("version {}: {} · by {} {}", v.written.rev, held(&v.body.content), v.written.by.words(), ago_words(v.written.at, now));
     }
     if s.history.is_empty() {
         println!("No earlier versions.");
@@ -622,7 +625,7 @@ live: the sessions on one of the project's boards, worked out by the app as they
 custom: a page you draw, in a sandboxed frame that can't reach the network or Codealong. It's given
   `data` and the app's colors; window.codealong has data, onData(fn), open(url),
   show("pr:…|session:…|todo:…") and start(prompt), which puts a prompt in the quick panel for
-  your user to send; the window does those only from a click in the page. CSS variables --ink, --ink-2, --ink-3, --surface, --line, --chart-1…6 and
+  your user to send; the window asks your user before doing any of them. CSS variables --ink, --ink-2, --ink-3, --surface, --line, --chart-1…6 and
   the tones' --good, --info, --warn, --bad are set on :root.
   {"kind": "custom", "html": "<div id=chart></div><script>…</script>", "data": {…}}
 

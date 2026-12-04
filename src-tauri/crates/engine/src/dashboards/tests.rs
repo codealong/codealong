@@ -52,9 +52,9 @@ fn a_write_over_another_writers_section_says_whose_it_replaced() {
     // The same writer again replaces nothing of another's.
     assert_eq!(put(&d, &id, "summary", note("two"), session("a"), T0 + HOUR).unwrap().replaced, None);
     let r = put(&d, &id, "summary", note("three"), Writer::You, T0 + 2 * HOUR).unwrap();
-    assert_eq!(r.replaced, Some(Written { by: session("a"), at: T0 + HOUR }));
+    assert_eq!(r.replaced, Some(Written { by: session("a"), at: T0 + HOUR, rev: 2 }));
     let s = get_in(&d, &id).unwrap().sections[0].clone();
-    assert_eq!(s.written, Written { by: Writer::You, at: T0 + 2 * HOUR });
+    assert_eq!(s.written, Written { by: Writer::You, at: T0 + 2 * HOUR, rev: 3 });
     assert_eq!(s.history.len(), 2);
     assert_eq!(s.body.title, "Summary");
 }
@@ -86,11 +86,11 @@ fn restoring_puts_an_earlier_version_back_and_keeps_the_one_it_replaced() {
     // Undo again goes back to what was undone.
     apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), version: None }, T0 + 3 * HOUR).unwrap();
     assert_eq!(content_of(&d, &id, "summary"), Content::Note { text: "by hand".into() });
-    // A version is named by when it was written: one rolled out of the history meanwhile is turned
-    // down rather than another put back in its place.
-    let gone = apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), version: Some(T0 - 1) }, T0).unwrap_err();
-    assert!(gone.to_string().contains("isn't kept any more"), "{gone}");
-    apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), version: Some(T0) }, T0 + 4 * HOUR).unwrap();
+    // A version is named by its number: one rolled out of the history meanwhile is turned down
+    // rather than another put back in its place.
+    let gone = apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), version: Some(99) }, T0).unwrap_err();
+    assert!(gone.to_string().contains("keeps no version 99"), "{gone}");
+    apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), version: Some(1) }, T0 + 4 * HOUR).unwrap();
     assert_eq!(content_of(&d, &id, "summary"), Content::Note { text: "by the script".into() });
 }
 
@@ -200,7 +200,7 @@ fn reads_what_agents_write_and_writes_what_the_windows_read() {
     assert_eq!(entry.at, crate::util::parse_rfc3339_ms("2026-12-04T09:00:00Z").unwrap());
     let body: Body = serde_json::from_value(json!({ "title": "Vulnerabilities", "staleAfter": "26h", "content": { "kind": "items", "groupBy": "severity", "items": [{ "title": "A", "severity": "critical", "status": "inProgress" }] } })).unwrap();
     assert!(matches!(body.content, Content::Items { group_by: GroupBy::Severity, .. }));
-    let section = Section { id: "vulns".into(), body, written: Written { by: Writer::You, at: T0 }, history: vec![], trends: BTreeMap::new() };
+    let section = Section { id: "vulns".into(), body, written: Written { by: Writer::You, at: T0, rev: 1 }, history: vec![], trends: BTreeMap::new() };
     let v = serde_json::to_value(&section).unwrap();
     assert_eq!(v["content"]["kind"], "items");
     assert_eq!(v["written"]["by"], json!({ "kind": "you" }));
@@ -252,4 +252,43 @@ fn the_notice_names_each_section_written_less_often_than_it_says() {
     let notices = notices_of(&seen_in(scan_in(&d), T0), T0 + 27 * HOUR);
     assert_eq!(notices.len(), 1);
     assert!(notices[0].text.contains("Scan in Security (Northwind), last written by the schedule Scan for secrets yesterday"), "{}", notices[0].text);
+}
+
+#[test]
+fn two_versions_written_in_the_same_millisecond_are_each_put_back_as_picked() {
+    let d = dir("same-ms");
+    let id = made(&d, "Security");
+    put(&d, &id, "summary", note("one"), session("a"), T0).unwrap();
+    put(&d, &id, "summary", note("two"), session("b"), T0).unwrap();
+    put(&d, &id, "summary", note("three"), session("c"), T0).unwrap();
+    let s = get_in(&d, &id).unwrap().sections[0].clone();
+    assert_eq!(s.history.iter().map(|v| v.written.rev).collect::<Vec<_>>(), [1, 2]);
+    apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), version: Some(2) }, T0).unwrap();
+    assert_eq!(content_of(&d, &id, "summary"), Content::Note { text: "two".into() });
+}
+
+#[test]
+fn a_headline_number_with_a_label_no_slug_has_keeps_one_tile_and_its_history() {
+    let d = dir("non-latin");
+    let id = made(&d, "Security");
+    for (n, v) in ["97", "98"].iter().enumerate() {
+        let stat = Stat { id: String::new(), label: "稼働率".into(), value: v.to_string(), tone: None, detail: None, link: None, trend: vec![] };
+        apply_in(&d, Op::Stat { id: id.clone(), section: "headline".into(), title: None, stat, by: session("bot") }, T0 + n as i64 * HOUR).unwrap();
+    }
+    let s = get_in(&d, &id).unwrap().sections[0].clone();
+    let Content::Stats { stats } = &s.body.content else { panic!() };
+    assert_eq!(stats.len(), 1, "{stats:?}");
+    assert_eq!(s.trends[&stats[0].id].iter().map(|p| p.value).collect::<Vec<_>>(), [97.0, 98.0]);
+}
+
+#[test]
+fn a_file_whose_id_isnt_its_name_doesnt_read_so_a_change_to_it_cant_reach_the_other() {
+    let d = dir("copied");
+    let id = made(&d, "Security");
+    std::fs::copy(file_in(&d, &id), d.join("d-copy.json")).unwrap();
+    let scan = scan_in(&d);
+    assert_eq!(scan.dashboards.len(), 1);
+    assert!(scan.unread.iter().any(|(f, why)| f == "d-copy.json" && why.contains(&format!("its id is {id}"))), "{:?}", scan.unread);
+    assert!(apply_in(&d, Op::Delete { id: "d-copy".into() }, T0).is_err());
+    assert!(file_in(&d, &id).exists() && d.join("d-copy.json").exists());
 }
