@@ -5104,12 +5104,14 @@ done
 
                 let wfile = dir.join("ung-reattach-worker.pid");
                 let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-                cmd.args(["-c", &format!("(sleep 30 </dev/null >/dev/null 2>&1) & echo $! > '{}'; cat >/dev/null", wfile.display())]);
+                cmd.args([
+                    "-c",
+                    &format!(
+                        "IFS= read -r _; (sleep 30 </dev/null >/dev/null 2>&1) & echo $! > '{}'; while IFS= read -r _; do :; done",
+                        wfile.display()
+                    ),
+                ]);
                 let raw_client = crate::rpc::Client::spawn(cmd, crate::rpc::Stderr::Tail, crate::rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
-                assert!(wait_until(Duration::from_secs(5), || {
-                    std::fs::read_to_string(&wfile).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some_and(crate::procs::pid_alive)
-                }));
-                let wpid: u32 = std::fs::read_to_string(&wfile).unwrap().trim().parse().unwrap();
                 let rpc_h = raw_client.hand_over().expect("ungrouped hand_over succeeds");
                 assert!(!rpc_h.own_group);
                 drop(raw_client);
@@ -5169,9 +5171,16 @@ done
                     stdout_fd: rpc_h.stdout_fd,
                 };
                 assert_eq!(take_over(vec![handed]), 1);
-                assert!(!state().agents[acct].client.workers_verified());
+                let ag = state().agents[acct].clone();
+                assert!(!ag.client.workers_verified());
 
-                // Break the reattached ungrouped adapter by killing only its leader while its worker lives.
+                // Spawn the worker AFTER `take_over` so `pre_snap` cannot already track it, then
+                // break the reattached ungrouped adapter by killing only its leader while its worker lives.
+                ag.client.notify("spawn-worker", Value::Null).expect("notify reattached ungrouped adapter");
+                assert!(wait_until(Duration::from_secs(5), || {
+                    std::fs::read_to_string(&wfile).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some_and(crate::procs::pid_alive)
+                }));
+                let wpid: u32 = std::fs::read_to_string(&wfile).unwrap().trim().parse().unwrap();
                 let _ = crate::os::procs::signal(rpc_h.pid, crate::os::procs::Signal::Kill);
                 assert!(wait_until(Duration::from_secs(5), || {
                     let st = state();
