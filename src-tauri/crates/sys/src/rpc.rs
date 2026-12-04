@@ -1038,15 +1038,20 @@ impl Client {
                 }
             }
         };
+        // One hold on the child from the watcher's copy to `Owner::HandedOut`: a reaper in between
+        // could see the child and its watcher out, and the copy would go to the next build with
+        // the pid of a watcher reaped here.
+        let mut owner = lock(&self.child);
         let stdin_fd = procs::dup_pipe(stdin_guard.pipe_mut());
         let stdout_fd = procs::dup_pipe(&stdout);
         // The watcher's pipe goes with the child's, so it sees nothing as the server becomes the
         // next build. Its own end stays the watcher's until the hand-over is committed below.
-        let lifeline = match lock(&self.child).lifeline() {
+        let lifeline = match owner.lifeline() {
             Some(l) => l.copy_for_hand_over(),
             None => Some((0, -1)),
         };
         let (Some(stdin_fd), Some(stdout_fd), Some((watcher, lifeline_fd))) = (stdin_fd, stdout_fd, lifeline) else {
+            drop(owner);
             for fd in [stdin_fd, stdout_fd, lifeline.map(|(_, fd)| fd)].into_iter().flatten().filter(|&fd| fd >= 0) {
                 // SAFETY: closing a dup'd descriptor we just made and aren't using.
                 unsafe { crate::os::pty::close(fd) };
@@ -1058,16 +1063,13 @@ impl Client {
         // Publish `handed_out` + `Owner::HandedOut` BEFORE discarding `stdin` so no concurrent
         // observer (e.g. an overlay `Working` scan checking `is_writable() || is_handed_out()`)
         // can observe `!is_writable() && !is_handed_out()` in the gap after `stdin_guard.discard()`.
-        let cleanup = {
-            let mut owner = lock(&self.child);
-            let cleanup = owner.export_cleanup_state(self.pid, &self.workers_verified);
-            if let Some(l) = owner.lifeline() {
-                l.let_go();
-            }
-            self.handed_out.store(true, Ordering::SeqCst);
-            *owner = Owner::HandedOut;
-            cleanup
-        };
+        let cleanup = owner.export_cleanup_state(self.pid, &self.workers_verified);
+        if let Some(l) = owner.lifeline() {
+            l.let_go();
+        }
+        self.handed_out.store(true, Ordering::SeqCst);
+        *owner = Owner::HandedOut;
+        drop(owner);
         // No more writes from this process; the dup'd `stdin_fd` keeps the pipe open.
         stdin_guard.discard();
         drop(stdin_guard);
