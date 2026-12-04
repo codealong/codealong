@@ -2307,6 +2307,23 @@ mod tests {
         assert_eq!(bc_defer_out.held[0].legacy_deferred_to.as_deref(), Some(final_c));
         assert!(bc_defer_out.due_with(&ab_only, &idle, NOW + 15).is_empty(), "must NOT release to B before B -> C is verified");
 
+        // Finding 12 (PR #512): Legacy return-hop `to: B, deferredTo: A` against `A -> B -> A`
+        // must resolve to B's leg before `B -> A` (not get stuck because A appeared at index 0)!
+        let mut aba_safe = Origins::default();
+        aba_safe.record_move_with(TO, mid_b, NOW + 5, None, Some(false));
+        aba_safe.record_move_with(mid_b, TO, NOW + 10, None, Some(false));
+        let b_leg_id = aba_safe.chains[0].legs[1].id;
+        let a_return_id = aba_safe.chains[0].legs[2].id;
+        let ba_defer_json = format!(
+            r#"[{{"id":"defer-ba","to":"{mid_b}","title":"Fix B","by":"agent","from":"{FROM}","text":"return hop B->A","at":{NOW},"deferredTo":"{TO}"}}]"#
+        );
+        let ba_defer_parsed: Vec<Held> = serde_json::from_str(&ba_defer_json).unwrap();
+        let mut ba_defer_out = Outbox::new_at_with(&aba_safe, ba_defer_parsed, NOW + 15);
+        assert_eq!(ba_defer_out.held[0].leg_id, Some(b_leg_id), "return-hop deferredTo must resolve to B's occurrence before B -> A");
+        assert_eq!(ba_defer_out.held[0].legacy_deferred_to, None);
+        assert!(ba_defer_out.reconcile_with(&aba_safe, NOW + 20));
+        assert_eq!((ba_defer_out.held[0].to.as_str(), ba_defer_out.held[0].leg_id), (TO, Some(a_return_id)));
+
         // Finding 11 (PR #507): v0.41.0 held entry (neither `leg` nor `deferredTo`) held at `NOW`
         // BEFORE an escalating `A -> B -> A` round trip (`NOW + 5` / `NOW + 10`) MUST anchor at
         // `Some(0)` (by timestamp) and drop on escalation instead of jumping to latest `A`!

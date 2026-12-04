@@ -315,12 +315,15 @@ pub enum Msg {
     /// A PR the board doesn't list, as GitHub has it, to match to worktrees and sessions for a
     /// link to it (`board::pr_card`): the repo as the link names it, the PR, and who `gh` is.
     PrCard(String, PrRaw, Option<String>, Sender<PrItem>),
+    /// Claims single-owner native-archive permission for `(from -> copy)` under `HandoverTracker`
+    /// so synchronous `Handle::hand_over` never races with an async publish recovery worker.
+    ClaimHandoverArchive { from: String, copy: String, reply: Sender<handover::ArchiveClaim> },
     /// A session moved to `copy`: transfers todos, `SeenState`, side conversations, boards,
-    /// held outbox messages, terminals, and schedules, records the move leg, and archives `from`
-    /// on one board publish (`engine/handover.rs`).
-    HandOver { from: String, copy: String, was_pinned: bool, only_here: bool, needs_archive: bool, reply: Sender<i64> },
-    /// Background native-archive worker for a `MovePhase::Transferring` leg finished (`leg_id`).
-    HandoverArchiveDone(u64),
+    /// held outbox messages, terminals, and schedules, drains the chain in order, and publishes
+    /// once (`engine/handover.rs`).
+    HandOver { from: String, copy: String, claimed_leg: Option<u64>, was_pinned: bool, archive: crate::origins::ArchiveState, reply: Sender<i64> },
+    /// Background native-archive worker for a `MovePhase::Transferring` leg finished.
+    HandoverArchiveDone { leg_id: u64, persisted_ok: bool },
 }
 
 /// The board before the first scan has finished: loading, with the theme, zoom, glass, shortcuts
@@ -1112,17 +1115,15 @@ impl Engine {
                 Ok(Msg::Sides) => self.mark_dirty("side conversations"),
                 Ok(Msg::Terminals) => self.mark_dirty("Codealong's terminals"),
                 Ok(Msg::Listenings) => self.mark_dirty("listenings"),
-                Ok(Msg::HandOver { from, copy, was_pinned, only_here, needs_archive, reply }) => {
-                    let board = self.published.read().map(|p| Arc::clone(&p.board)).unwrap_or_default();
-                    let lanes = todos::LaneIndex::of(&board.lanes);
-                    let (leg_id, completed) = self.hand_over_session(&board, &lanes, None, &from, &copy, was_pinned, only_here, needs_archive);
-                    self.handovers.record_outcome(leg_id.unwrap_or(0), completed, Instant::now());
-                    self.publish_for("handover");
+                Ok(Msg::ClaimHandoverArchive { from, copy, reply }) => {
+                    let _ = reply.send(self.on_claim_handover_archive(&from, &copy));
+                }
+                Ok(Msg::HandOver { from, copy, claimed_leg, was_pinned, archive, reply }) => {
+                    self.on_hand_over(&from, &copy, claimed_leg, was_pinned, archive);
                     let _ = reply.send(self.published_at());
                 }
-                Ok(Msg::HandoverArchiveDone(leg_id)) => {
-                    self.handovers.finish_archive(leg_id);
-                    self.mark_dirty("handover archived");
+                Ok(Msg::HandoverArchiveDone { leg_id, persisted_ok }) => {
+                    self.on_handover_archive_done(leg_id, persisted_ok);
                 }
                 Ok(Msg::SetArchived(keys, archived, only_here, reply)) => {
                     let now = now_ms();

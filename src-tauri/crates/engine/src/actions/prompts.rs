@@ -286,7 +286,7 @@ fn answer_question_with_message(
             aside::AsideAnswer::Delivered(said) => return Ok(QuestionDelivery::Delivered(said)),
             aside::AsideAnswer::Uncertain(sent) => return Ok(QuestionDelivery::Uncertain(sent)),
             aside::AsideAnswer::Moved { from, copy, escalation } => return Ok(QuestionDelivery::Moved { from, copy, escalation }),
-            aside::AsideAnswer::Waits => return Ok(QuestionDelivery::Waits),
+            aside::AsideAnswer::Waits | aside::AsideAnswer::Retry => return Ok(QuestionDelivery::Waits),
             aside::AsideAnswer::Stale => return Ok(QuestionDelivery::Stale),
             aside::AsideAnswer::Stopped => return Err("That session isn't running any more; nothing was sent.".into()),
             aside::AsideAnswer::NotAside => {}

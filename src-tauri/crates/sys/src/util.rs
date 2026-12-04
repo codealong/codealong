@@ -90,6 +90,25 @@ pub fn mtime_ms(p: &Path) -> Option<i64> {
     Some(modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)
 }
 
+/// Content + metadata identity `(len, modified_nanos, os_file_id, tail_hash)` for a file at `p`:
+/// detects appends, truncations, atomic replacements (new inode/file index), and same-length
+/// in-place rewrites with a single open + metadata + bounded 512-byte tail hash (zero full reads).
+pub fn file_stamp(p: &Path) -> Option<(u64, u128, Option<(u64, u64)>, u64)> {
+    use std::hash::{Hash, Hasher};
+    let mut f = File::open(p).ok()?;
+    let meta = f.metadata().ok()?;
+    let len = meta.len();
+    let nanos = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    let id = crate::os::files::id(&f);
+    let tail_from = len.saturating_sub(512);
+    f.seek(SeekFrom::Start(tail_from)).ok()?;
+    let mut tail = Vec::with_capacity((len - tail_from) as usize);
+    (&mut f).take(len - tail_from).read_to_end(&mut tail).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    tail.hash(&mut h);
+    Some((len, nanos, id, h.finish()))
+}
+
 /// Reads up to `max` bytes from the start of a file, dropping a trailing partial line
 /// when the cap was hit.
 pub fn read_head(p: &Path, max: usize) -> Option<String> {
@@ -290,21 +309,21 @@ pub fn flagged_before(path: &Path, floor: u64, end: u64, markers: &[&str], flagg
     Ok(false)
 }
 
-/// Hands the whole lines in `floor..end` (both at line starts) to `visit`, last first, reading
-/// a megabyte at a time, until `visit` returns true.
-pub fn scan_lines_back(path: &Path, floor: u64, end: u64, mut visit: impl FnMut(&str) -> bool) {
-    use std::io::{Seek, SeekFrom};
+/// Fallible reverse line scan over `floor..end` (both at line starts), handing each whole line
+/// (last first) to `visit` in 1 MiB chunks until `visit` returns true. Uses `read_exact` so a
+/// concurrent truncation/shrink returns `Err(UnexpectedEof)` instead of silently skipping data.
+pub fn try_scan_lines_back(path: &Path, floor: u64, end: u64, mut visit: impl FnMut(&str) -> bool) -> std::io::Result<()> {
     const CHUNK: u64 = 1024 * 1024;
-    let Ok(mut f) = std::fs::File::open(path) else { return };
+    let mut f = std::fs::File::open(path)?;
     let mut hi = end;
     // The start of a line the last read cut off, which the next (earlier) read finishes.
     let mut carry: Vec<u8> = Vec::new();
     while hi > floor {
         let lo = hi.saturating_sub(CHUNK).max(floor);
-        let mut buf = Vec::with_capacity((hi - lo) as usize + carry.len());
-        if f.seek(SeekFrom::Start(lo)).is_err() || (&mut f).take(hi - lo).read_to_end(&mut buf).is_err() {
-            return;
-        }
+        let chunk_len = (hi - lo) as usize;
+        let mut buf = vec![0u8; chunk_len];
+        f.seek(SeekFrom::Start(lo))?;
+        f.read_exact(&mut buf)?;
         buf.extend_from_slice(&carry);
         // What comes before the first newline belongs to a line that starts in an earlier chunk.
         let whole_from = if lo == floor {
@@ -322,13 +341,20 @@ pub fn scan_lines_back(path: &Path, floor: u64, end: u64, mut visit: impl FnMut(
         for line in buf[whole_from..].split(|&b| b == b'\n').rev() {
             if let Ok(line) = std::str::from_utf8(line) {
                 if !line.is_empty() && visit(line) {
-                    return;
+                    return Ok(());
                 }
             }
         }
         carry = buf[..whole_from].to_vec();
         hi = lo;
     }
+    Ok(())
+}
+
+/// Hands the whole lines in `floor..end` (both at line starts) to `visit`, last first, reading
+/// a megabyte at a time, until `visit` returns true. Best-effort wrapper over `try_scan_lines_back`.
+pub fn scan_lines_back(path: &Path, floor: u64, end: u64, visit: impl FnMut(&str) -> bool) {
+    let _ = try_scan_lines_back(path, floor, end, visit);
 }
 
 /// Parses RFC 3339 timestamps such as `2026-09-23T14:59:54.748Z` or

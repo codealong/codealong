@@ -9,6 +9,32 @@ use serde::{Deserialize, Serialize};
 use super::{is_zero_u64, Entry, Store, UnpersistedMove, LAUNCHING_TIMEOUT_MS};
 use crate::model::{OriginHow, SessionOrigin};
 
+/// Persisted native-harness archive outcome for a `MovePhase::Transferring` leg:
+/// - `Pending`: source has not yet been archived in its native harness.
+/// - `ArchivedInHarness`: native harness archived the source (`only_here = false`).
+/// - `OnlyHere`: native harness kept the source (or has none), so Codealong archives it locally (`only_here = true`).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ArchiveState {
+    Pending,
+    ArchivedInHarness,
+    OnlyHere,
+}
+
+impl ArchiveState {
+    pub fn is_pending(self) -> bool {
+        self == Self::Pending
+    }
+
+    pub fn effective_only_here(self, fallback: bool) -> bool {
+        match self {
+            Self::ArchivedInHarness => false,
+            Self::OnlyHere => true,
+            Self::Pending => fallback,
+        }
+    }
+}
+
 /// Explicit persisted lifecycle of a destination leg in `Store::chains`:
 /// - `Launching`: unconfirmed pre-launch note before a terminal opens (`write_handoff` with
 ///   `confirmed_launch = false`). Blocks outbox dispatch (`MoveResolution::Provisional`) without
@@ -29,11 +55,14 @@ pub enum MovePhase {
         was_pinned: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         only_here: bool,
-        /// True while the departing source session still needs native harness archiving
-        /// (`Adapter::archive`) settled; cleared by `mark_handover_archived(leg_id)` once archive
-        /// completes so retrying other stores never re-spawns duplicate archive workers.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        needs_archive: bool,
+        /// Explicit native-archive outcome (`None` only when deserialized from pre-PR JSON that
+        /// lacked `archive`; upgraded in `ensure_move_ids` to `Some(ArchiveState::Pending)`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archive: Option<ArchiveState>,
+        /// Legacy `needsArchive` boolean from earlier builds; upgraded into `archive` in
+        /// `ensure_move_ids` and never serialized back.
+        #[serde(default, rename = "needsArchive", skip_serializing)]
+        legacy_needs_archive: Option<bool>,
         /// True until `begin_handover_commit` evaluates permission escalation and commits the leg
         /// for outbox routing (`MoveResolution::Provisional`); false once only ownership writes
         /// remain to finish.
@@ -45,6 +74,16 @@ pub enum MovePhase {
 }
 
 impl MovePhase {
+    pub fn transferring(was_pinned: bool, only_here: bool, archive: ArchiveState, awaiting_commit: bool) -> Self {
+        Self::Transferring {
+            was_pinned,
+            only_here: archive.effective_only_here(only_here),
+            archive: Some(archive),
+            legacy_needs_archive: None,
+            awaiting_commit,
+        }
+    }
+
     pub fn is_committed(&self) -> bool {
         matches!(self, Self::Committed)
     }
@@ -58,20 +97,38 @@ impl MovePhase {
         }
     }
 
+    fn normalized_archive(archive: Option<ArchiveState>, legacy: Option<bool>, only_here: bool) -> ArchiveState {
+        if let Some(a) = archive {
+            return a;
+        }
+        match legacy {
+            Some(false) => if only_here { ArchiveState::OnlyHere } else { ArchiveState::ArchivedInHarness },
+            Some(true) | None => ArchiveState::Pending,
+        }
+    }
+
     /// Monotonically advances `self` toward `Committed`, preserving transfer flags when merging
-    /// two `Transferring` states (`needs_archive` and `awaiting_commit` clear once settled).
+    /// two `Transferring` states (`archive` settles monotonically from `Pending` to its recorded
+    /// `ArchivedInHarness` or `OnlyHere` outcome, and `awaiting_commit` clears once settled).
     pub(super) fn advance_to(&mut self, next: MovePhase) -> bool {
         if let (
-            Self::Transferring { was_pinned, only_here, needs_archive, awaiting_commit },
-            Self::Transferring { was_pinned: nw, only_here: no, needs_archive: narch, awaiting_commit: na },
+            Self::Transferring { was_pinned, only_here, archive, legacy_needs_archive, awaiting_commit },
+            Self::Transferring { was_pinned: nw, only_here: no, archive: narch, legacy_needs_archive: nleg, awaiting_commit: na },
         ) = (&mut *self, next)
         {
-            let before = (*was_pinned, *only_here, *needs_archive, *awaiting_commit);
+            let before = (*was_pinned, *only_here, *archive, *legacy_needs_archive, *awaiting_commit);
+            let cur_a = Self::normalized_archive(*archive, *legacy_needs_archive, *only_here);
+            let next_a = Self::normalized_archive(narch, nleg, no);
+            let merged_a = match (cur_a, next_a) {
+                (ArchiveState::Pending, other) => other,
+                (settled, _) => settled,
+            };
             *was_pinned |= nw;
-            *only_here |= no;
-            *needs_archive &= narch;
+            *archive = Some(merged_a);
+            *legacy_needs_archive = None;
+            *only_here = merged_a.effective_only_here(*only_here || no);
             *awaiting_commit &= na;
-            return (*was_pinned, *only_here, *needs_archive, *awaiting_commit) != before;
+            return (*was_pinned, *only_here, *archive, *legacy_needs_archive, *awaiting_commit) != before;
         }
         if next.rank() > self.rank() {
             *self = next;
@@ -222,14 +279,39 @@ pub struct PendingHandover {
 pub struct ResolvedHandover {
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub leg_id: u64,
+    /// Chain index in `Store::chains` so the engine drains each chain's transfers strictly in order.
+    #[serde(skip)]
+    pub chain_idx: usize,
     pub from: String,
     pub copy: String,
+    /// Current active head of this chain (`chain.legs.last().key`); equals `copy` in normal order,
+    /// or the newest head if a later leg already landed so lagging writes never strand on dead legs.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub head: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub was_pinned: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub only_here: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub needs_archive: bool,
+    #[serde(default = "default_pending_archive")]
+    pub archive: ArchiveState,
+}
+
+fn default_pending_archive() -> ArchiveState {
+    ArchiveState::Pending
+}
+
+impl ResolvedHandover {
+    pub fn effective_target(&self) -> &str {
+        if self.head.is_empty() { &self.copy } else { &self.head }
+    }
+
+    pub fn needs_archive(&self) -> bool {
+        self.archive.is_pending()
+    }
+
+    pub fn effective_only_here(&self) -> bool {
+        self.archive.effective_only_here(self.only_here)
+    }
 }
 
 
@@ -271,6 +353,14 @@ impl Store {
                         leg.phase = MovePhase::Launching;
                     }
                 }
+                if let MovePhase::Transferring { only_here, archive, legacy_needs_archive, .. } = &mut leg.phase {
+                    if archive.is_none() {
+                        let resolved = MovePhase::normalized_archive(*archive, *legacy_needs_archive, *only_here);
+                        *archive = Some(resolved);
+                        *legacy_needs_archive = None;
+                        *only_here = resolved.effective_only_here(*only_here);
+                    }
+                }
                 if !leg.unpersisted && leg.id == 0 {
                     let id = self.alloc_move_id();
                     self.chains[ci].legs[li].id = id;
@@ -278,7 +368,7 @@ impl Store {
             }
         }
         for h in legacy_handovers {
-            let phase = MovePhase::Transferring { was_pinned: h.was_pinned, only_here: true, needs_archive: true, awaiting_commit: true };
+            let phase = MovePhase::transferring(h.was_pinned, true, ArchiveState::Pending, true);
             if let Some(chain) = self.chains.iter_mut().rev().find(|c| {
                 c.legs.len() >= 2 && c.legs[c.legs.len() - 2].key == h.from && c.legs[c.legs.len() - 1].key == h.copy
             }) {
@@ -290,28 +380,81 @@ impl Store {
     }
 
     /// All persisted move legs whose launch is confirmed and whose ownership handover has not yet
-    /// completed (`MovePhase::Transferring`), in chronological order.
+    /// completed (`MovePhase::Transferring`), grouped by chain in chronological chain order.
     pub fn pending_handovers(&self) -> Vec<ResolvedHandover> {
         let mut out = Vec::new();
-        for c in &self.chains {
+        for (ci, c) in self.chains.iter().enumerate() {
+            let head = c.legs.last().map(|l| l.key.clone()).unwrap_or_default();
             for i in 1..c.legs.len() {
                 let dst = &c.legs[i];
                 if dst.unpersisted {
                     continue;
                 }
-                if let MovePhase::Transferring { was_pinned, only_here, needs_archive, .. } = dst.phase {
+                if let MovePhase::Transferring { was_pinned, only_here, archive, legacy_needs_archive, .. } = dst.phase {
+                    let resolved = MovePhase::normalized_archive(archive, legacy_needs_archive, only_here);
                     out.push(ResolvedHandover {
                         leg_id: dst.id,
+                        chain_idx: ci,
                         from: c.legs[i - 1].key.clone(),
                         copy: dst.key.clone(),
+                        head: head.clone(),
                         was_pinned,
-                        only_here,
-                        needs_archive,
+                        only_here: resolved.effective_only_here(only_here),
+                        archive: resolved,
                     });
                 }
             }
         }
         out
+    }
+
+    /// Whether `key`'s latest leg in `Store::chains` is still an unconfirmed `MovePhase::Launching`
+    /// pre-launch note (used to avoid synthesizing stopped closed copies before a terminal opens).
+    pub fn is_launching_key(&self, key: &str) -> bool {
+        self.latest_chain_for(key)
+            .and_then(|c| c.legs.iter().rev().find(|l| l.key == key))
+            .is_some_and(|l| l.phase == MovePhase::Launching)
+    }
+
+    /// Latest durable leg ID and its normalized `ArchiveState` matching `(from -> to)` in
+    /// `Store::chains` (returns `None` when not persisted yet or already `Committed`).
+    pub fn latest_leg_archive_state(&self, from: &str, to: &str) -> Option<(u64, ArchiveState)> {
+        for c in self.chains.iter().rev() {
+            for i in (1..c.legs.len()).rev() {
+                let dst = &c.legs[i];
+                if !dst.unpersisted && dst.id > 0 && c.legs[i - 1].key == from && dst.key == to {
+                    let state = match dst.phase {
+                        MovePhase::Transferring { only_here, archive, legacy_needs_archive, .. } => {
+                            MovePhase::normalized_archive(archive, legacy_needs_archive, only_here)
+                        }
+                        MovePhase::Launching => ArchiveState::Pending,
+                        MovePhase::Committed => ArchiveState::ArchivedInHarness,
+                    };
+                    return Some((dst.id, state));
+                }
+            }
+        }
+        None
+    }
+
+    /// Departure and revisit context for exact leg `leg_id`: returns
+    /// `(recorded_from_skips, from_revisited_after, to_revisited_after)` so replaying an earlier
+    /// leg never overwrites its departure evidence or uses a later revisit's mode.
+    pub fn leg_escalation_context(&self, leg_id: u64) -> Option<(Option<bool>, bool, bool)> {
+        for c in self.chains.iter().rev() {
+            if let Some(idx) = c.legs.iter().position(|l| l.id == leg_id) {
+                if idx < 1 {
+                    return None;
+                }
+                let src = &c.legs[idx - 1];
+                let dst = &c.legs[idx];
+                let after = &c.legs[idx + 1..];
+                let from_revisited = after.iter().any(|l| l.key == src.key);
+                let to_revisited = after.iter().any(|l| l.key == dst.key);
+                return Some((dst.from_skips, from_revisited, to_revisited));
+            }
+        }
+        None
     }
 
     /// Whether any persisted move leg still needs ownership handover (`MovePhase::Transferring`).
@@ -331,11 +474,12 @@ impl Store {
 
     /// Reconciles persisted `MovePhase::Launching` legs after a server stop between pre-launch
     /// note and `confirm_handoff`:
-    /// - If `copy_exists(&copy)` is true (the terminal opened and created the copy), promotes the
-    ///   leg to `MovePhase::Transferring { needs_archive: true, awaiting_commit: true }` so
-    ///   handover finishes.
-    /// - Otherwise, once `now - leg.at > LAUNCHING_TIMEOUT_MS`, rolls back the unlaunched copy
-    ///   while preserving the source leg's durable anchor so held mail unblocks.
+    /// - If `copy_exists(&copy)` is true (independent launch evidence on the board), promotes the
+    ///   leg to `MovePhase::Transferring { archive: Pending, awaiting_commit: true }` so handover
+    ///   finishes.
+    /// - Otherwise, once `now - leg.at > LAUNCHING_TIMEOUT_MS`, rolls back ONLY an unconfirmed
+    ///   chain tail (`i + 1 == chain.legs.len()`) with no dependent leg, preserving the source
+    ///   leg's durable anchor and only removing `sessions`/`kept` when no other leg uses that key.
     pub fn reconcile_launching(&mut self, copy_exists: impl Fn(&str) -> bool, now: i64) -> bool {
         self.ensure_move_ids();
         let mut changed = false;
@@ -346,25 +490,26 @@ impl Store {
                     continue;
                 }
                 if copy_exists(&chain.legs[i].key) {
-                    chain.legs[i].phase = MovePhase::Transferring { was_pinned: false, only_here: false, needs_archive: true, awaiting_commit: true };
+                    chain.legs[i].phase = MovePhase::transferring(false, false, ArchiveState::Pending, true);
                     changed = true;
-                } else if now - chain.legs[i].at > LAUNCHING_TIMEOUT_MS {
-                    let removed = chain.legs.remove(i);
-                    if i == chain.legs.len() {
-                        if let Some(prev) = chain.legs.last_mut() {
-                            prev.seen_through = None;
-                        }
+                } else if i + 1 == chain.legs.len() && now - chain.legs[i].at > LAUNCHING_TIMEOUT_MS {
+                    let removed = chain.legs.pop().unwrap();
+                    if let Some(prev) = chain.legs.last_mut() {
+                        prev.seen_through = None;
                     }
                     expired_keys.push(removed.key);
                     changed = true;
                 }
             }
         }
-        for key in expired_keys {
-            self.sessions.remove(&key);
-            self.kept.remove(&key);
-        }
         self.chains.retain(|c| !c.legs.is_empty());
+        for key in expired_keys {
+            let still_referenced = self.chains.iter().any(|c| c.legs.iter().any(|l| l.key == key));
+            if !still_referenced {
+                self.sessions.remove(&key);
+                self.kept.remove(&key);
+            }
+        }
         changed
     }
 
@@ -423,6 +568,9 @@ impl Store {
                     }
                 }
             }
+            // Exact leg ID was requested but is absent from this snapshot: defer instead of
+            // falling through to endpoint-based insertion and duplicating a chain.
+            return (false, None);
         }
         self.record_move_inner(from, to, at, seen_through, escalates, from_skips, phase, true)
     }
@@ -441,15 +589,18 @@ impl Store {
         self.record_move_with_source_phase(None, from, to, at, seen_through, escalates, from_skips, MovePhase::Committed).0
     }
 
-    /// Records that native harness archiving completed for `leg_id` (`needs_archive = false`) so
-    /// retrying other ownership stores never spawns a duplicate archive worker.
-    pub fn mark_handover_archived_leg(&mut self, leg_id: u64) -> bool {
+    /// Records the native-harness archive outcome (`ArchivedInHarness` or `OnlyHere`) on `leg_id`
+    /// and aligns `only_here` with it so the next completion pass preserves the exact visibility.
+    pub fn mark_handover_archived_leg(&mut self, leg_id: u64, state: ArchiveState) -> bool {
         self.ensure_move_ids();
         for chain in self.chains.iter_mut().rev() {
             if let Some(leg) = chain.legs.iter_mut().find(|l| l.id == leg_id) {
-                if let MovePhase::Transferring { needs_archive, .. } = &mut leg.phase {
-                    if *needs_archive {
-                        *needs_archive = false;
+                if let MovePhase::Transferring { only_here, archive, legacy_needs_archive, .. } = &mut leg.phase {
+                    let cur = MovePhase::normalized_archive(*archive, *legacy_needs_archive, *only_here);
+                    if cur.is_pending() && !state.is_pending() {
+                        *archive = Some(state);
+                        *legacy_needs_archive = None;
+                        *only_here = state.effective_only_here(*only_here);
                         return true;
                     }
                 }
@@ -592,6 +743,20 @@ impl Store {
         if allocate_durable {
             self.ensure_move_ids();
         }
+        // 0. Exact durable leg ID (from replaying an existing leg whose disk write failed):
+        // update ONLY that exact leg in place; if absent from this snapshot, defer instead of
+        // falling through to endpoint insertion and fabricating a second chain.
+        if let Some(id) = m.existing_leg_id {
+            for chain in self.chains.iter_mut().rev() {
+                if let Some(idx) = chain.legs.iter().position(|l| l.id == id && l.key == m.to) {
+                    if idx >= 1 && chain.legs[idx - 1].key == m.from {
+                        let (left, right) = chain.legs.split_at_mut(idx);
+                        return backfill_leg_pair(&mut left[idx - 1], &mut right[0], m.seen_through, m.escalates, m.from_skips, m.phase);
+                    }
+                }
+            }
+            return false;
+        }
         // 1. Exact occurrence match: either the chain's TAIL is `(from -> to)` and provisional/same
         // timestamp, or an interior occurrence has the exact same `(from, to, at)`. Never match an
         // older committed `A -> B` when a newer `A -> B` commit failed after `A -> B -> A`!
@@ -702,13 +867,22 @@ impl Store {
         self.current_leg_id_checked(key).unwrap_or(0)
     }
 
-    /// Durable `MoveLeg::id` of the earliest occurrence of `key` in its latest chain that precedes
-    /// an occurrence of `target` (used to migrate legacy `held-messages.json` entries carrying
-    /// `deferredTo`).
+    /// Durable `MoveLeg::id` of the earliest occurrence of `key` in its latest chain that is
+    /// followed by an occurrence of `target` (used to migrate legacy `held-messages.json` entries
+    /// carrying `deferredTo`, including return hops like `to: B, deferredTo: A` on `A -> B -> A`).
     pub fn leg_id_before_target(&self, key: &str, target: &str) -> Option<u64> {
         let chain = self.latest_chain_for(key)?;
-        let target_idx = chain.legs.iter().position(|l| l.key == target)?;
-        chain.legs[..target_idx].iter().find(|l| l.key == key && !l.unpersisted && l.id > 0).map(|l| l.id)
+        chain
+            .legs
+            .iter()
+            .enumerate()
+            .find(|&(i, l)| {
+                l.key == key
+                    && !l.unpersisted
+                    && l.id > 0
+                    && chain.legs[i + 1..].iter().any(|later| later.key == target)
+            })
+            .map(|(_, l)| l.id)
     }
 
     /// Durable `MoveLeg::id` corresponding to a legacy vector index `idx` on `key`'s chain (used
