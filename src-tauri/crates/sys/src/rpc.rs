@@ -502,6 +502,8 @@ pub struct Link {
     fail_next_abort: AtomicBool,
     #[cfg(any(test, feature = "in-tests"))]
     hold_reaper: AtomicBool,
+    #[cfg(any(test, feature = "in-tests"))]
+    after_discard_stdin_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// A child process and the way to it. Dropping it kills the process and reaps it (unless handed
@@ -777,6 +779,8 @@ impl Client {
             fail_next_abort: AtomicBool::new(false),
             #[cfg(any(test, feature = "in-tests"))]
             hold_reaper: AtomicBool::new(false),
+            #[cfg(any(test, feature = "in-tests"))]
+            after_discard_stdin_hook: Mutex::new(None),
         });
         // Ends when stderr does, which the reader below waits for.
         let said = stderr.map(|stderr| {
@@ -917,6 +921,8 @@ impl Client {
             fail_next_abort: AtomicBool::new(false),
             #[cfg(any(test, feature = "in-tests"))]
             hold_reaper: AtomicBool::new(false),
+            #[cfg(any(test, feature = "in-tests"))]
+            after_discard_stdin_hook: Mutex::new(None),
         });
         spawn_reader(link.clone(), stdout, unread, None, on);
         Ok((Client { link }, receivers))
@@ -1023,11 +1029,9 @@ impl Client {
             resume_reader(stdout, unread);
             return None;
         };
-        // No more writes from this process; the dup'd `stdin_fd` keeps the pipe open.
-        stdin_guard.discard();
-        drop(stdin_guard);
-        drop(stdout);
-        self.ending.store(true, Ordering::SeqCst);
+        // Publish `handed_out` + `Owner::HandedOut` BEFORE discarding `stdin` so no concurrent
+        // observer (e.g. an overlay `Working` scan checking `is_writable() || is_handed_out()`)
+        // can observe `!is_writable() && !is_handed_out()` in the gap after `stdin_guard.discard()`.
         let cleanup = {
             let mut owner = lock(&self.child);
             let cleanup = owner.export_cleanup_state(self.pid, &self.workers_verified);
@@ -1035,6 +1039,15 @@ impl Client {
             *owner = Owner::HandedOut;
             cleanup
         };
+        // No more writes from this process; the dup'd `stdin_fd` keeps the pipe open.
+        stdin_guard.discard();
+        drop(stdin_guard);
+        drop(stdout);
+        #[cfg(any(test, feature = "in-tests"))]
+        if let Some(hook) = lock(&self.after_discard_stdin_hook).take() {
+            hook();
+        }
+        self.ending.store(true, Ordering::SeqCst);
         {
             let mut slot = lock(&self.hand_over_slot.state);
             *slot = HandOverState::Committed;
@@ -1309,6 +1322,12 @@ impl Link {
     #[doc(hidden)]
     pub fn set_hold_reaper(&self, hold: bool) {
         self.hold_reaper.store(hold, Ordering::SeqCst);
+    }
+
+    #[cfg(any(test, feature = "in-tests"))]
+    #[doc(hidden)]
+    pub fn set_after_discard_stdin_hook(&self, hook: impl FnOnce() + Send + 'static) {
+        *lock(&self.after_discard_stdin_hook) = Some(Box::new(hook));
     }
 
     /// Immediately kills an unusable transport (e.g. broken stdin or early stdout EOF while the

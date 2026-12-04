@@ -828,6 +828,11 @@ fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, 
                 clear_active_idle_dispatch_for_turn(&claim.key, &turn);
                 (stopped_before_send, mark, keep_cut_queue, suppress_err) = detach_running_turn(h, turn, waiting, verified, preserve_cut_queue, now);
             }
+            if !verified && was_autonomous && !matches!(mark, Some((_, TurnMark::Paused(_)))) {
+                let (bid, bat) = super::apply_recovery_block(h, now);
+                mark = Some((bid, TurnMark::Paused(bat)));
+                (keep_cut_queue, suppress_err) = (false, true);
+            }
             let timed_out = h.superseded.take().and_then(|s| s.timed_out_steer_id());
             h.set_phase(Phase::Idle);
             (h.prompt_id, h.since) = (None, now);
@@ -1006,6 +1011,38 @@ pub(super) fn collect_final_recovered(
             upsert(&mut recovered, snap);
         }
     }
+    // Apply suppression uniformly across EVERY source (including cached `UNFLUSHED_QUEUES`
+    // snapshots for unclaimed cold workers that received a form/pause during `session/resume`):
+    // strip runnable work/switches while preserving user drafts and turn marks.
+    let scrub_keys: HashSet<String> = {
+        let st = state();
+        recovered
+            .iter()
+            .filter(|q| {
+                suppressed.contains(&q.key)
+                    || st.sessions.get(&q.key).is_some_and(|h| {
+                        !h.permissions.is_empty()
+                            || h.autonomous_busy
+                            || h.unflushed_pause.is_some()
+                            || (h.cut_off.is_none() && h.not_cut_off.is_some())
+                    })
+            })
+            .map(|q| q.key.clone())
+            .collect()
+    };
+    recovered.retain_mut(|q| {
+        if !scrub_keys.contains(&q.key) {
+            return true;
+        }
+        let mut drained = std::mem::take(&mut q.priority_next);
+        drained.append(&mut q.queue);
+        queue::return_from(&mut q.returned, drained);
+        q.priority_next_ids.clear();
+        q.dispatch_idle_priority = false;
+        (q.pending_model, q.pending_effort, q.after_prompt_model_id, q.after_prompt_effort_id) = (None, None, None, None);
+        (q.after_prompt_model, q.after_prompt_effort, q.fallback_model, q.fallback_effort, q.turn_switch_err) = (None, None, None, None, None);
+        !q.returned.is_empty() || q.pending_turn_mark.is_some() || q.clear_turn_began.is_some()
+    });
     recovered
 }
 
@@ -1341,7 +1378,7 @@ pub(in crate::acp) fn on_close_finished(key: &str) {
         let close = if matches!(action, IdleAction::None)
             && !map.contains_key(key)
             && st.sessions.get(key).is_some_and(|h| {
-                !h.running && !h.autonomous_busy && h.permissions.is_empty() && h.cancelling == 0 && !h.teardown.is_active() && h.close_after_turn
+                !h.running && h.loading == 0 && !h.autonomous_busy && h.permissions.is_empty() && h.cancelling == 0 && !h.teardown.is_active() && h.close_after_turn
             })
         {
             if let Some(h) = st.sessions.get_mut(key) {

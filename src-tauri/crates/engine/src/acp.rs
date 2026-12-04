@@ -1694,7 +1694,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 } else {
                     h.set_phase(Phase::Idle);
                     (h.turn, h.since, h.inherited_switch, h.succeeded_switch) = (None, now, (None, None), (None, None));
-                    let should_close = h.cancelling == 0 && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn);
+                    let should_close = h.cancelling == 0 && !h.autonomous_busy && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn);
                     let close = if should_close { release::claim_close(&mut st, &key) } else { None };
                     let dispatch = handover::defer_blocked_turn_followup(&mut st, &key, promo_blocked);
                     (None, close, dispatch)
