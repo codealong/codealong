@@ -1095,7 +1095,7 @@ pub(in crate::acp) fn recover_timed_out_handoff(
             let began = h.since;
             let now = crate::util::now_ms();
             let prev_res = outcome.into_result();
-            let _ = super::super::finish_turn_fields(h, new_turn, &prev_res, false, Some(began), None, now);
+            let _ = super::super::finish_turn_fields(h, new_turn, &prev_res, false, Some(began), now);
             (h.running, h.turn, h.since) = (false, None, now);
             return Some(began);
         }
@@ -1142,7 +1142,7 @@ pub(in crate::acp) fn settle_timed_out_delivered_handoff(
         if h.running && h.turn.as_ref().is_some_and(|t| t.is(new_turn)) {
             let began = h.since;
             let now = crate::util::now_ms();
-            let _ = super::super::finish_turn_fields(h, new_turn, &Ok(v.clone()), false, Some(began), None, now);
+            let _ = super::super::finish_turn_fields(h, new_turn, &Ok(v.clone()), false, Some(began), now);
             (h.running, h.turn, h.superseded, h.since) = (false, None, None, now);
             return Some(began);
         }

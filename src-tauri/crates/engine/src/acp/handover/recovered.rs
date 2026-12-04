@@ -11,8 +11,10 @@ use serde::{Deserialize, Serialize};
 use super::merge_returned;
 use crate::acp::options::{AfterPromptSwitch, BoundSwitch};
 use crate::acp::release::TearDown;
-use crate::acp::{notify, queue, remember, state, Agent, Change, Claim, HeldPrompt, Hosted, State, TurnMark};
+use crate::acp::{current, notify, queue, remember, state, steer, Activity, Agent, Change, Claim, HeldPrompt, Hosted, State, TurnMark};
 use crate::model::QueuedMessage;
+use crate::rpc;
+use crate::util::now_ms;
 
 /// Queue recovery snapshot carried across `exec` in `serve.rs::Handover` when a steering rollback
 /// or queue persistence write couldn't flush to `hosted.json` before handover finished. Built from
@@ -582,6 +584,172 @@ pub(super) fn resume_unblocked_idle_dispatches_with(account: &str, notify_ready:
     n
 }
 
+/// Captures a session's activity kind, active turn claim, and autonomous flag atomically under
+/// `state()` so detach, persistence, and handover recovery agree on one record.
+pub(super) struct DetachClaim {
+    key: String,
+    turn: Option<Claim>,
+    was_autonomous: bool,
+    activity: Activity,
+}
+
+struct DetachOutcome {
+    key: String,
+    mark: Option<(i64, TurnMark)>,
+    queue_changed: bool,
+    suppress_recovery: bool,
+}
+
+fn claim_detach(key: String, h: &mut Hosted) -> DetachClaim {
+    DetachClaim { key, turn: h.turn.take(), was_autonomous: h.autonomous_busy, activity: h.activity() }
+}
+
+/// Claims adapter and session detach records under `state()` before aborting a skipped adapter
+/// during handover so waking RPC waiters cannot mutate or drain state ahead of detach.
+pub(super) fn claim_for_handover_abort(account: &str, link: &rpc::Link) -> Option<Vec<DetachClaim>> {
+    let mut st = state();
+    if !current(&st, account, link) {
+        return None;
+    }
+    st.agents.remove(account);
+    Some(
+        st.sessions
+            .iter_mut()
+            .filter(|(_, h)| h.account == account && (h.loaded || h.held))
+            .map(|(k, h)| claim_detach(k.clone(), h))
+            .collect(),
+    )
+}
+
+/// Completes detaching `claimed` sessions after a skipped adapter aborts during handover,
+/// persisting turn/queue changes and returning keys whose pre-detach idle snapshots must be
+/// suppressed (e.g. an unanswered permission/form was discarded or a recovery block was recorded).
+pub(super) fn finish_handover_abort(claimed: Vec<DetachClaim>, verified: bool, preserve_cut_queue: bool) -> HashSet<String> {
+    let mut suppressed = HashSet::new();
+    let detached: Vec<_> = {
+        let mut st = state();
+        claimed
+            .into_iter()
+            .filter_map(|c| st.sessions.get_mut(&c.key).map(|h| let_go_session_with_turn(h, c, verified, preserve_cut_queue)))
+            .map(|o| {
+                if o.suppress_recovery {
+                    suppressed.insert(o.key.clone());
+                }
+                (o.key, o.mark, o.queue_changed)
+            })
+            .collect()
+    };
+    remember::persist_let_go(detached);
+    notify(Change::Board);
+    suppressed
+}
+
+/// Forgets the account's process and stops its sessions, returning `(key, turn_mark, queue_changed)`.
+pub(in crate::acp) fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<(i64, TurnMark)>, bool)> {
+    let verified = st.agents.get(account).is_none_or(|a| a.client.workers_verified());
+    st.agents.remove(account);
+    st.sessions
+        .iter_mut()
+        .filter(|(_, h)| h.account == account && (h.loaded || h.held))
+        .map(|(k, h)| {
+            let c = claim_detach(k.clone(), h);
+            let o = let_go_session_with_turn(h, c, verified, false);
+            (o.key, o.mark, o.queue_changed)
+        })
+        .collect()
+}
+
+fn detach_running_turn(h: &mut Hosted, turn: Claim, waiting: bool, verified: bool, preserve: bool, now: i64) -> (bool, Option<(i64, TurnMark)>, bool, bool) {
+    if turn.stop() {
+        if let Some(cut) = h.recovering_cut.take() {
+            (h.cut_off, h.cut_off_shown, h.claimed_cut, h.claimed_cut_turn, h.carry_on_aborted) = (Some(cut), None, None, None, true);
+        }
+        return (true, None, false, false);
+    }
+    if !waiting && !turn.is_cancelled() && !turn.is_settled() {
+        if verified {
+            h.recovering_cut = None;
+            (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (Some(h.since), None, None, None, None);
+            return (false, preserve.then_some((h.since, TurnMark::Active)), preserve, false);
+        }
+        let (bid, bat) = super::apply_recovery_block(h, now);
+        return (false, Some((bid, TurnMark::Paused(bat))), false, true);
+    }
+    let mark = turn.is_settled().then_some((h.since, TurnMark::Done));
+    h.recovering_cut = None;
+    if verified && preserve && !waiting && !turn.is_cancelled() && turn.is_settled_ok() {
+        return (false, mark, true, true);
+    }
+    h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now)));
+    (false, mark, false, false)
+}
+
+fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, preserve_cut_queue: bool) -> DetachOutcome {
+    let was_autonomous = claim.was_autonomous || h.autonomous_busy;
+    let activity = if claim.activity == Activity::Idle { h.activity() } else { claim.activity };
+    (h.loaded, h.held, h.close_after_turn, h.autonomous_busy, h.autonomous_at) = (false, false, false, false, 0);
+    let waiting = !h.permissions.is_empty();
+    let (mut stopped_before_send, mut mark, mut keep_cut_queue) = (false, None, false);
+    let mut queue_changed = h.unflushed_queue | remember::has_unflushed_queue(&claim.key) | steer::flush_steer_recovery(h);
+    let timed_out_steer_id = match activity {
+        Activity::PromptTurn => {
+            let (now, mut suppress_err) = (now_ms(), false);
+            if let Some(turn) = claim.turn {
+                clear_active_idle_dispatch_for_turn(&claim.key, &turn);
+                (stopped_before_send, mark, keep_cut_queue, suppress_err) = detach_running_turn(h, turn, waiting, verified, preserve_cut_queue, now);
+            }
+            let timed_out = h.superseded.take().and_then(|s| s.timed_out_steer_id());
+            (h.prompt_id, h.running, h.since) = (None, false, now);
+            if !suppress_err {
+                h.error = Some("Its agent stopped.".into());
+            }
+            timed_out
+        }
+        Activity::SwitchWorker | Activity::Idle => {
+            if activity == Activity::SwitchWorker {
+                if let Some(t) = claim.turn {
+                    clear_active_idle_dispatch_for_turn(&claim.key, &t);
+                    t.stop();
+                }
+                (h.prompt_id, h.running) = (None, false);
+            }
+            let not_blocked = h.unflushed_pause.is_none() && (h.cut_off.is_some() || h.not_cut_off.is_none());
+            if !verified && (h.cut_off.is_some() || was_autonomous) {
+                let (bid, bat) = super::apply_recovery_block(h, now_ms());
+                mark = Some((bid, TurnMark::Paused(bat)));
+            } else if verified && preserve_cut_queue && !waiting && not_blocked {
+                keep_cut_queue = true;
+            }
+            h.superseded.take().and_then(|s| s.timed_out_steer_id())
+        }
+    };
+    h.permissions.clear();
+    let keep_work = keep_cut_queue || (!h.running && !was_autonomous && !waiting && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_waiting_idle_dispatch(&claim.key));
+    if !keep_work && stopped_before_send {
+        queue_changed |= queue::return_all(h).0;
+    } else {
+        if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.is_none()) {
+            h.starting_prompt = None;
+        }
+        queue_changed |= if keep_work { !h.queue.is_empty() || !h.priority_next.is_empty() } else { queue::return_waiting(h).0 };
+    }
+    if let Some(steer_id) = timed_out_steer_id {
+        queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None);
+    }
+    let (inh_m, inh_e) = std::mem::take(&mut h.inherited_switch);
+    (h.inherited_applying, h.switch_worker, h.idle_switch_target) = (false, false, (None, None));
+    if keep_work {
+        (h.pending_model, h.pending_effort) = (h.pending_model.take().or(inh_m), h.pending_effort.take().or(inh_e));
+        if keep_cut_queue && h.cut_off.is_none() && has_idle_work(h) {
+            h.dispatch_idle = true;
+        }
+    } else {
+        (h.pending_model, h.pending_effort, h.after_prompt_switch, h.turn_switch_err) = (None, None, None, None);
+    }
+    let suppress_recovery = waiting || h.unflushed_pause.is_some() || h.cut_off.is_some() || h.not_cut_off.is_some() || (was_autonomous && !keep_work);
+    DetachOutcome { key: claim.key, mark, queue_changed, suppress_recovery }
+}
+
 /// Captures idle queued work / switches on every skipped account BEFORE draining unwritable
 /// adapters so `let_go` does not discard queued non-user prompts or pending switches even if a
 /// skipped adapter becomes unwritable after this snapshot.
@@ -597,6 +765,7 @@ pub(super) fn snapshot_skipped_idle(sync: &remember::SyncGuard, skipped_accounts
                 skipped_accounts.contains(&h.account)
                     && !handed_live.contains(*k)
                     && !h.autonomous_busy
+                    && h.permissions.is_empty()
                     && ((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h)) || has_uncommitted_pickup(h))
             })
             .map(|(k, _)| k.clone())
@@ -614,6 +783,7 @@ pub(super) fn collect_final_recovered(
     handed_live: &HashSet<String>,
     skipped_accounts: &HashSet<String>,
     pre_detach_idle: Vec<HandedRecoveredQueue>,
+    suppressed: &HashSet<String>,
 ) -> Vec<HandedRecoveredQueue> {
     let mut recovered: Vec<HandedRecoveredQueue> = remember::snapshot_unflushed_queues(pick).into_iter().filter(|q| !handed_live.contains(&q.key)).collect();
     let active_idle: HashMap<String, u64> = mark_active_idle_for_handover(pick, handed_live).into_iter().collect();
@@ -625,6 +795,7 @@ pub(super) fn collect_final_recovered(
                 pick(&h.account)
                     && !handed_live.contains(*k)
                     && !h.autonomous_busy
+                    && h.permissions.is_empty()
                     && (((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h))
                         && (h.dispatch_idle || skipped_accounts.contains(&h.account) || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg)))
                         || super::has_uncommitted_pickup(h)
@@ -640,8 +811,10 @@ pub(super) fn collect_final_recovered(
             list.push(snap);
         }
     };
+    let mut post_detach_live = HashSet::new();
     for key in idle_keys {
         if let Some(snap) = remember::snapshot_live_idle_dispatch_locked(sync, &key) {
+            post_detach_live.insert(key);
             upsert(&mut recovered, snap);
         }
     }
@@ -649,7 +822,11 @@ pub(super) fn collect_final_recovered(
         let st = state();
         pre_detach_idle
             .iter()
-            .filter(|snap| st.sessions.get(&snap.key).is_some_and(|h| h.unflushed_pause.is_some() || h.cut_off.is_some() || h.not_cut_off.is_some()))
+            .filter(|snap| {
+                suppressed.contains(&snap.key)
+                    || post_detach_live.contains(&snap.key)
+                    || st.sessions.get(&snap.key).is_some_and(|h| h.unflushed_pause.is_some() || h.cut_off.is_some() || h.not_cut_off.is_some())
+            })
             .map(|snap| snap.key.clone())
             .collect()
     };

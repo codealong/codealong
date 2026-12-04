@@ -258,7 +258,7 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
     let existing_mark = pending_turn_mark(key);
     let st = state();
     st.sessions.get(key).map(|h| {
-        let has_pickup_prompt = h.running && !h.switch_worker && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
+        let has_pickup_prompt = h.in_prompt_turn() && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
         let (model, effort, after_model_id, after_model, after_effort_id, after_effort) = if has_pickup_prompt {
             let pickup_id = h.starting_prompt.as_ref().map(|s| s.msg.id.clone());
             let (after_m_id, after_m) = match h.pending_model.clone() {
@@ -277,7 +277,7 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
             };
             (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), after_m_id, after_m, after_e_id, after_e)
         } else {
-            let after = (!h.running || h.switch_worker).then(|| h.after_prompt_switch.as_ref()).flatten();
+            let after = (!h.in_prompt_turn()).then(|| h.after_prompt_switch.as_ref()).flatten();
             let (after_m_id, after_m) = match after.and_then(|a| a.model_target()) {
                 Some((pid, m)) => (Some(pid.to_string()), Some(m.to_string())),
                 None => (None, None),
@@ -476,7 +476,7 @@ pub(super) fn note_turn(key: &str, began: i64, mark: TurnMark) {
 /// newer turn has begun.
 pub(super) fn sync_turn(key: &str, began: i64) {
     let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((account, id, mark, path)) = state().sessions.get(key).filter(|h| h.remembered && h.running && h.since == began).and_then(|h| {
+    let Some((account, id, mark, path)) = state().sessions.get(key).filter(|h| h.remembered && h.in_prompt_turn() && h.since == began).and_then(|h| {
         let active = !h.turn.as_ref().is_some_and(Claim::is_cancelled) && h.permissions.iter().all(|p| p.answering);
         let mark = if active { TurnMark::Active } else { TurnMark::Paused(now_ms()) };
         Some((h.account.clone(), h.id.clone(), mark, hosted_file_of(h)?))
