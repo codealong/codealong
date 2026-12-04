@@ -287,6 +287,10 @@ impl crate::harness::Adapter for ClaudeCode {
         mode::starts_skipping_permissions(&account.home_path(), cwd, &mode::words(account.command.as_deref().unwrap_or("")))
     }
 
+    fn unconditionally_skips_permissions(&self, account: &AccountCfg, _place: crate::start::Place) -> bool {
+        mode::launcher_skips_permissions(&mode::words(account.command.as_deref().unwrap_or("")))
+    }
+
     fn conversation_after(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, after: u64) -> anyhow::Result<Page> {
         match record(self, ctx, s) {
             // A prompt with nothing back for it may have been taken back since it was read, so it

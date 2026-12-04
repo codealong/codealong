@@ -756,6 +756,57 @@ impl crate::harness::Adapter for Codex {
         effective_sandbox.as_deref() == Some("danger-full-access")
     }
 
+    fn unconditionally_skips_permissions(&self, account: &AccountCfg, _place: crate::start::Place) -> bool {
+        let Some(cmd) = account.command.as_deref() else { return false };
+        let mut words = cmd.split_whitespace();
+        while let Some(w) = words.next() {
+            if matches!(w, "--dangerously-bypass-approvals-and-sandbox" | "--yolo") {
+                return true;
+            }
+            if let Some(s) = w.strip_prefix("--sandbox=").or_else(|| w.strip_prefix("-s=")) {
+                if s == "danger-full-access" {
+                    return true;
+                }
+            } else if matches!(w, "--sandbox" | "-s") {
+                if words.next() == Some("danger-full-access") {
+                    return true;
+                }
+            } else if let Some(kv) = w
+                .strip_prefix("--config=")
+                .or_else(|| w.strip_prefix("-c="))
+                .map(str::to_string)
+                .or_else(|| matches!(w, "-c" | "--config").then(|| words.next().unwrap_or("").to_string()))
+            {
+                if let Some((k, v)) = kv.split_once('=') {
+                    let v = v.trim().trim_matches('"').trim_matches('\'');
+                    if k.trim() == "sandbox_mode" && v == "danger-full-access" {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn effective_skips_permissions(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<bool> {
+        if let Ok(path) = record(self, ctx, s) {
+            if let Some(verdict) = rollout::effective_skips_permissions(&path, MODE_TAIL) {
+                return Some(verdict);
+            }
+        }
+        // Without rollout evidence, never assume Codex `Plan` is non-skipping because `named_mode`
+        // displays `Plan` even over `danger-full-access`.
+        let mode = s.mode.as_ref().filter(|m| !m.expected)?;
+        match mode.kind {
+            crate::model::ModeKind::Skips => Some(true),
+            crate::model::ModeKind::ReadOnly
+            | crate::model::ModeKind::Asks
+            | crate::model::ModeKind::Edits
+            | crate::model::ModeKind::Auto => Some(false),
+            crate::model::ModeKind::Plan | crate::model::ModeKind::Other => None,
+        }
+    }
+
     fn takes_model(&self) -> bool {
         true
     }

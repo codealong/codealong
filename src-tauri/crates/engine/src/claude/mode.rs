@@ -43,6 +43,13 @@ pub(super) fn permission_mode(registry: Option<&RegistryEntry>, transcripts: &[P
 /// repo-controllable)"), else it starts in Manual. `args` are what it was started with
 /// (`started_in`; a background job's process is a spare's, which names no mode), `home` the
 /// account's folder and `cwd` the session's.
+/// Whether `args` explicitly launch Claude Code bypassing permissions (`--dangerously-skip-permissions`
+/// or `--permission-mode bypassPermissions`), without reading any settings file or working directory.
+pub(super) fn launcher_skips_permissions(args: &[&str]) -> bool {
+    let started = started_in(args);
+    started.skips || started.mode.as_deref() == Some("bypassPermissions")
+}
+
 /// Whether starting a session under `home` in `cwd` with `args` starts skipping permission
 /// prompts, or can't be determined because a settings file exists and fails to parse.
 pub(super) fn starts_skipping_permissions(home: &Path, cwd: &Path, args: &[&str]) -> bool {

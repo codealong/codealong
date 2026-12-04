@@ -82,7 +82,7 @@ pub enum SayingOutcome {
 /// it and send them after: a decline alone tells the agent only that you skipped the questions,
 /// and claude-agent-acp's goes on without them.
 pub fn answer_saying(key: &str, id: &str, words: &str) -> anyhow::Result<Option<String>> {
-    match answer_saying_instance(key, id, None, words)? {
+    match answer_saying_instance_checked(key, id, None, words, || Ok(()))? {
         SayingOutcome::Answered(said) => Ok(Some(said)),
         SayingOutcome::NotFreeText => Ok(None),
         SayingOutcome::Stale => anyhow::bail!("It isn't waiting on that any more."),
@@ -91,11 +91,28 @@ pub fn answer_saying(key: &str, id: &str, words: &str) -> anyhow::Result<Option<
 
 /// Like `answer_saying`, validating `expected_instance` (`Permission::asked_at`) under the
 /// `state()` lock so a replacement adapter that reused `form-1` never receives a stale answer.
+#[cfg(test)]
 pub fn answer_saying_instance(key: &str, id: &str, expected_instance: Option<i64>, words: &str) -> anyhow::Result<SayingOutcome> {
+    answer_saying_instance_checked(key, id, expected_instance, words, || Ok(()))
+}
+
+/// Like `answer_saying_instance`, running `check` under `state()` immediately before committing
+/// the form reply (so a claimed held message revalidates its move leg alongside the form instance).
+pub fn answer_saying_instance_checked(
+    key: &str,
+    id: &str,
+    expected_instance: Option<i64>,
+    words: &str,
+    check: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<SayingOutcome> {
     let mut matched = false;
     let mut takes = true;
+    let mut check = Some(check);
     let answered = super::reply_to_instance(key, id, expected_instance, |p| {
         matched = true;
+        if let Some(check_fn) = check.take() {
+            check_fn()?;
+        }
         p.form.as_ref().and_then(|f| f.saying(words)).ok_or_else(|| {
             takes = false;
             anyhow::anyhow!("It takes no words of yours for an answer.")

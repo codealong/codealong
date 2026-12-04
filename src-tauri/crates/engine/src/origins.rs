@@ -89,6 +89,12 @@ pub struct MoveLeg {
     /// legacy entry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalates: Option<bool>,
+    /// True while a move has been noted before its target launch / handover commits (`write_handoff`,
+    /// `resolve_with_handovers`). Provisional moves block outbox dispatch without retargeting or
+    /// dropping held mail so `origins::forget` on launch failure leaves them intact;
+    /// `record_move_with_escalation` clears this flag when handover commits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub provisional: bool,
 }
 
 /// Outcome of resolving a held message's `(key, leg)` position against `Store::chains`.
@@ -96,14 +102,30 @@ pub struct MoveLeg {
 pub enum MoveResolution {
     /// No move occurred after this message's leg position.
     Stayed,
-    /// Moved through one or more legs to `target` (now at `target_leg`), carrying the worst-case
-    /// permission-escalation verdict across EVERY intervening leg (`Some(true)` if any leg
-    /// escalated, `None` if any leg is unresolved, `Some(false)` only if every leg is safe).
+    /// A provisional (uncommitted) move is in flight after this message's leg: block dispatch
+    /// without retargeting or dropping held mail until handover commits or rolls back.
+    Provisional,
+    /// The entry carries an explicit `leg` that does not exist in this snapshot (older snapshot
+    /// read before a newer move): do not mutate or dispatch until a fresh snapshot is read.
+    StaleSnapshot,
+    /// Moved through one or more committed legs to `target` (now at `target_leg`), carrying the
+    /// worst-case permission-escalation verdict across EVERY intervening leg (`Some(true)` if any
+    /// leg escalated, `None` if any leg is unresolved, `Some(false)` only if every leg is safe).
     Moved {
         target: String,
         target_leg: usize,
         escalates: Option<bool>,
     },
+}
+
+/// A specific unresolved (`escalates == None`) hop `(from -> to)` at `(leg_idx, leg_at)` in a
+/// move chain, so resolving permissions updates only the exact occurrence the evidence describes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnresolvedHop {
+    pub from: String,
+    pub to: String,
+    pub leg_idx: usize,
+    pub leg_at: i64,
 }
 
 /// Ordered legs of one logical conversation moved across accounts, harnesses, or worktrees.
@@ -278,18 +300,30 @@ impl Store {
     /// Records a destructive move `from -> to` in the explicit ordered leg chain (`chains`),
     /// stamping `seen_through` on the outgoing leg. Works for cross-account, cross-provider,
     /// same-account worktree/resume copies, and move-backs (`A -> B -> A`) without creating cycles.
+    #[cfg(test)]
     pub fn record_move(&mut self, from: &str, to: &str, at: i64, seen_through: Option<i64>) -> bool {
-        self.record_move_with(from, to, at, seen_through, None)
+        self.record_move_inner(from, to, at, seen_through, None, false)
+    }
+
+    /// Records a provisional (not-yet-committed) move leg while a terminal or async handoff is
+    /// still starting, so outbox dispatch pauses without retargeting or dropping held mail until
+    /// `record_move_with_escalation` commits it (or `origins::forget` rolls it back).
+    pub fn record_provisional_move(&mut self, from: &str, to: &str, at: i64, seen_through: Option<i64>) -> bool {
+        self.record_move_inner(from, to, at, seen_through, None, true)
     }
 
     /// Like `record_move`, attaching handover's authoritative permission-escalation decision
-    /// (`escalates`) onto the destination leg so delivery never has to guess from an incomplete
-    /// board.
+    /// (`escalates`) onto the destination leg and clearing any `provisional` marker.
     pub fn record_move_with(&mut self, from: &str, to: &str, at: i64, seen_through: Option<i64>, escalates: Option<bool>) -> bool {
+        self.record_move_inner(from, to, at, seen_through, escalates, false)
+    }
+
+    fn record_move_inner(&mut self, from: &str, to: &str, at: i64, seen_through: Option<i64>, escalates: Option<bool>, provisional: bool) -> bool {
         if from.is_empty() || to.is_empty() || from == to {
             return false;
         }
-        // Idempotent when the latest chain already ends with `from -> to`.
+        // Idempotent when the latest chain already ends with `from -> to`: commit provisional
+        // legs and backfill missing `seen_through` / `escalates`.
         if let Some(chain) = self.chains.iter_mut().rev().find(|c| {
             c.legs.len() >= 2 && c.legs[c.legs.len() - 2].key == from && c.legs[c.legs.len() - 1].key == to
         }) {
@@ -305,6 +339,10 @@ impl Store {
                     last.escalates = escalates;
                     updated = true;
                 }
+                if !provisional && last.provisional {
+                    last.provisional = false;
+                    updated = true;
+                }
             }
             return updated;
         }
@@ -314,16 +352,73 @@ impl Store {
                     last.seen_through = seen_through;
                 }
             }
-            chain.legs.push(MoveLeg { key: to.to_string(), at, seen_through: None, escalates });
+            chain.legs.push(MoveLeg { key: to.to_string(), at, seen_through: None, escalates, provisional });
         } else {
             self.chains.push(MoveChain {
                 legs: vec![
-                    MoveLeg { key: from.to_string(), at, seen_through, escalates: None },
-                    MoveLeg { key: to.to_string(), at, seen_through: None, escalates },
+                    MoveLeg { key: from.to_string(), at, seen_through, escalates: None, provisional: false },
+                    MoveLeg { key: to.to_string(), at, seen_through: None, escalates, provisional },
                 ],
             });
         }
         true
+    }
+
+    /// Merges an in-memory failover move (`UnpersistedMove`) into its original chronological
+    /// position in `chains` without appending a fabricated tail move if a subsequent move (such as
+    /// `B -> A`) already persisted on disk.
+    fn merge_unpersisted_move(&mut self, m: &UnpersistedMove) -> bool {
+        // 1. Existing `(from -> to)` occurrence in a chain: update metadata in place.
+        for chain in self.chains.iter_mut().rev() {
+            for i in (0..chain.legs.len().saturating_sub(1)).rev() {
+                if chain.legs[i].key == m.from && chain.legs[i + 1].key == m.to {
+                    let mut updated = false;
+                    if chain.legs[i].seen_through.is_none() && m.seen_through.is_some() {
+                        chain.legs[i].seen_through = m.seen_through;
+                        updated = true;
+                    }
+                    if chain.legs[i + 1].escalates.is_none() && m.escalates.is_some() {
+                        chain.legs[i + 1].escalates = m.escalates;
+                        updated = true;
+                    }
+                    if !m.provisional && chain.legs[i + 1].provisional {
+                        chain.legs[i + 1].provisional = false;
+                        updated = true;
+                    }
+                    return updated;
+                }
+            }
+        }
+        // 2. A later move starting from `m.to` (e.g. `B -> A` at `t2 >= m.at`) already persisted
+        // while `m` (`A -> B` at `t1`) failed to write: prepend `A` before `B` so `A` stays the
+        // active head and `A -> B`'s escalation is preserved before `B -> A`.
+        if let Some(chain) = self.chains.iter_mut().rev().find(|c| c.legs.first().is_some_and(|l| l.key == m.to && l.at >= m.at)) {
+            if let Some(first) = chain.legs.first_mut() {
+                if first.escalates.is_none() && m.escalates.is_some() {
+                    first.escalates = m.escalates;
+                }
+                if !m.provisional {
+                    first.provisional = false;
+                }
+            }
+            chain.legs.insert(
+                0,
+                MoveLeg {
+                    key: m.from.clone(),
+                    at: m.at,
+                    seen_through: m.seen_through,
+                    escalates: None,
+                    provisional: false,
+                },
+            );
+            return true;
+        }
+        // 3. `m.from` is already the active head of a newer chain (`last.at > m.at`): never
+        // fabricate a newer move back to `m.to`.
+        if self.chains.iter().any(|c| c.legs.last().is_some_and(|l| l.key == m.from && l.at > m.at)) {
+            return false;
+        }
+        self.record_move_inner(&m.from, &m.to, m.at, m.seen_through, m.escalates, m.provisional)
     }
 
     /// The latest explicit move chain containing `key` (by its active head's timestamp).
@@ -368,25 +463,57 @@ impl Store {
             .unwrap_or(0)
     }
 
+    /// Earliest leg index of `key` in its latest move chain that precedes an occurrence of
+    /// `target` (used to migrate legacy `held-messages.json` entries carrying `deferredTo`).
+    pub fn leg_before_target(&self, key: &str, target: &str) -> Option<usize> {
+        let chain = self.latest_chain_for(key)?;
+        let target_idx = chain.legs.iter().position(|l| l.key == target)?;
+        chain.legs[..target_idx].iter().position(|l| l.key == key)
+    }
+
+    /// Resolves `(key, leg)` to `(chain, idx)` when this snapshot contains that exact occurrence.
+    /// An explicit `Some(i)` that does not match `chain.legs.get(i)` (or `i > 0` with no chain)
+    /// returns `Err(MoveResolution::StaleSnapshot)` instead of falling back to an earlier visit.
+    fn resolve_leg(&self, key: &str, leg: Option<usize>) -> std::result::Result<Option<(&MoveChain, usize)>, MoveResolution> {
+        let Some(chain) = self.latest_chain_for(key) else {
+            return match leg {
+                Some(i) if i > 0 => Err(MoveResolution::StaleSnapshot),
+                _ => Ok(None),
+            };
+        };
+        let idx = match leg {
+            Some(i) => {
+                if chain.legs.get(i).is_some_and(|l| l.key == key) {
+                    i
+                } else {
+                    return Err(MoveResolution::StaleSnapshot);
+                }
+            }
+            None => match chain.legs.iter().rposition(|l| l.key == key) {
+                Some(i) => i,
+                None => return Ok(None),
+            },
+        };
+        Ok(Some((chain, idx)))
+    }
+
     /// Resolves every move recorded strictly after `(key, leg)` in `Store::chains`, combining the
     /// permission-escalation verdict across EVERY intervening leg so a safe second move can never
     /// clear an unresolved first move and an escalating round trip (`A -> B -> A`) is preserved
     /// for messages predating it while fresh messages at the returned head `A` stay unaffected.
     pub fn moves_from(&self, key: &str, leg: Option<usize>) -> MoveResolution {
-        let Some(chain) = self.latest_chain_for(key) else {
-            return MoveResolution::Stayed;
-        };
-        let idx = match leg {
-            Some(i) if chain.legs.get(i).is_some_and(|l| l.key == key) => i,
-            _ => match chain.legs.iter().rposition(|l| l.key == key) {
-                Some(i) => i,
-                None => return MoveResolution::Stayed,
-            },
+        let (chain, idx) = match self.resolve_leg(key, leg) {
+            Ok(Some(found)) => found,
+            Ok(None) => return MoveResolution::Stayed,
+            Err(res) => return res,
         };
         if idx + 1 >= chain.legs.len() {
             return MoveResolution::Stayed;
         }
         let tail = &chain.legs[idx + 1..];
+        if tail.iter().any(|l| l.provisional) {
+            return MoveResolution::Provisional;
+        }
         let target = tail.last().expect("non-empty tail").key.clone();
         let target_leg = chain.legs.len() - 1;
         let escalates = if tail.iter().any(|l| l.escalates == Some(true)) {
@@ -399,37 +526,48 @@ impl Store {
         MoveResolution::Moved { target, target_leg, escalates }
     }
 
-    /// Returns every `(from, to)` hop after `(key, leg)` whose destination leg still has an
-    /// unknown permission-escalation verdict (`escalates == None`).
-    pub fn unresolved_hops_from(&self, key: &str, leg: Option<usize>) -> Vec<(String, String)> {
-        let Some(chain) = self.latest_chain_for(key) else {
+    /// Returns every committed unresolved (`escalates == None`) hop after `(key, leg)` whose
+    /// destination key has NOT been revisited at a later leg in the same chain (so observing a
+    /// newer visit's permissions can never overwrite an earlier visit's unknown hop).
+    pub fn unresolved_hops_from(&self, key: &str, leg: Option<usize>) -> Vec<UnresolvedHop> {
+        let Ok(Some((chain, idx))) = self.resolve_leg(key, leg) else {
             return Vec::new();
         };
-        let idx = match leg {
-            Some(i) if chain.legs.get(i).is_some_and(|l| l.key == key) => i,
-            _ => match chain.legs.iter().rposition(|l| l.key == key) {
-                Some(i) => i,
-                None => return Vec::new(),
-            },
-        };
-        if idx + 1 >= chain.legs.len() {
+        if idx + 1 >= chain.legs.len() || chain.legs[idx + 1..].iter().any(|l| l.provisional) {
             return Vec::new();
         }
-        chain.legs[idx..]
-            .windows(2)
-            .filter(|w| w[1].escalates.is_none())
-            .map(|w| (w[0].key.clone(), w[1].key.clone()))
-            .collect()
+        let mut hops = Vec::new();
+        for i in idx..chain.legs.len().saturating_sub(1) {
+            let dst = &chain.legs[i + 1];
+            if dst.provisional || dst.escalates.is_some() {
+                continue;
+            }
+            // Only resolve a hop if `dst.key` was not later revisited in this chain, so board
+            // observations for a later visit to `dst.key` cannot clear an earlier visit's hop.
+            if chain.legs[i + 2..].iter().any(|later| later.key == dst.key) {
+                continue;
+            }
+            hops.push(UnresolvedHop {
+                from: chain.legs[i].key.clone(),
+                to: dst.key.clone(),
+                leg_idx: i + 1,
+                leg_at: dst.at,
+            });
+        }
+        hops
     }
 
-    /// Updates any unresolved (`escalates == None`) hop `from -> to` in `chains` once its
-    /// destination permissions become known. Returns whether any leg changed.
-    pub fn update_leg_escalation(&mut self, from: &str, to: &str, escalates: bool) -> bool {
+    /// Updates ONLY the exact unresolved (`escalates == None`, committed) leg identified by `hop`.
+    /// Returns whether that leg changed.
+    pub fn update_leg_escalation(&mut self, hop: &UnresolvedHop, escalates: bool) -> bool {
+        if hop.leg_idx == 0 {
+            return false;
+        }
         let mut changed = false;
         for chain in &mut self.chains {
-            for i in 0..chain.legs.len().saturating_sub(1) {
-                if chain.legs[i].key == from && chain.legs[i + 1].key == to && chain.legs[i + 1].escalates.is_none() {
-                    chain.legs[i + 1].escalates = Some(escalates);
+            if let (Some(prev), Some(dst)) = (chain.legs.get(hop.leg_idx - 1), chain.legs.get(hop.leg_idx)) {
+                if prev.key == hop.from && dst.key == hop.to && dst.at == hop.leg_at && !dst.provisional && dst.escalates.is_none() {
+                    chain.legs[hop.leg_idx].escalates = Some(escalates);
                     changed = true;
                 }
             }
@@ -437,24 +575,12 @@ impl Store {
         changed
     }
 
-    /// Authoritative move lookup for exact-recipient dispatch: checks explicit recorded `chains`
-    /// WITHOUT filtering destinations by board membership (so a newly recorded move is enforced
-    /// immediately even before the board publishes the destination copy), returning `(copy,
-    /// escalates)` where `escalates` combines the recorded handover decisions along the hops after
-    /// `(key, leg)`. Falls back to legacy fork-move entries filtered by `exists`.
-    pub fn moved_to_recorded(&self, key: &str, exists: impl Fn(&str) -> bool) -> Option<(String, Option<bool>)> {
-        self.moved_to_recorded_from(key, None, exists)
-    }
-
-    /// Like `moved_to_recorded`, anchored at a specific chain `leg` when known (so an active claim
-    /// acquired before an escalating round trip `A -> B -> A` still sees the intervening move).
-    pub fn moved_to_recorded_from(&self, key: &str, leg: Option<usize>, exists: impl Fn(&str) -> bool) -> Option<(String, Option<bool>)> {
-        match self.moves_from(key, leg) {
-            MoveResolution::Moved { target, escalates, .. } => return Some((target, escalates)),
-            MoveResolution::Stayed if self.latest_chain_for(key).is_some() => return None,
-            MoveResolution::Stayed => {}
+    /// Legacy fork-move lookup (for entries written before explicit `chains`), filtered by `exists`.
+    pub fn legacy_moved_to_recorded(&self, key: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+        if self.latest_chain_for(key).is_some() {
+            return None;
         }
-        self.legacy_moved_to(key, &exists).map(|dest| (dest, None))
+        self.legacy_moved_to(key, &exists)
     }
 
     /// The session `key` moved to (start.rs `move_to`, handoff.rs): checked against explicit
@@ -780,7 +906,7 @@ pub fn resolve_with_handovers(store: &mut Store, sessions: &[Candidate], lanes: 
                         if h.keep {
                             store.kept.insert(s.key.to_string());
                         } else {
-                            store.record_move(&from, s.key, p.at, h.seen_through);
+                            store.record_provisional_move(&from, s.key, p.at, h.seen_through);
                             handovers.push(ResolvedHandover { from, copy: s.key.to_string(), was_pinned: h.was_pinned });
                         }
                     }
@@ -809,13 +935,28 @@ fn change(f: impl FnOnce(&mut Store) -> bool) -> Result<()> {
 }
 
 fn change_in(path: &Path, f: impl FnOnce(&mut Store) -> bool) -> Result<()> {
+    change_in_with_pending(path, &UNPERSISTED_MOVES, f)
+}
+
+/// Runs `f` under `origins.json`'s file lock, merging any previously unpersisted in-memory moves
+/// into their original positions before applying `f` and retiring them once persisted.
+fn change_in_with_pending(path: &Path, pending_lock: &Mutex<Vec<UnpersistedMove>>, f: impl FnOnce(&mut Store) -> bool) -> Result<()> {
+    let snapshot: Vec<UnpersistedMove> = pending_lock.lock().unwrap_or_else(|e| e.into_inner()).clone();
     store::change(path, WHAT, |s: &mut Store| {
-        let changed = f(s);
+        let mut changed = false;
+        for m in &snapshot {
+            changed |= s.merge_unpersisted_move(m);
+        }
+        changed |= f(s);
         if changed {
             s.prune(crate::util::now_ms());
         }
         changed
     })?;
+    if !snapshot.is_empty() {
+        let mut mem = pending_lock.lock().unwrap_or_else(|e| e.into_inner());
+        mem.retain(|m| !snapshot.iter().any(|s| s.from == m.from && s.to == m.to && s.at == m.at));
+    }
     Ok(())
 }
 
@@ -848,7 +989,7 @@ pub fn write_handoff(key: &str, from: &str, moved: bool, seen_through: Option<i6
         let mut changed = s.sessions.insert(key.to_string(), entry).is_none_or(|old| old.from != from || old.how != OriginHow::Fork || !old.known);
         if moved {
             changed |= s.kept.remove(key);
-            changed |= s.record_move(from, key, now, seen_through);
+            changed |= s.record_provisional_move(from, key, now, seen_through);
         } else {
             changed |= s.kept.insert(key.to_string());
         }
@@ -856,15 +997,24 @@ pub fn write_handoff(key: &str, from: &str, moved: bool, seen_through: Option<i6
     })
 }
 
-/// In-memory failover record of moves whose persistence to `origins.json` failed, so exact
-/// dispatch and outbox reconciliation still see moves that occurred in this process even when
-/// disk writes fail.
-static UNPERSISTED_MOVES: Mutex<Vec<(String, String, i64, Option<i64>, Option<bool>)>> = Mutex::new(Vec::new());
+/// One move whose disk write to `origins.json` failed, kept in memory so `current_checked` still
+/// enforces it until the next successful origins write merges and retires it under the file lock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct UnpersistedMove {
+    from: String,
+    to: String,
+    at: i64,
+    seen_through: Option<i64>,
+    escalates: Option<bool>,
+    provisional: bool,
+}
+
+static UNPERSISTED_MOVES: Mutex<Vec<UnpersistedMove>> = Mutex::new(Vec::new());
 
 /// Notes an explicit destructive move `from -> to` in `chains`, persisting handover's
 /// authoritative permission-escalation decision onto the new leg so exact dispatch and outbox
 /// reconciliation share one source of truth. If writing `origins.json` fails, retains the move
-/// in memory so `current_checked` still enforces it in this process.
+/// in memory so `current_checked` still enforces it until a subsequent write merges and retires it.
 pub fn record_move_with_escalation(from: &str, to: &str, seen_through: Option<i64>, escalates: Option<bool>) {
     if from.is_empty() || to.is_empty() || from == to {
         return;
@@ -872,23 +1022,31 @@ pub fn record_move_with_escalation(from: &str, to: &str, seen_through: Option<i6
     let now = crate::util::now_ms();
     if let Err(e) = change(|s| s.record_move_with(from, to, now, seen_through, escalates)) {
         eprintln!("Couldn't note move from {from} to {to}: {e:#}");
-        UNPERSISTED_MOVES.lock().unwrap_or_else(|e| e.into_inner()).push((from.to_string(), to.to_string(), now, seen_through, escalates));
+        UNPERSISTED_MOVES.lock().unwrap_or_else(|e| e.into_inner()).push(UnpersistedMove {
+            from: from.to_string(),
+            to: to.to_string(),
+            at: now,
+            seen_through,
+            escalates,
+            provisional: false,
+        });
     }
 }
 
-/// Persists a newly resolved permission-escalation verdict (`Some(true)` or `Some(false)`) onto an
-/// unresolved (`None`) hop `from -> to` in `origins.json` (and any unpersisted in-memory mirror).
-pub fn resolve_leg_escalation(from: &str, to: &str, escalates: bool) {
+/// Persists a newly resolved permission-escalation verdict (`Some(true)` or `Some(false)`) onto
+/// the exact unresolved (`None`) hop occurrence `hop` in `origins.json` (and any unpersisted
+/// in-memory mirror matching that occurrence).
+pub fn resolve_leg_escalation(hop: &UnresolvedHop, escalates: bool) {
     {
         let mut mem = UNPERSISTED_MOVES.lock().unwrap_or_else(|e| e.into_inner());
-        for (f, t, _, _, esc) in mem.iter_mut() {
-            if f == from && t == to && esc.is_none() {
-                *esc = Some(escalates);
+        for m in mem.iter_mut() {
+            if m.from == hop.from && m.to == hop.to && m.at == hop.leg_at && !m.provisional && m.escalates.is_none() {
+                m.escalates = Some(escalates);
             }
         }
     }
-    if let Err(e) = change(|s| s.update_leg_escalation(from, to, escalates)) {
-        eprintln!("Couldn't persist resolved move escalation for {from} -> {to}: {e:#}");
+    if let Err(e) = change(|s| s.update_leg_escalation(hop, escalates)) {
+        eprintln!("Couldn't persist resolved move escalation for {} -> {}: {e:#}", hop.from, hop.to);
     }
 }
 
@@ -1156,9 +1314,13 @@ pub fn current_checked() -> Result<Arc<Store>> {
 }
 
 fn overlay_unpersisted(store: &mut Store) {
-    let mem = UNPERSISTED_MOVES.lock().unwrap_or_else(|e| e.into_inner());
-    for (from, to, at, seen_through, escalates) in mem.iter() {
-        store.record_move_with(from, to, *at, *seen_through, *escalates);
+    overlay_unpersisted_from(store, &UNPERSISTED_MOVES);
+}
+
+fn overlay_unpersisted_from(store: &mut Store, pending_lock: &Mutex<Vec<UnpersistedMove>>) {
+    let mem = pending_lock.lock().unwrap_or_else(|e| e.into_inner());
+    for m in mem.iter() {
+        store.merge_unpersisted_move(m);
     }
 }
 
@@ -1786,5 +1948,101 @@ mod tests {
         cyc.sessions.insert("codex:two:b".into(), fork("claude:one:a", 10));
         cyc.sessions.insert("claude:one:a".into(), fork("codex:two:b", 20));
         assert_eq!(sorted(cyc.move_index().aliases("claude:one:a")), vec!["codex:two:b"]);
+    }
+
+    #[test]
+    fn unresolved_hop_resolution_targets_only_matching_leg_and_preserves_revisited_earlier_hop() {
+        let mut store = Store::default();
+        // A (0) -> B (1, Unknown) -> A (2, Safe) -> B (3, Unknown)
+        store.record_move_with("claude:one:a", "claude:two:b", 100, None, None);
+        store.record_move_with("claude:two:b", "claude:one:a", 200, None, Some(false));
+        store.record_move_with("claude:one:a", "claude:two:b", 300, None, None);
+
+        // Only the latest visit to B (leg 3) is eligible to be resolved from current board state;
+        // leg 1 (the superseded earlier visit to B) must NOT be yielded or cleared.
+        let hops = store.unresolved_hops_from("claude:one:a", Some(0));
+        assert_eq!(
+            hops,
+            vec![UnresolvedHop { from: "claude:one:a".into(), to: "claude:two:b".into(), leg_idx: 3, leg_at: 300 }]
+        );
+        assert!(store.update_leg_escalation(&hops[0], false));
+        assert_eq!(store.chains[0].legs[3].escalates, Some(false));
+        assert_eq!(store.chains[0].legs[1].escalates, None, "earlier visit to B must stay unresolved");
+        // Pre-move mail from leg 0 still sees Unknown across the full tail (because leg 1 is None),
+        // while mail from leg 2 (after returning to A) sees leg 3 as Safe.
+        assert_eq!(
+            store.moves_from("claude:one:a", Some(0)),
+            MoveResolution::Moved { target: "claude:two:b".into(), target_leg: 3, escalates: None }
+        );
+        assert_eq!(
+            store.moves_from("claude:one:a", Some(2)),
+            MoveResolution::Moved { target: "claude:two:b".into(), target_leg: 3, escalates: Some(false) }
+        );
+    }
+
+    #[test]
+    fn unpersisted_move_recovery_merges_in_order_and_retires_without_fabricating_third_move() {
+        let dir = crate::store::test_dir("origins-unpersisted-recovery");
+        let path = dir.join("origins.json");
+        let t1 = crate::util::now_ms() - 1_000;
+        let t2 = t1 + 500;
+        let pending: Mutex<Vec<UnpersistedMove>> = Mutex::new(vec![UnpersistedMove {
+            from: "claude:one:a".into(),
+            to: "claude:two:b".into(),
+            at: t1,
+            seen_through: Some(t1 - 10),
+            escalates: Some(true),
+            provisional: false,
+        }]);
+
+        // Case 1: Subsequent write `B -> A` runs through `change_in_with_pending`: pending `A -> B`
+        // is merged BEFORE `B -> A` under the file lock and retired once written, so the chain on
+        // disk is `[A, B(esc=true), A(esc=false)]` with `A` active (no fabricated 3rd move).
+        change_in_with_pending(&path, &pending, |s| s.record_move_with("claude:two:b", "claude:one:a", t2, Some(t2 - 20), Some(false))).unwrap();
+        assert!(pending.lock().unwrap().is_empty(), "persisted move must be retired from in-memory failover");
+        let loaded = store::read::<Store>(&path, WHAT).unwrap().unwrap();
+        let keys: Vec<&str> = loaded.chains[0].legs.iter().map(|l| l.key.as_str()).collect();
+        assert_eq!(keys, vec!["claude:one:a", "claude:two:b", "claude:one:a"]);
+        assert_eq!(loaded.chains[0].legs[1].escalates, Some(true));
+        assert_eq!(loaded.chains[0].legs[2].escalates, Some(false));
+        assert_eq!(loaded.current_leg("claude:one:a"), 2);
+
+        // Case 2: Even if `B -> A` at t2 was already written directly to disk by another writer
+        // before `A -> B` at t1 was overlaid, merging prepends `A` before `B` instead of
+        // appending `A -> B` after `A`.
+        let mut disk_only = Store::default();
+        disk_only.record_move_with("claude:two:b", "claude:one:a", t2, None, Some(false));
+        let late_pending = Mutex::new(vec![UnpersistedMove {
+            from: "claude:one:a".into(),
+            to: "claude:two:b".into(),
+            at: t1,
+            seen_through: None,
+            escalates: Some(true),
+            provisional: false,
+        }]);
+        overlay_unpersisted_from(&mut disk_only, &late_pending);
+        let keys2: Vec<&str> = disk_only.chains[0].legs.iter().map(|l| l.key.as_str()).collect();
+        assert_eq!(keys2, vec!["claude:one:a", "claude:two:b", "claude:one:a"]);
+        assert_eq!(disk_only.chains[0].legs[1].escalates, Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explicit_leg_missing_from_stale_snapshot_returns_stale_snapshot_and_provisional_blocks_dispatch() {
+        let mut stale = Store::default();
+        stale.record_move_with("claude:one:a", "claude:two:b", 100, None, Some(true));
+        // Fresh message held at `(A, leg 2)` after `B -> A` must NOT fall back to leg 0 on stale snapshot!
+        assert_eq!(stale.moves_from("claude:one:a", Some(2)), MoveResolution::StaleSnapshot);
+        assert!(stale.unresolved_hops_from("claude:one:a", Some(2)).is_empty());
+
+        // Provisional leg blocks dispatch until committed by `record_move_with`.
+        let mut prov = Store::default();
+        prov.record_provisional_move("claude:one:a", "claude:two:b", 100, None);
+        assert_eq!(prov.moves_from("claude:one:a", Some(0)), MoveResolution::Provisional);
+        prov.record_move_with("claude:one:a", "claude:two:b", 100, None, Some(true));
+        assert_eq!(
+            prov.moves_from("claude:one:a", Some(0)),
+            MoveResolution::Moved { target: "claude:two:b".into(), target_leg: 1, escalates: Some(true) }
+        );
     }
 }

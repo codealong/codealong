@@ -969,6 +969,40 @@ pub fn mode_at_end(path: &Path, max: u64) -> Option<String> {
     })
 }
 
+/// Effective permission-bypass verdict from the rollout's latest `turn_context` or
+/// `thread_settings_applied` record, independent of `collaboration_mode.mode` ("plan"):
+/// - `Some(true)` for `danger-full-access` (even when `named_mode` shows `Plan`)
+/// - `Some(false)` for confirmed sandboxed modes (`read-only`, `workspace-write` including
+///   `never` / "Never ask", `untrusted`, or `on-request` with `auto_review`/`guardian_subagent`)
+/// - `None` for custom/unrecognized policies or missing rollout data.
+pub fn effective_skips_permissions(path: &Path, max: u64) -> Option<bool> {
+    let tail = crate::util::read_last(path, max).ok()?;
+    let text = tail.text();
+    text.lines().rev().filter(|l| l.contains("turn_context") || l.contains("thread_settings_applied")).find_map(|line| {
+        let v: Value = serde_json::from_str(line).ok()?;
+        match v.get("type").and_then(Value::as_str) {
+            Some("turn_context") => v.get("payload").and_then(|p| effective_skips_from_payload(p, turn_sandbox(p))),
+            _ => event_payload(&v)
+                .filter(|p| p.get("type").and_then(Value::as_str) == Some("thread_settings_applied"))
+                .and_then(|p| p.get("thread_settings"))
+                .and_then(|t| effective_skips_from_payload(t, Some(settings_sandbox(t)?))),
+        }
+    })
+}
+
+fn effective_skips_from_payload(p: &Value, sandbox: Option<&str>) -> Option<bool> {
+    let approval = p.get("approval_policy").map(|a| a.as_str().unwrap_or("custom"));
+    let reviewer = matches!(p.pointer("/approvals_reviewer").and_then(Value::as_str), Some("auto_review" | "guardian_subagent"));
+    match (sandbox, approval) {
+        (Some("danger-full-access"), _) => Some(true),
+        (Some("read-only"), Some("on-request" | "never" | "untrusted")) => Some(false),
+        (Some("workspace-write"), Some("on-request" | "never" | "untrusted")) => Some(false),
+        (_, Some("untrusted")) => Some(false),
+        (_, Some("on-request")) if reviewer => Some(false),
+        _ => None,
+    }
+}
+
 /// Human-readable error text from a Codex `event_msg` (`error` or `task_complete.error`).
 /// Codex sometimes embeds raw API JSON inside `error.message` (e.g.
 /// `{"type":"error","status":400,"error":{"message":"..."}}`); unwrap nested `.error.message`

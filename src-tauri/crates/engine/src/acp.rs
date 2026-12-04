@@ -41,7 +41,9 @@ mod release;
 mod remember;
 mod start_mode;
 mod steer;
-pub use forms::{accepts_saying, answer_saying, answer_saying_instance, SayingOutcome};
+pub use forms::{accepts_saying, answer_saying, answer_saying_instance_checked, SayingOutcome};
+#[cfg(test)]
+pub use forms::answer_saying_instance;
 pub use handover::{any_running, hand_over, hand_over_pauses, take_over, take_over_pauses, take_over_recovered_queues, Handed, HandedPause, HandedRecoveredQueue};
 use handover::{retire_all_stale, retire_if_stale, AgentLease};
 pub(crate) use install::package_program;
@@ -8296,6 +8298,20 @@ done"#,
         // leave the second `form-1` (`inst2`) untouched.
         assert_eq!(answer_saying_instance(&key, "form-1", Some(inst1), "Old answer for Q1").unwrap(), SayingOutcome::Stale);
         assert_eq!(form_instance(&key, "form-1"), Some(inst2), "second form-1 must remain open after stale reply");
+        // Failing the exact-move check under the reply lock rejects with `SessionMoved` and leaves
+        // `form-1` (`inst2`) open and unanswered.
+        let moved_err = answer_saying_instance_checked(&key, "form-1", Some(inst2), "Pre-round-trip held msg", || {
+            Err(crate::send::SessionMoved {
+                from: key.clone(),
+                to: "codex:bypass:copy".into(),
+                message: "moved".into(),
+                escalates: Some(true),
+            }
+            .into())
+        })
+        .unwrap_err();
+        assert!(moved_err.is::<crate::send::SessionMoved>(), "exact-move check must reject under reply lock: {moved_err:#}");
+        assert_eq!(form_instance(&key, "form-1"), Some(inst2), "rejected move check must leave form-1 open");
         // Answering with the matching instance `inst2` succeeds.
         assert!(matches!(answer_saying_instance(&key, "form-1", Some(inst2), "Answer for Q2").unwrap(), SayingOutcome::Answered(_)));
 
