@@ -193,6 +193,7 @@ pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
         set(key, |h| h.deleting = false);
         notify(Change::Board);
         retire_if_stale(&ag.account);
+        super::handover::resume_idle_dispatch_after_close(key);
         return Err(e);
     }
     set(key, |h| {
@@ -203,6 +204,7 @@ pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
     });
     notify(Change::Board);
     retire_if_stale(&ag.account);
+    super::handover::resume_idle_dispatch_after_close(key);
     Ok(())
 }
 

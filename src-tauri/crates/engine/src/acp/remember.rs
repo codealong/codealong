@@ -259,15 +259,19 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
     let st = state();
     st.sessions.get(key).map(|h| {
         let has_pickup_prompt = h.running && !h.switch_worker && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
-        let (model, effort, after_model, after_effort) = if has_pickup_prompt {
+        let (model, effort, after_id, after_model, after_effort) = if has_pickup_prompt {
             let after_m = h.pending_model.clone().or_else(|| h.after_prompt_switch.as_ref().and_then(|a| a.model.clone()));
             let after_e = h.pending_effort.clone().or_else(|| h.after_prompt_switch.as_ref().and_then(|a| a.effort.clone()));
-            (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), after_m, after_e)
+            let after_id = (after_m.is_some() || after_e.is_some())
+                .then(|| h.after_prompt_switch.as_ref().map(|a| a.prompt_id.clone()).or_else(|| h.starting_prompt.as_ref().map(|s| s.msg.id.clone())))
+                .flatten();
+            (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), after_id, after_m, after_e)
         } else {
             let after = (!h.running || h.switch_worker).then(|| h.after_prompt_switch.as_ref()).flatten();
             (
                 h.pending_model.clone().or_else(|| h.inherited_switch.0.clone()),
                 h.pending_effort.clone().or_else(|| h.inherited_switch.1.clone()),
+                after.map(|a| a.prompt_id.clone()),
                 after.and_then(|a| a.model.clone()),
                 after.and_then(|a| a.effort.clone()),
             )
@@ -330,12 +334,14 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                     dispatch_idle_priority: true,
                     pending_model: model,
                     pending_effort: effort,
+                    after_prompt_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
                     turn_switch_err: None,
                 }
             }
         };
+        q.after_prompt_id = after_id;
         q.after_prompt_model = after_model;
         q.after_prompt_effort = after_effort;
         q.turn_switch_err = h.turn_switch_err.clone();

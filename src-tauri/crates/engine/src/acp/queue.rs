@@ -574,10 +574,16 @@ pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, bool)> {
         h.queue_gen = h.queue_gen.wrapping_add(1);
         return Some((entry, false));
     };
+    let bound_id = h.after_prompt_switch.as_ref().map(|a| a.prompt_id.as_str());
+    if bound_id == Some(h.queue[0].id.as_str()) {
+        let entry = h.queue.remove(0);
+        h.queue_gen = h.queue_gen.wrapping_add(1);
+        return Some((entry, false));
+    }
     let mut count = 1usize;
     let mut bytes = first_body.len();
     while count < h.queue.len() && count < MAX_BATCH_ITEMS {
-        if !is_codealong(&h.queue[count]) {
+        if !is_codealong(&h.queue[count]) || bound_id == Some(h.queue[count].id.as_str()) {
             break;
         }
         let Some(body) = crate::send::from_codealong(&h.queue[count].text) else { break };
@@ -1263,27 +1269,36 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
 
 pub(super) type AccountLookup = Box<dyn FnOnce(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + 'static>;
 
-pub(super) fn flush_queued_with_lookup(ag: Arc<Agent>, key: String, lookup: Option<AccountLookup>) {
+pub(super) fn flush_queued_with_lookup(ag: Arc<Agent>, key: String, mut lookup: Option<AccountLookup>) {
     enum FlushClaim {
         Loaded { id: String, turn: super::Claim },
         NeedsLoad { account: String, cancel_gen: u64, queue_gen: u64 },
+        DeferredBehindClose,
         Skip,
     }
     std::thread::spawn(move || {
         let claimed = {
             let _sync = lock_turn_sync();
             let mut st = state();
-            let is_current = super::current(&st, &ag.account, &ag.client);
+            let is_current = ag.client.is_writable() && super::current(&st, &ag.account, &ag.client);
             match st.sessions.get_mut(&key) {
                 Some(h)
                     if !h.running
-                        && !h.deleting
                         && (h.pending_model.is_some()
                             || h.pending_effort.is_some()
                             || !h.priority_next.is_empty()
                             || !h.queue.is_empty()) =>
                 {
-                    if h.loaded && is_current {
+                    if h.deleting {
+                        if h.cut_off.is_none() && h.unflushed_pause.is_none() {
+                            h.dispatch_idle = true;
+                            h.queue_gen = h.queue_gen.wrapping_add(1);
+                            super::handover::defer_idle_dispatch_behind_close(&key, &h.account, h.cancel_gen, h.queue_gen, lookup.take());
+                            FlushClaim::DeferredBehindClose
+                        } else {
+                            FlushClaim::Skip
+                        }
+                    } else if h.loaded && is_current {
                         let turn = super::options::begin_switch_worker(h);
                         FlushClaim::Loaded { id: h.id.clone(), turn }
                     } else if h.cut_off.is_none() && h.unflushed_pause.is_none() {
@@ -1311,6 +1326,11 @@ pub(super) fn flush_queued_with_lookup(ag: Arc<Agent>, key: String, lookup: Opti
                 drop(ag);
                 super::retire_if_stale(&old_account);
                 super::handover::dispatch_unloaded_idle(key, account, cancel_gen, queue_gen, lookup);
+            }
+            FlushClaim::DeferredBehindClose => {
+                let account = ag.account.clone();
+                drop(ag);
+                super::retire_if_stale(&account);
             }
             FlushClaim::Skip => {
                 super::handover::clear_active_idle_dispatch(&key);
@@ -1675,28 +1695,6 @@ mod tests {
         assert_eq!(h.returned, vec![a.into_wire(), b, c.into_wire()]);
     }
 
-    fn q_account(name: &str, harness: &str) -> crate::config::AccountCfg {
-        serde_json::from_value(serde_json::json!({ "name": name, "harness": harness, "home": "/h" })).unwrap()
-    }
-
-    fn q_wait(what: &str, secs: u64, f: impl Fn() -> bool) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
-        while !f() {
-            assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-    }
-
-    fn q_cleanup(account: &str, key: &str, dir: &std::path::Path) {
-        if let Some(ag) = state().agents.remove(account) {
-            ag.client.abort();
-        }
-        state().sessions.remove(key);
-        super::super::handover::clear_active_idle_dispatch(key);
-        super::super::remember::clear_unflushed_queue(key);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
     #[test]
     fn loaded_flush_queued_serializes_concurrent_send_behind_set_config_option() {
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
@@ -1752,15 +1750,15 @@ done
                 ..Default::default()
             },
         );
-        let a_cfg = q_account(acct, "antigravity");
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
         flush_queued(ag.clone(), key.clone());
-        q_wait("loaded flush_queued holding set_config_option", 5, || saw_set.exists());
+        super::super::tests::wait_until("loaded flush_queued holding set_config_option", 5, || saw_set.exists());
 
         let sent = super::super::send(&a_cfg, &key, "Sent during loaded switch", None).unwrap();
         assert!(sent.queued.is_some(), "send during loaded flush_queued switch must queue");
 
         std::fs::write(&set_gate, "go").unwrap();
-        q_wait("loaded switch and queued prompt finish", 5, || {
+        super::super::tests::wait_until("loaded switch and queued prompt finish", 5, || {
             !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 2)
         });
         let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
@@ -1768,15 +1766,13 @@ done
         assert!(lines[0].starts_with("SET:") && lines[0].contains("\"value\":\"opus\""));
         assert!(lines[1].starts_with("PROMPT:") && lines[1].contains("Sent during loaded switch"));
         drop(ag);
-        q_cleanup(acct, &key, &dir);
+        super::super::tests::cleanup_session(acct, &key, &dir);
     }
 
     #[test]
     fn mark_starting_in_flight_failure_after_active_commit_persists_done_and_retains_rollback_on_retry_failure() {
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
 
-        // Part A: `commit_turn_start` fails once after promotion already persisted `Active` on
-        // disk, while the rollback write succeeds -> disk clears `turn` and moves prompt to `returned`.
         {
             let acct = "test-msif-rollback-persists-done";
             let dir = crate::store::test_dir(acct);
@@ -1815,11 +1811,9 @@ done
             assert!(disk[0].queue.is_empty(), "rollback must remove aborted prompt from runnable queue on disk");
             assert_eq!(disk[0].returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![p.id.as_str()]);
             assert!(!super::super::remember::has_unflushed_queue(&key));
-            q_cleanup(acct, &key, &dir);
+            super::super::tests::cleanup_session(acct, &key, &dir);
         }
 
-        // Part B: disk remains unwritable for both `mark_starting_in_flight` and its rollback ->
-        // `UNFLUSHED_QUEUES` retains the returned queue + `TurnMark::Done` so restart/handover clears `Active`.
         {
             let acct = "test-msif-rollback-retains-unflushed";
             let dir = crate::store::test_dir(acct);
@@ -1854,7 +1848,7 @@ done
             assert!(snaps[0].queue.is_empty());
             assert_eq!(snaps[0].returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![p.id.as_str()]);
             assert_eq!(snaps[0].pending_turn_mark, Some((7000, TurnMark::Done)));
-            q_cleanup(acct, &key, &dir);
+            super::super::tests::cleanup_session(acct, &key, &dir);
         }
     }
 
@@ -1884,9 +1878,6 @@ done
         let ag = super::super::tests::stand_in(acct, &script, &dir);
         *ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
         let q_msg = make_as(crate::send::by_codealong("Queued prompt after close"), Some(QueueAuthor::Codealong));
-        // Simulate `session/close` completing in the gap between caller selecting `ag` and
-        // `flush_queued`'s worker claiming the session: `loaded == false`, `held == false`,
-        // `running == false`, `deleting == false`.
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -1902,9 +1893,9 @@ done
                 ..Default::default()
             },
         );
-        let a_cfg = q_account(acct, "antigravity");
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
         flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
-        q_wait("load-aware recovery resumes, switches, and runs prompt", 5, || {
+        super::super::tests::wait_until("load-aware recovery resumes, switches, and runs prompt", 5, || {
             !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 3)
         });
         let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
@@ -1913,7 +1904,185 @@ done
         assert!(lines[1].starts_with("SET:") && lines[1].contains("\"value\":\"opus\""));
         assert!(lines[2].starts_with("PROMPT:") && lines[2].contains("Queued prompt after close"));
         drop(ag);
-        q_cleanup(acct, &key, &dir);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn unwritable_stdin_adapter_falls_back_to_load_aware_recovery_instead_of_promoting_onto_dead_pipe() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-unwritable-stdin-falls-back-to-load-recovery";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        // Adapter 1 closes stdin while keeping stdout open (`!is_writable()` && `!is_closed()`).
+        let stdin_closed_marker = dir.join("stdin_closed");
+        let dead_script = format!("exec 0<&-; : > '{}'; sleep 30", stdin_closed_marker.display());
+        let dead_ag = super::super::tests::stand_in(acct, &dead_script, &dir);
+        super::super::tests::wait_until("adapter closed stdin", 5, || stdin_closed_marker.exists());
+        let _ = dead_ag.client.notify("ping", serde_json::json!({}));
+        assert!(!dead_ag.client.is_writable(), "adapter stdin must be marked closed");
+        assert!(!dead_ag.client.is_closed(), "adapter stdout is still open");
+
+        // Replacement adapter spawned by `agent(a)` via `a.acp` handles `initialize`, `session/resume`, and `session/prompt`.
+        let repl_log = dir.join("repl-dead-stdin.log");
+        let repl_script = dir.join("repl-acp.sh");
+        std::fs::write(
+            &repl_script,
+            format!(
+                r#"#!/bin/sh
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*)
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}"
+            ;;
+        *'"method":"session/resume"'*)
+            printf 'RESUME\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+                log = repl_log.display(),
+            ),
+        )
+        .unwrap();
+        let acp_cmd = format!("sh '{}'", repl_script.display());
+        let a_cfg = super::super::tests::test_account_with_acp(acct, "antigravity", &acp_cmd);
+
+        let auto_q = make_as(crate::send::by_codealong("Automated prompt survives closed stdin"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                queue: vec![auto_q],
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        // `flush_queued_with_lookup` sees `!ag.client.is_writable()`, so it must NOT promote the
+        // automated prompt onto `dead_ag`; instead it routes to load-aware recovery on `a_cfg`.
+        flush_queued_with_lookup(dead_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        super::super::tests::wait_until("automated prompt runs on replacement adapter after resume", 10, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&repl_log).is_ok_and(|s| s.lines().count() >= 2)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&repl_log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 2, "expected RESUME then PROMPT on replacement adapter: {lines:?}");
+        assert_eq!(lines[0], "RESUME");
+        assert!(lines[1].contains("Automated prompt survives closed stdin"));
+        drop(dead_ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn flush_queued_during_in_flight_session_close_resumes_after_close_completes() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-flush-queued-during-inflight-close";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let log = dir.join("close-race.log");
+        let saw_close = dir.join("saw_close");
+        let close_gate = dir.join("close_gate");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/close"'*)
+            printf 'CLOSE\n' >> '{log}'
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+        *'"method":"session/resume"'*)
+            printf 'RESUME\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*)
+            printf 'SET:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw = saw_close.display(),
+            gate = close_gate.display(),
+            opts = opts.replace('"', r#"\""#),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        let q_msg = make_as(crate::send::by_codealong("Queued work deferred behind close"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                pending_model: Some("opus".into()),
+                queue: vec![q_msg],
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        // Start `close_when_idle` and hold the `session/close` reply (`h.deleting == true`).
+        release::close_when_idle(&key);
+        super::super::tests::wait_until("session/close awaiting reply", 5, || saw_close.exists() && state().sessions[&key].deleting);
+
+        // Now `flush_queued_with_lookup` runs WHILE `h.deleting == true`: it must preserve the
+        // active idle dispatch instead of clearing it and stranding queued work.
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        super::super::tests::wait_until("dispatch deferred behind in-flight close", 5, || {
+            state().sessions[&key].dispatch_idle && super::super::handover::has_active_idle_dispatch(&key)
+        });
+
+        // Release `session/close`: `finish_close` must resume the deferred dispatch via load-aware recovery.
+        std::fs::write(&close_gate, "go").unwrap();
+        super::super::tests::wait_until("deferred dispatch resumes after close completes", 5, || {
+            !state().sessions[&key].running
+                && !state().sessions[&key].deleting
+                && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 4)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 4, "expected CLOSE, RESUME, SET, PROMPT: {lines:?}");
+        assert_eq!(lines[0], "CLOSE");
+        assert_eq!(lines[1], "RESUME");
+        assert!(lines[2].starts_with("SET:") && lines[2].contains("\"value\":\"opus\""));
+        assert!(lines[3].starts_with("PROMPT:") && lines[3].contains("Queued work deferred behind close"));
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
     }
 
     #[test]

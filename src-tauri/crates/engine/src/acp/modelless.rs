@@ -10,7 +10,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{current_option, notify, offered_option, set, set_config, set_model, state, Agent, Change};
+use super::options::{set_config_for, set_model_for, ConfigApply, ModelApply};
+use super::{current_option, notify, offered_option, set, state, Agent, Change, Claim};
 
 /// A session its agent has on no model (`Hosted::no_model`), and the model asked for at its start,
 /// which it's put on once its agent lists models, else on the agent's own (`ready_model`).
@@ -32,33 +33,50 @@ pub(super) fn lists_no_model(options: &Value) -> bool {
 
 /// A session's config options as its agent lists them now, where they list no model
 /// (`lists_no_model`): `agy acp` says nothing when it can list its models again, but its answer
-/// to any `session/set_config_option` lists them, so the mode is set to the one it's in. As they
-/// were when they list a model, have no mode to set, or the agent doesn't answer: what's asked of
-/// the session next says why.
-pub(super) fn listed_again(ag: &Agent, id: &str, options: Value) -> Value {
+/// to any `session/set_config_option` lists them, so the mode is set to the one it's in. When
+/// `turn` is `Some`, guards the mode write on `turn` ownership at dispatch so a Stop winning
+/// while waiting for stdin prevents the old worker from writing into a successor's session.
+pub(super) fn listed_again_for(ag: &Agent, key: &str, id: &str, options: Value, turn: Option<&Claim>) -> ConfigApply {
     if !lists_no_model(&options) {
-        return options;
+        return ConfigApply::Applied(options);
     }
-    let Some(mode) = current_option(&options, "mode") else { return options };
-    let Some(config_id) = offered_option(&options, "mode", &mode) else { return options };
-    set_config(ag, id, options.clone(), &config_id, &mode).unwrap_or(options)
+    let Some(mode) = current_option(&options, "mode") else { return ConfigApply::Applied(options) };
+    let Some(config_id) = offered_option(&options, "mode", &mode) else { return ConfigApply::Applied(options) };
+    match set_config_for(ag, key, id, options.clone(), &config_id, &mode, turn) {
+        Ok(ConfigApply::Applied(next)) => ConfigApply::Applied(next),
+        Ok(ConfigApply::Stale) => ConfigApply::Stale,
+        Err(_) => ConfigApply::Applied(options),
+    }
 }
 
 /// Puts session `id` on a model before a prompt goes, where its agent has it on none (`NoModel`,
-/// or options from an older server that list none) and lists models now (`listed_again`): the
+/// or options from an older server that list none) and lists models now (`listed_again_for`): the
 /// model it was asked to start on, else the one its agent says it's on. While the agent still
 /// lists none, the prompt goes as it is, and the agent's answer says why it can't run.
-pub(super) fn ready_model(ag: &Agent, key: &str, id: &str) {
+pub(super) fn ready_model(ag: &Agent, key: &str, id: &str, turn: &Claim) {
     let Some((options, asked)) = state().sessions.get(key).filter(|h| h.no_model.is_some() || lists_no_model(&h.options)).map(|h| (h.options.clone(), h.no_model.as_ref().and_then(|n| n.asked.clone()))) else { return };
-    let options = listed_again(ag, id, options);
+    let ConfigApply::Applied(options) = listed_again_for(ag, key, id, options, Some(turn)) else { return };
     if lists_no_model(&options) {
         return;
     }
     let on = current_option(&options, "model");
-    let Some(next) = asked.into_iter().chain(on).find_map(|m| set_model(ag, id, options.clone(), &m).ok().flatten()) else { return };
+    let mut chosen = None;
+    for m in asked.into_iter().chain(on) {
+        match set_model_for(ag, key, id, options.clone(), &m, Some(turn)) {
+            Ok(ModelApply::Applied(next)) => {
+                chosen = Some(next);
+                break;
+            }
+            Ok(ModelApply::Stale) => return,
+            Ok(ModelApply::NotOffered) | Err(_) => {}
+        }
+    }
+    let Some(next) = chosen else { return };
     set(key, |h| {
-        h.options = next;
-        h.no_model = None;
+        if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+            h.options = next;
+            h.no_model = None;
+        }
     });
     notify(Change::Board);
 }
