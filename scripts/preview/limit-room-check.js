@@ -43,7 +43,7 @@
       return b;
     });
   };
-  var banner = function () { return q('.ca-sessinsp-head .ca-sessinsp-limit'); };
+  var banner = function () { return q('.ca-blocker'); };
   var button = function () { var l = banner(); return l && all('button', l).filter(function (b) { return /^Snooze until /.test(b.textContent); })[0]; };
 
   (async function () {

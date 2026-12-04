@@ -79,7 +79,7 @@
       await until(function () { return !dialog(); }, 3000, 'Cancel left the dialog up');
       check('Cancel moves nothing', calls('move_session').length === 0, String(calls('move_session').length));
 
-      var box = await until(function () { return q('.ca-peek .ca-sessinsp-limit'); }, 3000, 'no limit box');
+      var box = await until(function () { return q('.ca-peek .ca-blocker'); }, 3000, 'no limit card');
       var move = all('button', box).filter(function (b) { return b.textContent === 'Move…'; })[0];
       check('with no account said to have room, the limit box offers Move…', !!move, box.textContent);
       if (!move) return done();

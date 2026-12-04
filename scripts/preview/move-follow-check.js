@@ -97,7 +97,7 @@
   var strip = function () { var t = document.querySelector('.ca-sessinsp .ca-reply-queue-note'); return t ? t.textContent : ''; };
   var rowOf = function (m, key) { return document.getElementById('row-' + m.lane + '::' + (key || m.key)); };
   var selected = function () { var r = document.querySelector('[role="listbox"] .is-selected[id^="row-"]'); return r ? r.id : null; };
-  var moveButton = function () { return document.querySelector('.ca-sessinsp-head .ca-sessinsp-limit button'); };
+  var moveButton = function () { return all('.ca-blocker-actions button').filter(function (b) { return /^Move to /.test(b.textContent); })[0]; };
   var push = function () { return real('get_board').then(shape).then(function (b) { window.__emit('board', b); return wait(300); }); };
   var click = function (el) { ['mousedown', 'mouseup', 'click'].forEach(function (t) { el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, detail: 1 })); }); };
   // Selects a mover and moves it by its header's button, up to the engine archiving it.

@@ -31,6 +31,7 @@
 // menu offer Show its window while one is open.
 
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { AccountLimit } from '../accountLimit';
 import { runCommand } from '../api';
 import { below, showContextMenu, type MenuAction, type MenuGroup, type MenuSpec } from '../contextMenu';
 import { shortOf } from '../devices';
@@ -52,6 +53,7 @@ import { EditDialog, RewindDialog } from './EditFrom';
 import { MoveDialog } from './MoveAccount';
 import { Button, cx, DialogHostContext, Icon, OneLine, PanelBack, Rich, useDialogPlace, type PanelBackTo } from './primitives';
 import { runFolder } from './RunButton';
+import { SessionBlocker } from './SessionBlocker';
 import { SessionHeader, type SessionHeaderProps } from './SessionHeader';
 import { Reply } from './SessionReply';
 import { SessionThread } from './SessionThread';
@@ -106,7 +108,10 @@ export interface Hotkeys {
 /** How the one before went: sent, or why it didn't go. */
 export type Notice = { text: string; error: boolean };
 
-export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' | 'compact' | 'accountBelow' | 'inMain' | 'onMove' | 'onPopOut' | 'poppedOut'> {
+export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' | 'compact' | 'accountBelow' | 'inMain' | 'onPopOut' | 'poppedOut'> {
+  /** Active account-level usage limit that a new turn on this session would hit, when this
+   *  session's own last turn didn't stop at a limit (accountLimit.ts `accountLimitFor`). */
+  accountLimit?: AccountLimit | null;
   /** A panel in the main window, or a card of its own (the bar's peek, the waiting
    *  window), where a right-click anywhere but the box gives the session's menu. */
   variant?: 'panel' | 'card';
@@ -504,7 +509,7 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   );
 }
 
-export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, schedules, ...header }: SessionPanelProps) {
+export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, schedules, accountLimit, ...header }: SessionPanelProps) {
   const { lane, session: s, apps, now, onOpen, onMenu, device, renaming } = header;
   const listening = useListening(s.key);
   // A dialog opened from inside the card, from a PR's card over its conversation, say, covers it.
@@ -539,7 +544,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
     [folder, runFolderNow, runsOwn, reusing, terminal, key],
   );
   // Moving or handing off to another account asks first in a quick confirmation modal
-  // (MoveAccount.tsx), from the account/model selector or from Move… on a header banner.
+  // (MoveAccount.tsx), from the account/model selector or from Move… on a turn-blocker card.
   const moves = header.actions?.moveAccounts;
   // One that moved goes on as its copy (`Session.movedTo`), which the engine sends to instead: its
   // box is the copy's, and says so (MovedNote.tsx).
@@ -569,7 +574,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
     <FileTerminalSession.Provider value={folder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
           <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} />
-          <SessionHeader {...header} botFace={face} onBotFace={header.bot ? setFace : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onMove={moves && (() => ask(null))} onPopOut={popOut} poppedOut={poppedOut} />
+          <SessionHeader {...header} botFace={face} onBotFace={header.bot ? setFace : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} />
           {home && <SessionViewSwitch sessionKey={key} home={home} view={view} />}
           {inTerminal && home && (
             <SessionTerminal
@@ -610,6 +615,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             }
           />}
           {!inTerminal && listening && <LiveStrip sessionKey={s.key} listening={listening} />}
+          {!inTerminal && <SessionBlocker session={s} now={now} actions={header.actions} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
           {inTerminal ? null : device && !device.online ? (
             <p className="ca-sessinsp-remote" role="status">
               {device.name} isn't connected, so nothing can reach this session from here right now.

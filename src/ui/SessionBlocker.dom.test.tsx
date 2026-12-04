@@ -1,0 +1,312 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest';
+import { createRoot } from 'react-dom/client';
+import { act } from '../testing/dom';
+import * as fx from '../testing/fixtures';
+import { sessionActions } from '../menus';
+import { SessionBlocker } from './SessionBlocker';
+
+const actionButtons = (root: Element) => [...root.querySelectorAll<HTMLButtonElement>('.ca-blocker-actions button')];
+
+describe('SessionBlocker', () => {
+  it('renders nothing when no blocker is active', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    act(() => root.render(<SessionBlocker session={fx.session()} now={fx.NOW} />));
+    expect(el.querySelector('.ca-blocker-stack')).toBeNull();
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('shows a structured red API error card with copyable detail, note, and primary Try again last', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const tryAgain = vi.fn();
+    const move = vi.fn();
+    const session = fx.session({
+      status: 'error',
+      apiError: { at: fx.NOW - 12 * 60_000, said: 'failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found' },
+    });
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={session}
+          now={fx.NOW}
+          onMove={move}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            tryAgain: { label: 'Try again', run: tryAgain },
+          }}
+        />,
+      ),
+    );
+    const card = el.querySelector('.ca-blocker');
+    expect(card).not.toBeNull();
+    expect(card!.classList.contains('is-warn')).toBe(false);
+    expect(card!.querySelector('.ca-blocker-title')?.textContent).toBe('API error');
+    expect(card!.querySelector('.ca-blocker-when')?.textContent).toBe('12m ago');
+    expect(card!.querySelector('.ca-blocker-detail')?.textContent).toBe('failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found');
+    expect(card!.querySelector('.ca-codeblock .ca-copybtn')).not.toBeNull();
+    expect(card!.querySelector('.ca-blocker-head')?.getAttribute('title')).toContain('Its last turn ended on an API error:');
+    expect(card!.querySelector('.ca-blocker-note')?.textContent).toBe('Try again sends it a message to carry on where it left off.');
+    const buttons = actionButtons(card!);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Move…', 'Try again']);
+    expect(buttons[0].classList.contains('ca-btn--primary')).toBe(false);
+    expect(buttons[1].classList.contains('ca-btn--primary')).toBe(true);
+    act(() => buttons[0].click());
+    expect(move).toHaveBeenCalledTimes(1);
+    act(() => buttons[1].click());
+    expect(tryAgain).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('renders an auto-continuing network error in amber with neither button promoted to primary', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const tryNow = vi.fn();
+    const session = fx.session({
+      status: 'unread',
+      apiError: { at: fx.NOW - 4 * 60_000, said: 'Connection refused (ECONNREFUSED)' },
+      connectionLost: { at: fx.NOW - 4 * 60_000, continues: true },
+    });
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={session}
+          now={fx.NOW}
+          onMove={() => {}}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            tryAgain: { label: 'Try now', run: tryNow },
+          }}
+        />,
+      ),
+    );
+    const card = el.querySelector('.ca-blocker.is-warn');
+    expect(card).not.toBeNull();
+    expect(card!.querySelector('.ca-blocker-title')?.textContent).toBe('Couldn’t reach its API');
+    expect(card!.querySelector('.ca-blocker-when')?.textContent).toBe('for 4m');
+    expect(card!.querySelector('.ca-blocker-spin')).not.toBeNull();
+    expect(card!.querySelector('.ca-blocker-note')?.textContent).toBe('Codealong carries it on once the API can be reached.');
+    const buttons = actionButtons(card!);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Move…', 'Try now']);
+    expect(buttons.every((b) => !b.classList.contains('ca-btn--primary'))).toBe(true);
+    act(() => buttons[1].click());
+    expect(tryNow).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('folds an active account limit into an API error card and promotes Move… to primary last', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const resetsAt = fx.NOW + 94 * 60_000;
+    let snoozedUntil: number | null = null;
+    const move = vi.fn();
+    const tryAgain = vi.fn();
+    const session = fx.session({
+      account: 'claude',
+      status: 'error',
+      apiError: { at: fx.NOW - 12 * 60_000, said: '529 Overloaded' },
+    });
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={session}
+          now={fx.NOW}
+          onMove={move}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            tryAgain: { label: 'Try again', run: tryAgain },
+            snoozeUntil: (until) => {
+              snoozedUntil = until;
+            },
+          }}
+          accountLimit={{ account: 'claude', meter: 'session', resetsAt, spendCapped: false, refused: false }}
+        />,
+      ),
+    );
+    expect(el.querySelectorAll('.ca-blocker').length).toBe(1);
+    const card = el.querySelector('.ca-blocker')!;
+    const also = card.querySelector('.ca-blocker-also')!;
+    expect(also).not.toBeNull();
+    expect(also.querySelector('.ca-blocker-also-title')?.textContent).toBe('claude at 5-hour limit · lifts in 1h 34m');
+    const snoozeLink = also.querySelector<HTMLButtonElement>('.ca-blocker-link')!;
+    expect(snoozeLink.textContent).toBe('Snooze until it lifts');
+    act(() => snoozeLink.click());
+    expect(snoozedUntil).toBe(resetsAt);
+
+    expect(card.querySelector('.ca-blocker-note')?.textContent).toBe('Trying again here waits on claude’s limit; moving goes on now.');
+    const buttons = actionButtons(card);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Try again', 'Move…']);
+    expect(buttons[0].classList.contains('ca-btn--primary')).toBe(false);
+    expect(buttons[1].classList.contains('ca-btn--primary')).toBe(true);
+    act(() => buttons[0].click());
+    expect(tryAgain).toHaveBeenCalledTimes(1);
+    act(() => buttons[1].click());
+    expect(move).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('shows the standalone account-level usage limit warning card with snooze and move actions', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const session = fx.session({ account: 'claude-work', status: 'idle', limit: undefined });
+    const resetsAt = fx.NOW + 9 * 3_600_000;
+    let snoozedUntil: number | null = null;
+    let moved = false;
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={session}
+          now={fx.NOW}
+          onMove={() => {
+            moved = true;
+          }}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            snoozeUntil: (until) => {
+              snoozedUntil = until;
+            },
+          }}
+          accountLimit={{ account: 'claude-work', meter: 'week', resetsAt, spendCapped: false, refused: false }}
+        />,
+      ),
+    );
+    const card = el.querySelector('.ca-blocker.is-warn');
+    expect(card).not.toBeNull();
+    expect(card!.querySelector('.ca-blocker-title')?.textContent).toBe('claude-work at weekly limit · lifts in 9h');
+    expect(card!.querySelector('.ca-blocker-head')?.getAttribute('title')).toContain('Starting a new turn will hit it unless you move to another account.');
+    const buttons = actionButtons(card!);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Snooze until it lifts', 'Move…']);
+    act(() => buttons[0].click());
+    expect(snoozedUntil).toBe(resetsAt);
+    act(() => buttons[1].click());
+    expect(moved).toBe(true);
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('does not show the account limit warning when the session stopped at its own limit or is working', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const resetsAt = fx.NOW + 3 * 3_600_000;
+    const accountLimit = { account: 'claude-work', meter: 'week', resetsAt, spendCapped: false, refused: false };
+
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={fx.session({
+            account: 'claude-work',
+            status: 'error',
+            limit: { meter: 'week', resetsAt, at: fx.NOW - 60_000, moveTo: null },
+          })}
+          now={fx.NOW}
+          accountLimit={accountLimit}
+        />,
+      ),
+    );
+    expect(el.querySelectorAll('.ca-blocker').length).toBe(1);
+    expect(el.querySelector('.ca-blocker.is-warn')).toBeNull();
+    expect(el.querySelector('.ca-blocker-also')).toBeNull();
+
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={fx.session({ account: 'claude-work', status: 'working' })}
+          now={fx.NOW}
+          accountLimit={accountLimit}
+        />,
+      ),
+    );
+    expect(el.querySelector('.ca-blocker')).toBeNull();
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('offers Carry on last as primary for a cut-off Codealong-hosted session with a hosted tooltip', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const session = fx.session({
+      key: 'antigravity:antigravity:h1',
+      id: 'h1',
+      harness: 'antigravity',
+      account: 'antigravity',
+      status: 'error',
+      live: false,
+      pid: null,
+      hosted: true,
+      cutOff: fx.NOW - 60_000,
+    });
+    const actions = sessionActions(lane, session, { report: { error: () => {}, info: () => {} }, open: () => {}, terminal: 'Ghostty' });
+    const runSpy = vi.fn();
+    expect(actions.carryOn?.label).toBe('Carry on');
+    actions.carryOn = { label: actions.carryOn!.label, run: runSpy };
+
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={session}
+          now={fx.NOW}
+          onMove={() => {}}
+          actions={actions}
+        />,
+      ),
+    );
+    const card = el.querySelector('.ca-blocker');
+    expect(card).not.toBeNull();
+    expect(card!.querySelector('.ca-blocker-title')?.textContent).toBe('Cut off partway');
+    const buttons = actionButtons(card!);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Move…', 'Carry on']);
+    expect(buttons[1].classList.contains('ca-btn--primary')).toBe(true);
+    expect(buttons[1].getAttribute('title')).toBe('It’s sent a message saying its last turn was cut off, to carry on where it left off');
+    act(() => buttons[1].click());
+    expect(runSpy).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('shows the signed-out copyable detail and Sign in button', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const signIn = vi.fn();
+    const session = fx.session({
+      status: 'unread',
+      signedOut: { at: fx.NOW - 60_000, said: 'OAuth token revoked · Please run /login', continues: true },
+    });
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={session}
+          now={fx.NOW}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            signIn: { label: 'Sign in', run: signIn },
+          }}
+        />,
+      ),
+    );
+    const card = el.querySelector('.ca-blocker');
+    expect(card).not.toBeNull();
+    expect(card!.querySelector('.ca-blocker-title')?.textContent).toBe('Signed out');
+    expect(card!.querySelector('.ca-blocker-detail')?.textContent).toBe('OAuth token revoked · Please run /login');
+    const buttons = actionButtons(card!);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Sign in']);
+    expect(buttons[0].classList.contains('ca-btn--primary')).toBe(true);
+    act(() => buttons[0].click());
+    expect(signIn).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    el.remove();
+  });
+});

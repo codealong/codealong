@@ -14,7 +14,7 @@
    room between the conversation and the field, which runs down to it and fades out under its top
    edge (SessionThread.css), with a call to allow, questions to answer or a wait between them. The
    notch's box is the same, on the notch's black (Notch.css). */
-.ca-thread + .ca-composer:not(.is-approval, .is-waiting) {
+:is(.ca-thread, .ca-blocker-stack) + .ca-composer:not(.is-approval, .is-waiting) {
   padding-top: 0;
   border-top: 0;
 }
@@ -24,7 +24,7 @@
    command's line as wide as it can. It takes no more height than the strip did: in a card too
    short for its questions they're at their least already (`.is-questions`), and more would push
    the field out of the card. */
-.ca-thread + .ca-composer:is(.is-approval, .is-waiting) {
+:is(.ca-thread, .ca-blocker-stack) + .ca-composer:is(.is-approval, .is-waiting) {
   margin-inline: var(--space-4);
   padding: var(--space-3);
   border-top: 0;
@@ -34,7 +34,7 @@
   padding-top: var(--space-2);
   border-top: 0;
 }
-.ca-reply > .ca-thread + .ca-composer:is(.is-approval, .is-waiting) {
+.ca-reply > :is(.ca-thread, .ca-blocker-stack) + .ca-composer:is(.is-approval, .is-waiting) {
   margin-inline: 12px;
   padding: 10px 12px;
 }

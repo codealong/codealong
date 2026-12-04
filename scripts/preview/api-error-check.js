@@ -59,9 +59,9 @@
   var title = function () { var t = document.querySelector('.ca-sessinsp-title'); return t ? t.textContent : null; };
   var row = function (i) { return document.getElementById('row-' + picked[i].lane + '::' + picked[i].key); };
   var flags = function (i) { return all('.ca-insight', row(i)).map(function (c) { return c.textContent; }); };
-  var errorNote = function () { return all('.ca-sessinsp-head .ca-sessinsp-limit').filter(function (n) { var w = n.querySelector('.ca-sessinsp-limit-words'); return !!w && /API/.test(w.title); })[0]; };
-  var words = function () { return errorNote().querySelector('.ca-sessinsp-limit-words').title; };
-  var button = function () { return errorNote().querySelector('button'); };
+  var errorNote = function () { return all('.ca-blocker').filter(function (n) { var w = n.querySelector('.ca-blocker-head'); return !!w && /API/.test(w.title); })[0]; };
+  var words = function () { return errorNote().querySelector('.ca-blocker-head').title; };
+  var button = function (label) { return all('.ca-blocker-actions button', errorNote()).filter(function (b) { return b.textContent === label; })[0]; };
   var show = function (i) {
     row(i).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     return until(function () { return title() === plan[i].title && errorNote(); }, 3000, plan[i].title + ' shown with its note').then(function () { return wait(50); });
@@ -76,9 +76,11 @@
       return show(0);
     })
     .then(function () {
-      check('its header says what the error said', words() === 'Its last turn ended on an API error: ' + plan[0].said, words());
-      check('and offers Try again', !!button() && button().textContent === 'Try again', button() ? button().textContent : 'no button');
-      button().click();
+      check('its error card sits above the box, not in the header', !q('.ca-sessinsp-head .ca-blocker'), 'found in header');
+      check('its card says what the error said', words() === 'Its last turn ended on an API error: ' + plan[0].said, words());
+      var tryAgain = button('Try again');
+      check('and offers Try again', !!tryAgain, all('.ca-blocker-actions button', errorNote()).map(function (b) { return b.textContent; }).join(' | '));
+      tryAgain.click();
       return until(function () { return calls('send_to_session').length > 0; }, 3000, 'Try again sending it something');
     })
     .then(function () {
@@ -87,8 +89,9 @@
       return show(1);
     })
     .then(function () {
-      check('a refused connection’s header says Codealong carries it on', /^Its last turn ended on an API error: Connection refused .*\(ECONNREFUSED\)\. Codealong tells it to carry on once the API can be reached again\.$/.test(words()), words());
-      check('and offers Try now', !!button() && button().textContent === 'Try now', button() ? button().textContent : 'no button');
+      check('a refused connection’s card is amber and says Codealong carries it on', errorNote().classList.contains('is-warn') && /^Its last turn ended on an API error: Connection refused .*\(ECONNREFUSED\)\. Codealong tells it to carry on once the API can be reached again\.$/.test(words()), words());
+      var tryNow = button('Try now');
+      check('and offers Try now', !!tryNow, all('.ca-blocker-actions button', errorNote()).map(function (b) { return b.textContent; }).join(' | '));
     })
     .catch(function (e) { check('ran', false, String(e) + ' at ' + title()); })
     .then(done);

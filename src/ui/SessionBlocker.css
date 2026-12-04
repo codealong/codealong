@@ -1,0 +1,162 @@
+/* Turn-blocker cards docked directly above a session's reply box (SessionBlocker.tsx): usage
+   limits, cut-off turns, sign-out errors, API/network errors, and account-level usage limit
+   warnings. Built on the same structured-notice grammar as SessionApproval.tsx (tinted surface,
+   header with icon and time, copyable code well for raw harness text, footer with a plain note
+   beside right-aligned buttons, primary last). */
+
+.ca-blocker-stack {
+  display: grid;
+  gap: 6px;
+  flex: none;
+  padding: 0 var(--space-4) var(--space-2);
+  container-type: inline-size;
+}
+
+.ca-blocker {
+  --blocker-tone: var(--alert);
+  --blocker-tint: var(--alert-tint);
+  --blocker-rule: color-mix(in srgb, var(--alert-solid) 22%, transparent);
+  display: grid;
+  gap: var(--space-2);
+  padding: 10px var(--space-3) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--blocker-tint);
+}
+
+/* Heads-up when the session's account is at a usage limit, or a transient network error Codealong
+   carries on by itself. */
+.ca-blocker.is-warn {
+  --blocker-tone: var(--attn);
+  --blocker-tint: var(--attn-tint);
+  --blocker-rule: color-mix(in srgb, var(--attn-solid) 24%, transparent);
+}
+
+.ca-blocker-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 18px;
+  color: var(--blocker-tone);
+  font: var(--type-heading-xs);
+}
+
+.ca-blocker-head > .ca-icon {
+  flex: none;
+}
+
+.ca-blocker-spin {
+  animation: ca-blocker-spin 2.4s linear infinite;
+}
+
+@keyframes ca-blocker-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ca-blocker-spin {
+    animation: none;
+  }
+}
+
+.ca-blocker-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ca-blocker-when {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+  font: var(--type-caption);
+  white-space: nowrap;
+}
+
+.ca-blocker-detail {
+  margin: 0;
+  max-height: 140px;
+  overflow: auto;
+  padding: 6px 30px 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--type-code-block);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Account-level usage limit folded into an error card so there's one decision and one Move…. */
+.ca-blocker-also {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--blocker-rule);
+  color: var(--attn);
+  font: var(--type-meta-strong);
+}
+
+.ca-blocker-also > .ca-icon {
+  flex: none;
+}
+
+.ca-blocker-also-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ca-blocker-link {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: var(--type-meta-strong);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ca-blocker-link:hover {
+  color: var(--ink);
+}
+
+.ca-blocker-link:focus-visible {
+  outline: none;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--shadow-focus);
+}
+
+.ca-blocker-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ca-blocker-note {
+  flex: 1 1 180px;
+  min-width: 0;
+  color: var(--ink-3);
+  font: var(--type-caption);
+}
+
+.ca-blocker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+}
+
+@container (max-width: 470px) {
+  .ca-blocker-note {
+    flex-basis: 100%;
+  }
+}

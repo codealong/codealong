@@ -53,8 +53,8 @@
 
   (async function () {
     try {
-      var line = await until(function () { return document.querySelector('.ca-sessinsp-head .ca-sessinsp-limit'); }, 20000);
-      var words = line.querySelector('.ca-sessinsp-limit-words').title;
+      var line = await until(function () { return document.querySelector('.ca-blocker'); }, 20000);
+      var words = line.querySelector('.ca-blocker-head').title;
       check('its header says which limit stopped it', words.indexOf(picked.account + '’s weekly limit') >= 0, words);
       check('and when it lifts, and that Codealong carries it on then', /It lifts in 3h \d+m, and Codealong tells it to carry on then\./.test(words), words);
       check('and leaves the move to the button', words.indexOf('has room') < 0, words);
@@ -82,7 +82,7 @@
         check('the button asks to move it there', asked.key === key && asked.account === other, JSON.stringify(asked));
       }
       // The move leaves the board as it was (the stub moves nothing), so the banner is still there.
-      snooze = await until(function () { var l = document.querySelector('.ca-sessinsp-head .ca-sessinsp-limit'); return l && all('button', l).filter(function (b) { return /^Snooze until it lifts$/.test(b.textContent); })[0]; }, 3000);
+      snooze = await until(function () { var l = document.querySelector('.ca-blocker'); return l && all('button', l).filter(function (b) { return /^Snooze until it lifts$/.test(b.textContent); })[0]; }, 3000);
       snooze.click();
       await until(function () { return calls('snooze_sessions').length > 0; }, 3000);
       var snoozed = calls('snooze_sessions')[0][1];
