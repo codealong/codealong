@@ -43,8 +43,10 @@ export function SectionCard({ s, now, kind, count, more, onMenu, children }: { s
           {menu(false)}
         </header>
       )}
-      {headless && menu(true)}
       <div className="ca-dash-sec-body">{children}</div>
+      {/* After the body: a stale card's body is dimmed with opacity, which paints it in the floating
+          menu's layer, in page order, so a menu before it would sit under its tiles. */}
+      {headless && menu(true)}
       <SectionFoot s={s} now={now} stale={stale} more={more} />
     </section>
   );
