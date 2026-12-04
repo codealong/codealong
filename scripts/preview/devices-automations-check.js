@@ -43,6 +43,16 @@
     })
     .then(function () {
       check('and says what a backup does', picked() === 'Backup', picked());
+      choice('Never').click();
+      return until(function () { return calls('save_config').length >= 2; }, 5000, 'never saved');
+    })
+    .then(function () {
+      var saved = sent('save_config')[1].config.devices;
+      check('saves never to [devices] automations', saved.automations === 'never' && saved.enabled === true, JSON.stringify(saved));
+      return until(function () { return /never runs them itself/.test(field().textContent); }, 3000, 'what never does');
+    })
+    .then(function () {
+      check('and says what never does', picked() === 'Never', picked());
       done();
     })
     .catch(stopped);

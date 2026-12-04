@@ -21,8 +21,9 @@ import { useDevices } from '../useDevices';
 
 /** Where a machine stands for the automations your machines share, in words. */
 const RANKS: { id: Rank; label: string; says: string }[] = [
-  { id: 'first', label: 'First choice', says: 'This machine runs them whenever it can.' },
-  { id: 'backup', label: 'Backup', says: 'This machine runs them only while no first choice can: one that’s asleep, closed or off.' },
+  { id: 'first', label: 'First choice', says: 'This machine runs them whenever it can, unless it’s strained and another isn’t.' },
+  { id: 'backup', label: 'Backup', says: 'This machine runs them only while no first choice can: one that’s asleep, closed, off or strained.' },
+  { id: 'never', label: 'Never', says: 'This machine never runs them itself, while still letting your other machines review the pull requests its sessions open.' },
 ];
 
 interface DevicesPaneProps {
@@ -120,7 +121,7 @@ export function DevicesPane({ cfg, disabled, onSave, now }: DevicesPaneProps) {
               <Seg className="ca-settings-theme" label="For automations my machines share" options={RANKS} value={d.automations} onPick={(id) => id !== d.automations && set({ automations: id })} />
               <small>
                 One of your machines runs each of these rather than all of them: reviewing a pull request that asks for your review or one your sessions opened, among the machines where automatic reviews are on, and a schedule that runs on one of your machines, after the one it prefers.{' '}
-                {RANKS.find((r) => r.id === d.automations)?.says} Machines with the same setting go in an order they all agree on.
+                {RANKS.find((r) => r.id === d.automations)?.says} Machines with the same setting prefer a calmer one, then go in an order they all agree on.
               </small>
             </div>
           </>

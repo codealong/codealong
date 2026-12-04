@@ -138,6 +138,8 @@ impl Engine {
         let at_merged: HashSet<PathBuf> = self.heads_now().into_iter().filter(|(_, head)| merged.contains(head)).map(|(path, _)| path).collect();
         let unlisted_live = self.live_unlisted(now);
         let unlisted_running = board::unlisted_running_by_lane(&self.seeds, &unlisted_live);
+        let load = self.load.now();
+        let machines = self.machines.with_my_load(load.as_ref().map(|l| l.level));
         let mut board = board::compose_with_occupancy(board::Inputs {
             now,
             apps: &apps,
@@ -159,7 +161,7 @@ impl Engine {
             reusable: &self.reusable,
             review_snoozes: &self.seen.review_snoozes,
             auto_reviews: (&self.reviews, &self.cfg.reviews, &repo_settings),
-            machines: &self.machines,
+            machines: &machines,
             session_settings: &self.cfg.sessions,
             at_merged: &at_merged,
             working_elsewhere: &self.working_elsewhere,
@@ -187,7 +189,7 @@ impl Engine {
         board.listenings = listenings;
         board.meeting = crate::meetings::offered();
         board.meeting_soon = crate::meetings::soon();
-        board.load = self.load.now();
+        board.load = load;
         board.github_polled = self.github.polled();
         board.github_current = self.github.current();
         board.when_limited = self.cfg.limits.when_hit;
@@ -259,7 +261,7 @@ impl Engine {
         if self.cfg.decisions.todos {
             board.todo_hints = self.jev_todos.hints(&board, &self.todos.todos);
         }
-        board.machines = self.machines.clone();
+        board.machines = std::sync::Arc::new(machines);
         // Before the schedules, whose words say the bot each wakes by its name.
         board.bots = crate::bots::items(&self.bots, &self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.bots.iter_mut().for_each(|i| i.face = self.emblems.of_bot(&i.bot));

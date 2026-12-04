@@ -4,8 +4,59 @@
 //! file I/O, TOML editing, validation, or harnesses. `config` re-exports everything from here so
 //! callers continue to write `config::*`.
 
-use codealong_peer::feed::Rank;
 use serde::{Deserialize, Serialize};
+
+/// Where this machine stands for the automations your machines share (PR reviews, `RunsOn::One`
+/// schedules): a first choice runs them whenever it can (unless strained while another isn't), a
+/// backup runs them when no first choice can or a first choice is strained, and `never` never runs
+/// them locally while still letting linked machines review the PRs its sessions open
+/// (`SharedReview::owner`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "Rank"))]
+#[serde(rename_all = "lowercase")]
+pub enum AutomationsRank {
+    #[default]
+    First,
+    Backup,
+    Never,
+}
+
+impl AutomationsRank {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Backup => "backup",
+            Self::Never => "never",
+        }
+    }
+
+    /// Whether this machine may run shared automations locally.
+    pub fn runs_locally(self) -> bool {
+        !matches!(self, Self::Never)
+    }
+
+    /// Wire representation on `codealong_peer::feed::DeviceInfo`: older peers only know `First`
+    /// and `Backup`, so `Never` goes as `(Rank::Backup, offload_only: true)` alongside
+    /// `would: false` / `able: false`.
+    pub fn to_wire(self) -> (codealong_peer::feed::Rank, bool) {
+        match self {
+            Self::First => (codealong_peer::feed::Rank::First, false),
+            Self::Backup => (codealong_peer::feed::Rank::Backup, false),
+            Self::Never => (codealong_peer::feed::Rank::Backup, true),
+        }
+    }
+
+    pub fn from_wire(shares: codealong_peer::feed::Rank, offload_only: bool) -> Self {
+        if offload_only {
+            return Self::Never;
+        }
+        match shares {
+            codealong_peer::feed::Rank::First => Self::First,
+            codealong_peer::feed::Rank::Backup => Self::Backup,
+        }
+    }
+}
 
 fn yes() -> bool {
     true
@@ -745,15 +796,16 @@ pub struct DevicesCfg {
     pub port: u16,
     /// Where this machine stands for the automations your machines share, so that one of them
     /// runs each (a review of a PR that asks for yours or of one of yours, autoreview.rs
-    /// `reviewer_of`): a backup
-    /// runs one only when no first choice that can is around.
+    /// `reviewer_of`, or a `RunsOn::One` schedule): a backup runs one when no first choice can or
+    /// a first choice is strained; `never` never runs them locally while still letting linked
+    /// machines review the PRs its sessions open.
     #[serde(default)]
-    pub automations: Rank,
+    pub automations: AutomationsRank,
 }
 
 impl Default for DevicesCfg {
     fn default() -> Self {
-        DevicesCfg { enabled: false, name: String::new(), tailscale: true, iroh: true, remote_control: false, in_bar: true, port: default_devices_port(), automations: Rank::First }
+        DevicesCfg { enabled: false, name: String::new(), tailscale: true, iroh: true, remote_control: false, in_bar: true, port: default_devices_port(), automations: AutomationsRank::First }
     }
 }
 

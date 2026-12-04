@@ -1926,8 +1926,9 @@ port: number,
 /**
  * Where this machine stands for the automations your machines share, so that one of them
  * runs each (a review of a PR that asks for yours or of one of yours, autoreview.rs
- * `reviewer_of`): a backup
- * runs one only when no first choice that can is around.
+ * `reviewer_of`, or a `RunsOn::One` schedule): a backup runs one when no first choice can or
+ * a first choice is strained; `never` never runs them locally while still letting linked
+ * machines review the PRs its sessions open.
  */
 automations: Rank, };
 
@@ -4283,7 +4284,7 @@ byTitle?: string | null,
  */
 note?: string | null, };
 
-export type Rank = "first" | "backup";
+export type Rank = "first" | "backup" | "never";
 
 export type Removal = { 
 /**

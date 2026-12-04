@@ -33,6 +33,12 @@ pub struct DeviceInfo {
     /// and from machines before 2026-10-22, which share none and run their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shares: Option<Rank>,
+    /// This machine never runs shared automations (PR reviews, `RunsOn::One` schedules) locally,
+    /// while still sharing its own PRs (`SharedReview::owner`) for linked machines to review and
+    /// keeping shared schedules in sync. Older builds ignore this field and see
+    /// `shares: Some(Rank::Backup)` alongside `would: false` / `able: false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offload_only: bool,
     /// How busy it is (the engine's load.rs), for choosing a machine to start a session on: none
     /// from a phone, and from machines before 2026-11-17.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -436,5 +442,21 @@ mod tests {
         assert_eq!(k, "@a1b2c3d4e5:claude:claude:9f");
         assert_eq!(split_remote(&k), Some(("a1b2c3d4e5", "claude:claude:9f")));
         assert_eq!(split_remote("claude:claude:9f"), None);
+    }
+
+    #[test]
+    fn offload_only_omits_when_false_and_defaults_false_from_older_builds() {
+        let plain = DeviceInfo { name: "Book".into(), app: "0.41.0".into(), shares: Some(Rank::First), ..Default::default() };
+        let plain_json = serde_json::to_string(&plain).unwrap();
+        assert!(!plain_json.contains("offloadOnly"), "{plain_json}");
+
+        let off = DeviceInfo { name: "Book".into(), app: "0.41.0".into(), shares: Some(Rank::Backup), offload_only: true, ..Default::default() };
+        let off_json = serde_json::to_string(&off).unwrap();
+        assert!(off_json.contains(r#""shares":"backup""#) && off_json.contains(r#""offloadOnly":true"#), "{off_json}");
+        let back: DeviceInfo = serde_json::from_str(&off_json).unwrap();
+        assert!(back.offload_only && back.shares == Some(Rank::Backup));
+
+        let older: DeviceInfo = serde_json::from_str(r#"{"name":"Mini","app":"0.31.1","shares":"first"}"#).unwrap();
+        assert!(!older.offload_only && older.shares == Some(Rank::First));
     }
 }

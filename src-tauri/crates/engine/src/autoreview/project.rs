@@ -212,14 +212,15 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
         // A PR of yours is this machine's when its primary session is here (own.rs): another may
         // review it for this one, as this one may for another. Ownership stays on the card after
         // merge so another machine's finished review still hands back (`keeps_owner`).
+        let runs_here = machines.runs_locally();
         let owned = own && wanted;
         let keeps_owner = own::keeps_owner(owned, cfg, blocked, lanes, pr);
-        let would = if own { (owned && has_checkout(lanes, pr)) || (!blocked && own::would_for(cfg, lanes, pr)) } else { wanted && has_checkout(lanes, pr) };
+        let would = runs_here && if own { (owned && has_checkout(lanes, pr)) || (!blocked && own::would_for(cfg, lanes, pr)) } else { wanted && has_checkout(lanes, pr) };
         // A review written here goes on the card only for a machine that owns the PR.
         let handed = (own && !keeps_owner && own::owner(pr, machines).is_some()).then(|| own::handed(t)).flatten();
         pr.shared_review = SharedReview { owner: keeps_owner, handed, ..shared_review(t, &head, would) };
         // This machine reviews it: one `cfg` has it review, or one of yours it reviews for another.
-        let here = wanted || (!blocked && own::reviews_here(pr, lanes, machines, now));
+        let here = runs_here && (wanted || (!blocked && own::reviews_here(pr, lanes, machines, now)));
         // Another machine of yours reviews it: its round shows here, and none starts here (`due`).
         if let Some((m, r)) = wants(cfg, pr).then(|| reviewer_of(pr, &pr.shared_review, machines, now)).flatten() {
             // What this machine's own rounds replaced before is still this machine's to finish.
@@ -233,7 +234,8 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
         }
         let approves = t.filter(|_| wants(cfg, pr)).and_then(approved);
         let paused = blocked && (wants_review || (own && cfg.own.send));
-        let holds = wanted
+        let holds = runs_here
+            && wanted
             && !own
             && match t.and_then(|t| t.rounds.iter().rev().find(|r| r.head == head)) {
                 // Until its review is submitted as yours, when it's to be.

@@ -958,7 +958,7 @@ mod tests {
     }
 
     fn info(name: &str) -> DeviceInfo {
-        DeviceInfo { name: name.into(), app: "0.1.0".into(), remote_control: false, loading: false, shares: None, load: None }
+        DeviceInfo { name: name.into(), app: "0.1.0".into(), remote_control: false, loading: false, shares: None, offload_only: false, load: None }
     }
 
     #[test]

@@ -561,7 +561,8 @@ pub fn plan(board: &Board, cfg: &Config, key: &str) -> anyhow::Result<Plan> {
     let seat = review_seat(board, pr, seat_in(&reviews, t, board, pr, now), false).unwrap_or(kept);
     let (md, diff, detail) = crate::github::for_reading(pr)?;
     let stands = pr.auto_review.clone();
-    let (wanted, on) = if pr.mine { (wants_own(&reviews, &board.lanes, pr) || own::reviews_here(pr, &board.lanes, &board.machines, now), reviews.own.auto) } else { (wants(&reviews, pr), reviews.auto) };
+    let runs_here = board.machines.runs_locally();
+    let (wanted, on) = if pr.mine { (runs_here && (wants_own(&reviews, &board.lanes, pr) || own::reviews_here(pr, &board.lanes, &board.machines, now)), reviews.own.auto) } else { (runs_here && wants(&reviews, pr), reviews.auto) };
     if let Some(link) = posted_already(pr, &head, &detail, false) {
         let start = PlannedStart { who: seat.who, spec: None, start: None, problem: Some("A review of this commit is among the PR's comments already, so the round takes that and asks no reviewer.".into()) };
         return Ok(Plan { wanted, on, stands, since, posted: Some(link), goes_on: None, start });

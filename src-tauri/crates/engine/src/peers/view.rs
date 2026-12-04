@@ -99,7 +99,7 @@ pub struct DeviceView {
     pub kind: String,
     /// Where it stands for the automations your machines share; none from one that shares none.
     #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
-    pub automations: Option<codealong_peer::feed::Rank>,
+    pub automations: Option<crate::config::AutomationsRank>,
     /// How busy it is, as its feeds last said (load.rs there), once a feed has come on the
     /// connection that's open (`caught_up`): one that's away, or only just back, may be anything
     /// by now. None from a phone, and from a machine before 2026-11-17.
@@ -280,7 +280,7 @@ impl Inner {
                 loading: cached.is_some_and(|c| c.replica.device.loading),
                 usage: cached.map(|c| c.replica.usage.clone()).unwrap_or_default(),
                 kind: l.kind.clone().unwrap_or_else(|| peerproto::MAC.into()),
-                automations: cached.and_then(|c| c.replica.device.shares),
+                automations: cached.and_then(|c| c.replica.device.shares.map(|s| crate::config::AutomationsRank::from_wire(s, c.replica.device.offload_only))),
                 load: cached.filter(|c| caught_up(conn.map(|c| c.since), c.fed_at)).and_then(|c| c.replica.device.load.clone()),
                 projects: cached.map(|c| projects_there(&c.replica.lanes)).unwrap_or_default(),
                 archived_counts: cached.map(|c| peerfeed::archived_counts_for_windows(&c.replica, |lane| project_here(lane, &st.projects, &st.repos_here))).unwrap_or_default(),
@@ -348,11 +348,15 @@ impl Inner {
             .filter(|l| !l.watches())
             .filter_map(|l| {
                 let c = st.replicas.get(&l.key)?;
+                let conn = st.conns.get(&l.key);
+                let rank = crate::config::AutomationsRank::from_wire(c.replica.device.shares?, c.replica.device.offload_only);
+                let load = caught_up(conn.map(|conn| conn.since), c.fed_at).then(|| c.replica.device.load.as_ref().map(|l| l.level)).flatten();
                 Some(Machine {
                     key: l.key.clone(),
                     name: self.name_of(st, &l.key),
-                    rank: c.replica.device.shares?,
-                    online: st.conns.contains_key(&l.key),
+                    rank,
+                    load,
+                    online: conn.is_some(),
                     last_seen: Some(c.last_seen).filter(|t| *t > 0),
                     fed_at: Some(c.fed_at).filter(|t| *t > 0),
                     prs: c.replica.prs.clone(),
@@ -360,6 +364,6 @@ impl Inner {
                 })
             })
             .collect();
-        Machines { me: Some(Me { key: me.hex.clone(), rank: st.cfg.automations }), others }
+        Machines { me: Some(Me { key: me.hex.clone(), rank: st.cfg.automations, load: None }), others }
     }
 }

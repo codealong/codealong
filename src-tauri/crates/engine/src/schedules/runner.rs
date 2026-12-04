@@ -2578,18 +2578,18 @@ mod tests {
 
     mod shared {
         use super::*;
+        use crate::config::AutomationsRank as Rank;
         use crate::shared::{Machine, Machines, Me};
-        use codealong_peer::feed::Rank;
         use codealong_peer::schedules::{Shared, SharedSchedule};
 
         /// This machine, a backup, with the others given.
         fn with(others: Vec<Machine>) -> Board {
-            Board { machines: std::sync::Arc::new(Machines { me: Some(Me { key: "aa".into(), rank: Rank::Backup }), others }), ..board() }
+            Board { machines: std::sync::Arc::new(Machines { me: Some(Me { key: "aa".into(), rank: Rank::Backup, load: None }), others }), ..board() }
         }
 
         fn mini(s: &Schedule, rank: Rank, last_seen: Option<i64>, online: bool, took: Option<i64>) -> Machine {
             let copy = SharedSchedule { id: s.id.clone(), schedule: serde_json::to_value(s).unwrap(), able: true, took, last_due: took, ..SharedSchedule::default() };
-            Machine { key: "bb".into(), name: "Mini".into(), rank, online, last_seen, fed_at: last_seen, prs: Vec::new(), schedules: Shared { list: vec![copy], gone: Vec::new() } }
+            Machine { key: "bb".into(), name: "Mini".into(), rank, load: None, online, last_seen, fed_at: last_seen, prs: Vec::new(), schedules: Shared { list: vec![copy], gone: Vec::new() } }
         }
 
         fn plan_at(s: &Schedule, runs: &Runs, b: &Board, noticed: &HashMap<String, (i64, i64)>, woke_at: i64, now: i64) -> (Vec<Job>, Vec<Note>, Vec<(String, i64)>) {

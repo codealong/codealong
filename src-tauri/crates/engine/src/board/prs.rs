@@ -1035,7 +1035,7 @@ mod tests {
 
     /// Your machines, the other one listing `cards`.
     fn studio(cards: Vec<codealong_peer::pr::PrCard>) -> crate::shared::Machines {
-        let m = crate::shared::Machine { key: "aa11".into(), name: "Studio".into(), rank: codealong_peer::feed::Rank::First, online: true, last_seen: Some(NOW), fed_at: Some(NOW), prs: cards, schedules: Default::default() };
+        let m = crate::shared::Machine { key: "aa11".into(), name: "Studio".into(), rank: crate::config::AutomationsRank::First, load: None, online: true, last_seen: Some(NOW), fed_at: Some(NOW), prs: cards, schedules: Default::default() };
         crate::shared::Machines { me: None, others: vec![m] }
     }
 

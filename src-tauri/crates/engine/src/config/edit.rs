@@ -12,7 +12,7 @@ use super::{
     default_listen, default_show_keys, default_talk, default_talk_orchestrator, from_text, parse_with,
     project_with_folder, rank_word, repo_key, reviews::default_own_max_rounds, update, update_at,
     AccountCfg, AgentMove, AsideCfg, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg,
-    ExperimentalCfg, LimitsCfg, OwnReviewsCfg, ProjectCfg, PullRequestsCfg, QueueCfg, Rank,
+    ExperimentalCfg, LimitsCfg, OwnReviewsCfg, ProjectCfg, PullRequestsCfg, QueueCfg, AutomationsRank,
     RepoCfg, ReviewsCfg, RoutingCfg, RunIn, SearchCfg, SessionsCfg, ShortcutsCfg, SoundsCfg, Theme,
     TmuxUse, ToolDisplay, UpdatesCfg, VoiceCfg, CLOSE_COMMAND_TABS_AFTER, DEFAULT_DEVICES_PORT,
 };
@@ -190,7 +190,7 @@ pub(super) const APPEARANCE_COMMENT: &str = "# Light or dark. \"system\" follows
 pub(super) const DECISIONS_COMMENT: &str = "# What Codealong asks a decision model (TypeSafe's Jev unless you add others), feature by feature;\n# Settings › Decisions says what each one sends. default: the model a project or boundary group that\n# names none goes to (`decisions = \"<name>\"` or \"none\" on [[projects]]). Each provider's API key is\n# kept in the login keychain; set it in Settings.\n";
 pub(super) const EMBLEMS_COMMENT: &str = "# Something to know each session by beside its title (Settings › Appearance): an emoji Jev picks\n# (`kind = \"emoji\"`), or a picture an account draws (`\"drawn\"`), as `prompt` says.\n";
 pub(super) const SEARCH_COMMENT: &str = "# The quick panel, the main window's filter and `codealong sessions find` search what was said in\n# sessions active in the last `days` days, not just their titles. 0 turns it off; 14, the board's\n# reach, is the most.\n";
-pub(super) const DEVICES_COMMENT: &str = "# Your other devices: Codealong on each shows the others' sessions and can read and search them.\n# tailscale finds them on your tailnet; iroh reaches devices you link with a code, anywhere.\n# remote_control lets your linked devices send prompts, answer approvals and start sessions here.\n# in_bar shows their sessions in the bar, the notch and Waiting on you too, while they're connected.\n# automations: \"first\" or \"backup\", where this machine stands for what your machines share, so one of them\n# runs it (reviewing a PR that asks for yours, or one of yours): a backup does only when no first choice can.\n";
+pub(super) const DEVICES_COMMENT: &str = "# Your other devices: Codealong on each shows the others' sessions and can read and search them.\n# tailscale finds them on your tailnet; iroh reaches devices you link with a code, anywhere.\n# remote_control lets your linked devices send prompts, answer approvals and start sessions here.\n# in_bar shows their sessions in the bar, the notch and Waiting on you too, while they're connected.\n# automations: \"first\", \"backup\" or \"never\", where this machine stands for what your machines share, so one of them\n# runs it (reviewing a PR that asks for yours, or one of yours, and shared schedules): a backup does when no first\n# choice can or when a first choice is strained; \"never\" never runs them locally while still letting other machines\n# review the PRs its sessions open.\n";
 pub(super) const UPDATES_COMMENT: &str = "# check: look for a newer Codealong now and then, and put it in place for the next launch.\n# The app menu's Check for updates… works either way.\n# hold: Codealong Dev only: while it's open, a relaunch leaves the new build aside until you switch to it.\n";
 pub(super) const LIMITS_COMMENT: &str = "# When a session stops at its account's usage limit. when_hit: \"suggest\" offers to move it to an account\n# of its harness that has room; \"move\" moves it there by itself, and it carries on where it stopped.\n# continue_when_lifted: when the limit lifts and it's still stopped there, tell it to carry on.\n";
 pub(super) const ROUTING_COMMENT: &str = "# Model groups ([[routing.groups]]) that starts and reviews can pick, which group Auto uses (`auto`),\n# and what Jev is told when suggesting an account and model in the quick panel (`prompt`).\n# strategy: \"usage\" (most room under usage_cap), \"alternate-harness\" (rotate harnesses), \"round-robin\",\n# or \"fallback\" (the members in order, each until it's within `buffer` of its usage_cap).\n# buffer: the percent below each account's usage_cap left for the sessions already running on it (default 5).\n";
@@ -552,7 +552,7 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
         if d.port != DEFAULT_DEVICES_PORT || doc["devices"].get("port").is_some() {
             set_value(&mut doc["devices"]["port"], Value::from(d.port as i64));
         }
-        if d.automations != Rank::First || doc["devices"].get("automations").is_some() {
+        if d.automations != AutomationsRank::First || doc["devices"].get("automations").is_some() {
             set_value(&mut doc["devices"]["automations"], Value::from(rank_word(d.automations)));
         }
     }
@@ -1269,7 +1269,7 @@ pub fn render(cfg: &Config) -> String {
         if d.port != DEFAULT_DEVICES_PORT {
             s.push_str(&format!("port = {}\n", d.port));
         }
-        if d.automations != Rank::First {
+        if d.automations != AutomationsRank::First {
             s.push_str(&format!("automations = {}\n", q(rank_word(d.automations))));
         }
     }

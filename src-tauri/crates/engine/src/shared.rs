@@ -2,7 +2,8 @@
 //! review of a PR that asks for yours or of one of yours (autoreview.rs `reviewer_of`, `own`), and a
 //! schedule that runs on one of your machines (schedules/machines.rs `line`). Each machine works out the same one by itself,
 //! from what every machine says of itself in its feed (peerfeed.rs): where it stands (`[devices]
-//! automations`, a first choice or a backup), what it would run, and where what it ran stands.
+//! automations`, a first choice, a backup, or never), how busy it is (`LoadLevel`), what it would
+//! run, and where what it ran stands.
 //! Nothing is voted on or locked: the machine that's around, would run the thing and comes first
 //! in line runs it, and the others show it as that machine's.
 //!
@@ -12,7 +13,8 @@
 //! the next in line. Machines on builds that share nothing (before 2026-10-22) don't count: they
 //! run their own, as before, and phones run nothing.
 
-use codealong_peer::feed::Rank;
+use codealong_model::config_types::AutomationsRank;
+use codealong_peer::model::LoadLevel;
 use codealong_peer::pr::PrCard;
 use codealong_peer::schedules::Shared;
 
@@ -31,7 +33,9 @@ pub struct Machines {
 pub struct Me {
     /// Its device key, as hex.
     pub key: String,
-    pub rank: Rank,
+    pub rank: AutomationsRank,
+    /// This machine's current load level (load.rs), when measured.
+    pub load: Option<LoadLevel>,
 }
 
 /// Another machine of yours that shares, as its feed last said.
@@ -40,7 +44,9 @@ pub struct Machine {
     /// Its device key, as hex.
     pub key: String,
     pub name: String,
-    pub rank: Rank,
+    pub rank: AutomationsRank,
+    /// Its load level as its feeds last said (once caught up on the current connection), when known.
+    pub load: Option<LoadLevel>,
     pub online: bool,
     pub last_seen: Option<i64>,
     /// When its last feed came, which says what it ran since: a connection closing is no word
@@ -70,6 +76,22 @@ impl Machine {
 }
 
 impl Machines {
+    /// Returns a copy with this machine's current load level filled in on `me`, for board
+    /// composition (`engine/publish.rs`): `peers` doesn't hold `engine.load` directly.
+    pub fn with_my_load(&self, load: Option<LoadLevel>) -> Self {
+        let mut out = self.clone();
+        if let Some(me) = &mut out.me {
+            me.load = load;
+        }
+        out
+    }
+
+    /// Whether this machine may run shared automations locally: true when sharing is off, or when
+    /// `[devices] automations` is `first` or `backup`; false when set to `never`.
+    pub fn runs_locally(&self) -> bool {
+        self.me.as_ref().is_none_or(|m| m.rank.runs_locally())
+    }
+
     /// Whether `other` says what this does but when each connected machine was last heard from
     /// and fed. Those move with every feed (one every second or two from a linked Mac) and are
     /// read only against minutes (a schedule's settling) while it's connected, so the engine keeps
@@ -82,35 +104,78 @@ impl Machines {
     }
 }
 
-/// Where a machine goes in line for shared work: first choices before backups, then by device
-/// key, the same on every machine.
-pub fn place(rank: Rank, key: &str) -> (Rank, &str) {
-    (rank, key)
+/// Whether a machine's load puts it in the strained bucket (yielding shared work to any machine
+/// that isn't strained).
+pub fn strained(load: Option<LoadLevel>) -> bool {
+    load == Some(LoadLevel::Strained)
+}
+
+/// Where a machine goes in line for shared work: non-strained machines before strained ones (even
+/// over `First`), then first choices before backups, then calm before busy (unknown treated as
+/// busy so it neither jumps ahead of a calm peer nor looks strained), then by device key, the same
+/// on every machine.
+pub fn place(rank: AutomationsRank, load: Option<LoadLevel>, key: &str) -> (bool, AutomationsRank, LoadLevel, &str) {
+    (strained(load), rank, load.unwrap_or(LoadLevel::Busy), key)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn mk(online: bool, last_seen: Option<i64>, load: Option<LoadLevel>) -> Machine {
+        Machine { key: "aa".into(), name: "Mini".into(), rank: AutomationsRank::First, load, online, last_seen, fed_at: last_seen, prs: Vec::new(), schedules: Shared::default() }
+    }
+
     #[test]
     fn a_machine_stays_around_for_a_while_after_it_was_last_heard_from() {
-        let m = |online: bool, last_seen: Option<i64>| Machine { key: "aa".into(), name: "Mini".into(), rank: Rank::First, online, last_seen, fed_at: last_seen, prs: Vec::new(), schedules: Shared::default() };
-        assert!(m(true, None).around(0));
-        assert!(m(false, Some(1_000)).around(1_000 + AWAY_AFTER_MS - 1));
-        assert!(!m(false, Some(1_000)).around(1_000 + AWAY_AFTER_MS));
-        assert!(!m(false, None).around(0), "never heard from");
-        // First choices go before backups whatever their keys, then keys settle it.
-        assert!(place(Rank::First, "ff") < place(Rank::Backup, "00"));
-        assert!(place(Rank::Backup, "0a") < place(Rank::Backup, "0b"));
+        assert!(mk(true, None, None).around(0));
+        assert!(mk(false, Some(1_000), None).around(1_000 + AWAY_AFTER_MS - 1));
+        assert!(!mk(false, Some(1_000), None).around(1_000 + AWAY_AFTER_MS));
+        assert!(!mk(false, None, None).around(0), "never heard from");
+    }
+
+    #[test]
+    fn place_prefers_unstrained_then_rank_then_load_then_key() {
+        use AutomationsRank::{Backup, First};
+        use LoadLevel::{Busy, Calm, Strained};
+
+        // Without load measurements, first choices go before backups, then keys settle it.
+        assert!(place(First, None, "ff") < place(Backup, None, "00"));
+        assert!(place(Backup, None, "0a") < place(Backup, None, "0b"));
+
+        // Non-strained beats strained even when the strained machine is First and the other is Backup.
+        assert!(place(Backup, Some(Busy), "ff") < place(First, Some(Strained), "00"));
+        assert!(place(Backup, Some(Calm), "ff") < place(First, Some(Strained), "00"));
+
+        // Among non-strained machines, First stays ahead of Backup even when First is Busy and Backup is Calm.
+        assert!(place(First, Some(Busy), "ff") < place(Backup, Some(Calm), "00"));
+
+        // Within the same rank and non-strained, Calm beats Busy (and unknown), then device key.
+        assert!(place(First, Some(Calm), "ff") < place(First, Some(Busy), "00"));
+        assert!(place(First, Some(Calm), "ff") < place(First, None, "00"));
+        assert!(place(First, Some(Busy), "0a") < place(First, Some(Busy), "0b"));
+
+        // When every machine is strained, fall back to First before Backup, then key.
+        assert!(place(First, Some(Strained), "ff") < place(Backup, Some(Strained), "00"));
+    }
+
+    #[test]
+    fn with_my_load_and_runs_locally_reflect_me() {
+        let base = Machines { me: Some(Me { key: "aa".into(), rank: AutomationsRank::Never, load: None }), others: Vec::new() };
+        assert!(!base.runs_locally());
+        assert!(Machines::default().runs_locally(), "standalone machine runs locally");
+        let loaded = base.with_my_load(Some(LoadLevel::Strained));
+        assert_eq!(loaded.me.as_ref().and_then(|m| m.load), Some(LoadLevel::Strained));
     }
 
     #[test]
     fn a_feed_that_moves_only_the_times_says_the_same() {
-        let m = |online: bool, at: i64| Machines { me: None, others: vec![Machine { key: "aa".into(), name: "Mini".into(), rank: Rank::First, online, last_seen: Some(at), fed_at: Some(at), prs: Vec::new(), schedules: Shared::default() }] };
-        assert!(m(true, 1_000).same_but_times(&m(true, 2_000)));
-        assert!(!m(true, 1_000).same_but_times(&m(false, 1_000)), "gone offline");
-        assert!(!m(true, 1_000).same_but_times(&Machines::default()), "one fewer");
+        let m = |online: bool, at: i64, load: Option<LoadLevel>| Machines { me: None, others: vec![mk(online, Some(at), load)] };
+        assert!(m(true, 1_000, Some(LoadLevel::Calm)).same_but_times(&m(true, 2_000, Some(LoadLevel::Calm))));
+        assert!(!m(true, 1_000, Some(LoadLevel::Calm)).same_but_times(&m(true, 2_000, Some(LoadLevel::Strained))), "load level change triggers recomposition");
+        assert!(!m(true, 1_000, None).same_but_times(&m(false, 1_000, None)), "gone offline");
+        assert!(!m(true, 1_000, None).same_but_times(&Machines::default()), "one fewer");
         // A reconnect and drop in one view: still offline, but heard from again, so around again.
-        assert!(!m(false, 1_000).same_but_times(&m(false, 1_000 + AWAY_AFTER_MS)), "an offline machine heard from");
+        assert!(!m(false, 1_000, None).same_but_times(&m(false, 1_000 + AWAY_AFTER_MS, None)), "an offline machine heard from");
     }
 }

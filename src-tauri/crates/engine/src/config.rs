@@ -21,7 +21,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::util::expand;
 
-pub use codealong_peer::feed::Rank;
 pub use crate::config_types::*;
 
 mod reviews;
@@ -292,11 +291,8 @@ fn default_search_days() -> u32 {
 }
 
 /// `[devices] automations` as config.toml writes it.
-fn rank_word(r: Rank) -> &'static str {
-    match r {
-        Rank::First => "first",
-        Rank::Backup => "backup",
-    }
+fn rank_word(r: AutomationsRank) -> &'static str {
+    r.as_str()
 }
 
 fn yes() -> bool {
@@ -1251,7 +1247,7 @@ mod tests {
             router: None,
             emblems: EmblemsCfg { kind: EmblemKind::Emoji, account: String::new(), prompt: "Pixel art, 16 by 16.".into() },
             search: SearchCfg { days: 7 },
-            devices: DevicesCfg { enabled: true, name: "Studio".into(), tailscale: true, iroh: false, remote_control: true, in_bar: false, port: 47000, automations: Rank::Backup },
+            devices: DevicesCfg { enabled: true, name: "Studio".into(), tailscale: true, iroh: false, remote_control: true, in_bar: false, port: 47000, automations: AutomationsRank::Backup },
             updates: UpdatesCfg { check: false, hold: false },
             limits: LimitsCfg { when_hit: WhenLimited::Move, continue_when_lifted: false },
             routing: RoutingCfg {
@@ -1575,12 +1571,16 @@ mod tests {
         assert!(off.contains("[devices]\nenabled = false"));
         assert!(parse(&"[devices]\nport = 80\n".to_string()).is_err(), "ports under 1024 are refused");
 
-        // A first choice for shared automations isn't written; a backup is, and reads back.
+        // A first choice for shared automations isn't written; a backup or never is, and reads back.
         assert!(!out.contains("automations ="), "{out}");
-        let backup = Config { devices: DevicesCfg { automations: Rank::Backup, ..on.devices.clone() }, ..full() };
+        let backup = Config { devices: DevicesCfg { automations: AutomationsRank::Backup, ..on.devices.clone() }, ..full() };
         let out = with_config(&out, &backup).unwrap();
         assert!(out.contains("remote_control = true\nautomations = \"backup\"\n"), "{out}");
-        assert_eq!(parse(&out).unwrap().devices.automations, Rank::Backup);
+        assert_eq!(parse(&out).unwrap().devices.automations, AutomationsRank::Backup);
+        let never = Config { devices: DevicesCfg { automations: AutomationsRank::Never, ..on.devices.clone() }, ..full() };
+        let never_out = with_config(&out, &never).unwrap();
+        assert!(never_out.contains("remote_control = true\nautomations = \"never\"\n"), "{never_out}");
+        assert_eq!(parse(&never_out).unwrap().devices.automations, AutomationsRank::Never);
         assert!(parse("[devices]\nautomations = \"sometimes\"\n").is_err());
 
         // Other devices' sessions in the bar are on unless turned off, which is written and reads
