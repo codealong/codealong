@@ -65,6 +65,11 @@ pub struct Store {
     /// `News::Unseen`), so a server started since doesn't tell it again (`told_unseen`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unseen: std::collections::BTreeSet<String>,
+    /// Helpers among `sessions` started with a known key that have shown up on the board (or in
+    /// the archive), so a server started since doesn't report them as `News::Unseen` after they
+    /// are archived or removed (`noted_seen`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub seen: std::collections::BTreeSet<String>,
     /// Sessions created by a non-destructive handoff (`keep: true`): they stay linked to their
     /// source via `OriginHow::Fork`, without marking the source as moved or blocking sends to it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -274,6 +279,7 @@ impl Store {
         self.pending.retain(|p| now - p.at < p.waits());
         let sessions = &self.sessions;
         self.unseen.retain(|k| sessions.contains_key(k));
+        self.seen.retain(|k| sessions.contains_key(k));
         self.kept.retain(|k| sessions.contains_key(k));
         let pending_at: HashSet<i64> = self.pending.iter().map(|p| p.at).collect();
         self.handovers.retain(|at, _| pending_at.contains(at));
@@ -508,6 +514,26 @@ fn change_in_with_pending(
 pub fn told_unseen(key: &str) {
     if let Err(e) = change(|s| s.unseen.insert(key.to_string())) {
         eprintln!("Couldn't note that {key} was told of: {e:#}");
+    }
+}
+
+/// Notes that the known helper starts in `keys` have shown up on the board (or in the archive),
+/// so a server started since doesn't tell their session they hadn't shown up (helpers.rs
+/// `News::Unseen`) after they are archived or removed.
+pub fn noted_seen(keys: &[String]) {
+    if keys.is_empty() {
+        return;
+    }
+    if let Err(e) = change(|s| {
+        let mut changed = false;
+        for k in keys {
+            if s.sessions.contains_key(k) {
+                changed |= s.seen.insert(k.clone());
+            }
+        }
+        changed
+    }) {
+        eprintln!("Couldn't note that started helpers showed up: {e:#}");
     }
 }
 
@@ -1572,8 +1598,15 @@ mod tests {
         let mut store = Store::default();
         store.sessions.insert("a".into(), Entry { from: "x".into(), how: OriginHow::Fork, at: 0, helper: false, report: false, known: false });
         store.sessions.insert("b".into(), Entry { from: "x".into(), how: OriginHow::Fork, at: KEEP_MS, helper: false, report: false, known: false });
+        store.seen.insert("a".into());
+        store.seen.insert("b".into());
+        store.unseen.insert("a".into());
         store.prune(KEEP_MS + 1);
         assert_eq!(store.sessions.keys().collect::<Vec<_>>(), vec!["b"]);
+        assert_eq!(store.seen.iter().collect::<Vec<_>>(), vec!["b"]);
+        assert!(store.unseen.is_empty());
+        assert!(store.forget_key("b"));
+        assert!(store.seen.is_empty());
     }
 
     /// origins.json from a build that knows a way of starting this one doesn't: not an empty
