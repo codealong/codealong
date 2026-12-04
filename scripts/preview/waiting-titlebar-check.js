@@ -21,7 +21,7 @@
     });
   };
 
-  var strip = function () { return q('.ca-waiting .ca-reply > .ca-reply-queue'); };
+  var strip = function () { return q('.ca-waiting .ca-reply > .ca-reply-queue, .ca-waiting .ca-reply > .ca-reply-scroll > .ca-reply-queue'); };
   var note = function () { return q('.ca-reply-queue-note', strip()); };
   /** Where the strip's first line is, in the window's points: where the note starts, and its
    *  middle, which the line's is (it's centered in it). */

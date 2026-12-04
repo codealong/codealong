@@ -81,7 +81,7 @@
       var el = stripEl();
       el.style.maxWidth = '40px';
       return wait(100).then(function () {
-        var bar = q('.ca-waiting .ca-reply > .ca-reply-queue').getBoundingClientRect();
+        var bar = q('.ca-waiting .ca-reply > .ca-reply-queue, .ca-waiting .ca-reply > .ca-reply-scroll > .ca-reply-queue').getBoundingClientRect();
         var r = el.getBoundingClientRect();
         var shown = getComputedStyle(el, '::after');
         var room = parseFloat(shown.maxWidth);
