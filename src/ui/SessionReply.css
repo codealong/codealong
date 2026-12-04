@@ -34,7 +34,7 @@
   padding-top: var(--space-2);
   border-top: 0;
 }
-.ca-reply > :is(.ca-thread, .ca-blocker-stack) + .ca-composer:is(.is-approval, .is-waiting) {
+.ca-reply-scroll > :is(.ca-thread, .ca-blocker-stack) + .ca-composer:is(.is-approval, .is-waiting) {
   margin-inline: 12px;
   padding: 10px 12px;
 }

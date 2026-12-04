@@ -659,11 +659,17 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               }}
             />
           )}
-          {moves && moving?.key === key && <MoveDialog session={s} moves={moves} to={moving.to} model={moving.model} modelLabel={moving.modelLabel} terminal={terminal} onClose={() => setMoving(null)} />}
-          {edit && editing?.key === key && <EditDialog session={s} prompt={editing.prompt} onEdit={edit} onClose={() => setEditing(null)} />}
-          {edit && rewinding?.key === key && <RewindDialog session={s} answered={rewinding.answered} questions={rewinding.questions} onRewind={edit} onClose={() => setRewinding(null)} />}
-          {dialog}
     </FileTerminalSession.Provider>
+  );
+  // Card dialogs render directly under `.ca-reply` outside `.ca-reply-scroll` so `.ca-scrim`
+  // (`position: absolute; inset: 0`) covers the visible card even when `.ca-reply-scroll` scrolls.
+  const dialogs = (
+    <>
+      {moves && moving?.key === key && <MoveDialog session={s} moves={moves} to={moving.to} model={moving.model} modelLabel={moving.modelLabel} terminal={terminal} onClose={() => setMoving(null)} />}
+      {edit && editing?.key === key && <EditDialog session={s} prompt={editing.prompt} onEdit={edit} onClose={() => setEditing(null)} />}
+      {edit && rewinding?.key === key && <RewindDialog session={s} answered={rewinding.answered} questions={rewinding.questions} onRewind={edit} onClose={() => setRewinding(null)} />}
+      {dialog}
+    </>
   );
   // `data-shows-session` says which session is shown here, for Improve Codealong to picture the
   // terminal tab it runs in beside the windows (improve.rs `SHOWN`).
@@ -682,13 +688,17 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
           onMenu();
         }}
       >
-        <DialogHostContext.Provider value={dialogHost}>{body}</DialogHostContext.Provider>
+        <DialogHostContext.Provider value={dialogHost}>
+          <div className="ca-reply-scroll">{body}</div>
+          {dialogs}
+        </DialogHostContext.Provider>
       </div>
     );
   }
   return (
     <aside className="ca-insp ca-sessinsp" aria-label={`${s.title} details`} data-find="conversation" data-shows-session={key}>
       {body}
+      {dialogs}
     </aside>
   );
 }
