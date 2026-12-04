@@ -1381,6 +1381,11 @@ impl crate::harness::Adapter for OpenCode {
         crate::mcp::Mcp::new(account, crate::mcp::servers_in(&Value::Object(servers), &from), (!notes.is_empty()).then(|| notes.join("; ")))
     }
 
+    /// In `~/.config/opencode/opencode.json`, whatever the account (`put_mcp_server`).
+    fn install_mcp_server(&self, _account: &AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
+        put_mcp_server(&crate::util::home().join(".config/opencode"), server, on)
+    }
+
     fn records(&self, account: &crate::config::AccountCfg, _s: &crate::model::Session) -> Vec<PathBuf> {
         vec![account.home_path().join("opencode.db")]
     }
@@ -1590,6 +1595,25 @@ fn mcp_servers(mcp: &Value) -> serde_json::Map<String, Value> {
     let mut out: serde_json::Map<String, Value> = mcp.as_object().into_iter().flatten().filter(|(k, v)| *k != "servers" && *k != "timeout" && v.is_object()).map(|(k, v)| (k.clone(), v.clone())).collect();
     out.extend(mcp["servers"].as_object().cloned().unwrap_or_default());
     out
+}
+
+/// Codealong's server in `dir`'s `opencode.json`, or out of it: under `mcp.servers` as 2.0 writes
+/// a local server (`{type: "local", command: [program, args…]}`, opencode.ai/v2/docs/mcp-servers).
+/// Where one of that name that Codealong didn't write is in any of the files OpenCode reads there,
+/// Codealong's goes, since the files are read over each other.
+fn put_mcp_server(dir: &Path, own: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
+    let read = |file: &Path| std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str::<Value>(&without_comments(&text)).ok());
+    let theirs = ["config.json", "opencode.json", "opencode.jsonc"].map(|f| dir.join(f)).iter().filter_map(|f| read(f)).any(|v| mcp_servers(&v["mcp"]).get(own.name).is_some_and(|e| !own.wrote(e)));
+    let file = dir.join("opencode.json");
+    let want = on && !theirs;
+    // Nothing to take out leaves a file with comments, which Codealong can't write back, alone.
+    if !want && read(&file).is_none_or(|v| v["mcp"]["servers"].get(own.name).is_none()) {
+        return Ok(false);
+    }
+    let mut command = vec![own.command()];
+    command.extend(own.args.iter().cloned());
+    let entry = serde_json::json!({ "type": "local", "command": command });
+    crate::mcp::put_own_in(&file, &["mcp", "servers"], own, want.then_some(&entry))
 }
 
 /// Whether starting OpenCode on `account` in `cwd` (with user home `user_home`) skips permission
@@ -2216,5 +2240,37 @@ mod tests {
         let svc = Service { url: "http://127.0.0.1:1".into(), pid: 1, password: r#"a\b"c"#.into() };
         assert_eq!(sign_in(&svc), "user = \"opencode:a\\\\b\\\"c\"\n");
         assert_eq!(crate::http::escape_quoted("two\nlines"), "two\\nlines");
+    }
+
+    #[test]
+    fn codealongs_mcp_server_goes_in_opencode_json_unless_one_of_yours_is_named_so() {
+        let dir = crate::fixtures::scratch("opencode-own-mcp");
+        let own = crate::mcp::Own { name: "chrome-devtools", command: dir.join("shim/codealong"), args: vec!["browser".into(), "mcp".into()] };
+        let read = |f: &str| serde_json::from_str::<Value>(&without_comments(&std::fs::read_to_string(dir.join(f)).unwrap())).unwrap();
+        std::fs::write(dir.join("opencode.json"), "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"model\": \"anthropic/claude-sonnet\"\n}\n").unwrap();
+        assert!(put_mcp_server(&dir, &own, true).unwrap());
+        let v = read("opencode.json");
+        assert_eq!(v["model"], "anthropic/claude-sonnet");
+        assert_eq!(v["mcp"]["servers"]["chrome-devtools"], serde_json::json!({ "type": "local", "command": [own.command(), "browser", "mcp"] }));
+        assert_eq!(crate::mcp::servers_in(&Value::Object(mcp_servers(&v["mcp"])), "f").iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["chrome-devtools"]);
+        assert!(!put_mcp_server(&dir, &own, true).unwrap(), "there already");
+        // One of yours in another file it reads, comments and all: Codealong's goes.
+        std::fs::write(dir.join("opencode.jsonc"), "{\n  // mine\n  \"mcp\": { \"chrome-devtools\": { \"type\": \"local\", \"command\": [\"npx\", \"chrome-devtools-mcp@latest\"] } },\n}\n").unwrap();
+        assert!(put_mcp_server(&dir, &own, true).unwrap());
+        assert!(read("opencode.json")["mcp"]["servers"].get("chrome-devtools").is_none());
+        assert!(!put_mcp_server(&dir, &own, true).unwrap());
+        assert!(std::fs::read_to_string(dir.join("opencode.jsonc")).unwrap().contains("// mine"));
+        std::fs::remove_file(dir.join("opencode.jsonc")).unwrap();
+        assert!(put_mcp_server(&dir, &own, true).unwrap());
+        assert!(put_mcp_server(&dir, &own, false).unwrap());
+        assert!(read("opencode.json")["mcp"]["servers"].get("chrome-devtools").is_none());
+        assert_eq!(read("opencode.json")["model"], "anthropic/claude-sonnet");
+        // An opencode.json with comments can't be written back as it was: left alone, and said
+        // only when the server was to go in.
+        let commented = "{\n  // mine\n  \"model\": \"anthropic/claude-sonnet\",\n}\n";
+        std::fs::write(dir.join("opencode.json"), commented).unwrap();
+        assert!(!put_mcp_server(&dir, &own, false).unwrap());
+        assert!(put_mcp_server(&dir, &own, true).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("opencode.json")).unwrap(), commented);
     }
 }

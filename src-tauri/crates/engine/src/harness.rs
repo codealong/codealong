@@ -392,6 +392,14 @@ pub trait Adapter: Sync {
         Ok(false)
     }
 
+    /// Puts Codealong's own MCP server among those an account's agents have everywhere, where
+    /// Codealong doesn't go in as a plugin (install.rs `devtools_mcp`), or takes it out (`on`
+    /// false); one of that name someone else wrote stays (mcp.rs `Own`). Whether it changed
+    /// anything; false where Codealong doesn't know where the harness keeps them.
+    fn install_mcp_server(&self, _account: &AccountCfg, _server: &crate::mcp::Own, _on: bool) -> Result<bool> {
+        Ok(false)
+    }
+
     /// The last of what a command the session left running in the background printed
     /// (`Session::tasks`), as a terminal would show it: by default from the file its harness
     /// writes it to (`BackgroundTask::output`).

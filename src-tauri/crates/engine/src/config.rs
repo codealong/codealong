@@ -85,6 +85,8 @@ pub struct Config {
     #[serde(default)]
     pub aside: AsideCfg,
     #[serde(default)]
+    pub browser: BrowserCfg,
+    #[serde(default)]
     pub debug: DebugCfg,
     /// API prices for models prices.json doesn't have or has wrong, `[prices."<model>"]`, in
     /// dollars per million tokens (prices.rs).
@@ -122,6 +124,7 @@ impl Default for Config {
             experimental: ExperimentalCfg::default(),
             voice: VoiceCfg::default(),
             aside: AsideCfg::default(),
+            browser: BrowserCfg::default(),
             debug: DebugCfg::default(),
             prices: BTreeMap::new(),
             experiments: BTreeMap::new(),
@@ -593,6 +596,17 @@ pub struct AsideProfile {
     pub id: u64,
     pub name: String,
     pub email: Option<String>,
+}
+
+/// What Codealong gives agents to drive a browser with (`[browser]` in config.toml).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct BrowserCfg {
+    /// Every account's agents get Chrome DevTools' MCP server, `chrome-devtools`, which
+    /// `codealong browser mcp` runs: the plugin carries it in a Claude Code account, and the
+    /// other harnesses' own MCP settings list it (install.rs `devtools_mcp`). Off by default;
+    /// turned off, what Codealong put in is taken out again.
+    #[serde(default)]
+    pub devtools_mcp: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -1276,6 +1290,7 @@ mod tests {
             experimental: ExperimentalCfg { boards: true, voice: true, analytics: true, experiments: true, glass: false },
             voice: VoiceCfg { locale: "en-GB".into(), send_on_release: true, tell_every: 45, meetings: true, meetings_folder: "~/Meetings".into(), meeting_account: String::new(), meeting_model: "haiku".into(), meeting_lead: 2, meeting_countdown: 10, meeting_calendars_off: vec!["C1".into(), "C2".into()] },
             aside: AsideCfg { enabled: true, exclude: vec![1], command: None },
+            browser: BrowserCfg { devtools_mcp: true },
             debug: DebugCfg::default(),
             prices: BTreeMap::new(),
             experiments: BTreeMap::new(),
@@ -1628,6 +1643,7 @@ mod tests {
             experimental: ExperimentalCfg::default(),
             voice: VoiceCfg::default(),
             aside: AsideCfg::default(),
+            browser: BrowserCfg::default(),
             debug: DebugCfg { perf_log: true },
             prices: BTreeMap::new(),
             experiments: BTreeMap::new(),
@@ -2191,6 +2207,23 @@ mod tests {
         assert!(out.contains("\nlive_replies = true\n"), "{out}");
         assert_eq!(parse(&out).unwrap(), on);
         assert_eq!(parse(&render(&on)).unwrap(), on);
+    }
+
+    #[test]
+    fn chrome_devtools_for_agents_is_off_until_the_file_turns_it_on() {
+        assert!(!toml::from_str::<Config>("").unwrap().browser.devtools_mcp);
+        let old = render(&full());
+        assert!(!old.contains("[browser]"), "{old}");
+        assert!(!with_config(&old, &full()).unwrap().contains("[browser]"));
+        let mut on = full();
+        on.browser.devtools_mcp = true;
+        let out = with_config(&old, &on).unwrap();
+        assert!(out.contains("[browser]\ndevtools_mcp = true\n"), "{out}");
+        assert_eq!(parse(&out).unwrap(), on);
+        assert_eq!(parse(&render(&on)).unwrap(), on);
+        // Off again keeps the table, the value changed in place.
+        assert!(with_config(&out, &full()).unwrap().contains("[browser]\ndevtools_mcp = false\n"));
+        assert!(parse("[browser]\ndevtools_mcp = \"yes\"\n").is_err(), "`codealong config check` says it's wrong");
     }
 
     #[test]

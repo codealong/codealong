@@ -16,8 +16,10 @@
 //! the app does (`claude plugin update` rereads a folder marketplace). A Claude Code account
 //! with the plugin gets no skill copy, and one Codealong made before is taken away: two copies of
 //! the skill would both show. With `[sessions] live_replies` on, the staged copy's hooks.json also
-//! has a `MessageDisplay` hook (`LIVE_HOOK`), and turning it on or off brings the plugin up to date
-//! (`follow_live_replies`).
+//! has a `MessageDisplay` hook (`LIVE_HOOK`), and with `[browser] devtools_mcp` on it has a
+//! `.mcp.json` with Chrome DevTools' MCP server (`DEVTOOLS_MCP`); turning either on or off brings
+//! the plugin up to date (`follow_settings`). The other harnesses' accounts get that server in their
+//! own MCP settings (`devtools_mcp`).
 
 use std::path::{Path, PathBuf};
 
@@ -159,8 +161,8 @@ pub fn copy_state(src: &Path, dst: &Path) -> CopyState {
 /// the plugin carries the skill. Then every skill copy Codealong made is brought up to date,
 /// unless someone edited it. Accounts and folders without either are left as they are.
 pub fn refresh_installed() {
-    // At the app's launch and as `live_replies` changes in the server: one at a time, in either
-    // process, since each stages the marketplace.
+    // At the app's launch and as `live_replies` or `devtools_mcp` change in the server: one at a
+    // time, in either process, since each stages the marketplace.
     let Ok(_one) = crate::store::lock(&marketplace_dir()) else { return };
     // Run as the app starts, which always has settings; the command with a config.toml that
     // doesn't parse has no accounts to bring up to date.
@@ -188,6 +190,14 @@ pub fn refresh_installed() {
             eprintln!("Couldn't take the skill copy out of {}: {e:#}", home.display());
         }
     }
+    // Chrome DevTools' server follows its setting in every account, skill or not.
+    let mut shim = None;
+    for a in cfg.accounts.iter().filter(|a| !a.disabled) {
+        if let Err(e) = devtools_mcp(a, cfg.browser.devtools_mcp, &mut shim) {
+            let what = if cfg.browser.devtools_mcp { "put Chrome DevTools' MCP server in" } else { "take Chrome DevTools' MCP server out of" };
+            eprintln!("Couldn't {what} {}: {e:#}", a.home_path().display());
+        }
+    }
     let Some(src) = skill_source() else { return };
     let known = crate::state::known_accounts();
     for dst in refresh_targets(&cfg.accounts, &known) {
@@ -199,7 +209,6 @@ pub fn refresh_installed() {
     }
     // The prompt hook goes with the skill Codealong put in an account, and is checked each
     // launch: a new build's command, or a Codex that no longer trusts it.
-    let mut shim = None;
     for a in cfg.accounts.iter().filter(|a| !a.disabled && skill_dir(a).is_some_and(|d| copy_state(&src, &d).installed)) {
         if let Err(e) = prompt_hook(a, &mut shim) {
             eprintln!("Couldn't put the prompt hook in {}: {e:#}", a.home_path().display());
@@ -220,6 +229,26 @@ fn prompt_hook(a: &AccountCfg, shim: &mut Option<PathBuf>) -> Result<()> {
         Ok(shim.clone().unwrap_or_default())
     };
     harness.install_prompt_hook(a, &mut codealong).map(|_| ())
+}
+
+/// The name Chrome DevTools' MCP server goes by in every account, and the arguments to Codealong's
+/// command that run it (`codealong browser mcp`).
+pub const DEVTOOLS_SERVER: &str = "chrome-devtools";
+const DEVTOOLS_ARGS: [&str; 2] = ["browser", "mcp"];
+
+/// Puts Chrome DevTools' MCP server in an account whose harness the plugin doesn't carry it to
+/// (`Adapter::install_mcp_server`) with `[browser] devtools_mcp` on, or takes out the one Codealong
+/// put there with it off. Its command is the plugin's shim in Codealong's own folder, as the
+/// prompt hook's is, staged the first time it goes in; that's also how Codealong's entry is known.
+fn devtools_mcp(a: &AccountCfg, on: bool, shim: &mut Option<PathBuf>) -> Result<bool> {
+    let Some(harness) = crate::harness::of(a).filter(|h| !h.installs_plugin()) else { return Ok(false) };
+    let command = marketplace_dir().join("plugin/bin/codealong");
+    if on && shim.is_none() {
+        stage_marketplace()?;
+        *shim = Some(command.clone());
+    }
+    let server = crate::mcp::Own { name: DEVTOOLS_SERVER, command, args: DEVTOOLS_ARGS.map(String::from).to_vec() };
+    harness.install_mcp_server(a, &server, on)
 }
 
 /// Where copies Codealong made can be: each account's skills folder, and the `skills` folder
@@ -463,17 +492,39 @@ pub fn marketplace_dir() -> PathBuf {
 /// why it's a setting.
 pub const LIVE_HOOK: &str = r#"[{"hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}/bin/codealong\" session hook message-display 2>/dev/null || true","async":true,"timeout":15}]}]"#;
 
-fn live_replies() -> bool {
-    config::current().is_ok_and(|c| c.sessions.live_replies)
+/// The plugin's MCP servers, in a `.mcp.json` at its root with `[browser] devtools_mcp` on:
+/// Chrome DevTools' (`DEVTOOLS_SERVER`), run by the plugin's own command, which Claude Code finds
+/// through `${CLAUDE_PLUGIN_ROOT}` wherever it installed the plugin.
+pub const DEVTOOLS_MCP: &str = r#"{"chrome-devtools":{"command":"${CLAUDE_PLUGIN_ROOT}/bin/codealong","args":["browser","mcp"]}}"#;
+
+/// The settings that change what the staged plugin holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Extras {
+    /// `[sessions] live_replies`: `LIVE_HOOK` in hooks.json.
+    live_replies: bool,
+    /// `[browser] devtools_mcp`: `DEVTOOLS_MCP` in `.mcp.json`.
+    devtools_mcp: bool,
 }
 
-/// Follows `[sessions] live_replies` as config.toml is read: when it changes, the plugin in each
-/// Claude Code account is brought up to date, its hooks with it (`refresh_installed`). The first
-/// reading only notes it, since the app's launch refreshes the plugin anyway.
-pub fn follow_live_replies(on: bool) {
+impl Extras {
+    fn of(cfg: &config::Config) -> Extras {
+        Extras { live_replies: cfg.sessions.live_replies, devtools_mcp: cfg.browser.devtools_mcp }
+    }
+}
+
+fn extras() -> Extras {
+    config::current().map(|c| Extras::of(&c)).unwrap_or_default()
+}
+
+/// Follows `[sessions] live_replies` and `[browser] devtools_mcp` as config.toml is read: when
+/// either changes, the plugin in each Claude Code account is brought up to date, its hooks and MCP
+/// servers with it, and the server goes into or out of the other accounts (`refresh_installed`).
+/// The first reading only notes them, since the app's launch refreshes the plugin anyway.
+pub fn follow_settings(cfg: &config::Config) {
     use std::sync::atomic::{AtomicU8, Ordering};
     static LAST: AtomicU8 = AtomicU8::new(0);
-    let now = if on { 2 } else { 1 };
+    let Extras { live_replies, devtools_mcp } = Extras::of(cfg);
+    let now = 1 | (live_replies as u8) << 1 | (devtools_mcp as u8) << 2;
     let was = LAST.swap(now, Ordering::Relaxed);
     if was != 0 && was != now {
         std::thread::spawn(refresh_installed);
@@ -486,13 +537,14 @@ const MARKETPLACE_PARTS: [&str; 2] = [".claude-plugin", "plugin"];
 /// The version this build's plugin has once staged: plugin.json's, with a hash of the plugin's
 /// files after a `+`. Claude Code updates a plugin whenever its version string changes (checked
 /// on 2.1.284), so the plugin Codealong installs updates whenever its files do, the skill
-/// included, without anyone bumping the version, and as `live_replies` adds or takes away its hook.
+/// included, without anyone bumping the version, and as `live_replies` adds or takes away its hook
+/// and `devtools_mcp` its MCP server.
 pub fn shipped_version() -> Option<String> {
     let src = plugin_source()?;
-    stamped_version(&src, &marketplace_files(&src, skill_source().as_deref()).ok()?, live_replies())
+    stamped_version(&src, &marketplace_files(&src, skill_source().as_deref()).ok()?, extras())
 }
 
-fn stamped_version(src: &Path, files: &[(String, PathBuf)], live: bool) -> Option<String> {
+fn stamped_version(src: &Path, files: &[(String, PathBuf)], extras: Extras) -> Option<String> {
     let base = plugin_version(src)?;
     let mut h = Sha256::new();
     for (rel, from) in files {
@@ -501,8 +553,11 @@ fn stamped_version(src: &Path, files: &[(String, PathBuf)], live: bool) -> Optio
         h.update(std::fs::read(from).ok()?);
         h.update([0]);
     }
-    if live {
+    if extras.live_replies {
         h.update(LIVE_HOOK.as_bytes());
+    }
+    if extras.devtools_mcp {
+        h.update(DEVTOOLS_MCP.as_bytes());
     }
     let hash = HEXLOWER.encode(&h.finalize());
     Some(format!("{}+{}", base.split('+').next().unwrap_or(&base), &hash[..8]))
@@ -512,7 +567,7 @@ fn stamped_version(src: &Path, files: &[(String, PathBuf)], live: bool) -> Optio
 /// returns that version.
 fn stage_marketplace() -> Result<String> {
     let src = plugin_source().context("The plugin isn't next to this build of Codealong.")?;
-    stage_marketplace_from(&src, skill_source().as_deref(), &marketplace_dir(), live_replies())
+    stage_marketplace_from(&src, skill_source().as_deref(), &marketplace_dir(), extras())
 }
 
 /// The marketplace's files, each by its place in the staged folder and the file it's copied
@@ -549,9 +604,9 @@ fn collect_files(dir: &Path, rel: &str, out: &mut Vec<(String, PathBuf)>) -> Res
     Ok(())
 }
 
-fn stage_marketplace_from(src: &Path, skill: Option<&Path>, dst: &Path, live: bool) -> Result<String> {
+fn stage_marketplace_from(src: &Path, skill: Option<&Path>, dst: &Path, extras: Extras) -> Result<String> {
     let files = marketplace_files(src, skill)?;
-    let version = stamped_version(src, &files, live).context("The plugin has no version in its plugin.json.")?;
+    let version = stamped_version(src, &files, extras).context("The plugin has no version in its plugin.json.")?;
     if plugin_version(dst).as_deref() == Some(version.as_str()) {
         return Ok(version);
     }
@@ -578,9 +633,21 @@ fn stage_marketplace_from(src: &Path, skill: Option<&Path>, dst: &Path, live: bo
             }
         }
     })?;
-    if live {
+    if extras.live_replies {
         let hook: Value = serde_json::from_str(LIVE_HOOK)?;
         set(&tmp.join("plugin/hooks/hooks.json"), &|v| v["hooks"]["MessageDisplay"] = hook.clone())?;
+    }
+    if extras.devtools_mcp {
+        let servers: Value = serde_json::from_str(DEVTOOLS_MCP)?;
+        let file = tmp.join("plugin/.mcp.json");
+        if !file.is_file() {
+            std::fs::write(&file, "{}")?;
+        }
+        set(&file, &|v| {
+            for (name, server) in servers.as_object().into_iter().flatten() {
+                v["mcpServers"][name] = server.clone();
+            }
+        })?;
     }
     // The bundle's resources can come without the command's execute bit.
     if let Ok(bins) = std::fs::read_dir(tmp.join("plugin/bin")) {
@@ -831,8 +898,8 @@ pub struct Done {
 }
 
 /// Links the command when asked, and puts Codealong in the accounts asked for: the plugin in a
-/// Claude Code account, the skill in any other. Settings › Agents and `codealong install` both
-/// come to it.
+/// Claude Code account, the skill in any other, with Chrome DevTools' MCP server as `[browser]
+/// devtools_mcp` says. Settings › Agents and `codealong install` both come to it.
 pub fn run(ask: &Ask) -> Done {
     let mut done = Done::default();
     if ask.command {
@@ -861,6 +928,10 @@ pub fn run(ask: &Ask) -> Done {
                 Err(e) => done.errors.push(format!("{}: the plugin wasn't installed: {e:#}", a.name)),
             }
             continue;
+        }
+        // Whatever becomes of the skill: an edited copy is left as it is, the server still goes in.
+        if let Err(e) = devtools_mcp(a, cfg.browser.devtools_mcp, &mut shim) {
+            done.errors.push(format!("{}: Chrome DevTools' MCP server wasn't {}: {e:#}", a.name, if cfg.browser.devtools_mcp { "put in" } else { "taken out" }));
         }
         let (Some(src), Some(dir)) = (source.as_deref(), skill_dir(a)) else {
             done.errors.push(match source {
@@ -1036,7 +1107,7 @@ mod tests {
         std::fs::write(src.join("skills/codealong/SKILL.md"), "skill").unwrap();
         crate::os::files::symlink("../skills", src.join("plugin/skills")).unwrap();
         let dst = root.join("staged");
-        let v1 = stage_marketplace_from(&src, None, &dst, false).unwrap();
+        let v1 = stage_marketplace_from(&src, None, &dst, Extras::default()).unwrap();
         assert!(v1.starts_with("1.0.0+") && v1.len() == "1.0.0+".len() + 8, "{v1}");
         assert_eq!(plugin_version(&dst).as_deref(), Some(v1.as_str()));
         let m: Value = serde_json::from_str(&std::fs::read_to_string(dst.join(".claude-plugin/marketplace.json")).unwrap()).unwrap();
@@ -1049,18 +1120,18 @@ mod tests {
         }
         assert!(!dst.join("skills").exists(), "only the marketplace's parts");
         // The same files are the same version; a changed skill is a new one.
-        assert_eq!(stage_marketplace_from(&src, None, &dst, false).unwrap(), v1);
+        assert_eq!(stage_marketplace_from(&src, None, &dst, Extras::default()).unwrap(), v1);
         std::fs::write(src.join("skills/codealong/SKILL.md"), "skill, changed").unwrap();
-        let v2 = stage_marketplace_from(&src, None, &dst, false).unwrap();
+        let v2 = stage_marketplace_from(&src, None, &dst, Extras::default()).unwrap();
         assert!(v2 != v1 && v2.starts_with("1.0.0+"));
         assert_eq!(plugin_version(&dst).as_deref(), Some(v2.as_str()));
         // The bundle's plugin has no skill of its own: the app's copy goes in.
         // A link to a folder is a folder to take away, to Windows.
         std::fs::remove_file(src.join("plugin/skills")).or_else(|_| std::fs::remove_dir(src.join("plugin/skills"))).unwrap();
-        let v3 = stage_marketplace_from(&src, Some(&src.join("skills/codealong")), &dst, false).unwrap();
+        let v3 = stage_marketplace_from(&src, Some(&src.join("skills/codealong")), &dst, Extras::default()).unwrap();
         assert_eq!(v3, v2, "the same files, whichever way they came");
         std::fs::remove_dir_all(&dst).unwrap();
-        stage_marketplace_from(&src, Some(&src.join("skills/codealong")), &dst, false).unwrap();
+        stage_marketplace_from(&src, Some(&src.join("skills/codealong")), &dst, Extras::default()).unwrap();
         assert_eq!(std::fs::read_to_string(dst.join("plugin/skills/codealong/SKILL.md")).unwrap(), "skill, changed");
         assert!(!dst.with_extension("new").exists());
     }
@@ -1077,9 +1148,9 @@ mod tests {
         std::fs::write(src.join("plugin/hooks/hooks.json"), r#"{"hooks":{"PermissionRequest":[{"matcher":"","hooks":[]}]}}"#).unwrap();
         let dst = root.join("staged");
         let hooks = || -> Value { serde_json::from_str(&std::fs::read_to_string(dst.join("plugin/hooks/hooks.json")).unwrap()).unwrap() };
-        let off = stage_marketplace_from(&src, None, &dst, false).unwrap();
+        let off = stage_marketplace_from(&src, None, &dst, Extras::default()).unwrap();
         assert!(hooks()["hooks"].get("MessageDisplay").is_none());
-        let on = stage_marketplace_from(&src, None, &dst, true).unwrap();
+        let on = stage_marketplace_from(&src, None, &dst, Extras { live_replies: true, ..Extras::default() }).unwrap();
         assert_ne!(on, off, "Claude Code updates a plugin only for a new version");
         let h = hooks();
         assert!(h["hooks"]["PermissionRequest"].is_array(), "the plugin's own hooks stay");
@@ -1087,8 +1158,49 @@ mod tests {
         assert_eq!(hook["async"], Value::Bool(true));
         assert!(hook["command"].as_str().unwrap().contains("session hook message-display"));
         // Off again: the hook goes, and the version is the first one again.
-        assert_eq!(stage_marketplace_from(&src, None, &dst, false).unwrap(), off);
+        assert_eq!(stage_marketplace_from(&src, None, &dst, Extras::default()).unwrap(), off);
         assert!(hooks()["hooks"].get("MessageDisplay").is_none());
+    }
+
+    #[test]
+    fn devtools_mcp_adds_the_plugins_mcp_file_and_a_new_version() {
+        let root = crate::fixtures::scratch("stage-devtools");
+        let src = root.join("repo");
+        for d in [".claude-plugin", "plugin/.claude-plugin", "plugin/hooks"] {
+            std::fs::create_dir_all(src.join(d)).unwrap();
+        }
+        std::fs::write(src.join(".claude-plugin/marketplace.json"), r#"{"name":"codealong","plugins":[{"name":"codealong","source":"./plugin","version":"1.0.0"}]}"#).unwrap();
+        std::fs::write(src.join("plugin/.claude-plugin/plugin.json"), r#"{"name":"codealong","version":"1.0.0"}"#).unwrap();
+        std::fs::write(src.join("plugin/hooks/hooks.json"), r#"{"hooks":{}}"#).unwrap();
+        let dst = root.join("staged");
+        let on = Extras { devtools_mcp: true, ..Extras::default() };
+        let off = stage_marketplace_from(&src, None, &dst, Extras::default()).unwrap();
+        assert!(!dst.join("plugin/.mcp.json").exists(), "no MCP file while it's off");
+        let with = stage_marketplace_from(&src, None, &dst, on).unwrap();
+        assert_ne!(with, off, "Claude Code updates a plugin only for a new version");
+        let both = stage_marketplace_from(&src, None, &dst, Extras { live_replies: true, devtools_mcp: true }).unwrap();
+        assert!(both != with && both != off);
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(dst.join("plugin/.mcp.json")).unwrap()).unwrap();
+        assert_eq!(file, serde_json::json!({ "mcpServers": { DEVTOOLS_SERVER: { "command": "${CLAUDE_PLUGIN_ROOT}/bin/codealong", "args": ["browser", "mcp"] } } }));
+        // What `codealong mcp` reads of a plugin: the server, under the plugin's name.
+        assert_eq!(crate::mcp::plugin_folder(&dst.join("plugin"), ".claude-plugin", "codealong"), vec![crate::mcp::Server::new(DEVTOOLS_SERVER, "codealong plugin")]);
+        // Off again: the file goes, and the version is the first one again.
+        assert_eq!(stage_marketplace_from(&src, None, &dst, Extras::default()).unwrap(), off);
+        assert!(!dst.join("plugin/.mcp.json").exists());
+        // A plugin with servers of its own keeps them beside Chrome DevTools'.
+        std::fs::write(src.join("plugin/.mcp.json"), r#"{"mcpServers":{"acme":{"command":"acme"}}}"#).unwrap();
+        stage_marketplace_from(&src, None, &dst, on).unwrap();
+        let names: Vec<String> = crate::mcp::plugin_folder(&dst.join("plugin"), ".claude-plugin", "codealong").into_iter().map(|s| s.name).collect();
+        assert!(names.contains(&"acme".to_string()) && names.contains(&DEVTOOLS_SERVER.to_string()), "{names:?}");
+    }
+
+    #[test]
+    fn the_plugin_and_the_other_harnesses_run_the_same_command_for_devtools() {
+        let file: Value = serde_json::from_str(DEVTOOLS_MCP).unwrap();
+        let server = &file[DEVTOOLS_SERVER];
+        assert_eq!(server["command"], "${CLAUDE_PLUGIN_ROOT}/bin/codealong", "the plugin's own shim");
+        assert_eq!(server["args"], serde_json::json!(DEVTOOLS_ARGS));
+        assert_eq!(file.as_object().unwrap().len(), 1);
     }
 
     #[test]

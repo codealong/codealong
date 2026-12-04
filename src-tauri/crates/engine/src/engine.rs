@@ -1476,7 +1476,7 @@ impl Engine {
         // so a mistake in it is said, not covered over.
         if !self.passing && !crate::os::in_tests() {
             config::running_on(&self.cfg);
-            crate::install::follow_live_replies(self.cfg.sessions.live_replies);
+            crate::install::follow_settings(&self.cfg);
             harness::schedule_chrome_profile_sync(self.cfg.accounts.clone());
         }
         self.previews.chrome_profiles = self.cfg.projects.iter().filter_map(|p| Some((p.name.clone(), p.chrome_profile.clone()?))).collect();

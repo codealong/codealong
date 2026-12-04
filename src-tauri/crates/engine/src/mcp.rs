@@ -4,13 +4,19 @@
 //! one on an account that has it (route.rs). Servers a project adds for its own folder (a repo's
 //! `.mcp.json`) aren't an account's, and are left out. The engine reads them as accountpoll.rs
 //! says (`McpPoll`); nothing here starts a server or asks one what it does.
+//!
+//! Codealong also puts a server of its own in an account (`Own`, `Adapter::install_mcp_server`,
+//! for `[browser] devtools_mcp`): known for Codealong's by its command, so one of the same name
+//! that someone else wrote is never changed or taken out.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::config::AccountCfg;
+use crate::jsonedit::Node;
 use crate::util::now_ms;
 
 /// One server an account's agents can call.
@@ -153,6 +159,87 @@ pub fn plugin_folder(dir: &Path, manifest: &str, plugin: &str) -> Vec<Server> {
     out
 }
 
+/// A server Codealong puts in accounts itself: run by `command` (Codealong's own, the plugin's
+/// shim) with `args`, under `name`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Own {
+    pub name: &'static str,
+    pub command: PathBuf,
+    pub args: Vec<String>,
+}
+
+impl Own {
+    pub fn command(&self) -> String {
+        self.command.to_string_lossy().into_owned()
+    }
+
+    /// Whether a harness's entry for a server is this one as Codealong wrote it: its command,
+    /// a string or a list's first word (OpenCode's), is Codealong's.
+    pub fn wrote(&self, entry: &Value) -> bool {
+        let command = match &entry["command"] {
+            Value::Array(words) => words.first().and_then(Value::as_str),
+            c => c.as_str(),
+        };
+        command == Some(self.command().as_str())
+    }
+
+    /// The entry most harnesses take: `{"command": …, "args": […]}`.
+    pub fn entry(&self) -> Value {
+        serde_json::json!({ "command": self.command(), "args": self.args })
+    }
+}
+
+/// `text`, a harness's JSON settings ("" for none), with Codealong's server `own` set to `entry`
+/// in the map of servers under `path` (`["mcpServers"]`), or taken out with `entry` None. None
+/// where nothing changes, or where the server of that name is someone else's. Every other value
+/// keeps its text and its place.
+pub fn json_with_own(text: &str, path: &[&str], own: &Own, entry: Option<&Value>) -> anyhow::Result<Option<String>> {
+    let empty = text.trim().is_empty();
+    let now: Value = if empty { Value::Object(Default::default()) } else { serde_json::from_str(text)? };
+    let there = path.iter().fold(&now, |v, k| &v[*k]).get(own.name);
+    match (there, entry) {
+        (Some(t), _) if !own.wrote(t) => return Ok(None),
+        (Some(t), Some(e)) if t == e => return Ok(None),
+        (None, None) => return Ok(None),
+        _ => {}
+    }
+    let mut top = if empty { Vec::new() } else { Node::entries(text)? };
+    let mut servers = &mut top;
+    for key in path {
+        servers = Node::object_in(servers, key)?;
+    }
+    let at = servers.iter().rposition(|(k, _)| k == own.name);
+    match (at, entry) {
+        (Some(i), None) => {
+            servers.remove(i);
+        }
+        (at, Some(e)) => {
+            let raw = Node::Raw(serde_json::value::to_raw_value(e)?);
+            match at {
+                Some(i) => servers[i].1 = raw,
+                None => servers.push((own.name.to_string(), raw)),
+            }
+        }
+        (None, None) => {}
+    }
+    let mut out = serde_json::to_string_pretty(&Node::Object(top))?;
+    out.push('\n');
+    Ok(Some(out))
+}
+
+/// `json_with_own` on the file at `file`, which is written only when it changes, and made when
+/// it's missing and the server goes in. Whether it changed.
+pub fn put_own_in(file: &Path, path: &[&str], own: &Own, entry: Option<&Value>) -> anyhow::Result<bool> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", file.display())),
+    };
+    let Some(next) = json_with_own(&text, path, own, entry).with_context(|| format!("{} isn't JSON Codealong can change", crate::util::tilde(file)))? else { return Ok(false) };
+    crate::util::write_whole(file, &next).with_context(|| format!("writing {}", file.display()))?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +296,36 @@ mod tests {
         assert!(names("none", ".claude-plugin").is_empty());
         assert!(names("missing", ".claude-plugin").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn codealongs_own_server_goes_in_and_out_leaving_the_rest_as_written() {
+        let own = Own { name: "chrome-devtools", command: PathBuf::from("/x/codealong"), args: vec!["browser".into(), "mcp".into()] };
+        let entry = own.entry();
+        let put = |text: &str, path: &[&str]| json_with_own(text, path, &own, Some(&entry));
+        let take = |text: &str| json_with_own(text, &["mcpServers"], &own, None);
+        let yours = "{\n  \"theme\": {\"dark\":true},\n  \"mcpServers\": {\n    \"figma\": {\"url\": \"https://mcp.example.com\"}\n  }\n}\n";
+        let with = put(yours, &["mcpServers"]).unwrap().unwrap();
+        assert!(with.contains(r#"{"dark":true}"#) && with.contains(r#"{"url": "https://mcp.example.com"}"#), "the rest keeps its text: {with}");
+        let v: Value = serde_json::from_str(&with).unwrap();
+        assert_eq!(v["mcpServers"]["chrome-devtools"], json!({ "command": "/x/codealong", "args": ["browser", "mcp"] }));
+        assert_eq!(put(&with, &["mcpServers"]).unwrap(), None, "there already");
+        let out = take(&with).unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), serde_json::from_str::<Value>(yours).unwrap());
+        assert_eq!(take(yours).unwrap(), None);
+        assert_eq!(take("").unwrap(), None, "nothing to take out of no file");
+        // The maps on its way are made when they're missing.
+        let nested = put("", &["mcp", "servers"]).unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&nested).unwrap(), json!({ "mcp": { "servers": { "chrome-devtools": entry } } }));
+        // One of that name that isn't Codealong's is never changed or taken out.
+        let theirs = r#"{"mcpServers":{"chrome-devtools":{"command":"npx","args":["chrome-devtools-mcp@latest"]}}}"#;
+        assert_eq!(put(theirs, &["mcpServers"]).unwrap(), None);
+        assert_eq!(take(theirs).unwrap(), None);
+        assert!(put(r#"{"mcpServers":[]}"#, &["mcpServers"]).is_err());
+        assert!(put("[]", &["mcpServers"]).is_err());
+        // A command as a list, as OpenCode writes one, is known by its first word.
+        assert!(own.wrote(&json!({ "type": "local", "command": ["/x/codealong", "browser", "mcp"] })));
+        assert!(!own.wrote(&json!({ "command": ["npx", "/x/codealong"] })));
     }
 
     #[test]

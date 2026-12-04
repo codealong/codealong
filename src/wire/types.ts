@@ -1482,6 +1482,15 @@ export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, 
 
 export type BotOpResult = Bot | { removed: string, } | ScheduleFired;
 
+export type BrowserCfg = { 
+/**
+ * Every account's agents get Chrome DevTools' MCP server, `chrome-devtools`, which
+ * `codealong browser mcp` runs: the plugin carries it in a Claude Code account, and the
+ * other harnesses' own MCP settings list it (install.rs `devtools_mcp`). Off by default;
+ * turned off, what Codealong put in is taken out again.
+ */
+devtools_mcp: boolean, };
+
 export type BrowserKind = "chrome" | "aside";
 
 export type BrowserTab = { browser: TabBrowser, 
@@ -1657,7 +1666,7 @@ export type Config = { scan: Array<string>, apps: AppsCfg, appearance: Appearanc
 /**
  * Your settings for particular repos, `[repos."github.com/owner/name"]`, by repo.
  */
-repos?: { [key in string]: RepoCfg }, queue: QueueCfg, sounds: SoundsCfg, experimental: ExperimentalCfg, voice: VoiceCfg, aside: AsideCfg, debug: DebugCfg, 
+repos?: { [key in string]: RepoCfg }, queue: QueueCfg, sounds: SoundsCfg, experimental: ExperimentalCfg, voice: VoiceCfg, aside: AsideCfg, browser: BrowserCfg, debug: DebugCfg, 
 /**
  * API prices for models prices.json doesn't have or has wrong, `[prices."<model>"]`, in
  * dollars per million tokens (prices.rs).

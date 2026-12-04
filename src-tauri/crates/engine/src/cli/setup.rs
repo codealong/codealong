@@ -36,7 +36,7 @@ pub(super) struct InstallArgs {
     /// Only the command: a symlink on PATH to this binary.
     #[arg(long)]
     pub(super) command: bool,
-    /// Only Codealong for the accounts' agents: the plugin in a Claude Code account (replacing a skill copy Codealong put there before), the skill in the others' skills folders.
+    /// Only Codealong for the accounts' agents: the plugin in a Claude Code account (replacing a skill copy Codealong put there before), the skill in the others' skills folders, and Chrome DevTools' MCP server in each as `[browser] devtools_mcp` says (put in when it's on, Codealong's taken out when it's off).
     #[arg(long, alias = "plugin")]
     pub(super) skill: bool,
     /// Only the Agent Client Protocol adapters that let Codealong run Claude Code and Codex sessions itself (npm packages, in Codealong's folder).
