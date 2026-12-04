@@ -43,18 +43,52 @@ fn npx() -> &'static str {
 /// chrome-devtools-mcp's command line, with `extra` (what follows `--`) after Codealong's.
 /// Usage statistics are off (it sends them to Google by default), and the pages it opens open
 /// behind the window you're in. npx is looked for in `given`, the PATH the harness ran this
-/// with, so the Node.js a session has is the one it runs, and then in `login`, the login shell's
-/// (`procs::user_path`): an agent in an app opened from the Dock can have only the system's
-/// folders, where a Node.js a version manager (fnm, nvm) installed isn't. Not found in either
-/// fails as `exec` would: No such file or directory.
-fn command(extra: &[String], given: &str, login: impl FnOnce() -> String) -> std::io::Result<std::process::Command> {
-    let mut cmd = crate::procs::command(npx(), given, None).or_else(|_| crate::procs::command(npx(), &login(), None))?;
+/// with, so the Node.js a session has is the one it runs, and then in `fallback` (`fallback_path`):
+/// an agent in an app opened from the Dock can have only the system's folders, where a Node.js a
+/// version manager (fnm, nvm) installed isn't. An empty `given` is passed over, since a PATH of
+/// nothing would find an npx in the session's folder. Not found in either fails as `exec` would:
+/// No such file or directory.
+fn command(extra: &[String], given: &str, fallback: impl FnOnce() -> String) -> std::io::Result<std::process::Command> {
+    let not_given = || Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+    let first = if given.is_empty() { not_given() } else { crate::procs::command(npx(), given, None) };
+    let mut cmd = first.or_else(|_| crate::procs::command(npx(), &fallback(), None))?;
     cmd.args(["-y", &format!("chrome-devtools-mcp@{}", crate::devtools::VERSION), "--no-usage-statistics", "--backgroundNewPages"]);
     if !crate::devtools::picks_a_browser(extra) {
         cmd.arg(CONNECT);
     }
     cmd.args(extra);
     Ok(cmd)
+}
+
+/// Where npx is looked for when the harness's PATH hasn't it: the PATH your terminal has
+/// (`terminal_path`), then the one Codealong gives the programs it runs (`procs::user_path`).
+fn fallback_path() -> String {
+    let paths: Vec<String> = terminal_path().into_iter().chain([crate::procs::user_path().to_string()]).collect();
+    std::env::join_paths(paths.iter().flat_map(std::env::split_paths)).map_or_else(|_| crate::procs::user_path().to_string(), |p| p.to_string_lossy().into_owned())
+}
+
+/// What's printed on each side of the PATH asked of your shell, whose startup files can print
+/// what they like (`marked_path`).
+const PATH_MARK: &str = "codealong-path";
+
+/// The PATH your shell has in a terminal: an interactive login shell's, which reads your .zshrc as
+/// a terminal does (`detect::shell_finds` asks it the same way). nvm's installer and fnm's setup
+/// put their lines there, and a login shell alone, which `procs::user_path` asks, doesn't read it.
+/// None when the shell didn't start or answer in time, and on Windows, which has no login shell
+/// and gives every program the user's PATH.
+fn terminal_path() -> Option<String> {
+    if crate::os::is_windows() {
+        return None;
+    }
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let ask = format!("printf '\\n{PATH_MARK}%s{PATH_MARK}\\n' \"$PATH\"");
+    marked_path(&crate::procs::run(&shell, &["-ilc", &ask], None, Duration::from_secs(4)).ok()?)
+}
+
+/// The PATH between the marks in what the shell printed (`terminal_path`); None when it printed
+/// none, or an empty one.
+fn marked_path(said: &str) -> Option<String> {
+    said.lines().rev().find_map(|l| l.trim().strip_prefix(PATH_MARK)?.strip_suffix(PATH_MARK)).filter(|p| !p.is_empty()).map(str::to_string)
 }
 
 /// Runs the server for the harness until it lets go of it (its stdin ends) or chrome-devtools-mcp
@@ -83,7 +117,7 @@ pub(super) fn browser_mcp(extra: &[String]) -> i32 {
         }
     };
     let given = std::env::var("PATH").unwrap_or_default();
-    let client = match command(extra, &given, || crate::procs::user_path().to_string()).and_then(|cmd| Client::spawn(cmd, Stderr::Tail, Wire::JsonRpc2, heard)) {
+    let client = match command(extra, &given, fallback_path).and_then(|cmd| Client::spawn(cmd, Stderr::Tail, Wire::JsonRpc2, heard)) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("Couldn't start chrome-devtools-mcp with npx (Node.js has it): {e}");
@@ -167,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn finds_npx_in_the_login_shells_path_when_the_harness_gave_only_the_systems() {
+    fn finds_npx_in_the_terminals_path_when_the_harness_gave_only_the_systems() {
         let node = with_npx("browser-npx-node");
         let bare = crate::fixtures::scratch("browser-npx-bare");
         let env_path = |cmd: &std::process::Command| cmd.get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v).map(|v| v.to_string_lossy().into_owned());
@@ -179,9 +213,21 @@ mod tests {
         let cmd = command(&[], &path_of(&bare), || path_of(&node)).unwrap();
         assert_eq!(std::path::Path::new(cmd.get_program()), node.join(npx()));
         assert_eq!(env_path(&cmd), Some(path_of(&node)));
+        // No PATH at all isn't the session's folder: it's the fallback's turn.
+        let cmd = command(&[], "", || path_of(&node)).unwrap();
+        assert_eq!(std::path::Path::new(cmd.get_program()), node.join(npx()));
         // Neither has it: it fails as exec would, which browser_mcp says.
         let err = command(&[], &path_of(&bare), || path_of(&bare)).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn reads_the_terminals_path_from_between_its_marks() {
+        // A .zshrc can print a greeting, or a prompt's codes, before the answer.
+        let said = |path: &str| format!("Welcome back\n\u{1b}]0;~\u{7}\n{PATH_MARK}{path}{PATH_MARK}\n");
+        assert_eq!(marked_path(&said("/opt/fnm/node/bin:/usr/bin")).as_deref(), Some("/opt/fnm/node/bin:/usr/bin"));
+        assert_eq!(marked_path(&said("")), None);
+        assert_eq!(marked_path("Welcome back\n"), None);
     }
 
     #[test]
