@@ -126,7 +126,12 @@ function unwrapFunctionExpr(node: unknown): Node | null {
   let cur = node;
   while (isNode(cur)) {
     if (cur.type === 'ArrowFunctionExpression' || cur.type === 'FunctionExpression') return cur;
-    if (cur.type === 'ParenthesizedExpression' || cur.type === 'TSAsExpression' || cur.type === 'TSSatisfiesExpression') {
+    if (
+      cur.type === 'ParenthesizedExpression' ||
+      cur.type === 'TSAsExpression' ||
+      cur.type === 'TSSatisfiesExpression' ||
+      cur.type === 'TSTypeAssertion'
+    ) {
       cur = cur.expression;
       continue;
     }
@@ -432,9 +437,10 @@ function crateModules(rustFile: string): string[] {
 
 const RUST_CLOSURE_PREV_KW = new Set(['move', 'async', 'static', 'return', 'break', 'yield', 'else', 'if', 'while', 'match', 'in']);
 const CFG_TEST_ATTR = new RegExp(`^${CFG_TEST}$`);
+const CLOSE_DELIM: Record<string, string> = { '{': '}', '(': ')', '[': ']' };
 
 /** True when `||` at `idx` in comment/string-blanked Rust `body` starts a zero-arg closure
- *  (`|| expr`, `move || expr`, `f(|| expr)`) rather than a binary boolean OR (`a || b`). */
+ *  (`|| expr`, `move || expr`, `f(|| expr)`) rather than a binary boolean OR (`a || b`, `r#move || b`). */
 function isRustClosureOr(body: string, idx: number): boolean {
   let p = idx - 1;
   while (p >= 0 && /\s/.test(body[p])) p--;
@@ -449,12 +455,24 @@ function isRustClosureOr(body: string, idx: number): boolean {
   if (/[A-Za-z0-9_]/.test(ch)) {
     let start = p;
     while (start > 0 && /[A-Za-z0-9_]/.test(body[start - 1])) start--;
+    if (start >= 2 && body[start - 1] === '#' && body[start - 2] === 'r' && (start === 2 || !/[A-Za-z0-9_]/.test(body[start - 3]))) {
+      return false;
+    }
     return RUST_CLOSURE_PREV_KW.has(body.slice(start, p + 1));
   }
   return true;
 }
 
-type RustHeader = { bodyNext: boolean; paren: number; bracket: number; pat: 'none' | 'let' | 'for' };
+type RustHeader = { bodyNext: boolean; paren: number; bracket: number; pat: 'none' | 'let' | 'for'; outer: RustHeader | null };
+
+const RUST_CONTROL_SPEC: Record<string, { bodyNext: boolean; pat: 'none' | 'for'; flat: boolean }> = {
+  else: { bodyNext: true, pat: 'none', flat: true },
+  loop: { bodyNext: true, pat: 'none', flat: false },
+  for: { bodyNext: false, pat: 'for', flat: false },
+  if: { bodyNext: false, pat: 'none', flat: false },
+  match: { bodyNext: false, pat: 'none', flat: false },
+  while: { bodyNext: false, pat: 'none', flat: false },
+};
 
 /** Sonar-style cognitive complexity of a Rust function body (already comment/string blanked). */
 function rustBodyCognitive(body: string): number {
@@ -464,146 +482,135 @@ function rustBodyCognitive(body: string): number {
   let nest = 0;
   let header: RustHeader | null = null;
   let lastBool: string | null = null;
+  const atHeaderTop = () => header !== null && header.paren === 0 && header.bracket === 0;
   for (const m of body.matchAll(tokRe)) {
     const t = m[0];
     if (/^[a-z]/.test(t) && m.index >= 2 && body[m.index - 1] === '#' && body[m.index - 2] === 'r') continue;
     if (t === '&&' || t === '||') {
       if (t === '||' && isRustClosureOr(body, m.index)) {
         lastBool = null;
-        continue;
-      }
-      if (t !== lastBool) {
+      } else if (t !== lastBool) {
         score += 1;
         lastBool = t;
       }
       continue;
     }
-    if (t === '(') {
-      if (header) header.paren += 1;
-      continue;
-    }
-    if (t === ')') {
-      if (header && header.paren > 0) header.paren -= 1;
-      continue;
-    }
-    if (t === '[') {
-      if (header) header.bracket += 1;
-      continue;
-    }
-    if (t === ']') {
-      if (header && header.bracket > 0) header.bracket -= 1;
+    if (t === '(' || t === ')' || t === '[' || t === ']') {
+      if (header) {
+        if (t === '(') header.paren += 1;
+        else if (t === ')') header.paren = Math.max(0, header.paren - 1);
+        else if (t === '[') header.bracket += 1;
+        else header.bracket = Math.max(0, header.bracket - 1);
+      }
       continue;
     }
     if (t === '==' || t === '!=' || t === '<=' || t === '>=') continue;
-    if (t === '=') {
-      if (header && header.pat === 'let' && header.paren === 0 && header.bracket === 0) header.pat = 'none';
-      lastBool = null;
-      continue;
-    }
-    if (t === '=>') {
-      if (header && !header.bodyNext && header.paren === 0 && header.bracket === 0) header = null;
-      lastBool = null;
-      continue;
-    }
-    if (t === ';') {
-      if (header && header.paren === 0 && header.bracket === 0) header = null;
-      lastBool = null;
-      continue;
-    }
-    if (t === 'let') {
-      if (header && !header.bodyNext && header.paren === 0 && header.bracket === 0) header.pat = 'let';
-      lastBool = null;
-      continue;
-    }
-    if (t === 'in') {
-      if (header && header.pat === 'for' && header.paren === 0 && header.bracket === 0) header.pat = 'none';
-      lastBool = null;
-      continue;
-    }
     lastBool = null;
-    if (t.startsWith('else') && t.includes('if')) {
-      score += 1;
-      header = { bodyNext: false, paren: 0, bracket: 0, pat: 'none' };
-    } else if (t === 'else') {
-      score += 1;
-      header = { bodyNext: true, paren: 0, bracket: 0, pat: 'none' };
-    } else if (t === 'loop') {
-      score += 1 + nest;
-      header = { bodyNext: true, paren: 0, bracket: 0, pat: 'none' };
-    } else if (t === 'for') {
-      score += 1 + nest;
-      header = { bodyNext: false, paren: 0, bracket: 0, pat: 'for' };
-    } else if (t === 'if' || t === 'match' || t === 'while') {
-      score += 1 + nest;
-      header = { bodyNext: false, paren: 0, bracket: 0, pat: 'none' };
-    } else if (t === '{') {
-      const isControlBody =
-        header !== null && (header.bodyNext || (header.paren === 0 && header.bracket === 0 && header.pat === 'none'));
-      stack.push(isControlBody ? { nest: true, savedHeader: null } : { nest: false, savedHeader: header });
+    if (t === '=' || t === 'in' || t === 'let' || t === '=>' || t === ';') {
+      if (!atHeaderTop() || !header) continue;
+      if (t === '=' && header.pat === 'let') header.pat = 'none';
+      else if (t === 'in' && header.pat === 'for') header.pat = 'none';
+      else if (t === 'let' && !header.bodyNext) header.pat = 'let';
+      else if (t === '=>' && !header.bodyNext) header = header.outer;
+      else if (t === ';') header = header.outer;
+      continue;
+    }
+    if (t === '{') {
+      const isControlBody = header !== null && (header.bodyNext || (atHeaderTop() && header.pat === 'none'));
+      stack.push(isControlBody ? { nest: true, savedHeader: header!.outer } : { nest: false, savedHeader: header });
       if (isControlBody) nest += 1;
       header = null;
-    } else if (t === '}') {
+      continue;
+    }
+    if (t === '}') {
       const top = stack.pop();
       if (top?.nest) nest -= 1;
       header = top?.savedHeader ?? null;
+      continue;
+    }
+    const spec = t.startsWith('else') && t.includes('if') ? { bodyNext: false, pat: 'none' as const, flat: true } : RUST_CONTROL_SPEC[t];
+    if (spec) {
+      score += spec.flat ? 1 : 1 + nest;
+      header = { bodyNext: spec.bodyNext, paren: 0, bracket: 0, pat: spec.pat, outer: header };
     }
   }
   return score;
 }
 
-/** Skips a balanced delimiter pair starting at `openIdx` and returns the index right after its closer. */
-function skipBalanced(src: string, openIdx: number, openCh: string, closeCh: string, end = src.length): number {
+/** Skips a balanced `{…}`, `(…)`, or `[…]` group starting at `openIdx` and returns the index right after its closer. */
+function skipBalanced(src: string, openIdx: number, end = src.length): number {
+  const open = src[openIdx];
+  const close = CLOSE_DELIM[open];
+  if (!close) return openIdx + 1;
   let depth = 0;
   for (let i = openIdx; i < end; i++) {
-    if (src[i] === openCh) depth++;
-    else if (src[i] === closeCh) {
-      depth--;
-      if (depth === 0) return i + 1;
-    }
+    if (src[i] === open) depth++;
+    else if (src[i] === close && --depth === 0) return i + 1;
   }
   return end;
 }
 
-/** Skips a `<…>` generic parameter/argument list starting at `openIdx`, ignoring `->` and `=>`. */
+/** Skips a `<…>` generic list at `openIdx`, jumping over nested `{…}`/`(…)`/`[…]` (such as const
+ *  generic expressions `{ 1 << 2 }`) and ignoring `->` and `=>`. */
 function skipAngle(src: string, openIdx: number, end = src.length): number {
   let depth = 0;
-  for (let i = openIdx; i < end; i++) {
-    if (src[i] === '<') depth++;
-    else if (src[i] === '>' && src[i - 1] !== '-' && src[i - 1] !== '=') {
-      depth--;
-      if (depth === 0) return i + 1;
+  for (let i = openIdx; i < end; ) {
+    const c = src[i];
+    if (c in CLOSE_DELIM) {
+      i = skipBalanced(src, i, end);
+      continue;
     }
+    if (c === '<') depth++;
+    else if (c === '>' && src[i - 1] !== '-' && src[i - 1] !== '=' && --depth === 0) return i + 1;
+    i++;
   }
   return end;
+}
+
+/** Walks `src[from..end]` at delimiter depth 0, skipping balanced `{…}`, `(…)`, `[…]`, and
+ *  optionally `<…>`, stopping at the first index where `stop(i)` returns true. */
+function walkRustTopLevel(src: string, from: number, end: number, skipAngles: boolean, stop: (i: number) => boolean): number {
+  for (let i = from; i < end; ) {
+    if (stop(i)) return i;
+    const c = src[i];
+    if (c in CLOSE_DELIM) i = skipBalanced(src, i, end);
+    else if (skipAngles && c === '<') i = skipAngle(src, i, end);
+    else i++;
+  }
+  return end;
+}
+
+function skipRustWs(src: string, i: number, end: number): number {
+  while (i < end && /\s/.test(src[i])) i++;
+  return i;
+}
+
+function readRustWord(src: string, i: number, end: number): [string, number] | null {
+  const at = src.startsWith('r#', i) ? i + 2 : i;
+  const m = /^[A-Za-z_]\w*/.exec(src.slice(at, end));
+  return m ? [m[0], at + m[0].length] : null;
+}
+
+function scanRustBodyOrSemi(src: string, from: number, end: number): [number, '{' | ';' | null] {
+  const at = walkRustTopLevel(src, from, end, true, (i) => src[i] === '{' || src[i] === ';');
+  return [at, at < end ? (src[at] as '{' | ';') : null];
 }
 
 /** Formats an `impl` header (between `impl` and `{`) into `Type` or `<Type as Trait>`. */
 function formatRustImpl(rawHeader: string): string {
   let s = rawHeader.trim();
   if (s.startsWith('<')) s = s.slice(skipAngle(s, 0)).trim();
-  let paren = 0;
-  let bracket = 0;
-  let angle = 0;
   let forAt = -1;
   let whereAt = -1;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (c === '(') paren++;
-    else if (c === ')') paren = Math.max(0, paren - 1);
-    else if (c === '[') bracket++;
-    else if (c === ']') bracket = Math.max(0, bracket - 1);
-    else if (paren === 0 && bracket === 0 && c === '<') angle++;
-    else if (paren === 0 && bracket === 0 && c === '>' && s[i - 1] !== '-' && s[i - 1] !== '=') angle = Math.max(0, angle - 1);
-    else if (paren === 0 && bracket === 0 && angle === 0 && (i === 0 || !/[A-Za-z0-9_#]/.test(s[i - 1]))) {
-      if (s.startsWith('where', i) && !/[A-Za-z0-9_]/.test(s[i + 5] ?? '')) {
-        whereAt = i;
-        break;
-      }
-      if (forAt < 0 && s.startsWith('for', i) && !/[A-Za-z0-9_]/.test(s[i + 3] ?? '')) {
-        forAt = i;
-      }
+  walkRustTopLevel(s, 0, s.length, true, (i) => {
+    if (i > 0 && /[A-Za-z0-9_#]/.test(s[i - 1])) return false;
+    if (s.startsWith('where', i) && !/[A-Za-z0-9_]/.test(s[i + 5] ?? '')) {
+      whereAt = i;
+      return true;
     }
-  }
+    if (forAt < 0 && s.startsWith('for', i) && !/[A-Za-z0-9_]/.test(s[i + 3] ?? '')) forAt = i;
+    return false;
+  });
   if (whereAt >= 0) s = s.slice(0, whereAt).trim();
   const tidy = (t: string) =>
     t
@@ -612,15 +619,148 @@ function formatRustImpl(rawHeader: string): string {
       .replace(/\s*,\s*/g, ', ')
       .replace(/\(\s+/g, '(')
       .replace(/\s+\)/g, ')')
-      .replace(/<\s+/g, '<')
-      .replace(/\s+>/g, '>')
+      .replace(/<\s+/g, (m, offset, str) => (str[offset - 1] === '<' ? m : '<'))
+      .replace(/\s+>/g, (m, offset, str) => (str[offset + m.length] === '>' ? m : '>'))
       .trim();
-  if (forAt >= 0) {
-    const traitName = tidy(s.slice(0, forAt));
-    const typeName = tidy(s.slice(forAt + 3));
-    return `<${typeName} as ${traitName}>`;
+  return forAt >= 0 ? `<${tidy(s.slice(forAt + 3))} as ${tidy(s.slice(0, forAt))}>` : tidy(s);
+}
+
+const RUST_QUALIFIERS = new Set(['async', 'unsafe', 'default']);
+const RUST_SEMI_ITEMS = new Set(['use', 'type', 'static']);
+const RUST_TYPE_ITEMS = new Set(['struct', 'enum', 'union']);
+
+/** Consumes an `extern ["ABI"]` prefix; returns the next index and whether it was a `{…}` foreign block. */
+function advanceExtern(src: string, next: number, end: number): [number, boolean] {
+  let j = next;
+  if (src[j] === '"') {
+    const closeQ = src.indexOf('"', j + 1);
+    j = closeQ < 0 ? end : skipRustWs(src, closeQ + 1, end);
   }
-  return tidy(s);
+  return src[j] === '{' ? [skipBalanced(src, j, end), true] : [j, false];
+}
+
+/** Scans a Rust item scope (`file`, `mod`, `impl`, `trait`, or brace macro like `calls!`),
+ *  recording each non-test function's cognitive complexity in `out`. */
+function scanRustScope(src: string, start: number, end: number, prefix: string, out: Record<string, number>) {
+  let i = start;
+  let cfgTest = false;
+  const qualify = (name: string) => (prefix ? `${prefix}::${name}` : name);
+  const skipToSemi = (from: number) => {
+    const at = walkRustTopLevel(src, from, end, false, (p) => src[p] === ';');
+    return at < end ? at + 1 : end;
+  };
+  while ((i = skipRustWs(src, i, end)) < end) {
+    if (src[i] === '#' && src[i + 1] === '!' && src[i + 2] === '[') {
+      i = skipBalanced(src, i + 2, end);
+      continue;
+    }
+    if (src[i] === '#' && src[i + 1] === '[') {
+      const attrEnd = skipBalanced(src, i + 1, end);
+      if (CFG_TEST_ATTR.test(src.slice(i, attrEnd))) cfgTest = true;
+      i = attrEnd;
+      continue;
+    }
+    if (src[i] in CLOSE_DELIM) {
+      cfgTest = false;
+      i = skipBalanced(src, i, end);
+      continue;
+    }
+    const w = readRustWord(src, i, end);
+    if (!w) {
+      if (src[i] === ';') cfgTest = false;
+      i++;
+      continue;
+    }
+    const [word, afterWord] = w;
+    const next = skipRustWs(src, afterWord, end);
+    if (word === 'pub') {
+      i = src[next] === '(' ? skipBalanced(src, next, end) : next;
+      continue;
+    }
+    if (RUST_QUALIFIERS.has(word)) {
+      i = next;
+      continue;
+    }
+    if (word === 'extern') {
+      const [after, wasBlock] = advanceExtern(src, next, end);
+      if (wasBlock) cfgTest = false;
+      i = after;
+      continue;
+    }
+    if (word === 'const') {
+      const peek = readRustWord(src, next, end);
+      if (peek && (peek[0] === 'fn' || peek[0] === 'unsafe' || peek[0] === 'extern')) {
+        i = next;
+      } else {
+        cfgTest = false;
+        i = skipToSemi(next);
+      }
+      continue;
+    }
+    const gated = cfgTest;
+    cfgTest = false;
+    if (word === 'fn' || word === 'trait' || word === 'mod') {
+      const itemName = readRustWord(src, next, end);
+      if (!itemName) {
+        i = next;
+        continue;
+      }
+      const [delimAt, delim] = scanRustBodyOrSemi(src, itemName[1], end);
+      if (delim !== '{') {
+        i = delim === ';' ? delimAt + 1 : delimAt;
+        continue;
+      }
+      const bodyEnd = skipBalanced(src, delimAt, end);
+      if (!gated) {
+        const key = qualify(itemName[0]);
+        if (word === 'fn') {
+          const c = rustBodyCognitive(src.slice(delimAt, bodyEnd));
+          if (c > (out[key] ?? -1)) out[key] = c;
+        } else {
+          scanRustScope(src, delimAt + 1, bodyEnd - 1, key, out);
+        }
+      }
+      i = bodyEnd;
+      continue;
+    }
+    if (word === 'impl') {
+      const [delimAt, delim] = scanRustBodyOrSemi(src, next, end);
+      if (delim !== '{') {
+        i = delim === ';' ? delimAt + 1 : delimAt;
+        continue;
+      }
+      const bodyEnd = skipBalanced(src, delimAt, end);
+      if (!gated) scanRustScope(src, delimAt + 1, bodyEnd - 1, qualify(formatRustImpl(src.slice(next, delimAt))), out);
+      i = bodyEnd;
+      continue;
+    }
+    if (RUST_SEMI_ITEMS.has(word)) {
+      i = skipToSemi(next);
+      continue;
+    }
+    if (RUST_TYPE_ITEMS.has(word)) {
+      const [delimAt, delim] = scanRustBodyOrSemi(src, next, end);
+      i = delim === '{' ? skipBalanced(src, delimAt, end) : delim === ';' ? delimAt + 1 : delimAt;
+      continue;
+    }
+    if (src[next] === '!') {
+      let j = skipRustWs(src, next + 1, end);
+      if (word === 'macro_rules') {
+        const mName = readRustWord(src, j, end);
+        if (mName) j = skipRustWs(src, mName[1], end);
+      }
+      if (src[j] in CLOSE_DELIM) {
+        const bodyEnd = skipBalanced(src, j, end);
+        // Recurse into brace-delimited item macros like `calls! { … }`, but never into `macro_rules!`.
+        if (src[j] === '{' && word !== 'macro_rules' && !gated) scanRustScope(src, j + 1, bodyEnd - 1, prefix, out);
+        i = bodyEnd;
+      } else {
+        i = j;
+      }
+      continue;
+    }
+    i = afterWord;
+  }
 }
 
 /** Cognitive complexity of every non-test top-level or impl/trait function in a Rust file,
@@ -630,201 +770,7 @@ function formatRustImpl(rawHeader: string): string {
 function rustCognitive(rustFile: string): Record<string, number> {
   const src = rustRead(untested(rustFile), false);
   const out: Record<string, number> = {};
-  const skipWs = (i: number, end: number) => {
-    while (i < end && /\s/.test(src[i])) i++;
-    return i;
-  };
-  const readWord = (i: number, end: number): [string, number] | null => {
-    let at = i;
-    if (src.startsWith('r#', at)) at += 2;
-    const m = /^[A-Za-z_]\w*/.exec(src.slice(at, end));
-    return m ? [m[0], at + m[0].length] : null;
-  };
-  const scanToBodyOrSemi = (from: number, end: number): [number, '{' | ';' | null] => {
-    let i = from;
-    let paren = 0;
-    let bracket = 0;
-    let angle = 0;
-    while (i < end) {
-      const c = src[i];
-      if (c === '(') paren++;
-      else if (c === ')') paren = Math.max(0, paren - 1);
-      else if (c === '[') bracket++;
-      else if (c === ']') bracket = Math.max(0, bracket - 1);
-      else if (paren === 0 && bracket === 0 && c === '<') angle++;
-      else if (paren === 0 && bracket === 0 && c === '>' && src[i - 1] !== '-' && src[i - 1] !== '=') angle = Math.max(0, angle - 1);
-      else if (paren === 0 && bracket === 0 && angle === 0 && (c === '{' || c === ';')) return [i, c];
-      i++;
-    }
-    return [end, null];
-  };
-  const skipToSemi = (from: number, end: number): number => {
-    let i = from;
-    while (i < end) {
-      const c = src[i];
-      if (c === '{') i = skipBalanced(src, i, '{', '}', end);
-      else if (c === '(') i = skipBalanced(src, i, '(', ')', end);
-      else if (c === '[') i = skipBalanced(src, i, '[', ']', end);
-      else if (c === ';') return i + 1;
-      else i++;
-    }
-    return end;
-  };
-  const scanScope = (start: number, end: number, prefix: string) => {
-    let i = start;
-    let cfgTest = false;
-    while (i < end) {
-      i = skipWs(i, end);
-      if (i >= end) break;
-      if (src[i] === '#') {
-        if (src[i + 1] === '!' && src[i + 2] === '[') {
-          i = skipBalanced(src, i + 2, '[', ']', end);
-          continue;
-        }
-        if (src[i + 1] === '[') {
-          const attrEnd = skipBalanced(src, i + 1, '[', ']', end);
-          if (CFG_TEST_ATTR.test(src.slice(i, attrEnd))) cfgTest = true;
-          i = attrEnd;
-          continue;
-        }
-      }
-      if (src[i] === '{') {
-        cfgTest = false;
-        i = skipBalanced(src, i, '{', '}', end);
-        continue;
-      }
-      if (src[i] === '(') {
-        cfgTest = false;
-        i = skipBalanced(src, i, '(', ')', end);
-        continue;
-      }
-      if (src[i] === '[') {
-        cfgTest = false;
-        i = skipBalanced(src, i, '[', ']', end);
-        continue;
-      }
-      const w = readWord(i, end);
-      if (!w) {
-        if (src[i] === ';') cfgTest = false;
-        i++;
-        continue;
-      }
-      const [word, afterWord] = w;
-      const next = skipWs(afterWord, end);
-      if (word === 'pub') {
-        i = src[next] === '(' ? skipBalanced(src, next, '(', ')', end) : next;
-        continue;
-      }
-      if (word === 'async' || word === 'unsafe' || word === 'default') {
-        i = next;
-        continue;
-      }
-      if (word === 'extern') {
-        let j = next;
-        if (src[j] === '"') {
-          const closeQ = src.indexOf('"', j + 1);
-          j = closeQ < 0 ? end : skipWs(closeQ + 1, end);
-        }
-        if (src[j] === '{') {
-          cfgTest = false;
-          i = skipBalanced(src, j, '{', '}', end);
-        } else {
-          i = j;
-        }
-        continue;
-      }
-      if (word === 'const') {
-        const peek = readWord(next, end);
-        if (peek && (peek[0] === 'fn' || peek[0] === 'unsafe' || peek[0] === 'extern')) {
-          i = next;
-          continue;
-        }
-        cfgTest = false;
-        i = skipToSemi(next, end);
-        continue;
-      }
-      if (word === 'fn') {
-        const gated = cfgTest;
-        cfgTest = false;
-        const fnName = readWord(next, end);
-        if (!fnName) {
-          i = next;
-          continue;
-        }
-        const [delimAt, delim] = scanToBodyOrSemi(fnName[1], end);
-        if (delim === '{') {
-          const bodyEnd = skipBalanced(src, delimAt, '{', '}', end);
-          if (!gated) {
-            const key = prefix ? `${prefix}::${fnName[0]}` : fnName[0];
-            const c = rustBodyCognitive(src.slice(delimAt, bodyEnd));
-            if (c > (out[key] ?? -1)) out[key] = c;
-          }
-          i = bodyEnd;
-        } else {
-          i = delim === ';' ? delimAt + 1 : delimAt;
-        }
-        continue;
-      }
-      if (word === 'impl') {
-        const gated = cfgTest;
-        cfgTest = false;
-        const [delimAt, delim] = scanToBodyOrSemi(next, end);
-        if (delim === '{') {
-          const bodyEnd = skipBalanced(src, delimAt, '{', '}', end);
-          if (!gated) {
-            const label = formatRustImpl(src.slice(next, delimAt));
-            scanScope(delimAt + 1, bodyEnd - 1, prefix ? `${prefix}::${label}` : label);
-          }
-          i = bodyEnd;
-        } else {
-          i = delim === ';' ? delimAt + 1 : delimAt;
-        }
-        continue;
-      }
-      if (word === 'trait' || word === 'mod') {
-        const gated = cfgTest;
-        cfgTest = false;
-        const itemName = readWord(next, end);
-        if (!itemName) {
-          i = next;
-          continue;
-        }
-        const [delimAt, delim] = scanToBodyOrSemi(itemName[1], end);
-        if (delim === '{') {
-          const bodyEnd = skipBalanced(src, delimAt, '{', '}', end);
-          if (!gated) scanScope(delimAt + 1, bodyEnd - 1, prefix ? `${prefix}::${itemName[0]}` : itemName[0]);
-          i = bodyEnd;
-        } else {
-          i = delim === ';' ? delimAt + 1 : delimAt;
-        }
-        continue;
-      }
-      cfgTest = false;
-      if (word === 'use' || word === 'type' || word === 'static') {
-        i = skipToSemi(next, end);
-        continue;
-      }
-      if (word === 'struct' || word === 'enum' || word === 'union') {
-        const [delimAt, delim] = scanToBodyOrSemi(next, end);
-        i = delim === '{' ? skipBalanced(src, delimAt, '{', '}', end) : delim === ';' ? delimAt + 1 : delimAt;
-        continue;
-      }
-      if (src[next] === '!') {
-        let j = skipWs(next + 1, end);
-        if (word === 'macro_rules') {
-          const mName = readWord(j, end);
-          if (mName) j = skipWs(mName[1], end);
-        }
-        if (src[j] === '{') i = skipBalanced(src, j, '{', '}', end);
-        else if (src[j] === '(') i = skipBalanced(src, j, '(', ')', end);
-        else if (src[j] === '[') i = skipBalanced(src, j, '[', ']', end);
-        else i = j;
-        continue;
-      }
-      i = afterWord;
-    }
-  };
-  scanScope(0, src.length, '');
+  scanRustScope(src, 0, src.length, '', out);
   return out;
 }
 
@@ -1011,20 +957,42 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
       WrappedRef: 1,
       WrappedMemo: 1,
     });
+    // TS: both `as` casts and angle-bracket `<T>(...)` type assertions in `.ts` files stay covered.
+    const tsCasts = [
+      'type Pred = (x: boolean) => boolean;',
+      'const byAs = ((x: boolean) => { if (x) return true; return false; }) as Pred;',
+      'const byAngle = <Pred>((x: boolean) => { if (x) return true; return false; });',
+    ].join('\n');
+    expect(uses('casts.ts', tsCasts).complexity).toEqual({ byAs: 1, byAngle: 1 });
     // Rust: struct-pattern and tuple-pattern `if let` score identically (pattern braces don't consume nesting).
     const structPat = 'fn s(x: S) { if let S::Ready { n } = x { if n > 0 {} } }';
     const tuplePat = 'fn t(x: S) { if let S::Ready(n) = x { if n > 0 {} } }';
     expect(rustCognitive(structPat)).toEqual({ s: 3 });
     expect(rustCognitive(tuplePat)).toEqual({ t: 3 });
-    // Rust: zero-arg closures `||` do not add boolean-OR points, while binary `||` does.
+    // Rust: inline `if`/`else` inside a loop iterator preserves the enclosing loop's header nesting.
+    const inlineLoop = 'fn inline_it(cond: bool, a: &[bool], b: &[bool]) { for x in if cond { a } else { b } { if *x {} } }';
+    const localLoop = 'fn local_it(cond: bool, a: &[bool], b: &[bool]) { let it = if cond { a } else { b }; for x in it { if *x {} } }';
+    expect(rustCognitive(inlineLoop)).toEqual({ inline_it: 5 });
+    expect(rustCognitive(localLoop)).toEqual({ local_it: 5 });
+    // Rust: zero-arg closures `||` do not add boolean-OR points, while binary `||` (including `r#move || b`) does.
     const closuresVsOr = [
       'fn closures(x: Option<i32>, a: bool, b: bool) -> i32 {',
       '    let f = move || 1;',
       '    let _ = x.unwrap_or_else(|| 0);',
       '    if a || b { f() } else { 0 }', // +1 (if), +1 (||), +1 (else) = 3
       '}',
+      'fn raw_ident_or(r#move: bool, b: bool) -> bool { r#move || b }',
     ].join('\n');
-    expect(rustCognitive(closuresVsOr)).toEqual({ closures: 3 });
+    expect(rustCognitive(closuresVsOr)).toEqual({ closures: 3, raw_ident_or: 1 });
+    // Rust: const-generic `{ 1 << 2 }` does not leave angle depth stuck and hide following functions.
+    const constGeneric = 'struct Flags<const N: usize>; impl Flags<{ 1 << 2 }> { fn one(&self) { if true {} } } fn after() { if true {} }';
+    expect(rustCognitive(constGeneric)).toEqual({ 'Flags<{ 1 << 2 }>::one': 1, after: 1 });
+    // Rust: brace-delimited item macros like `calls! { … }` stay covered, while `macro_rules!` definitions stay skipped.
+    const callsMacro = [
+      'macro_rules! calls { ($($t:tt)*) => {}; }',
+      'calls! { fn merge_pr(c, ok: bool) -> bool { if ok { if true { return true; } } false } }',
+    ].join('\n');
+    expect(rustCognitive(callsMacro)).toEqual({ merge_pr: 3 });
     // Rust: standalone #[cfg(test)] items are excluded, and methods are qualified by impl/trait.
     const qualifiedRust = [
       'struct A; struct B; trait Run { fn run(&self); }',
@@ -1364,7 +1332,7 @@ describe('no function outgrows what one reading can hold', { timeout: 300_000 },
       'src-tauri/crates/engine/src/experiments/runner.rs::plan': 280,
       'src-tauri/crates/engine/src/helpers.rs::Reporter::due': 130,
       'src-tauri/crates/engine/src/nudges.rs::news_filtered': 60,
-      'src-tauri/crates/engine/src/peers.rs::Peers::archived_sessions': 90,
+      'src-tauri/crates/engine/src/peers.rs::Peers::archived_sessions': 80,
       'src-tauri/crates/engine/src/peers.rs::feed_loop': 70,
       'src-tauri/crates/engine/src/peers.rs::handle': 90,
       'src-tauri/crates/engine/src/peers.rs::tailnet_loop': 70,
