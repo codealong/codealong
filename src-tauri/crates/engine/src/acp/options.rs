@@ -1088,53 +1088,150 @@ pub(super) fn take_pending_switch(
     Some((model, effort, prev_inherited, h.options.clone()))
 }
 
-fn apply_fallback_slots(
+fn commit_succeeded_model(key: &str, owner: &Arc<ConfigOwner>, turn: &super::Claim, options: &Value, seq: u64, model: &str) {
+    set(key, |h| {
+        if !Arc::ptr_eq(&h.config_owner.0, owner) || !h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+            return;
+        }
+        if seq > 0 && seq >= h.applied_switch_seq {
+            h.options = options.clone();
+            h.applied_switch_seq = seq;
+        }
+        h.succeeded_switch.0 = Some(model.to_string());
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_model_with_fallback(
     ag: &Agent,
     key: &str,
     id: &str,
+    owner: &Arc<ConfigOwner>,
+    turn: &super::Claim,
     gate: &SwitchGate<'_>,
     mut options: Value,
     mut last_seq: u64,
-    failed_model: Option<&str>,
+    model: &str,
     fallback_model: Option<&str>,
-    failed_effort: Option<&str>,
-    fallback_effort: Option<&str>,
-) -> Option<(Value, u64)> {
+    failed: &mut Vec<String>,
+) -> Option<(Value, u64, bool, Option<String>)> {
     let harness = super::release::harness_of(key).unwrap_or(Harness::Claude);
-    if let Some(fb) = fallback_model.filter(|fb| failed_model.is_some_and(|m| m != *fb) && active_model(&options, harness).as_deref() != Some(*fb)) {
-        match set_model_for(ag, key, id, options.clone(), fb, gate) {
-            Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq) | ModelApply::PartialErr(_, next, seq)) => {
-                options = next;
+    match set_model_for(ag, key, id, options.clone(), model, gate) {
+        Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
+            last_seq = last_seq.max(seq);
+            commit_succeeded_model(key, owner, turn, &next, last_seq, model);
+            return Some((next, last_seq, true, Some(model.to_string())));
+        }
+        Ok(ModelApply::PartialErr(e, confirmed, seq)) => {
+            options = confirmed;
+            last_seq = last_seq.max(seq);
+            failed.push(format!("{e:#}"));
+        }
+        Ok(ModelApply::Stale) => return None,
+        Ok(ModelApply::NotOffered(rollback)) => {
+            if let Some((restored, rb_seq)) = rollback {
+                options = restored;
+                last_seq = last_seq.max(rb_seq);
+            }
+            failed.push(format!("its agent doesn't offer {model}"));
+        }
+        Err(e) => failed.push(format!("{e:#}")),
+    }
+    let Some(fb) = fallback_model.filter(|fb| *fb != model) else {
+        return Some((options, last_seq, false, None));
+    };
+    if active_model(&options, harness).as_deref() == Some(fb) {
+        return Some((options, last_seq, false, Some(fb.to_string())));
+    }
+    match set_model_for(ag, key, id, options.clone(), fb, gate) {
+        Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
+            last_seq = last_seq.max(seq);
+            commit_succeeded_model(key, owner, turn, &next, last_seq, fb);
+            Some((next, last_seq, false, Some(fb.to_string())))
+        }
+        Ok(ModelApply::PartialErr(e, confirmed, seq)) => {
+            options = confirmed;
+            last_seq = last_seq.max(seq);
+            let cur = active_model(&options, harness).unwrap_or_else(|| "default".into());
+            failed.push(format!("fallback {fb} failed ({e:#}); staying on {cur}"));
+            Some((options, last_seq, false, None))
+        }
+        Ok(ModelApply::Stale) => None,
+        Ok(ModelApply::NotOffered(rollback)) => {
+            if let Some((restored, rb_seq)) = rollback {
+                options = restored;
+                last_seq = last_seq.max(rb_seq);
+            }
+            let cur = active_model(&options, harness).unwrap_or_else(|| "default".into());
+            failed.push(format!("fallback {fb} isn't offered either; staying on {cur}"));
+            Some((options, last_seq, false, None))
+        }
+        Err(e) => {
+            let cur = active_model(&options, harness).unwrap_or_else(|| "default".into());
+            failed.push(format!("fallback {fb} failed ({e:#}); staying on {cur}"));
+            Some((options, last_seq, false, None))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_effort_with_fallback(
+    ag: &Agent,
+    key: &str,
+    id: &str,
+    turn: &super::Claim,
+    gate: &SwitchGate<'_>,
+    options: Value,
+    mut last_seq: u64,
+    effort: &str,
+    fallback_effort: Option<&str>,
+    failed: &mut Vec<String>,
+) -> Option<(Value, u64, bool, Option<String>)> {
+    if !owns_turn(key, turn) {
+        return None;
+    }
+    if let Some(config_id) = offered_option(&options, "thought_level", effort) {
+        match set_config_for(ag, key, id, options.clone(), &config_id, effort, gate, SwitchSlotKind::Effort) {
+            Ok(ConfigApply::Applied(next, seq)) => {
                 last_seq = last_seq.max(seq);
+                return Some((next, last_seq, true, Some(effort.to_string())));
             }
-            Ok(ModelApply::Stale) => return None,
-            Ok(ModelApply::NotOffered(confirmed)) => {
-                if let Some((opts, seq)) = confirmed {
-                    options = opts;
-                    last_seq = last_seq.max(seq);
-                }
-            }
-            Err(_) => {}
+            Ok(ConfigApply::Stale) => return None,
+            Err(e) => failed.push(format!("{e:#}")),
         }
+    } else {
+        failed.push(format!("its agent doesn't offer {effort} effort"));
     }
-    if let Some(fb) = fallback_effort.filter(|fb| failed_effort.is_some_and(|e| e != *fb) && current_option(&options, "thought_level").as_deref() != Some(*fb)) {
-        if let Some(config_id) = offered_option(&options, "thought_level", fb) {
-            match set_config_for(ag, key, id, options.clone(), &config_id, fb, gate, SwitchSlotKind::Effort) {
-                Ok(ConfigApply::Applied(next, seq)) => {
-                    options = next;
-                    last_seq = last_seq.max(seq);
-                }
-                Ok(ConfigApply::Stale) => return None,
-                Err(_) => {}
+    let Some(fb) = fallback_effort.filter(|fb| *fb != effort) else {
+        return Some((options, last_seq, false, None));
+    };
+    if current_option(&options, "thought_level").as_deref() == Some(fb) {
+        return Some((options, last_seq, false, Some(fb.to_string())));
+    }
+    if let Some(config_id) = offered_option(&options, "thought_level", fb) {
+        match set_config_for(ag, key, id, options.clone(), &config_id, fb, gate, SwitchSlotKind::Effort) {
+            Ok(ConfigApply::Applied(next, seq)) => {
+                last_seq = last_seq.max(seq);
+                Some((next, last_seq, false, Some(fb.to_string())))
+            }
+            Ok(ConfigApply::Stale) => None,
+            Err(e) => {
+                let cur = current_option(&options, "thought_level").unwrap_or_else(|| "default".into());
+                failed.push(format!("fallback {fb} effort failed ({e:#}); staying on {cur}"));
+                Some((options, last_seq, false, None))
             }
         }
+    } else {
+        let cur = current_option(&options, "thought_level").unwrap_or_else(|| "default".into());
+        failed.push(format!("fallback {fb} effort isn't offered either; staying on {cur}"));
+        Some((options, last_seq, false, None))
     }
-    Some((options, last_seq))
 }
 
 /// Applies one batch of queued model/effort switches for `key` while `h.running` is still true,
-/// guarding each adapter write on `turn` ownership at dispatch and updating `h.options` only if
-/// `turn` still owns `key`. Never erases newly queued `h.pending_model` / `h.pending_effort`.
+/// resolving model (and any model fallback) BEFORE evaluating effort against the resolved model's
+/// options, committing a succeeded model before effort runs, and reporting any fallback failure
+/// along with the active selection.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_queued_switch(
     ag: &Agent,
@@ -1154,73 +1251,67 @@ pub(super) fn apply_queued_switch(
     let fallback = (saved_fallback.0.or(prev_inherited.0), saved_fallback.1.or(prev_inherited.1));
     let gate = SwitchGate::Turn(turn, &owner, snap_mode_gen);
     let mut failed = Vec::new();
-    let mut model_ok = model.is_some();
-    let mut effort_ok = effort.is_some();
+    let mut model_ok = false;
+    let mut model_resolved: Option<String> = None;
+    let mut effort_ok = false;
+    let mut effort_resolved: Option<String> = None;
+    let mut effort_touched = effort.is_some();
     let mut last_seq = 0u64;
     if let Some(m) = model.as_deref() {
-        match set_model_for(ag, key, id, options.clone(), m, &gate) {
-            Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
-                options = next;
-                last_seq = last_seq.max(seq);
-            }
-            Ok(ModelApply::PartialErr(e, confirmed, seq)) => {
-                options = confirmed;
-                last_seq = last_seq.max(seq);
-                model_ok = false;
-                failed.push(format!("{e:#}"));
-            }
-            Ok(ModelApply::Stale) => return (None, false, false),
-            Ok(ModelApply::NotOffered(confirmed)) => {
-                if let Some((opts, seq)) = confirmed {
-                    options = opts;
-                    last_seq = last_seq.max(seq);
-                }
-                model_ok = false;
-                failed.push(format!("its agent doesn't offer {m}"));
-            }
-            Err(e) => {
-                model_ok = false;
-                failed.push(format!("{e:#}"));
-            }
-        }
-    }
-    if let Some(e) = effort.as_deref() {
-        if !owns_turn(key, turn) {
-            return (None, false, false);
-        }
-        if let Some(config_id) = offered_option(&options, "thought_level", e) {
-            match set_config_for(ag, key, id, options.clone(), &config_id, e, &gate, SwitchSlotKind::Effort) {
-                Ok(ConfigApply::Applied(next, seq)) => {
-                    options = next;
-                    last_seq = last_seq.max(seq);
-                }
-                Ok(ConfigApply::Stale) => return (None, false, false),
-                Err(e) => {
-                    effort_ok = false;
-                    failed.push(format!("{e:#}"));
-                }
-            }
-        } else {
-            effort_ok = false;
-            failed.push(format!("its agent doesn't offer {e} effort"));
-        }
-    }
-    if !failed.is_empty() {
-        let Some((next_opts, next_seq)) = apply_fallback_slots(
+        let Some((next_opts, next_seq, ok, resolved)) = apply_model_with_fallback(
             ag,
             key,
             id,
+            &owner,
+            turn,
             &gate,
             options,
             last_seq,
-            (!model_ok).then_some(model.as_deref()).flatten(),
+            m,
             fallback.0.as_deref(),
-            (!effort_ok).then_some(effort.as_deref()).flatten(),
-            fallback.1.as_deref(),
+            &mut failed,
         ) else {
             return (None, false, false);
         };
-        (options, last_seq) = (next_opts, next_seq);
+        (options, last_seq, model_ok, model_resolved) = (next_opts, next_seq, ok, resolved);
+    }
+    if let Some(e) = effort.as_deref() {
+        let Some((next_opts, next_seq, ok, resolved)) = apply_effort_with_fallback(
+            ag,
+            key,
+            id,
+            turn,
+            &gate,
+            options,
+            last_seq,
+            e,
+            fallback.1.as_deref(),
+            &mut failed,
+        ) else {
+            return (None, false, false);
+        };
+        (options, last_seq, effort_ok, effort_resolved) = (next_opts, next_seq, ok, resolved);
+    } else if model.is_some() && model_resolved.as_deref().is_none_or(|m| offered_option(&options, "model", m).is_some()) {
+        if let Some(prev_e) = fallback.1.as_deref().filter(|pe| current_option(&options, "thought_level").as_deref() != Some(*pe)) {
+            effort_touched = true;
+            if let Some(config_id) = offered_option(&options, "thought_level", prev_e) {
+                match set_config_for(ag, key, id, options.clone(), &config_id, prev_e, &gate, SwitchSlotKind::Effort) {
+                    Ok(ConfigApply::Applied(next, seq)) => {
+                        options = next;
+                        last_seq = last_seq.max(seq);
+                        effort_resolved = Some(prev_e.to_string());
+                    }
+                    Ok(ConfigApply::Stale) => return (None, false, false),
+                    Err(e) => {
+                        let cur = current_option(&options, "thought_level").unwrap_or_else(|| "default".into());
+                        failed.push(format!("restoring {prev_e} effort failed ({e:#}); staying on {cur}"));
+                    }
+                }
+            } else {
+                let cur = current_option(&options, "thought_level").unwrap_or_else(|| "default".into());
+                failed.push(format!("previous {prev_e} effort isn't offered after model switch; staying on {cur}"));
+            }
+        }
     }
     let err = (!failed.is_empty()).then(|| format!("Queued switch failed: {}.", failed.join("; ")));
     set(key, |h| {
@@ -1233,15 +1324,21 @@ pub(super) fn apply_queued_switch(
         }
         h.no_model = h.no_model.take().filter(|_| !failed.is_empty());
         h.inherited_applying = false;
-        if model_ok {
-            h.succeeded_switch.0 = model.clone();
-        } else if model.is_some() {
-            h.inherited_switch.0 = fallback.0;
+        if model.is_some() {
+            if model_ok {
+                h.succeeded_switch.0 = model.clone();
+            } else {
+                h.inherited_switch.0 = model_resolved.clone();
+                h.succeeded_switch.0 = model_resolved;
+            }
         }
-        if effort_ok {
-            h.succeeded_switch.1 = effort.clone();
-        } else if effort.is_some() {
-            h.inherited_switch.1 = fallback.1;
+        if effort_touched {
+            if effort_ok {
+                h.succeeded_switch.1 = effort.clone();
+            } else {
+                h.inherited_switch.1 = effort_resolved.clone();
+                h.succeeded_switch.1 = effort_resolved;
+            }
         }
         if let Some(se) = err.as_ref() {
             append_err(&mut h.turn_switch_err, se.clone());
@@ -1459,7 +1556,7 @@ fn settle_switch_worker_locked(key: &str, turn: &super::Claim, expected_gens: Op
     if park_remaining {
         super::handover::park_waiting_idle_dispatch_locked(key, h, None);
     }
-    let close = (h.loading == 0 && h.cancelling == 0 && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn))
+    let close = (h.loading == 0 && h.cancelling == 0 && !h.autonomous_busy && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn))
         .then(|| super::release::claim_close(&mut st, key))
         .flatten();
     drop(st);
@@ -6892,6 +6989,299 @@ done
         std::fs::write(&resume_gate, "go").unwrap();
         assert!(mode_sw.join().unwrap().is_err(), "switch_mode must fail when owner was invalidated by release");
         assert!(!log.exists(), "invalidated switch_mode must write zero config RPCs");
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    /// PR #511 review #5: `apply_queued_switch` resolves model (and any model fallback) FIRST
+    /// before evaluating effort against the resolved model's `configOptions`, and restores a
+    /// previously succeeded effort if a model switch resets `thought_level`.
+    #[test]
+    fn pr511_effort_evaluated_after_model_fallback_and_restored_after_model_switch() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A: Replacement resumes on `sonnet` (offering only `medium`), refuses `titan`,
+        // restores fallback `opus` (whose options offer `high`), then applies `high` effort.
+        {
+            let acct = "test-511-effort-after-model-fallback";
+            let dir = store::test_dir(acct);
+            let hosted_path = dir.join("hosted.json");
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
+
+            let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"}]}]"#;
+            let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+            let opts_opus_high = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"medium"},{"value":"high"}]}]"#;
+            let log = dir.join("fallback-effort.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*'"value":"opus"'*) printf 'SET:opus\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*'"value":"high"'*) printf 'SET:high\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                log.display(),
+                opts_sonnet.replace('"', r#"\""#),
+                log.display(),
+                opts_opus.replace('"', r#"\""#),
+                log.display(),
+                opts_opus_high.replace('"', r#"\""#),
+                log.display(),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+            let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+            state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+
+            let follow_up = queue::make_as(crate::send::by_codealong("Follow-up after opus+high"), Some(QueueAuthor::Codealong));
+            let carried = HandedRecoveredQueue {
+                key: key.clone(),
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                queue: vec![follow_up],
+                dispatch_idle_priority: true,
+                pending_model: Some("titan".into()),
+                fallback_model: Some("opus".into()),
+                pending_effort: Some("high".into()),
+                ..Default::default()
+            };
+            let a_cfg = account(acct, "antigravity");
+            assert_eq!(handover::take_over_recovered_queues_with(vec![carried], false), 1);
+            assert_eq!(handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+            wait_until("fallback opus, high effort, and follow-up executed", 5, || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Follow-up after opus+high"))
+            });
+            let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+            assert_eq!(lines.len(), 4, "expected RESUME, SET:opus, SET:high, PROMPT: {lines:?}");
+            assert_eq!(lines[0], "RESUME");
+            assert_eq!(lines[1], "SET:opus");
+            assert_eq!(lines[2], "SET:high");
+            assert!(lines[3].contains("Follow-up after opus+high"));
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(current_option(&h.options, "model").as_deref(), Some("opus"));
+                assert_eq!(current_option(&h.options, "thought_level").as_deref(), Some("high"));
+            }
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+
+        // Part B: Switching model resets `thought_level` to `medium`, so `apply_queued_switch`
+        // restores the previously succeeded `high` effort against the new model's options.
+        {
+            let acct = "test-511-restore-effort-after-model-switch";
+            let dir = store::test_dir(acct);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let opts_sonnet_high = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"medium"},{"value":"high"}]}]"#;
+            let opts_opus_reset = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+            let opts_opus_high = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"medium"},{"value":"high"}]}]"#;
+            let log = dir.join("restore-effort.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"opus"'*) printf 'SET:opus\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"high"'*) printf 'SET:high\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+                log.display(),
+                opts_opus_reset.replace('"', r#"\""#),
+                log.display(),
+                opts_opus_high.replace('"', r#"\""#),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            let turn = Claim::default();
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    running: true,
+                    turn: Some(turn.clone()),
+                    succeeded_switch: (None, Some("high".into())),
+                    options: serde_json::from_str(opts_sonnet_high).unwrap(),
+                    ..Default::default()
+                },
+            );
+            let (err, model_ok, _effort_ok) = apply_queued_switch(
+                &ag,
+                &key,
+                "s1",
+                &turn,
+                Some("opus".into()),
+                None,
+                (None, Some("high".into())),
+                serde_json::from_str(opts_sonnet_high).unwrap(),
+            );
+            assert_eq!(err, None, "restoring previous effort should succeed cleanly");
+            assert!(model_ok);
+            let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+            assert_eq!(lines, vec!["SET:opus", "SET:high"]);
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(current_option(&h.options, "model").as_deref(), Some("opus"));
+                assert_eq!(current_option(&h.options, "thought_level").as_deref(), Some("high"));
+                assert_eq!(h.succeeded_switch, (Some("opus".into()), Some("high".into())));
+            }
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+    }
+
+    /// PR #511 review #6: A succeeded model RPC commits `h.succeeded_switch.0` immediately BEFORE
+    /// the subsequent effort RPC runs, so a handover interrupting a stalled effort after a newer
+    /// model (`titan`) is queued carries `fallback_model = Some("opus")` and restores `opus` when
+    /// the replacement rejects `titan`.
+    #[test]
+    fn pr511_succeeded_model_committed_before_stalled_effort_survives_newer_model_handover() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-511-commit-model-before-effort";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
+
+        let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+        let opts_opus_high = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"medium"},{"value":"high"}]}]"#;
+
+        let saw_effort = dir.join("saw_effort");
+        let effort_gate = dir.join("effort_gate");
+        let script1 = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*'"value":"opus"'*)
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_m}}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*'"value":"high"'*)
+            : > '{saw_e}'
+            while [ ! -f '{gate_e}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_e}}}}}"
+            ;;
+    esac
+done
+"#,
+            opts_m = opts_opus.replace('"', r#"\""#),
+            saw_e = saw_effort.display(),
+            gate_e = effort_gate.display(),
+            opts_e = opts_opus_high.replace('"', r#"\""#),
+        );
+        let ag1 = stand_in(acct, &script1, &dir);
+        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up after mid-batch handover"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                pending_model: Some("opus".into()),
+                pending_effort: Some("high".into()),
+                queue: vec![follow_up],
+                options: serde_json::from_str(opts_sonnet).unwrap(),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        queue::flush_queued(ag1.clone(), key.clone());
+        wait_until("model opus committed and effort high stalled", 5, || {
+            saw_effort.exists() && state().sessions[&key].succeeded_switch.0.as_deref() == Some("opus")
+        });
+
+        // Queue a newer model `titan` while the effort RPC is still stalled, then hand over.
+        state().sessions.get_mut(&key).unwrap().pending_model = Some("titan".into());
+        let (_handed, recovered) = handover::hand_over_with(|a| a == acct);
+        let rec = recovered.iter().find(|r| r.key == key).expect("mid-batch handover must recover switch state");
+        assert_eq!(rec.pending_model.as_deref(), Some("titan"));
+        assert_eq!(rec.fallback_model.as_deref(), Some("opus"), "committed model opus must survive as fallback_model");
+        assert_eq!(rec.pending_effort.as_deref(), Some("high"));
+
+        drop(ag1);
+        state().agents.remove(acct);
+        state().sessions.remove(&key);
+
+        // Replacement adapter resumes on `sonnet`, does not offer `titan`, restores `opus`, then sets `high`.
+        let log2 = dir.join("repl-commit-model.log");
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*'"value":"opus"'*) printf 'SET:opus\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*'"value":"high"'*) printf 'SET:high\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log2.display(),
+            opts_sonnet.replace('"', r#"\""#),
+            log2.display(),
+            opts_opus.replace('"', r#"\""#),
+            log2.display(),
+            opts_opus_high.replace('"', r#"\""#),
+            log2.display(),
+        );
+        let ag2 = stand_in(acct, &script2, &dir);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold2 = load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold2 });
+        let a_cfg = account(acct, "antigravity");
+        let rt: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        assert_eq!(handover::take_over_recovered_queues_with(rt, false), 1);
+        assert_eq!(handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+        wait_until("replacement restored opus, applied high, and sent follow-up", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log2).is_ok_and(|l| l.contains("Follow-up after mid-batch handover"))
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log2).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines[0], "RESUME");
+        assert_eq!(lines[1], "SET:opus");
+        assert_eq!(lines[2], "SET:high");
+        assert!(lines[3].contains("Follow-up after mid-batch handover"));
+        drop(ag2);
+        cleanup(acct, &key, &dir);
+    }
+
+    /// PR #511 review #10: When BOTH the primary model (`titan`) and fallback model (`opus`) fail,
+    /// `apply_queued_switch` reports both failures plus the active model (`sonnet`) and clears
+    /// `h.inherited_switch.0` / `h.succeeded_switch.0` so the board overlay reflects `sonnet`.
+    #[test]
+    fn pr511_rejected_model_and_fallback_reports_both_and_clears_inherited_switch() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-511-both-model-and-fallback-fail";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"titan"},{"value":"opus"}]}]"#;
+        let script = r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/set_config_option"'*'"value":"titan"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32603,\"message\":\"titan unavailable\"}}";; *'"method":"session/set_config_option"'*'"value":"opus"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32603,\"message\":\"opus quota exceeded\"}}";; esac; done"#;
+        let ag = stand_in(acct, script, &dir);
+        let turn = Claim::default();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: true,
+                turn: Some(turn.clone()),
+                inherited_switch: (Some("titan".into()), None),
+                succeeded_switch: (Some("opus".into()), None),
+                options: serde_json::from_str(opts_sonnet).unwrap(),
+                ..Default::default()
+            },
+        );
+        let (err, model_ok, _effort_ok) = apply_queued_switch(
+            &ag,
+            &key,
+            "s1",
+            &turn,
+            Some("titan".into()),
+            None,
+            (Some("opus".into()), None),
+            serde_json::from_str(opts_sonnet).unwrap(),
+        );
+        assert!(!model_ok);
+        let msg = err.expect("failed primary + fallback must return an error message");
+        assert!(msg.contains("titan unavailable"), "error must include primary failure: {msg}");
+        assert!(msg.contains("opus") && msg.contains("opus quota exceeded"), "error must include fallback failure: {msg}");
+        assert!(msg.contains("staying on sonnet"), "error must report remaining active model: {msg}");
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(h.inherited_switch.0, None, "rejected fallback must NOT remain in inherited_switch");
+            assert_eq!(h.succeeded_switch.0, None, "rejected fallback must NOT remain in succeeded_switch");
+            let mut s = crate::fixtures::session(&key);
+            overlay(h, &mut s);
+            assert_eq!(s.model.as_deref(), Some("sonnet"), "overlay must show active model sonnet, not rejected fallback");
+        }
         drop(ag);
         cleanup(acct, &key, &dir);
     }
