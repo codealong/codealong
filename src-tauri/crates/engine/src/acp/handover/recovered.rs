@@ -115,7 +115,7 @@ struct IdleDispatch {
     lookup: Option<queue::AccountLookup>,
 }
 
-struct LaunchSpec {
+pub(in crate::acp) struct LaunchSpec {
     key: String,
     account: String,
     cancel_gen: u64,
@@ -125,7 +125,7 @@ struct LaunchSpec {
     notify_ready_override: Option<bool>,
 }
 
-enum IdleAction {
+pub(in crate::acp) enum IdleAction {
     Loaded { ag: Arc<Agent>, key: String, id: String, turn: Claim },
     Cold(LaunchSpec),
     None,
@@ -287,7 +287,8 @@ fn evaluate_idle_dispatch_locked(
     if !cur_writable && (h.loaded || h.held) && !h.autonomous_busy && h.permissions.is_empty() {
         (h.loaded, h.held, h.close_after_turn) = (false, false, false);
     }
-    if (!h.loaded || !cur_writable) && h.autonomous_busy {
+    if h.autonomous_busy {
+        h.dispatch_idle = true;
         map.remove(key);
         return IdleAction::None;
     }
@@ -339,7 +340,7 @@ fn evaluate_idle_dispatch_locked(
     })
 }
 
-fn execute_idle_action(action: IdleAction) {
+pub(in crate::acp) fn execute_idle_action(action: IdleAction) {
     match action {
         IdleAction::Loaded { ag, key, id, turn } => {
             let lease = ag.lease();
@@ -373,6 +374,13 @@ pub(in crate::acp) fn is_idle_dispatch_carried(key: &str) -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .get(key)
         .is_some_and(|d| d.carried_by_handover)
+}
+
+#[cfg(test)]
+pub(super) fn set_idle_dispatch_lookup(key: &str, lookup: queue::AccountLookup) {
+    if let Some(d) = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).get_mut(key) {
+        d.lookup = Some(lookup);
+    }
 }
 
 #[cfg(test)]
@@ -411,6 +419,16 @@ pub(in crate::acp) fn has_idle_work(h: &Hosted) -> bool {
         || h.pending_effort.is_some()
 }
 
+/// Whether a non-running verified-cut session carries pending switch state (`pending_model`,
+/// `pending_effort`, or `after_prompt_switch`) that `hosted.json` cannot persist and therefore
+/// must travel across `exec` in `HandedRecoveredQueue`.
+pub(super) fn has_cut_switches(h: &Hosted) -> bool {
+    !h.running
+        && h.cut_off.is_some()
+        && h.unflushed_pause.is_none()
+        && (h.pending_model.is_some() || h.pending_effort.is_some() || h.after_prompt_switch.is_some())
+}
+
 /// Whether `h` is mid-pickup (after `Begin::Start` or switch-only claim, before `session/prompt`
 /// commits `TurnMark::Active`) with unwritten prompt or switch work that must survive handover.
 pub(in crate::acp) fn has_uncommitted_pickup(h: &Hosted) -> bool {
@@ -440,12 +458,17 @@ pub(in crate::acp) fn is_cleanup_blocked(account: &str) -> bool {
     crate::procs::is_cleanup_blocked(account)
 }
 
-/// If `account` currently has a pending or unverifiable adapter cleanup and `h` holds idle work
-/// behind no active cut/pause, marks `h.dispatch_idle = true` so cleanup settlement resumes it.
-pub(in crate::acp) fn mark_idle_if_blocked(account: &str, h: &mut Hosted) {
-    if is_cleanup_blocked(account) && h.cancelling == 0 && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h) {
-        h.dispatch_idle = true;
+/// Records queued work held back at turn completion when `cleanup_blocked` prevented dispatch
+/// under `state()`, registering it in the single `IdleDispatch` phase machine (`WaitingClose`
+/// if `claim_close` just started a `session/close`, `WaitingCleanup` while cleanup is still
+/// pending, `WaitingInit` before `acp::init`, or `Running` if cleanup already settled in the
+/// meantime so the caller launches it immediately after dropping locks).
+pub(in crate::acp) fn defer_blocked_turn_followup(st: &mut crate::acp::State, key: &str, cleanup_blocked: bool) -> IdleAction {
+    if !cleanup_blocked || st.sessions.get(key).is_none_or(|h| h.cancelling > 0) {
+        return IdleAction::None;
     }
+    let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+    evaluate_idle_dispatch_locked(st, &mut map, key, None, None, false, false)
 }
 
 /// Authoritative account-level gate consulted before claiming an idle turn or automatic cut-off
@@ -526,7 +549,8 @@ pub(super) fn collect_final_recovered(
                     && !h.autonomous_busy
                     && (((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h))
                         && (h.dispatch_idle || skipped_accounts.contains(&h.account) || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg)))
-                        || super::has_uncommitted_pickup(h))
+                        || super::has_uncommitted_pickup(h)
+                        || has_cut_switches(h))
             })
             .map(|(k, _)| k.clone())
             .collect()
@@ -992,7 +1016,7 @@ fn claim_cold_work(
         return (None, false);
     }
     let work = st.sessions.get_mut(key).and_then(|h| {
-        if h.running || h.cancelling > 0 || h.teardown.is_active() || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen {
+        if h.running || h.autonomous_busy || h.cancelling > 0 || h.teardown.is_active() || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen {
             return None;
         }
         if let Some((msg, priority)) = queue::take_next_prompt(h) {

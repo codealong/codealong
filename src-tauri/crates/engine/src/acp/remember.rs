@@ -366,7 +366,8 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
         q.after_prompt_model = after_model;
         q.after_prompt_effort = after_effort;
         q.turn_switch_err = h.turn_switch_err.clone();
-        q.dispatch_idle_priority = true;
+        q.dispatch_idle_priority = h.cut_off.is_none();
+        q.pending_turn_mark = q.pending_turn_mark.or_else(|| h.cut_off.map(|b| (b, TurnMark::Active)));
         q
     })
 }

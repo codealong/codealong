@@ -27,7 +27,7 @@ use serde_json::Value;
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
 pub(super) use recovered::{
-    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, dispatch_idle_session, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, is_idle_dispatch_carried, mark_idle_if_blocked, on_cleanup_settled, on_close_finished, resume_unblocked_idle_dispatches,
+    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, is_idle_dispatch_carried, on_cleanup_settled, on_close_finished, resume_unblocked_idle_dispatches, IdleAction,
 };
 #[cfg(test)]
 pub(super) use recovered::{
@@ -305,6 +305,7 @@ pub fn any_running() -> bool {
             h.unflushed_pause.is_some()
                 || (!h.running && h.dispatch_idle && h.cut_off.is_none() && has_idle_work(h))
                 || has_uncommitted_pickup(h)
+                || recovered::has_cut_switches(h)
         })
         || super::remember::has_unflushed_queues()
         || recovered::has_any_active_idle_dispatch()
@@ -538,30 +539,38 @@ fn cleanup_only_handed(account: String, ag: Option<&Agent>, cleanup: crate::proc
 /// so it must either finish abort/reap now or disarm and carry owned PID/group/escaped/verification
 /// state across `exec`) and exports all pending `ChildTree` orphan reapers and unverifiable-exit
 /// obligations matching `pick` (never suppressing them behind a live adapter on the same account).
+#[cfg(test)]
+static AFTER_HANDOVER_ABORT_HOOK: OnceLock<Mutex<HashMap<String, Box<dyn FnOnce() + Send>>>> = OnceLock::new();
+
+#[cfg(test)]
+fn set_after_handover_abort_hook(account: &str, hook: Box<dyn FnOnce() + Send>) {
+    AFTER_HANDOVER_ABORT_HOOK.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner()).insert(account.to_string(), hook);
+}
+
 fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> bool, handed: &mut Vec<Handed>) {
     let incomplete_only = || crate::procs::CleanupState { pid: 0, own_group: false, escaped_procs: Vec::new(), incomplete: true };
     for ag in skipped {
         let was_writable = ag.client.is_writable();
+        // Claim adapter and active-turn ownership BEFORE `abort_within` wakes outstanding RPC
+        // waiters with `Failure::Closed`, so a sibling's `run_turn_loop` cannot win `state()`
+        // first and drain queued prompts/switches ahead of verified-cut preservation.
+        let claimed = super::claim_for_handover_abort(&ag.account, &ag.client);
         let finished = ag.client.is_terminated() || ag.client.abort_within(Duration::from_secs(1));
+        #[cfg(test)]
+        if let Some(hook) = AFTER_HANDOVER_ABORT_HOOK.get().and_then(|m| m.lock().unwrap_or_else(|e| e.into_inner()).remove(&ag.account)) {
+            hook();
+        }
         let cleanup = if finished { None } else { ag.client.disarm_for_handover() };
-        let Some(cleanup) = cleanup else {
-            super::complete_stopped_from_handover(&ag.account, &ag.client, was_writable);
-            if !ag.client.workers_verified() {
-                handed.push(cleanup_only_handed(ag.account.clone(), Some(ag), incomplete_only()));
+        let verified = cleanup.is_none() && ag.client.workers_verified();
+        if let Some(claimed) = claimed {
+            super::finish_handover_abort(claimed, verified, cleanup.is_none() && was_writable);
+        }
+        if let Some(cleanup) = cleanup {
+            if cleanup.pid > 1 || !cleanup.escaped_procs.is_empty() || cleanup.incomplete {
+                handed.push(cleanup_only_handed(ag.account.clone(), Some(ag), cleanup));
             }
-            continue;
-        };
-        let detached = {
-            let mut st = state();
-            if super::current(&st, &ag.account, &ag.client) {
-                super::let_go_with_verified(&mut st, &ag.account, false, false)
-            } else {
-                Vec::new()
-            }
-        };
-        super::remember::persist_let_go(detached);
-        if cleanup.pid > 1 || !cleanup.escaped_procs.is_empty() || cleanup.incomplete {
-            handed.push(cleanup_only_handed(ag.account.clone(), Some(ag), cleanup));
+        } else if !verified {
+            handed.push(cleanup_only_handed(ag.account.clone(), Some(ag), incomplete_only()));
         }
     }
     for orphan in crate::procs::take_pending_orphan_reapers(pick) {
@@ -1851,7 +1860,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                     } else if persist_queue {
                         to_note_queue.push(key.clone());
                     }
-                    if has_queued {
+                    if has_queued && !s.autonomous_busy && pause.is_none() && s.cut_off.is_none() {
                         to_flush.push(key);
                     }
                 }
@@ -5103,7 +5112,7 @@ done
                 cmd.args([
                     "-c",
                     &format!(
-                        "IFS= read -r _; (sleep 30 </dev/null >/dev/null 2>&1) & echo $! > '{}'; while IFS= read -r _; do :; done",
+                        "IFS= read -r _ || exit 0; (sleep 30 </dev/null >/dev/null 2>&1) & echo $! > '{}'; while IFS= read -r _; do :; done",
                         wfile.display()
                     ),
                 ]);
@@ -7520,7 +7529,7 @@ done
                 r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
                 prompt_log.display(),
             );
-            let ag = fake_adapter(acct, &script);
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
             let mut h = Hosted {
                 account: acct.into(),
                 id: "s-auto".into(),
@@ -8474,6 +8483,426 @@ done
         assert!(lines[1].contains("First prompt A"));
         assert!(lines[2].contains("Second prompt B"));
         drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #493 review #1 & #2:
+    /// - #1: Even when a writable skipped adapter has a real outstanding `session/prompt` RPC and
+    ///   a barrier lets its `run_turn_loop` waiter finish racing BEFORE `finish_handover_abort`
+    ///   acquires `state()`, claiming ownership before `abort_within` keeps the waiter from
+    ///   draining queued prompts and switches.
+    /// - #2: Pending model, effort, and after-prompt switches on that verified-cut sibling are
+    ///   carried in `HandedRecoveredQueue` across `exec` and restored onto a replacement server
+    ///   reconstructed from `hosted.json` + the handover payload.
+    #[test]
+    fn pr493_skipped_writable_running_sibling_beats_waiter_race_and_carries_switches_across_exec() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-493-waiter-race-and-cut-switches";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key_ctrl = super::super::key_of(Harness::Antigravity, acct, "s-ctrl");
+        let key_run = super::super::key_of(Harness::Antigravity, acct, "s-run");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-run".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let saw_prompt = dir.join("saw_prompt");
+        let script = format!(
+            r#"while IFS= read -r line; do case "$line" in *'"method":"session/prompt"'*) : > '{}';; esac; done"#,
+            saw_prompt.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key_ctrl.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-ctrl".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                loading: 1, // forces the writable adapter to skip handover
+                ..Default::default()
+            },
+        );
+        state().sessions.insert(
+            key_run.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-run".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        super::super::send(&a_cfg, &key_run, "Active turn on sibling", None).unwrap();
+        super::super::tests::wait_until("real prompt RPC in flight", 5, || {
+            saw_prompt.exists() && state().sessions[&key_run].prompt_id.is_some()
+        });
+
+        // Queue an automated review, a user follow-up, pending model/effort switches, and an
+        // after-prompt switch bound to the automated review.
+        let auto_msg = queue::make_as(crate::send::by_codealong("Automated follow-up"), Some(super::super::QueueAuthor::Codealong));
+        let user_msg = queue::make_as("User follow-up".into(), Some(super::super::QueueAuthor::User));
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key_run).unwrap();
+            h.priority_next.push(auto_msg.clone().into());
+            h.queue.push(user_msg.clone());
+            h.pending_model = Some("claude-opus-4-6".into());
+            h.pending_effort = Some("high".into());
+            h.after_prompt_switch = super::super::options::AfterPromptSwitch::from_slots(
+                Some(super::super::options::BoundSwitch { prompt_id: auto_msg.id.clone(), value: "claude-sonnet-4-6".into() }),
+                None,
+            );
+        }
+
+        // Pause `drain_unwritable_and_orphans` right AFTER `abort_within` so the woken
+        // `run_turn_loop` thread gets to run and touch `state()` first.
+        let waiter_raced = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let waiter_raced_hook = waiter_raced.clone();
+        let ag_hook = ag.clone();
+        set_after_handover_abort_hook(
+            acct,
+            Box::new(move || {
+                // Wait until the RPC waiting map is drained and give the woken `run_turn_loop`
+                // thread plenty of time to acquire `state()` and exit.
+                assert!(ag_hook.client.pending_ids().is_empty());
+                std::thread::sleep(Duration::from_millis(80));
+                waiter_raced_hook.store(true, Ordering::SeqCst);
+            }),
+        );
+
+        let (handed, recovered) = hand_over_with(|a| a == acct);
+        assert!(waiter_raced.load(Ordering::SeqCst), "after-abort barrier must have run");
+        assert!(handed.is_empty(), "loading sibling must make writable adapter skip handover");
+        assert!(any_running(), "cut sibling with switches must keep any_running true for consecutive handovers");
+
+        // Verify disk persisted the cut mark + queues, and handover payload carried the switches.
+        let disk = super::super::remember::load_remembered_in(&hosted_path, 5000);
+        assert!(disk[0].turn.is_some(), "hosted.json must record active cut mark");
+        assert_eq!(disk[0].priority_next_ids, vec![auto_msg.id.clone()]);
+        assert_eq!(disk[0].queue.len(), 2);
+
+        let rec_rt: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        let cut_rec = rec_rt.iter().find(|r| r.key == key_run).expect("verified-cut sibling switches must travel in HandedRecoveredQueue");
+        assert!(!cut_rec.dispatch_idle_priority, "cut-off sibling must NOT arm idle dispatch");
+        assert_eq!(cut_rec.pending_model.as_deref(), Some("claude-opus-4-6"));
+        assert_eq!(cut_rec.pending_effort.as_deref(), Some("high"));
+        assert_eq!(cut_rec.after_prompt_model_id.as_deref(), Some(auto_msg.id.as_str()));
+        assert_eq!(cut_rec.after_prompt_model.as_deref(), Some("claude-sonnet-4-6"));
+
+        // Reconstruct a clean replacement server from disk (`hosted.json`) + `HandedRecoveredQueue`.
+        {
+            let mut st = state();
+            st.sessions.remove(&key_ctrl);
+            st.sessions.remove(&key_run);
+            let cold = disk[0].clone().into_hosted(5000);
+            st.sessions.insert(key_run.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        }
+        assert_eq!(take_over_recovered_queues_with(rec_rt, false), 1);
+        {
+            let h = &state().sessions[&key_run];
+            assert!(h.cut_off.is_some(), "replacement server must keep cut_off");
+            assert!(!h.dispatch_idle, "cut-off sibling waits for carry_on, not idle dispatch");
+            assert_eq!(h.priority_next.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![auto_msg.id.as_str()]);
+            assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![user_msg.id.as_str()]);
+            assert_eq!(h.pending_model.as_deref(), Some("claude-opus-4-6"));
+            assert_eq!(h.pending_effort.as_deref(), Some("high"));
+            assert_eq!(
+                h.after_prompt_switch.as_ref().and_then(|a| a.model_target()),
+                Some((auto_msg.id.as_str(), "claude-sonnet-4-6")),
+                "after_prompt_switch must survive exec reconstruction"
+            );
+        }
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key_run, &dir);
+    }
+
+    /// PR #493 review #3 & #4:
+    /// - #4: When a cleanup-blocked turn ends with `close_after_turn == true` and queued work,
+    ///   `defer_blocked_turn_followup` registers `WaitingClose` so cleanup settling while
+    ///   `session/close` is in flight resumes the queued prompt once `finish_close` completes.
+    /// - #3: Even if cleanup clears between reading `cleanup_blocked` and calling
+    ///   `defer_blocked_turn_followup`, the same `cleanup_blocked` flag registers and returns a
+    ///   ready `LaunchSpec` so queued work is never stranded.
+    #[test]
+    fn pr493_turn_end_cleanup_block_with_close_after_turn_and_racy_settlement() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A (#4): cleanup settles while `session/close` claimed by `close_after_turn` is in flight.
+        {
+            let acct = "test-493-close-after-turn-cleanup";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s-close");
+            let log = dir.join("close-turn.log");
+            let saw_prompt = dir.join("saw_prompt");
+            let prompt_gate = dir.join("prompt_gate");
+            let saw_close = dir.join("saw_close");
+            let close_gate = dir.join("close_gate");
+            let script = format!(
+                r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*Initial*)
+            printf 'PROMPT1\n' >> '{log}'
+            : > '{saw_p}'
+            while [ ! -f '{p_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+        *'"method":"session/close"'*)
+            printf 'CLOSE\n' >> '{log}'
+            : > '{saw_c}'
+            while [ ! -f '{c_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+        *'"method":"session/resume"'*)
+            printf 'RESUME\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT2:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+                log = log.display(),
+                saw_p = saw_prompt.display(),
+                p_gate = prompt_gate.display(),
+                saw_c = saw_close.display(),
+                c_gate = close_gate.display(),
+            );
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+            state().sessions.insert(
+                key.clone(),
+                Hosted { account: acct.into(), id: "s-close".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, ..Default::default() },
+            );
+            let a_cfg = super::super::tests::test_account(acct, "antigravity");
+            super::super::send(&a_cfg, &key, "Initial turn", None).unwrap();
+            super::super::tests::wait_until("initial prompt in flight", 5, || saw_prompt.exists());
+
+            // Block cleanup, arm `close_after_turn`, and enqueue follow-up work.
+            crate::procs::record_unverifiable_cleanup(acct);
+            {
+                let mut st = state();
+                let h = st.sessions.get_mut(&key).unwrap();
+                h.close_after_turn = true;
+                queue::enqueue(h, crate::send::by_codealong("Follow-up after close and cleanup"), Some(super::super::QueueAuthor::Codealong));
+            }
+            std::fs::write(&prompt_gate, "go").unwrap();
+            super::super::tests::wait_until("session/close in flight", 5, || {
+                saw_close.exists() && state().sessions[&key].teardown == super::super::release::TearDown::Closing
+            });
+            assert!(has_active_idle_dispatch(&key), "blocked turn ending into close_after_turn must register WaitingClose");
+
+            // Attach the test account lookup, then clear cleanup WHILE `session/close` is still held.
+            let a_lookup = a_cfg.clone();
+            recovered::set_idle_dispatch_lookup(&key, Box::new(move |_, _| Ok(a_lookup)));
+            crate::procs::clear_unverifiable_cleanup_for_test(acct);
+            on_cleanup_settled(acct);
+            std::thread::sleep(Duration::from_millis(60));
+            assert!(
+                !std::fs::read_to_string(&log).unwrap_or_default().contains("PROMPT2"),
+                "must stay parked in WaitingClose until session/close completes"
+            );
+
+            // Now let `session/close` complete: `finish_close` -> `on_close_finished` resumes it!
+            std::fs::write(&close_gate, "go").unwrap();
+            super::super::tests::wait_until("queued follow-up dispatched after close completes", 5, || {
+                !state().sessions[&key].running
+                    && !state().sessions[&key].teardown.is_active()
+                    && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Follow-up after close and cleanup"))
+            });
+            let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+            assert_eq!(lines[0], "PROMPT1");
+            assert_eq!(lines[1], "CLOSE");
+            assert_eq!(lines[2], "RESUME");
+            assert!(lines[3].contains("Follow-up after close and cleanup"));
+            drop(ag);
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+
+        // Part B (#3): cleanup clears AFTER `cleanup_blocked` was read as `true`.
+        {
+            let acct = "test-493-racy-cleanup-clear";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s-race");
+            let log = dir.join("race-clear.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                log.display(),
+            );
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
+            let mut h = Hosted { account: acct.into(), id: "s-race".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, ..Default::default() };
+            queue::enqueue(&mut h, crate::send::by_codealong("Prompt after racy clear"), Some(super::super::QueueAuthor::Codealong));
+            state().sessions.insert(key.clone(), h);
+
+            // Cleanup is already clear now, simulating settlement between the earlier
+            // `cleanup_blocked = true` check and the turn-end `else` branch.
+            assert!(!recovered::is_cleanup_blocked(acct));
+            let action = {
+                let mut st = state();
+                defer_blocked_turn_followup(&mut st, &key, true)
+            };
+            assert!(!matches!(action, recovered::IdleAction::None), "already-clear cleanup must immediately claim an IdleAction instead of stranding the queue");
+            execute_idle_action(action);
+            super::super::tests::wait_until("racy-clear queued prompt delivered", 5, || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Prompt after racy clear"))
+            });
+            drop(ag);
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+    }
+
+    /// PR #493 review #5: `flush_queued_inner(..., false)` on an unloaded session preserves its
+    /// `WaitingInit` registration (instead of erasing it via `FlushClaim::Skip`) and delivers
+    /// exactly one prompt once init flushes deferred dispatches.
+    #[test]
+    fn pr493_unloaded_flush_queued_preserves_waiting_init_and_delivers_once() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-493-unloaded-flush-init";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-unloaded-flush");
+        let log = dir.join("unloaded-flush.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let mut h = Hosted { account: acct.into(), id: "s-unloaded-flush".into(), cwd: dir.to_string_lossy().into_owned(), loaded: false, held: true, ..Default::default() };
+        queue::enqueue(&mut h, crate::send::by_codealong("Deliver exactly once via init"), Some(super::super::QueueAuthor::Codealong));
+        state().sessions.insert(key.clone(), h);
+
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        let a_lookup = a_cfg.clone();
+        queue::flush_queued_inner(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_lookup))), false);
+        super::super::tests::wait_until("unloaded flush registered in WaitingInit", 5, || {
+            pending_idle_dispatch_keys(|a| a == acct).contains(&key)
+        });
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!log.exists(), "must not send prompt before init flushes WaitingInit");
+
+        assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+        super::super::tests::wait_until("prompt delivered once after init", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Deliver exactly once via init"))
+        });
+        std::thread::sleep(Duration::from_millis(60));
+        let prompt_lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(prompt_lines.len(), 1, "adapter must receive exactly one prompt: {prompt_lines:?}");
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #493 review #6: Takeover and `flush_queued` must NOT flush queued prompts into a loaded
+    /// session while `autonomous_busy == true`; nothing sends until `overlay_at` observes it idle.
+    #[cfg(unix)]
+    #[test]
+    fn pr493_autonomous_busy_handed_session_waits_for_overlay_idle_before_flushing() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-493-autonomous-takeover-gate";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-auto-busy");
+        let log = dir.join("auto-takeover.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let rpc_h = ag.client.hand_over().expect("hand_over succeeds");
+        state().agents.remove(acct);
+        drop(ag);
+
+        let review = queue::make_as(crate::send::by_codealong("Wait for autonomous turn to end"), Some(super::super::QueueAuthor::Codealong));
+        let handed = Handed {
+            account: acct.into(),
+            who: None,
+            packages: None,
+            told: Some(client_capabilities()),
+            pid: rpc_h.pid,
+            own_group: rpc_h.own_group,
+            escaped_procs: Vec::new(),
+            verification_incomplete: false,
+            caps: Value::Null,
+            next_id: 2,
+            pending_ids: Vec::new(),
+            unread: Vec::new(),
+            sessions: vec![HandedSession {
+                key: key.clone(),
+                id: "s-auto-busy".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: false,
+                autonomous_busy: true,
+                prompt_id: None,
+                since: 1000,
+                note_seq: 1000,
+                permissions: Vec::new(),
+                queue: vec![review.clone()],
+                queued_items: vec![review],
+                priority_next: Vec::new(),
+                priority_next_ids: Vec::new(),
+                starting_prompt: None,
+                returned: Vec::new(),
+                pending_model: None,
+                pending_effort: None,
+                after_prompt_switch: None,
+                text: String::new(),
+                tool: None,
+                error: None,
+                options: Value::Null,
+                no_model: None,
+                remembered: false,
+                remembered_file: None,
+                cut_off: None,
+                not_cut_off: None,
+                cancelled: false,
+                steer_recovery: None,
+                unflushed_pause: None,
+                queue_dirty: false,
+                pending_turn_mark: None,
+                dispatch_idle: true,
+                turn_switch_err: None,
+            }],
+            stdin_fd: rpc_h.stdin_fd,
+            stdout_fd: rpc_h.stdout_fd,
+        };
+        assert_eq!(take_over_with(vec![handed], true), 1);
+        let live = state().agents[acct].clone();
+        // Also try a direct `flush_queued` while `autonomous_busy == true`.
+        queue::flush_queued(live.clone(), key.clone());
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!log.exists(), "neither takeover nor flush_queued may send while autonomous_busy is true");
+        assert!(state().sessions[&key].autonomous_busy);
+        assert!(state().sessions[&key].dispatch_idle);
+
+        // Once `overlay_at` observes the session idle, the queued prompt flushes exactly once.
+        let mut board_sess = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: false,
+            status: crate::model::Status::Idle,
+            title: "s-auto-busy".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut board_sess, 2000, 2000);
+        super::super::tests::wait_until("queued prompt sent once autonomous turn ends", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Wait for autonomous turn to end"))
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 1, "prompt must be sent exactly once after overlay_at clears autonomous_busy: {lines:?}");
+        assert!(live.client.abort());
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }
