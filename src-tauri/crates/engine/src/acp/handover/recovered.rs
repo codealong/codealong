@@ -212,6 +212,19 @@ pub(super) fn is_cleanup_blocked(account: &str) -> bool {
     crate::procs::has_pending_orphan_for(account) || cleanup_blocked_accounts().lock().unwrap_or_else(|e| e.into_inner()).contains(account)
 }
 
+pub(super) fn has_any_cleanup_blocked() -> bool {
+    !cleanup_blocked_accounts().lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+pub(super) fn take_cleanup_blocked(pick: &impl Fn(&str) -> bool) -> Vec<String> {
+    let mut set = cleanup_blocked_accounts().lock().unwrap_or_else(|e| e.into_inner());
+    let matched: Vec<String> = set.iter().filter(|a| pick(a)).cloned().collect();
+    for a in &matched {
+        set.remove(a);
+    }
+    matched
+}
+
 /// Captures idle queued work / switches on unwritable skipped accounts BEFORE detaching them so
 /// `let_go` does not discard queued non-user prompts or pending switches prior to handover.
 pub(super) fn snapshot_unwritable_idle(sync: &remember::SyncGuard, unwritable: &HashSet<String>, handed_live: &HashSet<String>) -> Vec<HandedRecoveredQueue> {
@@ -277,7 +290,7 @@ pub(super) fn collect_final_recovered(
         let st = state();
         pre_detach_idle
             .iter()
-            .filter(|snap| st.sessions.get(&snap.key).is_some_and(|h| h.unflushed_pause.is_some() || (h.cut_off.is_none() && h.not_cut_off.is_some())))
+            .filter(|snap| st.sessions.get(&snap.key).is_some_and(|h| h.unflushed_pause.is_some() || h.cut_off.is_some() || h.not_cut_off.is_some()))
             .map(|snap| snap.key.clone())
             .collect()
     };
@@ -468,9 +481,11 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                     entry.returned = r.returned.clone();
                 }
                 entry.queue_gen = entry.queue_gen.wrapping_add(1);
-                if r.dispatch_idle_priority && !blocked && !is_cleanup_blocked(&account) && entry.cut_off.is_none() && has_idle_work(entry) {
+                if r.dispatch_idle_priority && !blocked && entry.cut_off.is_none() && has_idle_work(entry) {
                     entry.dispatch_idle = true;
-                    dispatch_gens = Some((entry.cancel_gen, entry.queue_gen));
+                    if !is_cleanup_blocked(&account) {
+                        dispatch_gens = Some((entry.cancel_gen, entry.queue_gen));
+                    }
                 } else {
                     entry.dispatch_idle = false;
                 }

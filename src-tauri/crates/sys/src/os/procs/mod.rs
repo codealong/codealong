@@ -317,6 +317,18 @@ pub fn signal_verified(proc: VerifiedProc, sig: Signal) -> bool {
     signal_verified_inner(proc, sig)
 }
 
+/// Complete ownership state of a process tree exported across `Link::disarm_for_handover`,
+/// `procs::take_pending_orphan_reapers`, and `acp::handover::Handed`. Carrying the owned `pid`
+/// (`0` once leader ownership is relinquished), `own_group`, `escaped_procs`, and `incomplete`
+/// together ensures a relinquished PID can never be re-read from `Link::pid()`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CleanupState {
+    pub pid: u32,
+    pub own_group: bool,
+    pub escaped_procs: Vec<(u32, u64)>,
+    pub incomplete: bool,
+}
+
 /// Outcome of scanning a process's live descendants (`snapshot_descendants`), preserving every
 /// readable descendant even when part of the scan could not be verified complete.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -406,9 +418,15 @@ impl ProcessTree {
         }
     }
 
-    /// Exports `(own_group, escaped_procs, incomplete)` for carrying pending cleanup across `exec`.
-    pub fn export_state(&self) -> (bool, Vec<(u32, u64)>, bool) {
-        (self.own_group, self.escaped.iter().map(|(p, _)| (p.pid, p.start_key)).collect(), self.incomplete)
+    /// Exports the tree's owned `pid` (`0` after `drop_leader`), `own_group`, `escaped_procs`,
+    /// and `incomplete` flag for carrying pending cleanup across `exec`.
+    pub fn export_state(&self) -> CleanupState {
+        CleanupState {
+            pid: self.pid,
+            own_group: self.own_group,
+            escaped_procs: self.escaped.iter().map(|(p, _)| (p.pid, p.start_key)).collect(),
+            incomplete: self.incomplete,
+        }
     }
 
     /// Captures verified live descendants once before stdin EOF or killing, confirming direct-child
@@ -429,14 +447,17 @@ impl ProcessTree {
     }
 
     /// Merges newly spawned live descendants while the direct child is still running (e.g. during
-    /// graceful stdin-EOF disposal before force-killing).
+    /// graceful stdin-EOF disposal before force-killing). Permanently drops leader ownership if
+    /// `peek_child` reports `NotChild`.
     pub fn capture_refresh(&mut self) {
         self.captured = true;
         if self.pid <= 1 {
             return;
         }
-        if peek_child(self.pid) == ChildState::Running {
-            self.scan_descendants();
+        match peek_child(self.pid) {
+            ChildState::Running => self.scan_descendants(),
+            ChildState::Exited => {}
+            ChildState::NotChild => self.drop_leader(),
         }
     }
 
@@ -548,11 +569,10 @@ impl ProcessTree {
                 reap_leader()
             }
             ChildState::NotChild => {
+                // Leader is no longer our child: relinquish it permanently without invoking
+                // `reap_leader` on the stale numeric PID, and finish only once escaped workers clear.
                 self.drop_leader();
-                if !self.escaped.is_empty() {
-                    return false;
-                }
-                reap_leader()
+                self.escaped.is_empty()
             }
         }
     }
@@ -596,13 +616,30 @@ mod proc_tree_tests {
         assert_eq!(not_child.pid(), 0, "NotChild must permanently drop leader PID so retries never signal a recycled PID");
         assert!(!not_child.own_group());
         assert!(!not_child.workers_verified());
-        // Escaped-only cleanup after `drop_leader` must never invoke `kill_leader`.
+        // Escaped-only cleanup after `drop_leader` must never invoke `kill_leader` or `reap_leader`.
         let mut leader_killed = false;
         let _ = not_child.kill_tree(|| {
             leader_killed = true;
             true
         });
         assert!(!leader_killed, "escaped-only ProcessTree must never signal leader");
+
+        // `try_reap_tree` and `capture_refresh` on a non-child PID must drop ownership permanently
+        // without invoking `reap_leader`.
+        let mut not_child_reap = ProcessTree::new(me, true);
+        let mut leader_reaped = false;
+        assert!(not_child_reap.try_reap_tree(|| {
+            leader_reaped = true;
+            true
+        }));
+        assert!(!leader_reaped, "NotChild must never invoke reap_leader on an unowned PID");
+        assert_eq!(not_child_reap.pid(), 0);
+        assert_eq!(not_child_reap.export_state().pid, 0);
+
+        let mut not_child_refresh = ProcessTree::new(me, true);
+        not_child_refresh.capture_refresh();
+        assert_eq!(not_child_refresh.pid(), 0, "capture_refresh must permanently drop leader on NotChild");
+        assert!(!not_child_refresh.workers_verified());
 
         // On macOS, PID 1 is alive (`EPERM`) and `proc_start_key(1)` returns `None`, so
         // `verified_status` reports `ProcStatus::Unknown` and `prune_escaped` marks `incomplete`.

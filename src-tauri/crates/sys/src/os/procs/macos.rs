@@ -61,20 +61,26 @@ pub(crate) fn signal_verified_inner(proc: super::VerifiedProc, sig: super::Signa
 /// Clears and checks `errno` around `proc_listpgrppids` because macOS `libproc` translates kernel
 /// errors to a zero return value; returns `None` if enumeration fails or truncates.
 pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
+    other_group_members_with(pgid, exclude, |g, buf| {
+        let bytes = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+        // SAFETY: `__error()` returns this thread's `errno` slot; `proc_listpgrppids` writes at
+        // most `bytes` into `buf`.
+        unsafe {
+            *libc::__error() = 0;
+            let n = libc::proc_listpgrppids(g as libc::pid_t, buf.as_mut_ptr() as *mut libc::c_void, bytes);
+            (n, *libc::__error())
+        }
+    })
+}
+
+fn other_group_members_with(pgid: u32, exclude: u32, mut list_pgrp: impl FnMut(u32, &mut [libc::pid_t]) -> (libc::c_int, libc::c_int)) -> Option<bool> {
     if pgid <= 1 {
         return Some(false);
     }
     let mut cap = 64usize;
     loop {
         let mut pids = vec![0 as libc::pid_t; cap];
-        let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
-        // SAFETY: `__error()` returns this thread's `errno` slot; `proc_listpgrppids` writes at
-        // most `bytes` into `pids`.
-        let (n, err) = unsafe {
-            *libc::__error() = 0;
-            let n = libc::proc_listpgrppids(pgid as libc::pid_t, pids.as_mut_ptr() as *mut libc::c_void, bytes);
-            (n, *libc::__error())
-        };
+        let (n, err) = list_pgrp(pgid, &mut pids);
         if n < 0 || (n == 0 && err != 0) {
             return (err == libc::ESRCH).then_some(false);
         }
@@ -97,6 +103,43 @@ pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
 /// start keys. Preserves all observed descendants even if part of the scan fails or truncates,
 /// reporting `complete = false` so callers still kill observed workers while withholding recovery.
 pub fn snapshot_descendants(root_pid: u32) -> super::DescendantScan {
+    snapshot_descendants_with(root_pid, |parent, buf| {
+        let bytes = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+        // SAFETY: `__error()` returns this thread's `errno` slot; `proc_listchildpids` writes
+        // at most `bytes` into zeroed `buf` (libproc translates `-1` to `0` while keeping errno).
+        unsafe {
+            *libc::__error() = 0;
+            let n = libc::proc_listchildpids(parent as libc::pid_t, buf.as_mut_ptr() as *mut libc::c_void, bytes);
+            (n, *libc::__error())
+        }
+    })
+}
+
+fn list_child_pids(
+    parent_pid: u32,
+    root_pid: u32,
+    list_children: &mut impl FnMut(u32, &mut [libc::pid_t]) -> (libc::c_int, libc::c_int),
+) -> (Vec<libc::pid_t>, bool) {
+    let mut cap = 64usize;
+    loop {
+        let mut buf = vec![0 as libc::pid_t; cap];
+        let (n, err) = list_children(parent_pid, &mut buf);
+        if n < 0 || (n == 0 && err != 0) {
+            let ok = is_zombie(parent_pid) || (parent_pid != root_pid && !super::alive(parent_pid));
+            return (Vec::new(), ok);
+        }
+        let full = n > 0 && (buf[cap - 1] != 0 || (n as usize) >= buf.len() * std::mem::size_of::<libc::pid_t>());
+        if !full {
+            return (buf, true);
+        }
+        if cap >= 4096 {
+            return (buf, false);
+        }
+        cap *= 2;
+    }
+}
+
+fn snapshot_descendants_with(root_pid: u32, mut list_children: impl FnMut(u32, &mut [libc::pid_t]) -> (libc::c_int, libc::c_int)) -> super::DescendantScan {
     if root_pid <= 1 || is_zombie(root_pid) {
         return super::DescendantScan { procs: Vec::new(), complete: true };
     }
@@ -111,33 +154,8 @@ pub fn snapshot_descendants(root_pid: u32) -> super::DescendantScan {
     while idx < queue.len() {
         let (parent_pid, parent_start) = queue[idx];
         idx += 1;
-        let mut cap = 64usize;
-        let kids = loop {
-            let mut buf = vec![0 as libc::pid_t; cap];
-            let bytes = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
-            // SAFETY: `__error()` returns this thread's `errno` slot; `proc_listchildpids` writes
-            // at most `bytes` into zeroed `buf` (libproc translates `-1` to `0` while keeping errno).
-            let (n, err) = unsafe {
-                *libc::__error() = 0;
-                let n = libc::proc_listchildpids(parent_pid as libc::pid_t, buf.as_mut_ptr() as *mut libc::c_void, bytes);
-                (n, *libc::__error())
-            };
-            if n < 0 || (n == 0 && err != 0) {
-                if !is_zombie(parent_pid) && (parent_pid == root_pid || super::alive(parent_pid)) {
-                    complete = false;
-                }
-                break Vec::new();
-            }
-            let full = n > 0 && (buf[cap - 1] != 0 || (n as usize) >= buf.len() * std::mem::size_of::<libc::pid_t>());
-            if !full {
-                break buf;
-            }
-            if cap >= 4096 {
-                complete = false;
-                break buf;
-            }
-            cap *= 2;
-        };
+        let (kids, listed_ok) = list_child_pids(parent_pid, root_pid, &mut list_children);
+        complete &= listed_ok;
         for &k in &kids {
             if k <= 0 {
                 continue;
@@ -147,8 +165,7 @@ pub fn snapshot_descendants(root_pid: u32) -> super::DescendantScan {
                 continue;
             }
             if out.len() >= 1024 {
-                complete = false;
-                return super::DescendantScan { procs: out, complete };
+                return super::DescendantScan { procs: out, complete: false };
             }
             // Retry `bsd_info` once if a live non-zombie child briefly failed `proc_pidinfo`, and
             // feed any successful retry through the exact same parent/start-key validation.
@@ -631,12 +648,19 @@ mod tests {
     fn list_pids_errno_distinguishes_empty_from_error() {
         // Non-existent PGID returns empty (`Some(false)`), not `None`.
         assert_eq!(other_group_members(999_999, 0), Some(false));
-        // A live child with zero children scans as complete and empty.
+        // A libproc zero return accompanied by `EPERM` must report failure (`None`), not empty.
+        assert_eq!(other_group_members_with(42, 0, |_, _| (0, libc::EPERM)), None);
+        // `ESRCH` on a vanished PGID still maps cleanly to confirmed empty.
+        assert_eq!(other_group_members_with(42, 0, |_, _| (0, libc::ESRCH)), Some(false));
+        // A live child with zero children scans as complete and empty; injecting `(0, EPERM)` on
+        // the same live child must report `complete == false`.
         let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().expect("spawn sleep");
         let pid = child.id();
         let scan = snapshot_descendants(pid);
         assert!(scan.complete, "empty child list on live process must scan complete");
         assert!(scan.procs.is_empty());
+        let failed = snapshot_descendants_with(pid, |_, _| (0, libc::EPERM));
+        assert!(!failed.complete, "zero return with EPERM on live parent must mark descendant scan incomplete");
         let _ = child.kill();
         let _ = child.wait();
     }

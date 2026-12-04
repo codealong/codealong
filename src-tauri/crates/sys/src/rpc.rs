@@ -139,20 +139,18 @@ impl Owner {
         }
     }
 
-    fn export_cleanup_state(&self, pid: u32, workers_verified: &AtomicBool) -> (bool, Vec<(u32, u64)>, bool) {
+    fn export_cleanup_state(&self, pid: u32, workers_verified: &AtomicBool) -> procs::CleanupState {
         let verified = workers_verified.load(Ordering::SeqCst);
-        match self {
-            Owner::Child { group: Some(g), .. } | Owner::GroupOnly(g) => {
-                let (own, escaped, inc) = g.export_state();
-                (own, escaped, inc || !verified)
-            }
-            Owner::Child { group: None, .. } => (owns_group(pid), Vec::new(), true),
-            Owner::Handed(tree) => {
-                let (own, escaped, inc) = tree.export_state();
-                (own, escaped, inc || !verified)
-            }
-            Owner::HandedOut => (false, Vec::new(), !verified),
+        let mut state = match self {
+            Owner::Child { group: Some(g), .. } | Owner::GroupOnly(g) => g.export_state(),
+            Owner::Child { group: None, .. } => procs::CleanupState { pid, own_group: owns_group(pid), escaped_procs: Vec::new(), incomplete: true },
+            Owner::Handed(tree) => tree.export_state(),
+            Owner::HandedOut => procs::CleanupState { pid: 0, own_group: false, escaped_procs: Vec::new(), incomplete: false },
+        };
+        if !verified {
+            state.incomplete = true;
         }
+        state
     }
 
     fn capture_descendants(&mut self, workers_verified: &AtomicBool) {
@@ -1162,11 +1160,11 @@ impl Link {
     }
 
     /// Atomically transfers ownership of an unterminated child out of this process so a server
-    /// `exec` handover can carry pending cleanup (including captured escaped descendant identities
-    /// and incomplete-verification state) across upgrades without racing a local reaper.
-    /// Returns `Some((own_group, escaped_procs, incomplete))` when transferred, or `None` if
-    /// termination already completed.
-    pub fn disarm_for_handover(&self) -> Option<(bool, Vec<(u32, u64)>, bool)> {
+    /// `exec` handover can carry pending cleanup (including the owned PID — `0` if leader ownership
+    /// was already relinquished — process group, captured escaped descendant identities, and
+    /// incomplete-verification state) across upgrades without racing a local reaper.
+    /// Returns `Some(CleanupState)` when transferred, or `None` if termination already completed.
+    pub fn disarm_for_handover(&self) -> Option<procs::CleanupState> {
         let mut child = lock(&self.child);
         if self.terminated.load(Ordering::SeqCst) {
             return None;

@@ -794,15 +794,14 @@ fn drive_raw_with(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout
     }
 }
 
+pub use crate::os::procs::CleanupState;
+
 /// Pending background-reaper state exported when a server upgrades (`exec`) while an orphan
 /// `ChildTree` cleanup is still running (`take_pending_orphan_reapers`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OrphanCleanup {
     pub label: String,
-    pub pid: u32,
-    pub own_group: bool,
-    pub escaped_procs: Vec<(u32, u64)>,
-    pub incomplete: bool,
+    pub state: CleanupState,
 }
 
 /// Ownership and verified-descendant snapshot of a direct child process captured BEFORE its pipes
@@ -815,7 +814,7 @@ pub struct ChildTree {
     #[cfg(any(test, feature = "in-tests"))]
     hold_reap: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     #[cfg(any(test, feature = "in-tests"))]
-    signaled: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    trace: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
 }
 
 impl ChildTree {
@@ -848,7 +847,7 @@ impl ChildTree {
             #[cfg(any(test, feature = "in-tests"))]
             hold_reap: None,
             #[cfg(any(test, feature = "in-tests"))]
-            signaled: None,
+            trace: None,
         }
     }
 
@@ -871,28 +870,37 @@ impl ChildTree {
 
     #[cfg(any(test, feature = "in-tests"))]
     #[doc(hidden)]
-    pub fn with_reap_gate(mut self, hold: std::sync::Arc<std::sync::atomic::AtomicBool>, signaled: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+    pub fn with_reap_gate(mut self, hold: std::sync::Arc<std::sync::atomic::AtomicBool>, trace: std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> Self {
         self.hold_reap = Some(hold);
-        self.signaled = Some(signaled);
+        self.trace = Some(trace);
         self
     }
 
     /// Polls once during graceful stdin-EOF disposal, refreshing newly spawned live descendants
-    /// while the child is still running. Returns `Some(verified)` once exited and reaped (or no
-    /// longer our direct child), or `None` while still retiring.
+    /// while the child is still running. Returns `Some(verified)` once exited and reaped with no
+    /// retained escaped workers remaining, or `None` while still retiring (keeping any tree with
+    /// retained escaped workers alive for forced cleanup or orphan-reaper transfer).
     pub fn poll_graceful(&mut self) -> Option<bool> {
         let pid = self.tree.pid();
         if pid == 0 {
-            return Some(!self.tree.is_incomplete() && !self.tree.has_retained_escaped());
+            self.tree.prune_escaped();
+            return (!self.tree.has_retained_escaped()).then(|| !self.tree.is_incomplete());
         }
         if !self.is_child {
-            return Some(false);
+            self.tree.drop_leader();
+            self.tree.prune_escaped();
+            return (!self.tree.has_retained_escaped()).then_some(false);
         }
         self.tree.capture_refresh();
+        if self.tree.pid() == 0 {
+            self.tree.prune_escaped();
+            return (!self.tree.has_retained_escaped()).then_some(false);
+        }
         match crate::os::procs::peek_child(pid) {
             crate::os::procs::ChildState::NotChild => {
                 self.tree.drop_leader();
-                Some(false)
+                self.tree.prune_escaped();
+                (!self.tree.has_retained_escaped()).then_some(false)
             }
             crate::os::procs::ChildState::Running => {
                 self.tree.prune_escaped();
@@ -970,19 +978,11 @@ impl ChildTree {
                 results[idx] = false;
                 continue;
             }
+            let kill_ok = ct.tree.kill_tree(|| crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_ok() || !pid_alive(pid) || crate::os::procs::is_zombie(pid));
             #[cfg(any(test, feature = "in-tests"))]
-            let held = ct.hold_reap.as_ref().is_some_and(|h| h.load(std::sync::atomic::Ordering::SeqCst));
-            #[cfg(not(any(test, feature = "in-tests")))]
-            let held = false;
-            #[cfg(any(test, feature = "in-tests"))]
-            if let Some(sig) = &ct.signaled {
-                sig.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(trace) = &ct.trace {
+                trace.lock().unwrap_or_else(|e| e.into_inner()).push(format!("signal:{}", ct.label));
             }
-            let kill_ok = if held {
-                true
-            } else {
-                ct.tree.kill_tree(|| crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_ok() || !pid_alive(pid) || crate::os::procs::is_zombie(pid))
-            };
             pending.push(Pending { idx, ct, kill_ok });
         }
         if pending.is_empty() {
@@ -1019,16 +1019,16 @@ impl ChildTree {
                 break;
             }
             for p in &mut pending {
-                #[cfg(any(test, feature = "in-tests"))]
-                if p.ct.hold_reap.as_ref().is_some_and(|h| h.load(std::sync::atomic::Ordering::SeqCst)) {
-                    continue;
-                }
                 let pid = p.ct.tree.pid();
                 let _ = p.ct.tree.kill_tree(|| crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_ok() || !pid_alive(pid) || crate::os::procs::is_zombie(pid));
             }
             std::thread::sleep(Duration::from_millis(15));
         }
         for p in pending {
+            #[cfg(any(test, feature = "in-tests"))]
+            if let Some(trace) = &p.ct.trace {
+                trace.lock().unwrap_or_else(|e| e.into_inner()).push(format!("timeout:{}", p.ct.label));
+            }
             enqueue_orphan_reaper(p.ct.label, p.ct.tree);
             results[p.idx] = false;
         }
@@ -1073,8 +1073,8 @@ pub fn take_pending_orphan_reapers(pick: impl Fn(&str) -> bool) -> Vec<OrphanCle
     while i < queue.len() {
         if pick(&queue[i].0) {
             let (label, tree) = queue.swap_remove(i);
-            let (own_group, escaped_procs, incomplete) = tree.export_state();
-            taken.push(OrphanCleanup { label, pid: tree.pid(), own_group, escaped_procs, incomplete });
+            let state = tree.export_state();
+            taken.push(OrphanCleanup { label, state });
         } else {
             i += 1;
         }
