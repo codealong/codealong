@@ -46,17 +46,29 @@ pub(super) fn pending_of(engine: &Handle, key: &str) -> Result<Option<api::Pendi
 /// Whether `p` is an open agent question that a free-text message can resolve in place (an
 /// `AskUserQuestion`, hosted Codex async question, or ACP question form) — never a tool
 /// permission, plan approval, held peer message, terminal run ask, move ask, exit worktree prompt,
-/// harness dialog, choices-only consent form, or unanswerable prompt.
+/// harness dialog, choices-only consent form, structured MCP form, or unanswerable prompt.
 pub(crate) fn is_answerable_question(p: &api::Pending) -> bool {
     !p.questions.is_empty()
         && p.cannot.is_none()
         && !p.exiting
         && !p.dialog
+        && !p.no_message_answer
         && p.terminal.is_none()
         && p.move_to.is_none()
         && !p.plan
         && !p.message
         && !p.questions.iter().any(|q| q.form.as_ref().is_some_and(|f| f.choices_only || f.secret || f.hint.is_some()))
+}
+
+/// Instance-bound token for a pending question: combines `p.id` with the monotonic ACP form
+/// instance stamp when `key` is hosted and `p.id` is a live ACP form, so a replacement adapter
+/// connection that reuses JSON-RPC id `1` (`form-1`) produces a distinct token.
+pub(super) fn pending_token(key: &str, p: &api::Pending) -> String {
+    if let Some(inst) = acp::form_instance(key, &p.id) {
+        format!("{}#{inst}", p.id)
+    } else {
+        p.id.clone()
+    }
 }
 
 /// Whether `pending_id` on session `key` can accept a free-text message (checks live ACP form
@@ -80,6 +92,19 @@ pub(crate) enum QuestionDelivery {
     /// The question was declined, but the harness hadn't cleared its waiting state before the
     /// timeout, so the message stays held in Codealong's outbox to be delivered once it clears.
     StillHeld,
+    /// The targeted question changed or cleared before delivery, so nothing was sent and the
+    /// caller should keep the message held (for side sends) or report it stale (for `use_held`).
+    Stale,
+}
+
+/// Maps the final `outbox::send_or_hold_outcome` fallback after a post-Escape wait timeout into
+/// `QuestionDelivery`, preserving immediate delivery when the prompt cleared right after the last
+/// poll.
+pub(crate) fn delivery_from_fallback(outcome: crate::outbox::SendOutcome) -> QuestionDelivery {
+    match outcome {
+        crate::outbox::SendOutcome::Sent(sent) => QuestionDelivery::Delivered(sent.message),
+        crate::outbox::SendOutcome::Held(_) => QuestionDelivery::StillHeld,
+    }
 }
 
 /// Resolves the open question `pending_id` on session `key` using a message (`formatted` carries
@@ -90,8 +115,11 @@ pub(crate) enum QuestionDelivery {
 /// and preserves the original outbox entry.
 fn answer_question_with_message(engine: &Handle, c: &Call, key: &str, pending_id: &str, raw: &str, formatted: &str, sender: send::Sender, already_held: bool) -> Result<QuestionDelivery, String> {
     if acp::hosts(key) {
-        if let Some(said) = aside::answer_saying(engine, key, pending_id, formatted, &sender)? {
-            return Ok(QuestionDelivery::Delivered(said));
+        match aside::answer_saying(engine, key, pending_id, formatted, &sender)? {
+            aside::AsideAnswer::Delivered(said) => return Ok(QuestionDelivery::Delivered(said)),
+            aside::AsideAnswer::Stale => return Ok(QuestionDelivery::Stale),
+            aside::AsideAnswer::Stopped => return Err("That session isn't running any more; nothing was sent.".into()),
+            aside::AsideAnswer::NotAside => {}
         }
         if !acp::accepts_saying(key, pending_id) {
             return Err("That form doesn't take a free-text message as its answer.".into());
@@ -128,16 +156,17 @@ fn answer_question_with_message(engine: &Handle, c: &Call, key: &str, pending_id
         return Ok(QuestionDelivery::StillHeld);
     }
     // If the harness still hasn't cleared its waiting flag after Escape, fall back to the outbox
-    // so the message is delivered as soon as the board notices rather than dropped.
-    let _ = crate::outbox::send_or_hold(engine, key, raw, sender, false).map_err(|e| format!("{said} What was sent wasn't delivered: {}", words(e)))?;
-    Ok(QuestionDelivery::StillHeld)
+    // so the message is delivered immediately if it just cleared, or held until the board notices.
+    let outcome = crate::outbox::send_or_hold_outcome(engine, key, raw, sender, false).map_err(|e| format!("{said} What was sent wasn't delivered: {}", words(e)))?;
+    Ok(delivery_from_fallback(outcome))
 }
 
 /// If `sender` is the session's own side conversation (`Sender::Side`), `intended_pending` matches
 /// the session's currently displayed answerable question (`pending_of`, respecting terminal and
-/// move priority as well as hosted Codex async questions), and the prompt accepts free-text
-/// words, resolves that question directly with the side conversation's message instead of holding
-/// it in the outbox. Returns `Ok(None)` otherwise so the caller falls through to `send_or_hold`.
+/// move priority as well as hosted Codex async questions) and its instance token, and the prompt
+/// accepts free-text words, resolves that question directly with the side conversation's message
+/// instead of holding it in the outbox. Returns `Ok(None)` otherwise so the caller falls through
+/// to `send_or_hold`.
 fn try_answer_question_from_side(engine: &Handle, c: &Call, key: &str, text: &str, sender: &send::Sender, intended_pending: Option<&str>) -> Result<Option<send::Sent>, String> {
     let cfg = cfg()?;
     let board = engine.board();
@@ -152,7 +181,10 @@ fn try_answer_question_from_side(engine: &Handle, c: &Call, key: &str, text: &st
         intended_pending,
         |target, s| {
             if acp::hosts(target) || send::waits_on_you(s) {
-                pending_of(engine, target)
+                Ok(pending_of(engine, target)?.map(|p| {
+                    let token = pending_token(target, &p);
+                    (p, token)
+                }))
             } else {
                 Ok(None)
             }
@@ -171,7 +203,7 @@ pub(crate) fn answer_question_from_side_with(
     text: &str,
     sender: &send::Sender,
     intended_pending: Option<&str>,
-    read_pending: impl FnOnce(&str, &crate::model::Session) -> Result<Option<api::Pending>, String>,
+    read_pending: impl FnOnce(&str, &crate::model::Session) -> Result<Option<(api::Pending, String)>, String>,
     accepts_message: impl FnOnce(&str, &str) -> bool,
     deliver: impl FnOnce(&str, &str, &str, &str, send::Sender) -> Result<QuestionDelivery, String>,
 ) -> Result<Option<send::Sent>, String> {
@@ -183,13 +215,13 @@ pub(crate) fn answer_question_from_side_with(
         return Ok(None);
     };
     send::ensure_not_flagged(cfg, s, sender).map_err(words)?;
-    let Some(p) = read_pending(&target, s)?.filter(is_answerable_question) else {
+    let Some((p, token)) = read_pending(&target, s)?.filter(|(p, _)| is_answerable_question(p)) else {
         return Ok(None);
     };
-    // Only resolve the exact question that was open when the user asked the side conversation;
-    // if the user already answered it and the agent asked a newer question, hold this message so
-    // it appears on the new question's card instead of answering the wrong question.
-    if intended_pending != Some(p.id.as_str()) {
+    // Only resolve the exact question instance that was open when the user asked the side
+    // conversation; if the user already answered it or a replacement adapter reused the same
+    // connection-local JSON-RPC id for a different question, hold this message instead.
+    if intended_pending != Some(token.as_str()) {
         return Ok(None);
     }
     if !accepts_message(&target, &p.id) {
@@ -200,6 +232,7 @@ pub(crate) fn answer_question_from_side_with(
     let mut msg = match outcome {
         QuestionDelivery::Delivered(_) => format!("Sent to {}, answering its open question.", send::quoted(&s.title)),
         QuestionDelivery::StillHeld => format!("Declined the open question on {}; your message is held and will be sent once it clears.", send::quoted(&s.title)),
+        QuestionDelivery::Stale => return Ok(None),
     };
     if let Some(note) = move_note {
         msg.push_str(&note);
@@ -238,20 +271,32 @@ pub(super) fn use_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     let formatted = send::format_for_question(&engine.board(), &held.text, &sender);
     match answer_question_with_message(engine, c, key, &p.pending_id, &held.text, &formatted, sender, true) {
         Ok(QuestionDelivery::Delivered(_)) => {
-            crate::outbox::finish_claim(engine, &p.held_id, true);
+            let _ = crate::outbox::finish_claim(engine, &p.held_id, true);
             forget_suggested(engine, c.from, key);
             note_talking(engine, c, key);
             Ok(json!("Answered with the held message."))
         }
         Ok(QuestionDelivery::StillHeld) => {
-            crate::outbox::finish_claim(engine, &p.held_id, false);
+            let release = crate::outbox::finish_claim(engine, &p.held_id, false);
             forget_suggested(engine, c.from, key);
             note_talking(engine, c, key);
-            Ok(json!("Declined the question; the held message will be sent once the session clears."))
+            match release {
+                Ok(()) => Ok(json!("Declined the question; the held message will be sent once the session clears.")),
+                Err(why) => Err(format!("Declined the question, but the held message couldn't be durably requeued ({why}); check the session if Codealong restarts before it clears.")),
+            }
+        }
+        Ok(QuestionDelivery::Stale) => {
+            let release = crate::outbox::finish_claim(engine, &p.held_id, false);
+            match release {
+                Ok(()) => Err("It isn't waiting on that question any more.".into()),
+                Err(why) => Err(format!("It isn't waiting on that question any more, and the held message couldn't be durably requeued ({why}).")),
+            }
         }
         Err(e) => {
-            crate::outbox::finish_claim(engine, &p.held_id, false);
-            Err(e)
+            match crate::outbox::finish_claim(engine, &p.held_id, false) {
+                Ok(()) => Err(e),
+                Err(why) => Err(format!("{e} (Also couldn't durably requeue the held message: {why}.)")),
+            }
         }
     }
 }

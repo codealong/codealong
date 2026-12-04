@@ -339,7 +339,14 @@ fn natural(a: &str, b: &str) -> Ordering {
 impl Form {
     /// The request as the panel shows it, under `id` (`id_of`).
     pub(super) fn pending(&self, id: &str) -> Pending {
-        Pending { id: id.to_string(), label: self.label(), input: self.says(), questions: self.fields.iter().map(|f| f.question.clone()).collect(), ..Default::default() }
+        Pending {
+            id: id.to_string(),
+            label: self.label(),
+            input: self.says(),
+            questions: self.fields.iter().map(|f| f.question.clone()).collect(),
+            no_message_answer: !self.accepts_saying(),
+            ..Default::default()
+        }
     }
 
     /// The form as a line: what it asks first, or what it says it wants where its agent asked
@@ -625,6 +632,25 @@ mod tests {
         let p = read(&generic).unwrap().pending("form-2");
         assert_eq!((p.questions[0].question.as_str(), p.questions[0].header.as_deref()), ("Primary color?", None));
         assert_eq!(p.input.as_deref(), Some("Configure widget preferences."));
+        assert!(!p.no_message_answer, "question with companion custom words field accepts message answers");
+
+        // A plain MCP string field has choices_only=false, secret=false, hint=None, yet no companion
+        // words field: `Pending::no_message_answer` must tell the UI not to offer "Use as answer".
+        let mcp_plain = json!({
+            "mode": "form",
+            "message": "Enter the target environment name.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": { "env": { "type": "string", "title": "Environment" } },
+                "required": ["env"]
+            }
+        });
+        let mcp_form = read(&mcp_plain).unwrap();
+        assert!(!mcp_form.accepts_saying());
+        let mcp_p = mcp_form.pending("form-mcp");
+        assert!(mcp_p.no_message_answer);
+        let ff = mcp_p.questions[0].form.as_ref().unwrap();
+        assert!(!ff.choices_only && !ff.secret && ff.hint.is_none());
     }
 
     /// codex-acp 1.13.1's form for `request_user_input` (`buildUserInputRequest`): every question

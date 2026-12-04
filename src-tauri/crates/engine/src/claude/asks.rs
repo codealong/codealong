@@ -478,6 +478,7 @@ pub(super) fn asked_pending(a: &Asked) -> crate::harness::Pending {
         exiting: false,
         dialog: false,
         move_to: None,
+        no_message_answer: false,
         held: Vec::new(),
     }
 }

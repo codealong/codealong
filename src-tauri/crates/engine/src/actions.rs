@@ -1931,7 +1931,7 @@ mod tests {
             "Canary first",
             &send::Sender::Agent(Some("claude:work:other".into())),
             Some("ask-q1"),
-            |_, _| Ok(Some(open_q.clone())),
+            |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
             |_, _| true,
             |_, _, _, _, _| panic!("agent must not auto-answer"),
         )
@@ -1948,16 +1948,26 @@ mod tests {
             "Canary first",
             &side,
             Some("ask-a1"),
-            |_, _| Ok(Some(approval)),
+            |_, _| Ok(Some((approval.clone(), approval.id.clone()))),
             |_, _| true,
             |_, _, _, _, _| panic!("side must not auto-answer tool approval"),
         )
         .unwrap();
         assert!(on_approval.is_none());
 
-        // If the user already answered question A and the agent moved on to ask question B, a
-        // side message meant for A (or sent when no question was open) must NOT resolve B.
-        for stale in [Some("ask-old"), None] {
+        // Plain MCP form with `no_message_answer: true` is rejected by `is_answerable_question`.
+        let mcp_plain = api::Pending { id: "form-mcp".into(), no_message_answer: true, ..open_q.clone() };
+        assert!(!prompts::is_answerable_question(&mcp_plain));
+
+        // If the user already answered question A and the agent moved on to ask question B, or a
+        // replacement ACP connection reused `form-1` with a new instance token, a side message
+        // meant for the old question must NOT resolve the new one.
+        for stale in [Some("ask-old"), Some("form-1#100"), None] {
+            let current = if stale == Some("form-1#100") {
+                (api::Pending { id: "form-1".into(), ..open_q.clone() }, "form-1#101".to_string())
+            } else {
+                (open_q.clone(), open_q.id.clone())
+            };
             let skipped = prompts::answer_question_from_side_with(
                 &board,
                 &cfg,
@@ -1966,9 +1976,9 @@ mod tests {
                 "Canary first",
                 &side,
                 stale,
-                |_, _| Ok(Some(open_q.clone())),
+                |_, _| Ok(Some(current)),
                 |_, _| true,
-                |_, _, _, _, _| panic!("stale or unprompted side message must not answer a newer question"),
+                |_, _, _, _, _| panic!("stale or reused-id side message must not answer a newer question"),
             )
             .unwrap();
             assert!(skipped.is_none(), "expected None for intended={stale:?}");
@@ -1984,12 +1994,29 @@ mod tests {
             "Canary first",
             &side,
             Some("ask-q1"),
-            |_, _| Ok(Some(open_q.clone())),
+            |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
             |_, _| false,
             |_, _, _, _, _| panic!("choices-only / MCP form must not be declined"),
         )
         .unwrap();
         assert!(skipped_form.is_none());
+
+        // If an async aside question changes between initial lookup and delivery (`Stale`),
+        // return `Ok(None)` so `send_prompt` falls through to `send_or_hold` and keeps it held.
+        let stale_aside = prompts::answer_question_from_side_with(
+            &board,
+            &cfg,
+            &origins,
+            &s.key,
+            "Canary first",
+            &side,
+            Some("ask-q1"),
+            |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
+            |_, _| true,
+            |_, _, _, _, _| Ok(QuestionDelivery::Stale),
+        )
+        .unwrap();
+        assert!(stale_aside.is_none(), "stale async question must fall through to outbox");
 
         // Side messages matching the open question ID resolve it directly with the side byline.
         let mut delivered = None;
@@ -2001,7 +2028,7 @@ mod tests {
             "Use canary rollout first for the release.",
             &side,
             Some("ask-q1"),
-            |_, _| Ok(Some(open_q.clone())),
+            |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
             |_, _| true,
             |target, pending_id, raw, formatted, sender| {
                 delivered = Some((target.to_string(), pending_id.to_string(), raw.to_string(), formatted.to_string(), sender));
@@ -2016,6 +2043,17 @@ mod tests {
         assert_eq!(send::from_an_agent(&formatted), Some("Use canary rollout first for the release."));
         assert_eq!(send::sender_side_of(&formatted), Some("side-99"));
 
+        // If the prompt clears right on the final `send_or_hold_outcome` fallback, report immediate
+        // delivery rather than claiming the message is still held.
+        assert_eq!(
+            prompts::delivery_from_fallback(crate::outbox::SendOutcome::Sent(send::sent("Sent now.".into()))),
+            QuestionDelivery::Delivered("Sent now.".into())
+        );
+        assert_eq!(
+            prompts::delivery_from_fallback(crate::outbox::SendOutcome::Held(send::sent("Held.".into()))),
+            QuestionDelivery::StillHeld
+        );
+
         // When post-Escape wait times out and the message stays held, report that honestly.
         let still_held = prompts::answer_question_from_side_with(
             &board,
@@ -2025,7 +2063,7 @@ mod tests {
             "Use canary rollout first for the release.",
             &side,
             Some("ask-q1"),
-            |_, _| Ok(Some(open_q)),
+            |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
             |_, _| true,
             |_, _, _, _, _| Ok(QuestionDelivery::StillHeld),
         )

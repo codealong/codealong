@@ -2,6 +2,8 @@
 //! `elicitation/create`, `$/cancel_request`), and the user's answers (`pending`, `answer`,
 //! `answer_form`, `reply_to`).
 
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use anyhow::{anyhow, bail, Result};
 use codealong_peer::api::{Answer, Pending};
 use serde::{Deserialize, Serialize};
@@ -56,6 +58,27 @@ pub(super) struct Offered {
     pub(super) kind: String,
     /// Its words, e.g. "Yes, and use auto mode".
     pub(super) name: String,
+}
+
+/// Strictly monotonic timestamp (ms) assigned to each incoming ACP permission or form so two
+/// successive connections that reuse the same connection-local JSON-RPC request id (`form-1`)
+/// still produce distinct instance identifiers.
+fn next_asked_at(floor: i64) -> i64 {
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let mut prev = LAST.load(Ordering::Relaxed);
+    loop {
+        let next = floor.max(now_ms()).max(prev + 1);
+        match LAST.compare_exchange_weak(prev, next, Ordering::SeqCst, Ordering::Relaxed) {
+            Ok(_) => return next,
+            Err(cur) => prev = cur,
+        }
+    }
+}
+
+/// Unique instance stamp of the live ACP permission/form `id` on session `key` (`asked_at`).
+pub fn form_instance(key: &str, id: &str) -> Option<i64> {
+    let st = state();
+    st.sessions.get(key)?.permissions.iter().find(|p| p.tool_call == id).map(|p| p.asked_at)
 }
 
 /// How a plan to approve reads, as Claude Code's own does in a terminal (`claude::transcript::PLAN`).
@@ -114,8 +137,8 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
     let began = {
         let mut st = state();
         let Some(h) = st.sessions.get_mut(&key) else { return };
-        // After the one before it, in the same millisecond too: it shows once that's answered.
-        let asked_at = h.permissions.last().map_or(0, |p| p.asked_at + 1).max(now_ms());
+        // After the one before it, in the same millisecond and across reconnections too.
+        let asked_at = next_asked_at(h.permissions.last().map_or(0, |p| p.asked_at + 1));
         h.permissions.push(Permission { rpc, tool_call, label, input, options, plan, answering: false, asked_at, form: None });
         h.running.then_some(h.since)
     };
@@ -145,7 +168,7 @@ pub(super) fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Valu
     let began = {
         let mut st = state();
         let Some(h) = st.sessions.get_mut(&key) else { return };
-        let asked_at = h.permissions.last().map_or(0, |p| p.asked_at + 1).max(now_ms());
+        let asked_at = next_asked_at(h.permissions.last().map_or(0, |p| p.asked_at + 1));
         let (tool_call, label, input) = (forms::id_of(&rpc), form.label(), form.says());
         h.permissions.push(Permission { rpc, tool_call, label, input, options: Vec::new(), plan: false, answering: false, asked_at, form: Some(form) });
         h.running.then_some(h.since)

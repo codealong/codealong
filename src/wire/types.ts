@@ -3663,6 +3663,12 @@ dialog?: boolean,
  */
 moveTo?: MoveAsk | null, 
 /**
+ * True when this prompt's questions cannot be answered by a free-text message (for example, a
+ * choices-only consent prompt or a structured MCP form with no companion free-text field):
+ * the UI omits "Use as answer" on held messages while keeping Discard.
+ */
+noMessageAnswer?: boolean, 
+/**
  * Messages from other sessions or this session's side conversation held by Codealong's outbox
  * while this session waits on you to answer a prompt (`outbox.rs`): shown on the pending card
  * so you know they're waiting, can discard one, or (on a question) use one as the answer.

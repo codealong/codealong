@@ -185,6 +185,27 @@ describe('held outbox messages on pending cards', () => {
     expect([...(thirdStrip?.querySelectorAll('button') ?? [])].some((b) => b.textContent?.includes('Use as answer'))).toBe(false);
     expect(thirdStrip?.querySelector('.ca-held-discard')).not.toBeNull();
     third.unmount();
+
+    // Plain MCP string field (`choicesOnly: false`, `secret: false`, no hint) flagged by the
+    // engine via `noMessageAnswer: true` also omits Use as answer while keeping Discard.
+    const mcpPlainPending: Pending = {
+      id: 'form-mcp-1',
+      label: 'Enter environment name',
+      input: null,
+      cannot: null,
+      noMessageAnswer: true,
+      questions: [{ question: 'Environment', options: [], form: { choicesOnly: false, required: true, secret: false } }],
+      held: [heldMsg()],
+    };
+    engine.answer('session_pending', () => mcpPlainPending);
+    const fourth = mount(waitingSession({ key: 'claude:claude:mcp-plain-test', hosted: true }));
+    await settle();
+    await settle();
+    const fourthStrip = fourth.host.querySelector('.ca-held');
+    expect(fourthStrip).not.toBeNull();
+    expect([...(fourthStrip?.querySelectorAll('button') ?? [])].some((b) => b.textContent?.includes('Use as answer'))).toBe(false);
+    expect(fourthStrip?.querySelector('.ca-held-discard')).not.toBeNull();
+    fourth.unmount();
   });
 
   it('refreshes session_pending when session.heldStamp changes, including same-count replacements', async () => {

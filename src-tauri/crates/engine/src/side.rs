@@ -162,6 +162,10 @@ struct Proc {
     out: Sender<Vec<Value>>,
     /// What its environment has in `SIDE_VAR`.
     secret: String,
+    /// Every session key this copy has been associated with (its original key at spawn time plus
+    /// any moved-to copy keys from `follow`), so a running copy instructed with the pre-move key
+    /// still authenticates as `Sender::Side` after its session moves.
+    keys: Vec<String>,
 }
 
 struct Open {
@@ -384,30 +388,30 @@ fn note_running(path: &Path, pid: u32) {
     }));
 }
 
+/// Finds the live open or closing side conversation owned by `key` (or moved from `key`) whose
+/// running copy carries `secret` (`SIDE_VAR`).
+fn find_copy<'a>(st: &'a State, key: &str, secret: &str) -> Option<&'a Open> {
+    if secret.is_empty() {
+        return None;
+    }
+    st.open.values().chain(&st.closing).find(|o| {
+        o.proc
+            .as_ref()
+            .is_some_and(|p| p.secret == secret && (o.side.key == key || p.keys.iter().any(|k| k == key)))
+    })
+}
+
 /// The id of the copy of session `key` that runs with `secret` (`SIDE_VAR`): its open side
 /// conversation's, or a closed one's still answering. None where `secret` is none of theirs:
 /// a copy that has ended sends nothing, though what it left running still has the variable.
 pub fn sent_by_copy(key: &str, secret: &str) -> Option<String> {
-    if secret.is_empty() {
-        return None;
-    }
-    let st = state();
-    st.open.get(key).into_iter().chain(&st.closing).find(|o| o.side.key == key && o.proc.as_ref().is_some_and(|p| p.secret == secret)).map(|o| o.side.id.clone())
+    find_copy(&state(), key, secret).map(|o| o.side.id.clone())
 }
 
 /// The open answerable question id that was active on session `key` when the turn currently
 /// running in the copy with `secret` (`SIDE_VAR`) was asked (`Open::pending_id`).
 pub fn copy_pending_id(key: &str, secret: &str) -> Option<String> {
-    if secret.is_empty() {
-        return None;
-    }
-    let st = state();
-    st.open
-        .get(key)
-        .into_iter()
-        .chain(&st.closing)
-        .find(|o| o.side.key == key && o.proc.as_ref().is_some_and(|p| p.secret == secret))
-        .and_then(|o| o.pending_id.clone())
+    find_copy(&state(), key, secret).and_then(|o| o.pending_id.clone())
 }
 
 /// Asks the session's copy `text`, making the copy when there's none, and returns the side
@@ -896,16 +900,31 @@ pub fn follow(from: &str, copy: &str) {
     let mut any = false;
     {
         let mut st = state();
+        let rekey = |o: &mut Open| {
+            o.side.key = copy.to_string();
+            o.pending_id = None;
+            for (_, pid) in &mut o.queue {
+                *pid = None;
+            }
+            if let Some(p) = o.proc.as_mut() {
+                if !p.keys.iter().any(|k| k == from) {
+                    p.keys.push(from.to_string());
+                }
+                if !p.keys.iter().any(|k| k == copy) {
+                    p.keys.push(copy.to_string());
+                }
+            }
+        };
         if !st.open.contains_key(copy) {
             if let Some(mut open) = st.open.remove(from) {
-                open.side.key = copy.to_string();
+                rekey(&mut open);
                 st.open.insert(copy.to_string(), open);
                 any = true;
             }
         }
         for o in &mut st.closing {
             if o.side.key == from {
-                o.side.key = copy.to_string();
+                rekey(o);
                 any = true;
             }
         }
@@ -1055,7 +1074,7 @@ fn spawn(key: &str, id: u64, recipe: Recipe, cwd: &Path) -> Result<Proc> {
         note_running(&copies_path(), client.pid());
     }
     let out = writer(client.link());
-    let mut proc = Proc { id, pid: client.pid(), client, dialect: recipe.dialect, out, secret };
+    let mut proc = Proc { id, pid: client.pid(), client, dialect: recipe.dialect, out, secret, keys: vec![key.to_string()] };
     let lines = proc.dialect.open();
     write(&mut proc, &lines);
     Ok(proc)
@@ -2157,25 +2176,79 @@ mod tests {
 
     #[test]
     fn side_tracks_intended_pending_id_per_turn_and_clears_when_idle() {
+        let dir = crate::store::test_dir("side-pending-gates");
+        let gate1 = dir.join("gate-1");
+        let gate2 = dir.join("gate-2");
+        let script = format!(
+            "n=0; while IFS= read -r l; do case \"$l\" in *'\"done\"'*) n=$((n+1)); g=\"{}/gate-$n\"; while [ ! -f \"$g\" ]; do sleep 0.01; done;; esac; printf '%s\\n' \"$l\"; done",
+            dir.display()
+        );
         let key = "claude:work:pending-track";
-        let recipe = || Ok((Recipe { program: crate::procs::posix_tool("sh").into(), args: vec!["-c".into(), "while read -r l; do sleep 0.25; printf '%s\\n' \"$l\"; done".into()], env: Vec::new(), unset: Vec::new(), dialect: Box::new(Echo) }, PathBuf::from("/"), "Track".into()));
+        let recipe = || Ok((Recipe { program: crate::procs::posix_tool("sh").into(), args: vec!["-c".into(), script.clone()], env: Vec::new(), unset: Vec::new(), dialect: Box::new(Echo) }, PathBuf::from("/"), "Track".into()));
+
+        // Turn 1 is gated on `gate-1`: deterministically holds `ask-1`.
         ask_with_pending(key, "first question", None, None, Some("ask-1".into()), recipe).unwrap();
         let secret = state().open.get(key).unwrap().proc.as_ref().unwrap().secret.clone();
         assert_eq!(copy_pending_id(key, &secret).as_deref(), Some("ask-1"));
 
-        // Queue a second ask while the first turn is still running, with a different pending id.
+        // Queue turn 2 with `ask-2` while turn 1 is still gated: active turn remains `ask-1`.
         ask_with_pending(key, "second question", None, None, Some("ask-2".into()), || bail!("reuses live copy")).unwrap();
         assert_eq!(copy_pending_id(key, &secret).as_deref(), Some("ask-1"));
 
-        // Once the first turn finishes, the queued turn becomes active with its own pending id.
+        // Release turn 1 while turn 2 stays gated on `gate-2`: deterministically transitions to `ask-2`.
+        std::fs::write(&gate1, "go").unwrap();
         let _ = wait_for(key, |s| s.turns.first().is_some_and(|t| t.done));
-        let during_second = copy_pending_id(key, &secret);
-        assert!(matches!(during_second.as_deref(), Some("ask-2") | None), "unexpected pending_id: {during_second:?}");
+        assert_eq!(copy_pending_id(key, &secret).as_deref(), Some("ask-2"));
 
-        // Once all turns finish, pending_id clears so a later unrelated send can't match an old id.
+        // Release turn 2: once idle, `pending_id` clears to `None`.
+        std::fs::write(&gate2, "go").unwrap();
         let done = wait_for(key, |s| !s.running);
         assert_eq!(done.turns.len(), 2);
         assert_eq!(copy_pending_id(key, &secret), None);
+
         close(key);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn follow_preserves_running_copy_authentication_for_old_key() {
+        let old_key = "claude:one:move-auth-old";
+        let new_key = "claude:two:move-auth-copy";
+        let recipe = || Ok((Recipe { program: "cat".into(), args: Vec::new(), env: Vec::new(), unset: Vec::new(), dialect: Box::new(Echo) }, PathBuf::from("/"), "Move auth".into()));
+        let side = ask_with_pending(old_key, "check rollout", None, None, Some("ask-old".into()), recipe).unwrap();
+        let secret = state().open.get(old_key).unwrap().proc.as_ref().unwrap().secret.clone();
+        let _ = wait_for(old_key, |s| !s.running);
+
+        // Move the session: `follow` rekeys the side conversation to `new_key`, clears pre-move
+        // `pending_id`, and keeps the running copy's secret valid for `old_key` (which its prompt
+        // still tells it to message) as well as `new_key`.
+        follow(old_key, new_key);
+        assert_eq!(sent_by_copy(old_key, &secret).as_deref(), Some(side.id.as_str()));
+        assert_eq!(sent_by_copy(new_key, &secret).as_deref(), Some(side.id.as_str()));
+        assert_eq!(sent_by_copy("claude:other:unrelated", &secret), None);
+        assert_eq!(copy_pending_id(old_key, &secret), None);
+
+        // End-to-end sender identification + move forwarding + delivery hold on waiting copy.
+        use crate::model::{Harness, Need, Session, Status};
+        let sender = crate::send::Sender::Side(sent_by_copy(old_key, &secret));
+        let old = Session { title: "Northwind deploy plan".into(), live: false, status: Status::Stopped, ..Session::new(Harness::Claude, "one", "move-auth-old") };
+        let copy = Session { title: "Northwind deploy plan".into(), live: true, hosted: true, status: Status::Needs, need: Some(Need::Question), ..Session::new(Harness::Claude, "two", "move-auth-copy") };
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![old.clone(), copy.clone()])], ..Board::default() };
+        let mut cfg = Config::default();
+        cfg.accounts.push(crate::config::AccountCfg { name: "two".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+        let mut origins = crate::origins::Store::default();
+        origins.chains.push(crate::origins::MoveChain {
+            legs: vec![
+                crate::origins::MoveLeg { key: old_key.into(), at: 1, seen_through: None },
+                crate::origins::MoveLeg { key: new_key.into(), at: 2, seen_through: None },
+            ],
+        });
+        let (target, _) = crate::send::resolve_moved_target(&origins, &board, old_key, &sender).unwrap();
+        assert_eq!(target, new_key);
+        let err = crate::send::send(&board, &cfg, &target, "Canary first", sender, false).unwrap_err();
+        let waits = err.downcast_ref::<crate::send::WaitsOnItsUser>().expect("moved waiting copy must return WaitsOnItsUser");
+        assert_eq!(waits.to, new_key);
+
+        close(new_key);
     }
 }
