@@ -616,14 +616,6 @@ impl Tracked {
         self.rounds.iter().rev().find(|r| matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept)).map(|r| r.head.as_str())
     }
 
-    /// The round currently under way (when `on` or asked by hand), along with whether an earlier
-    /// commit on this PR already completed a review round (`is_rereview`).
-    fn active_round(&mut self, on: bool) -> Option<(&mut Round, bool)> {
-        let is_rereview = self.rounds.last().is_some_and(|r| self.done_head().is_some_and(|h| h != r.head));
-        let round = self.rounds.last_mut().filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand))?;
-        Some((round, is_rereview))
-    }
-
     /// Normalized diff fingerprint of the latest completed review round (`diff_fingerprint`).
     fn last_done_diff_hash(&self) -> Option<&str> {
         self.rounds.iter().rev().find(|r| matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept)).and_then(|r| r.diff_hash.as_deref())
@@ -832,8 +824,7 @@ pub enum Job {
     /// The round's part `part` was cut off partway in `session`: tell it to carry on, on `model`
     /// at `effort`.
     CarryOn { pr: PrItem, head: String, part: usize, session: String, model: Option<String>, effort: Option<String> },
-    /// Verify the round's draft review (`autoreview/verify.rs`) before posting or handing back.
-    /// `is_rereview` is true when an earlier commit on this PR already completed a review round.
+    /// Verify the round's draft review (`autoreview/verify.rs`); `is_rereview` marks follow-up rounds.
     Verify { pr: PrItem, head: String, part: usize, review: String, is_rereview: bool },
     /// Post the round's review, written by `agent`. `round`: when the round began, which tells its
     /// review from another of the same commit in your draft (`draft_mark`). `by_hand`: the round
@@ -1581,7 +1572,8 @@ impl Reviewer {
             let on = on(cfg);
             // Another machine of yours has its review (`reviewer_of`).
             let elsewhere = pr.auto_review.as_ref().is_some_and(|a| a.machine.is_some());
-            if let Some((r, is_rereview)) = self.store.prs.get_mut(&key).and_then(|t| t.active_round(on)) {
+            let is_rereview = self.store.prs.get(&key).is_some_and(|t| t.done_head().is_some_and(|h| t.rounds.last().is_some_and(|r| h != r.head)));
+            if let Some(r) = self.store.prs.get_mut(&key).and_then(|t| t.rounds.last_mut()).filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand)) {
                 // That machine's round of this commit came first: this one's gives way.
                 if elsewhere && !r.by_hand && r.head == head {
                     end(r, ReviewStage::Failed, Some(ELSEWHERE.into()), now);
