@@ -54,7 +54,7 @@ use install::{install_adapters_if_due, install_dir, installed_package_stamp, pac
 use modelless::{no_model, ready_model, NoModel};
 #[cfg(test)]
 use modelless::lists_no_model;
-pub use options::{switch, switch_mode, Switched};
+pub use options::{current_mode, switch, switch_mode, Switched};
 use options::{apply_queued_switch, current_option, offered_option, set_config, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
@@ -72,7 +72,7 @@ pub(crate) use release::with_held_running_for_test;
 use remember::{load_remembered_in, note_turn_in, remembered_path};
 use remember::{hosted_file_of, load_remembered, lock_turn_sync, note_cwd, note_queue, note_queue_locked, note_turn, note_turn_locked, remember, remember_for, remember_in, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
-pub use steer::{can_steer, steer, steer_aside, steer_now, steer_queued};
+pub use steer::{can_steer, steer, steer_aside_if, steer_now, steer_queued};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};

@@ -3016,8 +3016,8 @@ mod tests {
         let mut origins = crate::origins::Store::default();
         origins.chains.push(crate::origins::MoveChain {
             legs: vec![
-                crate::origins::MoveLeg { id: 1, key: old.key.clone(), at: 1, seen_through: None, escalates: None, from_skips: None, provisional: false },
-                crate::origins::MoveLeg { id: 2, key: copy.key.clone(), at: 2, seen_through: None, escalates: None, from_skips: None, provisional: false },
+                crate::origins::MoveLeg { id: 1, key: old.key.clone(), at: 1, seen_through: None, escalates: None, from_skips: None, phase: crate::origins::MovePhase::Committed, legacy_provisional: false, unpersisted: false },
+                crate::origins::MoveLeg { id: 2, key: copy.key.clone(), at: 2, seen_through: None, escalates: None, from_skips: None, phase: crate::origins::MovePhase::Committed, legacy_provisional: false, unpersisted: false },
             ],
         });
 
@@ -3083,8 +3083,8 @@ mod tests {
         first_check_rx.recv().unwrap();
         origins.lock().unwrap().chains.push(crate::origins::MoveChain {
             legs: vec![
-                crate::origins::MoveLeg { id: 1, key: old.key.clone(), at: 1, seen_through: None, escalates: None, from_skips: None, provisional: false },
-                crate::origins::MoveLeg { id: 2, key: copy_key.into(), at: 2, seen_through: None, escalates: Some(true), from_skips: None, provisional: false },
+                crate::origins::MoveLeg { id: 1, key: old.key.clone(), at: 1, seen_through: None, escalates: None, from_skips: None, phase: crate::origins::MovePhase::Committed, legacy_provisional: false, unpersisted: false },
+                crate::origins::MoveLeg { id: 2, key: copy_key.into(), at: 2, seen_through: None, escalates: Some(true), from_skips: None, phase: crate::origins::MovePhase::Committed, legacy_provisional: false, unpersisted: false },
             ],
         });
         release_tx.send(()).unwrap();

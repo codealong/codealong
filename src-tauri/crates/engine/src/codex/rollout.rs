@@ -969,19 +969,32 @@ pub fn mode_at_end(path: &Path, max: u64) -> Option<String> {
     })
 }
 
+/// Permission verdict read from a Codex rollout file: distinguishes an authoritative unrecognized
+/// custom profile (`Unknown`, which MUST NOT fall back to a stale board mode) from the absence of
+/// any permission record in the rollout (`Missing`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionVerdict {
+    Missing,
+    Known(bool),
+    Unknown,
+}
+
 /// Effective permission-bypass verdict from the rollout's single LATEST applicable `turn_context`
 /// or `thread_settings_applied` record, independent of `collaboration_mode.mode` ("plan"):
 /// - Selects the newest applicable permission record FIRST, then classifies it ONCE so an
-///   unrecognized newer custom profile returns `None` (`Unknown`) instead of skipping back to an
-///   older `workspace-write` turn.
-/// - `Some(true)` for `danger-full-access` (even when `named_mode` shows `Plan`)
-/// - `Some(false)` for confirmed sandboxed modes (`read-only`, `workspace-write` including
+///   unrecognized newer custom profile returns `PermissionVerdict::Unknown` instead of skipping
+///   back to an older `workspace-write` turn or falling back to a stale board mode.
+/// - `Known(true)` for `danger-full-access` (even when `named_mode` shows `Plan`)
+/// - `Known(false)` for confirmed sandboxed modes (`read-only`, `workspace-write` including
 ///   `never` / "Never ask", `untrusted`, or `on-request` with `auto_review`/`guardian_subagent`)
-/// - `None` for custom/unrecognized policies or missing rollout data.
-pub fn effective_skips_permissions(path: &Path, max: u64) -> Option<bool> {
-    let tail = crate::util::read_last(path, max).ok()?;
+/// - `Unknown` for custom/unrecognized policies on a recognized record
+/// - `Missing` when the rollout has no permission record.
+pub fn effective_skips_permissions(path: &Path, max: u64) -> PermissionVerdict {
+    let Ok(tail) = crate::util::read_last(path, max) else {
+        return PermissionVerdict::Missing;
+    };
     let text = tail.text();
-    let (payload, sandbox) = text
+    let Some((payload, sandbox)) = text
         .lines()
         .rev()
         .filter(|l| l.contains("turn_context") || l.contains("thread_settings_applied"))
@@ -1004,8 +1017,14 @@ pub fn effective_skips_permissions(path: &Path, max: u64) -> Option<bool> {
                     Some((t.clone(), Some(sb.to_string())))
                 }
             }
-        })?;
-    effective_skips_from_payload(&payload, sandbox.as_deref())
+        })
+    else {
+        return PermissionVerdict::Missing;
+    };
+    match effective_skips_from_payload(&payload, sandbox.as_deref()) {
+        Some(v) => PermissionVerdict::Known(v),
+        None => PermissionVerdict::Unknown,
+    }
 }
 
 fn effective_skips_from_payload(p: &Value, sandbox: Option<&str>) -> Option<bool> {
@@ -2419,20 +2438,25 @@ mod tests {
         let plan_full_turn = r#"{"type":"turn_context","payload":{"collaboration_mode":{"mode":"plan"},"sandbox_policy":{"type":"danger-full-access"},"approval_policy":"never"}}"#;
 
         // Order 1: workspace-write followed by custom profile with approval_policy=never -> MUST
-        // return `None` (Unknown), NOT skip back to the older workspace-write record!
+        // return `PermissionVerdict::Unknown`, NOT skip back to the older workspace-write record!
         let p1 = dir.join("order1.jsonl");
         std::fs::write(&p1, format!("{ws_turn}\n{custom_settings}\n")).unwrap();
-        assert_eq!(effective_skips_permissions(&p1, 1 << 16), None);
+        assert_eq!(effective_skips_permissions(&p1, 1 << 16), PermissionVerdict::Unknown);
 
-        // Order 2: custom profile followed by confirmed workspace-write + never -> Some(false).
+        // Order 2: custom profile followed by confirmed workspace-write + never -> Known(false).
         let p2 = dir.join("order2.jsonl");
         std::fs::write(&p2, format!("{custom_settings}\n{ws_never_turn}\n")).unwrap();
-        assert_eq!(effective_skips_permissions(&p2, 1 << 16), Some(false));
+        assert_eq!(effective_skips_permissions(&p2, 1 << 16), PermissionVerdict::Known(false));
 
-        // Plan mode over danger-full-access -> Some(true).
+        // Plan mode over danger-full-access -> Known(true).
         let p3 = dir.join("order3.jsonl");
         std::fs::write(&p3, format!("{ws_turn}\n{plan_full_turn}\n")).unwrap();
-        assert_eq!(effective_skips_permissions(&p3, 1 << 16), Some(true));
+        assert_eq!(effective_skips_permissions(&p3, 1 << 16), PermissionVerdict::Known(true));
+
+        // Rollout with no permission record -> Missing (adapter may fall back to board mode).
+        let p4 = dir.join("missing.jsonl");
+        std::fs::write(&p4, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"abc\"}}\n").unwrap();
+        assert_eq!(effective_skips_permissions(&p4, 1 << 16), PermissionVerdict::Missing);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

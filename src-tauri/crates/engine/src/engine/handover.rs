@@ -185,7 +185,7 @@ impl Engine {
         let archived = self.published.read().unwrap_or_else(|e| e.into_inner()).archived.clone();
         let from_skips = source_effective_skips(&self.cfg, board, &archived, from);
         let escalation = escalates_permissions_with_source(&self.cfg, board, &archived, from, from_skips, copy);
-        crate::origins::record_move_with_escalation(from, copy, seen_through, escalation.to_option(), from_skips);
+        let leg_id = crate::origins::begin_handover_commit(from, copy, seen_through, escalation.to_option(), from_skips, was_pinned, only_here);
         let (todos_changed, state_changed) = self.hand_over_engine_state(lanes, from, copy, was_pinned, only_here, now);
         if todos_changed {
             self.save_todos();
@@ -198,8 +198,17 @@ impl Engine {
         crate::side::follow(from, copy);
         crate::boards::follow(from, copy);
         crate::outbox::reconcile_moves();
-        if let Err(e) = crate::schedules::runner::copy_takes_place(board, from, copy) {
-            eprintln!("Moved {from}, but couldn't send its schedules' runs to {copy}: {e:#}");
+        let schedules_ok = match crate::schedules::runner::copy_takes_place(board, from, copy) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("Moved {from}, but couldn't send its schedules' runs to {copy}: {e:#}");
+                false
+            }
+        };
+        let todos_ok = !todos_changed || (!self.todos_unreadable && self.trouble(Trouble::Todos).is_none());
+        let state_ok = !state_changed || (!self.state_unreadable && self.trouble(Trouble::State).is_none());
+        if todos_ok && state_ok && schedules_ok {
+            crate::origins::complete_handover(from, copy, leg_id);
         }
 
         // Refresh archive cache on the source harness if it tracks archives natively.
@@ -253,10 +262,13 @@ mod tests {
         assert!(engine.seen.is_own(copy));
         assert!(engine.seen.is_talking(copy));
         assert!(engine.seen.snoozed.iter().any(|z| z.key == copy && z.until == now + 60_000));
-        // Todo primary ownership transferred to `copy`, keeping `from` in history.
-        let t = &engine.todos.todos[0];
-        assert_eq!(t.primary.as_ref().map(|p| p.session.as_str()), Some(copy));
-        assert!(t.sessions.iter().any(|s| s == copy) && t.sessions.iter().any(|s| s == from));
+        // Replaying `hand_over_engine_state` (e.g. after a restart before `complete_handover`)
+        // must be idempotent without duplicating pins, labels, or todos.
+        let (todos_replay, _) = engine.hand_over_engine_state(&lanes, from, copy, false, false, now + 100);
+        assert!(!todos_replay);
+        assert_eq!(engine.seen.pinned, vec!["claude:claude:first", copy, "claude:claude:last"]);
+        assert_eq!(engine.seen.labels_of(copy), &["l-release".to_string()]);
+        assert_eq!(engine.todos.todos[0].primary.as_ref().map(|p| p.session.as_str()), Some(copy));
     }
 
     #[test]
@@ -366,12 +378,39 @@ mod tests {
             mode: Some(SessionMode { kind: ModeKind::Asks, label: "Default".into(), detail: String::new(), id: "default".into(), expected: false }),
             ..Session::new(Harness::Antigravity, "agy-auto", "hosted-default")
         };
-        let agy_board = Board { lanes: vec![crate::fixtures::lane("/r", vec![a.clone(), agy_hosted_default.clone()])], ..Board::default() };
+        // Finding 6 (PR #504): Hosted Antigravity whose `ModeKind::Asks` came from the session
+        // record (missing ACP mode option: `mode.id == ""` and no `"mode"` in `acp` options):
+        // `acp::auto_allows` requires `mode == Some("default")`, so it asks; moving FROM it into
+        // bypass `b` MUST classify as `Escalates` (NOT `Safe`)!
+        let agy_hosted_missing_opt = Session {
+            hosted: true,
+            mode: Some(SessionMode { kind: ModeKind::Asks, label: "Request review".into(), detail: String::new(), id: String::new(), expected: false }),
+            ..Session::new(Harness::Antigravity, "agy-auto", "hosted-no-opt")
+        };
+        let agy_board = Board {
+            lanes: vec![crate::fixtures::lane("/r", vec![a.clone(), b.clone(), agy_hosted_default.clone(), agy_hosted_missing_opt.clone()])],
+            ..Board::default()
+        };
         assert_eq!(
             escalates_permissions(&cfg, &agy_board, &empty_archived, &a.key, &agy_hosted_default.key),
             Escalation::Escalates,
             "hosted Antigravity default mode with always-proceed must escalate"
         );
+        assert_eq!(
+            escalates_permissions(&cfg, &agy_board, &empty_archived, &agy_hosted_missing_opt.key, &b.key),
+            Escalation::Escalates,
+            "hosted Antigravity without confirmed ACP default option asks, so moving to bypass must escalate"
+        );
+        let _ = crate::acp::with_held_running_for_test("agy-auto", &agy_hosted_default.key, || {
+            // Live ACP session has empty `options` (no `"mode"` option), even though board shows `id: "default"`:
+            // `acp::auto_allows` receives `None`, so it asks and moving to bypass `b` must escalate!
+            assert_eq!(
+                escalates_permissions(&cfg, &agy_board, &empty_archived, &agy_hosted_default.key, &b.key),
+                Escalation::Escalates,
+                "live hosted Antigravity with missing ACP mode option must match acp::auto_allows"
+            );
+            true
+        });
         let _ = std::fs::remove_dir_all(&agy_dir);
 
         // Departure `from_skips` override (Finding 3): even if source `b` now skips permissions on
@@ -462,12 +501,29 @@ mod tests {
             mode: Some(SessionMode { kind: ModeKind::Other, label: "Never ask".into(), detail: String::new(), id: String::new(), expected: false }),
             ..Session::new(Harness::Codex, "cx", ws_never_id)
         };
+        // Finding 5 (PR #504): Stale board mode `ModeKind::Edits` (`workspace-write`) with a newer
+        // custom-profile rollout record MUST classify as `Unknown` (NOT fall back to stale `Safe`)!
+        let custom_id = "019a0000-0000-7000-8000-000000000003";
+        std::fs::write(
+            sessions_dir.join(format!("rollout-2026-12-04T00-00-00-{custom_id}.jsonl")),
+            "{\"type\":\"turn_context\",\"payload\":{\"sandbox_policy\":{\"type\":\"workspace-write\"},\"approval_policy\":\"on-request\"}}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"thread_settings_applied\",\"thread_settings\":{\"active_permission_profile\":{\"id\":\"corp-custom\"},\"approval_policy\":\"never\"}}}\n",
+        )
+        .unwrap();
+        let cx_stale_edits = Session {
+            mode: Some(SessionMode { kind: ModeKind::Edits, label: "Workspace write".into(), detail: String::new(), id: "workspace-write".into(), expected: false }),
+            ..Session::new(Harness::Codex, "cx", custom_id)
+        };
         let cx_board = Board {
-            lanes: vec![crate::fixtures::lane("/r", vec![a.clone(), cx_plan_full.clone(), cx_ws_never.clone()])],
+            lanes: vec![crate::fixtures::lane("/r", vec![a.clone(), cx_plan_full.clone(), cx_ws_never.clone(), cx_stale_edits.clone()])],
             ..Board::default()
         };
         assert_eq!(escalates_permissions(&cfg, &cx_board, &empty_archived, &a.key, &cx_plan_full.key), Escalation::Escalates, "Codex Plan over danger-full-access must escalate");
         assert_eq!(escalates_permissions(&cfg, &cx_board, &empty_archived, &a.key, &cx_ws_never.key), Escalation::Safe, "Codex workspace-write + never must classify Safe");
+        assert_eq!(
+            escalates_permissions(&cfg, &cx_board, &empty_archived, &a.key, &cx_stale_edits.key),
+            Escalation::Unknown,
+            "authoritative custom-profile rollout must NOT fall back to stale workspace-write board mode"
+        );
         assert_eq!(
             escalates_permissions(&cfg, &cx_board, &empty_archived, &a.key, "codex:cx:unpublished-worktree"),
             Escalation::Unknown,

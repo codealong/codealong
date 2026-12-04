@@ -508,7 +508,8 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
     let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec, Some(crate::acp::QueueAuthor::Codealong))?;
     if let Some(copy) = &started.key {
         let copy_claim = crate::send::note_waking(copy);
-        if let Err(e) = crate::origins::write_handoff(copy, key, !ask.keep, Some(s.last_activity)) {
+        let was_pinned = board.pinned.iter().any(|k| k == key);
+        if let Err(e) = crate::origins::write_handoff(copy, key, !ask.keep, Some(s.last_activity), true, was_pinned) {
             eprintln!("Couldn't note handoff from {key} to {copy}: {e:#}");
         }
         if let Some(c) = copy_claim {

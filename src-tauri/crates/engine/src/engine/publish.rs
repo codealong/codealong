@@ -82,7 +82,7 @@ impl Engine {
     /// cross-provider move whose target session just appeared.
     fn link_origins(&mut self, board: &Board) -> bool {
         let store = origins::current();
-        if store.pending.is_empty() && store.committing_handovers.is_empty() {
+        if store.pending.is_empty() && !store.has_pending_handovers() {
             return false;
         }
         let lanes = todos::LaneIndex::of(&board.lanes);
@@ -93,11 +93,12 @@ impl Engine {
         changed
     }
 
-    /// Completes ownership handover once an async-ID move's target session appears on the board.
+    /// Completes ownership handover for any confirmed move whose `MovePhase::Transferring` leg has
+    /// not yet finished transferring todos, state, terminals, side conversations, and schedules.
     fn finish_pending_handover(&mut self, board: &Board, lanes: &todos::LaneIndex, h: &origins::ResolvedHandover) {
-        self.hand_over_session(board, lanes, &h.from, &h.copy, h.was_pinned, true);
+        self.hand_over_session(board, lanes, &h.from, &h.copy, h.was_pinned, h.only_here);
         #[cfg(not(test))]
-        {
+        if h.only_here {
             let tx = self.tx.clone();
             let from = h.from.clone();
             std::thread::spawn(move || match handle::archive_in_harness(&from, true) {

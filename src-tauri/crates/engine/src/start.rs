@@ -1787,7 +1787,8 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
     // Until the copy's first message the note is all there is of it, and it keeps the copy on the
     // board to go on with however its terminal ends (`claude::Reader::closed_copies`), so the
     // session is closed only once it's written.
-    let note = |copy: &str| crate::origins::write_handoff(copy, key, !keep, Some(s.last_activity));
+    let was_pinned = board.pinned.iter().any(|k| k == key);
+    let note = |copy: &str, confirmed_launch: bool| crate::origins::write_handoff(copy, key, !keep, Some(s.last_activity), confirmed_launch, was_pinned);
     // Keep automatic wakes (PR nudges, agent messages) from resuming the old session before the
     // caller archives it, or the copy while `closed_copies` shows it stopped before its process
     // registers.
@@ -1799,7 +1800,7 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
             adapter.before_start(target, &cwd);
             let copy = adapter.move_to_codealong(&ctx, s, target, &cwd, prompt, model, effort, author)?;
             let copy_claim = crate::send::note_waking(&copy);
-            note(&copy).map_err(|e| anyhow!("Its copy started in Codealong under {to} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}", s.title))?;
+            note(&copy, true).map_err(|e| anyhow!("Its copy started in Codealong under {to} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}", s.title))?;
             if let Some(c) = copy_claim {
                 c.keep();
             }
@@ -1813,7 +1814,7 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
             }
             // The service picks a job's ID, so it's noted once the job has one.
             if let Some(copy) = &copy {
-                note(copy).map_err(|e| anyhow!("Its copy started as a job under {to} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}", s.title))?;
+                note(copy, true).map_err(|e| anyhow!("Its copy started as a job under {to} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}", s.title))?;
             }
             copy
         }
@@ -1823,12 +1824,12 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
             // stopped to an automatic wake before its terminal boots.
             let copy_claim = copy.key.as_deref().and_then(crate::send::note_waking);
             if let Some(copy) = &copy.key {
-                note(copy).map_err(|e| anyhow!("Couldn't note the move, so “{}” stays where it is: {e:#}", s.title))?;
+                note(copy, false).map_err(|e| anyhow!("Couldn't note the move, so “{}” stays where it is: {e:#}", s.title))?;
             }
             adapter.before_start(target, &cwd);
             let label = crate::board::tab_label(&board.lanes, &cwd, &s.title);
             match in_terminal(board, cfg, &cwd, label.as_deref(), false, &copy.input, &copy.env) {
-                Ok(ran) => runs = with_note(None, &ran, cfg),
+                Ok(ran) => { runs = with_note(None, &ran, cfg); if !keep { if let Some(c) = &copy.key { crate::origins::confirm_handoff(key, c, was_pinned); } } }
                 Err(e) => {
                     // No copy started, so there's none to keep.
                     if let Some(Err(forgot)) = copy.key.as_deref().map(crate::origins::forget) {
