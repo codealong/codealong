@@ -1933,7 +1933,7 @@ mod tests {
             Some("ask-q1"),
             |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
             |_, _| true,
-            |_, _, _, _, _| panic!("agent must not auto-answer"),
+            |_, _, _, _, _, _| panic!("agent must not auto-answer"),
         )
         .unwrap();
         assert!(agent.is_none());
@@ -1950,7 +1950,7 @@ mod tests {
             Some("ask-a1"),
             |_, _| Ok(Some((approval.clone(), approval.id.clone()))),
             |_, _| true,
-            |_, _, _, _, _| panic!("side must not auto-answer tool approval"),
+            |_, _, _, _, _, _| panic!("side must not auto-answer tool approval"),
         )
         .unwrap();
         assert!(on_approval.is_none());
@@ -1964,7 +1964,7 @@ mod tests {
         // meant for the old question must NOT resolve the new one.
         for stale in [Some("ask-old"), Some("form-1#100"), None] {
             let current = if stale == Some("form-1#100") {
-                (api::Pending { id: "form-1".into(), ..open_q.clone() }, "form-1#101".to_string())
+                (api::Pending { id: "form-1".into(), instance: Some(101), ..open_q.clone() }, "form-1#101".to_string())
             } else {
                 (open_q.clone(), open_q.id.clone())
             };
@@ -1978,7 +1978,7 @@ mod tests {
                 stale,
                 |_, _| Ok(Some(current)),
                 |_, _| true,
-                |_, _, _, _, _| panic!("stale or reused-id side message must not answer a newer question"),
+                |_, _, _, _, _, _| panic!("stale or reused-id side message must not answer a newer question"),
             )
             .unwrap();
             assert!(skipped.is_none(), "expected None for intended={stale:?}");
@@ -1996,13 +1996,13 @@ mod tests {
             Some("ask-q1"),
             |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
             |_, _| false,
-            |_, _, _, _, _| panic!("choices-only / MCP form must not be declined"),
+            |_, _, _, _, _, _| panic!("choices-only / MCP form must not be declined"),
         )
         .unwrap();
         assert!(skipped_form.is_none());
 
-        // If an async aside question changes between initial lookup and delivery (`Stale`),
-        // return `Ok(None)` so `send_prompt` falls through to `send_or_hold` and keeps it held.
+        // If an async aside question or ACP form instance changes between initial lookup and
+        // delivery (`Stale`), return `Ok(None)` so `send_prompt` falls through to `send_or_hold`.
         let stale_aside = prompts::answer_question_from_side_with(
             &board,
             &cfg,
@@ -2013,14 +2013,50 @@ mod tests {
             Some("ask-q1"),
             |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
             |_, _| true,
-            |_, _, _, _, _| Ok(QuestionDelivery::Stale),
+            |_, _, _, _, _, _| Ok(QuestionDelivery::Stale),
         )
         .unwrap();
         assert!(stale_aside.is_none(), "stale async question must fall through to outbox");
 
-        // Side messages matching the open question ID resolve it directly with the side byline.
+        // Side messages matching the open question ID resolve it directly with the side byline and
+        // pass the captured instance stamp through to the reply lock.
+        let hosted_q = api::Pending { id: "form-1".into(), instance: Some(777), ..open_q.clone() };
         let mut delivered = None;
         let sent = prompts::answer_question_from_side_with(
+            &board,
+            &cfg,
+            &origins,
+            &s.key,
+            "Use canary rollout first for the release.",
+            &side,
+            Some("form-1#777"),
+            |_, _| Ok(Some((hosted_q.clone(), "form-1#777".to_string()))),
+            |_, _| true,
+            |target, pending_id, inst, raw, formatted, sender| {
+                delivered = Some((target.to_string(), pending_id.to_string(), inst, raw.to_string(), formatted.to_string(), sender));
+                Ok(QuestionDelivery::Delivered("Answered.".into()))
+            },
+        )
+        .unwrap()
+        .expect("should resolve matching open question");
+        assert_eq!(sent.message, "Sent to “Northwind deploy plan”, answering its open question.");
+        let (target, pid, inst, raw, formatted, got_sender) = delivered.unwrap();
+        assert_eq!((target.as_str(), pid.as_str(), inst, raw.as_str(), got_sender), (s.key.as_str(), "form-1", Some(777), "Use canary rollout first for the release.", side.clone()));
+        assert_eq!(send::from_an_agent(&formatted), Some("Use canary rollout first for the release."));
+        assert_eq!(send::sender_side_of(&formatted), Some("side-99"));
+
+        // If the prompt clears right on the final `send_or_hold_outcome` fallback, report immediate
+        // delivery — and preserve `uncertain: true` + the original warning message when unconfirmed.
+        assert_eq!(
+            prompts::delivery_from_fallback(crate::outbox::SendOutcome::Sent(send::sent("Sent now.".into()))),
+            QuestionDelivery::Delivered("Sent now.".into())
+        );
+        let uncertain_sent = send::Sent { uncertain: true, ..send::sent("Typed into Rex, couldn't confirm; check before resending.".into()) };
+        assert_eq!(
+            prompts::delivery_from_fallback(crate::outbox::SendOutcome::Sent(uncertain_sent.clone())),
+            QuestionDelivery::Uncertain(uncertain_sent.clone())
+        );
+        let uncertain_out = prompts::answer_question_from_side_with(
             &board,
             &cfg,
             &origins,
@@ -2030,25 +2066,12 @@ mod tests {
             Some("ask-q1"),
             |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
             |_, _| true,
-            |target, pending_id, raw, formatted, sender| {
-                delivered = Some((target.to_string(), pending_id.to_string(), raw.to_string(), formatted.to_string(), sender));
-                Ok(QuestionDelivery::Delivered("Answered.".into()))
-            },
+            |_, _, _, _, _, _| Ok(QuestionDelivery::Uncertain(uncertain_sent.clone())),
         )
         .unwrap()
-        .expect("should resolve matching open question");
-        assert_eq!(sent.message, "Sent to “Northwind deploy plan”, answering its open question.");
-        let (target, pid, raw, formatted, got_sender) = delivered.unwrap();
-        assert_eq!((target.as_str(), pid.as_str(), raw.as_str(), got_sender), (s.key.as_str(), "ask-q1", "Use canary rollout first for the release.", side.clone()));
-        assert_eq!(send::from_an_agent(&formatted), Some("Use canary rollout first for the release."));
-        assert_eq!(send::sender_side_of(&formatted), Some("side-99"));
-
-        // If the prompt clears right on the final `send_or_hold_outcome` fallback, report immediate
-        // delivery rather than claiming the message is still held.
-        assert_eq!(
-            prompts::delivery_from_fallback(crate::outbox::SendOutcome::Sent(send::sent("Sent now.".into()))),
-            QuestionDelivery::Delivered("Sent now.".into())
-        );
+        .expect("should return uncertain Sent");
+        assert!(uncertain_out.uncertain, "uncertain flag must be preserved");
+        assert_eq!(uncertain_out.message, "Typed into Rex, couldn't confirm; check before resending.");
         assert_eq!(
             prompts::delivery_from_fallback(crate::outbox::SendOutcome::Held(send::sent("Held.".into()))),
             QuestionDelivery::StillHeld
@@ -2065,7 +2088,7 @@ mod tests {
             Some("ask-q1"),
             |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
             |_, _| true,
-            |_, _, _, _, _| Ok(QuestionDelivery::StillHeld),
+            |_, _, _, _, _, _| Ok(QuestionDelivery::StillHeld),
         )
         .unwrap()
         .expect("should report held fallback");

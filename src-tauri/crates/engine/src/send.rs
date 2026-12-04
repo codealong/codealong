@@ -703,8 +703,17 @@ pub fn send(board: &Board, cfg: &Config, session_key: &str, text: &str, sender: 
 /// (`at_the_box`): a send that waited there behind a Remove goes by the session as it is then,
 /// which may wait on you by now, not as it was when it was asked.
 fn send_from<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: impl Fn() -> B, cfg: &Config, session_key: &str, text: &str, sender: Sender, now: bool) -> Result<Sent> {
+    send_from_opts(engine, board, cfg, session_key, text, sender, now, true)
+}
+
+fn send_from_opts<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: impl Fn() -> B, cfg: &Config, session_key: &str, text: &str, sender: Sender, now: bool, forward_moves: bool) -> Result<Sent> {
     let b = board();
-    let (target, note) = resolve_moved_target(&crate::origins::current(), b.borrow(), session_key, &sender)?;
+    let (target, note) = if forward_moves {
+        resolve_moved_target(&crate::origins::current(), b.borrow(), session_key, &sender)?
+    } else {
+        ensure_not_moved(&crate::origins::current(), b.borrow(), session_key)?;
+        (session_key.to_string(), None)
+    };
     if let Some((_, s)) = b.borrow().session(&target) {
         ensure_not_flagged(cfg, s, &sender)?;
     }
@@ -796,7 +805,7 @@ pub(crate) fn resolve_moved_target(origins: &crate::origins::Store, board: &Boar
 /// came from (`origins::current`), and a copy counts while the board has it.
 pub fn ensure_not_moved(origins: &crate::origins::Store, board: &Board, key: &str) -> Result<()> {
     if let Some(copy) = origins.moved_to(key, |k| board.session(k).is_some()) {
-        bail!("{}", moved_words(board, key, &copy));
+        return Err(SessionMoved(moved_words(board, key, &copy)).into());
     }
     Ok(())
 }
@@ -813,7 +822,15 @@ pub fn moved_words(board: &Board, key: &str, copy: &str) -> String {
 /// through the app all come to.
 pub fn send_here(engine: &crate::engine::Handle, key: &str, text: &str, sender: Sender, now: bool) -> Result<Sent> {
     let cfg = crate::config::current()?;
-    send_from(Some(engine), || engine.board(), &cfg, key, text, sender, now)
+    send_from_opts(Some(engine), || engine.board(), &cfg, key, text, sender, now, true)
+}
+
+/// Like `send_here`, bound strictly to `key` without forwarding across a session move: used by
+/// `outbox.rs` so a permission-escalating move that drops a held entry after pre-send persistence
+/// can never still forward that message onto the moved copy.
+pub(crate) fn send_here_exact(engine: &crate::engine::Handle, key: &str, text: &str, sender: Sender, now: bool) -> Result<Sent> {
+    let cfg = crate::config::current()?;
+    send_from_opts(Some(engine), || engine.board(), &cfg, key, text, sender, now, false)
 }
 
 /// How a message from you would reach the session with this key, for its box to say before you
@@ -885,17 +902,29 @@ static FLIGHTS: Mutex<Vec<Arc<Flight>>> = Mutex::new(Vec::new());
 struct Unsent {
     said: String,
     waits: Option<WaitsOnItsUser>,
+    uncertain: Option<DeliveryUncertain>,
+    moved: Option<SessionMoved>,
 }
 
 impl Unsent {
     fn of(e: &anyhow::Error) -> Unsent {
-        Unsent { said: format!("{e:#}"), waits: e.downcast_ref::<WaitsOnItsUser>().cloned() }
+        Unsent {
+            said: format!("{e:#}"),
+            waits: e.downcast_ref::<WaitsOnItsUser>().cloned(),
+            uncertain: e.downcast_ref::<DeliveryUncertain>().cloned(),
+            moved: e.downcast_ref::<SessionMoved>().cloned(),
+        }
     }
 
     fn error(self) -> anyhow::Error {
-        match self.waits {
-            Some(w) => w.into(),
-            None => anyhow!(self.said),
+        if let Some(w) = self.waits {
+            w.into()
+        } else if let Some(u) = self.uncertain {
+            u.into()
+        } else if let Some(m) = self.moved {
+            m.into()
+        } else {
+            anyhow!(self.said)
         }
     }
 }
@@ -927,7 +956,7 @@ fn join(key: &str, text: &str, send: impl FnOnce() -> Result<Sent>) -> Result<Se
     struct Landing<'a>(&'a Arc<Flight>, Option<std::result::Result<Sent, Unsent>>);
     impl Drop for Landing<'_> {
         fn drop(&mut self) {
-            let outcome = self.1.take().unwrap_or_else(|| Err(Unsent { said: "The send stopped partway.".to_string(), waits: None }));
+            let outcome = self.1.take().unwrap_or_else(|| Err(Unsent { said: "The send stopped partway.".to_string(), waits: None, uncertain: None, moved: None }));
             *self.0.outcome.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
             self.0.landed.notify_all();
             FLIGHTS.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| !Arc::ptr_eq(f, self.0));
@@ -1148,6 +1177,35 @@ impl std::fmt::Display for WaitsOnItsUser {
 }
 
 impl std::error::Error for WaitsOnItsUser {}
+
+/// Typed error signaling that ownership of an outbound message became uncertain across persistent
+/// stores (e.g., `acp/queue.rs` wrote a tentative entry to `hosted.json` and failed to roll it
+/// back when a prompt opened). Both callers and `outbox.rs` suppress retries and duplicates so
+/// at most one store can recover the message.
+#[derive(Debug, Clone)]
+pub(crate) struct DeliveryUncertain(pub(crate) String);
+
+impl std::fmt::Display for DeliveryUncertain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for DeliveryUncertain {}
+
+/// Typed error returned by `ensure_not_moved` when a session moved to a newer copy, so
+/// `outbox::send_now` (bound strictly to its claimed recipient) treats a mid-dispatch move as
+/// non-delivery rather than forwarding past a permission-escalating move.
+#[derive(Debug, Clone)]
+pub(crate) struct SessionMoved(pub(crate) String);
+
+impl std::fmt::Display for SessionMoved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SessionMoved {}
 
 /// Why an agent never starts a session that isn't running again, after the session's name:
 /// resumed on its words, the session would take them as its user's own prompt, and spend their

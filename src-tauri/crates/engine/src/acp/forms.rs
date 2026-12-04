@@ -63,22 +63,48 @@ pub fn accepts_saying(key: &str, id: &str) -> bool {
         .is_some_and(Form::accepts_saying)
 }
 
+/// Outcome of attempting to answer a hosted ACP form with free-text words under the reply lock.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SayingOutcome {
+    /// Delivered into the matching form instance.
+    Answered(String),
+    /// The matching request is not a free-text form (e.g., tool approval, choices-only consent, or
+    /// structured MCP form); left untouched.
+    NotFreeText,
+    /// The expected form instance is no longer waiting (already answered, withdrawn, or replaced
+    /// by a newer form reusing the same connection-local JSON-RPC id).
+    Stale,
+}
+
 /// Answers the questions `id` asks with `words`, what you wrote in the box instead of answering
 /// them, as your own answer to each (`Form::saying`), so the turn goes on with them. None where
 /// the request takes no words that way (a call, an MCP server's form), for the caller to decline
 /// it and send them after: a decline alone tells the agent only that you skipped the questions,
 /// and claude-agent-acp's goes on without them.
 pub fn answer_saying(key: &str, id: &str, words: &str) -> anyhow::Result<Option<String>> {
+    match answer_saying_instance(key, id, None, words)? {
+        SayingOutcome::Answered(said) => Ok(Some(said)),
+        SayingOutcome::NotFreeText => Ok(None),
+        SayingOutcome::Stale => anyhow::bail!("It isn't waiting on that any more."),
+    }
+}
+
+/// Like `answer_saying`, validating `expected_instance` (`Permission::asked_at`) under the
+/// `state()` lock so a replacement adapter that reused `form-1` never receives a stale answer.
+pub fn answer_saying_instance(key: &str, id: &str, expected_instance: Option<i64>, words: &str) -> anyhow::Result<SayingOutcome> {
+    let mut matched = false;
     let mut takes = true;
-    let answered = super::reply_to(key, id, |p| {
+    let answered = super::reply_to_instance(key, id, expected_instance, |p| {
+        matched = true;
         p.form.as_ref().and_then(|f| f.saying(words)).ok_or_else(|| {
             takes = false;
             anyhow::anyhow!("It takes no words of yours for an answer.")
         })
     });
     match answered {
-        Ok(_) => Ok(Some("Sent what you wrote as its answer.".into())),
-        Err(_) if !takes => Ok(None),
+        Ok(_) => Ok(SayingOutcome::Answered("Sent what you wrote as its answer.".into())),
+        Err(_) if !takes => Ok(SayingOutcome::NotFreeText),
+        Err(e) if !matched && format!("{e:#}") == "It isn't waiting on that any more." => Ok(SayingOutcome::Stale),
         Err(e) => Err(e),
     }
 }

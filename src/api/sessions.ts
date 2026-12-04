@@ -343,11 +343,11 @@ export async function sessionDiscardHeld(key: string, id: string): Promise<strin
   return serverCall('session_discard_held', { key, id });
 }
 
-/** Answers an open question (`pendingId`) with a message held in Codealong's outbox (`heldId`),
- *  atomically clearing it from the outbox so it isn't sent twice. */
-export async function sessionUseHeld(key: string, pendingId: string, heldId: string): Promise<string> {
+/** Answers an open question (`pendingId`, bound to `pendingInstance` when present) with a message
+ *  held in Codealong's outbox (`heldId`), atomically clearing it from the outbox so it isn't sent twice. */
+export async function sessionUseHeld(key: string, pendingId: string, heldId: string, pendingInstance?: number | null): Promise<string> {
   if (!inTauri) throw new Error('Answering with a held message needs the app.');
-  return serverCall('session_use_held', { key, pendingId, heldId });
+  return serverCall('session_use_held', { key, pendingId, heldId, pendingInstance: pendingInstance ?? null });
 }
 
 /** Replies as sessions write them, ahead of their records: from sessions Codealong runs, and

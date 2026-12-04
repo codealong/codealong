@@ -167,7 +167,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   const answer = (a: 'allow' | 'deny' | 'always', then?: (said: string) => void, answers?: Answers, message?: string): Promise<string | null> => runAnswer((id) => answerAhead(s, id, a, answers, message), then, answers);
 
   const answerWithHeld = (heldId: string) => {
-    void runAnswer((id) => answerHeldAhead(s, id, heldId));
+    void runAnswer((id) => answerHeldAhead(s, id, heldId, pending?.instance));
   };
 
   const asks = !!pending?.questions?.length;

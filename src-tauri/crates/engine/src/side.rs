@@ -204,14 +204,11 @@ struct State {
 }
 
 impl State {
-    /// The side conversation copy `id` of `key`'s answers: its open one, or one closed while it
-    /// answered.
-    fn of_copy(&mut self, key: &str, id: u64) -> Option<&mut Open> {
-        let answers = |o: &Open| o.proc.as_ref().is_some_and(|p| p.id == id);
-        match self.open.get_mut(key) {
-            Some(o) if answers(o) => Some(o),
-            _ => self.closing.iter_mut().find(|o| answers(o)),
-        }
+    /// The side conversation copy `id` answers: its open one or one closed while it answered,
+    /// resolved by the stable copy `id` so a session move (`follow`) that rekeys an open copy
+    /// never strands its running process's output or exit callbacks.
+    fn of_copy(&mut self, id: u64) -> Option<&mut Open> {
+        self.open.values_mut().chain(&mut self.closing).find(|o| o.proc.as_ref().is_some_and(|p| p.id == id))
     }
 
     /// Takes out the one closed while it answered whose record is `id`.
@@ -1062,11 +1059,10 @@ fn spawn(key: &str, id: u64, recipe: Recipe, cwd: &Path) -> Result<Proc> {
     cmd.env(SIDE_VAR, &secret);
     // Every line it writes is the dialect's to make sense of, the answers to what the dialect
     // asked too: nothing is asked through the client, which only carries the lines.
-    let of = key.to_string();
     let client = rpc::Client::spawn(cmd, rpc::Stderr::Tail, rpc::Wire::Bare, move |_, line| match line {
-        rpc::Heard::Line(v) => heard(&of, id, v),
+        rpc::Heard::Line(v) => heard(id, v),
         // What it last complained of, for when it ends without answering.
-        rpc::Heard::Closed(said) => stopped(&of, id, said.last().map(String::as_str).unwrap_or("")),
+        rpc::Heard::Closed(said) => stopped(id, said.last().map(String::as_str).unwrap_or("")),
     })
     .with_context(failed)?;
     // Only the server has a build after it; a check from the command line doesn't.
@@ -1107,10 +1103,10 @@ fn write(p: &mut Proc, lines: &[Value]) {
 }
 
 /// A line from copy `id` of the session's conversation.
-fn heard(key: &str, id: u64, line: &Value) {
+fn heard(id: u64, line: &Value) {
     let (side, kept) = {
         let mut st = state();
-        let Some(o) = st.of_copy(key, id) else { return };
+        let Some(o) = st.of_copy(id) else { return };
         let Some(p) = o.proc.as_mut() else { return };
         let (events, replies) = p.dialect.hear(line);
         write(p, &replies);
@@ -1200,10 +1196,10 @@ fn finished(o: &mut Open) {
 }
 
 /// Copy `id`'s process ended: what it hadn't answered never will be.
-fn stopped(key: &str, id: u64, complaint: &str) {
+fn stopped(id: u64, complaint: &str) {
     let (side, kept) = {
         let mut st = state();
-        let Some(o) = st.of_copy(key, id) else { return };
+        let Some(o) = st.of_copy(id) else { return };
         // Dropped, which reaps its process.
         o.proc = None;
         let why = if complaint.is_empty() { "The copy stopped before it answered.".to_string() } else { format!("The copy stopped: {}", truncate(complaint, 300)) };
@@ -2214,8 +2210,7 @@ mod tests {
     fn follow_preserves_running_copy_authentication_for_old_key() {
         let old_key = "claude:one:move-auth-old";
         let new_key = "claude:two:move-auth-copy";
-        let recipe = || Ok((Recipe { program: "cat".into(), args: Vec::new(), env: Vec::new(), unset: Vec::new(), dialect: Box::new(Echo) }, PathBuf::from("/"), "Move auth".into()));
-        let side = ask_with_pending(old_key, "check rollout", None, None, Some("ask-old".into()), recipe).unwrap();
+        let side = ask_with_pending(old_key, "check rollout", None, None, Some("ask-old".into()), echo).unwrap();
         let secret = state().open.get(old_key).unwrap().proc.as_ref().unwrap().secret.clone();
         let _ = wait_for(old_key, |s| !s.running);
 
@@ -2250,5 +2245,41 @@ mod tests {
         assert_eq!(waits.to, new_key);
 
         close(new_key);
+    }
+
+    #[test]
+    fn follow_mid_turn_delivers_both_gated_answers_under_the_new_key() {
+        let dir = crate::store::test_dir("side-follow-mid-turn");
+        let gate1 = dir.join("gate-1");
+        let gate2 = dir.join("gate-2");
+        let script = format!(
+            "n=0; while IFS= read -r l; do case \"$l\" in *'\"done\"'*) n=$((n+1)); g=\"{}/gate-$n\"; while [ ! -f \"$g\" ]; do sleep 0.01; done;; esac; printf '%s\\n' \"$l\"; done",
+            dir.display()
+        );
+        let old_key = "claude:one:move-mid-old";
+        let new_key = "claude:two:move-mid-copy";
+        let recipe = || Ok((Recipe { program: crate::procs::posix_tool("sh").into(), args: vec!["-c".into(), script.clone()], env: Vec::new(), unset: Vec::new(), dialect: Box::new(Echo) }, PathBuf::from("/"), "Mid-turn move".into()));
+
+        // Start turn 1 gated on `gate-1` and queue turn 2 gated on `gate-2`.
+        ask_with_pending(old_key, "first turn", None, None, None, recipe).unwrap();
+        ask_with_pending(old_key, "second turn", None, None, None, || bail!("reuses live copy")).unwrap();
+
+        // Move the session while turn 1 is still in flight; `heard` callbacks must resolve the
+        // moved open copy by its stable process id so both turns complete under `new_key`.
+        follow(old_key, new_key);
+        assert!(get(old_key).is_none());
+        assert!(get(new_key).is_some_and(|s| s.running));
+
+        std::fs::write(&gate1, "go").unwrap();
+        let after_first = wait_for(new_key, |s| s.turns.first().is_some_and(|t| t.done));
+        assert_eq!(after_first.turns[0].answer, "You asked: first turn");
+        assert!(after_first.running, "queued second turn must start under the new key");
+
+        std::fs::write(&gate2, "go").unwrap();
+        let done = wait_for(new_key, |s| !s.running);
+        assert_eq!(done.turns.iter().map(|t| t.answer.as_str()).collect::<Vec<_>>(), ["You asked: first turn", "You asked: second turn"]);
+
+        close(new_key);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -325,6 +325,8 @@ pub mod params {
         #[serde(skip_serializing_if = "String::is_empty")]
         pub key: String,
         pub pending_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub pending_instance: Option<i64>,
         pub held_id: String,
     }
 
@@ -1036,6 +1038,11 @@ pub struct Pending {
     /// don't know it show it as a call to allow, which comes to the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_to: Option<MoveAsk>,
+    /// Monotonic instance stamp for hosted ACP permissions/forms (`Permission::asked_at`), so
+    /// answering a question card or side reply rejects a replacement form that reused the same
+    /// connection-local JSON-RPC id (`form-1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<i64>,
     /// True when this prompt's questions cannot be answered by a free-text message (for example, a
     /// choices-only consent prompt or a structured MCP form with no companion free-text field):
     /// the UI omits "Use as answer" on held messages while keeping Discard.

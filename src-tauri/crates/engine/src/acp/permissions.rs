@@ -255,12 +255,14 @@ pub fn pending(key: &str) -> Option<Pending> {
 
 pub(super) fn pending_of(p: &Permission) -> Pending {
     if let Some(form) = &p.form {
-        return form.pending(&p.tool_call);
+        let mut out = form.pending(&p.tool_call);
+        out.instance = Some(p.asked_at);
+        return out;
     }
     let always = pick(p, Answer::Always).ok();
     // What a plan's Always does is the agent's to say, in its own words.
     let always_rule = always.filter(|_| p.plan).map(|o| format!("Approves the plan and keeps the conversation, as its agent's “{}”.", o.name.trim()));
-    Pending { id: p.tool_call.clone(), label: p.label.clone(), input: p.input.clone(), always: always.is_some(), no_once: pick(p, Answer::Allow).is_err(), plan: p.plan, always_rule, ..Pending::default() }
+    Pending { id: p.tool_call.clone(), label: p.label.clone(), input: p.input.clone(), always: always.is_some(), no_once: pick(p, Answer::Allow).is_err(), plan: p.plan, always_rule, instance: Some(p.asked_at), ..Pending::default() }
 }
 
 /// Answers the permission request for tool call `id` with the option its agent offered for that
@@ -300,12 +302,21 @@ pub fn answer_form(key: &str, id: &str, answers: &Value) -> Result<String> {
 /// it, and says whether it was a form. The request stays waiting until the reply is written, so
 /// one that couldn't be is answered again.
 pub(super) fn reply_to(key: &str, id: &str, reply: impl FnOnce(&Permission) -> Result<Value>) -> Result<bool> {
+    reply_to_instance(key, id, None, reply)
+}
+
+/// Like `reply_to`, validating `expected_instance` (`Permission::asked_at`) under the `state()`
+/// lock before claiming `p.answering` so a replacement adapter reusing `form-1` is never answered
+/// with a stale reply.
+pub(super) fn reply_to_instance(key: &str, id: &str, expected_instance: Option<i64>, reply: impl FnOnce(&Permission) -> Result<Value>) -> Result<bool> {
     check_not_handing_over()?;
     let (ag, rpc, value, form, began) = {
         let mut guard = state();
         let st = &mut *guard;
         let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-        let Some(p) = h.permissions.iter_mut().find(|p| p.tool_call == id) else { bail!("It isn't waiting on that any more.") };
+        let Some(p) = h.permissions.iter_mut().find(|p| p.tool_call == id && expected_instance.is_none_or(|inst| p.asked_at == inst)) else {
+            bail!("It isn't waiting on that any more.");
+        };
         if p.answering {
             bail!("It's still answering that.");
         }
