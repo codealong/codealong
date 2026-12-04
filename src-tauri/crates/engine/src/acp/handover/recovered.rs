@@ -241,22 +241,48 @@ pub(in crate::acp) fn set_on_idle_recheck_hook(key: String, hook: Option<Box<dyn
     }
 }
 
+#[cfg(test)]
+static AFTER_IDLE_RECHECK_EVAL_HOOK: OnceLock<Mutex<HashMap<String, Box<dyn FnOnce() + Send>>>> = OnceLock::new();
+
+#[cfg(test)]
+pub(in crate::acp) fn set_after_idle_recheck_eval_hook(key: String, hook: Option<Box<dyn FnOnce() + Send>>) {
+    let mut map = AFTER_IDLE_RECHECK_EVAL_HOOK
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match hook {
+        Some(h) => {
+            map.insert(key, h);
+        }
+        None => {
+            map.remove(&key);
+        }
+    }
+}
+
 /// Coalesces off-reader idle-dispatch re-evaluations by session key through `throttle::background`
-/// so repeated permission withdrawals never spawn unbounded OS threads, never rescan unrelated
-/// sibling sessions, keep the active key recoverable until completion, and re-kick remaining keys
-/// with bounded retry if a worker panics or fails to spawn.
+/// so repeated permission withdrawals never spawn unbounded OS threads, never drop a wake arriving
+/// while the active key is being evaluated, bound panic retries per key (never starving unrelated
+/// keys behind a panicking key), and keep the active key recoverable until completion.
 pub(in crate::acp) fn schedule_idle_recheck(key: String) {
+    struct RecheckEntry {
+        key: String,
+        retries: u8,
+        recheck: bool,
+    }
     struct RecheckQueue {
-        keys: Vec<(String, u8)>,
+        active: Option<RecheckEntry>,
+        pending: std::collections::VecDeque<RecheckEntry>,
         running: bool,
     }
     static QUEUE: OnceLock<Mutex<RecheckQueue>> = OnceLock::new();
     const MAX_RETRIES: u8 = 1;
+    const MAX_SPAWN_FAILS: u8 = 2;
 
-    fn kick(q: &'static Mutex<RecheckQueue>, spawn_budget: u8) {
+    fn kick(q: &'static Mutex<RecheckQueue>, spawn_fails_left: u8) {
         let should_spawn = {
             let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
-            if g.running || g.keys.is_empty() {
+            if g.running || g.pending.is_empty() {
                 false
             } else {
                 g.running = true;
@@ -271,8 +297,12 @@ pub(in crate::acp) fn schedule_idle_recheck(key: String) {
             move || loop {
                 let next = {
                     let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
-                    match g.keys.first() {
-                        Some((k, _)) => k.clone(),
+                    match g.pending.pop_front() {
+                        Some(entry) => {
+                            let k = entry.key.clone();
+                            g.active = Some(entry);
+                            k
+                        }
                         None => {
                             g.running = false;
                             return;
@@ -287,41 +317,55 @@ pub(in crate::acp) fn schedule_idle_recheck(key: String) {
                     f();
                 }
                 on_close_finished(&next);
+                #[cfg(test)]
+                if let Some(f) = AFTER_IDLE_RECHECK_EVAL_HOOK
+                    .get()
+                    .and_then(|m| m.lock().unwrap_or_else(|e| e.into_inner()).remove(&next))
+                {
+                    f();
+                }
                 let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
-                if g.keys.first().is_some_and(|(k, _)| k == &next) {
-                    g.keys.remove(0);
+                if let Some(entry) = g.active.take() {
+                    if entry.recheck {
+                        g.pending.push_back(RecheckEntry { key: entry.key, retries: 0, recheck: false });
+                    }
                 }
             },
             move |res| {
                 if res.is_none() {
-                    let retry_more = {
+                    let (retry_more, next_budget) = {
                         let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some((_, attempts)) = g.keys.first_mut() {
-                            if *attempts < MAX_RETRIES {
-                                *attempts += 1;
-                            } else {
-                                g.keys.remove(0);
+                        let next_budget = if let Some(mut entry) = g.active.take() {
+                            if entry.retries < MAX_RETRIES {
+                                entry.retries += 1;
+                                entry.recheck = false;
+                                g.pending.push_front(entry);
                             }
-                        }
+                            MAX_SPAWN_FAILS
+                        } else {
+                            spawn_fails_left.saturating_sub(1)
+                        };
                         g.running = false;
-                        !g.keys.is_empty()
+                        (!g.pending.is_empty(), next_budget)
                     };
-                    if retry_more && spawn_budget > 0 {
-                        kick(q, spawn_budget - 1);
+                    if retry_more && next_budget > 0 {
+                        kick(q, next_budget);
                     }
                 }
             },
         );
     }
 
-    let q = QUEUE.get_or_init(|| Mutex::new(RecheckQueue { keys: Vec::new(), running: false }));
+    let q = QUEUE.get_or_init(|| Mutex::new(RecheckQueue { active: None, pending: std::collections::VecDeque::new(), running: false }));
     {
         let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
-        if !g.keys.iter().any(|(k, _)| k == &key) {
-            g.keys.push((key, 0));
+        if let Some(active) = g.active.as_mut().filter(|e| e.key == key) {
+            active.recheck = true;
+        } else if !g.pending.iter().any(|e| e.key == key) {
+            g.pending.push_back(RecheckEntry { key, retries: 0, recheck: false });
         }
     }
-    kick(q, 2);
+    kick(q, MAX_SPAWN_FAILS);
 }
 
 /// Transitions `key`'s dispatch record to `DispatchPhase::Waiting` while holding `state()`
@@ -827,6 +871,21 @@ fn detach_running_turn(h: &mut Hosted, turn: Claim, waiting: bool, verified: boo
     (false, mark, false, false)
 }
 
+fn detach_queue_disposition(key: &str, h: &mut Hosted, stopped_before_send: bool, keep_work: bool) -> bool {
+    if stopped_before_send {
+        let disp = if keep_work { queue::UnwrittenDisposition::Repark } else { queue::UnwrittenDisposition::ReturnAll };
+        return queue::dispose_unwritten_prompt_locked(key, h, disp).0;
+    }
+    if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.is_none()) {
+        h.starting_prompt = None;
+    }
+    if keep_work {
+        !h.queue.is_empty() || !h.priority_next.is_empty()
+    } else {
+        queue::return_waiting(h).0
+    }
+}
+
 fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, preserve_cut_queue: bool) -> DetachOutcome {
     let was_autonomous = claim.was_autonomous || h.autonomous_busy || has_out_of_turn_permission(h);
     let phase = if claim.phase == Phase::Idle { h.phase() } else { claim.phase };
@@ -884,14 +943,7 @@ fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, 
     } else {
         DetachDisposition::FallbackToPreDetach
     };
-    if !keep_work && stopped_before_send {
-        queue_changed |= queue::return_all(h).0;
-    } else {
-        if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.is_none()) {
-            h.starting_prompt = None;
-        }
-        queue_changed |= if keep_work { !h.queue.is_empty() || !h.priority_next.is_empty() } else { queue::return_waiting(h).0 };
-    }
+    queue_changed |= detach_queue_disposition(&claim.key, h, stopped_before_send, keep_work);
     if phase != Phase::PromptTurn && disposition == DetachDisposition::Suppress {
         if let Some(sc) = h.steering.take_if(|s| !s.written && !s.superseded) {
             queue::return_from(&mut h.returned, vec![sc.msg]);
@@ -1415,9 +1467,27 @@ pub(in crate::acp) fn on_close_finished(key: &str) {
         (action, close)
     };
     if let Some((ag, id)) = deferred_close {
-        if let Err(e) = crate::acp::release::finish_close(&ag, key, &id) {
-            eprintln!("codealong: couldn't close {key} after blocker cleared: {e:#}");
-        }
+        let pending = Arc::new(Mutex::new(Some((ag, key.to_string(), id))));
+        let pending_w = Arc::clone(&pending);
+        crate::throttle::background(
+            "codealong-acp-deferred-close",
+            move || {
+                if let Some((ag, k, id)) = pending_w.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    if let Err(e) = crate::acp::release::finish_close(&ag, &k, &id) {
+                        eprintln!("codealong: couldn't close {k} after blocker cleared: {e:#}");
+                    }
+                }
+            },
+            move |res| {
+                if res.is_none() {
+                    if let Some((ag, k, id)) = pending.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        if let Err(e) = crate::acp::release::finish_close(&ag, &k, &id) {
+                            eprintln!("codealong: couldn't close {k} after blocker cleared: {e:#}");
+                        }
+                    }
+                }
+            },
+        );
     } else {
         execute_idle_action(action);
     }
@@ -1433,7 +1503,7 @@ fn default_account_lookup(key: &str, acct: &str) -> anyhow::Result<crate::config
 }
 
 enum ClaimedWork {
-    Prompt(HeldPrompt),
+    Prompt(HeldPrompt, Vec<HeldPrompt>),
     SwitchOnly { id: String, cwd: String, already_loaded: bool, turn: Claim },
 }
 
@@ -1540,9 +1610,9 @@ fn claim_cold_work(
         {
             return None;
         }
-        if let Some((msg, priority)) = queue::take_next_prompt(h) {
+        if let Some((msg, parts, priority)) = queue::take_next_prompt(h) {
             h.steering = Some(crate::acp::steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()).with_priority(priority));
-            Some(ClaimedWork::Prompt(msg))
+            Some(ClaimedWork::Prompt(msg, parts))
         } else if h.pending_model.is_some() || h.pending_effort.is_some() {
             let already_loaded = h.loaded && is_alive;
             if !already_loaded {
@@ -1570,7 +1640,7 @@ fn claim_cold_work(
         if let Some(d) = map.get_mut(key) {
             let turn = match w {
                 ClaimedWork::SwitchOnly { turn, .. } => Some(turn.clone()),
-                ClaimedWork::Prompt(_) => None,
+                ClaimedWork::Prompt(..) => None,
             };
             d.phase = DispatchPhase::Running { worker_id, in_flight: true, turn };
         }
@@ -1653,8 +1723,8 @@ fn spawn_cold_worker(spec: LaunchSpec) {
             ClaimedWork::SwitchOnly { id, cwd, already_loaded, turn } => {
                 crate::acp::options::apply_recovered_switch_only(&acct_cfg, &key, &id, &cwd, already_loaded, turn, expected_cancel_gen, expected_queue_gen);
             }
-            ClaimedWork::Prompt(msg) => {
-                if let Err(e) = crate::acp::send_held(&acct_cfg, &key, msg.clone(), expected_cancel_gen, None) {
+            ClaimedWork::Prompt(msg, parts) => {
+                if let Err(e) = crate::acp::send_held_parts(&acct_cfg, &key, msg.clone(), parts, expected_cancel_gen, None) {
                     handle_cold_prompt_error(&key, &account, expected_cancel_gen, expected_queue_gen, msg, e);
                 } else if let Some(f) = retry_lookup {
                     // Restore only the dynamic test lookup closure (never a frozen `AccountCfg`)

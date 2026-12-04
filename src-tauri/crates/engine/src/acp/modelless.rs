@@ -73,6 +73,7 @@ pub(super) fn listed_again_for(ag: &Agent, key: &str, id: &str, options: Value, 
     }
     match set_config_for(ag, key, id, options.clone(), &config_id, &mode, gate, SwitchSlotKind::ModeRefresh) {
         Ok(ConfigApply::Applied(next, seq)) => ConfigApply::Applied(next, seq),
+        Ok(ConfigApply::ModeStale) => ConfigApply::ModeStale,
         Ok(ConfigApply::Stale) => ConfigApply::Stale,
         Err(_) => ConfigApply::Applied(options, 0),
     }
@@ -83,51 +84,71 @@ pub(super) fn listed_again_for(ag: &Agent, key: &str, id: &str, options: Value, 
 /// model it was asked to start on, else the one its agent says it's on. While the agent still
 /// lists none, the prompt goes as it is, and the agent's answer says why it can't run.
 pub(super) fn ready_model(ag: &Agent, key: &str, id: &str, turn: &Claim) {
-    let Some((options, asked, owner, snap_mode_gen)) = state()
-        .sessions
-        .get(key)
-        .filter(|h| h.no_model.is_some() || lists_no_model(&h.options))
-        .map(|h| {
-            (
-                h.options.clone(),
-                h.no_model.as_ref().and_then(|n| n.asked.clone()),
-                std::sync::Arc::clone(&h.config_owner.0),
-                h.config_owner.0.mode_gen(),
-            )
-        })
-    else {
-        return;
-    };
-    let gate = SwitchGate::Turn(turn, &owner, snap_mode_gen);
-    let ConfigApply::Applied(options, _) = listed_again_for(ag, key, id, options, &gate) else { return };
-    if lists_no_model(&options) {
+    for _ in 0..4 {
+        let Some((options, asked, owner, snap_mode_gen)) = state()
+            .sessions
+            .get(key)
+            .filter(|h| h.no_model.is_some() || lists_no_model(&h.options))
+            .map(|h| {
+                (
+                    h.options.clone(),
+                    h.no_model.as_ref().and_then(|n| n.asked.clone()),
+                    std::sync::Arc::clone(&h.config_owner.0),
+                    h.config_owner.0.mode_gen(),
+                )
+            })
+        else {
+            return;
+        };
+        let gate = SwitchGate::Turn(turn, &owner, snap_mode_gen);
+        let options = match listed_again_for(ag, key, id, options, &gate) {
+            ConfigApply::Applied(v, _) => v,
+            ConfigApply::ModeStale => {
+                if owner.wait_mode_idle(super::REQUEST_TIMEOUT) {
+                    continue;
+                }
+                return;
+            }
+            ConfigApply::Stale => return,
+        };
+        if lists_no_model(&options) {
+            return;
+        }
+        let on = current_option(&options, "model");
+        let mut chosen = None;
+        let mut retry_mode = false;
+        for m in asked.into_iter().chain(on) {
+            match set_model_for(ag, key, id, options.clone(), &m, &gate) {
+                Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
+                    chosen = Some((next, seq));
+                    break;
+                }
+                Ok(ModelApply::PartialErr(_, confirmed, seq)) => {
+                    chosen = Some((confirmed, seq));
+                    break;
+                }
+                Ok(ModelApply::ModeStale) => {
+                    retry_mode = true;
+                    break;
+                }
+                Ok(ModelApply::Stale) => return,
+                Ok(ModelApply::NotOffered(_)) | Err(_) => {}
+            }
+        }
+        if retry_mode {
+            if owner.wait_mode_idle(super::REQUEST_TIMEOUT) {
+                continue;
+            }
+            return;
+        }
+        let Some((next, seq)) = chosen else { return };
+        set(key, |h| {
+            if std::sync::Arc::ptr_eq(&h.config_owner.0, &owner) && owner.is_alive() && h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+                super::options::merge_into_hosted(h, next, seq, super::options::OptionSlots::All);
+                h.no_model = None;
+            }
+        });
+        notify(Change::Board);
         return;
     }
-    let on = current_option(&options, "model");
-    let mut chosen = None;
-    for m in asked.into_iter().chain(on) {
-        match set_model_for(ag, key, id, options.clone(), &m, &gate) {
-            Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
-                chosen = Some((next, seq));
-                break;
-            }
-            Ok(ModelApply::PartialErr(_, confirmed, seq)) => {
-                chosen = Some((confirmed, seq));
-                break;
-            }
-            Ok(ModelApply::Stale) => return,
-            Ok(ModelApply::NotOffered(_)) | Err(_) => {}
-        }
-    }
-    let Some((next, seq)) = chosen else { return };
-    set(key, |h| {
-        if std::sync::Arc::ptr_eq(&h.config_owner.0, &owner) && h.turn.as_ref().is_some_and(|t| t.is(turn)) {
-            if seq >= h.applied_switch_seq {
-                h.options = next;
-                h.applied_switch_seq = seq;
-            }
-            h.no_model = None;
-        }
-    });
-    notify(Change::Board);
 }

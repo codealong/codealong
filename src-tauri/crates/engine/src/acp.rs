@@ -56,7 +56,7 @@ use modelless::{no_model, ready_model, NoModel};
 use modelless::lists_no_model;
 pub use options::{mode_state, switch, switch_mode, Switched};
 use handover::let_go;
-use options::{apply_queued_switch, current_option, offered_option, set_config, tune, with_current};
+use options::{apply_queued_switch, current_option, offered_option, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
 pub use permissions::{answer, answer_form, form_instance, pending};
@@ -191,16 +191,19 @@ struct Hosted {
     /// Unsent user prompts returned to the reply box when a turn stopped or failed (`acp/queue.rs`).
     returned: Vec<QueuedMessage>,
     /// Model and effort switches requested while a turn ran, applied once it ends, plus per-instance
-    /// config owner (`config_owner`, `applied_switch_seq`) and in-flight idle targets (`options.rs`).
+    /// config owner (`config_owner`, `applied_seq`) and in-flight idle targets (`options.rs`).
     pending_model: Option<String>,
     pending_effort: Option<String>,
+    pending_model_seq: u64,
+    pending_effort_seq: u64,
     config_owner: options::ConfigOwnerGuard,
-    applied_switch_seq: u64,
+    applied_seq: options::SlotSeq,
     idle_switch_target: (Option<(u64, String)>, Option<(u64, String)>),
     /// Idle switches claimed by `Begin::Start` (before prompt), last succeeded per-slot switch
     /// targets retained across multi-batch handovers, queued after-prompt switches, whether a
     /// switch RPC is active, and this session's explicit worker phase.
     inherited_switch: (Option<String>, Option<String>),
+    inherited_switch_seq: (u64, u64),
     succeeded_switch: (Option<String>, Option<String>),
     after_prompt_switch: Option<options::AfterPromptSwitch>,
     inherited_applying: bool,
@@ -268,7 +271,7 @@ impl Hosted {
     }
     pub(in crate::acp) fn in_prompt_turn(&self) -> bool { self.phase() == Phase::PromptTurn && self.turn.as_ref().is_some_and(Claim::is_active_prompt) }
     pub(in crate::acp) fn sync_prompt_blocked(&self) { if let Some(t) = &self.turn { t.set_blocked(self.autonomous_busy || !self.permissions.is_empty()); } }
-    pub(in crate::acp) fn reset_config_owner(&mut self) { self.config_owner = Default::default(); self.applied_switch_seq = 0; self.idle_switch_target = (None, None); }
+    pub(in crate::acp) fn reset_config_owner(&mut self) { self.config_owner = Default::default(); self.applied_seq = Default::default(); self.idle_switch_target = (None, None); }
     #[cfg(test)]
     pub(in crate::acp) fn is_switch_worker(&self) -> bool { self.phase() == Phase::SwitchWorker }
     pub(in crate::acp) fn set_phase(&mut self, phase: Phase) {
@@ -325,9 +328,13 @@ impl Claim {
     }
     #[cfg(test)]
     fn send(&self) -> bool { self.try_send(false) }
-    /// Stops the turn before its prompt is written: false when sent, stopped, or parked already.
+    /// Stops the turn before its prompt is written (whether `WAITING` or `PARKED`): false once sent/stopped.
     fn stop(&self) -> bool {
-        self.cas(|v| ((v & !Self::FLAGS) == Self::WAITING).then_some(Self::STOPPED)).is_some()
+        self.cas(|v| matches!(v & !Self::FLAGS, Self::WAITING | Self::PARKED).then_some(Self::STOPPED)).is_some()
+    }
+    /// Atomically claims a `PARKED` unwritten prompt for repark so Stop, Detach, and Repark never race.
+    fn take_parked(&self) -> bool {
+        self.cas(|v| ((v & !Self::FLAGS) == Self::PARKED).then_some(Self::STOPPED)).is_some()
     }
 
     fn mark_cancelled(&self) { self.cas(|v| (v & !Self::FLAGS == Self::SENT).then_some(Self::CANCELLED | (v & Self::FLAGS))); }
@@ -689,18 +696,7 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
         if h.replaying {
             return;
         }
-        // Its options as the agent changes them itself: claude-agent-acp switches the mode as a
-        // plan is approved ("Yes, and use auto mode"), or from auto when the model doesn't take it.
-        let options = match kind {
-            "config_option_update" => u.get("configOptions").cloned(),
-            "current_mode_update" => u.get("currentModeId").and_then(Value::as_str).and_then(|m| with_current(&h.options, "mode", m)),
-            _ => None,
-        };
-        if let Some(options) = options {
-            let bumps_mode = kind == "current_mode_update" || current_option(&options, "mode") != current_option(&h.options, "mode");
-            let seq = h.config_owner.0.advance_for_notification(bumps_mode);
-            h.options = options;
-            h.applied_switch_seq = h.applied_switch_seq.max(seq);
+        if options::on_options_notification(h, kind, u) {
             drop(st);
             notify(Change::Board);
             return;
@@ -943,20 +939,15 @@ fn adopt_inner(
         let kept = rollback_adopt(&key, had_prior, turn.as_ref(), was, &e);
         return Err((e, kept));
     }
-    let loaded = match load(&ag, &key, id, &cwd_s) {
+    let (_, load_meta) = match load_with_meta(&ag, &key, id, &cwd_s, model) {
         Ok(r) => r,
         Err(e) => { let kept = rollback_adopt(&key, had_prior, turn.as_ref(), was, &e); return Err((e, kept)); }
     };
     if turn.as_ref().is_some_and(Claim::stopped) { return Err((anyhow!("Stopped before it was sent."), true)); }
-    let options = match tune(&ag, id, &loaded, model, effort) {
-        Ok(o) => o,
-        Err(e) => {
-            if let Some(turn) = &turn { abandon(&key, turn, was, &e); }
-            return Err((e, true));
-        }
-    };
-    let no_model = no_model(&options, model);
-    set(&key, |h| (h.options, h.no_model) = (options, no_model));
+    if let Err(e) = options::tune_adopted(&ag, &key, id, load_meta, turn.as_ref(), model, effort) {
+        if let Some(turn) = &turn { abandon(&key, turn, was, &e); }
+        return Err((e, true));
+    }
     if let Some(turn) = turn {
         match queue::seed_starting_prompt(&key, &turn, prompt, author, true) {
             Ok(true) => {
@@ -1153,8 +1144,11 @@ pub fn send_as(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, a
 /// arrives for a now-idle session, keeping it in `Hosted::starting_prompt` so Stop or write
 /// failure before `session/prompt` hits the pipe recovers it automatically.
 fn send_held(a: &AccountCfg, key: &str, msg: HeldPrompt, expected_cancel_gen: u64, fallback: Option<&Path>) -> Result<crate::send::Sent> {
+    send_held_parts(a, key, msg, Vec::new(), expected_cancel_gen, fallback)
+}
+fn send_held_parts(a: &AccountCfg, key: &str, msg: HeldPrompt, parts: Vec<HeldPrompt>, expected_cancel_gen: u64, fallback: Option<&Path>) -> Result<crate::send::Sent> {
     let (text, author) = (msg.text.clone(), msg.author);
-    send_inner(a, key, &text, fallback, author, Some((msg, expected_cancel_gen)))
+    send_inner(a, key, &text, fallback, author, Some((msg, parts, expected_cancel_gen)))
 }
 
 /// Atomically claims a cut-off turn (`cut_at`) on a hosted session and starts carrying it on,
@@ -1167,14 +1161,14 @@ pub fn carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, 
 /// that the caller should enqueue behind the running turn (`Begin::Queue`), or declining a
 /// stale/concurrent Carry on (`Begin::AlreadyGoing`).
 #[allow(clippy::too_many_arguments)]
-fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Option<QueueAuthor>, handing_over: bool, held: &mut Option<(HeldPrompt, u64)>, cut_at: Option<i64>, live_only: bool) -> Result<Begin> {
+fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Option<QueueAuthor>, handing_over: bool, held: &mut Option<(HeldPrompt, Vec<HeldPrompt>, u64)>, cut_at: Option<i64>, live_only: bool) -> Result<Begin> {
     handover::check_send_allowed(&a.name, key, handing_over, held.is_some(), cut_at.is_some())?;
     let alive = alive(st, &a.name);
     let leased = alive.then(|| st.agents.get(&a.name).filter(|ag| ag.client.is_writable()).map(Agent::lease)).flatten();
     let Some(h) = st.sessions.get_mut(key) else { return if live_only { Ok(Begin::Stopped) } else { Err(anyhow!("Codealong doesn't run that session.")) }; };
     if h.teardown.is_active() { return if live_only { Ok(Begin::Stopped) } else { Err(anyhow!("It's being archived.")) }; }
     if live_only && !(h.loaded && leased.is_some()) { return Ok(Begin::Stopped); }
-    if held.as_ref().is_some_and(|(_, cancel_gen)| h.cancel_gen != *cancel_gen) { bail!("Its turn was stopped, so nothing was sent."); }
+    if held.as_ref().is_some_and(|(_, _, cancel_gen)| h.cancel_gen != *cancel_gen) { bail!("Its turn was stopped, so nothing was sent."); }
     if held.is_some() && steer::take_superseded_held(h) { return Ok(Begin::Superseded); }
     if let Some(at) = cut_at {
         // Match the current unrecovered cut by exact identity: either `h.cut_off` (turn start),
@@ -1209,12 +1203,13 @@ fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Opti
     let was_shown = h.cut_off_shown;
     let prior_cut = h.cut_off;
     let carried_switch_err = h.turn_switch_err.take();
-    (h.inherited_switch, h.inherited_applying, h.dispatch_idle) = ((h.pending_model.take(), h.pending_effort.take()), false, false);
+    (h.inherited_switch, h.inherited_switch_seq, h.inherited_applying, h.dispatch_idle) =
+        ((h.pending_model.take(), h.pending_effort.take()), (std::mem::take(&mut h.pending_model_seq), std::mem::take(&mut h.pending_effort_seq)), false, false);
     let turn = begin(h);
     h.turn_switch_err = carried_switch_err;
-    if let Some((msg, _)) = held.take() {
+    if let Some((msg, parts, _)) = held.take() {
         let (deferred_returned, priority) = h.steering.take().map(|s| (s.deferred_returned, s.priority)).unwrap_or_default();
-        h.starting_prompt = Some(queue::StartingPrompt { deferred_returned, priority, held: true, ..queue::StartingPrompt::new(msg, Some(turn.clone())) });
+        h.starting_prompt = Some(queue::StartingPrompt { deferred_returned, priority, held: true, parts, ..queue::StartingPrompt::new(msg, Some(turn.clone())) });
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
     if let Some(at) = cut_at {
@@ -1230,14 +1225,14 @@ fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Opti
     Ok(Begin::Start(h.id.clone(), h.cwd.clone(), leased, was, was_claimed, was_shown, turn))
 }
 
-fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, held: Option<(HeldPrompt, u64)>) -> Result<crate::send::Sent> {
+fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, held: Option<(HeldPrompt, Vec<HeldPrompt>, u64)>) -> Result<crate::send::Sent> {
     match send_or_carry_on(a, key, text, fallback, author, held, None, false, None)? {
         Some(CarriedOn::Sent(s)) => Ok(s),
         _ => unreachable!("normal sends queue instead of returning AlreadyGoing or Stopped"),
     }
 }
 
-fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<(HeldPrompt, u64)>, cut_at: Option<i64>, live_only: bool, pre_commit: Option<&dyn Fn() -> bool>) -> Result<Option<CarriedOn>> {
+fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<(HeldPrompt, Vec<HeldPrompt>, u64)>, cut_at: Option<i64>, live_only: bool, pre_commit: Option<&dyn Fn() -> bool>) -> Result<Option<CarriedOn>> {
     in_app()?;
     if !live_only { retire_if_stale(&a.name); }
     let (id, cwd, leased, was, was_claimed, was_shown, turn) = loop {
@@ -1259,7 +1254,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             Begin::Queue if pre_commit.is_some() => return Ok(None),
             Begin::Queue => {}
         }
-        if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _)| m))? {
+        if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _, _)| m))? {
             drop(sync);
             notify(Change::Board);
             return Ok(Some(CarriedOn::Sent(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) })));
@@ -1351,13 +1346,14 @@ impl Drop for Loading<'_> {
 /// Opens a session in the process: resumed where the agent can, else loaded from its history.
 /// Returns the agent's answer, which lists the session's config options.
 fn load(ag: &Agent, key: &str, id: &str, cwd: &str) -> Result<Value> {
-    let load_owner = state().sessions.get_mut(key).map(|h| { h.loading += 1; (Arc::clone(&h.config_owner.0), h.config_owner.0.next_write_seq()) });
-    let publish_opts = |h: &mut Hosted, options: Value| {
-        if load_owner.as_ref().is_none_or(|(o, seq)| Arc::ptr_eq(&h.config_owner.0, o) && *seq >= h.applied_switch_seq) {
-            if let Some((_, seq)) = &load_owner { h.applied_switch_seq = *seq; }
-            (h.no_model, h.options) = (h.no_model.take().or_else(|| no_model(&options, None)), options);
-        }
-    };
+    load_with_meta(ag, key, id, cwd, None).map(|(v, _)| v)
+}
+
+fn load_with_meta(ag: &Agent, key: &str, id: &str, cwd: &str, asked_model: Option<&str>) -> Result<(Value, Option<(Arc<options::ConfigOwner>, u64)>)> {
+    let load_owner = state().sessions.get_mut(key).map(|h| {
+        h.loading += 1;
+        (Arc::clone(&h.config_owner.0), h.config_owner.0.next_write_seq(), h.config_owner.0.mode_gen())
+    });
     let _loading = Loading::new(key);
     let params = session_params(ag, Path::new(cwd), Some(id));
     let missing_cwd = |e: anyhow::Error| {
@@ -1379,6 +1375,7 @@ fn load(ag: &Agent, key: &str, id: &str, cwd: &str) -> Result<Value> {
         bail!("{}'s agent can't pick a session up again.", ag.account);
     };
     let options = answer.get("configOptions").cloned().unwrap_or_default();
+    let base_meta = load_owner.as_ref().map(|(o, s, _)| (Arc::clone(o), *s));
     let (mut moved, mut persist) = (false, None);
     set(key, |h| {
         if h.cwd != cwd { h.cwd = cwd.to_string(); moved = true; }
@@ -1387,13 +1384,15 @@ fn load(ag: &Agent, key: &str, id: &str, cwd: &str) -> Result<Value> {
             (h.adopting, h.remembered) = (false, true);
             persist = release::harness_of(key).map(|harness| Remembered::new(harness, h.account.clone(), h.id.clone(), h.cwd.clone()));
         }
-        publish_opts(h, options);
+        options::publish_load_options(h, base_meta.as_ref(), options, asked_model);
     });
     if let Some(r) = persist { remember_for(key, r); } else if moved { note_cwd(key); }
-    let answer = start_mode(ag, id, answer)?;
+    let gate = load_owner.as_ref().map_or(options::SwitchGate::None, |(o, _, mg)| options::SwitchGate::StartupMode { owner: o, snap_mode_gen: *mg });
+    let (answer, mode_seq) = start_mode::start_mode_for(ag, key, id, answer, &gate)?;
+    let final_meta = load_owner.as_ref().map(|(o, s, _)| (Arc::clone(o), mode_seq.unwrap_or(*s)));
     let options = answer.get("configOptions").cloned().unwrap_or_default();
-    set(key, |h| { h.loaded = true; publish_opts(h, options); });
-    Ok(answer)
+    set(key, |h| { h.loaded = true; options::publish_load_options(h, final_meta.as_ref(), options, asked_model); });
+    Ok((answer, final_meta))
 }
 
 fn set(key: &str, f: impl FnOnce(&mut Hosted)) {
@@ -1652,13 +1651,13 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     if !owned { drop(ag); retire_if_stale(&account); return; }
                     options::take_pending_switch(&key, &turn)
                 };
-                if let Some((model, effort, prev_inherited, options)) = pending {
+                if let Some(pending) = pending {
                     if let Some(note) = remember::drain_failed_before_switch(&key, &turn, &r, cut, began) {
                         if pre_switch_queue_note.is_none() || note.contains("reply box") {
                             pre_switch_queue_note = Some(note);
                         }
                     }
-                    let _ = apply_queued_switch(&ag, &key, &id, &turn, model, effort, prev_inherited, options);
+                    let _ = apply_queued_switch(&ag, &key, &id, &turn, pending);
                     continue;
                 }
                 #[cfg(test)]
@@ -1822,7 +1821,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
         h.cut_off_shown = None;
         h.carry_on_aborted = false;
         h.cancel_gen = h.cancel_gen.wrapping_add(1);
-        let queue_changed = queue::return_all(h).0;
+        let queue_changed = queue::dispose_unwritten_prompt_locked(key, h, queue::UnwrittenDisposition::ReturnAll).0;
         h.not_cut_off = Some(h.not_cut_off.map_or(at, |was| was.max(at)));
         if stopped_cut.is_some() { h.unflushed_pause = Some((cancel_id, at)); }
         let asked = live_agent.filter(|_| h.autonomous_busy || !h.permissions.is_empty()).map(|ag| {
