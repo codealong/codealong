@@ -9,6 +9,7 @@
 
 import { Fragment, useState, type CSSProperties, type ReactNode } from 'react';
 import type { FacetId, FacetOption } from '../boardLists';
+import type { SideDashboards } from '../dashboards/useDashboardsView';
 import type { DeviceFilter } from '../devices';
 import { agoPhrase } from '../format';
 import type { Filter } from '../lanes';
@@ -28,7 +29,7 @@ export interface SideView {
   badge?: number;
   badgeTitle?: string;
   /** The keys that go to it (`mainKeys.ts` `VIEW_CHORDS`), one sign at a time: ⇧ ⌘ S. */
-  kbd: string[];
+  kbd?: string[];
 }
 
 export interface SideAge {
@@ -61,6 +62,76 @@ export interface SideBoard {
   kbd?: string[];
 }
 
+/** The Board view, and the project's boards under it: the one it shows, and New board while it shows. */
+function SideBoardsList({ v, p }: { v: SideView; p: SidebarProps }) {
+  // The project's boards go under the Board view, which is one of them, or none while there are none.
+  return (
+    <Fragment>
+      {/* The Board view's keys go to the board it shows: they're said beside that one. */}
+      <NavItem
+        icon={v.icon}
+        label={v.label}
+        count={v.count === '' || p.loading ? undefined : (v.count as number)}
+        kbd={p.board === null ? v.kbd : undefined}
+        active={p.view === 'board' && p.board === null}
+        title={keysIn('⌃Tab goes to the next view')}
+        onClick={() => p.onBoard(null)}
+        onContextMenu={() => p.onBoardMenu(null)}
+      />
+      {p.boards.map((b) => (
+        <NavItem
+          key={b.id}
+          className="ca-side-subboard"
+          label={b.name}
+          note={b.project}
+          count={b.count === '' || b.count == null || p.loading ? undefined : (b.count as number)}
+          kbd={b.kbd}
+          active={p.view === 'board' && p.board === b.id}
+          title={`${b.title}. Right-click for its settings`}
+          onClick={() => p.onBoard(b.id)}
+          onContextMenu={() => p.onBoardMenu(b.id)}
+        />
+      ))}
+      {p.view === 'board' && (
+        <button type="button" className="ca-nav ca-side-subboard ca-side-newboard" onClick={p.onNewBoard}>
+          <Icon name="plus" size={12} />
+          <span className="ca-nav-label">New board</span>
+        </button>
+      )}
+    </Fragment>
+  );
+}
+
+/** The Dashboards view, and the project's dashboards under it, as boards are under Board: each
+ *  with how many of its items are flagged for you, and saying when sections of it are out of date. */
+function SideDashboardsList({ v, d, active, loading }: { v: SideView; d: SideDashboards; active: boolean; loading: boolean }) {
+  return (
+    <Fragment>
+      <NavItem icon={v.icon} label={v.label} count={loading ? undefined : d.items.length} active={active && d.shown === null} title={keysIn('⌃Tab goes to the next view')} onClick={() => d.onPick(null)} onContextMenu={() => d.onMenu(null)} />
+      {d.items.map((x) => (
+        <NavItem
+          key={x.id}
+          className="ca-side-subboard"
+          label={x.name}
+          note={x.note}
+          badge={x.flagged || undefined}
+          badgeTitle={`${x.flagged} flagged for you`}
+          active={active && d.shown === x.id}
+          title={`${x.name}${x.stale ? `: ${x.stale} section${x.stale === 1 ? '' : 's'} out of date` : ''}. Right-click for its menu`}
+          onClick={() => d.onPick(x.id)}
+          onContextMenu={() => d.onMenu(x.id)}
+        />
+      ))}
+      {active && (
+        <button type="button" className="ca-nav ca-side-subboard ca-side-newboard" onClick={d.onNew}>
+          <Icon name="plus" size={12} />
+          <span className="ca-nav-label">New dashboard</span>
+        </button>
+      )}
+    </Fragment>
+  );
+}
+
 interface SidebarProps {
   collapsed: boolean;
   onExpand: () => void;
@@ -77,6 +148,8 @@ interface SidebarProps {
   /** A board's menu, or null for the Board view's. */
   onBoardMenu: (id: string | null) => void;
   onNewBoard: () => void;
+  /** The project's dashboards, under the Dashboards view while dashboards are on. */
+  dashboards?: SideDashboards | null;
   /** Linked devices; the device filter shows only with at least one. */
   devices: DevicesView | null | undefined;
   /** The devices picked: `here` for this one, the others by short id. */
@@ -146,43 +219,12 @@ function Open(p: SidebarProps) {
       <div className="ca-side-scroll">
         <div className="ca-label ca-side-label">View</div>
         {p.views.map((v) =>
-          v.id !== 'board' ? (
+          v.id === 'dashboards' && p.dashboards ? (
+            <SideDashboardsList key={v.id} v={v} d={p.dashboards} active={p.view === 'dashboards'} loading={p.loading} />
+          ) : v.id !== 'board' ? (
             <NavItem key={v.id} icon={v.icon} label={v.label} count={v.count === '' || p.loading ? undefined : (v.count as number)} badge={v.badge} badgeTitle={v.badgeTitle} kbd={v.kbd} active={p.view === v.id} title={keysIn('⌃Tab goes to the next view')} onClick={() => p.onView(v.id)} />
           ) : (
-            // The project's boards go under the Board view, which is one of them, or none while there are none.
-            <Fragment key={v.id}>
-              {/* The Board view's keys go to the board it shows: they're said beside that one. */}
-              <NavItem
-                icon={v.icon}
-                label={v.label}
-                count={v.count === '' || p.loading ? undefined : (v.count as number)}
-                kbd={p.board === null ? v.kbd : undefined}
-                active={p.view === 'board' && p.board === null}
-                title={keysIn('⌃Tab goes to the next view')}
-                onClick={() => p.onBoard(null)}
-                onContextMenu={() => p.onBoardMenu(null)}
-              />
-              {p.boards.map((b) => (
-                <NavItem
-                  key={b.id}
-                  className="ca-side-subboard"
-                  label={b.name}
-                  note={b.project}
-                  count={b.count === '' || b.count == null || p.loading ? undefined : (b.count as number)}
-                  kbd={b.kbd}
-                  active={p.view === 'board' && p.board === b.id}
-                  title={`${b.title}. Right-click for its settings`}
-                  onClick={() => p.onBoard(b.id)}
-                  onContextMenu={() => p.onBoardMenu(b.id)}
-                />
-              ))}
-              {p.view === 'board' && (
-                <button type="button" className="ca-nav ca-side-subboard ca-side-newboard" onClick={p.onNewBoard}>
-                  <Icon name="plus" size={12} />
-                  <span className="ca-nav-label">New board</span>
-                </button>
-              )}
-            </Fragment>
+            <SideBoardsList key={v.id} v={v} p={p} />
           ),
         )}
         {showDevices && p.devices && (
@@ -373,7 +415,7 @@ function Rail(p: SidebarProps) {
   return (
     <nav className="ca-rail" aria-label="Sidebar">
       {p.views.map((v) => (
-        <RailButton key={v.id} icon={v.icon} label={`${v.label} (${joinKeys(v.kbd)})${v.id === 'prs' && v.badge ? ` · ${v.badgeTitle}` : ''}`} active={p.view === v.id} badge={v.id === 'sessions' ? needs : v.badge} onClick={() => p.onView(v.id)} />
+        <RailButton key={v.id} icon={v.icon} label={`${v.label}${v.kbd ? ` (${joinKeys(v.kbd)})` : ''}${v.id === 'prs' && v.badge ? ` · ${v.badgeTitle}` : ''}`} active={p.view === v.id} badge={v.id === 'sessions' ? needs : v.badge} onClick={() => p.onView(v.id)} />
       ))}
       {showDevices && p.devices && (
         <>

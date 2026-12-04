@@ -247,6 +247,24 @@ Commands:
                 window works boards out. Boards are an experiment, off until your user
                 turns them on in Settings › Experimental (`[experimental] boards = true`
                 in config.toml); until then every board command says so and does nothing
+  dashboard     Dashboards, the app's Dashboards view: named pages in a project that
+                sessions, schedules and people keep up to date for your user to read. A
+                dashboard is a list of sections, each of one kind: headline numbers
+                (`stat`), items such as obligations, vulnerabilities or findings, a feed
+                of what happened (`log`), a note in Markdown, the sessions on one of the
+                project's boards (live), or a page you draw yourself in a sandboxed
+                frame (custom). `put` writes a section whole from JSON; `codealong
+                dashboard schema` says what each kind holds. Any session may write any
+                section: each keeps who wrote it and when, and its last 5 versions
+                (`history`, `undo`), and a write over another writer's section says
+                whose it replaced. Only `new` makes a dashboard, so make one only once
+                your user wants it. A dashboard's keeper (a bot or a schedule) is what
+                its Refresh wakes or runs. Name a dashboard by its id or its name: a
+                name in the project of the folder you're in or --project, or one only
+                one project has. Dashboards are an experiment, off until your user turns
+                them on in Settings › Experimental (`[experimental] dashboards = true`
+                in config.toml); until then every dashboard command says so and does
+                nothing
   listen        Listenings: a session that listens to a meeting. Codealong hears it on
                 this Mac (the microphone, what the Mac plays, or only some apps), writes
                 what's said to a transcript, a line for each thing said (`You` for the
@@ -6639,6 +6657,646 @@ Options:
       --project <PROJECT>
           The project, as the app names it, or `all` for All projects. Without it, the
           project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard
+
+```
+Dashboards, the app's Dashboards view: named pages in a project that sessions, schedules
+and people keep up to date for your user to read. A dashboard is a list of sections,
+each of one kind: headline numbers (`stat`), items such as obligations, vulnerabilities
+or findings, a feed of what happened (`log`), a note in Markdown, the sessions on one of
+the project's boards (live), or a page you draw yourself in a sandboxed frame (custom).
+`put` writes a section whole from JSON; `codealong dashboard schema` says what each kind
+holds. Any session may write any section: each keeps who wrote it and when, and its last
+5 versions (`history`, `undo`), and a write over another writer's section says whose it
+replaced. Only `new` makes a dashboard, so make one only once your user wants it. A
+dashboard's keeper (a bot or a schedule) is what its Refresh wakes or runs. Name a
+dashboard by its id or its name: a name in the project of the folder you're in or
+--project, or one only one project has. Dashboards are an experiment, off until your
+user turns them on in Settings › Experimental (`[experimental] dashboards = true` in
+config.toml); until then every dashboard command says so and does nothing
+
+Usage: codealong dashboard [OPTIONS] <COMMAND>
+
+Commands:
+  list     A project's dashboards, each with its id, its name, its keeper, how many
+           sections it has, how many of its items are flagged for your user, and how
+           many sections are stale. With --project all, every project's after its own,
+           as the app lists them under All projects
+  new      Make a dashboard in a project (the folder's, or --project; `all` for All
+           projects), with no sections yet. Only `new` makes one: every other command
+           turns down a name the project has no dashboard of. --bot or --schedule makes
+           that its keeper, which the app's Refresh wakes or runs. Prints its id
+  show     A dashboard's sections: each one's id, kind, title, who wrote it and when,
+           and whether it's stale. With --section, that section as JSON in the shape
+           `put` takes, to change and put back; with --json, the dashboard whole
+  put      Write a section whole, making it when it's new. Give it as JSON with --file
+           (a path, or - for stdin): a section as `show --section` prints it ({"title",
+           "width", "source", "staleAfter", "content": {"kind": …}}), or its content
+           alone ({"kind": "items", "items": […]}), or with --kind only what that kind
+           holds: a list of items, stats or entries, a note's Markdown, or a custom
+           section's HTML. `codealong dashboard schema` says what each kind holds.
+           Writing over a section another writer wrote says whose it replaced; `undo`
+           puts it back
+  stat     Set one headline number in a section of them, making the section when it's
+           new. Its value is shown as given (`7`, `98%`, `Dec 15`); one that's a number
+           is kept in a history the app draws beside it
+  log      Add an entry to a feed: what happened, now, as written by whoever runs this.
+           Makes the feed when it's new; a feed keeps its latest 200
+  remove   Take a section off a dashboard
+  undo     Put back a section's last version, or with --version one of `history`'s,
+           keeping what it holds now as a version (so `undo` again goes back to it)
+  history  A section's versions: what it holds now, then the earlier ones it keeps (its
+           last 5), each with who wrote it and when
+  order    The order of a dashboard's sections: the ones named first, in that order,
+           then the rest as they were
+  rename   Rename a dashboard
+  project  Move a dashboard to another project, or with `all` to All projects
+  keeper   Set what a dashboard's Refresh wakes or runs: a bot (--bot) or a schedule
+           (--schedule), or with --none nothing
+  delete   Delete a dashboard and every section of it
+  schema   What each kind of section holds, as JSON `put` takes, with an example of each
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard list
+
+```
+A project's dashboards, each with its id, its name, its keeper, how many sections it
+has, how many of its items are flagged for your user, and how many sections are stale.
+With --project all, every project's after its own, as the app lists them under All
+projects
+
+Usage: codealong dashboard list [OPTIONS]
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard new
+
+```
+Make a dashboard in a project (the folder's, or --project; `all` for All projects), with
+no sections yet. Only `new` makes one: every other command turns down a name the project
+has no dashboard of. --bot or --schedule makes that its keeper, which the app's Refresh
+wakes or runs. Prints its id
+
+Usage: codealong dashboard new [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --bot <BOT>
+          A bot its Refresh wakes: `bot:<slug>`, its slug, its name or its id
+
+      --table
+          Tables, even when piped
+
+      --schedule <SCHEDULE>
+          A schedule its Refresh runs now: its name or id
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard show
+
+```
+A dashboard's sections: each one's id, kind, title, who wrote it and when, and whether
+it's stale. With --section, that section as JSON in the shape `put` takes, to change and
+put back; with --json, the dashboard whole
+
+Usage: codealong dashboard show [OPTIONS] <DASHBOARD>
+
+Arguments:
+  <DASHBOARD>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --section <SECTION>
+          
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard put
+
+```
+Write a section whole, making it when it's new. Give it as JSON with --file (a path, or
+- for stdin): a section as `show --section` prints it ({"title", "width", "source",
+"staleAfter", "content": {"kind": …}}), or its content alone ({"kind": "items", "items":
+[…]}), or with --kind only what that kind holds: a list of items, stats or entries, a
+note's Markdown, or a custom section's HTML. `codealong dashboard schema` says what each
+kind holds. Writing over a section another writer wrote says whose it replaced; `undo`
+puts it back
+
+Usage: codealong dashboard put [OPTIONS] <DASHBOARD> <SECTION>
+
+Arguments:
+  <DASHBOARD>
+          
+
+  <SECTION>
+          The section's id: lowercase letters, digits and dashes (`vulnerabilities`)
+
+Options:
+      --file <FILE>
+          The section as JSON: a path, or - for stdin. A live section needs none
+
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --kind <KIND>
+          What --file holds is only what this kind of section lists or says
+          
+          [possible values: stats, items, feed, note, live, custom]
+
+      --table
+          Tables, even when piped
+
+      --title <TITLE>
+          
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --width <WIDTH>
+          [possible values: auto, full, half, third, two-thirds]
+
+      --source <SOURCE>
+          Where what it holds comes from, in a few words
+
+      --stale-after <STALE_AFTER>
+          How long it may go unwritten before it's stale: 26h, 8d
+
+      --group-by <GROUP_BY>
+          How an items section groups its items
+
+          Possible values:
+          - none:     In the order written
+          - due:      Overdue, the next 14 days, later, and no date
+          - severity
+          - status
+          - group:    By each item's own `group`, in the order they first come
+
+      --board <BOARD>
+          A live section's board, by its name or id
+
+      --since <SINCE>
+          A live section shows the sessions whose work moved on within this long: 7d
+
+      --data <DATA>
+          A custom section's data, as JSON: a path, or - for stdin
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## codealong dashboard stat
+
+```
+Set one headline number in a section of them, making the section when it's new. Its
+value is shown as given (`7`, `98%`, `Dec 15`); one that's a number is kept in a history
+the app draws beside it
+
+Usage: codealong dashboard stat [OPTIONS] <DASHBOARD> <SECTION> <LABEL> <VALUE>
+
+Arguments:
+  <DASHBOARD>
+          
+
+  <SECTION>
+          
+
+  <LABEL>
+          
+
+  <VALUE>
+          
+
+Options:
+      --id <ID>
+          Its id; made from its label without one, so the same label sets the same
+          number
+
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --tone <TONE>
+          [possible values: good, info, warn, bad]
+
+      --detail <DETAIL>
+          A line under it
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --link <LINK>
+          What a click opens: https://…, pr:owner/name#12, session:<key> or todo:<id>
+
+      --title <TITLE>
+          The section's title, when it's new or to change it
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard log
+
+```
+Add an entry to a feed: what happened, now, as written by whoever runs this. Makes the
+feed when it's new; a feed keeps its latest 200
+
+Usage: codealong dashboard log [OPTIONS] <DASHBOARD> <SECTION> <TEXT>
+
+Arguments:
+  <DASHBOARD>
+          
+
+  <SECTION>
+          
+
+  <TEXT>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --tone <TONE>
+          [possible values: good, info, warn, bad]
+
+      --link <LINK>
+          A link to go with it, any number: https://…, pr:owner/name#12, session:<key>
+          or todo:<id>
+
+      --table
+          Tables, even when piped
+
+      --title <TITLE>
+          The feed's title, when it's new or to change it
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard remove
+
+```
+Take a section off a dashboard
+
+Usage: codealong dashboard remove [OPTIONS] <DASHBOARD> <SECTION>
+
+Arguments:
+  <DASHBOARD>
+          
+
+  <SECTION>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard undo
+
+```
+Put back a section's last version, or with --version one of `history`'s, keeping what it
+holds now as a version (so `undo` again goes back to it)
+
+Usage: codealong dashboard undo [OPTIONS] <DASHBOARD> <SECTION>
+
+Arguments:
+  <DASHBOARD>
+          
+
+  <SECTION>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --version <VERSION>
+          The version to put back, as `history` numbers them
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard history
+
+```
+A section's versions: what it holds now, then the earlier ones it keeps (its last 5),
+each with who wrote it and when
+
+Usage: codealong dashboard history [OPTIONS] <DASHBOARD> <SECTION>
+
+Arguments:
+  <DASHBOARD>
+          
+
+  <SECTION>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard order
+
+```
+The order of a dashboard's sections: the ones named first, in that order, then the rest
+as they were
+
+Usage: codealong dashboard order [OPTIONS] <DASHBOARD> [SECTIONS]...
+
+Arguments:
+  <DASHBOARD>
+          
+
+  [SECTIONS]...
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard rename
+
+```
+Rename a dashboard
+
+Usage: codealong dashboard rename [OPTIONS] <DASHBOARD> <NAME>
+
+Arguments:
+  <DASHBOARD>
+          
+
+  <NAME>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard project
+
+```
+Move a dashboard to another project, or with `all` to All projects
+
+Usage: codealong dashboard project [OPTIONS] <DASHBOARD> <TO>
+
+Arguments:
+  <DASHBOARD>
+          
+
+  <TO>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard keeper
+
+```
+Set what a dashboard's Refresh wakes or runs: a bot (--bot) or a schedule (--schedule),
+or with --none nothing
+
+Usage: codealong dashboard keeper [OPTIONS] <DASHBOARD>
+
+Arguments:
+  <DASHBOARD>
+          
+
+Options:
+      --bot <BOT>
+          A bot its Refresh wakes: `bot:<slug>`, its slug, its name or its id
+
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --schedule <SCHEDULE>
+          A schedule its Refresh runs now: its name or id
+
+      --table
+          Tables, even when piped
+
+      --none
+          
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard delete
+
+```
+Delete a dashboard and every section of it
+
+Usage: codealong dashboard delete [OPTIONS] <DASHBOARD>
+
+Arguments:
+  <DASHBOARD>
+          
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --project <PROJECT>
+          The project, as the app names it, or `all` for All projects. Without it, the
+          project of the worktree the current folder is in
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong dashboard schema
+
+```
+What each kind of section holds, as JSON `put` takes, with an example of each
+
+Usage: codealong dashboard schema [OPTIONS]
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
 
       --table
           Tables, even when piped

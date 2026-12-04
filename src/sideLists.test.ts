@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FacetId, FacetOption } from './boardLists';
 import type { BoardDoc } from './boards/model';
-import { VIEWS, VIEWS_SANS_BOARDS } from './mainViews';
+import { VIEWS, viewsFor } from './mainViews';
 import { ageAppliesIn, listFiltersOf, pickNamesOf, sideBoardsOf, sideFacetsOf, sideFiltersOf, sideStatusesOf, sideViewsOf, viewSuggestionOf, type FiltersOn, type ViewCounts } from './sideLists';
 
 const counts: ViewCounts = { sessions: 12, todos: 4, schedules: 2, prs: 5, prsComing: false, requested: 0 };
@@ -31,7 +31,10 @@ describe('the sidebar’s views', () => {
       ['todo', 'Todo', 4],
       ['schedules', 'Schedules', 2],
       ['board', 'Board', ''],
+      ['dashboards', 'Dashboards', ''],
     ]);
+    // Dashboards has no keys of its own: ⌃Tab gets to it, and the sidebar counts its dashboards.
+    expect(views[5].kbd).toBeUndefined();
     expect(views[4].icon).toBe('layout-kanban');
     expect(views[4].kbd).toEqual(['⇧', '⌘', 'B']);
     expect(sideViewsOf(VIEWS, 'kanban', counts)[4].kbd).toEqual(['⇧', '⌘', 'K']);
@@ -39,7 +42,7 @@ describe('the sidebar’s views', () => {
   });
 
   it('has no Board view while boards are off', () => {
-    expect(sideViewsOf(VIEWS_SANS_BOARDS, 'kanban', counts).map((v) => v.id)).toEqual(['sessions', 'prs', 'todo', 'schedules']);
+    expect(sideViewsOf(viewsFor({ boards: false, dashboards: false }), 'kanban', counts).map((v) => v.id)).toEqual(['sessions', 'prs', 'todo', 'schedules']);
   });
 
   it('counts no PRs while GitHub’s are on their way and none is listed, and badges the ones that want your review', () => {
@@ -92,7 +95,7 @@ describe('what narrows a view', () => {
     ]);
   });
 
-  it('goes by age in every view but Todo, the canvas and Schedules', () => {
+  it('goes by age in every view but Todo, the canvas, Schedules and Dashboards', () => {
     expect(VIEWS.filter((v) => ageAppliesIn(v.id)).map((v) => v.id)).toEqual(['sessions', 'prs', 'kanban']);
   });
 

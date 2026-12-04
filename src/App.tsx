@@ -43,6 +43,7 @@ import { HarnessSchedulePanel, SchedulePanel } from './ui/SchedulePanel';
 import { scheduleOf } from './schedules';
 import { useBoardAsks } from './boards/useBoardAsks';
 import { useBoardEdits } from './boards/useBoardEdits';
+import { useDashboardsView } from './dashboards/useDashboardsView';
 import { useBoards } from './boards/useBoards';
 import { ThemeSwitch } from './ui/ThemeSwitch';
 import { StatusBar } from './ui/StatusBar';
@@ -80,6 +81,7 @@ import { useShownTerminal } from './useShownTerminal';
 import { useTodoView } from './useTodoView';
 import { MainBar } from './ui/MainBar';
 import { MainBoardList } from './ui/MainBoardList';
+import { DashboardsHost } from './ui/dashboards/DashboardsHost';
 import { MainDialogs } from './ui/MainDialogs';
 import { canvasBatchKeys, canvasPanelKind, MainPanel, type Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
@@ -117,7 +119,7 @@ export function App() {
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>([]);
   const deviceLanes = useDeviceLanes(devices, ahead);
   useObserve(engineBoard, devices);
-  const prefs = useMainPrefs(board ? !!board.experimental?.boards : null);
+  const prefs = useMainPrefs(board ? (board.experimental ?? {}) : null);
   const { view, views, setView, age, setAge, lastLayout, canvasMode, setCanvasMode, boardsOn } = prefs;
 
   const [bayFilter, setBayFilter] = useState<readonly Filter[]>([]);
@@ -401,6 +403,8 @@ export function App() {
     setArchivedUndo: toasts.setArchived,
     reveal,
   });
+  // The Dashboards view, and its dashboards in the sidebar (useDashboardsView.ts).
+  const dashView = useDashboardsView({ on: !!board?.experimental?.dashboards, view, setView, current, projects, board, boards: boards.all, subjects: lists.allSubjects, homes: allHomes, reveal, open, setToast, now });
 
   // The Todo view's picks and its box, and what's done to todos from here (useTodoView.ts).
   const todoView = useTodoView({
@@ -798,7 +802,7 @@ export function App() {
   const scheduleGroupActs = viewGroupActs(groupsHas, 'schedules', false, prefs.scheduleGroup, schedView.scheduleListed.grouped, groupPrefs, toggleIn(setOpenScheduleGroups));
 
   // The Board view with no board to show: nothing can be selected, so it has no panel.
-  const boardless = (view === 'kanban' || view === 'canvas') && !shownBoard;
+  const boardless = ((view === 'kanban' || view === 'canvas') && !shownBoard) || view === 'dashboards';
   const boardHidden = (view === 'kanban' || view === 'canvas') && prefs.boardPanelHidden;
   // Which panel is on the right, for its width: the view's own, or on the canvas the selected card's.
   const panelKind = panelKindOf(view, { boardless, boardPanelHidden: prefs.boardPanelHidden, scheduleSession: !!schedView.scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 ? 'agent' : selected?.kind });
@@ -911,6 +915,7 @@ export function App() {
           onBoard={(id) => (id ? boardEdits.showBoard(id) : setView(lastLayout))}
           onBoardMenu={(id) => boardEdits.boardMenu(id === null ? null : (boards.boards.find((b) => b.id === id) ?? null))}
           onNewBoard={() => boardEdits.setBoardEdit({ board: null })}
+          dashboards={board?.experimental?.dashboards ? dashView.side : null}
           devices={devices}
           deviceFilter={deviceFilter}
           onDevice={sidebar.toggleDevice}
@@ -949,7 +954,7 @@ export function App() {
           }
         />
         {prefs.sideCollapsed ? <span aria-hidden="true" /> : <Resizer panel="before" cssVar="--sidebar-w" onResize={prefs.setSidebarWidth} />}
-        <MainBoardList
+        {view === 'dashboards' ? <DashboardsHost v={dashView} /> : <MainBoardList
           boardRef={boardRef}
           listRef={listRef}
           searchRef={searchRef}
@@ -1012,7 +1017,7 @@ export function App() {
           setShowDoneTodos={setShowDoneTodos}
           showArchivedTodos={showArchivedTodos}
           setShowArchivedTodos={setShowArchivedTodos}
-        />
+        />}
         {/* Until the board is read, or the PRs view's PRs, the panel has nothing to show either: the board takes its room. */}
         {panelKind && !reading && <Resizer panel="after" cssVar="--panel-w" onResize={setPanelWidth[panelKind]} />}
         {!reading && !boardless && !boardHidden && (

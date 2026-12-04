@@ -34,6 +34,7 @@ pub mod barfeed;
 mod began;
 pub mod board;
 pub mod boards;
+pub mod dashboards;
 pub mod bots;
 mod boundary;
 pub mod build_info;

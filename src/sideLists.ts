@@ -46,7 +46,7 @@ export function sideViewsOf(views: readonly { id: View; label: string; icon: str
         label: board ? 'Board' : v.label,
         icon: v.icon,
         // The Board's keys are those of the layout a click on it shows: the one showing, else the last.
-        kbd: chordKeys(VIEW_CHORDS[board ? layoutShown : v.id]),
+        kbd: VIEW_CHORDS[board ? layoutShown : v.id] ? chordKeys(VIEW_CHORDS[board ? layoutShown : v.id]) : undefined,
         count:
           v.id === 'sessions'
             ? counts.sessions
@@ -54,7 +54,7 @@ export function sideViewsOf(views: readonly { id: View; label: string; icon: str
               ? counts.todos
               : v.id === 'schedules'
                 ? counts.schedules
-                : board
+                : board || v.id === 'dashboards'
                   ? ''
                   : counts.prsComing && counts.prs === 0
                     ? ''
@@ -93,9 +93,9 @@ export function sideStatusesOf(counts: { needs: number; unread: number; working:
   ];
 }
 
-/** Whether the sidebar's age filter narrows the view: not Todo, the canvas or Schedules. */
+/** Whether the sidebar's age filter narrows the view: not Todo, the canvas, Schedules or Dashboards. */
 export function ageAppliesIn(view: View): boolean {
-  return view !== 'todo' && view !== 'canvas' && view !== 'schedules';
+  return view !== 'todo' && view !== 'canvas' && view !== 'schedules' && view !== 'dashboards';
 }
 
 /** A facet the view offers, with its options and the picks among them. */

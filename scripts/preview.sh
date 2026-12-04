@@ -4,7 +4,7 @@
 #
 #   scripts/preview.sh [view] [project] [check.js]
 #
-#   view     sessions | prs | todo | schedules | kanban | map | canvas, bar for the floating bar, notch for the
+#   view     sessions | prs | todo | schedules | kanban | map | canvas | dashboards, bar for the floating bar, notch for the
 #            bar docked in the notch, peek for the bar's peek, kept for a session kept on the
 #            desktop (the peek's session, in a window of its size), side for the peek's
 #            session's side conversation popped out into a window of its own, terminal for a
@@ -94,6 +94,10 @@
 # some) in place of yours, "$lane:N" and "$session:N" as PREVIEW_TODOS has them, and times in
 # minutes from now (`nextIn`, a run's `atAgo`, a finished one's `finishedAgo`); its `harness`
 # list is the schedules the harnesses keep themselves.
+#
+# PREVIEW_DASHBOARDS=<file> turns `[experimental] dashboards` on and lists the dashboards in it
+# (scripts/preview/dashboards-sample.json has two in the made-up Mac's Northwind), every time in it
+# as minutes before now and every day as days from today (`+11d`); the view is `dashboards`.
 #
 # PREVIEW_CANVAS=<file> opens the Canvas view on the document in it (one board's, as
 # boards.json keeps it under a board's canvas) in place of a fresh tidy. PREVIEW_BOARDS=<file>
@@ -325,6 +329,7 @@ fixture insights "${PREVIEW_INSIGHTS:-}"
 fixture route "${PREVIEW_ROUTE:-}"
 fixture canvas "${PREVIEW_CANVAS:-}"
 fixture boards "${PREVIEW_BOARDS:-}"
+fixture dashboards "${PREVIEW_DASHBOARDS:-}"
 fixture usage "${PREVIEW_USAGE:-}"
 fixture devices "${PREVIEW_DEVICES:-}"
 fixture notices "${PREVIEW_NOTICES:-}"

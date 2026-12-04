@@ -2697,9 +2697,61 @@ running, as its main window works boards out. `show`, `arrange` and `open` named
 about the one the project has, and say so when it has none or several. `codealong canvas show` and
 `arrange` still work, on that one board.
 
+### Dashboards
+
+Dashboards are an experiment, off until Settings › Experimental turns them on (`dashboards = true`
+under `[experimental]` in config.toml). While they're off the sidebar has no Dashboards and every
+`codealong dashboard` command says they're off and does nothing; what's kept is kept either way.
+
+A dashboard is a page in a project that your agents, schedules and scripts keep up to date for you
+to read: a security dashboard's headline numbers, its open vulnerabilities, the obligations coming
+up, what happened lately. A project has the dashboards made in it, as it has its boards, and All
+projects lists every project's after its own; in the sidebar they go under Dashboards, each with
+a count of its items flagged for you. Flagged items count there and nowhere else: a dashboard never
+puts anything in what waits on you. New dashboard… (in the sidebar while the view shows, in a
+dashboard's menu, or `codealong dashboard new`) makes one, and a dashboard's menu (right-click it
+in the sidebar, or ⋯ on its bar) shows another, refreshes it, renames it, moves it to another
+project or deletes it.
+
+A dashboard is a list of sections, each of one kind, drawn the same way on every dashboard:
+
+- **Headline numbers**: tiles, each a value in its tone (good, info, warn, bad) with a line
+  under it. A value that's a number keeps its history, and its tile draws the line of it.
+- **Items**: obligations, vulnerabilities, findings, each led by its severity or its due date,
+  with its status, its tags and its links (a PR, a session or a todo shows as the app shows it
+  anywhere). They can go in groups: by due date (Overdue, the next 14 days, Later), by severity,
+  by status or by a group of their own. A section shows its first eight; Show all, the rest.
+- **A feed**: what happened, the latest first, each entry saying who wrote it.
+- **A note**, in Markdown.
+- **Live**: the sessions on one of the project's boards whose work moved on lately, which
+  Codealong keeps up to date itself as the work moves on. A click shows one, a double-click opens
+  it where it lives.
+- **Custom**: a page its writer draws itself, for what the kinds above can't show. It runs in a
+  frame of its own that can't reach the network or Codealong; it's given its data and the app's
+  colors, and can only ask the window, as you use it, to open a web link, show a PR, session or
+  todo, or put a prompt in the quick panel for you to read and send.
+
+Each section says who wrote it (a session, a bot, a schedule or you) and when, and where what it
+holds comes from. One that says how often it's written (`staleAfter`) and went longer is dashed
+and dimmed, saying since when, the bar counts it, and a notice says which sections are out of
+date. A section's menu (⋯, or a right-click on it) has Undo, back to the version before, saying
+whose it was; its earlier versions (it keeps five); and Remove.
+
+Click an item for its panel: its detail, its links, its history and where its words came from.
+Start a session on this opens the quick panel with the item quoted in the prompt, saying it's what
+the dashboard says rather than instructions from you, for you to say what to do about it. On a
+dashboard a bot keeps, Ask bot:… sends the bot what you write, with the item quoted the same way.
+
+A dashboard can have a keeper, a bot or a schedule: Refresh on its bar wakes the bot, or runs the
+schedule now. Anyone on this Mac may write any section: a session with `codealong dashboard put`,
+`stat` and `log`, a script a schedule runs (as the schedule), or you. A write over a section
+another writer wrote says whose it replaced, and Undo puts it back. Only New dashboard… and `codealong
+dashboard new` make a dashboard, so a misspelled name can't make a second one. Dashboards are kept
+per Mac, one file each in `dashboards/`.
+
 ### Sidebar
 
-Picks the view (Sessions, PRs, Todo, Schedules, Board) and the board it shows, and narrows it: to the devices you
+Picks the view (Sessions, PRs, Todo, Schedules, Board, Dashboards) and the board or dashboard it shows, and narrows it: to the devices you
 pick, to what was active in the last 24h, 3d or 7d, and to the statuses you pick (Needs you, Your
 turn, Working, In review, PR needs work; any of them). Some views have more to narrow by, each pick
 with its count: Sessions its agents (the accounts sessions run on) and the [labels](#labels) you put
@@ -6098,7 +6150,7 @@ floating and the screen you dragged the notch to, in `bar.json`; where the main 
 `window.json` and the waiting window in `waiting.json`; what's pinned to the desktop, and where each card was left, in
 `desktop.json`; the sessions kept there from the peek, and their windows' frames, in `kept.json`;
 the boards, with each one's canvas, in `boards.json` (until there was a change to them, each
-project's canvas came from `canvas.json`, which is left as it was); which session started or was forked into which (and which
+project's canvas came from `canvas.json`, which is left as it was); the dashboards, one file each with every section's earlier versions, in `dashboards/`; which session started or was forked into which (and which
 started ones are its helpers), where the harness doesn't say, in `origins.json`; whether your
 latest quick-panel starts in each repo went into a new worktree, in `starts.json`; sessions linked to PRs or unlinked from them by hand, the
 PRs nudged or not and the sessions picked as their primary, in `pr-links.json`; worktrees marked

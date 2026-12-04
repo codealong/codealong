@@ -1722,6 +1722,160 @@ continues?: boolean, };
 
 export type ContextUse = { used: number, window?: number | null, };
 
+export type DashApplied = { dashboard?: Dashboard, id: string, project: string, left?: string, replaced?: DashWritten, };
+
+export type DashBody = { 
+/**
+ * Made from the section's id when it's left out.
+ */
+title: string, width: DashWidth, 
+/**
+ * Where what it holds comes from, in a few words.
+ */
+source?: string, 
+/**
+ * How long it may go unwritten (`26h`, `8d`) before it's stale.
+ */
+staleAfter?: string, content: DashContent, };
+
+export type DashContent = { "kind": "stats", stats: Array<DashStat>, } | { "kind": "items", items: Array<DashItem>, groupBy: DashGroupBy, } | { "kind": "feed", entries: Array<DashEntry>, } | { "kind": "note", text: string, } | { "kind": "live", board: string, since: string | null, } | { "kind": "custom", html: string, data: JsonValue, };
+
+export type DashEntry = { 
+/**
+ * When, in ms since the epoch; given as a number or in RFC 3339, else now.
+ */
+at: number, text: string, tone?: DashTone, links: Array<string>, by?: DashWriter, };
+
+export type DashGroupBy = "none" | "due" | "severity" | "status" | "group";
+
+export type DashItem = { 
+/**
+ * Made from its title when it's left out.
+ */
+id: string, title: string, 
+/**
+ * A line under its title.
+ */
+sub?: string, detail?: string, severity?: DashSeverity, status?: DashStatus, tone?: DashTone, 
+/**
+ * The day it's due, `YYYY-MM-DD`.
+ */
+due?: string, 
+/**
+ * When it began (`YYYY-MM-DD`, or a time in RFC 3339), for its age.
+ */
+since?: string, 
+/**
+ * The group it's in when its section groups by `group`.
+ */
+group?: string, tags: Array<string>, links: Array<string>, 
+/**
+ * It wants you: the dashboard's entry in the sidebar counts it.
+ */
+flag: boolean, log: Array<DashLogLine>, };
+
+export type DashKeeper = { "kind": "bot", id: string, } | { "kind": "schedule", id: string, };
+
+export type DashListed = { id: string, name: string, project: string, keeper?: DashKeeper, updatedAt: number, sections: number, 
+/**
+ * How many of its items are flagged for you.
+ */
+flagged: number, 
+/**
+ * How many of its sections are stale.
+ */
+stale: number, };
+
+export type DashLogLine = { 
+/**
+ * When, as the writer says it: `Nov 28`, `2026-11-28`, `9:04`.
+ */
+at: string, text: string, };
+
+export type DashOp = { "op": "create", name: string, project: string, keeper: DashKeeper | null, } | { "op": "rename", id: string, name: string, } | { "op": "project", id: string, project: string, } | { "op": "delete", id: string, } | { "op": "keeper", id: string, keeper: DashKeeper | null, } | { "op": "put", id: string, section: string, body: DashBody, by: DashWriter, } | { "op": "stat", id: string, section: string, title: string | null, stat: DashStat, by: DashWriter, } | { "op": "log", id: string, section: string, title: string | null, entry: DashEntry, by: DashWriter, } | { "op": "remove", id: string, section: string, } | { "op": "restore", id: string, section: string, index: number | null, } | { "op": "order", id: string, sections: Array<string>, };
+
+export type DashPoint = { at: number, value: number, };
+
+export type DashSection = { 
+/**
+ * Lowercase letters, digits and dashes: `vulnerabilities`.
+ */
+id: string, written: DashWritten, 
+/**
+ * Its earlier versions, the latest last.
+ */
+history: Array<DashVersion>, 
+/**
+ * Each headline number's history, by its id, the oldest first.
+ */
+trends: { [key in string]: Array<DashPoint> }, 
+/**
+ * Made from the section's id when it's left out.
+ */
+title: string, width: DashWidth, 
+/**
+ * Where what it holds comes from, in a few words.
+ */
+source?: string, 
+/**
+ * How long it may go unwritten (`26h`, `8d`) before it's stale.
+ */
+staleAfter?: string, content: DashContent, };
+
+export type DashSeverity = "critical" | "high" | "medium" | "low";
+
+export type DashStat = { 
+/**
+ * Made from its label when it's left out.
+ */
+id: string, label: string, 
+/**
+ * As it's shown: `7`, `98%`, `Dec 15`. A number is taken as written.
+ */
+value: string, tone?: DashTone, 
+/**
+ * A line under it.
+ */
+detail?: string, link?: string, 
+/**
+ * The writer's own points, oldest first, drawn in place of the history Codealong keeps.
+ */
+trend: Array<number>, };
+
+export type DashStatus = "open" | "inProgress" | "blocked" | "waiting" | "done";
+
+export type DashTone = "good" | "info" | "warn" | "bad";
+
+export type DashVersion = { written: DashWritten, 
+/**
+ * Made from the section's id when it's left out.
+ */
+title: string, width: DashWidth, 
+/**
+ * Where what it holds comes from, in a few words.
+ */
+source?: string, 
+/**
+ * How long it may go unwritten (`26h`, `8d`) before it's stale.
+ */
+staleAfter?: string, content: DashContent, };
+
+export type DashWidth = "auto" | "full" | "half" | "third" | "twoThirds";
+
+export type DashWriter = { "kind": "session", key: string, title: string, bot: string | null, } | { "kind": "schedule", id: string, name: string, } | { "kind": "you" };
+
+export type DashWritten = { by: DashWriter, at: number, };
+
+export type Dashboard = { id: string, name: string, 
+/**
+ * The project it's in, as the app names it, or All projects.
+ */
+project: string, keeper?: DashKeeper, sections: Array<DashSection>, createdAt: number, 
+/**
+ * When a section of it was last written, or it was made.
+ */
+updatedAt: number, };
+
 export type DebugCfg = { 
 /**
  * Appends timings to ~/Library/Logs/Codealong/perf.log (see perf.rs).
@@ -2131,7 +2285,12 @@ analytics?: boolean,
 /**
  * Experiments (`experiments/`): side-by-side pinned agent trials, local review and blind judge.
  */
-experiments?: boolean, };
+experiments?: boolean, 
+/**
+ * Dashboards (dashboards/): named pages in a project that sessions, schedules and people write
+ * to with `codealong dashboard`, shown in the main window's Dashboards view.
+ */
+dashboards?: boolean, };
 
 export type Finished = { 
 /**

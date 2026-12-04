@@ -109,7 +109,8 @@ export interface PanelOn {
 /** Which panel is on the right, for its width: the view's own, or on the canvas/map the selected
  *  card's (staying open at session width when nothing is selected unless explicitly hidden). */
 export function panelKindOf(view: View, on: PanelOn): PanelKind | null {
-  return on.boardless || ((view === 'canvas' || view === 'kanban') && on.boardPanelHidden)
+  // Dashboards draws its own panel, of an item picked (ui/dashboards/DashboardsHost.tsx).
+  return on.boardless || view === 'dashboards' || ((view === 'canvas' || view === 'kanban') && on.boardPanelHidden)
     ? null
     : view === 'schedules'
       ? on.scheduleSession

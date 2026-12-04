@@ -1,0 +1,93 @@
+//! The pages custom dashboard sections draw (the engine's dashboards/), served to the windows at
+//! `codealong-dash://localhost/<dashboard id>.<section id>` for a sandboxed frame
+//! (src/ui/dashboards/CustomSection.tsx).
+//!
+//! An agent writes the page, and may have built it from text strangers wrote (an advisory, an
+//! issue), so it's kept from everything but itself. Its own policy (`POLICY`) lets it run its
+//! scripts and styles and show pictures written into it, and nothing else: no network, so it can't
+//! send what it's shown anywhere, and no frames or forms. Served from a scheme of its own, it
+//! doesn't take the main window's policy, as a page written into a frame (`srcdoc`) would, which
+//! would stop its scripts. The frame's sandbox gives it an origin of its own, and Tauri gives only
+//! a window's main frame its calls (`initialization_script` is main-frame only), so it reaches the
+//! window by messages alone (`BRIDGE`).
+
+use tauri::http::{header, Response, StatusCode};
+
+use crate::view;
+
+/// What a page may do.
+const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+
+/// What a page starts with: `window.codealong`, and the window's colors as it gives them.
+const BRIDGE: &str = include_str!("dashbridge.js");
+const BASE: &str = "<style>:root{color-scheme:light dark}body{margin:0;font:13px/18px -apple-system,system-ui,sans-serif;color:var(--ink);background:transparent}</style>";
+
+pub fn serve(request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
+    let path = request.uri().path().trim_start_matches('/').to_string();
+    std::thread::spawn(move || {
+        let (status, body) = match page(&path) {
+            Ok(html) => (StatusCode::OK, html),
+            Err(why) => (StatusCode::NOT_FOUND, format!("<!doctype html><p style=\"font:12px system-ui;color:gray\">{}</p>", escaped(&why))),
+        };
+        let response = Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .header("Content-Security-Policy", POLICY)
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(body.into_bytes());
+        responder.respond(response.unwrap_or_else(|_| {
+            let mut r = Response::new(Vec::new());
+            *r.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+            r
+        }));
+    });
+}
+
+/// The page a path names, `<dashboard id>.<section id>`, with the bridge put in.
+fn page(path: &str) -> Result<String, String> {
+    let (id, section) = path.split_once('.').ok_or_else(|| "No such page.".to_string())?;
+    let html: String = view::call_as("dashboard_template", serde_json::json!({ "id": id, "section": section }))?;
+    Ok(with_bridge(&html))
+}
+
+/// A page with the bridge in its head, before any script of its own: after its `<head>`, else
+/// its `<html>`, else its doctype, else at its start.
+pub fn with_bridge(html: &str) -> String {
+    let inject = format!("{BASE}<script>{BRIDGE}</script>");
+    let lower = html.to_ascii_lowercase();
+    // The tag itself, not one that starts the same (`<header>` isn't `<head>`).
+    let after_tag = |tag: &str| {
+        let at = lower.match_indices(tag).map(|(at, _)| at).find(|&at| lower[at + tag.len()..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace()))?;
+        lower[at..].find('>').map(|end| at + end + 1)
+    };
+    match after_tag("<head").or_else(|| after_tag("<html")).or_else(|| after_tag("<!doctype")) {
+        Some(at) => format!("{}{inject}{}", &html[..at], &html[at..]),
+        None => format!("<!doctype html><meta charset=\"utf-8\">{inject}{html}"),
+    }
+}
+
+fn escaped(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bridge_goes_in_before_the_pages_own_scripts() {
+        let bridged = |html: &str| with_bridge(html).replace(&format!("{BASE}<script>{BRIDGE}</script>"), "[bridge]");
+        assert_eq!(bridged("<!DOCTYPE html><html lang=en><head><title>x</title><script>a()</script></head>"), "<!DOCTYPE html><html lang=en><head>[bridge]<title>x</title><script>a()</script></head>");
+        assert_eq!(bridged("<html><body>hi</body></html>"), "<html>[bridge]<body>hi</body></html>");
+        assert_eq!(bridged("<header>Top</header>"), "<!doctype html><meta charset=\"utf-8\">[bridge]<header>Top</header>");
+        assert_eq!(bridged("<div id=chart></div><script>draw()</script>"), "<!doctype html><meta charset=\"utf-8\">[bridge]<div id=chart></div><script>draw()</script>");
+    }
+
+    #[test]
+    fn a_page_reaches_nothing_but_itself() {
+        for kept in ["default-src 'none'", "connect-src 'none'", "frame-src 'none'", "form-action 'none'"] {
+            assert!(POLICY.contains(kept), "{kept}");
+        }
+        assert!(!POLICY.contains("http"), "no network source is allowed");
+    }
+}

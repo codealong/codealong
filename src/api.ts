@@ -4,6 +4,7 @@
 
 export * from './api/core';
 export * from './api/board';
+export * from './api/dashboards';
 export * from './api/sessions';
 export * from './api/side';
 export * from './api/prs';

@@ -33,6 +33,7 @@ mod account;
 mod analytics;
 mod attach;
 mod board_cmd;
+mod dashboard_cmd;
 mod bot;
 mod changes;
 mod client;
@@ -71,6 +72,7 @@ use crate::util::{expand, now_ms};
 use self::account::*;
 use self::analytics::*;
 use self::board_cmd::*;
+use self::dashboard_cmd::*;
 use self::bot::*;
 use self::changes::*;
 use self::client::*;
@@ -247,6 +249,11 @@ enum Cmd {
     Board {
         #[command(subcommand)]
         cmd: BoardCmd,
+    },
+    /// Dashboards, the app's Dashboards view: named pages in a project that sessions, schedules and people keep up to date for your user to read. A dashboard is a list of sections, each of one kind: headline numbers (`stat`), items such as obligations, vulnerabilities or findings, a feed of what happened (`log`), a note in Markdown, the sessions on one of the project's boards (live), or a page you draw yourself in a sandboxed frame (custom). `put` writes a section whole from JSON; `codealong dashboard schema` says what each kind holds. Any session may write any section: each keeps who wrote it and when, and its last 5 versions (`history`, `undo`), and a write over another writer's section says whose it replaced. Only `new` makes a dashboard, so make one only once your user wants it. A dashboard's keeper (a bot or a schedule) is what its Refresh wakes or runs. Name a dashboard by its id or its name: a name in the project of the folder you're in or --project, or one only one project has. Dashboards are an experiment, off until your user turns them on in Settings › Experimental (`[experimental] dashboards = true` in config.toml); until then every dashboard command says so and does nothing.
+    Dashboard {
+        #[command(subcommand)]
+        cmd: DashboardCmd,
     },
     /// Listenings: a session that listens to a meeting. Codealong hears it on this Mac (the microphone, what the Mac plays, or only some apps), writes what's said to a transcript, a line for each thing said (`You` for the microphone, `Them` for what the Mac plays), and every so often tells the session which lines are new, as data rather than instructions; the session keeps notes of it or coaches its user through it. No audio is kept. Starting one through the microphone or the Mac's audio is its user's to do, in Codealong's windows (a session's menu, Listen…): the command lists them (`list`), ends one (`stop`), says what this Mac can hear with (`status`), and has a session hear a recording (`start --file`). Voice is an experiment, off until your user turns it on in Settings › Experimental (`[experimental] voice = true` in config.toml); until then every listen command says so and does nothing.
     Listen {
@@ -1086,6 +1093,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
         Cmd::Changes(args) => changes(c, &args, json),
         Cmd::Hygiene(args) => hygiene(c, &args, json),
         Cmd::Board { cmd } => board(cmd, c, json),
+        Cmd::Dashboard { cmd } => dashboard(cmd, c, json),
         Cmd::Listen { cmd } => listen(cmd, c, json),
         Cmd::Canvas { cmd: CanvasCmd::Show(at) } => board(BoardCmd::Show(BoardShowArgs { board: None, at, layout: boards::Layout::Canvas }), c, json),
         Cmd::Canvas { cmd: CanvasCmd::Arrange(a) } => board(BoardCmd::Arrange(BoardArrangeArgs { board: None, at: a.at, plan: a.plan, rest: a.rest, show: a.show }), c, json),

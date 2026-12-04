@@ -761,7 +761,7 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
             place_after(&mut doc, "experimental", after);
         }
         set_value(&mut doc["experimental"]["boards"], Value::from(cfg.experimental.boards));
-        for (k, v) in [("voice", cfg.experimental.voice), ("analytics", cfg.experimental.analytics), ("experiments", cfg.experimental.experiments)] {
+        for (k, v) in [("voice", cfg.experimental.voice), ("analytics", cfg.experimental.analytics), ("experiments", cfg.experimental.experiments), ("dashboards", cfg.experimental.dashboards)] {
             if v || doc["experimental"].get(k).is_some() {
                 set_value(&mut doc["experimental"][k], Value::from(v));
             }
@@ -1405,7 +1405,7 @@ pub fn render(cfg: &Config) -> String {
         s.push_str(EXPERIMENTAL_COMMENT);
         s.push_str("[experimental]\n");
         s.push_str(&format!("boards = {}\n", cfg.experimental.boards));
-        for (k, v) in [("voice", cfg.experimental.voice), ("analytics", cfg.experimental.analytics), ("experiments", cfg.experimental.experiments)] {
+        for (k, v) in [("voice", cfg.experimental.voice), ("analytics", cfg.experimental.analytics), ("experiments", cfg.experimental.experiments), ("dashboards", cfg.experimental.dashboards)] {
             if v {
                 s.push_str(&format!("{k} = true\n"));
             }

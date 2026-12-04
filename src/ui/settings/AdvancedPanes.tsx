@@ -48,7 +48,7 @@ export function AdvancedPane({ cfg, view, disabled, onSave }: PaneProps & { view
 /* ---- Experimental ---- */
 
 /** `[experimental]` as a file without the table has it: every experiment off. */
-const EXPERIMENTS_OFF: Required<ExperimentalCfg> = { boards: false, voice: false, analytics: false, experiments: false };
+const EXPERIMENTS_OFF: Required<ExperimentalCfg> = { boards: false, voice: false, analytics: false, experiments: false, dashboards: false };
 
 /** `[voice]` as a file without the table has it (config.rs `VoiceCfg`). */
 export const VOICE_DEFAULT: Required<VoiceCfg> = { locale: '', send_on_release: false, tell_every: 20, meetings: false, meetings_folder: '', meeting_account: '', meeting_model: '', meeting_lead: 1, meeting_countdown: 5, meeting_calendars_off: [] };
@@ -158,6 +158,15 @@ export function ExperimentalPane({ cfg, view, disabled, onSave }: PaneProps & { 
             <span>Boards</span>
             <small>
               The Board view: a project's work as Kanban columns or laid out on a canvas, and boards of your own for a release or a fix. Add to board in the menus, and <code className="ca-ic">codealong board</code> for agents.
+            </small>
+          </label>
+        </section>
+        <section className="ca-settings-group">
+          <label className="ca-field ca-settings-check ca-settings-experiment">
+            <CheckBox checked={!!experimental.dashboards} onChange={(on) => void onSave({ ...cfg, experimental: { ...experimental, dashboards: on } })} />
+            <span>Dashboards</span>
+            <small>
+              Pages in a project that your agents, schedules and scripts keep up to date: headline numbers, lists such as obligations or vulnerabilities, what happened lately, and pages they draw themselves. Shown in the Dashboards view, and written with <code className="ca-ic">codealong dashboard</code>.
             </small>
           </label>
         </section>
