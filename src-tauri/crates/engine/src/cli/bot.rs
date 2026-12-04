@@ -228,7 +228,7 @@ fn no_bot(name: &str) -> anyhow::Error {
 }
 
 /// The bots as the windows have them, worked out here from the files and the board.
-fn bot_items(c: &mut Client) -> Result<Vec<bots::Item>> {
+pub(super) fn bot_items(c: &mut Client) -> Result<Vec<bots::Item>> {
     let (file, schedules, runs) = (bots::load()?, schedules::load()?, schedules::load_runs()?);
     let cfg = c.cfg()?.clone();
     let board = c.board()?;

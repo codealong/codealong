@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compassTitle, foldQuietRuns, freeScopes, isScheduleStart, orchestrates, orchestratorFor, orchestratorOn, orchestratorsIn } from './orchestrators';
+import { compassTitle, foldQuietRuns, freeScopes, isScheduleStart, leadRows, orchestrates, orchestratorFor, orchestratorOn, orchestratorsIn } from './orchestrators';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { ScheduleItem, TranscriptItem } from './types';
@@ -15,6 +15,16 @@ describe('orchestrators', () => {
     expect(orchestratorsIn(rows, ALL_PROJECTS).map((r) => r.session.key)).toEqual(['all', 'docs', 'web']);
     // One that's archived (turned off, or started afresh) leads nothing.
     expect(orchestratorsIn([row('web', 'Web', true)], 'Web')).toEqual([]);
+  });
+
+  it('lists an orchestrator’s bot’s session once: as its bot’s where the view lists the bot, else for its project', () => {
+    const bot = { id: 'b-web', slug: 'web-orchestrator', name: 'Web orchestrator', n: 1, current: true, paused: false };
+    const web = { lane: chats, session: session({ key: 'web', orchestrator: { schedule: 's-web', project: 'Web' }, bot }) };
+    const rows = [web, row('docs', 'Docs')];
+    // All projects lists every bot, its session among them (`botRows`).
+    expect(leadRows([web], rows, [{ id: 'b-web' }], ALL_PROJECTS).map((r) => r.session.key)).toEqual(['web', 'docs']);
+    // Its project's view lists no bot of no project: its session leads as the orchestrator's.
+    expect(leadRows([], rows, [], 'Web').map((r) => r.session.key)).toEqual(['web']);
   });
 
   it('is offered for All projects and your projects, not Elsewhere', () => {

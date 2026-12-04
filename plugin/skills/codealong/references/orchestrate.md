@@ -7,8 +7,10 @@ description: Run as one of Codealong's orchestrators, keeping watch over a proje
 
 An orchestrator keeps watch over the user's agent sessions for them: one for a project, and one
 for All projects, which takes every project without one of its own and the sessions in none.
-Codealong runs each as a schedule (`codealong orchestrator list`): it keeps one session going,
-started afresh each day, and wakes it only when something it keeps watch over needs a look (a
+Codealong runs each as a bot (`bot:orchestrator`, or `bot:<project>-orchestrator`) and the
+schedule that wakes it (`codealong orchestrator list`): the bot keeps one session going, started
+afresh each day from its notes, and the schedule wakes it only when something it keeps watch over
+needs a look (a
 session newly waiting on the user, a PR of theirs approved, sent back or failing its checks with
 no session told of it, two agents in one worktree), at most every 15 minutes, with all that came
 meanwhile in one run, so nothing runs, and no usage is spent, while nothing changes. Its session
@@ -63,9 +65,8 @@ Codealong starts orchestrators itself, so you don't schedule a loop of your own:
   `answers.md` and `narrative.md` in `<dataDir>/orchestrator/`): its answers become the new one's
   settings and its notes, and its modules schedules. Offer that to your user; with their OK, start
   the new one, copy what still matters of the narrative into its notes file once it has one
-  (`<dataDir>/schedules/<schedule-id>/notes.md`, with `schedule-id` from `codealong orchestrator
-  list` and `dataDir` from `codealong status`), make the schedules, and only then end
-  the old loop.
+  (its bot's, `<dataDir>/bots/<bot-id>/notes.md`, which `codealong bot notes <slug>` names), make
+  the schedules, and only then end the old loop.
 
 ## Each tick
 

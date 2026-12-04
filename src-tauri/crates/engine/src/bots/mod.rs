@@ -371,7 +371,7 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
 }
 
 /// Saves a bot: a new one gets an id and a slug from its name, unless it has one.
-fn save_in(support: &std::path::Path, mut bot: Bot, by: Option<&str>, cfg: &Config, now: i64) -> Result<Bot> {
+pub(crate) fn save_in(support: &std::path::Path, mut bot: Bot, by: Option<&str>, cfg: &Config, now: i64) -> Result<Bot> {
     bot.name = bot.name.trim().to_string();
     bot.slug = match bot.slug.trim() {
         "" => slug_of(&bot.name),

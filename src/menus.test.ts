@@ -217,6 +217,28 @@ describe('sessionMenu', () => {
     expect(plain.pin && plain.snooze && plain.archive).toBeTruthy();
   });
 
+  it('marks an orchestrator’s bot’s session done as a bot’s, and turns the orchestrator off beside Look now', () => {
+    const o = session({ orchestrator: { schedule: 'orch-web', project: 'Web' }, bot: { id: 'b-web', slug: 'web-orchestrator', name: 'Web orchestrator', n: 2, current: true, paused: false } });
+    const acts = sessionActions(lane(), o, { ...base, pin: { label: 'Pin', run: noop } });
+    expect(acts.done?.label).toBe('Mark as done');
+    expect(acts.turnOff?.label).toBe('Turn off orchestrator');
+    expect(acts.look?.label).toBe('Look now');
+    expect(acts.archive?.label).toBe('Archive');
+    expect(acts.pin).toBeUndefined();
+    expect(doneTitle(o)).toMatch(/^Mark as done/);
+    // In its menu's first group, with Look now and Start afresh, once.
+    const items = labels(sessionMenu(lane(), o, base));
+    expect(items.filter((l) => l === 'Start afresh')).toHaveLength(1);
+    expect(items.indexOf('Turn off orchestrator')).toBeLessThan(items.indexOf('Mark as done'));
+    // Picked with others, it's marked done with them.
+    const other = { lane: lane(), session: session({ key: 'claude:c:2', id: 'c2' }) };
+    expect(sessionsActions([{ lane: lane(), session: o }, other], { report }).takes.done).toBe(2);
+    // Turning it off leaves its session where it is: its bot keeps it.
+    const left = vi.fn();
+    sessionActions(lane(), o, { ...base, left }).turnOff?.run();
+    expect(left).not.toHaveBeenCalled();
+  });
+
   it('offers what the session allows', () => {
     const has = (s: Session, label: string, can: Partial<SessionCan> = {}) => labels(sessionMenu(lane(), s, { ...base, ...can })).includes(label);
     expect(has(session({ status: 'idle' }), 'Mark as seen')).toBe(false);

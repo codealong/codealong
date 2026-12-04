@@ -262,7 +262,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         {draft.orchestrates ? (
           <div className="ca-field">
             <span>When</span>
-            <small>When something in {draft.orchestrates.project ?? 'every project without an orchestrator of its own'} needs a look: a session that starts to wait on you, a PR that moves, two agents in one worktree. It keeps one session going, started afresh each day.</small>
+            <small>When something in {draft.orchestrates.project ?? 'every project without an orchestrator of its own'} needs a look: a session that starts to wait on you, a PR that moves, two agents in one worktree. {run.to === 'bot' ? 'It wakes its bot, which keeps one session going, started afresh each day, and says what it may do.' : 'It keeps one session going, started afresh each day.'}</small>
           </div>
         ) : (
           <div className="ca-field">
@@ -427,7 +427,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
                 </label>
               </>
             )}
-            {draft.orchestrates && (
+            {draft.orchestrates && run.to !== 'bot' && (
               <>
                 <label className="ca-check" title="It may message sessions (codealong session send). It never merges, reviews or approves a PR, or removes a worktree.">
                   <CheckBox checked={!!draft.orchestrates.send} onChange={(send) => setDraft({ ...draft, orchestrates: { ...draft.orchestrates, send } })} />

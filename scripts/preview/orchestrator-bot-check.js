@@ -1,0 +1,42 @@
+// Checks an orchestrator that wakes a bot (orchestrate.rs `bot`; orchestrators.ts `leadRows`,
+// `keptByOrchestrator`): under its project its session leads Sessions once, its header says both
+// whose bot's session it is and what it keeps watch over, and its menu looks now, starts it afresh
+// once, and turns the orchestrator off beside them, which pauses its schedule and leaves the session
+// where it is, its bot's; Mark as done and Archive are there, as for any bot's session.
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/orchestrator-bot-check.js
+(function () {
+  window.__ORCHESTRATES__ = { project: '$first', bot: true };
+  var keyOf = function (row) { return row.id.slice(row.id.indexOf('::') + 2); };
+  var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
+  say('orchestrator bot check: waiting for Sessions');
+  until(function () { return q('.ca-orchestrators [id^="row-"]'); }, 20000, 'the orchestrator section')
+    .then(function (row) {
+      var key = keyOf(row);
+      var listed = all('[id^="row-"]').filter(function (r) { return keyOf(r) === key; });
+      check('its session is listed once', listed.length === 1, listed.map(function (r) { return r.id; }).join(' '));
+      press(row);
+      return until(function () { return q('.ca-sessinsp-kin.is-orchestrator'); }, 5000, 'its header').then(function () { return row; });
+    })
+    .then(function (row) {
+      check('its header says whose bot’s session it is', /bot:/.test((q('.ca-sessinsp-kin.is-bot') || {}).textContent || ''), (q('.ca-sessinsp-head') || {}).textContent);
+      check('and what it keeps watch over', /Orchestrator for/.test(q('.ca-sessinsp-kin.is-orchestrator').textContent));
+      rightClick(row);
+      return wait(100);
+    })
+    .then(function () {
+      var labels = menuLabels();
+      ['Look now', 'Start afresh', 'Turn off orchestrator', 'Mark as done', 'Archive'].forEach(function (l) { check('its menu has ' + l, labels.indexOf(l) >= 0, labels.join(' | ')); });
+      check('Start afresh once', labels.filter(function (l) { return l === 'Start afresh'; }).length === 1, labels.join(' | '));
+      check('Turn off beside Look now, before Mark as done', labels.indexOf('Turn off orchestrator') < labels.indexOf('Mark as done'), labels.join(' | '));
+      menuItem('Turn off orchestrator')();
+      return until(function () { return calls('schedule_op').length > 0; }, 5000, 'its schedule changed');
+    })
+    .then(function () {
+      var ops = sent('schedule_op').map(function (a) { return a.op; });
+      check('turning it off pauses its schedule', ops.some(function (o) { return o.op === 'pause' && /^orch-/.test(o.id) && o.paused === true; }), JSON.stringify(ops));
+      check('and marks nothing done', sent('session_done').length === 0, JSON.stringify(sent('session_done')));
+      check('its session stays listed', !!q('.ca-orchestrators [id^="row-"]'));
+    })
+    .then(done)
+    .catch(stopped);
+})();

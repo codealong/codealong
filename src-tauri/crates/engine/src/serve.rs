@@ -264,6 +264,9 @@ pub fn start() -> Result<Ctx, String> {
     let reviews = reviewer.clone();
     let supervisor = Mutex::new(build_supervisor(continuer, reviewer));
     let sup_engine = engine_slot.clone();
+    // Orchestrators from before they woke a bot become what one is now, before the engine reads the
+    // schedules and the bots (orchestrate.rs `adopt`).
+    schedules::orchestrate::adopt();
     let engine = engine::start(move |board| {
         // The apps first: they put together what they show from it (view.rs).
         views::emit_board(board);

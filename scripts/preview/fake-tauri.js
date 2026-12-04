@@ -482,7 +482,9 @@ function withExperiments(board) {
   // preview.sh named another; none for All projects): the most recently active session is its
   // session, marked as the engine marks one (`mark`) and named as its runs name it, with its
   // schedule among the schedules, on. `{ off: true }` leaves the session alone and the schedule
-  // paused.
+  // paused. `{ bot: true }` makes it what one is now: its schedule wakes its bot, among the bots,
+  // whose session it is (orchestrate.rs `bot`); without it, one from before they were bots, as
+  // another Mac's of an older build is.
   var orch = window.__ORCHESTRATES__;
   if (orch) {
     var latest = null;
@@ -496,11 +498,22 @@ function withExperiments(board) {
       latest.title = project ? project + ' orchestrator' : 'Orchestrator';
       latest.quiet = true;
     }
+    var orchName = project ? project + ' orchestrator' : 'Orchestrator';
+    var orchBot = 'b-' + id;
+    if (orch.bot) {
+      var face = { emoji: '🧭', name: orchName };
+      var slug = orchName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      if (latest && !orch.off) Object.assign(latest, { bot: { id: orchBot, slug: slug, name: orchName, emoji: '🧭', n: 3, current: true, paused: false }, emblem: face });
+      out.bots = (out.bots || []).concat([{
+        id: orchBot, slug: slug, name: orchName, emoji: '🧭', face: face, prompt: 'You’re Codealong’s orchestrator for ' + (project || 'All projects') + '.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false,
+        may: { send: false, start: false }, createdAt: 0, updatedAt: 0, session: latest && !orch.off ? latest.key : undefined, n: 3, waiting: 0, triggers: [id], past: [], runs: [], notes: '/Users/me/Library/Application Support/Codealong/bots/' + orchBot + '/notes.md',
+      }]);
+    }
     out.schedules = (out.schedules || []).concat([{
       id: id, name: project ? project + ' orchestrator' : 'Orchestrator', paused: !!orch.off, when: { kind: 'event', event: 'changes', repo: '', label: '', mine: false },
-      onlyIf: '', run: { to: 'thread', session: '', folder: '', worktree: false, account: '', prompt: 'Run a tick.', freshAfter: '1d' },
+      onlyIf: '', run: orch.bot ? { to: 'bot', bot: orchBot, session: '', folder: '', worktree: false, account: '', prompt: 'Run a tick.', freshAfter: '' } : { to: 'thread', session: '', folder: '', worktree: false, account: '', prompt: 'Run a tick.', freshAfter: '1d' },
       quiet: true, overlap: 'skip', catchUp: 'skip', notes: true, createdAt: 0, updatedAt: 0, orchestrates: { project: project },
-      whenWords: project ? 'When something in ' + project + ' needs a look' : 'When something needs a look', thread: latest && !orch.off ? latest.key : undefined, asked: 0,
+      whenWords: project ? 'When something in ' + project + ' needs a look' : 'When something needs a look', thread: latest && !orch.off && !orch.bot ? latest.key : undefined, asked: 0,
       // Its last look, four minutes ago, as its header says it.
       runs: latest && !orch.off ? [{ at: Date.now() - 4 * 60e3, why: 'A session waits on you', outcome: 'sent', said: 'Sent.', session: latest.key }] : [],
     }]);
@@ -554,7 +567,7 @@ function withBots(out, opts) {
   };
   var past = function (n, fromAgo, toAgo, ended) { return { key: 'claude:claude:sec-' + n, n: n, from: now - fromAgo, to: now - toAgo, ended: ended }; };
   var notes = '/Users/me/Library/Application Support/Codealong/bots/';
-  out.bots = [
+  out.bots = (out.bots || []).concat([
     {
       id: 'b-rel', slug: 'release', name: 'Release captain', emoji: '🚀', prompt: 'You’re Kestrel’s release captain. When a release is tagged, draft its notes from the PRs merged since the last one, and open them as a PR. Never merge or tag a release yourself.',
       folder: kestrel.path, account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true }, createdAt: now - 30 * day, updatedAt: now - 3 * day,
@@ -569,7 +582,7 @@ function withBots(out, opts) {
       runs: [{ at: now - 14 * min, why: 'Vulnerability scan: Its watch found: GHSA-8m2c', outcome: 'sent', said: 'Sent.', session: key }, { at: now - 6 * hour, why: 'Weekday sweep: 9:00', outcome: 'started', said: 'On claude, opus', session: key }],
       project: home.lane.project, worktree: home.lane.id, notes: notes + 'b-sec/notes.md', notesAt: now - 12 * min,
     },
-  ];
+  ]);
   out.schedules = (out.schedules || []).concat([
     schedule('s-bot-sweep', 'Weekday sweep', { kind: 'time', rule: 'weekdays 9:00' }, 'Weekdays at 9:00', 'b-sec', 'Go through what’s due this week, and start a helper for anything due in two days.', 17 * hour, [{ at: now - 6 * hour, why: '9:00', outcome: 'sent', said: 'To the bot “Security obligations”, which starts a session for it.', session: key }]),
     schedule('s-bot-scan', 'Vulnerability scan', { kind: 'watch', command: "osv-scanner --format json -r . | jq -c '.results[].packages[].vulnerabilities[].id'", every: '2h', mode: 'lines' }, 'When `osv-scanner --format json -r . | jq -c …` prints new lines, every 2h', 'b-sec', 'A new advisory showed up: triage it.', 106 * min, [{ at: now - 14 * min, why: 'Its watch found: GHSA-8m2c', outcome: 'sent', said: 'To the bot “Security obligations”, which is busy: its session gets this once its turn ends.', session: key }]),
