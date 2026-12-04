@@ -772,6 +772,8 @@ impl Store {
         self.ensure_move_ids();
         let mut changed = self.sessions.remove(key).is_some();
         changed |= self.kept.remove(key);
+        changed |= self.seen.remove(key);
+        changed |= self.unseen.remove(key);
         for c in &mut self.chains {
             if c.legs.last().is_some_and(|l| l.key == key) {
                 c.legs.pop();

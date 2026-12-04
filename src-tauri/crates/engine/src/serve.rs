@@ -1229,10 +1229,21 @@ impl automate::Automation for HelpersAutomation {
     }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         let starts = origins::current();
-        let (due, wake) = {
-            let mut r = lock_automation(&self.0, self.name())?;
-            (r.due(&starts, board, board.generated_at), r.wake())
+        let (snap_board, snap_archived) = engine.try_snapshot().map_err(|e| e.to_string())?;
+        let empty = crate::archived::ArchivedIndex::default();
+        let (use_board, archived, now) = if snap_board.rev > 0 && snap_board.rev >= board.rev {
+            (&*snap_board, &*snap_archived, board.generated_at.max(snap_board.generated_at))
+        } else {
+            let archived = if snap_board.rev == board.rev { &*snap_archived } else { &empty };
+            (board, archived, board.generated_at)
         };
+        let (due, wake, seen) = {
+            let mut r = lock_automation(&self.0, self.name())?;
+            (r.due_with(&starts, use_board, archived, now), r.wake(), r.take_seen_starts())
+        };
+        if !seen.is_empty() {
+            automate::spawn_worker("codealong-helpers-seen", move || origins::noted_seen(&seen));
+        }
         if !due.is_empty() {
             let (engine, reporter) = (engine.clone(), self.0.clone());
             automate::spawn_worker("codealong-helpers", move || helpers::send_now(&engine, &reporter, due));
@@ -1240,8 +1251,21 @@ impl automate::Automation for HelpersAutomation {
         if let Some(at) = wake {
             let (engine, reporter) = (engine.clone(), self.0.clone());
             automate::spawn_wake_loop("codealong-helpers-wake", at, move |at| {
-                let board = engine.board();
-                let (due, next) = lock_wake(&reporter, "helpers", &engine)?.woke(at, &origins::current(), &board, util::now_ms());
+                let (board, archived) = match engine.try_snapshot() {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        engine.automation_fault("helpers", Some(e.to_string()));
+                        return None;
+                    }
+                };
+                let (due, next, seen) = {
+                    let mut r = lock_wake(&reporter, "helpers", &engine)?;
+                    let (due, next) = r.woke_with(at, &origins::current(), &board, &archived, util::now_ms());
+                    (due, next, r.take_seen_starts())
+                };
+                if !seen.is_empty() {
+                    automate::spawn_worker("codealong-helpers-seen", move || origins::noted_seen(&seen));
+                }
                 if !due.is_empty() {
                     let (engine, reporter) = (engine.clone(), reporter.clone());
                     automate::spawn_worker("codealong-helpers", move || helpers::send_now(&engine, &reporter, due));

@@ -38,9 +38,11 @@
 //! that screen shows goes with it where its tab could be read (`Board.starting`, starting.rs).
 //! So is one whose start knew its session's key (a background job's, say) and whose session
 //! hasn't shown `UNSEEN_MS` on (`News::Unseen`): its start likely failed before it made one, and
-//! its session would wait on it for nothing. One that has shown is never told of, nor is one
-//! that shows before the news goes, and one told of is noted in origins.json, so a server
-//! started since doesn't tell it again.
+//! its session would wait on it for nothing. One that has shown (live on the board or already in
+//! the archive) is never told of — and is noted in origins.json (`Store::seen`) so a server
+//! started since doesn't report it after it's archived or removed — nor is one that shows before
+//! the news goes, and one told of is noted in origins.json (`Store::unseen`), so a server started
+//! since doesn't tell it again.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -198,8 +200,11 @@ pub struct Reporter {
     /// did, for the wait for its screen.
     stuck_seen: HashMap<(String, i64), i64>,
     /// The starts that knew their session's key that are settled, by that key: owed or told as
-    /// unseen (`News::Unseen`) since the server started, or seen on the board.
+    /// unseen (`News::Unseen`) since the server started, or seen on the board / archive.
     settled_starts: HashSet<String>,
+    /// Known reporting starts seen on the board or archive since the last `take_seen_starts()`,
+    /// to persist in `origins.json` (`origins::noted_seen`) across server restarts.
+    seen_starts: Vec<String>,
     /// Follow-up wake timer for gather and unseen-start deadlines (`wake`/`woke`).
     wake: WakeTimer,
     /// When a helper last messaged its session (`new()`), for a turn that ended with its report
@@ -352,7 +357,14 @@ impl Reporter {
     /// unarchived (`Session::hosted`); when `[sessions] resume_for_sessions_it_started` or
     /// `resume_for_any_session` is on, a stopped unarchived parent on this Mac is also owed news
     /// worth resuming it for (`wakes_stopped`). `starts` is origins.json.
+    #[cfg(test)]
     pub fn due(&mut self, starts: &Store, board: &Board, now: i64) -> Vec<Job> {
+        self.due_with(starts, board, &crate::archived::ArchivedIndex::default(), now)
+    }
+
+    /// Like `due`, also checking `archived` for sessions extracted off `board` into `ArchivedIndex`
+    /// so a completed, archived helper is recognized as having shown up even after a server restart.
+    pub fn due_with(&mut self, starts: &Store, board: &Board, archived: &crate::archived::ArchivedIndex, now: i64) -> Vec<Job> {
         let pending = &starts.pending[..];
         self.wake.observe(board.rev);
         self.copies.prune(now);
@@ -457,31 +469,18 @@ impl Reporter {
             let news = News::Unstarted { account: p.account.clone(), place, terminal: board.apps.terminal.clone(), minutes: p.minutes(now), screen };
             self.owed.entry(from).or_default().owe(Note { helper: format!("start@{}", p.at), title: String::new(), news }, now);
         }
-        // A start that knew its session's key, whose session hasn't shown up: one this Mac's
-        // board would have by now, the helper of a session that runs or can be resumed here.
-        let mut unseen_due = None;
-        let looked_for = |e: &Entry| e.helper && e.report && e.known && e.how == OriginHow::Started && now - e.at <= UNSEEN_MS + UNSEEN_LOOK_MS;
-        self.settled_starts.retain(|k| starts.sessions.get(k).is_some_and(|e| looked_for(e)));
-        let open: Vec<(&String, &Entry)> = starts.sessions.iter().filter(|(k, e)| looked_for(e) && !self.settled_starts.contains(*k) && !starts.unseen.contains(*k)).collect();
-        for (key, e) in open {
-            // Shown once, it's not unseen, wherever it went since.
-            if board.session(key).is_some() {
-                self.settled_starts.insert(key.clone());
-                continue;
-            }
-            if now - e.at < UNSEEN_MS {
-                unseen_due = Some(unseen_due.map_or(e.at + UNSEEN_MS, |d: i64| d.min(e.at + UNSEEN_MS)));
-                continue;
-            }
-            let from = parent_of(&e.from);
-            if matches!(route_of(&from), Route::Nowhere) {
-                continue;
-            }
-            self.settled_starts.insert(key.clone());
-            let account = key.split(':').nth(1).unwrap_or_default().to_string();
-            let news = News::Unseen { account, minutes: (now - e.at) / 60_000 };
-            self.owed.entry(from).or_default().owe(Note { helper: key.clone(), title: String::new(), news }, now);
-        }
+        let has_shown = |k: &str| board.session(k).is_some() || archived.contains(k);
+        let unseen_due = check_unseen_starts(
+            &mut self.settled_starts,
+            &mut self.seen_starts,
+            &mut self.owed,
+            starts,
+            board,
+            archived,
+            now,
+            &parent_of,
+            |from| !matches!(route_of(from), Route::Nowhere),
+        );
         let mut seen_now = HashMap::new();
         // What a helper in a boundary group says isn't told to a parent outside it (boundary.rs):
         // only that it waits on its user.
@@ -571,6 +570,7 @@ impl Reporter {
             })
         };
         let seen = &self.seen;
+        let seen_starts = &mut self.seen_starts;
         let mut gathering = None;
         let mut copy_due = None;
         let mut out = Vec::new();
@@ -589,8 +589,14 @@ impl Reporter {
             // the board): telling its session then would point `session wait` at a turn that's
             // still running.
             o.notes.retain(|_, n| !matches!(n.news, News::Ended) || matches!(seen.get(&n.helper), Some(Stand::Still(_))));
-            // Nor is a session that hadn't shown once it has.
-            o.notes.retain(|_, n| !matches!(n.news, News::Unseen { .. }) || board.session(&n.helper).is_none());
+            // Nor is a session that hadn't shown once it has (live or archived).
+            o.notes.retain(|_, n| {
+                let shown = matches!(n.news, News::Unseen { .. }) && has_shown(&n.helper);
+                if shown && !starts.seen.contains(&n.helper) {
+                    seen_starts.push(n.helper.clone());
+                }
+                !shown
+            });
             let to = route_of(k);
             // Held for a copy until it shows, or until it's waited for no longer: looked at again
             // then, though no board comes by.
@@ -627,10 +633,22 @@ impl Reporter {
         self.wake.take_wake()
     }
 
+    /// Known reporting helper starts seen on the board or archive since the last call, for the
+    /// server to persist into `origins.json` (`origins::noted_seen`).
+    pub fn take_seen_starts(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.seen_starts)
+    }
+
     /// The wake asked for at `at` came, with the board as it is then: what's due on it, unless a
     /// later board was looked at meanwhile, which had it due then, and when to wake next.
+    #[cfg(test)]
     pub fn woke(&mut self, at: i64, starts: &Store, board: &Board, now: i64) -> (Vec<Job>, Option<i64>) {
-        let due = if self.wake.on_woke(at, board.rev) { self.due(starts, board, now) } else { Vec::new() };
+        self.woke_with(at, starts, board, &crate::archived::ArchivedIndex::default(), now)
+    }
+
+    /// Like `woke`, also checking `archived` for extracted archived sessions.
+    pub fn woke_with(&mut self, at: i64, starts: &Store, board: &Board, archived: &crate::archived::ArchivedIndex, now: i64) -> (Vec<Job>, Option<i64>) {
+        let due = if self.wake.on_woke(at, board.rev) { self.due_with(starts, board, archived, now) } else { Vec::new() };
         (due, self.wake())
     }
 
@@ -689,6 +707,56 @@ impl Reporter {
         }
         self.went_on_as(&key, copy, now);
     }
+}
+
+/// Checks reporting helpers started with a known session key (`OriginHow::Started`, `known`):
+/// settles ones that have shown up (live on `board` or extracted into `archived`) so they are
+/// recorded in `origins.json` (`seen_starts`), and queues `News::Unseen` once `UNSEEN_MS` has
+/// elapsed without them appearing. Returns the earliest upcoming `UNSEEN_MS` deadline to wake for.
+#[allow(clippy::too_many_arguments)]
+fn check_unseen_starts(
+    settled_starts: &mut HashSet<String>,
+    seen_starts: &mut Vec<String>,
+    owed: &mut HashMap<String, Owed>,
+    starts: &Store,
+    board: &Board,
+    archived: &crate::archived::ArchivedIndex,
+    now: i64,
+    parent_of: impl Fn(&str) -> String,
+    has_route: impl Fn(&str) -> bool,
+) -> Option<i64> {
+    let looked_for = |e: &Entry| e.helper && e.report && e.known && e.how == OriginHow::Started && now - e.at <= UNSEEN_MS + UNSEEN_LOOK_MS;
+    settled_starts.retain(|k| starts.sessions.get(k).is_some_and(|e| looked_for(e)));
+    if board.loading {
+        return None;
+    }
+    let open: Vec<(&String, &Entry)> = starts
+        .sessions
+        .iter()
+        .filter(|(k, e)| looked_for(e) && !settled_starts.contains(*k) && !starts.unseen.contains(*k) && !starts.seen.contains(*k))
+        .collect();
+    let mut unseen_due = None;
+    for (key, e) in open {
+        // Shown once (live or archived), it's not unseen, wherever it went since.
+        if board.session(key).is_some() || archived.contains(key) {
+            settled_starts.insert(key.clone());
+            seen_starts.push(key.clone());
+            continue;
+        }
+        if now - e.at < UNSEEN_MS {
+            unseen_due = Some(unseen_due.map_or(e.at + UNSEEN_MS, |d: i64| d.min(e.at + UNSEEN_MS)));
+            continue;
+        }
+        let from = parent_of(&e.from);
+        if !has_route(&from) {
+            continue;
+        }
+        settled_starts.insert(key.clone());
+        let account = key.split(':').nth(1).unwrap_or_default().to_string();
+        let news = News::Unseen { account, minutes: (now - e.at) / 60_000 };
+        owed.entry(from).or_default().owe(Note { helper: key.clone(), title: String::new(), news }, now);
+    }
+    unseen_due
 }
 
 /// One helper's news, as the message has it: what it's called, then what happened.
@@ -852,7 +920,7 @@ fn route<'a>(board: &'a Board, key: &str, copy: bool, resumes: impl Fn(&Session)
 /// Whether a note is still news as the board has its helper right before it's sent: a helper that
 /// moved on, was archived, or was taken over by the user between `due` and `deliver` isn't
 /// reported with stale news.
-fn still_news(board: &Board, n: &Note) -> bool {
+fn still_news(board: &Board, archived: &crate::archived::ArchivedIndex, origins: &Store, n: &Note) -> bool {
     match board.session(&n.helper) {
         Some((_, h)) => match n.news {
             News::Ended => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::Still(_)),
@@ -860,7 +928,7 @@ fn still_news(board: &Board, n: &Note) -> bool {
             News::Unseen { .. } => false,
             News::Unstarted { .. } => true,
         },
-        None => true,
+        None => !matches!(n.news, News::Unseen { .. }) || (!board.loading && !archived.contains(&n.helper) && !origins.seen.contains(&n.helper)),
     }
 }
 
@@ -875,7 +943,12 @@ enum DeliveryPlan {
     Skip,
 }
 
+#[cfg(test)]
 fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Config>, job: &Job, now: i64) -> DeliveryPlan {
+    plan_delivery_with(origins, board, &crate::archived::ArchivedIndex::default(), cfg, job, now)
+}
+
+fn plan_delivery_with(origins: &Store, board: &Board, archived: &crate::archived::ArchivedIndex, cfg: Option<&crate::config::Config>, job: &Job, now: i64) -> DeliveryPlan {
     let target = origins.follow_move(&job.session, |k| board.session(k).is_some());
     // If an external handover just archived the target before its copy appeared on the board,
     // defer rather than skipping and discarding the report.
@@ -892,7 +965,7 @@ fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Con
         Route::Runs => (true, job.notes.clone()),
         Route::Resumes(s) => (false, job.notes.iter().filter(|n| wakes_stopped(&n.news, s)).cloned().collect()),
         Route::Bot(bot) => {
-            let mut notes: Vec<Note> = job.notes.iter().filter(|n| still_news(board, n)).cloned().collect();
+            let mut notes: Vec<Note> = job.notes.iter().filter(|n| still_news(board, archived, origins, n)).cloned().collect();
             strip_excerpts(board, &mut notes, |account| bot_may_read(cfg, board, bot, account, |a| qualifies(cfg, a, now)));
             return if notes.is_empty() { DeliveryPlan::Skip } else { DeliveryPlan::Bot { bot: bot.bot.id.clone(), notes } };
         }
@@ -901,7 +974,7 @@ fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Con
     if kept_notes.is_empty() {
         return DeliveryPlan::Skip;
     }
-    kept_notes.retain(|n| still_news(board, n));
+    kept_notes.retain(|n| still_news(board, archived, origins, n));
     if kept_notes.is_empty() {
         return DeliveryPlan::Skip;
     }
@@ -915,7 +988,8 @@ fn deliver(engine: &Handle, job: &Job) -> Result<Delivered, String> {
     let origins = crate::origins::current();
     let cfg = crate::config::current().ok();
     let now = crate::util::now_ms();
-    let plan = engine.read(|b| plan_delivery(&origins, b, cfg.as_deref(), job, now));
+    let (board, archived) = engine.try_snapshot().map_err(|e| format!("{e:#}"))?;
+    let plan = plan_delivery_with(&origins, &board, &archived, cfg.as_deref(), job, now);
     match plan {
         DeliveryPlan::Skip => Ok(Delivered::Skipped),
         DeliveryPlan::Defer(copy) => Ok(Delivered::Deferred(copy)),
@@ -2339,5 +2413,70 @@ mod tests {
             plan_delivery(&store, &still_board, None, &ended_job, NOW),
             DeliveryPlan::Send { target: BOSS.into(), live_or_hosted: true, notes: ended_job.notes }
         );
+    }
+
+    /// A known reporting helper that showed up, completed, and was archived (extracted off `Board`
+    /// into `ArchivedIndex`) must never trigger a stale `News::Unseen` notice after a server
+    /// restart, and persisting it in `Store::seen` keeps it settled even if later removed from the
+    /// archive too.
+    #[test]
+    fn archived_or_previously_seen_helper_never_triggers_stale_unseen_after_restart() {
+        let entry = Entry { from: BOSS.into(), how: OriginHow::Started, at: NOW, helper: true, report: true, known: true };
+        let mut store = Store::default();
+        store.sessions.insert(REV.into(), entry);
+
+        // 1. Helper finished and was archived; production `Engine::publish` extracts archived
+        // sessions off `Board` into `ArchivedIndex`. A fresh `Reporter` (server restart) at
+        // NOW + 20m sees it in `archived`, emits no `News::Unseen`, and records it in `seen_starts`.
+        let mut archived_session = rev(Status::Idle, 10, 40);
+        archived_session.archived = true;
+        let mut b = board(vec![boss(Status::Idle), archived_session]);
+        let archived = crate::archived::ArchivedIndex::extract(&mut b);
+        assert!(b.session(REV).is_none());
+        assert!(archived.contains(REV));
+
+        let mut restarted = Reporter::default();
+        assert!(restarted.due_with(&store, &b, &archived, NOW + 2 * UNSEEN_MS).is_empty());
+        assert_eq!(restarted.take_seen_starts(), vec![REV.to_string()]);
+        assert!(restarted.take_seen_starts().is_empty(), "drained once taken");
+        // Calling again on the same reporter does not re-emit seen_starts.
+        assert!(restarted.due_with(&store, &b, &archived, NOW + 2 * UNSEEN_MS + 60_000).is_empty());
+        assert!(restarted.take_seen_starts().is_empty());
+
+        // 2. Once persisted to `store.seen`, even a fresh `Reporter` after another restart with the
+        // helper gone from both `Board` and `ArchivedIndex` (e.g. deleted transcript or worktree)
+        // emits no `News::Unseen`.
+        let mut persisted = store.clone();
+        persisted.seen.insert(REV.into());
+        let empty_archived = crate::archived::ArchivedIndex::default();
+        assert!(Reporter::default().due_with(&persisted, &b, &empty_archived, NOW + 2 * UNSEEN_MS).is_empty());
+
+        // 3. A queued `News::Unseen` note (held while parent waits on user) is dropped and noted as
+        // seen if the helper shows up and is archived before delivery.
+        let mut held = Reporter::default();
+        let waiting = board(vec![boss(Status::Needs)]);
+        assert!(held.due_with(&store, &waiting, &empty_archived, NOW + UNSEEN_MS).is_empty());
+        assert!(held.due_with(&store, &b, &archived, NOW + UNSEEN_MS + 60_000).is_empty());
+        assert_eq!(held.take_seen_starts(), vec![REV.to_string()]);
+
+        // 4. `plan_delivery_with` skips a `News::Unseen` job if the helper is in `archived` or
+        // already recorded in `origins.seen`.
+        let unseen_job = Job {
+            session: BOSS.into(),
+            notes: vec![Note { helper: REV.into(), title: String::new(), news: News::Unseen { account: "codex".into(), minutes: 10 } }],
+            stopped: false,
+        };
+        assert_eq!(plan_delivery_with(&store, &b, &archived, None, &unseen_job, NOW + UNSEEN_MS), DeliveryPlan::Skip);
+        assert_eq!(plan_delivery_with(&persisted, &b, &empty_archived, None, &unseen_job, NOW + UNSEEN_MS), DeliveryPlan::Skip);
+
+        // 5. A loading board never fires `News::Unseen` prematurely, and leaves the start open
+        // once loading completes.
+        let mut loading = board(vec![boss(Status::Idle)]);
+        loading.loading = true;
+        let mut on_boot = Reporter::default();
+        assert!(on_boot.due_with(&store, &loading, &empty_archived, NOW + UNSEEN_MS).is_empty());
+        loading.loading = false;
+        let jobs = on_boot.due_with(&store, &loading, &empty_archived, NOW + UNSEEN_MS);
+        assert_eq!(news(&jobs), [(BOSS.to_string(), News::Unseen { account: "codex".into(), minutes: 10 })]);
     }
 }
