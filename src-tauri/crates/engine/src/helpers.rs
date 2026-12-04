@@ -419,8 +419,10 @@ impl Reporter {
         let waited_for = |k: &str| pending_copies.values().any(|(copy, _)| *copy == k) && board.session(k).is_none();
         // A bot's session it's done with (marked done, or gone, with none taken over yet): what its
         // helpers say, and of its helpers' starts that stuck or never showed, goes to the bot, which
-        // starts a session for it (`plan_delivery`).
-        let to_bot = |k: &str| board.session(k).is_none_or(|(_, s)| s.archived) && crate::bots::had(board, k).is_some();
+        // starts a session for it (`plan_delivery`). Not a copy it was handed over to that hasn't
+        // shown yet, which its runs name at once: that's waited for, as any session's copy is, or
+        // the bot would start a second session meanwhile.
+        let to_bot = |k: &str| !waited_for(k) && board.session(k).is_none_or(|(_, s)| s.archived) && crate::bots::had(board, k).is_some();
         let can_owe = |k: &str, news: &News| {
             runs_here(k)
                 || waited_for(k)
@@ -487,6 +489,10 @@ impl Reporter {
         // What a helper in a boundary group says isn't told to a parent outside it (boundary.rs):
         // only that it waits on its user.
         let cfg = self.load_cfg.as_ref().map_or_else(|| crate::config::current().ok(), |f| f().map(Arc::new));
+        // Whether a parent may have a helper's words (boundary.rs). What goes to a bot is judged as
+        // it goes, by the bot's accounts (`plan_delivery`, `bot_may_read`): its session done with,
+        // there's no reader here to go by.
+        let reads = |parent: &str, account: &str| to_bot(parent) || parent_may_read_account(cfg.as_deref(), board, parent, account, now);
         for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
             for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
                 let Some(helper) = s.helper.as_ref().filter(|h| h.report) else { continue };
@@ -510,7 +516,7 @@ impl Reporter {
                             limit: crate::exhausted::limit_noun(lim.meter.as_deref()),
                             resets_in: lim.resets_at.filter(|&r| r > now).map(|r| crate::exhausted::in_words(r - now)),
                         }),
-                        None => Some(News::OnUser(s.excerpt.clone().filter(|_| parent_may_read_account(cfg.as_deref(), board, &parent, &s.account, now)))),
+                        None => Some(News::OnUser(s.excerpt.clone().filter(|_| reads(&parent, &s.account)))),
                     },
                     _ => None,
                 };
@@ -594,7 +600,7 @@ impl Reporter {
             let mut notes: Vec<Note> = std::mem::take(&mut o.notes).into_values().collect();
             // Recheck excerpt boundary access for the destination parent (e.g. if the parent
             // moved to an outside account while `OnUser` was queued).
-            strip_unauthorized_excerpts(cfg.as_deref(), board, k, &mut notes, now);
+            strip_excerpts(board, &mut notes, |account| reads(k, account));
             o.sending = Some(notes.clone());
             out.push(Job { session: k.clone(), notes, stopped: !runs_here(k) });
         }
@@ -2083,6 +2089,61 @@ mod tests {
         let mut r = Reporter::default();
         r.due(&starts(&[]), &published(vec![done.clone(), rev(Status::Working, 10, 20)], Vec::new()), NOW);
         assert!(r.due(&starts(&[]), &published(vec![done, rev(Status::Idle, 10, 40)], Vec::new()), NOW).is_empty());
+    }
+
+    /// A bot's session handed over to a copy (a Claude Code background job's resume): its runs
+    /// name the copy before the board has it, and the copy is waited for as any session's is,
+    /// not taken for a session the bot is done with, which would start it a second one.
+    #[test]
+    fn a_bots_session_handed_over_to_a_copy_waits_for_the_copy() {
+        const COPY: &str = "claude:claude:boss-copy";
+        let bots = vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..crate::bots::Bot::default() }, kept: Some(COPY.into()), ..Default::default() }];
+        let published = |sessions: Vec<Session>| {
+            let mut b = Board { bots: bots.clone(), ..board(sessions) };
+            crate::archived::ArchivedIndex::extract(&mut b);
+            b
+        };
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &published(vec![boss(Status::Idle), rev(Status::Working, 10, 20)]), NOW);
+        let mut store = Store::default();
+        store.record_move(BOSS, COPY, NOW + 5_000, None);
+        let archived = Session { archived: true, live: false, ..boss(Status::Idle) };
+        assert!(r.due(&store, &published(vec![archived.clone(), rev(Status::Idle, 10, 40)]), NOW + 6_000).is_empty(), "held for the copy");
+        let shown = published(vec![archived, Session { key: COPY.into(), ..boss(Status::Idle) }, rev(Status::Idle, 10, 40)]);
+        let jobs = r.due(&store, &shown, NOW + 7_000);
+        assert_eq!(news(&jobs), [(COPY.to_string(), News::Ended)]);
+        assert!(matches!(plan_delivery(&store, &shown, None, &jobs[0], NOW + 7_000), DeliveryPlan::Send { ref target, .. } if target == COPY));
+    }
+
+    /// Whether a bot has a boundary helper's words is said as they go, by its accounts
+    /// (`bot_may_read`): with its session done with and off the board, there's no reader to go by
+    /// before, which would have them stripped whatever the bot may read.
+    #[test]
+    fn a_boundary_helpers_words_to_a_bot_are_judged_as_they_go() {
+        let mut cfg = crate::config::Config::default();
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "northwind".into(),
+            boundary: true,
+            members: vec![crate::config::GroupMemberCfg { account: "codex".into(), ..Default::default() }],
+            ..Default::default()
+        });
+        let helper = |status: Status, activity: i64| Session { key: "codex:codex:secret".into(), account: "codex".into(), excerpt: Some("Run the deploy?".into()), ..rev(status, 10, activity) };
+        let bots = vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), account: "atlas".into(), ..crate::bots::Bot::default() }, kept: Some(BOSS.into()), ..Default::default() }];
+        let done = Session { archived: true, live: false, ..boss(Status::Idle) };
+        let published = |sessions: Vec<Session>| {
+            let mut b = Board { bots: bots.clone(), ..board(sessions) };
+            crate::archived::ArchivedIndex::extract(&mut b);
+            b
+        };
+        let reads = cfg.clone();
+        let mut r = Reporter { load_cfg: Some(Arc::new(move || Some(reads.clone()))), ..Reporter::default() };
+        r.due(&starts(&[]), &published(vec![done.clone(), helper(Status::Working, 20)]), NOW);
+        let asking = published(vec![done, helper(Status::Needs, 30)]);
+        let jobs = r.due(&starts(&[]), &asking, NOW);
+        assert_eq!(news(&jobs), [(BOSS.to_string(), News::OnUser(Some("Run the deploy?".into())))], "kept for the bot's accounts to be judged by");
+        // A bot that starts outside the group has it without the words.
+        let plan = plan_delivery(&Store::default(), &asking, Some(&cfg), &jobs[0], NOW);
+        assert!(matches!(&plan, DeliveryPlan::Bot { notes, .. } if notes[0].news == News::OnUser(None)), "{plan:?}");
     }
 
     /// What goes to a bot is checked as what goes to a session is: still news, and said only as
