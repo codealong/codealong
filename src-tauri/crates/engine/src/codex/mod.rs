@@ -876,9 +876,11 @@ impl crate::harness::Adapter for Codex {
         false
     }
 
-    /// A thread whose latest turn ran with full access and no approvals, as its rollout says
-    /// (`effective_skips_permissions`): a message it sends claims that, as a Claude Code session's
-    /// in Bypass does (send.rs `Message`).
+    /// A thread whose latest turn ran with full access, as its rollout says
+    /// (`effective_skips_permissions`), whatever its approval policy, as Codealong takes full
+    /// access everywhere: a message it sends claims that, as a Claude Code session's in Bypass
+    /// does (send.rs `Message`). Full access that still asks before untrusted commands
+    /// (`untrusted`) claims it too; Codex's own Full Access asks for nothing (`never`).
     fn skips_permission_prompts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
         self.effective_skips_permissions(ctx, s) == Some(true)
     }
