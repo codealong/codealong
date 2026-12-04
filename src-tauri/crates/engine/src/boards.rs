@@ -12,7 +12,7 @@
 //! `codealong board show|move|arrange` asks the main window, which works a board out (`ask`).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, Result};
@@ -304,7 +304,11 @@ pub struct Applied {
 
 /// The file as it is, or for none yet, the canvases kept before there were boards.
 fn read() -> Result<BoardsFile> {
-    if let Some(file) = store::read::<BoardsFile>(&path(), "boards")? {
+    read_in(&path())
+}
+
+fn read_in(p: &Path) -> Result<BoardsFile> {
+    if let Some(file) = store::read::<BoardsFile>(p, "boards")? {
         return Ok(with_review_split(without_own_boards(file)));
     }
     // A canvas file that doesn't read gives no boards, and is left as it is.
@@ -397,12 +401,16 @@ fn from_canvases(text: &str) -> BoardsFile {
 
 /// Reads the file under its lock, lets `f` change it, and saves it when `f` says it changed.
 fn change<R>(f: impl FnOnce(&mut BoardsFile) -> Result<(bool, R)>) -> Result<R> {
-    let _lock = store::lock(&path())?;
-    let mut file = read()?;
+    change_in(&path(), f)
+}
+
+fn change_in<R>(p: &Path, f: impl FnOnce(&mut BoardsFile) -> Result<(bool, R)>) -> Result<R> {
+    let _lock = store::lock(p)?;
+    let mut file = read_in(p)?;
     let (changed, out) = f(&mut file)?;
     if changed {
         file.version = VERSION;
-        store::save(&path(), &file)?;
+        store::save(p, &file)?;
     }
     Ok(out)
 }
@@ -449,14 +457,21 @@ pub fn apply(op: BoardOp, now: i64) -> Result<Applied> {
 }
 
 /// Re-keys session `from` to `copy` across every board's manual cards, placements, order, and
-/// canvas references (`boards.json`) when a session moves.
-pub fn follow(from: &str, copy: &str) {
-    if from.is_empty() || copy.is_empty() || from == copy || !path().exists() {
-        return;
+/// canvas references (`boards.json`) when a session moves. Returns `Err` if persisting failed so
+/// handover recovery can retry once `boards.json` is writable/readable again.
+pub fn follow(from: &str, copy: &str) -> Result<()> {
+    follow_in(&path(), from, copy)
+}
+
+pub(crate) fn follow_in(path: &Path, from: &str, copy: &str) -> Result<()> {
+    if from.is_empty() || copy.is_empty() || from == copy || !path.exists() {
+        return Ok(());
     }
-    if let Err(e) = change(|file| Ok((follow_file(file, from, copy), ()))) {
+    if let Err(e) = change_in(path, |file| Ok((follow_file(file, from, copy), ()))) {
         eprintln!("Couldn't update boards for moved session {from} -> {copy}: {e:#}");
+        return Err(e);
     }
+    Ok(())
 }
 
 fn replace_card_vec(list: &mut Vec<String>, old_card: &str, new_card: &str) -> bool {
@@ -1100,5 +1115,26 @@ mod tests {
         assert_eq!(items[0]["id"], "session:codex:codex:b");
         assert_eq!(items[0]["key"], "codex:codex:b");
         assert_eq!(items[1]["id"], "todo:t-1");
+
+        // Finding 3 (PR #507): `follow_in` propagates disk parse/write failure so handover stays
+        // pending, and once `boards.json` is repaired, replaying `follow_in` finishes the transfer!
+        let dir = crate::store::test_dir("boards-follow-retry");
+        let p = dir.join("boards.json");
+        std::fs::write(&p, "{corrupt json").unwrap();
+        assert!(follow_in(&p, "claude:one:a", "codex:codex:b").is_err(), "corrupt boards.json must propagate Err");
+        let valid = json!({
+            "boards": [{
+                "id": "b-retry",
+                "name": "Retry",
+                "project": "Northwind",
+                "added": ["session:claude:one:a"],
+                "order": ["session:claude:one:a"]
+            }]
+        });
+        std::fs::write(&p, serde_json::to_string(&valid).unwrap()).unwrap();
+        follow_in(&p, "claude:one:a", "codex:codex:b").unwrap();
+        let after: BoardsFile = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(after.boards[0].added, vec!["session:codex:codex:b"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

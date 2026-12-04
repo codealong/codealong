@@ -343,18 +343,14 @@ impl Outbox {
             }
             match (h.legacy_deferred_to.as_deref(), h.legacy_leg) {
                 (Some(dest), _) => {
+                    // Only resolve legacy `deferredTo` once `dest` is visible in `h.to`'s chain;
+                    // if `origins` ends at `A -> B` without `B -> C` yet, keep `deferredTo`
+                    // preserved and stay conservatively deferred instead of releasing to `B`.
                     if let Some(id) = origins.leg_id_before_target(&h.to, dest) {
                         h.leg_id = Some(id);
                         h.legacy_deferred_to = None;
                         h.legacy_leg = None;
                         changed = true;
-                    } else if let Some(cur) = origins.current_leg_id_checked(&h.to) {
-                        if cur > 0 {
-                            h.leg_id = Some(0);
-                            h.legacy_deferred_to = None;
-                            h.legacy_leg = None;
-                            changed = true;
-                        }
                     }
                 }
                 (None, Some(idx)) => {
@@ -365,7 +361,10 @@ impl Outbox {
                     }
                 }
                 (None, None) => {
-                    if let Some(id) = origins.current_leg_id_checked(&h.to) {
+                    // v0.41.0 legacy entries carry neither `leg` nor `deferredTo`: match the
+                    // occurrence by held timestamp (`h.at`) so pre-round-trip mail never skips an
+                    // intervening `A -> B -> A` move; ambiguous timestamps stay deferred.
+                    if let Some(id) = origins.leg_id_at_time(&h.to, h.at) {
                         h.leg_id = Some(id);
                         changed = true;
                     }
@@ -1228,6 +1227,9 @@ pub(crate) fn send_due_on(outbox_lock: &Mutex<Outbox>, engine: &Handle, board: &
         if out.held.is_empty() {
             return Ok(());
         }
+    }
+    if crate::origins::has_unpersisted() {
+        let _ = crate::origins::flush_unpersisted();
     }
     let mut origins = match crate::origins::current_checked() {
         Ok(o) => o,
@@ -2291,6 +2293,43 @@ mod tests {
         assert_eq!(shifted_out.held[0].legacy_leg, Some(0), "must preserve unresolved legacy anchor");
         assert!(shifted_out.due_with(&shifted_origins, &idle, NOW + 25).is_empty(), "unresolved legacy index must defer delivery");
         assert!(shifted_out.claim_with(&shifted_origins, mid_b, "shifted-b", NOW + 25).is_none());
+
+        // Finding 10 (PR #507): Legacy `to: B, deferredTo: C` against a readable `origins` ending
+        // in `A -> B` (without `B -> C` yet) MUST preserve `deferredTo` and NOT release mail to B!
+        let mut ab_only = Origins::default();
+        ab_only.record_move_with(TO, mid_b, NOW + 5, None, Some(false));
+        let bc_defer_json = format!(
+            r#"[{{"id":"defer-bc","to":"{mid_b}","title":"Fix B","by":"agent","from":"{FROM}","text":"waiting on B->C","at":{NOW},"deferredTo":"{final_c}"}}]"#
+        );
+        let bc_defer_parsed: Vec<Held> = serde_json::from_str(&bc_defer_json).unwrap();
+        let mut bc_defer_out = Outbox::new_at_with(&ab_only, bc_defer_parsed, NOW + 10);
+        assert_eq!(bc_defer_out.held[0].leg_id, None, "must not assign leg 0 before B -> C is visible");
+        assert_eq!(bc_defer_out.held[0].legacy_deferred_to.as_deref(), Some(final_c));
+        assert!(bc_defer_out.due_with(&ab_only, &idle, NOW + 15).is_empty(), "must NOT release to B before B -> C is verified");
+
+        // Finding 11 (PR #507): v0.41.0 held entry (neither `leg` nor `deferredTo`) held at `NOW`
+        // BEFORE an escalating `A -> B -> A` round trip (`NOW + 5` / `NOW + 10`) MUST anchor at
+        // `Some(0)` (by timestamp) and drop on escalation instead of jumping to latest `A`!
+        let mut rt_esc = Origins::default();
+        rt_esc.record_move_with(TO, mid_b, NOW + 5, None, Some(true));
+        rt_esc.record_move_with(mid_b, TO, NOW + 10, None, Some(false));
+        let v041_json = format!(
+            r#"[{{"id":"v041-pre","to":"{TO}","title":"Fix","by":"agent","from":"{FROM}","text":"before round trip","at":{NOW}}},{{"id":"v041-ambig","to":"{TO}","title":"Fix","by":"agent","from":"{FROM}","text":"at boundary","at":{}}}]"#,
+            NOW + 5
+        );
+        let v041_parsed: Vec<Held> = serde_json::from_str(&v041_json).unwrap();
+        let mut v041_out = Outbox::new_at_with(&rt_esc, v041_parsed, NOW + 20);
+        let pre = v041_out.held.iter().find(|h| h.id == "v041-pre").unwrap();
+        assert_eq!(pre.leg_id, Some(0), "pre-round-trip v0.41.0 entry must anchor before A -> B -> A");
+        let ambig = v041_out.held.iter().find(|h| h.id == "v041-ambig").unwrap();
+        assert_eq!(ambig.leg_id, None, "ambiguous boundary timestamp must stay deferred");
+        assert!(v041_out.reconcile_with(&rt_esc, NOW + 25));
+        assert!(!v041_out.held.iter().any(|h| h.id == "v041-pre"), "pre-round-trip agent mail must drop across escalating A -> B -> A");
+        assert!(
+            !v041_out.due_with(&rt_esc, &idle, NOW + 25).iter().any(|h| h.id == "v041-ambig"),
+            "ambiguous v0.41.0 entry must stay deferred"
+        );
+        assert!(v041_out.held.iter().any(|h| h.id == "v041-ambig" && h.leg_id.is_none()));
 
         // Without any move, a restored legacy entry migrates to `Some(0)` so it deduplicates and
         // shares `MOST` with newly enqueued `Some(0)` entries.

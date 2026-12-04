@@ -989,36 +989,86 @@ pub enum PermissionVerdict {
 ///   `never` / "Never ask", `untrusted`, or `on-request` with `auto_review`/`guardian_subagent`)
 /// - `Unknown` for custom/unrecognized policies on a recognized record
 /// - `Missing` when the rollout has no permission record.
-pub fn effective_skips_permissions(path: &Path, max: u64) -> PermissionVerdict {
-    let Ok(tail) = crate::util::read_last(path, max) else {
-        return PermissionVerdict::Missing;
-    };
-    let text = tail.text();
-    let Some((payload, sandbox)) = text
-        .lines()
-        .rev()
-        .filter(|l| l.contains("turn_context") || l.contains("thread_settings_applied"))
-        .find_map(|line| {
-            let v: Value = serde_json::from_str(line).ok()?;
-            match v.get("type").and_then(Value::as_str) {
-                Some("turn_context") => {
-                    let p = v.get("payload")?;
-                    let sb = turn_sandbox(p);
-                    if sb.is_none() && p.get("approval_policy").is_none() {
-                        return None;
-                    }
-                    Some((p.clone(), sb.map(str::to_string)))
+fn parse_permission_line(line: &str) -> Option<(Value, Option<String>)> {
+    if !line.contains("turn_context") && !line.contains("thread_settings_applied") {
+        return None;
+    }
+    let v: Value = serde_json::from_str(line).ok()?;
+    match v.get("type").and_then(Value::as_str) {
+        Some("turn_context") => {
+            let p = v.get("payload")?;
+            let sb = turn_sandbox(p);
+            if sb.is_none() && p.get("approval_policy").is_none() {
+                return None;
+            }
+            Some((p.clone(), sb.map(str::to_string)))
+        }
+        _ => {
+            let t = event_payload(&v)
+                .filter(|p| p.get("type").and_then(Value::as_str) == Some("thread_settings_applied"))?
+                .get("thread_settings")?;
+            let sb = settings_sandbox(t)?;
+            Some((t.clone(), Some(sb.to_string())))
+        }
+    }
+}
+
+/// Scans backwards from `end` down to byte 0 in 1 MiB chunks for the newest permission-bearing
+/// rollout record, propagating I/O errors so incomplete reads never fall back to a stale board mode.
+fn scan_permission_before(path: &Path, end: u64) -> std::io::Result<Option<(Value, Option<String>)>> {
+    use std::io::{Read, Seek, SeekFrom};
+    const CHUNK: u64 = 1024 * 1024;
+    let mut f = std::fs::File::open(path)?;
+    let mut hi = end;
+    let mut carry: Vec<u8> = Vec::new();
+    while hi > 0 {
+        let lo = hi.saturating_sub(CHUNK);
+        let mut buf = Vec::with_capacity((hi - lo) as usize + carry.len());
+        f.seek(SeekFrom::Start(lo))?;
+        (&mut f).take(hi - lo).read_to_end(&mut buf)?;
+        buf.extend_from_slice(&carry);
+        let whole_from = if lo == 0 {
+            carry.clear();
+            0
+        } else {
+            match buf.iter().position(|&b| b == b'\n') {
+                Some(nl) => {
+                    carry = buf[..nl].to_vec();
+                    nl + 1
                 }
-                _ => {
-                    let t = event_payload(&v)
-                        .filter(|p| p.get("type").and_then(Value::as_str) == Some("thread_settings_applied"))?
-                        .get("thread_settings")?;
-                    let sb = settings_sandbox(t)?;
-                    Some((t.clone(), Some(sb.to_string())))
+                None => {
+                    carry = buf;
+                    hi = lo;
+                    continue;
                 }
             }
-        })
-    else {
+        };
+        if let Some(hit) = String::from_utf8_lossy(&buf[whole_from..]).lines().rev().find_map(parse_permission_line) {
+            return Ok(Some(hit));
+        }
+        hi = lo;
+    }
+    Ok(None)
+}
+
+pub fn effective_skips_permissions(path: &Path, max: u64) -> PermissionVerdict {
+    let tail = match crate::util::read_last(path, max) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return PermissionVerdict::Missing,
+        Err(_) => return PermissionVerdict::Unknown,
+    };
+    let hit = tail.text().lines().rev().find_map(parse_permission_line);
+    let found = if let Some(hit) = hit {
+        Some(hit)
+    } else if tail.start > 0 {
+        match scan_permission_before(path, tail.start) {
+            Ok(found) => found,
+            Err(_) => return PermissionVerdict::Unknown,
+        }
+    } else {
+        None
+    };
+    let Some((payload, sandbox)) = found else {
         return PermissionVerdict::Missing;
     };
     match effective_skips_from_payload(&payload, sandbox.as_deref()) {
@@ -2457,6 +2507,24 @@ mod tests {
         let p4 = dir.join("missing.jsonl");
         std::fs::write(&p4, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"abc\"}}\n").unwrap();
         assert_eq!(effective_skips_permissions(&p4, 1 << 16), PermissionVerdict::Missing);
+
+        // Finding 12 (PR #507): A large tool result pushing the latest custom-profile record past
+        // the 256 KiB tail MUST scan earlier chunks and return `Unknown` (NOT `Missing`!), and an
+        // I/O read error on an existing path MUST return `Unknown` (NOT `Missing`).
+        let p5 = dir.join("beyond-tail.jsonl");
+        let big_pad = "x".repeat(300 * 1024);
+        let big_tool = format!(r#"{{"type":"event_msg","payload":{{"type":"agent_message","message":"{big_pad}"}}}}"#);
+        std::fs::write(&p5, format!("{ws_turn}\n{custom_settings}\n{big_tool}\n")).unwrap();
+        assert_eq!(
+            effective_skips_permissions(&p5, 256 * 1024),
+            PermissionVerdict::Unknown,
+            "permission record pushed outside 256 KiB tail by large tool output must still be classified"
+        );
+        assert_eq!(
+            effective_skips_permissions(&dir, 256 * 1024),
+            PermissionVerdict::Unknown,
+            "I/O read error on non-missing rollout path must return Unknown instead of Missing"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

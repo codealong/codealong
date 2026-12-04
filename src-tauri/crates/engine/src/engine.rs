@@ -318,7 +318,9 @@ pub enum Msg {
     /// A session moved to `copy`: transfers todos, `SeenState`, side conversations, boards,
     /// held outbox messages, terminals, and schedules, records the move leg, and archives `from`
     /// on one board publish (`engine/handover.rs`).
-    HandOver { from: String, copy: String, was_pinned: bool, only_here: bool, reply: Sender<i64> },
+    HandOver { from: String, copy: String, was_pinned: bool, only_here: bool, needs_archive: bool, reply: Sender<i64> },
+    /// Background native-archive worker for a `MovePhase::Transferring` leg finished (`leg_id`).
+    HandoverArchiveDone(u64),
 }
 
 /// The board before the first scan has finished: loading, with the theme, zoom, glass, shortcuts
@@ -658,6 +660,9 @@ struct Engine {
     jev_todos_failed: Option<Instant>,
     /// Jev's reads of sessions, by the moment each was asked about (insights.rs).
     insights: crate::insights::Store,
+    /// Tracks retry backoff, in-flight archive workers, and unpersisted-move flush pacing for
+    /// move handovers (`engine/handover.rs`).
+    handovers: handover::HandoverTracker,
     /// Each session's emblem: the emoji Jev picked or the picture drawn for it (emblems.rs).
     emblems: crate::emblems::Store,
 }
@@ -780,6 +785,7 @@ impl Engine {
             jev_todos_loaded: false,
             jev_todos_failed: None,
             insights: crate::insights::Store::load(),
+            handovers: handover::HandoverTracker::default(),
             emblems: crate::emblems::Store::load(),
         }
     }
@@ -1106,12 +1112,17 @@ impl Engine {
                 Ok(Msg::Sides) => self.mark_dirty("side conversations"),
                 Ok(Msg::Terminals) => self.mark_dirty("Codealong's terminals"),
                 Ok(Msg::Listenings) => self.mark_dirty("listenings"),
-                Ok(Msg::HandOver { from, copy, was_pinned, only_here, reply }) => {
+                Ok(Msg::HandOver { from, copy, was_pinned, only_here, needs_archive, reply }) => {
                     let board = self.published.read().map(|p| Arc::clone(&p.board)).unwrap_or_default();
                     let lanes = todos::LaneIndex::of(&board.lanes);
-                    self.hand_over_session(&board, &lanes, &from, &copy, was_pinned, only_here);
+                    let (leg_id, completed) = self.hand_over_session(&board, &lanes, None, &from, &copy, was_pinned, only_here, needs_archive);
+                    self.handovers.record_outcome(leg_id.unwrap_or(0), completed, Instant::now());
                     self.publish_for("handover");
                     let _ = reply.send(self.published_at());
+                }
+                Ok(Msg::HandoverArchiveDone(leg_id)) => {
+                    self.handovers.finish_archive(leg_id);
+                    self.mark_dirty("handover archived");
                 }
                 Ok(Msg::SetArchived(keys, archived, only_here, reply)) => {
                     let now = now_ms();

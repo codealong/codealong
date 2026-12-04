@@ -73,11 +73,19 @@ pub fn is_live(key: &str) -> bool {
 }
 
 /// Sends `text` to `key` ONLY if `key` is currently loaded in a live, writable ACP adapter —
-/// sharing `send_or_carry_on`'s queue, turn-start, and rollback transitions while binding turn
-/// launch directly to the leased writable adapter under `state()` so a stopped session is NEVER
-/// reloaded or restarted. Returns `Ok(None)` when stopped, unloaded, or unwritable.
-pub fn send_live(a: &AccountCfg, key: &str, text: &str, author: Option<QueueAuthor>) -> Result<Option<crate::send::Sent>> {
-    match send_or_carry_on(a, key, text, None, author, None, None, true)? {
+/// sharing `send_or_carry_on`'s turn-start and rollback transitions while validating `pre_commit`
+/// under `TURN_SYNC` immediately before committing the live turn (and refusing to enqueue behind
+/// a newly started running turn so an async aside reply can never land as ordinary text after a
+/// newer question replaces it). Returns `Ok(None)` when stopped, unloaded, unwritable, busy, or
+/// when `pre_commit` returns false. `pre_commit` must not acquire `acp::state()`.
+pub fn send_live_if(
+    a: &AccountCfg,
+    key: &str,
+    text: &str,
+    author: Option<QueueAuthor>,
+    pre_commit: &dyn Fn() -> bool,
+) -> Result<Option<crate::send::Sent>> {
+    match send_or_carry_on(a, key, text, None, author, None, None, true, Some(pre_commit))? {
         Some(CarriedOn::Sent(s)) => Ok(Some(s)),
         _ => Ok(None),
     }
@@ -603,6 +611,19 @@ pub(crate) fn with_held_running_for_test(account: &str, key: &str, f: impl FnOnc
 }
 
 #[cfg(test)]
+pub(crate) fn with_unloaded_hosted_for_test(account: &str, key: &str, f: impl FnOnce()) {
+    {
+        let mut st = state();
+        st.sessions.insert(key.into(), Hosted { account: account.into(), id: "t-unloaded".into(), cwd: "/w".into(), loaded: false, held: false, ..Default::default() });
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    state().sessions.remove(key);
+    if let Err(p) = result {
+        std::panic::resume_unwind(p);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::acp::{remember_in, Agent, Permission};
@@ -1104,14 +1125,34 @@ done
             disabled: false,
             chrome_profile: None,
         };
-        let sent = send_live(&a, key, "Aside reply for stale-cap adapter", Some(QueueAuthor::Agent)).unwrap();
+        let sent = send_live_if(&a, key, "Aside reply for stale-cap adapter", Some(QueueAuthor::Agent), &|| true).unwrap();
         assert!(sent.is_some(), "send_live must lease and use an idle stale-capability adapter instead of retiring it first");
 
-        // Wait for the turn loop to finish and clean up.
+        // Wait for the turn loop to finish before testing `send_live_if`'s pre-commit abort guard.
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while state().sessions.get(key).is_some_and(|h| h.running) && std::time::Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+
+        // Finding 14 (PR #507): `send_live_if` validates `pre_commit` under `TURN_SYNC` before
+        // committing a live turn (aborting cleanly when question B replaced question A while
+        // waiting on `TURN_SYNC`) and refuses to enqueue behind an already-running turn.
+        let guard_ran = std::sync::atomic::AtomicUsize::new(0);
+        let aborted = send_live_if(&a, key, "Stale reply for A", Some(QueueAuthor::Agent), &|| {
+            guard_ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            false
+        })
+        .unwrap();
+        assert!(aborted.is_none(), "false pre_commit must abort send_live_if without starting a turn");
+        assert_eq!(guard_ran.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(state().sessions.get(key).is_some_and(|h| !h.running && h.queue.is_empty()));
+
+        // Also refuse to enqueue behind a newly running turn when `pre_commit` is present.
+        state().sessions.get_mut(key).unwrap().running = true;
+        let queued_aborted = send_live_if(&a, key, "Reply while another turn runs", Some(QueueAuthor::Agent), &|| true).unwrap();
+        assert!(queued_aborted.is_none(), "send_live_if must not enqueue an aside reply behind another running turn");
+        assert!(state().sessions.get(key).is_some_and(|h| h.queue.is_empty()));
+
         let mut st = state();
         st.sessions.remove(key);
         st.agents.remove(acct);

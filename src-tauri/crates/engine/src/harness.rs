@@ -480,6 +480,13 @@ pub trait Adapter: Sync {
         None
     }
 
+    /// Resolved path to the session's record file backing `aside_reply`, resolved once BEFORE
+    /// acquiring an RPC writer lock so pre-write guards can check file metadata/deltas in O(1)
+    /// without walking session directories or reparsing full rollouts under the writer lock.
+    fn aside_record_path(&self, _ctx: &Ctx, _session: &Session) -> Option<PathBuf> {
+        None
+    }
+
     /// The whole input of each tool call the session made that has no result yet: the command
     /// it's running now, or the call waiting on you. The `codealong` command finds the session
     /// that runs it from these when no process above it is a session (cli/whoami.rs). The harness
