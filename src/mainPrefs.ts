@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ListGroupBy } from './groups';
-import { AGES, VIEWS, VIEWS_SANS_BOARDS, type Age, type View } from './mainViews';
+import { AGES, VIEWS, viewsFor, type Age, type View } from './mainViews';
 import type { ScheduleSort } from './schedules';
 import { asText, flag, oneOf, readStored, strings, useStored } from './stored';
 import type { TodoSort } from './todos';
@@ -35,6 +35,8 @@ const VIEW_KEY = 'codealong.view';
 const BOARD_LAYOUT_KEY = 'codealong.boardLayout';
 /** Whether boards were on (`[experimental] boards`) when the window last had the board. */
 const BOARDS_ON_KEY = 'codealong.boardsOn';
+/** Whether dashboards were on (`[experimental] dashboards`) when the window last had the board. */
+const DASHBOARDS_ON_KEY = 'codealong.dashboardsOn';
 const AGE_KEY = 'codealong.age';
 const SESSION_SORT_KEY = 'codealong.sessionSort';
 const SESSION_ROWS_KEY = 'codealong.sessionRows';
@@ -80,7 +82,9 @@ const PR_GROUP_STORED = oneOf(PR_GROUPS.map((o) => o.id));
 const STARTED_STORED = oneOf(STARTED_PLACES.map((o) => o.id));
 
 /** All persisted main-window layout, view, sort, group, and panel-size preferences. */
-export function useMainPrefs(boardsSaid: boolean | null) {
+export function useMainPrefs(said: { boards?: boolean; dashboards?: boolean } | null) {
+  const boardsSaid = said ? !!said.boards : null;
+  const dashboardsSaid = said ? !!said.dashboards : null;
   // A project window keeps its choice to itself; the main window's is remembered.
   const [project, setProject] = useStored(WINDOW_PROJECT ? null : PROJECT_KEY, asText, WINDOW_PROJECT);
   const [storedView, setView] = useStored<View>(VIEW_KEY, VIEW_STORED, 'sessions');
@@ -93,7 +97,13 @@ export function useMainPrefs(boardsSaid: boolean | null) {
     if (boardsSaid !== null) setBoardsSeen(boardsSaid);
   }, [boardsSaid, setBoardsSeen]);
   const boardsOn = boardsSaid ?? boardsSeen;
-  const views = boardsOn ? VIEWS : VIEWS_SANS_BOARDS;
+  // Dashboards likewise.
+  const [dashboardsSeen, setDashboardsSeen] = useStored(DASHBOARDS_ON_KEY, flag, false);
+  useEffect(() => {
+    if (dashboardsSaid !== null) setDashboardsSeen(dashboardsSaid);
+  }, [dashboardsSaid, setDashboardsSeen]);
+  const dashboardsOn = dashboardsSaid ?? dashboardsSeen;
+  const views = viewsFor({ boards: boardsOn, dashboards: dashboardsOn });
   const view: View = views.some((v) => v.id === storedView) ? storedView : 'sessions';
   // The Board view's layout the sidebar's Board goes back to: the last one shown, defaulting to Map.
   const [lastLayout, setLastLayout] = useStored<BoardLayout>(BOARD_LAYOUT_KEY, LAYOUT_STORED, 'canvas');

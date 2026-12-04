@@ -136,6 +136,7 @@ describe('the panel on the right', () => {
       ['schedules', 'schedule'],
       ['kanban', 'todo'],
       ['canvas', 'session'],
+      ['dashboards', null],
     ]);
   });
 

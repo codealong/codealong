@@ -1,0 +1,11 @@
+[
+  {
+    "id": "b-security",
+    "name": "Security",
+    "project": "$project",
+    "rule": null,
+    "added": ["session:claude:claude2:webhook-signing", "session:claude:claude:checkout-tests", "session:codex:codex:rate-limits"],
+    "removed": [],
+    "createdAt": 1
+  }
+]

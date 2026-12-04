@@ -34,6 +34,7 @@
       "experimental": {
         "analytics": false,
         "boards": false,
+        "dashboards": false,
         "experiments": false,
         "voice": false
       },
@@ -498,6 +499,7 @@
         "experimental": {
           "analytics": false,
           "boards": false,
+          "dashboards": false,
           "experiments": false,
           "voice": false
         },
@@ -965,6 +967,7 @@
       "experimental": {
         "analytics": false,
         "boards": false,
+        "dashboards": false,
         "experiments": false,
         "voice": false
       },
@@ -1470,6 +1473,7 @@
       "experimental": {
         "analytics": false,
         "boards": false,
+        "dashboards": false,
         "experiments": false,
         "voice": false
       },
@@ -1974,6 +1978,7 @@
       "experimental": {
         "analytics": false,
         "boards": false,
+        "dashboards": false,
         "experiments": false,
         "voice": false
       },
@@ -2547,6 +2552,7 @@
       "experimental": {
         "analytics": false,
         "boards": false,
+        "dashboards": false,
         "experiments": false,
         "voice": false
       },
@@ -3092,6 +3098,7 @@
       "experimental": {
         "analytics": false,
         "boards": false,
+        "dashboards": false,
         "experiments": false,
         "voice": false
       },
@@ -3643,6 +3650,7 @@
       "experimental": {
         "analytics": false,
         "boards": false,
+        "dashboards": false,
         "experiments": false,
         "voice": false
       },

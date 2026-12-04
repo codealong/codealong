@@ -33,6 +33,7 @@ const FIXTURE_FILES = {
   'route-fixture.json': 'PREVIEW_ROUTE',
   'canvas-fixture.json': 'PREVIEW_CANVAS',
   'boards-fixture.json': 'PREVIEW_BOARDS',
+  'dashboards-fixture.json': 'PREVIEW_DASHBOARDS',
   'usage-fixture.json': 'PREVIEW_USAGE',
   'devices-fixture.json': 'PREVIEW_DEVICES',
   'notices-fixture.json': 'PREVIEW_NOTICES',
@@ -131,6 +132,7 @@ export function buildPreviewPage(indexHtml, run) {
   if (vars.PREVIEW_LOADING) parts.push('window.__PREVIEW_LOADING__=true;');
   if (vars.PREVIEW_EMBLEMS) parts.push(`window.__PREVIEW_EMBLEMS__=${JSON.stringify(vars.PREVIEW_EMBLEMS)};`);
   if (vars.PREVIEW_ANALYTICS) parts.push('window.__PREVIEW_ANALYTICS__=true;');
+  if (vars.PREVIEW_DASHBOARDS) parts.push('window.__PREVIEW_DASHBOARDS__=true;');
   if (vars.PREVIEW_EXPERIMENTS) parts.push('window.__PREVIEW_EXPERIMENTS__=true;');
   if (vars.PREVIEW_GLASS) parts.push('window.__PREVIEW_GLASS__=true;');
   if (vars.PREVIEW_KEYS === 'held') parts.push('window.__PREVIEW_KEYS_HELD__=true;');

@@ -39,6 +39,7 @@ mod app_commands;
 mod bar;
 mod board_ask;
 mod caret;
+mod dashpage;
 mod desktop;
 mod dictation;
 #[cfg(test)]
@@ -685,6 +686,7 @@ pub fn run() {
         })
         .register_asynchronous_uri_scheme_protocol("codealong-image", |_, request, responder| serve_image(request, responder))
         .register_asynchronous_uri_scheme_protocol("codealong-file", |_, request, responder| sentfiles::serve(request, responder))
+        .register_asynchronous_uri_scheme_protocol("codealong-dash", |_, request, responder| dashpage::serve(request, responder))
         // A window's command is the app's own when it's one of these, and the server's when it's
         // one of its calls (calls.rs), which `forward` hands it.
         .invoke_handler({

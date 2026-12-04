@@ -1,0 +1,205 @@
+use serde_json::json;
+
+use super::*;
+
+const T0: i64 = 1_765_000_000_000;
+const MIN: i64 = 60_000;
+const HOUR: i64 = 60 * MIN;
+
+fn dir(name: &str) -> PathBuf {
+    store::test_dir(&format!("dash-{name}"))
+}
+
+fn made(dir: &Path, name: &str) -> String {
+    apply_in(dir, Op::Create { name: name.into(), project: "Northwind".into(), keeper: None }, T0).unwrap().id
+}
+
+fn session(key: &str) -> Writer {
+    Writer::Session { key: key.into(), title: format!("Session {key}"), bot: None }
+}
+
+fn note(text: &str) -> Body {
+    Body { title: String::new(), width: Width::Auto, source: None, stale_after: None, content: Content::Note { text: text.into() } }
+}
+
+fn put(dir: &Path, id: &str, section: &str, body: Body, by: Writer, at: i64) -> Result<Applied> {
+    apply_in(dir, Op::Put { id: id.into(), section: section.into(), body, by }, at)
+}
+
+fn content_of(dir: &Path, id: &str, section: &str) -> Content {
+    get_in(dir, id).unwrap().section(section).unwrap().body.content.clone()
+}
+
+#[test]
+fn only_create_makes_a_dashboard_and_a_name_is_its_projects_alone() {
+    let d = dir("create");
+    let id = made(&d, "Security");
+    let again = apply_in(&d, Op::Create { name: "security".into(), project: "Northwind".into(), keeper: None }, T0);
+    assert!(again.unwrap_err().to_string().contains("has a dashboard called security already"));
+    apply_in(&d, Op::Create { name: "Security".into(), project: "Atlas".into(), keeper: None }, T0).unwrap();
+    // A write to a dashboard that isn't there is turned down, saying how to make one.
+    let missing = put(&d, "d-nothere", "summary", note("hi"), Writer::You, T0).unwrap_err().to_string();
+    assert!(missing.contains("There's no dashboard d-nothere") && missing.contains("codealong dashboard new"), "{missing}");
+    assert_eq!(get_in(&d, &id).unwrap().name, "Security");
+    assert_eq!(all_in(&d).len(), 2);
+}
+
+#[test]
+fn a_write_over_another_writers_section_says_whose_it_replaced() {
+    let d = dir("replaced");
+    let id = made(&d, "Security");
+    assert_eq!(put(&d, &id, "summary", note("one"), session("a"), T0).unwrap().replaced, None);
+    // The same writer again replaces nothing of another's.
+    assert_eq!(put(&d, &id, "summary", note("two"), session("a"), T0 + HOUR).unwrap().replaced, None);
+    let r = put(&d, &id, "summary", note("three"), Writer::You, T0 + 2 * HOUR).unwrap();
+    assert_eq!(r.replaced, Some(Written { by: session("a"), at: T0 + HOUR }));
+    let s = get_in(&d, &id).unwrap().sections[0].clone();
+    assert_eq!(s.written, Written { by: Writer::You, at: T0 + 2 * HOUR });
+    assert_eq!(s.history.len(), 2);
+    assert_eq!(s.body.title, "Summary");
+}
+
+#[test]
+fn a_burst_of_writes_by_one_writer_is_one_version_and_versions_are_capped() {
+    let d = dir("burst");
+    let id = made(&d, "Security");
+    put(&d, &id, "summary", note("v1"), session("a"), T0).unwrap();
+    put(&d, &id, "summary", note("v1b"), session("a"), T0 + MIN).unwrap();
+    assert!(get_in(&d, &id).unwrap().sections[0].history.is_empty(), "moments apart, the same writer's writes are one version");
+    for n in 0..10 {
+        put(&d, &id, "summary", note(&format!("v{n}")), session("a"), T0 + (n + 1) * HOUR).unwrap();
+    }
+    assert_eq!(get_in(&d, &id).unwrap().sections[0].history.len(), KEEP_VERSIONS);
+}
+
+#[test]
+fn restoring_puts_an_earlier_version_back_and_keeps_the_one_it_replaced() {
+    let d = dir("restore");
+    let id = made(&d, "Security");
+    put(&d, &id, "summary", note("by the script"), session("script"), T0).unwrap();
+    put(&d, &id, "summary", note("by hand"), session("other"), T0 + HOUR).unwrap();
+    apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), index: None }, T0 + 2 * HOUR).unwrap();
+    assert_eq!(content_of(&d, &id, "summary"), Content::Note { text: "by the script".into() });
+    let s = get_in(&d, &id).unwrap().sections[0].clone();
+    assert_eq!(s.written.by, session("script"), "it's the earlier writer's again");
+    assert_eq!(s.history.last().map(|v| v.written.by.clone()), Some(session("other")));
+    // Undo again goes back to what was undone.
+    apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), index: None }, T0 + 3 * HOUR).unwrap();
+    assert_eq!(content_of(&d, &id, "summary"), Content::Note { text: "by hand".into() });
+    let none = apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), index: Some(9) }, T0).unwrap_err();
+    assert!(none.to_string().contains("there's no version 9"));
+}
+
+#[test]
+fn headline_numbers_are_set_one_at_a_time_and_keep_their_history() {
+    let d = dir("stats");
+    let id = made(&d, "Security");
+    let stat = |label: &str, value: &str| Stat { id: String::new(), label: label.into(), value: value.into(), tone: None, detail: None, link: None, trend: vec![] };
+    for (n, v) in ["7", "7", "9"].iter().enumerate() {
+        apply_in(&d, Op::Stat { id: id.clone(), section: "headline".into(), title: None, stat: stat("Open vulnerabilities", v), by: session("bot") }, T0 + n as i64 * 7 * HOUR).unwrap();
+    }
+    apply_in(&d, Op::Stat { id: id.clone(), section: "headline".into(), title: None, stat: stat("Next deadline", "Dec 15"), by: session("bot") }, T0 + 22 * HOUR).unwrap();
+    let s = get_in(&d, &id).unwrap().sections[0].clone();
+    let Content::Stats { stats } = &s.body.content else { panic!("not stats: {:?}", s.body.content) };
+    assert_eq!(stats.iter().map(|s| (s.id.as_str(), s.value.as_str())).collect::<Vec<_>>(), [("open-vulnerabilities", "9"), ("next-deadline", "Dec 15")]);
+    assert_eq!(s.trends["open-vulnerabilities"].iter().map(|p| p.value).collect::<Vec<_>>(), [7.0, 7.0, 9.0], "the same value six hours on is a point of its own");
+    assert!(!s.trends.contains_key("next-deadline"), "a value that isn't a number has no history");
+    let note_there = put(&d, &id, "summary", note("x"), Writer::You, T0).map(|_| ());
+    assert!(note_there.is_ok());
+    let wrong = apply_in(&d, Op::Stat { id: id.clone(), section: "summary".into(), title: None, stat: stat("A", "1"), by: Writer::You }, T0).unwrap_err();
+    assert!(wrong.to_string().contains("is a section of note"));
+}
+
+#[test]
+fn a_feed_adds_entries_by_whoever_wrote_them_and_keeps_the_latest() {
+    let d = dir("feed");
+    let id = made(&d, "Security");
+    for n in 0..(KEEP_ENTRIES + 3) {
+        let entry = Entry { at: 0, text: format!("entry {n}"), tone: None, links: vec![], by: None };
+        apply_in(&d, Op::Log { id: id.clone(), section: "recent".into(), title: Some("Recent work".into()), entry, by: session("bot") }, T0 + n as i64).unwrap();
+    }
+    let s = get_in(&d, &id).unwrap().sections[0].clone();
+    let Content::Feed { entries } = &s.body.content else { panic!("not a feed") };
+    assert_eq!(entries.len(), KEEP_ENTRIES);
+    assert_eq!(entries.last().map(|e| (e.text.as_str(), e.at, e.by.clone())), Some(("entry 202", T0 + 202, Some(session("bot")))));
+    assert_eq!(s.body.title, "Recent work");
+}
+
+#[test]
+fn what_doesnt_fit_is_turned_down_saying_what_to_change() {
+    let d = dir("check");
+    let id = made(&d, "Security");
+    let items = |links: Vec<&str>, due: Option<&str>| Body {
+        title: "Vulnerabilities".into(),
+        width: Width::Half,
+        source: None,
+        stale_after: None,
+        content: Content::Items { items: vec![Item { id: String::new(), title: "Unsigned webhooks".into(), sub: None, detail: None, severity: Some(Severity::Critical), status: None, tone: None, due: due.map(String::from), since: None, group: None, tags: vec![], links: links.into_iter().map(String::from).collect(), flag: true, log: vec![] }], group_by: GroupBy::Severity },
+    };
+    let bad_link = put(&d, &id, "vulns", items(vec!["javascript:alert(1)"], None), Writer::You, T0).unwrap_err().to_string();
+    assert!(bad_link.contains("A link is https://"), "{bad_link}");
+    let bad_day = put(&d, &id, "vulns", items(vec![], Some("Dec 15")), Writer::You, T0).unwrap_err().to_string();
+    assert!(bad_day.contains("YYYY-MM-DD"), "{bad_day}");
+    let bad_id = put(&d, &id, "Vulns!", items(vec![], None), Writer::You, T0).unwrap_err().to_string();
+    assert!(bad_id.contains("`vulns` would be"), "{bad_id}");
+    let mut stale = note("x");
+    stale.stale_after = Some("daily".into());
+    assert!(put(&d, &id, "summary", stale, Writer::You, T0).unwrap_err().to_string().contains("staleAfter"));
+    put(&d, &id, "vulns", items(vec!["https://github.com/advisories/GHSA-x", "pr:northwind/api#57", "session:claude:claude:abc", "todo:t1"], Some("2026-12-15")), Writer::You, T0).unwrap();
+    let Content::Items { items, .. } = content_of(&d, &id, "vulns") else { panic!() };
+    assert_eq!(items[0].id, "unsigned-webhooks", "an id left out is made from the title");
+    assert!(get_in(&d, &id).unwrap().section("nothing").is_none());
+    assert!(apply_in(&d, Op::Delete { id: "../boards".into() }, T0).unwrap_err().to_string().contains("isn't a dashboard's id"));
+}
+
+#[test]
+fn the_list_counts_flagged_items_and_stale_sections_and_all_projects_lists_every_one() {
+    let d = dir("list");
+    let id = made(&d, "Security");
+    apply_in(&d, Op::Create { name: "Release health".into(), project: "Atlas".into(), keeper: None }, T0).unwrap();
+    let flagged = |flag| Item { id: String::new(), title: "A".into(), sub: None, detail: None, severity: None, status: None, tone: None, due: None, since: None, group: None, tags: vec![], links: vec![], flag, log: vec![] };
+    let body = Body { title: String::new(), width: Width::Auto, source: None, stale_after: Some("26h".into()), content: Content::Items { items: vec![flagged(true), flagged(true), flagged(false)], group_by: GroupBy::None } };
+    put(&d, &id, "vulns", body, Writer::You, T0).unwrap();
+    let all = all_in(&d);
+    let here = listed_in(&all, "Northwind", T0 + HOUR);
+    assert_eq!(here.iter().map(|l| (l.name.as_str(), l.flagged, l.stale)).collect::<Vec<_>>(), [("Security", 2, 0)]);
+    assert_eq!(listed_in(&all, "Northwind", T0 + 27 * HOUR)[0].stale, 1);
+    assert_eq!(listed_in(&all, crate::route::ALL_PROJECTS, T0).len(), 2);
+}
+
+#[test]
+fn sections_are_ordered_removed_and_a_dashboard_moved_and_deleted() {
+    let d = dir("order");
+    let id = made(&d, "Security");
+    for s in ["a", "b", "c"] {
+        put(&d, &id, s, note(s), Writer::You, T0).unwrap();
+    }
+    apply_in(&d, Op::Order { id: id.clone(), sections: vec!["c".into(), "a".into()] }, T0).unwrap();
+    assert_eq!(get_in(&d, &id).unwrap().sections.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["c", "a", "b"]);
+    apply_in(&d, Op::Remove { id: id.clone(), section: "a".into() }, T0).unwrap();
+    assert!(apply_in(&d, Op::Remove { id: id.clone(), section: "a".into() }, T0).is_err());
+    let moved = apply_in(&d, Op::Project { id: id.clone(), project: "Atlas".into() }, T0).unwrap();
+    assert_eq!((moved.project.as_str(), moved.left.as_deref()), ("Atlas", Some("Northwind")));
+    let gone = apply_in(&d, Op::Delete { id: id.clone() }, T0).unwrap();
+    assert!(gone.dashboard.is_none());
+    assert!(get_in(&d, &id).is_err());
+}
+
+#[test]
+fn reads_what_agents_write_and_writes_what_the_windows_read() {
+    // A stat's value as a number or as text; a feed entry's time in RFC 3339.
+    let stat: Stat = serde_json::from_value(json!({ "label": "Open", "value": 7, "tone": "bad" })).unwrap();
+    assert_eq!((stat.value.as_str(), stat.tone), ("7", Some(Tone::Bad)));
+    let entry: Entry = serde_json::from_value(json!({ "text": "Rotated keys", "at": "2026-12-04T09:00:00Z" })).unwrap();
+    assert_eq!(entry.at, crate::util::parse_rfc3339_ms("2026-12-04T09:00:00Z").unwrap());
+    let body: Body = serde_json::from_value(json!({ "title": "Vulnerabilities", "staleAfter": "26h", "content": { "kind": "items", "groupBy": "severity", "items": [{ "title": "A", "severity": "critical", "status": "inProgress" }] } })).unwrap();
+    assert!(matches!(body.content, Content::Items { group_by: GroupBy::Severity, .. }));
+    let section = Section { id: "vulns".into(), body, written: Written { by: Writer::You, at: T0 }, history: vec![], trends: BTreeMap::new() };
+    let v = serde_json::to_value(&section).unwrap();
+    assert_eq!(v["content"]["kind"], "items");
+    assert_eq!(v["written"]["by"], json!({ "kind": "you" }));
+    assert_eq!(v["staleAfter"], "26h");
+    assert_eq!(number_in("1,204"), Some(1204.0));
+    assert_eq!(number_in("98%"), Some(98.0));
+    assert_eq!(number_in("Dec 15"), None);
+}

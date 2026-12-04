@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::util::{self, words};
-use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
+use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
 
 /// What a call runs with: the server's engine, your other devices, and the automatic reviewer.
 #[derive(Clone)]
@@ -1052,6 +1052,29 @@ calls! {
         let applied = boards::apply(op, util::now_ms()).map_err(words)?;
         boards::changed(&applied, window_label.as_deref());
         Ok(applied)
+    }
+
+    /// A project's dashboards as the sidebar lists them, its own first (dashboards/).
+    fn dashboards_list(c, project: String) -> Result<Vec<dashboards::Listed>, String> {
+        Ok(dashboards::list(&project, util::now_ms()))
+    }
+
+    /// One dashboard, whole.
+    fn dashboard_get(c, id: String) -> Result<dashboards::Dashboard, String> {
+        dashboards::get(&id).map_err(words)
+    }
+
+    /// A change to a dashboard. Every window of its project reads it again (useDashboards.ts),
+    /// but the one that made it (`window_label`), which has it.
+    fn dashboard_op(c, op: dashboards::Op, window_label: Option<String>) -> Result<dashboards::Applied, String> {
+        let applied = dashboards::apply(op, util::now_ms()).map_err(words)?;
+        dashboards::changed(&applied, window_label.as_deref());
+        Ok(applied)
+    }
+
+    /// A custom section's page as its writer gave it, for the app's `codealong-dash://` scheme.
+    fn dashboard_template(c, id: String, section: String) -> Result<String, String> {
+        dashboards::template(&id, &section).map_err(words)
     }
 
     /// A board's canvas as a window last saved it, or null.

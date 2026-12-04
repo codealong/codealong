@@ -1,0 +1,165 @@
+// The Dashboards view as the main window has it (App.tsx): the project's dashboards
+// (useDashboards.ts), what the sidebar lists of them, and what both the sidebar and the view do
+// with one: show it, its menu, Refresh (its keeper woken or run), the dialogs that make, rename or
+// delete one, and what a section or an item asks for (a link followed, the quick panel opened on
+// an item). The view itself is ui/dashboards/DashboardsHost.tsx.
+
+import { useState } from 'react';
+import { openUrl, scheduleOp, showQuick, windowLabel, type Reveal } from '../api';
+import type { BoardDoc } from '../boards/model';
+import type { Subject } from '../boards/rules';
+import { sendToBot } from '../bots';
+import { showContextMenu } from '../contextMenu';
+import type { Placed } from '../lanes';
+import type { View } from '../mainViews';
+import { ALL_PROJECTS } from '../quick';
+import { errorText } from '../report';
+import type { Board, BotItem, Dashboard, DashListed, DashOp, DashSection, ProjectSummary, ScheduleItem } from '../types';
+import { dashboardMenu } from './menus';
+import { linkOf, refreshMessage } from './model';
+import { useDashboards, type DashboardsHandle } from './useDashboards';
+
+/** A dialog the view asked for. */
+export type DashAsking = { kind: 'new' } | { kind: 'rename'; d: DashListed } | { kind: 'delete'; d: DashListed } | { kind: 'remove'; s: DashSection };
+
+/** The dashboards under the Dashboards view in the sidebar. */
+export interface SideDashboards {
+  items: { id: string; name: string; note?: string; flagged: number; stale: number }[];
+  /** The one the view shows, while it shows. */
+  shown: string | null;
+  /** Shows one, or with none the view. */
+  onPick: (id: string | null) => void;
+  onMenu: (id: string | null) => void;
+  onNew: () => void;
+}
+
+export interface DashboardsViewInput {
+  on: boolean;
+  view: View;
+  setView: (v: View) => void;
+  current: string;
+  projects: readonly ProjectSummary[];
+  board: Board | null;
+  boards: readonly BoardDoc[];
+  subjects: ReadonlyMap<string, Subject>;
+  homes: ReadonlyMap<string, Placed>;
+  reveal: { readonly current: (r: Reveal) => void };
+  open: (lane: Placed['lane'], target: string) => void;
+  setToast: (msg: string) => void;
+  now: number;
+}
+
+export interface DashboardsView {
+  dash: DashboardsHandle;
+  side: SideDashboards;
+  project: string;
+  projects: readonly string[];
+  now: number;
+  boards: readonly BoardDoc[];
+  subjects: ReadonlyMap<string, Subject>;
+  homes: ReadonlyMap<string, Placed>;
+  bots: readonly BotItem[];
+  schedules: readonly ScheduleItem[];
+  asking: DashAsking | null;
+  setAsking: (a: DashAsking | null) => void;
+  menu: (d: DashListed | null) => void;
+  refresh: (d: { keeper?: Dashboard['keeper']; name: string }, whole: Dashboard | null) => void;
+  /** Follows a link a dashboard wrote: a web page in the browser, a PR, session or todo here. */
+  showRef: (ref: string) => void;
+  /** The quick panel, with a prompt, in the dashboard's project. */
+  start: (prompt: string, of: Dashboard) => void;
+  reveal: (r: Reveal) => void;
+  openSession: (p: Placed) => void;
+  /** Makes a change, saying `said` once it's made, or what went wrong. */
+  apply: (op: DashOp, said?: string) => Promise<unknown>;
+  toast: (msg: string) => void;
+}
+
+export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
+  const dash = useDashboards(i.current, i.on);
+  const [asking, setAsking] = useState<DashAsking | null>(null);
+  const bots = i.board?.bots ?? [];
+  const schedules = i.board?.schedules ?? [];
+  const failed = (e: unknown) => i.setToast(errorText(e));
+  const apply = (op: DashOp, said?: string) => dash.apply(op).then(() => said && i.setToast(said), failed);
+  const projects = i.projects.map((p) => p.name);
+
+  const refresh = (of: { keeper?: Dashboard['keeper']; name: string }, whole: Dashboard | null) => {
+    const k = of.keeper;
+    if (!k) return;
+    if (k.kind === 'bot') {
+      const bot = bots.find((b) => b.id === k.id);
+      if (!bot) return i.setToast("The bot that keeps this dashboard isn't there any more.");
+      void sendToBot(bot, whole ? refreshMessage(whole) : `Refresh the dashboard “${of.name}”.`).then(() => i.setToast(`Asked bot:${bot.slug} to refresh ${of.name}.`), failed);
+      return;
+    }
+    const s = schedules.find((x) => x.id === k.id);
+    void scheduleOp({ op: 'run', id: k.id }).then(() => i.setToast(`“${s?.name ?? 'Its schedule'}” runs in a few seconds.`), failed);
+  };
+  const showView = () => i.view !== 'dashboards' && i.setView('dashboards');
+  const menu = (d: DashListed | null) =>
+    void showContextMenu(
+      dashboardMenu(d, {
+        listed: dash.listed,
+        showing: i.view === 'dashboards' ? dash.shownId : null,
+        projects: [...projects, ALL_PROJECTS],
+        show: (id) => {
+          dash.pick(id);
+          showView();
+        },
+        create: () => setAsking({ kind: 'new' }),
+        rename: (x) => setAsking({ kind: 'rename', d: x }),
+        move: (x, project) => void apply({ op: 'project', id: x.id, project }, `Moved ${x.name} to ${project}.`),
+        refresh: (x) => refresh(x, x.id === dash.dashboard?.id ? dash.dashboard : null),
+        remove: (x) => setAsking({ kind: 'delete', d: x }),
+      }),
+    ).catch(failed);
+  const reveal = (r: Reveal) => i.reveal.current(r);
+  const showRef = (ref: string) => {
+    const l = linkOf(ref);
+    if (!l) return;
+    if (l.kind === 'url') void openUrl(l.url).catch(failed);
+    else if (l.kind === 'pr') reveal({ kind: 'pr', key: `${l.repo}#${l.number}` });
+    else if (l.kind === 'todo') reveal({ kind: 'todo', id: l.id });
+    else {
+      const home = i.homes.get(l.key);
+      if (home) reveal({ kind: 'session', laneId: home.lane.id, key: home.session.key });
+      else i.setToast("That session isn't on the board.");
+    }
+  };
+  const start = (prompt: string, of: Dashboard) => void showQuick({ prompt, project: of.project === ALL_PROJECTS ? null : of.project, opener: windowLabel() }).catch(failed);
+
+  const side: SideDashboards = {
+    items: dash.listed.map((d) => ({ id: d.id, name: d.name, note: d.project !== i.current ? d.project : undefined, flagged: d.flagged, stale: d.stale })),
+    shown: i.view === 'dashboards' ? dash.shownId : null,
+    onPick: (id) => {
+      if (id) dash.pick(id);
+      showView();
+    },
+    onMenu: (id) => menu(dash.listed.find((d) => d.id === id) ?? null),
+    onNew: () => setAsking({ kind: 'new' }),
+  };
+
+  return {
+    dash,
+    side,
+    project: i.current,
+    projects,
+    now: i.now,
+    boards: i.boards,
+    subjects: i.subjects,
+    homes: i.homes,
+    bots,
+    schedules,
+    asking,
+    setAsking,
+    menu,
+    refresh,
+    showRef,
+    start,
+    reveal,
+    openSession: (p) => p.session.openTarget && i.open(p.lane, p.session.openTarget),
+    apply,
+    toast: i.setToast,
+  };
+}

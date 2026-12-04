@@ -1,0 +1,869 @@
+//! Dashboards: named pages in a project that sessions, schedules and people write to, and the main
+//! window's Dashboards view shows (src/ui/dashboards/). A dashboard is a list of sections, each of
+//! one kind (`Content`): headline numbers, items such as obligations or vulnerabilities, a feed of
+//! what happened, a note, the sessions of one of the project's boards (live, worked out by the
+//! window), or a section the writer draws itself (custom: its own HTML, which the app serves at
+//! `codealong-dash://` into a sandboxed frame with no way into Codealong but the few asks the
+//! window answers, src/ui/dashboards/CustomSection.tsx).
+//!
+//! Anyone on this Mac may write any section: a session (`codealong dashboard put`), a schedule's
+//! command, or you. What guards against a mistake rather than a stranger is that each section keeps
+//! who wrote it and when (`Written`), its last few versions to go back to (`Op::Restore`), and that
+//! a write over another writer's section says so (`Applied::replaced`). Only `Op::Create` makes a
+//! dashboard, so a misspelled name can't make a second one. A section that says how often it's
+//! written (`stale_after`) and wasn't is stale: the window dims it, and the engine raises a notice
+//! (`stale_notices`).
+//!
+//! A dashboard may have a keeper, a bot or a schedule, which the window's Refresh wakes or runs.
+//! Each dashboard is a file of its own, `dashboards/<id>.json` next to the config, changed under
+//! its lock (store.rs); one that doesn't parse is an error and is never written over.
+
+pub mod check;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
+
+use crate::config::support_dir;
+use crate::model::Notice;
+use crate::store;
+
+/// How many earlier versions a section keeps.
+pub const KEEP_VERSIONS: usize = 5;
+/// How many points of each headline number's history a section keeps.
+pub const KEEP_POINTS: usize = 90;
+/// How many entries a feed keeps, the latest.
+pub const KEEP_ENTRIES: usize = 200;
+/// Writes by one writer this close together are one version: a script that sets five numbers one
+/// at a time is undone as one.
+const BURST_MS: i64 = 10 * 60 * 1000;
+/// A headline number written again with the same value adds a point only this long after the last.
+const POINT_EVERY_MS: i64 = 6 * 60 * 60 * 1000;
+
+/// The folder the dashboards are kept in.
+pub fn folder() -> PathBuf {
+    support_dir().join("dashboards")
+}
+
+fn file_in(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.json"))
+}
+
+/// How a thing on a dashboard stands, in the colors the app's chips have for it.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashTone"))]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    Good,
+    Info,
+    Warn,
+    Bad,
+}
+
+/// How bad an item is: a vulnerability's, a finding's.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashSeverity"))]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
+
+/// Where an item stands.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashStatus"))]
+#[serde(rename_all = "camelCase")]
+pub enum ItemStatus {
+    Open,
+    InProgress,
+    Blocked,
+    Waiting,
+    Done,
+}
+
+/// How an items section groups its items; the window works the groups out (dashboards/model.ts).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashGroupBy"))]
+#[serde(rename_all = "lowercase")]
+pub enum GroupBy {
+    /// In the order written.
+    #[default]
+    None,
+    /// Overdue, the next 14 days, later, and no date.
+    Due,
+    Severity,
+    Status,
+    /// By each item's own `group`, in the order they first come.
+    Group,
+}
+
+/// How much of a dashboard's width a section takes; auto leaves it to its kind.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashWidth"))]
+#[serde(rename_all = "camelCase")]
+pub enum Width {
+    #[default]
+    Auto,
+    Full,
+    Half,
+    Third,
+    TwoThirds,
+}
+
+/// A headline number. Codealong keeps the history of a value that's a number (`Section::trends`)
+/// and draws it beside it, unless the writer gives its own (`trend`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashStat", optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct Stat {
+    /// Made from its label when it's left out.
+    #[serde(default)]
+    pub id: String,
+    pub label: String,
+    /// As it's shown: `7`, `98%`, `Dec 15`. A number is taken as written.
+    #[serde(deserialize_with = "text_or_number")]
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+    /// A line under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// The writer's own points, oldest first, drawn in place of the history Codealong keeps.
+    #[serde(default)]
+    pub trend: Vec<f64>,
+}
+
+/// A line of an item's history.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashLogLine"))]
+pub struct LogLine {
+    /// When, as the writer says it: `Nov 28`, `2026-11-28`, `9:04`.
+    pub at: String,
+    pub text: String,
+}
+
+/// One thing a section lists: an obligation, a vulnerability, a finding. Its `detail` is
+/// Markdown; its links are `https://…`, `pr:owner/name#12`, `session:<key>` or `todo:<id>`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashItem", optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    /// Made from its title when it's left out.
+    #[serde(default)]
+    pub id: String,
+    pub title: String,
+    /// A line under its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ItemStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+    /// The day it's due, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    /// When it began (`YYYY-MM-DD`, or a time in RFC 3339), for its age.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// The group it's in when its section groups by `group`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<String>,
+    /// It wants you: the dashboard's entry in the sidebar counts it.
+    #[serde(default)]
+    pub flag: bool,
+    #[serde(default)]
+    pub log: Vec<LogLine>,
+}
+
+/// One entry of a feed: what happened, when, and who said so.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashEntry", optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    /// When, in ms since the epoch; given as a number or in RFC 3339, else now.
+    #[serde(default, deserialize_with = "time_of")]
+    pub at: i64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+    #[serde(default)]
+    pub links: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Writer>,
+}
+
+/// What a section holds.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashContent"))]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Content {
+    Stats {
+        stats: Vec<Stat>,
+    },
+    Items {
+        items: Vec<Item>,
+        #[serde(default)]
+        group_by: GroupBy,
+    },
+    Feed {
+        entries: Vec<Entry>,
+    },
+    /// Markdown.
+    Note {
+        text: String,
+    },
+    /// The sessions on one of the project's boards, by its name or id, as the window works them
+    /// out; those whose work moved on within `since` (`7d`), all of them without it.
+    Live {
+        board: String,
+        #[serde(default)]
+        since: Option<String>,
+    },
+    /// A page the writer draws itself, in a sandboxed frame: its HTML, and the data it's given.
+    Custom {
+        html: String,
+        #[serde(default)]
+        data: Value,
+    },
+}
+
+impl Content {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Content::Stats { .. } => "stats",
+            Content::Items { .. } => "items",
+            Content::Feed { .. } => "feed",
+            Content::Note { .. } => "note",
+            Content::Live { .. } => "live",
+            Content::Custom { .. } => "custom",
+        }
+    }
+}
+
+/// Who wrote a section.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashWriter"))]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Writer {
+    /// A session, with its title when it wrote, and its bot's name when it's a bot's.
+    Session {
+        key: String,
+        title: String,
+        #[serde(default)]
+        bot: Option<String>,
+    },
+    /// A schedule's command.
+    Schedule { id: String, name: String },
+    /// You: from a window, or a terminal of your own.
+    You,
+}
+
+impl Writer {
+    /// Whether two writers are the same one, whatever it was called when.
+    pub fn same(&self, other: &Writer) -> bool {
+        match (self, other) {
+            (Writer::Session { key: a, .. }, Writer::Session { key: b, .. }) => a == b,
+            (Writer::Schedule { id: a, .. }, Writer::Schedule { id: b, .. }) => a == b,
+            (Writer::You, Writer::You) => true,
+            _ => false,
+        }
+    }
+
+    /// In a few words: `bot:security`, `the schedule Collect security data`, `you`.
+    pub fn words(&self) -> String {
+        match self {
+            Writer::Session { bot: Some(bot), .. } => format!("bot:{bot}"),
+            Writer::Session { title, key, .. } => format!("the session {}", if title.is_empty() { key } else { title }),
+            Writer::Schedule { name, .. } => format!("the schedule {name}"),
+            Writer::You => "you".into(),
+        }
+    }
+}
+
+/// Who wrote what a section holds now, and when.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashWritten"))]
+pub struct Written {
+    pub by: Writer,
+    pub at: i64,
+}
+
+/// What a writer gives a section: all of it but who wrote it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashBody", optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct Body {
+    /// Made from the section's id when it's left out.
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub width: Width,
+    /// Where what it holds comes from, in a few words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// How long it may go unwritten (`26h`, `8d`) before it's stale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_after: Option<String>,
+    pub content: Content,
+}
+
+/// An earlier version of a section.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashVersion"))]
+pub struct Version {
+    #[serde(flatten)]
+    pub body: Body,
+    pub written: Written,
+}
+
+/// A headline number's value at a time.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashPoint"))]
+pub struct Point {
+    pub at: i64,
+    pub value: f64,
+}
+
+/// A section as the file keeps it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashSection"))]
+#[serde(rename_all = "camelCase")]
+pub struct Section {
+    /// Lowercase letters, digits and dashes: `vulnerabilities`.
+    pub id: String,
+    #[serde(flatten)]
+    pub body: Body,
+    pub written: Written,
+    /// Its earlier versions, the latest last.
+    #[serde(default)]
+    pub history: Vec<Version>,
+    /// Each headline number's history, by its id, the oldest first.
+    #[serde(default)]
+    pub trends: BTreeMap<String, Vec<Point>>,
+}
+
+impl Section {
+    /// Whether it went unwritten longer than it says it may.
+    pub fn stale(&self, now: i64) -> bool {
+        self.body.stale_after.as_deref().and_then(crate::schedules::duration_ms).is_some_and(|ms| now - self.written.at > ms)
+    }
+
+    fn flagged(&self) -> usize {
+        match &self.body.content {
+            Content::Items { items, .. } => items.iter().filter(|i| i.flag).count(),
+            _ => 0,
+        }
+    }
+
+    fn version(&self) -> Version {
+        Version { body: self.body.clone(), written: self.written.clone() }
+    }
+
+    /// Keeps what it holds now as a version, unless the same writer wrote it moments ago.
+    fn keep_version(&mut self, by: &Writer, now: i64) {
+        if self.written.by.same(by) && now - self.written.at < BURST_MS {
+            return;
+        }
+        self.history.push(self.version());
+        let extra = self.history.len().saturating_sub(KEEP_VERSIONS);
+        self.history.drain(..extra);
+    }
+
+    /// Adds its headline numbers' values to their histories: all of them, or only the one set.
+    fn note_points(&mut self, now: i64, only: Option<&str>) {
+        let Content::Stats { stats } = &self.body.content else { return };
+        for stat in stats.iter().filter(|s| only.is_none_or(|id| s.id == id)) {
+            let Some(value) = number_in(&stat.value) else { continue };
+            let points = self.trends.entry(stat.id.clone()).or_default();
+            if points.last().is_some_and(|p| p.value == value && now - p.at < POINT_EVERY_MS) {
+                continue;
+            }
+            points.push(Point { at: now, value });
+            let extra = points.len().saturating_sub(KEEP_POINTS);
+            points.drain(..extra);
+        }
+    }
+}
+
+/// A value as a number, when it's one: `7`, `1,204`, `98%`, `$3.50`.
+pub fn number_in(value: &str) -> Option<f64> {
+    let t: String = value.trim().trim_start_matches(['$', '€', '£']).trim_end_matches('%').chars().filter(|c| *c != ',').collect();
+    t.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// What a dashboard's Refresh wakes or runs.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashKeeper"))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Keeper {
+    Bot { id: String },
+    Schedule { id: String },
+}
+
+/// A dashboard as its file keeps it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct Dashboard {
+    pub id: String,
+    pub name: String,
+    /// The project it's in, as the app names it, or All projects.
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeper: Option<Keeper>,
+    #[serde(default)]
+    pub sections: Vec<Section>,
+    #[serde(default)]
+    pub created_at: i64,
+    /// When a section of it was last written, or it was made.
+    #[serde(default)]
+    pub updated_at: i64,
+    /// What a newer build wrote that this one doesn't know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "ts-bindings", ts(skip))]
+    pub extra: Map<String, Value>,
+}
+
+impl Dashboard {
+    pub fn section(&self, id: &str) -> Option<&Section> {
+        self.sections.iter().find(|s| s.id == id)
+    }
+
+    /// As the sidebar and `codealong dashboard list` have it.
+    pub fn listed(&self, now: i64) -> Listed {
+        Listed {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            project: self.project.clone(),
+            keeper: self.keeper.clone(),
+            updated_at: self.updated_at,
+            sections: self.sections.len() as u32,
+            flagged: self.sections.iter().map(Section::flagged).sum::<usize>() as u32,
+            stale: self.sections.iter().filter(|s| s.stale(now)).count() as u32,
+        }
+    }
+}
+
+/// A dashboard as the sidebar lists it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashListed", optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct Listed {
+    pub id: String,
+    pub name: String,
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeper: Option<Keeper>,
+    pub updated_at: i64,
+    pub sections: u32,
+    /// How many of its items are flagged for you.
+    pub flagged: u32,
+    /// How many of its sections are stale.
+    pub stale: u32,
+}
+
+/// A change to a dashboard. Each but `Create` names its dashboard by id.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashOp"))]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Op {
+    /// A new dashboard, with no sections yet. A name another dashboard of its project has is
+    /// turned down.
+    Create { name: String, project: String, keeper: Option<Keeper> },
+    Rename { id: String, name: String },
+    /// Moves it to another project, or to All projects.
+    Project { id: String, project: String },
+    Delete { id: String },
+    /// What its Refresh wakes or runs; none for nothing.
+    Keeper { id: String, keeper: Option<Keeper> },
+    /// Writes a section whole, making it when it's new.
+    Put { id: String, section: String, body: Body, by: Writer },
+    /// Sets one headline number in a section of them, making it when it's new.
+    Stat { id: String, section: String, title: Option<String>, stat: Stat, by: Writer },
+    /// Adds an entry to a feed, making it when it's new.
+    Log { id: String, section: String, title: Option<String>, entry: Entry, by: Writer },
+    /// Takes a section off.
+    Remove { id: String, section: String },
+    /// Puts back one of a section's earlier versions (`index` into its history; none for the
+    /// latest), keeping what it holds now as a version in its place.
+    Restore { id: String, section: String, index: Option<usize> },
+    /// The order of its sections; the ones it leaves out go after, as they were.
+    Order { id: String, sections: Vec<String> },
+}
+
+impl Op {
+    fn dashboard(&self) -> &str {
+        match self {
+            Op::Create { .. } => "",
+            Op::Rename { id, .. } | Op::Project { id, .. } | Op::Delete { id } | Op::Keeper { id, .. } | Op::Put { id, .. } | Op::Stat { id, .. } | Op::Log { id, .. } | Op::Remove { id, .. } | Op::Restore { id, .. } | Op::Order { id, .. } => id,
+        }
+    }
+}
+
+/// What a change did: the dashboard as it is now, or none once it's deleted; its project, and the
+/// project it left when it moved; and who wrote what a write replaced, when that was another.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashApplied", optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct Applied {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dashboard: Option<Dashboard>,
+    pub id: String,
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<Written>,
+}
+
+/// Every dashboard the folder has, each with its file's name; one that doesn't read is left out.
+fn all_in(dir: &Path) -> Vec<Dashboard> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+    let mut out: Vec<Dashboard> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| store::read::<Dashboard>(&p, "a dashboard").ok().flatten())
+        .collect();
+    out.sort_by(|a, b| a.project.cmp(&b.project).then(a.created_at.cmp(&b.created_at)).then_with(|| a.id.cmp(&b.id)));
+    out
+}
+
+/// Every dashboard, as they were made.
+pub fn all() -> Vec<Dashboard> {
+    all_in(&folder())
+}
+
+/// A project's dashboards as the sidebar lists them. All projects lists every project's after its
+/// own, as it does boards.
+pub fn list(project: &str, now: i64) -> Vec<Listed> {
+    listed_in(&all(), project, now)
+}
+
+fn listed_in(all: &[Dashboard], project: &str, now: i64) -> Vec<Listed> {
+    let every = project == crate::route::ALL_PROJECTS;
+    let mut out: Vec<&Dashboard> = all.iter().filter(|d| every || d.project == project).collect();
+    out.sort_by(|a, b| (a.project != project).cmp(&(b.project != project)).then_with(|| a.project.cmp(&b.project)).then(a.created_at.cmp(&b.created_at)));
+    out.into_iter().map(|d| d.listed(now)).collect()
+}
+
+/// One dashboard, whole.
+pub fn get(id: &str) -> Result<Dashboard> {
+    get_in(&folder(), id)
+}
+
+fn get_in(dir: &Path, id: &str) -> Result<Dashboard> {
+    check::id(id)?;
+    store::read::<Dashboard>(&file_in(dir, id), "a dashboard")?.ok_or_else(|| anyhow!("There's no dashboard {id}."))
+}
+
+/// A custom section's page, as its writer gave it.
+pub fn template(id: &str, section: &str) -> Result<String> {
+    let d = get(id)?;
+    match d.section(section).map(|s| &s.body.content) {
+        Some(Content::Custom { html, .. }) => Ok(html.clone()),
+        Some(_) => bail!("{section} isn't a custom section."),
+        None => bail!("{} has no section {section}.", d.name),
+    }
+}
+
+/// Makes a change.
+pub fn apply(op: Op, now: i64) -> Result<Applied> {
+    let applied = apply_in(&folder(), op, now)?;
+    noted(&applied);
+    Ok(applied)
+}
+
+pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
+    if let Op::Create { name, project, keeper } = op {
+        return create_in(dir, &name, &project, keeper, now);
+    }
+    let id = op.dashboard().to_string();
+    check::id(&id)?;
+    let path = file_in(dir, &id);
+    let _lock = store::lock(&path)?;
+    let mut d = store::read::<Dashboard>(&path, "a dashboard")?.ok_or_else(|| anyhow!("There's no dashboard {id}. `codealong dashboard list` lists a project's, and `codealong dashboard new` makes one."))?;
+    if let Op::Delete { .. } = op {
+        std::fs::remove_file(&path)?;
+        return Ok(Applied { dashboard: None, id, project: d.project, left: None, replaced: None });
+    }
+    let left = match &op {
+        Op::Project { project, .. } if *project != d.project => Some(d.project.clone()),
+        _ => None,
+    };
+    if let Op::Rename { name, .. } | Op::Project { project: name, .. } = &op {
+        let (name, project) = if matches!(op, Op::Rename { .. }) { (name.as_str(), d.project.as_str()) } else { (d.name.as_str(), name.as_str()) };
+        name_free(dir, name, project, &id)?;
+    }
+    let replaced = change(&mut d, op, now)?;
+    store::save(&path, &d)?;
+    Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left, replaced })
+}
+
+fn create_in(dir: &Path, name: &str, project: &str, keeper: Option<Keeper>, now: i64) -> Result<Applied> {
+    let name = check::name(name)?;
+    if project.trim().is_empty() {
+        bail!("A dashboard is in a project, or in All projects.");
+    }
+    std::fs::create_dir_all(dir)?;
+    name_free(dir, &name, project, "")?;
+    let id = new_id();
+    let d = Dashboard { id: id.clone(), name, project: project.to_string(), keeper, sections: vec![], created_at: now, updated_at: now, extra: Map::new() };
+    let path = file_in(dir, &id);
+    let _lock = store::lock(&path)?;
+    store::save(&path, &d)?;
+    Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left: None, replaced: None })
+}
+
+/// Turns down a name another dashboard of the project has.
+fn name_free(dir: &Path, name: &str, project: &str, id: &str) -> Result<()> {
+    if all_in(dir).iter().any(|d| d.id != id && d.project == project && d.name.eq_ignore_ascii_case(name.trim())) {
+        bail!("{project} has a dashboard called {} already.", name.trim());
+    }
+    Ok(())
+}
+
+fn new_id() -> String {
+    let id = crate::start::new_session_id();
+    format!("d-{}", &id[..8])
+}
+
+/// Makes a change to a dashboard read under its lock: who wrote what a write replaced, when that
+/// was another writer.
+fn change(d: &mut Dashboard, op: Op, now: i64) -> Result<Option<Written>> {
+    let mut replaced = None;
+    match op {
+        Op::Create { .. } | Op::Delete { .. } => {}
+        Op::Rename { name, .. } => d.name = check::name(&name)?,
+        Op::Project { project, .. } => d.project = project,
+        Op::Keeper { keeper, .. } => d.keeper = keeper,
+        Op::Put { section, mut body, by, .. } => {
+            check::section_id(&section)?;
+            check::body(&mut body, &section, now)?;
+            replaced = write(d, &section, body, by, now, None)?;
+        }
+        Op::Stat { section, title, stat, by, .. } => replaced = set_stat(d, &section, title, stat, by, now)?,
+        Op::Log { section, title, entry, by, .. } => replaced = log(d, &section, title, entry, by, now)?,
+        Op::Remove { section, .. } => {
+            let before = d.sections.len();
+            d.sections.retain(|s| s.id != section);
+            if d.sections.len() == before {
+                bail!("{} has no section {section}.", d.name);
+            }
+        }
+        Op::Restore { section, index, .. } => restore(d, &section, index, now)?,
+        Op::Order { sections, .. } => order(d, &sections),
+    }
+    d.updated_at = now;
+    Ok(replaced)
+}
+
+/// Writes a section whole: who wrote what it replaced, when that was another writer. Its headline
+/// numbers' histories take the values written, or only `only`'s when one was set.
+fn write(d: &mut Dashboard, id: &str, body: Body, by: Writer, now: i64, only: Option<&str>) -> Result<Option<Written>> {
+    if let Some(s) = d.sections.iter_mut().find(|s| s.id == id) {
+        let replaced = (!s.written.by.same(&by)).then(|| s.written.clone());
+        s.keep_version(&by, now);
+        s.body = body;
+        s.written = Written { by, at: now };
+        s.note_points(now, only);
+        return Ok(replaced);
+    }
+    if d.sections.len() >= check::MOST_SECTIONS {
+        bail!("{} has {} sections, the most a dashboard has: remove one first.", d.name, check::MOST_SECTIONS);
+    }
+    let mut s = Section { id: id.to_string(), body, written: Written { by, at: now }, history: vec![], trends: BTreeMap::new() };
+    s.note_points(now, only);
+    d.sections.push(s);
+    Ok(None)
+}
+
+fn set_stat(d: &mut Dashboard, id: &str, title: Option<String>, stat: Stat, by: Writer, now: i64) -> Result<Option<Written>> {
+    check::section_id(id)?;
+    let mut stats = match d.section(id).map(|s| &s.body.content) {
+        Some(Content::Stats { stats }) => stats.clone(),
+        Some(other) => bail!("{id} is a section of {}, not of headline numbers.", other.kind()),
+        None => vec![],
+    };
+    let mut stat = stat;
+    if stat.id.trim().is_empty() {
+        stat.id = check::slug(&stat.label);
+    }
+    let set = stat.id.clone();
+    match stats.iter_mut().find(|s| s.id == stat.id) {
+        Some(old) => *old = stat,
+        None => stats.push(stat),
+    }
+    let mut body = d.section(id).map(|s| s.body.clone()).unwrap_or(Body { title: String::new(), width: Width::Auto, source: None, stale_after: None, content: Content::Stats { stats: vec![] } });
+    if let Some(t) = title {
+        body.title = t;
+    }
+    body.content = Content::Stats { stats };
+    check::body(&mut body, id, now)?;
+    write(d, id, body, by, now, Some(&set))
+}
+
+fn log(d: &mut Dashboard, id: &str, title: Option<String>, entry: Entry, by: Writer, now: i64) -> Result<Option<Written>> {
+    check::section_id(id)?;
+    let mut entries = match d.section(id).map(|s| &s.body.content) {
+        Some(Content::Feed { entries }) => entries.clone(),
+        Some(other) => bail!("{id} is a section of {}, not a feed.", other.kind()),
+        None => vec![],
+    };
+    let mut entry = entry;
+    if entry.at <= 0 {
+        entry.at = now;
+    }
+    entry.by = Some(by.clone());
+    entries.push(entry);
+    let extra = entries.len().saturating_sub(KEEP_ENTRIES);
+    entries.drain(..extra);
+    let mut body = d.section(id).map(|s| s.body.clone()).unwrap_or(Body { title: String::new(), width: Width::Auto, source: None, stale_after: None, content: Content::Feed { entries: vec![] } });
+    if let Some(t) = title {
+        body.title = t;
+    }
+    body.content = Content::Feed { entries };
+    check::body(&mut body, id, now)?;
+    write(d, id, body, by, now, None)
+}
+
+fn restore(d: &mut Dashboard, id: &str, index: Option<usize>, now: i64) -> Result<()> {
+    let name = d.name.clone();
+    let s = d.sections.iter_mut().find(|s| s.id == id).ok_or_else(|| anyhow!("{name} has no section {id}."))?;
+    if s.history.is_empty() {
+        bail!("{id} has no earlier version to go back to.");
+    }
+    let at = index.unwrap_or(s.history.len() - 1);
+    if at >= s.history.len() {
+        bail!("{id} has {} earlier versions; there's no version {at}.", s.history.len());
+    }
+    let back = s.history.remove(at);
+    s.history.push(s.version());
+    s.body = back.body;
+    s.written = back.written;
+    s.note_points(now, None);
+    Ok(())
+}
+
+fn order(d: &mut Dashboard, ids: &[String]) {
+    let rank = |s: &Section| ids.iter().position(|id| *id == s.id).unwrap_or(usize::MAX);
+    d.sections.sort_by_key(rank);
+}
+
+/// The stale sections of every dashboard, kept as each change is made here so the board's
+/// notices don't read the folder each time it's published.
+struct StaleSection {
+    dashboard: String,
+    project: String,
+    section: String,
+    written: Written,
+    within: i64,
+}
+
+static STALE: Mutex<Option<BTreeMap<String, Vec<StaleSection>>>> = Mutex::new(None);
+
+fn stale_of(d: &Dashboard) -> Vec<StaleSection> {
+    d.sections
+        .iter()
+        .filter_map(|s| {
+            let within = s.body.stale_after.as_deref().and_then(crate::schedules::duration_ms)?;
+            Some(StaleSection { dashboard: d.name.clone(), project: d.project.clone(), section: s.body.title.clone(), written: s.written.clone(), within })
+        })
+        .collect()
+}
+
+/// Notes a change for the board's notices.
+fn noted(applied: &Applied) {
+    let Ok(mut held) = STALE.lock() else { return };
+    let Some(map) = held.as_mut() else { return };
+    match &applied.dashboard {
+        Some(d) => {
+            map.insert(applied.id.clone(), stale_of(d));
+        }
+        None => {
+            map.remove(&applied.id);
+        }
+    }
+}
+
+/// One notice for the sections that went unwritten longer than they say they may, naming each.
+pub fn stale_notices(now: i64) -> Vec<Notice> {
+    let Ok(mut held) = STALE.lock() else { return vec![] };
+    let map = held.get_or_insert_with(|| all().iter().map(|d| (d.id.clone(), stale_of(d))).collect());
+    let late: Vec<String> = map
+        .values()
+        .flatten()
+        .filter(|s| now - s.written.at > s.within)
+        .map(|s| format!("{} in {} ({}), last written by {} {}", s.section, s.dashboard, s.project, s.written.by.words(), crate::util::ago_words(s.written.at, now)))
+        .collect();
+    if late.is_empty() {
+        return vec![];
+    }
+    let title = if late.len() == 1 { "A dashboard section is out of date".to_string() } else { format!("{} dashboard sections are out of date", late.len()) };
+    vec![Notice { key: "dashboards".into(), title, text: format!("Not written as often as they say they are: {}.", late.join("; ")), ..Default::default() }]
+}
+
+/// Tells the windows of a dashboard's project, and of the project it left, that it changed.
+pub fn changed(applied: &Applied, from: Option<&str>) {
+    for project in std::iter::once(&applied.project).chain(applied.left.as_ref()) {
+        crate::views::emit("dashboards-changed", &serde_json::json!({ "project": project, "id": applied.id, "from": from }));
+    }
+}
+
+/// A value given as text or as a number, kept as text.
+fn text_or_number<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    match Value::deserialize(d)? {
+        Value::String(s) => Ok(s),
+        Value::Number(n) => Ok(n.to_string()),
+        other => Err(serde::de::Error::custom(format!("a value is text or a number, not {other}"))),
+    }
+}
+
+/// A time given in ms since the epoch or in RFC 3339; none for now.
+fn time_of<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<i64, D::Error> {
+    match Value::deserialize(d)? {
+        Value::Null => Ok(0),
+        Value::Number(n) => n.as_i64().ok_or_else(|| serde::de::Error::custom("a time in ms is a whole number")),
+        Value::String(s) => crate::util::parse_rfc3339_ms(&s).ok_or_else(|| serde::de::Error::custom(format!("{s} isn't a time in RFC 3339 (2026-12-04T09:00:00Z)"))),
+        other => Err(serde::de::Error::custom(format!("a time is ms since the epoch or RFC 3339, not {other}"))),
+    }
+}

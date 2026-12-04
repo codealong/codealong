@@ -211,6 +211,7 @@ fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
         ("board-ask", "{ id: number; board: string; project: string; ask: unknown }".to_string()),
         ("boards-changed", "{ project: string; id: string; from: string | null }".to_string()),
         ("canvas-saved", "{ board: string; from: string }".to_string()),
+        ("dashboards-changed", "{ project: string; id: string; from: string | null }".to_string()),
         ("check-updates", "null".to_string()),
         ("close-idle", "null".to_string()),
         ("close-stale", "null".to_string()),

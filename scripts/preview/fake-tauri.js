@@ -228,6 +228,98 @@ function boardsRead() {
   });
 }
 // All projects lists every project's boards (boards.rs `listed`).
+// Dashboards from dashboards-fixture.json (PREVIEW_DASHBOARDS in preview.sh), each in the project it
+// names, with every time in it (`at`, `createdAt`, `updatedAt`)
+// written as minutes before now, a negative number, and a day (`due`, `since`) as days from today
+// (`+11d`, `-6d`). A change a check makes (`dashboard_op`) is
+// kept here as the engine would keep it, enough for the checks.
+function dashboardsRead() {
+  if (window.__dashboards) return Promise.resolve(window.__dashboards);
+  // Read again when a read fails, as one can while the page asks for many files at once.
+  var read = function (tries) {
+    return optionalJson('./dashboards-fixture.json').then(function (f) {
+      return f || tries <= 0 ? f : new Promise(function (ok) { setTimeout(ok, 50); }).then(function () { return read(tries - 1); });
+    });
+  };
+  return read(window.__PREVIEW_DASHBOARDS__ ? 5 : 0).then(function (f) {
+    var now = Date.now();
+    var times = function (v) {
+      if (Array.isArray(v)) return v.map(times);
+      if (!v || typeof v !== 'object') return v;
+      var out = {};
+      Object.keys(v).forEach(function (k) {
+        var x = v[k];
+        var days = (k === 'due' || k === 'since') && typeof x === 'string' && /^[+-]\d+d$/.test(x) ? Number(x.slice(0, -1)) : null;
+        if (days !== null) {
+          var d = new Date(now + days * 86400e3);
+          out[k] = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        } else out[k] = (k === 'at' || k === 'createdAt' || k === 'updatedAt') && typeof x === 'number' && x <= 0 ? now + x * 60e3 : times(x);
+      });
+      return out;
+    };
+    window.__dashboards = f ? f.dashboards.map(times) : [];
+    return window.__dashboards;
+  });
+}
+function dashStale(s, now) {
+  var m = /^(\d+)\s*([smhd])/.exec(s.staleAfter || '');
+  return !!m && now - s.written.at > Number(m[1]) * { s: 1e3, m: 60e3, h: 3600e3, d: 86400e3 }[m[2]];
+}
+function dashboardsFor(project) {
+  return dashboardsRead().then(function (all) {
+    var now = Date.now();
+    return all
+      .filter(function (d) { return project === 'All projects' || d.project === project; })
+      .map(function (d) {
+        var flagged = 0;
+        d.sections.forEach(function (s) { (s.content.items || []).forEach(function (i) { if (i.flag) flagged++; }); });
+        return { id: d.id, name: d.name, project: d.project, keeper: d.keeper, updatedAt: d.updatedAt, sections: d.sections.length, flagged: flagged, stale: d.sections.filter(function (s) { return dashStale(s, now); }).length };
+      });
+  });
+}
+function dashboardOp(op) {
+  return dashboardsRead().then(function (all) {
+    var now = Date.now();
+    if (op.op === 'create') {
+      var made = { id: 'd-new' + all.length, name: op.name, project: op.project, keeper: op.keeper, sections: [], createdAt: now, updatedAt: now };
+      all.push(made);
+      return { dashboard: made, id: made.id, project: made.project };
+    }
+    var d = all.filter(function (x) { return x.id === op.id; })[0];
+    if (!d) return Promise.reject("There's no dashboard " + op.id + '.');
+    if (op.op === 'delete') {
+      window.__dashboards = all.filter(function (x) { return x.id !== op.id; });
+      return { dashboard: null, id: d.id, project: d.project };
+    }
+    if (op.op === 'rename') d.name = op.name;
+    if (op.op === 'remove') d.sections = d.sections.filter(function (s) { return s.id !== op.section; });
+    if (op.op === 'restore') {
+      var s = d.sections.filter(function (x) { return x.id === op.section; })[0];
+      var back = s.history.splice(op.index == null ? s.history.length - 1 : op.index, 1)[0];
+      s.history.push(Object.assign({}, s, { history: undefined, trends: undefined, id: undefined }));
+      Object.assign(s, back);
+    }
+    d.updatedAt = now;
+    return { dashboard: d, id: d.id, project: d.project };
+  });
+}
+// A custom section's page, as the app serves it (dashpage.rs), from the sample: its HTML after a
+// stand-in for the bridge that gives it its data.
+function dashPage(path) {
+  var dot = path.indexOf('.');
+  var d = (window.__dashboards || []).filter(function (x) { return x.id === path.slice(0, dot); })[0];
+  var s = d && d.sections.filter(function (x) { return x.id === path.slice(dot + 1).split('?')[0]; })[0];
+  if (!s || s.content.kind !== 'custom') return 'about:blank';
+  // The bridge as dashbridge.js has it, near enough: the page hears its data and the window's
+  // colors once it says it's ready, and says how tall it is.
+  var bridge = '<style>:root{color-scheme:light dark}body{margin:0;font:13px/18px -apple-system,system-ui,sans-serif;color:var(--ink);background:transparent}</style><script>(function(){var d=null,fs=[],post=function(m){m.codealong=1;parent.postMessage(m,"*")},h=function(){post({ask:"height",height:Math.ceil(document.documentElement.getBoundingClientRect().height)})};' +
+    'window.codealong={get data(){return d},onData:function(f){fs.push(f);if(d!==null)f(d)},open:function(){},show:function(){},start:function(){}};' +
+    'addEventListener("message",function(e){var m=e.data||{};if(m.codealong!==1)return;if(m.theme)Object.keys(m.theme).forEach(function(k){document.documentElement.style.setProperty(k,m.theme[k])});if(m.scheme)document.documentElement.style.colorScheme=m.scheme;if("data" in m){d=m.data;fs.forEach(function(f){f(d)});h()}});' +
+    'addEventListener("load",h);post({ask:"ready"})})();</' + 'script>';
+  // A data URL, which a frame sandboxed to its scripts loads as the app's scheme is loaded there;
+  // the time the window puts after it (`?at=`) goes in a comment.
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent('<!doctype html><meta charset="utf-8">' + bridge + s.content.html + '<!--');
+}
 function boardsFor(project) {
   return boardsRead().then(function (all) {
     var every = project === 'All projects';
@@ -463,7 +555,8 @@ function sampleAnalytics(board, days, account) {
 // also has the session named in `window.__LISTENS__` listening (`listeningSample`), if a check
 // or an init script named one. Analytics (`[experimental] analytics`) are off the same way, and
 // on with PREVIEW_ANALYTICS, which gives the Analytics window its Your part and Sessions
-// (`sampleAnalytics`). Glass (`[appearance] glass`) is off but with PREVIEW_GLASS, though macOS has
+// (`sampleAnalytics`). Dashboards (`[experimental] dashboards`) are on with PREVIEW_DASHBOARDS,
+// whose dashboards the view lists (`dashboardsFor`). Glass (`[appearance] glass`) is off but with PREVIEW_GLASS, though macOS has
 // it on by default, so the checks see the windows as they're drawn without it. Keyboard shortcuts
 // show all the time (`[appearance] show_keys`), as a new config.toml has them, and only while ⌘ or
 // ⌃ is held with PREVIEW_KEYS=held.
@@ -472,7 +565,7 @@ function withExperiments(board) {
   var out = Object.assign(board, {
     glass: !!window.__PREVIEW_GLASS__,
     showKeys: !window.__PREVIEW_KEYS_HELD__,
-    experimental: Object.assign({}, board.experimental, { boards: !window.__PREVIEW_BOARDS_OFF__, voice: voice, analytics: !!window.__PREVIEW_ANALYTICS__, experiments: !!window.__PREVIEW_EXPERIMENTS__ }),
+    experimental: Object.assign({}, board.experimental, { boards: !window.__PREVIEW_BOARDS_OFF__, voice: voice, analytics: !!window.__PREVIEW_ANALYTICS__, experiments: !!window.__PREVIEW_EXPERIMENTS__, dashboards: !!window.__PREVIEW_DASHBOARDS__ }),
   });
   if (voice && window.__LISTENS__) {
     out.listenings = Object.assign({}, out.listenings, listeningSample(window.__LISTENS__));
@@ -1213,6 +1306,9 @@ window.__TAURI_INTERNALS__ = {
     // PREVIEW_CANVAS's document for any board, else none: the view tidies a fresh one.
     if (cmd === 'canvas_load') return optionalJson('./canvas-fixture.json');
     if (cmd === 'boards_list') return boardsFor((args || {}).project);
+    if (cmd === 'dashboards_list') return dashboardsFor((args || {}).project);
+    if (cmd === 'dashboard_get') return dashboardsRead().then(function (all) { return all.filter(function (d) { return d.id === (args || {}).id; })[0] || Promise.reject("There's no dashboard " + (args || {}).id + '.'); });
+    if (cmd === 'dashboard_op') return dashboardOp((args || {}).op);
     if (cmd === 'board_op') return boardOp((args || {}).op);
     // What the app's start waits on while the windows have no board (view.rs `server_wait`):
     // nothing, or `window.__serverWait`, which a script shows as the engine would, by setting it
@@ -1812,7 +1908,7 @@ window.__TAURI_INTERNALS__ = {
     return id;
   },
   unregisterCallback: function () {},
-  convertFileSrc: function (p) { return p; },
+  convertFileSrc: function (p, protocol) { return protocol === 'codealong-dash' ? dashPage(p) : p; },
   metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
 };
 // Listeners the page has let go of, by id: they hear nothing more.
