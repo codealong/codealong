@@ -1,8 +1,8 @@
 // Approval prompts, plan reviews, and interactive question flows shown above SessionReply's composer.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { answerAhead, answerHeldAhead } from '../ahead';
-import { dismissSuggestions, sessionDiscardHeld, sessionPending } from '../api';
+import { answerAhead } from '../ahead';
+import { dismissSuggestions, sessionPending } from '../api';
 import { shortOf } from '../devices';
 import { answersDraft, onDraftChange, readAnswers, readDraft, writeDraft, writtenAnswers } from '../drafts';
 import { HARNESS_APP, sessionPlace } from '../harness';
@@ -15,7 +15,7 @@ import type { Answers, HeldMessage, Pending, Question, Session, Suggestions } fr
 import { CodeBlock } from './CopyButton';
 import { ImagesFrom } from './DescriptionEditor';
 import { dialogUp } from './focusTrap';
-import { HeldMessages } from './HeldMessages';
+import { HeldMessages, useHeldMessages } from './HeldMessages';
 import { Markdown } from './Markdown';
 import { Button, cx, Icon, Rich } from './primitives';
 import { givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionPicks } from './QuestionList';
@@ -107,9 +107,20 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   const [pending, setPending] = useState<Pending | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [told, setNote] = useState<{ text: string; error: boolean } | null>(null);
-  const [discardedHeld, setDiscardedHeld] = useState<string[]>([]);
   const failed = useUnanswered(s);
   const note = told ?? (failed ? { text: failed.why, error: true } : null);
+  const heldMessages = useHeldMessages({
+    session: s,
+    pending,
+    setPending,
+    busy,
+    setBusy,
+    setNote,
+    onUnanswered: (why) => sayUnanswered(s.key, why ? { since: s.statusSince ?? null, why } : null),
+    onAnswered,
+  });
+  const resetHeldRef = useRef(heldMessages.reset);
+  resetHeldRef.current = heldMessages.reset;
   // Asked again when its line changes too: what it asks can reach Codealong a moment after the
   // session says it waits (the plugin's hook, a background job's record), and the line says so.
   // And when it does something while it waits, which can leave its line as it was: a background
@@ -122,7 +133,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
       .then((p) => {
         if (!live) return;
         setPending(p);
-        setDiscardedHeld([]);
+        resetHeldRef.current();
       })
       .catch(() => live && setPending(null));
     return () => {
@@ -130,41 +141,9 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     };
   }, [s.key, s.statusSince, s.excerpt, s.lastActivity, s.heldMessages]);
 
-  const heldList = (pending?.held ?? []).filter((m) => !discardedHeld.includes(m.id));
-
-  const discardHeld = (heldId: string) => {
-    if (busy) return;
-    setDiscardedHeld((prev) => (prev.includes(heldId) ? prev : [...prev, heldId]));
-    sessionDiscardHeld(s.key, heldId)
-      .then(() => {
-        setPending((cur) => (cur ? { ...cur, held: (cur.held ?? []).filter((m) => m.id !== heldId) } : cur));
-      })
-      .catch((e: unknown) => {
-        setDiscardedHeld((prev) => prev.filter((id) => id !== heldId));
-        setNote({ text: errorText(e), error: true });
-      });
-  };
-
-  const answerWithHeld = (heldId: string) => {
-    if (!pending || busy) return;
-    setBusy(true);
-    setNote(null);
-    sayUnanswered(s.key, null);
-    const since = s.statusSince ?? null;
-    void answerHeldAhead(s, pending.id, heldId)
-      .then((said) => {
-        writeDraft(answersDraft(s.key), '');
-        setNote({ text: said, error: false });
-        setPending(null);
-        onAnswered?.(said);
-      })
-      .catch((e: unknown) => {
-        const why = errorText(e);
-        setNote({ text: why, error: true });
-        sayUnanswered(s.key, { since, why });
-      })
-      .finally(() => setBusy(false));
-  };
+  const heldList = heldMessages.list;
+  const discardHeld = heldMessages.discard;
+  const answerWithHeld = heldMessages.useAsAnswer;
 
   /** Answers the call; resolves with why that didn't go, or null once it did. A deny with
    *  `message` tells it what to do instead. One that lets it go on shows it working at once, so
