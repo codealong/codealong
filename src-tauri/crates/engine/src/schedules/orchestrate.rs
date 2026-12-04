@@ -98,11 +98,9 @@ fn adopted_id(schedule: &str) -> String {
 /// number where a bot of yours has that name; its sessions start among Codealong's chats, in no
 /// project, quiet, afresh each day.
 pub fn bot(scope: &Orchestrates, account: &str, model: Option<String>, bots: &crate::bots::File) -> crate::bots::Bot {
-    let base = name(scope);
-    let taken = |n: &str| bots.bots.iter().any(|b| b.name.eq_ignore_ascii_case(n) || b.slug == crate::bots::slug_of(n));
-    let name = std::iter::once(base.clone()).chain((2..).map(|n| format!("{base} {n}"))).find(|n| !taken(n)).unwrap_or(base);
+    let (name, slug) = free_name(&name(scope), bots);
     crate::bots::Bot {
-        slug: crate::bots::slug_of(&name),
+        slug,
         name,
         emoji: EMOJI.to_string(),
         prompt: standing(scope),
@@ -113,6 +111,21 @@ pub fn bot(scope: &Orchestrates, account: &str, model: Option<String>, bots: &cr
         may: crate::bots::May { send: scope.send, start: scope.start },
         ..crate::bots::Bot::default()
     }
+}
+
+/// A name and a slug no bot has: `base` and its slug, else with a number after each. The slug
+/// leaves room for the number, as one cut at its 40 characters would be the same for every number.
+fn free_name(base: &str, bots: &crate::bots::File) -> (String, String) {
+    let stem = crate::bots::slug_of(base);
+    let numbered = |n: usize| {
+        let tail = format!("-{n}");
+        (format!("{base} {n}"), format!("{}{tail}", stem.chars().take(40 - tail.len()).collect::<String>().trim_end_matches('-')))
+    };
+    let taken = |(name, slug): &(String, String)| bots.bots.iter().any(|b| b.name.eq_ignore_ascii_case(name) || &b.slug == slug);
+    std::iter::once((base.to_string(), stem.clone())).chain((2..1000).map(numbered)).find(|c| !taken(c)).unwrap_or_else(|| {
+        let id = crate::bots::new_id();
+        (format!("{base} {id}"), id)
+    })
 }
 
 /// An orchestrator's bot's emoji, a compass, as on Sessions' bar.
@@ -154,6 +167,12 @@ pub(crate) fn adopt_in(support: &std::path::Path, cfg: &Config, now: i64) -> any
     for s in &old {
         let scope = s.orchestrates.clone().unwrap_or_default();
         let id = adopted_id(&s.id);
+        // What it's told each look: what you wrote in its place, else what one is told now.
+        let mut waking = schedule(scope.clone(), &id);
+        if !s.run.prompt.trim().is_empty() && s.run.prompt.trim() != waking.run.prompt.trim() {
+            waking.run.prompt = s.run.prompt.clone();
+        }
+        waking.name = s.name.clone();
         let bots = crate::bots::load_in(support)?;
         if !bots.bots.iter().any(|b| b.id == id) {
             let mut b = crate::bots::Bot { id: id.clone(), effort: s.run.effort.clone(), place: s.run.place, quiet: s.quiet, fresh_after: s.run.fresh_after.clone(), ..bot(&scope, &s.run.account, s.run.model.clone(), &bots) };
@@ -166,7 +185,13 @@ pub(crate) fn adopt_in(support: &std::path::Path, cfg: &Config, now: i64) -> any
         // The session it kept going and those before go with it, for the bot to keep going.
         crate::schedules::change_runs_in(support, |runs| {
             let mut had = runs.of.get_mut(&s.id).map(std::mem::take).unwrap_or_default();
-            let kept = Track { thread: had.thread.take(), thread_since: had.thread_since.take(), queued: had.queued.take(), n: std::mem::take(&mut had.n), was: std::mem::take(&mut had.was), ..Track::default() };
+            // A look that waited for its session's turn to end goes to the bot as what it would
+            // have been told, its findings and notes named: a bot's waiting is what it's sent.
+            let queued = had.queued.take().map(|q| match q.messages.is_empty() {
+                true => Queued { messages: vec![crate::schedules::runner::prompt_of(&waking, &q.why, &q.files, &[], &Board::default(), support, now)], codealong: true, ..q },
+                false => q,
+            });
+            let kept = Track { thread: had.thread.take(), thread_since: had.thread_since.take(), queued, n: std::mem::take(&mut had.n), was: std::mem::take(&mut had.was), ..Track::default() };
             // What it ran stays the schedule's: when it last looked, and what it has seen.
             runs.of.insert(s.id.clone(), had);
             let to = runs.of.entry(id.clone()).or_default();
@@ -183,8 +208,7 @@ pub(crate) fn adopt_in(support: &std::path::Path, cfg: &Config, now: i64) -> any
         }
         crate::schedules::change_in(support, |file| {
             if let Some(x) = file.schedules.iter_mut().find(|x| x.id == s.id) {
-                let fresh = schedule(scope.clone(), &id);
-                (x.run, x.quiet, x.notes) = (fresh.run, fresh.quiet, fresh.notes);
+                (x.run, x.quiet, x.notes) = (waking.run.clone(), waking.quiet, waking.notes);
             }
             Ok(())
         })?;
@@ -799,6 +823,16 @@ mod tests {
         assert!(b.prompt.starts_with(PROMPT_OPENS) && b.prompt.contains("orchestrate.md"));
         let mine = crate::bots::File { bots: vec![crate::bots::Bot { name: "Web Orchestrator".into(), slug: "mine".into(), ..Default::default() }] };
         assert_eq!(bot(&scope, "", None, &mine).name, "Web orchestrator 2");
+        // A project's name long enough that its slug is cut short: the number still tells it apart.
+        let long = Orchestrates::of(Some("Northwind customer onboarding portal"));
+        let first = bot(&long, "", None, &none);
+        assert_eq!(first.slug.len(), 40);
+        let second = bot(&long, "", None, &crate::bots::File { bots: vec![first.clone()] });
+        assert!(second.slug.ends_with("-2") && second.slug.len() <= 40 && second.slug != first.slug, "{}", second.slug);
+        assert_eq!(second.name, "Northwind customer onboarding portal orchestrator 2");
+        assert!(crate::bots::check(&second, &Config::default()).is_ok());
+        let third = bot(&long, "", None, &crate::bots::File { bots: vec![first, second.clone()] });
+        assert!(third.slug.ends_with("-3"), "{}", third.slug);
         let s = schedule(scope.clone(), "b-1");
         assert_eq!((s.run.to, s.run.bot.as_str(), s.run.prompt.as_str()), (To::Bot, "b-1", prompt(&scope).as_str()));
         assert!(s.notes && s.orchestrates == Some(scope));
@@ -816,7 +850,7 @@ mod tests {
             id: "s-web1".into(),
             name: name(&scope),
             when: When::Event { event: Event::Changes, repo: String::new(), label: String::new(), mine: false },
-            run: Run { to: To::Thread, model: Some("opus".into()), prompt: prompt(&scope), fresh_after: FRESH_AFTER.into(), ..Run::default() },
+            run: Run { to: To::Thread, model: Some("opus".into()), prompt: "Look over Web's sessions; say nothing of drafts.".into(), fresh_after: FRESH_AFTER.into(), ..Run::default() },
             quiet: true,
             notes: true,
             orchestrates: Some(scope.clone()),
@@ -830,7 +864,9 @@ mod tests {
         let past = crate::schedules::PastSession { key: "claude:claude:t0".into(), n: 1, ..Default::default() };
         let ran = RunRecord { at: 10, outcome: Outcome::Sent, ..RunRecord::default() };
         crate::schedules::change_runs_in(&dir, |r| {
-            r.of.insert("s-web1".into(), Track { thread: Some("claude:claude:t1".into()), thread_since: Some(5), n: 2, was: vec![past.clone()], runs: vec![ran.clone()], ..Track::default() });
+            // A look that waited for its session's turn to end, with what it found.
+            let waited = Queued { at: 9, why: vec!["a session waits on you".into()], files: vec!["[schedule-s-web1.md](files/ab/schedule-s-web1.md)".into()], ..Queued::default() };
+            r.of.insert("s-web1".into(), Track { thread: Some("claude:claude:t1".into()), thread_since: Some(5), n: 2, was: vec![past.clone()], runs: vec![ran.clone()], queued: Some(waited), ..Track::default() });
         })
         .unwrap();
         std::fs::create_dir_all(dir.join("schedules/s-web1")).unwrap();
@@ -844,11 +880,20 @@ mod tests {
         let runs = crate::schedules::load_runs_in(&dir).unwrap();
         let kept = &runs.of["b-web1"];
         assert_eq!((kept.thread.as_deref(), kept.thread_since, kept.n, kept.was.len()), (Some("claude:claude:t1"), Some(5), 2, 1));
-        assert!(runs.of["s-web1"].thread.is_none() && runs.of["s-web1"].runs == vec![ran], "what it ran stays its own");
+        assert!(runs.of["s-web1"].thread.is_none() && runs.of["s-web1"].queued.is_none() && runs.of["s-web1"].runs == vec![ran], "what it ran stays its own");
+        // What waited goes to the bot once, as what it would have been told: your prompt, why,
+        // where what it found is, and its notes, now the bot's.
+        let q = kept.queued.as_ref().expect("the look that waited");
+        assert_eq!(q.messages.len(), 1);
+        let told = &q.messages[0];
+        assert!(told.starts_with("Look over Web's sessions; say nothing of drafts."), "{told}");
+        assert!(told.contains("a session waits on you") && told.contains("files/ab/schedule-s-web1.md") && told.contains(&dir.join("bots/b-web1/notes.md").display().to_string()), "{told}");
+        assert!(q.codealong);
         assert_eq!(std::fs::read_to_string(dir.join("bots/b-web1/notes.md")).unwrap(), "What I know.");
         let file = load_in(&dir).unwrap();
         let s = file.schedules.iter().find(|s| s.id == "s-web1").unwrap();
-        assert_eq!((s.run.to, s.run.bot.as_str(), s.notes, s.orchestrates.clone()), (To::Bot, "b-web1", true, Some(scope)));
+        assert_eq!((s.run.to, s.run.bot.as_str(), s.notes, s.orchestrates.clone()), (To::Bot, "b-web1", true, Some(scope.clone())));
+        assert_eq!(s.run.prompt, "Look over Web's sessions; say nothing of drafts.", "what you had it told stays");
         assert_eq!(sessions(&file, &runs)["claude:claude:t1"].schedule, "s-web1", "its session is still known as the orchestrator's");
         // Done: nothing more to do.
         assert_eq!(adopt_in(&dir, &cfg, 200).unwrap(), 0);
@@ -861,7 +906,15 @@ mod tests {
         assert_eq!(adopt_in(&dir, &cfg, 300).unwrap(), 1);
         assert_eq!(crate::bots::load_in(&dir).unwrap().bots.len(), 2);
         let runs = crate::schedules::load_runs_in(&dir).unwrap();
-        assert_eq!((runs.of["b-web1"].thread.as_deref(), runs.of["b-web1"].was.len()), (Some("claude:claude:t1"), 1));
+        assert_eq!((runs.of["b-web1"].thread.as_deref(), runs.of["b-web1"].was.len(), runs.of["b-web1"].queued.as_ref().map(|q| q.messages.len())), (Some("claude:claude:t1"), 1, Some(1)), "nothing twice");
         assert_eq!(load_in(&dir).unwrap().schedules[0].run.to, To::Bot);
+        // One told what a new one is told is told what one is told now.
+        crate::schedules::change_in(&dir, |f| {
+            (f.schedules[0].run.to, f.schedules[0].run.prompt) = (To::Thread, prompt(&scope));
+            Ok(())
+        })
+        .unwrap();
+        adopt_in(&dir, &cfg, 400).unwrap();
+        assert_eq!(load_in(&dir).unwrap().schedules[0].run.prompt, prompt(&scope));
     }
 }
