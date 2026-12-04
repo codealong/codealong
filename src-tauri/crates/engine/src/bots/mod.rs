@@ -187,7 +187,8 @@ pub fn schedule(bot: &Bot) -> Schedule {
         notes: true,
         created_at: bot.created_at,
         updated_at: bot.updated_at,
-        // An agent's standing prompt is sent as Codealong's, never as yours (runner.rs `sender_for`).
+        // An agent's standing prompt is sent as Codealong's, never as yours (runner.rs `sender_for`);
+        // its sessions are still the bot's, not that agent's (`start_step`).
         created_by: bot.created_by.clone(),
         bot: Some(bot.slug.clone()),
         ..Schedule::default()
@@ -439,6 +440,11 @@ pub struct Item {
     /// once it's archived, or while one that takes over is starting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The session its runs have it keeping going (`Track::thread`): its session, or once that's
+    /// marked done or gone (off the board, which keeps no archived sessions), its last, until
+    /// another takes over. What's sent to that one goes to the bot (`had`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
     /// Its session's number among its sessions, the first being 1; 0 before its first.
     pub n: u32,
     /// When its session took over.
@@ -498,6 +504,7 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
             let problem = check(bot, cfg).err().or_else(|| (!bot.folder.trim().is_empty() && lane.is_none()).then(|| format!("{} isn't a worktree Codealong knows.", bot.folder.trim())));
             Item {
                 session: schedules::runner::target_in_index(board, &s, track, &moves),
+                kept: track.and_then(|t| t.thread.clone()),
                 n: track.map_or(0, |t| t.n),
                 since: track.and_then(|t| t.thread_since),
                 starting: track.is_some_and(|t| t.runs.iter().any(|r| r.pending.is_some())),
@@ -553,19 +560,17 @@ pub fn successor(bots: &File, runs: &Runs, key: &str) -> Option<String> {
 
 /// Whether what's sent to `key`, a session of a bot's now or before, goes to its bot instead: one
 /// it had before, or the one it kept going until that was marked done or left the board, which its
-/// next message replaces. `kept` is the session the bot keeps going now (`Item::session`), asked
-/// only for the one its runs have.
-pub fn passes_on<'a>(bots: &'a File, runs: &Runs, key: &str, kept: impl FnOnce(&Bot) -> Option<String>) -> Option<&'a Bot> {
-    let (bot, now) = of_session(bots, runs, key)?;
-    (now.as_deref() != Some(key) || kept(bot).as_deref() != Some(key)).then_some(bot)
+/// next message replaces. `there` says whether `key` is on the board and not archived, asked only
+/// for the one its runs have.
+pub fn passes_on<'a>(bots: &'a File, runs: &Runs, key: &str, there: impl FnOnce() -> Result<bool>) -> Result<Option<&'a Bot>> {
+    let Some((bot, now)) = of_session(bots, runs, key) else { return Ok(None) };
+    Ok((now.as_deref() != Some(key) || !there()?).then_some(bot))
 }
 
 /// The bot `key` is or was a session of, as the board has the bots: one of its earlier sessions,
-/// or the one it keeps going, which stays marked its own once it's marked done or archived, until
-/// another takes over (engine/sessions.rs `with_bots`).
+/// or the one its runs have it keeping going, there or not (`Item::kept`).
 pub fn had<'a>(board: &'a Board, key: &str) -> Option<&'a Item> {
-    let marked = board.session(key).and_then(|(_, s)| s.bot.as_ref()).map(|b| b.id.as_str());
-    board.bots.iter().find(|b| marked == Some(b.bot.id.as_str()) || b.past.iter().any(|p| p.key == key))
+    board.bots.iter().find(|b| b.kept.as_deref() == Some(key) || b.past.iter().any(|p| p.key == key))
 }
 
 /// Why a bot's session may not ask for a request (actions.rs, as the `codealong` command it runs

@@ -450,7 +450,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
         if let Some(q) = &track.queued {
             if s.run.to == To::Command {
                 notes.push(Note::ClearQueue { id: s.id.clone(), queued: q.clone(), updated_at: s.updated_at });
-            } else if can_take(board, s, track) || now - q.at > DAY_MS {
+            } else if takes_waiting(board, s, track, q, now) {
                 jobs.push(Job::Deliver { id: s.id.clone(), queued: q.clone() });
             }
             continue;
@@ -784,14 +784,16 @@ fn follow_copy(file: &File, runs: &mut Runs, key: &str, copy: &str, moved: impl 
     changed
 }
 
+/// Whether what waits for a schedule's session goes now: once that session can take it, or after a
+/// day (to be dropped then), but not while a session taking over is starting, which would only hand
+/// it back (`deliver_queued`), writing the runs twice a look until it shows.
+fn takes_waiting(board: &Board, s: &Schedule, track: &Track, q: &Queued, now: i64) -> bool {
+    !starting(board, s, track) && (can_take(board, s, track) || now - q.at > DAY_MS)
+}
+
 /// Whether a waiting run can go to its session: it's there and neither at work nor waiting on
 /// you, or it's gone, as a thread's is once archived (a thread then starts a new one).
 fn can_take(board: &Board, s: &Schedule, track: &Track) -> bool {
-    // A session taking over that hasn't shown would only hand what waits back (`deliver_queued`),
-    // writing the runs twice a look until it shows.
-    if starting(board, s, track) {
-        return false;
-    }
     match target(board, s, Some(track)) {
         Some(key) => !busy(board, &key),
         None => true,
@@ -1459,8 +1461,9 @@ pub(crate) fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedul
         effort: pick.effort,
         worktree: s.run.worktree,
         todos: todos.iter().map(|t| t.id.clone()).collect(),
-        // An agent's schedule's sessions are its own, as `codealong start` from it would be.
-        from: s.created_by.clone().filter(|k| board.session(k).is_some()),
+        // An agent's schedule's sessions are its own, as `codealong start` from it would be; a
+        // bot's are the bot's, whoever made it (its `created_by` says only whose its prompt is).
+        from: s.created_by.clone().filter(|k| s.bot.is_none() && board.session(k).is_some()),
         helper: false,
         report: false,
     };
@@ -2140,6 +2143,10 @@ mod tests {
         let file = File { schedules: vec![s], ..File::default() };
         let runs = |t: Track| Runs { of: [("a".to_string(), t)].into(), ..Runs::default() };
         let (jobs, _) = plan(&file, &runs(track.clone()), &board(), &HashSet::new(), now, &z);
+        assert!(!jobs.iter().any(|j| matches!(j, Job::Deliver { .. })), "{jobs:?}");
+        // Nor once it has waited a day, which would have it dropped: that waits for the start too.
+        let day_old = Track { queued: Some(Queued { at: now - DAY_MS - 1, ..waited.clone() }), ..track.clone() };
+        let (jobs, _) = plan(&file, &runs(day_old), &board(), &HashSet::new(), now, &z);
         assert!(!jobs.iter().any(|j| matches!(j, Job::Deliver { .. })), "{jobs:?}");
         // Once its start has shown, it goes.
         let shown = Track { runs: Vec::new(), ..track };

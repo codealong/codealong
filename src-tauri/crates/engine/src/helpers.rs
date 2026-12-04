@@ -261,10 +261,7 @@ fn reported_to_parent(last_sent: Option<&LastSent>, starts: &Store, moves: &crat
 fn parent_may_read_account(cfg: Option<&crate::config::Config>, board: &Board, parent: &str, helper_account: &str, now: i64) -> bool {
     let Some(cfg) = cfg else { return false };
     let reader = match board.session(parent) {
-        Some((_, p)) => {
-            let qualifies = cfg.accounts.iter().find(|a| a.name == p.account).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
-            crate::boundary::Reader { account: p.account.clone(), qualifies }
-        }
+        Some((_, p)) => crate::boundary::Reader { account: p.account.clone(), qualifies: qualifies(Some(cfg), &p.account, now) },
         None => crate::boundary::Reader { account: String::new(), qualifies: false },
     };
     crate::boundary::may_read(cfg, Some(&reader), helper_account)
@@ -291,14 +288,23 @@ fn strip_excerpts(board: &Board, notes: &mut [Note], may_read: impl Fn(&str) -> 
     }
 }
 
-/// Whether the session a bot sends what its helpers say to may have what one on `helper_account`
-/// says. It's one the bot keeps going or starts for it, on the bot's account, or for `auto` or a
-/// routing group on one picked as it starts, which may be outside the helper's boundary group: so
-/// only a bot on one account, qualifying inside it, may.
-fn bot_may_read(cfg: Option<&crate::config::Config>, bot_account: &str, helper_account: &str, now: i64) -> bool {
+/// Whether a bot may have what a session on `helper_account` says, as an orchestrator may
+/// (orchestrate.rs `found`): it goes to the session the bot keeps going, whose account a move can
+/// have changed, or to one it starts on its account, wherever among a group's members that lands
+/// (`boundary::start_may_read`: `auto` may land outside). `qualifies` says whether an account's
+/// sign-in qualifies for a boundary.
+fn bot_may_read(cfg: Option<&crate::config::Config>, board: &Board, bot: &crate::bots::Item, helper_account: &str, qualifies: impl Fn(&str) -> bool) -> bool {
     let Some(cfg) = cfg else { return false };
-    let qualifies = cfg.accounts.iter().find(|a| a.name == bot_account).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
-    crate::boundary::may_read(cfg, Some(&crate::boundary::Reader { account: bot_account.to_string(), qualifies }), helper_account)
+    let reads_now = bot.session.as_deref().is_none_or(|cur| {
+        let account = board.session(cur).map_or("", |(_, s)| s.account.as_str());
+        crate::boundary::may_read(cfg, Some(&crate::boundary::Reader { account: account.to_string(), qualifies: qualifies(account) }), helper_account)
+    });
+    reads_now && crate::boundary::start_may_read(cfg, &bot.bot.account, helper_account, &qualifies)
+}
+
+/// Whether an account's sign-in qualifies it for a boundary group, as `config check` reads it.
+fn qualifies(cfg: Option<&crate::config::Config>, account: &str, now: i64) -> bool {
+    cfg.and_then(|c| c.accounts.iter().find(|a| a.name == account)).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies())
 }
 
 /// Recent unresolved move destination for `key` in `starts.chains`: selects the latest chain
@@ -412,7 +418,8 @@ impl Reporter {
         };
         let waited_for = |k: &str| pending_copies.values().any(|(copy, _)| *copy == k) && board.session(k).is_none();
         // A bot's session it's done with (marked done, or gone, with none taken over yet): what its
-        // helpers say goes to the bot, which starts a session for it (`plan_delivery`).
+        // helpers say, and of its helpers' starts that stuck or never showed, goes to the bot, which
+        // starts a session for it (`plan_delivery`).
         let to_bot = |k: &str| board.session(k).is_none_or(|(_, s)| s.archived) && crate::bots::had(board, k).is_some();
         let can_owe = |k: &str, news: &News| {
             runs_here(k)
@@ -438,7 +445,7 @@ impl Reporter {
         for p in pending.iter().filter(|p| p.report && p.stuck(now)) {
             let board_from = moved_of(&p.from);
             let from = goes_to(&board_from);
-            if !(runs_here(&from) || waited_for(&from)) {
+            if !(runs_here(&from) || waited_for(&from) || to_bot(&from)) {
                 continue;
             }
             let screen = screen_of(&board_from, p.at);
@@ -468,7 +475,7 @@ impl Reporter {
                 continue;
             }
             let from = parent_of(&e.from);
-            if !(runs_here(&from) || resumes_here(&from) || waited_for(&from)) {
+            if !(runs_here(&from) || resumes_here(&from) || waited_for(&from) || to_bot(&from)) {
                 continue;
             }
             self.settled_starts.insert(key.clone());
@@ -825,7 +832,7 @@ fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Con
     let Some((lane, s)) = board.session(&target).filter(|(_, s)| !s.archived) else {
         if let Some(bot) = crate::bots::had(board, &target) {
             let mut notes: Vec<Note> = job.notes.iter().filter(|n| still_news(board, n)).cloned().collect();
-            strip_excerpts(board, &mut notes, |account| bot_may_read(cfg, &bot.bot.account, account, now));
+            strip_excerpts(board, &mut notes, |account| bot_may_read(cfg, board, bot, account, |a| qualifies(cfg, a, now)));
             return if notes.is_empty() { DeliveryPlan::Skip } else { DeliveryPlan::Bot { bot: bot.bot.id.clone(), notes } };
         }
         return DeliveryPlan::Skip;
@@ -2048,21 +2055,34 @@ mod tests {
     /// and goes to the bot, which starts a session for it.
     #[test]
     fn a_helper_of_a_bots_session_marked_done_reports_to_the_bot() {
-        let marked = crate::model::SessionBot { id: "b-1".into(), current: true, n: 2, ..Default::default() };
-        let done = Session { archived: true, live: false, bot: Some(marked), ..boss(Status::Idle) };
-        let bots = vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..crate::bots::Bot::default() }, ..Default::default() }];
-        let on = |sessions: Vec<Session>| Board { bots: bots.clone(), ..board(sessions) };
+        let done = Session { archived: true, live: false, ..boss(Status::Idle) };
+        let bots = vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..crate::bots::Bot::default() }, kept: Some(BOSS.into()), ..Default::default() }];
+        // As boards are published: archived sessions off them (publish.rs).
+        let published = |sessions: Vec<Session>, bots: Vec<crate::bots::Item>| {
+            let mut b = Board { bots, ..board(sessions) };
+            crate::archived::ArchivedIndex::extract(&mut b);
+            b
+        };
         let mut r = Reporter::default();
-        assert!(r.due(&starts(&[]), &on(vec![done.clone(), rev(Status::Working, 10, 20)]), NOW).is_empty());
-        let now_done = on(vec![done.clone(), rev(Status::Idle, 10, 40)]);
+        assert!(r.due(&starts(&[]), &published(vec![done.clone(), rev(Status::Working, 10, 20)], bots.clone()), NOW).is_empty());
+        let now_done = published(vec![done.clone(), rev(Status::Idle, 10, 40)], bots.clone());
+        assert!(now_done.session(BOSS).is_none());
         let jobs = r.due(&starts(&[]), &now_done, NOW);
         assert_eq!(news(&jobs), [(BOSS.to_string(), News::Ended)]);
         assert_eq!(plan_delivery(&Store::default(), &now_done, None, &jobs[0], NOW), DeliveryPlan::Bot { bot: "b-1".into(), notes: jobs[0].notes.clone() });
-        // No bot's, a session marked done is told nothing.
-        let plain = Session { archived: true, live: false, ..boss(Status::Idle) };
+        // A helper's start that stuck, or whose session never showed, is the bot's to hear of too.
+        let only_done = published(vec![done.clone()], bots.clone());
+        let stuck = Pending { from: BOSS.into(), how: OriginHow::Started, lane: "/r/app".into(), account: "codex".into(), at: NOW - 4 * 60_000, helper: true, report: true, opens: Some("Review the branch".into()), terminal: true };
         let mut r = Reporter::default();
-        r.due(&starts(&[]), &board(vec![plain.clone(), rev(Status::Working, 10, 20)]), NOW);
-        assert!(r.due(&starts(&[]), &board(vec![plain, rev(Status::Idle, 10, 40)]), NOW).is_empty());
+        assert!(r.due(&starts(&[stuck.clone()]), &only_done, NOW - SCREEN_WAIT_MS).is_empty());
+        assert!(matches!(news(&r.due(&starts(&[stuck]), &only_done, NOW))[..], [(_, News::Unstarted { .. })]));
+        let mut store = Store::default();
+        store.sessions.insert("claude:claude2:gone".into(), Entry { from: BOSS.into(), how: OriginHow::Started, at: NOW, helper: true, report: true, known: true });
+        assert_eq!(news(&Reporter::default().due(&store, &only_done, NOW + UNSEEN_MS)), [(BOSS.to_string(), News::Unseen { account: "claude2".into(), minutes: 10 })]);
+        // No bot's, a session marked done is told nothing.
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &published(vec![done.clone(), rev(Status::Working, 10, 20)], Vec::new()), NOW);
+        assert!(r.due(&starts(&[]), &published(vec![done, rev(Status::Idle, 10, 40)], Vec::new()), NOW).is_empty());
     }
 
     /// What goes to a bot is checked as what goes to a session is: still news, and said only as
@@ -2094,6 +2114,33 @@ mod tests {
             let plan = plan_delivery(&store, &on(account, asking.clone()), Some(&cfg), &asked, NOW);
             assert!(matches!(&plan, DeliveryPlan::Bot { notes, .. } if notes[0].news == News::OnUser(None)), "{account}: {plan:?}");
         }
+    }
+
+    /// A boundary helper's words reach a bot only where both the session it keeps going and one it
+    /// would start may read them, as an orchestrator's (orchestrate.rs `found`).
+    #[test]
+    fn a_bot_reads_a_boundary_helper_only_where_its_session_and_its_starts_may() {
+        let mut cfg = crate::config::Config::default();
+        let member = |account: &str| crate::config::GroupMemberCfg { account: account.into(), ..Default::default() };
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg { name: "northwind".into(), boundary: true, members: vec![member("codex"), member("kestrel")], ..Default::default() });
+        const CUR: &str = "claude:claude:cur";
+        let item = |account: &str, session: Option<&str>| crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), account: account.into(), ..crate::bots::Bot::default() }, session: session.map(str::to_string), ..Default::default() };
+        let cur_on = |account: &str| board(vec![Session { account: account.into(), ..crate::fixtures::session(CUR) }]);
+        let none = board(Vec::new());
+        let inside = |_: &str| true;
+        let reads = |b: &Board, bot: &crate::bots::Item, helper: &str| bot_may_read(Some(&cfg), b, bot, helper, inside);
+        // Starting inside, with no session yet or one inside too; or on the group, each of whose members is.
+        assert!(reads(&none, &item("codex", None), "codex"));
+        assert!(reads(&cur_on("kestrel"), &item("codex", Some(CUR)), "codex"));
+        assert!(reads(&none, &item("northwind", None), "codex"));
+        // Its account inside, but the session it keeps going moved outside, or not on the board.
+        assert!(!reads(&cur_on("atlas"), &item("codex", Some(CUR)), "codex"));
+        assert!(!reads(&none, &item("codex", Some(CUR)), "codex"));
+        // Auto may land outside; and a sign-in that doesn't qualify is outside.
+        assert!(!reads(&none, &item("", None), "codex"));
+        assert!(!bot_may_read(Some(&cfg), &none, &item("codex", None), "codex", |_| false));
+        // A helper in no boundary group is anyone's to read.
+        assert!(reads(&cur_on("atlas"), &item("", Some(CUR)), "atlas"));
     }
 
     #[test]
