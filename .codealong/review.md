@@ -1,7 +1,10 @@
 Check every pull request against Codealong's architecture and hygiene standards:
 
-## 1. No limit-dodging sidecars or copy-paste bloat
+## 1. No limit-dodging sidecars, complexity sprawl, or copy-paste bloat
 - Reject tiny files (~30–100 lines) peeled off solely to stay under `src/conventions.test.ts`'s line cap instead of extracting a cohesive, self-standing subsystem or module.
+- `src/conventions.test.ts` ratchets per-function cognitive complexity. Flag deeply nested control flow and reject mechanical helper-splitting that lowers a function's score by threading mutable state through sequential `step_1`/`step_2` helpers without reducing branches or states.
+- Flag state-machine/overlay accretion: adding another side map, boolean latch, or fallback path onto a multi-phase concurrency or persistence subsystem instead of modeling mutually exclusive phases as an explicit enum.
+- **Review-chain circuit breaker:** when a module has accumulated 3+ consecutive review-hardening PRs for races or edge cases, call out the structural root cause and recommend simplifying the underlying invariant rather than prescribing another local guard.
 - Flag reimplemented helpers or mechanisms the codebase already has: retry/backoff/wake/copy-handover loops (`automate.rs`), `server::ask` response matching, atomic writes (`codealong_sys::store`), `codealong_sys::http` (`call`, `quoted`, `escape_quoted`), `os::secrets`, `codealong_sys::throttle::background`, `codealong_sys::util`, terminal screen-dialog scraping, or new `server::Request` variants duplicating `calls.rs`.
 
 ## 2. Persistence, config, hashing, and concurrency safety
@@ -16,6 +19,7 @@ Check every pull request against Codealong's architecture and hygiene standards:
 - Flag Tauri/AppKit/GTK/Win32 imports leaking into `codealong-sys`, `codealong-engine`, `codealong-peer`, or `codealong-vt`.
 - Flag new `Harness::*` branches or `Status::*` assignments outside their homes, and adding single-harness defaulted methods to `harness::Adapter` instead of a narrower capability seam.
 - Flag new `calls!` endpoints returning raw `serde_json::Value` instead of typed Rust structs/enums (`#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]`), raw `invoke(...)` outside `src/api/core.ts` (use typed `serverCall`/`appCall` in `src/api/*.ts`), or new duplicated Rust/TS domain rules without parity tests (`src/rules.test.ts`).
+- Require every backwards-compatibility shim (older peer, server, or wire fallback) to include a concise retirement comment naming the version or capability gate that removes it (e.g., `// Retire after v0.40: ...`), and flag compatibility matrices bridging unreleased dev builds.
 
 ## 4. Frontend, CSS, and preview checks
 - Flag any unexplained increase to `src/conventions.test.ts` allowlists.

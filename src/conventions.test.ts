@@ -41,17 +41,118 @@ const KEYS = new Set(['metaKey', 'ctrlKey']);
 /** Where a node keeps types, which say nothing of what runs. */
 const TYPES = new Set(['typeAnnotation', 'typeArguments', 'typeParameters', 'returnType', 'superTypeArguments', 'implements']);
 
+/** Sonar-style cognitive complexity of a TS/TSX AST subtree: control-flow breaks add
+ *  `1 + nesting` (`else if` and `else` add `1`), nested functions add nesting depth, and each
+ *  run of `&&`/`||`/`??` adds `1` when the operator changes. Flat `switch` cases add nothing. */
+function tsBodyCognitive(body: unknown): number {
+  let score = 0;
+  const walk = (n: unknown, nest: number, boolOp: string | null, isElseIf = false) => {
+    if (Array.isArray(n)) return n.forEach((each) => walk(each, nest, null));
+    if (!isNode(n) || n.type === 'TSTypeAliasDeclaration' || n.type === 'TSInterfaceDeclaration') return;
+    switch (n.type) {
+      case 'IfStatement':
+        score += isElseIf ? 1 : 1 + nest;
+        walk(n.test, nest, null);
+        walk(n.consequent, nest + 1, null);
+        if (n.alternate) {
+          if (isNode(n.alternate) && n.alternate.type === 'IfStatement') {
+            walk(n.alternate, nest, null, true);
+          } else {
+            score += 1;
+            walk(n.alternate, nest + 1, null);
+          }
+        }
+        return;
+      case 'SwitchStatement':
+        score += 1 + nest;
+        walk(n.discriminant, nest, null);
+        walk(n.cases, nest + 1, null);
+        return;
+      case 'ForStatement':
+      case 'ForInStatement':
+      case 'ForOfStatement':
+      case 'WhileStatement':
+      case 'DoWhileStatement':
+        score += 1 + nest;
+        for (const k in n) if (k !== 'type' && k !== 'body' && !TYPES.has(k)) walk(n[k], nest, null);
+        walk(n.body, nest + 1, null);
+        return;
+      case 'CatchClause':
+        score += 1 + nest;
+        walk(n.body, nest + 1, null);
+        return;
+      case 'ConditionalExpression':
+        score += 1 + nest;
+        walk(n.test, nest, null);
+        walk(n.consequent, nest + 1, null);
+        walk(n.alternate, nest + 1, null);
+        return;
+      case 'LogicalExpression': {
+        const op = String(n.operator ?? '');
+        if (op !== boolOp) score += 1;
+        walk(n.left, nest, op);
+        walk(n.right, nest, op);
+        return;
+      }
+      case 'ArrowFunctionExpression':
+      case 'FunctionExpression':
+      case 'FunctionDeclaration':
+        walk(n.body, nest + 1, null);
+        return;
+      default:
+        for (const k in n) if (k !== 'type' && !TYPES.has(k)) walk(n[k], nest, null);
+    }
+  };
+  walk(body, 0, null);
+  return score;
+}
+
+/** Named top-level functions, components, hooks, and class methods in a parsed TS/TSX program,
+ *  mapped to their cognitive complexity (max if a name repeats). */
+function tsCognitiveIn(program: Node): Record<string, number> {
+  const out: Record<string, number> = {};
+  const record = (name: string, body: unknown) => {
+    const c = tsBodyCognitive(body);
+    if (c > (out[name] ?? -1)) out[name] = c;
+  };
+  const visitTop = (stmt: unknown) => {
+    if (!isNode(stmt)) return;
+    if (stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportDefaultDeclaration') {
+      visitTop(stmt.declaration);
+      return;
+    }
+    if (stmt.type === 'FunctionDeclaration' && isNode(stmt.id) && typeof stmt.id.name === 'string') {
+      record(stmt.id.name, stmt.body);
+    } else if (stmt.type === 'VariableDeclaration' && Array.isArray(stmt.declarations)) {
+      for (const decl of stmt.declarations) {
+        if (!isNode(decl) || !isNode(decl.id) || typeof decl.id.name !== 'string' || !isNode(decl.init)) continue;
+        if (decl.init.type === 'ArrowFunctionExpression' || decl.init.type === 'FunctionExpression') {
+          record(decl.id.name, decl.init.body);
+        }
+      }
+    } else if (stmt.type === 'ClassDeclaration' && isNode(stmt.id) && typeof stmt.id.name === 'string' && isNode(stmt.body) && Array.isArray(stmt.body.body)) {
+      for (const member of stmt.body.body) {
+        if (!isNode(member) || member.type !== 'MethodDefinition' || !isNode(member.key) || typeof member.key.name !== 'string' || !isNode(member.value)) continue;
+        record(`${stmt.id.name}.${member.key.name}`, member.value.body);
+      }
+    }
+  };
+  if (Array.isArray(program.body)) program.body.forEach(visitTop);
+  return out;
+}
+
 /** What the windows' rules count in one file, in what runs (not in its types):
  *  - `keys`: `metaKey` or `ctrlKey` read off something (`e.metaKey`, `e['ctrlKey']`) or taken
  *    out of it (`const { metaKey } = e`); not one set, on a made-up event (`{ metaKey: true }`,
  *    `init.metaKey = true`);
  *  - `chords`: a call of `chordPressed` whose chord, or some of it, is written into it;
  *  - `storage`: `localStorage` itself, read, handed on or taken out of `window`; not a
- *    property someone named so. */
-function uses(file: string, source: string): { keys: number; chords: number; storage: number } {
+ *    property someone named so;
+ *  - `complexity`: cognitive complexity of each top-level function, component, hook, or method. */
+function uses(file: string, source: string): { keys: number; chords: number; storage: number; complexity: Record<string, number> } {
   const { program, errors } = parseSync(file, source, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' });
   if (errors.length) throw new Error(`${file} doesn't parse: ${errors[0].message}`);
-  const found = { keys: 0, chords: 0, storage: 0 };
+  const found = { keys: 0, chords: 0, storage: 0, complexity: tsCognitiveIn(program as unknown as Node) };
   const walk = (n: unknown, parent?: Node, grand?: Node) => {
     if (Array.isArray(n)) return n.forEach((each) => walk(each, parent, grand));
     if (!isNode(n) || n.type === 'TSTypeAliasDeclaration' || n.type === 'TSInterfaceDeclaration') return;
@@ -289,6 +390,94 @@ function crateModules(rustFile: string): string[] {
   return out;
 }
 
+/** Sonar-style cognitive complexity of a Rust function body (already comment/string blanked). */
+function rustBodyCognitive(body: string): number {
+  const tokRe = /\b(?:else\s+if|if|else|match|for|while|loop)\b|&&|\|\||[{}]|;/g;
+  let score = 0;
+  const stack: boolean[] = [];
+  let nest = 0;
+  let pendingNest = false;
+  let lastBool: string | null = null;
+  for (const m of body.matchAll(tokRe)) {
+    const t = m[0];
+    if (t === '&&' || t === '||') {
+      if (t !== lastBool) {
+        score += 1;
+        lastBool = t;
+      }
+      continue;
+    }
+    lastBool = null;
+    if (t === ';') continue;
+    if (t.startsWith('else') && t.includes('if')) {
+      score += 1;
+      pendingNest = true;
+    } else if (t === 'else') {
+      score += 1;
+      pendingNest = true;
+    } else if (t === 'if' || t === 'match' || t === 'for' || t === 'while' || t === 'loop') {
+      score += 1 + nest;
+      pendingNest = true;
+    } else if (t === '{') {
+      stack.push(pendingNest);
+      if (pendingNest) {
+        nest += 1;
+        pendingNest = false;
+      }
+    } else if (t === '}') {
+      if (stack.pop()) nest -= 1;
+    }
+  }
+  return score;
+}
+
+/** Cognitive complexity of every non-test top-level or impl/trait function in a Rust file.
+ *  Nested `fn` helpers stay inside their enclosing function's body score instead of double-counting. */
+function rustCognitive(rustFile: string): Record<string, number> {
+  const src = rustRead(untested(rustFile), false);
+  const out: Record<string, number> = {};
+  const fnRe = /\bfn\s+([A-Za-z_]\w*)\b/g;
+  let skipUntil = 0;
+  for (const m of src.matchAll(fnRe)) {
+    if (m.index < skipUntil) continue;
+    const name = m[1];
+    let i = m.index + m[0].length;
+    let paren = 0;
+    let angle = 0;
+    while (i < src.length) {
+      const c = src[i];
+      if (c === '(') paren++;
+      else if (c === ')') paren = Math.max(0, paren - 1);
+      else if (paren === 0 && c === '<') angle++;
+      else if (paren === 0 && c === '>' && src[i - 1] !== '-' && src[i - 1] !== '=') angle = Math.max(0, angle - 1);
+      else if (paren === 0 && angle === 0 && c === ';') {
+        i++;
+        break;
+      } else if (paren === 0 && angle === 0 && c === '{') {
+        const start = i;
+        let depth = 0;
+        while (i < src.length) {
+          if (src[i] === '{') depth++;
+          else if (src[i] === '}') {
+            depth--;
+            if (depth === 0) {
+              const c = rustBodyCognitive(src.slice(start, i + 1));
+              if (c > (out[name] ?? -1)) out[name] = c;
+              skipUntil = i + 1;
+              i++;
+              break;
+            }
+          }
+          i++;
+        }
+        break;
+      }
+      i++;
+    }
+  }
+  return out;
+}
+
 // ── What's there against what a list allows ─────────────────────────────────────────────────
 
 /** How many each file has, for the files that have any and that aren't the rule's home. */
@@ -429,6 +618,39 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     expect(crateModules('use crate::{foo::{board, codex}, {aside, opencode}};')).toEqual(['foo', 'aside', 'opencode']);
     // Comments, strings and test modules are ignored.
     expect(crateModules('let s = "use crate::{codex, harness};"; // use crate::{board};\n#[cfg(test)]\nmod tests {\n    use crate::{codex, harness};\n}\n')).toEqual([]);
+  });
+
+  it('measures cognitive complexity accurately: flat matches stay low, nested branches compound', () => {
+    // Rust: flat 4-arm match scores 1; nested if inside for inside match compounds; else-if adds 1; test mod ignored.
+    const flatMatch = 'fn parse(s: &str) -> u8 { match s { "a" => 1, "b" => 2, "c" => 3, _ => 0 } }';
+    expect(rustCognitive(flatMatch)).toEqual({ parse: 1 });
+    const nestedRust = [
+      'fn work(xs: &[i32]) {',
+      '    for x in xs {', // +1 (nest 0->1)
+      '        if *x > 0 && *x < 10 {', // +2 (nest 1->2), +1 (&&)
+      '            if *x == 5 || *x == 6 && *x != 7 {}', // +3 (nest 2->3), +1 (||), +1 (&&)
+      '        } else if *x < 0 {', // +1 (else if)
+      '        } else {}', // +1 (else)
+      '    }',
+      '}',
+      '#[cfg(test)] mod tests { fn huge() { if a { if b { if c {} } } } }',
+    ].join('\n');
+    expect(rustCognitive(nestedRust)).toEqual({ work: 11 });
+    // TS: flat switch scores 1; nested if + ternary + logical switch compound; arrow callbacks nest.
+    const tsSample = [
+      'export function dispatch(k: string) { switch (k) { case "a": return 1; case "b": return 2; default: return 0; } }',
+      'export const run = (xs: number[]) => {',
+      '  for (const x of xs) {', // +1 (nest 0->1)
+      '    if (x > 0 && x < 10) {', // +2 (nest 1->2), +1 (&&)
+      '      return x === 5 ? 1 : 0;', // +3 (ternary at nest 2)
+      '    } else if (x < 0) {', // +1
+      '      return -1;',
+      '    }',
+      '  }',
+      '  return 0;',
+      '};',
+    ].join('\n');
+    expect(uses('sample.ts', tsSample).complexity).toEqual({ dispatch: 1, run: 8 });
   });
 });
 
@@ -595,5 +817,191 @@ describe('no source file outgrows what one reading can hold', { timeout: 300_000
   it('in the engine: 2,000 lines outside a file’s tests', () => {
     const allowed: Record<string, number> = {};
     expect(outgrown(engine, (text) => lines(untested(text)), 2000, allowed, 'lines outside its tests', 'First move a cohesive part of this module that stands by itself into a module of its own (in its own PR; a subsystem is a struct with on_* methods, as ghpoll.rs is), rather than peeling off a tiny file that holds only what you added.')).toEqual([]);
+  });
+});
+
+describe('no function outgrows what one reading can hold', { timeout: 300_000 }, () => {
+  // Cognitive complexity penalizes deeply nested branching and boolean operator switches while
+  // letting flat lookup tables (`match`/`switch`) stay cheap. Existing outliers are pinned in
+  // `allowed` so they only ratchet down; new functions must stay under the cap without dodging it
+  // via sequential helper chains that thread the same mutable state.
+  function overComplex(found: Record<string, number>, limit: number, allowed: Record<string, number>, instead: string): string[] {
+    const said: string[] = [];
+    for (const [id, has] of Object.entries(found)) {
+      const may = allowed[id] ?? limit;
+      if (has > may) said.push(`${id} has cognitive complexity ${has}, over its ${may}. ${instead}`);
+      else if (allowed[id] && has > limit && has <= may - 15) {
+        const next = Math.ceil((has + 5) / 10) * 10;
+        said.push(`${id} has cognitive complexity ${has} now: lower its limit in src/conventions.test.ts to ${next}.`);
+      }
+    }
+    for (const id of Object.keys(allowed)) {
+      if (!(id in found) || found[id] <= limit) said.push(`${id} is gone or at/under ${limit} now: take its line out of src/conventions.test.ts.`);
+    }
+    return said.sort();
+  }
+
+  it('in the windows: cognitive complexity 60', () => {
+    const allowed: Record<string, number> = {
+      'src/App.tsx::App': 220,
+      'src/aheadModel.ts::barMoved': 100,
+      'src/aheadModel.ts::sessionAhead': 90,
+      'src/aheadModel.ts::settled': 100,
+      'src/canvas/cardActs.ts::cardActsOf': 110,
+      'src/canvas/workingSet.ts::actionOf': 80,
+      'src/canvas/workingSet.ts::buildWorkingSet': 430,
+      'src/canvas/workingSetLayout.ts::layoutWorkingSet': 100,
+      'src/mainKeys.ts::onMainKey': 290,
+      'src/menus.ts::sessionActions': 210,
+      'src/menus.ts::sessionsActions': 100,
+      'src/quickKeys.ts::onQuickBoxKey': 90,
+      'src/quickKeys.ts::onQuickKey': 80,
+      'src/route.ts::suggestions': 90,
+      'src/start.ts::pickFromGroup': 70,
+      'src/turnFolds.ts::foldTurns': 90,
+      'src/ui/AccountsSection.tsx::AccountsSection': 170,
+      'src/ui/AgentsSection.tsx::AgentsSection': 90,
+      'src/ui/Bar.tsx::Bar': 420,
+      'src/ui/CanvasView.tsx::CanvasView': 590,
+      'src/ui/DesktopPin.tsx::DesktopPin': 130,
+      'src/ui/MainBoardList.tsx::MainBoardList': 150,
+      'src/ui/MainPanel.tsx::MainPanel': 260,
+      'src/ui/Markdown.tsx::blocks': 140,
+      'src/ui/Markdown.tsx::inline': 90,
+      'src/ui/Meetings.tsx::MeetingsDialog': 130,
+      'src/ui/MergeBox.tsx::Loaded': 90,
+      'src/ui/Notch.tsx::NotchShell': 160,
+      'src/ui/NotchSession.tsx::useNotchStage': 110,
+      'src/ui/Peek.tsx::Peek': 230,
+      'src/ui/PrBox.tsx::PrBoxView': 140,
+      'src/ui/PrBox.tsx::usePrBox': 90,
+      'src/ui/PrInspector.tsx::PrDetails': 110,
+      'src/ui/PrLink.tsx::PrCard': 70,
+      'src/ui/Quick.tsx::Quick': 440,
+      'src/ui/QuickBar.tsx::QuickBar': 120,
+      'src/ui/QuickRows.tsx::QuickRow': 100,
+      'src/ui/ScheduleDialog.tsx::ScheduleDialog': 100,
+      'src/ui/SchedulesView.tsx::SchedulesView': 140,
+      'src/ui/SessionAgent.tsx::SessionAgent': 100,
+      'src/ui/SessionApproval.tsx::Approval': 180,
+      'src/ui/SessionHeader.tsx::SessionHeader': 170,
+      'src/ui/SessionPanel.tsx::QueueStrip': 100,
+      'src/ui/SessionPanel.tsx::SessionPanel': 80,
+      'src/ui/SessionReply.tsx::Composer': 610,
+      'src/ui/SessionThread.tsx::SessionThread': 360,
+      'src/ui/SessionsView.tsx::SessionsView': 100,
+      'src/ui/SetupDialog.tsx::SetupDialog': 110,
+      'src/ui/SideStrip.tsx::SideStrip': 90,
+      'src/ui/Sidebar.tsx::Open': 70,
+      'src/ui/ThreadRows.tsx::SaidView': 70,
+      'src/ui/ThreadRows.tsx::ToolLineView': 70,
+      'src/ui/TodoPanel.tsx::TodoPanel': 70,
+      'src/ui/Waiting.tsx::Waiting': 210,
+      'src/ui/WindowFind.tsx::WindowFind': 230,
+      'src/ui/WorkingSetCanvas.tsx::WorkingSetCanvas': 530,
+      'src/ui/card/CardFace.tsx::CardFace': 100,
+      'src/ui/card/CardPopover.tsx::CardDetail': 80,
+      'src/ui/settings/RoutingPane.tsx::RoutingPane': 160,
+      'src/ui/terminal/shapes.ts::drawShape': 70,
+      'src/ui/useQuickActions.ts::useQuickActions': 90,
+      'src/ui/useQuickDictation.ts::useQuickDictation': 110,
+      'src/ui/useQuickOpen.ts::useQuickOpen': 120,
+      'src/ui/useQuickRouting.ts::useQuickRouting': 100,
+      'src/ui/useRowDrag.tsx::useRowDrag': 160,
+      'src/useArchivedSessions.ts::neededArchivedKeysOf': 100,
+      'src/useArchivedSessions.ts::useArchivedSessions': 130,
+      'src/useArchivedSessions.ts::useQuickArchived': 70,
+      'src/useBoardLists.ts::useBoardLists': 170,
+      'src/useMainActions.ts::useMainActions': 90,
+      'src/useMainReveal.ts::useMainReveal': 190,
+      'src/useTodoView.ts::useTodoView': 190,
+      'src/useViewQueues.ts::useViewQueues': 80,
+    };
+    const found: Record<string, number> = {};
+    for (const [file, info] of Object.entries(inWindows())) {
+      for (const [fn, score] of Object.entries(info.complexity)) found[`${file}::${fn}`] = score;
+    }
+    expect(overComplex(found, 60, allowed, 'Simplify the nested branches or extract a cohesive sub-component/pure helper (never mechanical step-splitting).')).toEqual([]);
+  });
+
+  it('in the engine: cognitive complexity 50', () => {
+    const allowed: Record<string, number> = {
+      'src-tauri/crates/engine/src/acp.rs::run_turn_loop': 130,
+      'src-tauri/crates/engine/src/acp/handover.rs::hand_over_matching': 70,
+      'src-tauri/crates/engine/src/acp/handover.rs::restore_unreused_sessions_with': 150,
+      'src-tauri/crates/engine/src/acp/handover.rs::take_over_with': 230,
+      'src-tauri/crates/engine/src/acp/handover/recovered.rs::dispatch_recovered_idle_with_lookup': 130,
+      'src-tauri/crates/engine/src/acp/handover/recovered.rs::take_over_recovered_queues_with': 110,
+      'src-tauri/crates/engine/src/acp/options.rs::apply_recovered_switch_only': 60,
+      'src-tauri/crates/engine/src/acp/options.rs::switch': 60,
+      'src-tauri/crates/engine/src/acp/queue.rs::mark_starting_in_flight': 60,
+      'src-tauri/crates/engine/src/acp/remember.rs::queue_write_inner': 70,
+      'src-tauri/crates/engine/src/acp/steer.rs::persist_timed_out_rollbacks': 70,
+      'src-tauri/crates/engine/src/acp/steer.rs::steer_queued_with': 100,
+      'src-tauri/crates/engine/src/acp/steer/prompt.rs::finish_prompt_steer_after_write': 90,
+      'src-tauri/crates/engine/src/acp/steer/prompt.rs::finish_prompt_steer_as': 180,
+      'src-tauri/crates/engine/src/acp/steer/prompt.rs::on_settled': 190,
+      'src-tauri/crates/engine/src/acp/steer/prompt.rs::rollback_prompt_steer_locked': 120,
+      'src-tauri/crates/engine/src/agentmove.rs::pick_mcp_account': 70,
+      'src-tauri/crates/engine/src/antigravity/records.rs::shell_commands': 200,
+      'src-tauri/crates/engine/src/archived.rs::merge_query_pages': 90,
+      'src-tauri/crates/engine/src/archived.rs::query_for_reader': 110,
+      'src-tauri/crates/engine/src/autoreview.rs::due_with': 120,
+      'src-tauri/crates/engine/src/autoreview.rs::next': 70,
+      'src-tauri/crates/engine/src/autoreview.rs::told': 80,
+      'src-tauri/crates/engine/src/autoreview/project.rs::apply': 70,
+      'src-tauri/crates/engine/src/autosnooze.rs::for_session': 70,
+      'src-tauri/crates/engine/src/board.rs::compose_with_occupancy': 80,
+      'src-tauri/crates/engine/src/changes.rs::compare': 120,
+      'src-tauri/crates/engine/src/claude/conversation.rs::conversation_items': 70,
+      'src-tauri/crates/engine/src/claude/reader.rs::apply': 70,
+      'src-tauri/crates/engine/src/claude/reader.rs::sessions': 60,
+      'src-tauri/crates/engine/src/claude/session.rs::claude_session': 70,
+      'src-tauri/crates/engine/src/claude/shells.rs::all_from_finished_subagents': 90,
+      'src-tauri/crates/engine/src/claude/transcript.rs::apply_tail': 140,
+      'src-tauri/crates/engine/src/cli/client.rs::active_archived_sessions': 60,
+      'src-tauri/crates/engine/src/cli/listen.rs::listen': 60,
+      'src-tauri/crates/engine/src/cli/pr.rs::pr_nudge': 60,
+      'src-tauri/crates/engine/src/cli/schedule.rs::schedule': 80,
+      'src-tauri/crates/engine/src/cli/schedule.rs::with_options_in': 120,
+      'src-tauri/crates/engine/src/cli/start_cmd.rs::start_cmd': 70,
+      'src-tauri/crates/engine/src/cli/terminal.rs::terminal_cmd': 60,
+      'src-tauri/crates/engine/src/cli/todo.rs::todo': 100,
+      'src-tauri/crates/engine/src/codex/mod.rs::starts_skipping_permissions': 70,
+      'src-tauri/crates/engine/src/codex/rollout.rs::apply_event': 60,
+      'src-tauri/crates/engine/src/config/check.rs::check_routing_with': 60,
+      'src-tauri/crates/engine/src/config/edit.rs::render': 130,
+      'src-tauri/crates/engine/src/config/edit.rs::with_config': 200,
+      'src-tauri/crates/engine/src/engine.rs::run': 170,
+      'src-tauri/crates/engine/src/engine/handle.rs::for_tests_archiving': 90,
+      'src-tauri/crates/engine/src/engine/open.rs::open_with_home_and_restore': 60,
+      'src-tauri/crates/engine/src/engine/watch.rs::apply_fs': 60,
+      'src-tauri/crates/engine/src/experiments/report.rs::accumulate_leaderboard': 80,
+      'src-tauri/crates/engine/src/experiments/report.rs::apply_op': 70,
+      'src-tauri/crates/engine/src/experiments/runner.rs::plan': 280,
+      'src-tauri/crates/engine/src/helpers.rs::due': 130,
+      'src-tauri/crates/engine/src/nudges.rs::news_filtered': 60,
+      'src-tauri/crates/engine/src/peerfeed.rs::remote_archived_plan': 100,
+      'src-tauri/crates/engine/src/peers.rs::archived_sessions': 130,
+      'src-tauri/crates/engine/src/peers.rs::feed_loop': 70,
+      'src-tauri/crates/engine/src/peers.rs::handle': 90,
+      'src-tauri/crates/engine/src/peers.rs::tailnet_loop': 70,
+      'src-tauri/crates/engine/src/schedules/runner.rs::plan_in': 190,
+      'src-tauri/crates/engine/src/server.rs::handle_request': 60,
+      'src-tauri/crates/engine/src/server.rs::idle_loop_with': 130,
+      'src-tauri/crates/engine/src/terminal.rs::render': 70,
+      'src-tauri/crates/engine/src/todos.rs::apply': 70,
+      'src-tauri/crates/engine/src/views.rs::serve_inner': 60,
+      'src-tauri/crates/sys/src/procs.rs::terminate_within': 60,
+      'src-tauri/crates/sys/src/rpc.rs::spawn_reader': 80,
+      'src-tauri/crates/sys/src/util.rs::simple_commands': 70,
+      'src-tauri/crates/terminals/src/lib.rs::run': 340,
+      'src-tauri/src/lib.rs::run': 80,
+    };
+    const found: Record<string, number> = {};
+    for (const [file, text] of Object.entries(engineFiles)) {
+      for (const [fn, score] of Object.entries(rustCognitive(text))) found[`${file}::${fn}`] = score;
+    }
+    expect(overComplex(found, 50, allowed, 'Flatten nested states into an explicit enum/transition or cohesive helper instead of layering more guards.')).toEqual([]);
   });
 });

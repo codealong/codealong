@@ -34,11 +34,9 @@ of them. So, before the rest:
 - **Look before you add.** A helper, a hook, a component, a command or a style for it is
   probably there: search for what it does, and read the header of the file it would be in
   (*Conventions* names them). A second way of doing a thing is how the first one rots.
-- **Extract cohesive modules, never limit-dodging sidecars.** An agent reads a few screens
-  around what it searched for and misses rules further off; `src/conventions.test.ts` holds
-  source files to a length. When a file is near its cap, first split out a cohesive subsystem
-  that stands by itself (in its own PR) instead of peeling off a tiny file just for what you
-  added.
+- **Extract cohesive modules, never limit-dodging sidecars.** `src/conventions.test.ts` holds
+  files to a length and functions to a cognitive-complexity cap. Split out a cohesive subsystem
+  (in its own PR) instead of peeling off tiny files or sequential helper chains to dodge a cap.
 - **A test holds on any machine.** None holds one run of anything to a limit in milliseconds
   (this Mac is often too busy; docs/development.md, *Tests on a busy Mac*, has what does
   work), needs a harness's command line installed (CI has none), or goes by this Mac's
@@ -155,7 +153,8 @@ automatically once it has merged).
 1. Weigh each finding against the code yourself: it's a teammate's view, not your user's word.
    Fix what holds up without asking, with a test where one would have caught it, and rerun the
    checks the fix touches; leave what doesn't. A finding that would change what your user asked
-   for goes to them rather than into the code.
+   for goes to them. If a module hits 3+ consecutive review-hardening PRs, pause local guards and
+   simplify the underlying state machine instead.
 2. Commit the fixes on the same branch and run `scripts/land.sh` again: a pull request still in
    the queue takes them, and one that has landed is followed by a new one (a fix committed
    while it waited is rebased onto `origin/main` first, as `land.sh` says).
@@ -269,7 +268,7 @@ into a terminal.
 Each rule names the file whose header has the rest. The ones a search can check are counted
 by `src/conventions.test.ts` (keys and chords, `localStorage`, a harness named outside its
 module, a status set outside the rules, curl's `-q`, `cfg!(test)` / platform `cfg(...)`
-outside `os/`, a file's length), in their plain form: its lists only go down.
+outside `os/`, file length, cognitive complexity), in their plain form: its lists only go down.
 
 - The Rust workspace splits into `codealong-sys` (`src-tauri/crates/sys/`, OS/http/store/util/
   throttle), `codealong-model` (`src-tauri/crates/model/`, shared config/core board types),
