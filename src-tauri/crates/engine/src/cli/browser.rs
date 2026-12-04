@@ -35,17 +35,26 @@ const ASK_WAIT: Duration = Duration::from_secs(5);
 const AGAIN_AFTER: Duration = Duration::from_secs(5);
 const TRIES: u32 = 24;
 
+/// npx's file name: Windows has it as a batch file.
+fn npx() -> &'static str {
+    if crate::os::is_windows() { "npx.cmd" } else { "npx" }
+}
+
 /// chrome-devtools-mcp's command line, with `extra` (what follows `--`) after Codealong's.
 /// Usage statistics are off (it sends them to Google by default), and the pages it opens open
-/// behind the window you're in.
-fn command(extra: &[String]) -> std::process::Command {
-    let mut cmd = std::process::Command::new(if crate::os::is_windows() { "npx.cmd" } else { "npx" });
+/// behind the window you're in. npx is looked for in `given`, the PATH the harness ran this
+/// with, so the Node.js a session has is the one it runs, and then in `login`, the login shell's
+/// (`procs::user_path`): an agent in an app opened from the Dock can have only the system's
+/// folders, where a Node.js a version manager (fnm, nvm) installed isn't. Not found in either
+/// fails as `exec` would: No such file or directory.
+fn command(extra: &[String], given: &str, login: impl FnOnce() -> String) -> std::io::Result<std::process::Command> {
+    let mut cmd = crate::procs::command(npx(), given, None).or_else(|_| crate::procs::command(npx(), &login(), None))?;
     cmd.args(["-y", &format!("chrome-devtools-mcp@{}", crate::devtools::VERSION), "--no-usage-statistics", "--backgroundNewPages"]);
     if !crate::devtools::picks_a_browser(extra) {
         cmd.arg(CONNECT);
     }
     cmd.args(extra);
-    cmd
+    Ok(cmd)
 }
 
 /// Runs the server for the harness until it lets go of it (its stdin ends) or chrome-devtools-mcp
@@ -73,7 +82,8 @@ pub(super) fn browser_mcp(extra: &[String]) -> i32 {
             }
         }
     };
-    let client = match Client::spawn(command(extra), Stderr::Tail, Wire::JsonRpc2, heard) {
+    let given = std::env::var("PATH").unwrap_or_default();
+    let client = match command(extra, &given, || crate::procs::user_path().to_string()).and_then(|cmd| Client::spawn(cmd, Stderr::Tail, Wire::JsonRpc2, heard)) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("Couldn't start chrome-devtools-mcp with npx (Node.js has it): {e}");
@@ -144,8 +154,40 @@ mod tests {
         cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect()
     }
 
+    /// A folder with a stand-in npx in it.
+    fn with_npx(tag: &str) -> crate::fixtures::Scratch {
+        let dir = crate::fixtures::scratch(tag);
+        std::fs::write(dir.join(npx()), "#!/bin/sh\n").unwrap();
+        crate::os::files::set_mode(&dir.join(npx()), 0o755).unwrap();
+        dir
+    }
+
+    fn path_of(dir: &std::path::Path) -> String {
+        dir.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn finds_npx_in_the_login_shells_path_when_the_harness_gave_only_the_systems() {
+        let node = with_npx("browser-npx-node");
+        let bare = crate::fixtures::scratch("browser-npx-bare");
+        let env_path = |cmd: &std::process::Command| cmd.get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v).map(|v| v.to_string_lossy().into_owned());
+        // The harness's PATH has it: the login shell isn't asked.
+        let cmd = command(&[], &path_of(&node), || unreachable!("the harness's PATH had npx")).unwrap();
+        assert_eq!(std::path::Path::new(cmd.get_program()), node.join(npx()));
+        // An app opened from the Dock gave only the system's folders: the login shell's has it,
+        // and chrome-devtools-mcp runs with that PATH, so npx finds the node beside it.
+        let cmd = command(&[], &path_of(&bare), || path_of(&node)).unwrap();
+        assert_eq!(std::path::Path::new(cmd.get_program()), node.join(npx()));
+        assert_eq!(env_path(&cmd), Some(path_of(&node)));
+        // Neither has it: it fails as exec would, which browser_mcp says.
+        let err = command(&[], &path_of(&bare), || path_of(&bare)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    }
+
     #[test]
     fn connects_to_the_open_chrome_unless_told_another() {
+        let node = with_npx("browser-npx-args");
+        let command = |extra: &[String]| command(extra, &path_of(&node), String::new).unwrap();
         let plain = args(&command(&[]));
         assert_eq!(plain[..2], ["-y".to_string(), format!("chrome-devtools-mcp@{}", crate::devtools::VERSION)]);
         assert!(plain.contains(&"--autoConnect".to_string()) && plain.contains(&"--no-usage-statistics".to_string()));
