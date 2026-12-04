@@ -66,6 +66,9 @@
       await until(function () { return nav('Accounts'); }, 3000, 'no Accounts in Settings');
       nav('Accounts').click();
       await until(function () { return card('claude') && macs('claude').length > 0; }, 5000, 'no Devices line on claude’s card');
+      // Who this Mac's accounts are signed in as comes with the board's usage, which can come
+      // after the other Macs do: its plan on the card says it's here.
+      await until(function () { var plan = card('claude').querySelector('.ca-ucard-plan'); return plan && /Max 20x/.test(plan.textContent); }, 5000, 'no usage on claude’s card');
 
       check('the same sign-in under another name, and the same under the same', macs('claude').join(' | ') === 'Mac mini: Signed in, as claude-home | Studio: Signed in', macs('claude').join(' | '));
       check('one that wants signing in there says so, and a Mac without it says Not added', macs('claude2').join(' | ') === 'Mac mini: Not signed in | Studio: Not added', macs('claude2').join(' | '));
