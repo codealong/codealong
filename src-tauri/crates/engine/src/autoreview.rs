@@ -380,10 +380,10 @@ impl Part {
         !s.live && s.cut_off.is_some_and(|at| at >= self.last_asked())
     }
 
-    /// Its hosted session was cut off partway and its account is waiting on an ACP adapter cleanup
-    /// before `Job::CarryOn` can restart it.
+    /// Its hosted session was cut off partway with carry-on attempts remaining, and its account is
+    /// waiting on an ACP adapter cleanup before `Job::CarryOn` can restart it.
     fn cleanup_waiting_in(&self, s: &Session) -> bool {
-        self.cut_off_in(s) && s.hosted && !s.account.is_empty() && crate::procs::is_cleanup_blocked(&s.account)
+        self.cut_off_in(s) && self.carried_on.len() < CARRY_ONS && s.hosted && !s.account.is_empty() && crate::procs::is_cleanup_blocked(&s.account)
     }
 
     /// Its session `s`'s turn stopped on an error its harness recorded (`stopped_on_error`), since
@@ -1396,6 +1396,20 @@ fn seat_paused(seat: &Seat, accounts: &[AccountCfg], groups: &[RoutingGroupCfg],
     !members.is_empty() && members.iter().all(|a| unavailable(a))
 }
 
+fn round_holds_place(r: &Round, board: &Board, now: i64, include_cut_off: bool) -> bool {
+    r.stage == ReviewStage::Reviewing
+        && r.parts.iter().any(|p| {
+            p.reviewing()
+                && match &p.session {
+                    Some(k) => board.session(k).is_none_or(|(_, s)| {
+                        (s.status == Status::Working && !p.silent(s, now))
+                            || (!board.automation_blocked(k) && !p.cleanup_waiting_in(s) && (p.starting(now) || (include_cut_off && p.cut_off_in(s))))
+                    }),
+                    None => p.pending.is_some(),
+                }
+        })
+}
+
 impl Reviewer {
     /// The reviews reviews.json holds, saved back there as they change.
     pub fn load() -> Reviewer {
@@ -1501,11 +1515,8 @@ impl Reviewer {
         changed |= self.store.prs.len() != before;
         // A round holds a place while one of its sessions works and has written something lately
         // (`SILENT_MS`), is starting, or was cut off partway, to be told to carry on or just told.
-        let holds_place = |r: &Round| {
-            r.stage == ReviewStage::Reviewing
-                && r.parts.iter().any(|p| p.reviewing() && match &p.session { Some(k) => board.session(k).is_none_or(|(_, s)| (s.status == Status::Working && !p.silent(s, now)) || (!board.automation_blocked(k) && !p.cleanup_waiting_in(s) && (p.cut_off_in(s) || p.starting(now)))), None => p.pending.is_some() })
-        };
-        let mut running = self.busy.len() + self.store.prs.iter().filter(|(k, t)| !self.busy.contains(*k) && t.rounds.last().is_some_and(holds_place)).count();
+        let mut running = self.busy.len() + self.store.prs.iter().filter(|(k, t)| !self.busy.contains(*k) && t.rounds.last().is_some_and(|r| round_holds_place(r, board, now, true))).count();
+        let mut active = self.busy.len() + self.store.prs.iter().filter(|(k, t)| !self.busy.contains(*k) && t.rounds.last().is_some_and(|r| round_holds_place(r, board, now, false))).count();
         let mut jobs = Vec::new();
         let mut prs: Vec<&PrItem> = board.prs.iter().collect();
         // The longest waiting first.
@@ -1540,7 +1551,9 @@ impl Reviewer {
                     continue;
                 }
                 match next(r, board, pr, &head, want, cfg.verify, now) {
+                    Next::Job(Job::CarryOn { .. }) if !r.by_hand && active >= AT_ONCE => {}
                     Next::Job(job) => {
+                        active += usize::from(matches!(job, Job::CarryOn { .. }));
                         self.busy.insert(key);
                         jobs.push(job);
                     }
@@ -1587,6 +1600,7 @@ impl Reviewer {
                 continue;
             }
             running += 1;
+            active += 1;
             self.busy.insert(key);
             jobs.push(Job::Review { pr: pr.clone(), since: since_done(t, &head), head, seat, by_hand: false });
         }
@@ -2148,14 +2162,21 @@ mod tests {
             matches!(due_third.as_slice(), [Job::Review { pr, .. }] if pr.number == 9),
             "cleanup-blocked rounds must not starve a healthy account's PR #9: {due_third:?}"
         );
-        // Complete PR #9 out of the way so only #7 and #8 remain under test for the STUCK check.
-        b.prs.retain(|p| p.number != 9);
-        r.store.prs.remove("o/r#9");
-        r.busy.remove("o/r#9");
+        // Keep replacement PR #9 actively working so we verify returning CarryOns reacquire AT_ONCE.
+        let s9 = "claude:healthy:rev-9";
+        r.told(&due_third[0], Went::Started(vec![started(AUTO, s9, NOW + 60_000)]), NOW + 60_000).unwrap();
+        b.lanes[0].sessions.push(Session {
+            key: s9.into(),
+            account: "healthy".into(),
+            hosted: true,
+            live: true,
+            ..session(Status::Working, NOW + 60_000)
+        });
 
         // 2. Advance the reviewer's clock past `STUCK_MS` (6h+): waiting rounds must NOT fail as STUCK.
         let after_stuck = NOW + STUCK_MS + 60_000;
-        assert!(r.due(&b, &on(), after_stuck).is_empty(), "still blocked after STUCK_MS");
+        b.lanes[0].sessions.iter_mut().find(|s| s.key == s9).unwrap().last_activity = after_stuck;
+        assert!(r.due(&b, &on(), after_stuck).is_empty(), "still blocked after STUCK_MS while #9 works");
         for pr_key in ["o/r#7", "o/r#8"] {
             assert_eq!(
                 r.store.prs[pr_key].rounds[0].stage,
@@ -2164,13 +2185,53 @@ mod tests {
             );
         }
 
-        // 3. Once cleanup settles, both rounds are eligible for `Job::CarryOn`.
+        // 3. Once cleanup settles while #9 is STILL running, returning rounds must reacquire
+        // `AT_ONCE` capacity: only ONE of #7/#8 may emit `Job::CarryOn` on this tick (1 working + 1 CarryOn == AT_ONCE).
         crate::procs::clear_unverifiable_cleanup_for_test(acct);
-        let resumed = r.due(&b, &on(), after_stuck + 1_000);
-        assert!(
-            resumed.iter().all(|j| matches!(j, Job::CarryOn { .. })) && !resumed.is_empty(),
-            "settled cleanup must emit Job::CarryOn even after >STUCK_MS wait: {resumed:?}"
+        let resumed_first = r.due(&b, &on(), after_stuck + 1_000);
+        assert_eq!(
+            resumed_first.len(),
+            1,
+            "returning CarryOns must respect AT_ONCE while replacement PR #9 is still running: {resumed_first:?}"
         );
+        assert!(matches!(resumed_first[0], Job::CarryOn { .. }));
+
+        // Once #9 finishes, the remaining parked round can also emit `Job::CarryOn`.
+        b.prs.retain(|p| p.number != 9);
+        b.lanes[0].sessions.retain(|s| s.key != s9);
+        r.store.prs.remove("o/r#9");
+        r.busy.remove("o/r#9");
+        let resumed_second = r.due(&b, &on(), after_stuck + 2_000);
+        assert_eq!(resumed_second.len(), 1);
+        assert!(matches!(resumed_second[0], Job::CarryOn { .. }));
+    }
+
+    #[test]
+    fn exhausted_carry_on_reviewer_fails_immediately_even_under_unverifiable_cleanup_block() {
+        let acct = "test-498-autoreview-exhausted-blocked";
+        let mut r = Reviewer::default();
+        let mut b = board(vec![pr(7, HEAD)], vec![]);
+        let job = r.due(&b, &on(), NOW).pop().unwrap();
+        r.told(&job, Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
+        // Exhaust all CARRY_ONS attempts.
+        r.store.prs.get_mut("o/r#7").unwrap().rounds[0].parts[0].carried_on = (1..=CARRY_ONS as i64).map(|i| NOW + i * 10).collect();
+        let cut_at = NOW + (CARRY_ONS as i64 + 1) * 10;
+        b.lanes[0].sessions.push(Session {
+            account: acct.into(),
+            hosted: true,
+            live: false,
+            cut_off: Some(cut_at),
+            ..session(Status::Error, cut_at)
+        });
+        crate::procs::record_unverifiable_cleanup(acct);
+        let jobs = r.due(&b, &on(), NOW + 60_000);
+        assert!(jobs.is_empty(), "exhausted reviewer must not emit CarryOn: {jobs:?}");
+        assert_eq!(
+            r.store.prs["o/r#7"].rounds[0].stage,
+            ReviewStage::Failed,
+            "exhausted reviewer must fail instead of waiting forever on unverifiable cleanup"
+        );
+        crate::procs::clear_unverifiable_cleanup_for_test(acct);
     }
 
     /// Each PR goes as its repo's settings say: your table for the repo turns reviews on there
