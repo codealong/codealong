@@ -87,6 +87,7 @@ export function hasServerArchived(board: Board | null, devices?: DevicesView | n
 
 function remoteArchivedSignature(devices?: DevicesView | null, deviceFilter?: DeviceFilter): string {
   if (!devices?.enabled) return '';
+  // Retire legacy inline signature after v0.40 once linked Macs advertise `proto::ARCHIVED`.
   const legacyByShort = new Map<string, string[]>();
   for (const lane of devices.lanes) {
     for (const s of lane.sessions) {

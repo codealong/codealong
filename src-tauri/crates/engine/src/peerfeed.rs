@@ -52,12 +52,15 @@ pub struct Snapshot {
     veiled: Option<Box<Snapshot>>,
     /// Snapshot with archived sessions reinserted inline in `lanes`, for trusted watching devices
     /// (phones/tablets) that do NOT advertise `proto::ARCHIVED`.
+    /// Retire once `codealong_peer::client::Client` (iPhone) advertises `proto::ARCHIVED`.
     with_archived: Option<Box<Snapshot>>,
     /// Snapshot with boundary-veiled archived sessions reinserted inline in `lanes`, for older
     /// untrusted Macs that do NOT advertise `proto::ARCHIVED`.
+    /// Retire after v0.40 once linked Macs advertise `proto::ARCHIVED`.
     with_archived_veiled: Option<Box<Snapshot>>,
     /// Filtered views for devices that don't know newer harnesses: without Aside (knows Cursor),
     /// and without any gated harness (before Cursor). Built only when the snapshot has such rows.
+    /// Retire once linked Macs and phones are past v0.39.
     without_aside: Option<Box<Snapshot>>,
     older: Option<Box<Snapshot>>,
 }
@@ -801,184 +804,6 @@ pub fn remote_archived_query(q: &crate::archived::ArchivedQuery, short: &str, re
         cursor: crate::archived::cursor_for_source(q.cursor.as_deref(), Some(short)),
         limit: q.limit,
     })
-}
-
-/// Builds one or more remote `ArchivedQuery` payloads for a linked peer, negotiating support for
-/// `proto::ARCHIVED_HINTS` (`preferred_lane_ids`, `lane_projects`, `sort_by`).
-/// When `knows_hints` is false (an older peer advertising only `proto::ARCHIVED` that silently
-/// Planned remote `archived_sessions` query set for one peer, plus whether the caller must
-/// collect mapped entries across pages/queries and reduce them locally through `reduce_remote_archived`
-/// (used for legacy `ARCHIVED`-only peers lacking `ARCHIVED_HINTS` so overlapping queries,
-/// receiver-remapped project names, and `LastPromptAt` ordering never double-count, leak false
-/// pre-remap matches, or mix prompt-time and activity cursors).
-#[derive(Debug, Clone)]
-pub struct RemoteArchivedPlan {
-    pub queries: Vec<crate::archived::ArchivedQuery>,
-    pub reduce_locally: bool,
-}
-
-/// Builds the remote `archived_sessions` query plan for a peer. When `knows_hints` is true
-/// (`peerproto::ARCHIVED_HINTS`), returns the single full query directly. When false (an older
-/// `ARCHIVED`-only peer that ignores those fields), strips the unsupported fields and builds
-/// bounded fallback queries for local reduction.
-pub fn remote_archived_plan(
-    q: &crate::archived::ArchivedQuery,
-    short: &str,
-    replica: &Replica,
-    knows_hints: bool,
-    map_lane: impl Fn(&mut Lane),
-) -> RemoteArchivedPlan {
-    let Some(base) = remote_archived_query(q, short, replica, &map_lane) else {
-        return RemoteArchivedPlan { queries: Vec::new(), reduce_locally: false };
-    };
-    if knows_hints {
-        return RemoteArchivedPlan { queries: vec![base], reduce_locally: false };
-    }
-    let ranked = base.rank_project.is_some();
-    let count_only = q.limit == Some(0);
-    let needs_prompt_sort = !ranked && q.sort_by == Some(crate::archived::ArchivedSort::LastPromptAt) && !count_only;
-    let allowed: Option<HashSet<&str>> = base.lane_ids.as_ref().map(|ids| ids.iter().map(String::as_str).collect());
-    let query_tokens: Vec<String> = base
-        .query
-        .as_deref()
-        .map(|raw| raw.split_whitespace().map(str::to_lowercase).collect())
-        .unwrap_or_default();
-    let rank_lower = base.rank_project.as_deref().map(str::to_lowercase);
-    let has_remapped_query = !query_tokens.is_empty()
-        && base.lane_projects.as_ref().is_some_and(|lane_projects| {
-            replica.lanes.iter().any(|l| {
-                allowed.as_ref().is_none_or(|allow| allow.contains(l.id.as_str()))
-                    && lane_projects.get(&l.id).is_some_and(|mapped_proj| {
-                        let mapped_lower = mapped_proj.to_lowercase();
-                        let orig_lower = l.project.to_lowercase();
-                        query_tokens.iter().any(|tok| {
-                            crate::search::has_word(&mapped_lower, tok, query_tokens.len())
-                                != crate::search::has_word(&orig_lower, tok, query_tokens.len())
-                        })
-                    })
-            })
-        });
-
-    let mut legacy = crate::archived::ArchivedQuery {
-        preferred_lane_ids: None,
-        lane_projects: None,
-        sort_by: None,
-        ..base.clone()
-    };
-    let mut rank_needs_local = false;
-    if let Some(ref pref_ids) = base.preferred_lane_ids {
-        if !pref_ids.is_empty() && legacy.rank_project.is_some() {
-            let pref_set: HashSet<&str> = pref_ids.iter().map(String::as_str).collect();
-            let pref_projects: HashSet<&str> = replica.lanes.iter().filter(|l| pref_set.contains(l.id.as_str())).map(|l| l.project.as_str()).collect();
-            let other_projects: HashSet<&str> = replica.lanes.iter().filter(|l| !pref_set.contains(l.id.as_str())).map(|l| l.project.as_str()).collect();
-            if pref_projects.len() == 1 {
-                let only = *pref_projects.iter().next().unwrap();
-                if !other_projects.contains(only) {
-                    legacy.rank_project = Some(only.to_string());
-                } else if !count_only {
-                    rank_needs_local = true;
-                }
-            } else if !count_only {
-                rank_needs_local = true;
-            }
-        }
-    } else if !count_only {
-        if let (Some(rp), Some(lane_projects)) = (rank_lower.as_deref(), base.lane_projects.as_ref()) {
-            // No lane matches `rank_project` under receiver names, so a remapped lane whose
-            // *sender* project still equals `rank_project` would be falsely boosted by the peer.
-            if replica.lanes.iter().any(|l| {
-                allowed.as_ref().is_none_or(|allow| allow.contains(l.id.as_str()))
-                    && lane_projects.contains_key(&l.id)
-                    && l.project.to_lowercase() == rp
-            }) {
-                rank_needs_local = true;
-            }
-        }
-    }
-
-    let reduce_locally = needs_prompt_sort || has_remapped_query || rank_needs_local;
-    if reduce_locally {
-        // Clear `rank_project` when reducing locally: `ArchivedIndex::query_ranked` returns at most
-        // 200 items with `next_cursor: None`, so leaving it set on a legacy peer would truncate
-        // candidates past 200. Unranked queries check only `said_keys` (whereas ranked queries
-        // accept `said_keys` U `said_scores`), so merge any score-only keys into `said_keys` first.
-        if let Some(ref scores) = legacy.said_scores {
-            if !scores.is_empty() {
-                let mut keys: Vec<String> = legacy.said_keys.take().unwrap_or_default();
-                let mut seen: HashSet<String> = keys.iter().cloned().collect();
-                for k in scores.keys() {
-                    if seen.insert(k.clone()) {
-                        keys.push(k.clone());
-                    }
-                }
-                legacy.said_keys = Some(keys);
-            }
-        }
-        legacy.rank_project = None;
-        legacy.cursor = None;
-        legacy.limit = Some(crate::archived::MAX_LIMIT);
-    }
-
-    let mut out = Vec::new();
-    // 1. Remapped project-name search tokens: if any query words match a lane's receiver-mapped
-    //    project name (but not the sender's own project name), add targeted lane-restricted queries
-    //    carrying only the remaining tokens so the older peer does not return zero matches.
-    if let Some(ref lane_projects) = base.lane_projects {
-        if let Some(raw_query) = base.query.as_deref() {
-            let tokens: Vec<String> = raw_query.split_whitespace().map(str::to_lowercase).collect();
-            if !tokens.is_empty() {
-                let allowed: Option<HashSet<&str>> = legacy.lane_ids.as_ref().map(|ids| ids.iter().map(String::as_str).collect());
-                let mut by_remaining: BTreeMap<String, Vec<String>> = BTreeMap::new();
-                for l in &replica.lanes {
-                    if let Some(ref allow) = allowed {
-                        if !allow.contains(l.id.as_str()) {
-                            continue;
-                        }
-                    }
-                    let Some(mapped_proj) = lane_projects.get(&l.id) else { continue };
-                    let mapped_lower = mapped_proj.to_lowercase();
-                    let orig_lower = l.project.to_lowercase();
-                    let mut rem = Vec::new();
-                    let mut matched_mapped = false;
-                    for tok in &tokens {
-                        if crate::search::has_word(&mapped_lower, tok, tokens.len()) && !crate::search::has_word(&orig_lower, tok, tokens.len()) {
-                            matched_mapped = true;
-                        } else {
-                            rem.push(tok.as_str());
-                        }
-                    }
-                    if matched_mapped {
-                        by_remaining.entry(rem.join(" ")).or_default().push(l.id.clone());
-                    }
-                }
-                for (rem_q, ids) in by_remaining {
-                    let mut extra = legacy.clone();
-                    extra.lane_ids = Some(ids);
-                    extra.query = (!rem_q.is_empty()).then_some(rem_q);
-                    if extra.query.is_none() {
-                        extra.rank_project = None;
-                    }
-                    extra.cursor = None;
-                    extra.limit = Some(crate::archived::MAX_LIMIT);
-                    out.push(extra);
-                }
-            }
-        }
-    }
-    out.insert(0, legacy);
-    RemoteArchivedPlan { queries: out, reduce_locally }
-}
-
-/// Deduplicates mapped entries collected from a legacy peer's fallback queries and evaluates the
-/// original receiver query (including receiver-remapped project names, `LastPromptAt` ordering,
-/// cursor pagination, and `limit: 0` exact totals) in one pass.
-pub fn reduce_remote_archived(
-    entries: Vec<crate::archived::ArchivedEntry>,
-    short: &str,
-    q: &crate::archived::ArchivedQuery,
-) -> crate::archived::ArchivedPage {
-    let idx = crate::archived::ArchivedIndex::from_entries(entries);
-    query_cached_archived_index(&idx, short, q)
 }
 
 /// Maps a raw `ArchivedPage` returned by linked device `short` into local `@<short>:` keys and
@@ -1740,7 +1565,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_archived_plan_negotiates_hints_and_reduces_legacy_fallbacks() {
+    fn remote_archived_query_attaches_remapped_hints_and_scopes_cursor() {
         let mut l_pref = lane("/mini/north", vec![]);
         l_pref.project = "OldNorth".into();
         let mut l_other = lane("/mini/other", vec![]);
@@ -1761,177 +1586,42 @@ mod tests {
             query: Some("Northwind deploy".into()),
             rank_project: Some("Northwind".into()),
             sort_by: Some(crate::archived::ArchivedSort::LastPromptAt),
+            cursor: Some("@mini:2000:claude:claude:1".into()),
             limit: Some(25),
             ..Default::default()
         };
 
-        // Peer advertising ARCHIVED_HINTS gets a single query with hints intact and no local reduction.
-        let modern = remote_archived_plan(&q, "mini", &replica, true, map_lane);
-        assert!(!modern.reduce_locally);
-        assert_eq!(modern.queries.len(), 1);
-        assert_eq!(modern.queries[0].preferred_lane_ids.as_deref(), Some(&["/mini/north".to_string()][..]));
-        assert!(modern.queries[0].lane_projects.as_ref().is_some_and(|m| m.get("/mini/north").map(String::as_str) == Some("Northwind")));
-        assert_eq!(modern.queries[0].sort_by, Some(crate::archived::ArchivedSort::LastPromptAt));
-
-        // Legacy ARCHIVED-only peer gets stripped hints, reduce_locally = true, rank_project
-        // cleared so paging works past 200 matches, plus a targeted lane query for "deploy".
-        let legacy = remote_archived_plan(&q, "mini", &replica, false, map_lane);
-        assert!(legacy.reduce_locally);
-        assert!(legacy.queries.len() >= 2, "{:?}", legacy.queries);
-        for lq in &legacy.queries {
-            assert!(lq.preferred_lane_ids.is_none());
-            assert!(lq.lane_projects.is_none());
-            assert!(lq.sort_by.is_none());
-            assert!(lq.rank_project.is_none(), "reduce_locally queries must stay pageable past 200");
-            assert!(lq.cursor.is_none());
-            assert_eq!(lq.limit, Some(crate::archived::MAX_LIMIT));
-        }
-        assert!(legacy.queries.iter().any(|lq| lq.lane_ids.as_deref() == Some(&["/mini/north".to_string()][..]) && lq.query.as_deref() == Some("deploy")));
-
-        // An unrelated renamed lane (outside query/rank/lane_ids) does NOT force local reduction,
-        // including for count-only (`limit: 0`) queries.
-        let q_unrelated = crate::archived::ArchivedQuery {
-            query: Some("unrelated".into()),
-            limit: Some(0),
-            ..Default::default()
-        };
-        let unrelated_plan = remote_archived_plan(&q_unrelated, "mini", &replica, false, map_lane);
-        assert!(!unrelated_plan.reduce_locally);
-        assert_eq!(unrelated_plan.queries.len(), 1);
-        assert_eq!(unrelated_plan.queries[0].limit, Some(0));
-
-        // Renaming "Atlas East" -> "Atlas West" does not change whether "atlas" matches, so a
-        // count-only query stays a single-shot request instead of paging everything locally.
-        let mut l_atlas = lane("/mini/atlas", vec![]);
-        l_atlas.project = "Atlas East".into();
-        let atlas_replica = Replica {
-            lanes: vec![l_atlas],
-            archived_on_demand: true,
-            archived_counts: BTreeMap::from([("/mini/atlas".into(), 5)]),
-            ..Replica::default()
-        };
-        let atlas_map = |l: &mut Lane| {
-            if l.project == "Atlas East" {
-                l.project = "Atlas West".into();
-            }
-        };
-        let atlas_plan = remote_archived_plan(
-            &crate::archived::ArchivedQuery { query: Some("atlas".into()), limit: Some(0), ..Default::default() },
-            "mini",
-            &atlas_replica,
-            false,
-            atlas_map,
+        let scoped = remote_archived_query(&q, "mini", &replica, map_lane).expect("query matches mini");
+        assert_eq!(scoped.preferred_lane_ids.as_deref(), Some(&["/mini/north".to_string()][..]));
+        assert_eq!(
+            scoped.lane_projects.as_ref().and_then(|m| m.get("/mini/north")).map(String::as_str),
+            Some("Northwind"),
         );
-        assert!(!atlas_plan.reduce_locally);
-        assert_eq!(atlas_plan.queries.len(), 1);
-        assert_eq!(atlas_plan.queries[0].limit, Some(0));
+        assert_eq!(scoped.sort_by, Some(crate::archived::ArchivedSort::LastPromptAt));
+        assert_eq!(scoped.cursor, crate::archived::cursor_for_source(q.cursor.as_deref(), Some("mini")));
 
-        // A ranked query whose preferred lane maps uniquely to one sender project ("OldNorth")
-        // stays a single ranked request when the query tokens do not mention the renamed project.
-        let unique_rank_plan = remote_archived_plan(
-            &crate::archived::ArchivedQuery {
-                query: Some("deploy".into()),
-                rank_project: Some("Northwind".into()),
-                limit: Some(20),
-                ..Default::default()
-            },
-            "mini",
-            &replica,
-            false,
-            map_lane,
-        );
-        assert!(!unique_rank_plan.reduce_locally);
-        assert_eq!(unique_rank_plan.queries.len(), 1);
-        assert_eq!(unique_rank_plan.queries[0].rank_project.as_deref(), Some("OldNorth"));
-
-        // Score-only transcript hits (`said_scores` with `said_keys: None`) survive switching from
-        // ranked to activity paging on a legacy peer.
-        let score_only_s = Session {
-            archived: true,
-            title: "Unrelated title".into(),
-            last_activity: 5_000,
-            ..session("claude:claude:score-only", Status::Stopped)
-        };
-        let mut score_lane = lane("/mini/other", vec![score_only_s]);
-        score_lane.project = "Other".into();
-        let mut score_board = board(vec![score_lane]);
-        let score_idx = crate::archived::ArchivedIndex::extract(&mut score_board);
-        let q_score_only = crate::archived::ArchivedQuery {
-            query: Some("Northwind needle".into()),
-            rank_project: Some("Northwind".into()),
-            said_keys: None,
-            said_scores: Some(HashMap::from([("@mini:claude:claude:score-only".into(), 2u8)])),
-            limit: Some(10),
-            ..Default::default()
-        };
-        let score_plan = remote_archived_plan(&q_score_only, "mini", &replica, false, map_lane);
-        assert!(score_plan.reduce_locally);
-        assert!(score_plan.queries[0].said_keys.as_ref().is_some_and(|ks| ks.iter().any(|k| k == "claude:claude:score-only")));
-        let tag_s = DeviceTag { short: "mini".into(), name: "Mini".into(), color: String::new(), online: true, last_seen: None };
-        let mut score_entries = Vec::new();
-        for sub in score_plan.queries {
-            score_entries.extend(map_remote_archived_page("mini", &tag_s, score_idx.query(&sub), map_lane).items);
-        }
-        let score_reduced = reduce_remote_archived(score_entries, "mini", &q_score_only);
-        assert_eq!(score_reduced.total, 1);
-        assert_eq!(score_reduced.items[0].session.key, "@mini:claude:claude:score-only");
-
-        // >200 matches on a legacy peer with project remapping: paging with `rank_project: None`
-        // collects all 215 entries so local reduction preserves exact totals for ranked + count queries.
-        let mut many_sessions = Vec::new();
-        for i in 0..215usize {
-            let mut s = session(&format!("claude:claude:m{i}"), Status::Stopped);
-            s.archived = true;
-            s.title = format!("Deploy fix {i}");
-            s.last_activity = 10_000 + i as i64;
-            many_sessions.push(s);
-        }
-        let mut sender_lane = lane("/mini/north", many_sessions);
+        // Sender-side ArchivedIndex honors the remapped lane_projects hint and rejects the pre-remap name.
+        let mut s = session("claude:claude:1", Status::Stopped);
+        s.archived = true;
+        s.title = "Deploy fix".into();
+        s.last_activity = 2_000;
+        s.last_prompt_at = 2_000;
+        let mut sender_lane = lane("/mini/north", vec![s]);
         sender_lane.project = "OldNorth".into();
         let mut sender_board = board(vec![sender_lane]);
         let sender_idx = crate::archived::ArchivedIndex::extract(&mut sender_board);
-        let q_many = crate::archived::ArchivedQuery {
-            query: Some("Northwind deploy".into()),
-            rank_project: Some("Northwind".into()),
-            limit: Some(10),
-            ..Default::default()
-        };
-        let plan_many = remote_archived_plan(&q_many, "mini", &replica, false, map_lane);
-        assert!(plan_many.reduce_locally);
-        let mut collected = Vec::new();
-        let tag = DeviceTag { short: "mini".into(), name: "Mini".into(), color: String::new(), online: true, last_seen: None };
-        for mut sub in plan_many.queries {
-            loop {
-                let page = map_remote_archived_page("mini", &tag, sender_idx.query(&sub), map_lane);
-                collected.extend(page.items);
-                match page.next_cursor {
-                    Some(c) => sub.cursor = Some(c),
-                    None => break,
-                }
-            }
-        }
-        let reduced_ranked = reduce_remote_archived(collected.clone(), "mini", &q_many);
-        assert_eq!(reduced_ranked.total, 215);
-        assert_eq!(reduced_ranked.items.len(), 10);
-        let reduced_count = reduce_remote_archived(collected, "mini", &crate::archived::ArchivedQuery { limit: Some(0), ..q_many });
-        assert_eq!(reduced_count.total, 215);
-        assert!(reduced_count.items.is_empty());
 
-        // Local reduction deduplicates overlapping fallback results AND rejects pre-remap "OldNorth" matches.
-        let mut mapped_lane = lane("@mini:/mini/north", vec![]);
-        mapped_lane.project = "Northwind".into();
-        let arch_s = Session { archived: true, title: "Deploy fix".into(), last_activity: 2_000, last_prompt_at: 2_000, ..session("@mini:claude:claude:1", Status::Stopped) };
-        let dup_entries = vec![
-            crate::archived::ArchivedEntry { lane: mapped_lane.clone(), session: arch_s.clone() },
-            crate::archived::ArchivedEntry { lane: mapped_lane, session: arch_s },
-        ];
+        let tag = DeviceTag { short: "mini".into(), name: "Mini".into(), color: String::new(), online: true, last_seen: None };
+        let q_remapped = crate::archived::ArchivedQuery { query: Some("Northwind deploy".into()), limit: Some(10), ..Default::default() };
+        let scoped_remapped = remote_archived_query(&q_remapped, "mini", &replica, map_lane).expect("remapped matches mini");
+        let page = map_remote_archived_page("mini", &tag, sender_idx.query(&scoped_remapped), map_lane);
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].lane.project, "Northwind");
+
         let q_old_name = crate::archived::ArchivedQuery { query: Some("OldNorth".into()), limit: Some(10), ..Default::default() };
-        let res_old = reduce_remote_archived(dup_entries.clone(), "mini", &q_old_name);
-        assert_eq!(res_old.total, 0);
-        assert!(res_old.items.is_empty());
-        let q_count = crate::archived::ArchivedQuery { query: Some("Northwind deploy".into()), limit: Some(0), ..Default::default() };
-        let res_count = reduce_remote_archived(dup_entries, "mini", &q_count);
-        assert_eq!(res_count.total, 1);
-        assert!(res_count.items.is_empty());
+        let scoped_old = remote_archived_query(&q_old_name, "mini", &replica, map_lane).expect("old name query dispatches");
+        let old_page = map_remote_archived_page("mini", &tag, sender_idx.query(&scoped_old), map_lane);
+        assert_eq!(old_page.total, 0);
+        assert!(old_page.items.is_empty());
     }
 }

@@ -155,7 +155,8 @@ pub const SCHEDULES_ONCE: &str = "schedules-once";
 pub const SCHEDULES_COMMAND: &str = "schedules-command";
 pub const ARCHIVED: &str = "archived";
 /// Supports the extended `ArchivedQuery` ranking/project hints (`preferred_lane_ids`,
-/// `lane_projects`, and `sort_by`). Peers advertising only `ARCHIVED` silently ignore these fields.
+/// `lane_projects`, and `sort_by`).
+/// Retire after v0.40: kept in `KNOWS` only so unreleased v0.40 dev peers skip local reduction.
 pub const ARCHIVED_HINTS: &str = "archived-hints";
 pub const KNOWS: [&str; 17] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS];
 
