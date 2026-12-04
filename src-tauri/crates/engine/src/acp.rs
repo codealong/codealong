@@ -196,7 +196,7 @@ struct Hosted {
     /// Idle switches claimed by `Begin::Start` (before prompt), queued after-prompt switches from
     /// handover recovery, whether a switch RPC is active, and whether this turn is a switch worker.
     inherited_switch: (Option<String>, Option<String>),
-    after_prompt_switch: (Option<String>, Option<String>),
+    after_prompt_switch: Option<options::AfterPromptSwitch>,
     inherited_applying: bool,
     switch_worker: bool,
     /// Queued-switch failure note for the active turn, carried across server handover.
@@ -674,7 +674,7 @@ fn let_go_with_verified(st: &mut State, account: &str, verified: bool) -> Vec<(S
         };
         if let Some(steer_id) = timed_out_steer_id { queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None); }
         detached.push((key.clone(), mark, queue_changed));
-        (h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err) = (None, None, (None, None), (None, None), false, false, None);
+        (h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err) = (None, None, (None, None), None, false, false, None);
     }
     detached
 }
@@ -1228,7 +1228,6 @@ fn send_begin_under_lock(
     let prior_cut = h.cut_off;
     let carried_switch_err = h.turn_switch_err.take();
     (h.inherited_switch, h.inherited_applying, h.switch_worker, h.dispatch_idle) = ((h.pending_model.take(), h.pending_effort.take()), false, false, false);
-    (h.pending_model, h.pending_effort) = (h.after_prompt_switch.0.take(), h.after_prompt_switch.1.take());
     let turn = begin(h);
     h.turn_switch_err = carried_switch_err;
     if let Some((msg, _)) = held.take() {
@@ -1461,7 +1460,7 @@ fn abandon_with(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>,
             st.sessions.remove(key);
             true
         } else {
-            (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.recovering_cut) = (false, None, None, None, None, (None, None), (None, None), false, false, None, None);
+            (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.recovering_cut) = (false, None, None, None, None, (None, None), None, false, false, None, None);
             (h.since, h.error, h.cut_off, h.not_cut_off) = was;
             if let Some(((was_claimed, was_claimed_turn), was_shown, fallback_cut)) = cut_restore {
                 (h.claimed_cut, h.claimed_cut_turn) = (was_claimed, was_claimed_turn);
@@ -1518,7 +1517,7 @@ fn resume_turn(ag: Arc<Agent>, key: String, turn: Claim, req_id: u64, rx: Receiv
 fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool, began: Option<i64>, switch_err: Option<String>, now: i64) -> (bool, bool, bool) {
     let (cut_mid_work, paused_cut) = (cut && h.permissions.is_empty() && !turn.is_cancelled(), cut && !(h.permissions.is_empty() && !turn.is_cancelled()));
     if cut_mid_work { (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (began, None, None, None, None); } else if paused_cut { h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now))); }
-    if cut { (h.pending_model, h.pending_effort) = (None, None); }
+    if cut { (h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying) = (None, None, (None, None), None, false); }
     (h.prompt_id, h.tool, h.recovering_cut, h.carry_on_aborted, h.unflushed_pause) = (None, None, None, false, None);
     h.permissions.clear();
     h.text.clear();
@@ -1539,6 +1538,7 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
     let stop_reason = r.as_ref().ok().and_then(|v| v.get("stopReason")).and_then(Value::as_str);
     if stop_reason == Some("cancelled") { turn.mark_cancelled(); }
     let failed_outcome = r.is_err() || matches!(stop_reason, Some("refusal" | "max_tokens" | "cancelled"));
+    if failed_outcome { h.after_prompt_switch = None; }
     let queue_changed = h.unflushed_queue | steer::flush_steer_recovery(h) | (failed_outcome && queue::return_on_error(h));
     (cut_mid_work, paused_cut, queue_changed)
 }
@@ -1660,13 +1660,13 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     if !owned { drop(ag); retire_if_stale(&account); return; }
                     options::take_pending_switch(&key, &turn)
                 };
-                if let Some((model, effort, options)) = pending {
+                if let Some((model, effort, prev_inherited, options)) = pending {
                     if let Some(note) = remember::drain_failed_before_switch(&key, &turn, &r, cut, began) {
                         if pre_switch_queue_note.is_none() || note.contains("reply box") {
                             pre_switch_queue_note = Some(note);
                         }
                     }
-                    if let (Some(e), _, _) = apply_queued_switch(&ag, &key, &id, &turn, model, effort, options, false) {
+                    if let (Some(e), _, _) = apply_queued_switch(&ag, &key, &id, &turn, model, effort, prev_inherited, options, false) {
                         match switch_err.as_mut() { Some(s) => { s.push(' '); s.push_str(&e); } None => switch_err = Some(e) }
                     }
                     continue;
@@ -1816,7 +1816,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
         if stopped_cut.is_some() {
             h.unflushed_pause = Some((cancel_id, at));
         }
-        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.dispatch_idle, h.since) = (false, None, None, None, None, (None, None), (None, None), false, false, None, false, at);
+        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.dispatch_idle, h.since) = (false, None, None, None, None, (None, None), None, false, false, None, false, at);
         return Ok((None, queue_changed, Some((cancel_id, TurnMark::Paused(at), stopped_cut.is_some()))));
     }
     if !h.running && h.permissions.is_empty() {
@@ -1960,13 +1960,14 @@ fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_
         // embeds the thinking level in its model id (`gemini-4-neon-high`), where its ACP server
         // splits them across `model` and `thought_level`. For Claude/Codex, `default` is the
         // account's own level, which only a reply names.
-        if let Some(m) = h.pending_model.clone().or_else(|| active_model(&h.options, s.harness)) {
+        if let Some(m) = h.pending_model.clone().or_else(|| h.inherited_switch.0.clone()).or_else(|| active_model(&h.options, s.harness)) {
             s.model = Some(m);
         }
         if !crate::harness::adapter(s.harness).efforts().is_empty() {
             let effort = h
                 .pending_effort
                 .as_deref()
+                .or(h.inherited_switch.1.as_deref())
                 .filter(|e| *e != "default")
                 .map(str::to_string)
                 .or_else(|| current_option(&h.options, "thought_level").filter(|e| e != "default"));

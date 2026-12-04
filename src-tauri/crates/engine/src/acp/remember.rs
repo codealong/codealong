@@ -260,13 +260,16 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
     st.sessions.get(key).map(|h| {
         let has_pickup_prompt = h.running && !h.switch_worker && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
         let (model, effort, after_model, after_effort) = if has_pickup_prompt {
-            (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), h.pending_model.clone(), h.pending_effort.clone())
+            let after_m = h.pending_model.clone().or_else(|| h.after_prompt_switch.as_ref().and_then(|a| a.model.clone()));
+            let after_e = h.pending_effort.clone().or_else(|| h.after_prompt_switch.as_ref().and_then(|a| a.effort.clone()));
+            (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), after_m, after_e)
         } else {
+            let after = (!h.running || h.switch_worker).then(|| h.after_prompt_switch.as_ref()).flatten();
             (
                 h.pending_model.clone().or_else(|| h.inherited_switch.0.clone()),
                 h.pending_effort.clone().or_else(|| h.inherited_switch.1.clone()),
-                (!h.running).then(|| h.after_prompt_switch.0.clone()).flatten(),
-                (!h.running).then(|| h.after_prompt_switch.1.clone()).flatten(),
+                after.and_then(|a| a.model.clone()),
+                after.and_then(|a| a.effort.clone()),
             )
         };
         let mut q = match queue_write_for(key, h, None, None) {
@@ -682,7 +685,14 @@ pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Resul
 /// transient `returned`) AND `TurnMark::Active` in a single checked `store::change` before
 /// `session/prompt` is written to the adapter pipe.
 pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, active_turn: Option<i64>) -> Result<()> {
-    let res = store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, active_turn.map(|b| (b, TurnMark::Active)), None));
+    #[cfg(test)]
+    let hooked = run_write_queue_hook(&w.path);
+    #[cfg(not(test))]
+    let hooked: Option<Result<()>> = None;
+    let res = match hooked {
+        Some(r) => r,
+        None => store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, active_turn.map(|b| (b, TurnMark::Active)), None)),
+    };
     if res.is_ok() {
         clear_unflushed_queue(key);
         if let Some(h) = state().sessions.get_mut(key) {

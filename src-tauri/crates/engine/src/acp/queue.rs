@@ -178,6 +178,22 @@ pub(super) fn make_as(text: String, author: Option<QueueAuthor>) -> HeldPrompt {
     HeldPrompt { id: format!("acp-q-{at}-{seq}"), at, text, author }
 }
 
+/// Restores a dequeued priority head (`entry`) back to the front of `priority_next`, preserving
+/// original FIFO order among priority entries (so `[A, B]` stays `[A, B]` instead of `[B, A]`),
+/// while still deduping same-PR reviews in place.
+fn prepend_priority_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> (QueuedMessage, Option<String>) {
+    let wire = entry.to_wire();
+    if let Some(pr_key) = review_pr_key(&entry) {
+        if let Some(pos) = queue.iter().position(|m| review_pr_key(m).as_deref() == Some(pr_key.as_str())) {
+            let replaced_id = Some(queue[pos].id.clone());
+            queue[pos] = entry;
+            return (wire, replaced_id);
+        }
+    }
+    queue.insert(0, entry);
+    (wire, None)
+}
+
 /// Inserts `entry` into `queue` according to priority and dedupe rules:
 /// - User prompts insert ahead of non-user messages (FIFO among user prompts).
 /// - Own-PR reviews for a PR that already has a queued review replace the older review in place,
@@ -295,7 +311,7 @@ fn prepare_enqueue_entry(
         && review_pr_key(&entry).is_some_and(|pr| h.steering.as_ref().is_some_and(|sc| review_pr_key(&sc.msg).as_deref() == Some(pr.as_str())));
     let (msg, replaced_id, next_list, write) = if preserve_priority {
         let mut next_priority = h.priority_next.clone();
-        let (msg, replaced_id) = enqueue_entry_into(&mut next_priority, entry);
+        let (msg, replaced_id) = prepend_priority_entry_into(&mut next_priority, entry);
         let write = queue_write_for_opts(key, h, None, Some(&next_priority), None, true);
         (msg, replaced_id, next_priority, write)
     } else {
@@ -645,6 +661,64 @@ pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: 
     Ok(true)
 }
 
+/// Rolls back an uncommitted turn after `commit_turn_start` fails inside `mark_starting_in_flight`:
+/// restores any recovered cut or returns waiting prompts to drafts in memory, persists the returned
+/// queue + `TurnMark::Done` under `sync` (retaining the rollback in `UNFLUSHED_QUEUES` if disk
+/// writes still fail), and runs any deferred `close_after_turn`.
+fn rollback_failed_turn_start(
+    sync: SyncGuard,
+    key: &str,
+    turn: &Claim,
+    began: Option<i64>,
+    direct: Option<(&str, Option<QueueAuthor>)>,
+    err: &anyhow::Error,
+) {
+    let (deferred_close, account, rollback_mark, returned_any) = {
+        let mut st = state();
+        if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
+            let account = h.account.clone();
+            let active_began = h.since;
+            h.error = Some(format!("Couldn't save queue state before sending: {err:#}"));
+            let recovered_cut = h.recovering_cut.take();
+            if let Some(cut) = recovered_cut {
+                h.cut_off = Some(cut);
+                h.claimed_cut = None;
+                h.claimed_cut_turn = None;
+                h.carry_on_aborted = true;
+            }
+            // For a direct send (`send_inner` -> `run_turn`) aborted because items
+            // queued behind it during `load`/`ready_model`, seed `starting_prompt`
+            // from the direct prompt so `return_on_error` recovers A ahead of B.
+            if h.starting_prompt.is_none() && recovered_cut.is_none() {
+                if let Some((text, author)) = direct {
+                    h.starting_prompt = Some(StartingPrompt::new(make_as(text.to_string(), author), Some(turn.clone())));
+                }
+            }
+            let returned_any = return_on_error(h);
+            let rollback_mark = recovered_cut.is_none().then(|| began.or(Some(active_began)).map(|b| (b, TurnMark::Done))).flatten();
+            (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.since) = (false, None, None, None, None, (None, None), None, false, false, None, now_ms());
+            let should_close = std::mem::take(&mut h.close_after_turn);
+            let close = if should_close { release::claim_close(&mut st, key) } else { None };
+            (close, Some(account), rollback_mark, returned_any)
+        } else {
+            (None, None, None, false)
+        }
+    };
+    if rollback_mark.is_some() || returned_any {
+        let _ = super::remember::try_note_queue_and_turn_locked(&sync, key, rollback_mark);
+    }
+    drop(sync);
+    super::handover::clear_active_idle_dispatch_for_turn(key, turn);
+    notify(Change::Board);
+    if let Some((ag, id)) = deferred_close {
+        if let Err(ce) = release::finish_close(&ag, key, &id) {
+            eprintln!("codealong: couldn't close {key} after failed queue commit: {ce:#}");
+        }
+    } else if let Some(account) = account {
+        super::retire_if_stale(&account);
+    }
+}
+
 /// Atomically commits both the `starting_prompt` queue transition (moving it out of persisted
 /// FIFO `queue` into rollback-safe transient `returned`) and `TurnMark::Active` in one checked
 /// `store::change` before `start_request_if("session/prompt")` writes to the pipe. Returns `Err`
@@ -674,53 +748,14 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
     if let Some(w) = write.as_ref() {
         if let Err(e) = commit_turn_start(&sync, key, w, began) {
             if must_succeed {
-                let (deferred_close, account) = {
-                    let mut st = state();
-                    if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
-                        let account = h.account.clone();
-                        h.error = Some(format!("Couldn't save queue state before sending: {e:#}"));
-                        let recovered_cut = h.recovering_cut.take();
-                        if let Some(cut) = recovered_cut {
-                            h.cut_off = Some(cut);
-                            h.claimed_cut = None;
-                            h.claimed_cut_turn = None;
-                            h.carry_on_aborted = true;
-                        }
-                        // For a direct send (`send_inner` -> `run_turn`) aborted because items
-                        // queued behind it during `load`/`ready_model`, seed `starting_prompt`
-                        // from the direct prompt so `return_on_error` recovers A ahead of B.
-                        if h.starting_prompt.is_none() && recovered_cut.is_none() {
-                            if let Some((text, author)) = direct {
-                                h.starting_prompt = Some(StartingPrompt::new(make_as(text.to_string(), author), Some(turn.clone())));
-                            }
-                        }
-                        let _ = return_on_error(h);
-                        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.since) = (false, None, None, None, None, (None, None), (None, None), false, false, None, now_ms());
-                        let should_close = std::mem::take(&mut h.close_after_turn);
-                        let close = if should_close { release::claim_close(&mut st, key) } else { None };
-                        (close, Some(account))
-                    } else {
-                        (None, None)
-                    }
-                };
-                drop(sync);
-                super::handover::clear_active_idle_dispatch_for_turn(key, turn);
-                notify(Change::Board);
-                if let Some((ag, id)) = deferred_close {
-                    if let Err(ce) = release::finish_close(&ag, key, &id) {
-                        eprintln!("codealong: couldn't close {key} after failed queue commit: {ce:#}");
-                    }
-                } else if let Some(account) = account {
-                    super::retire_if_stale(&account);
-                }
+                rollback_failed_turn_start(sync, key, turn, began, direct, &e);
                 return Err(e);
             }
         } else {
             super::set(key, |h| {
                 h.unflushed_pause = None;
                 if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
-                    h.inherited_switch = (None, None);
-                    h.inherited_applying = false;
+                    super::options::commit_prompt_started(h);
                 }
             });
         }
@@ -728,15 +763,13 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
         note_turn_locked(&sync, key, b, TurnMark::Active);
         super::set(key, |h| {
             if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
-                h.inherited_switch = (None, None);
-                h.inherited_applying = false;
+                super::options::commit_prompt_started(h);
             }
         });
     } else {
         super::set(key, |h| {
             if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
-                h.inherited_switch = (None, None);
-                h.inherited_applying = false;
+                super::options::commit_prompt_started(h);
             }
         });
     }
@@ -1205,30 +1238,70 @@ pub fn ack_returned(key: &str, ids: &[String]) -> Result<()> {
 /// previous turn finished (`acp/handover.rs`), claiming the session under the same single-owner
 /// `begin_switch_worker` + `run_switch_worker_loop` contract as unloaded switch-only recovery so
 /// concurrent `send` / `options::switch` calls serialize cleanly behind pending switches.
+/// Revalidates `h.loaded` and adapter identity under the claim lock, falling back to load-aware
+/// recovery if `session/close` or adapter retirement completed before the spawned worker ran.
 pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
+    flush_queued_with_lookup(ag, key, None);
+}
+
+pub(super) type AccountLookup = Box<dyn FnOnce(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + 'static>;
+
+pub(super) fn flush_queued_with_lookup(ag: Arc<Agent>, key: String, lookup: Option<AccountLookup>) {
+    enum FlushClaim {
+        Loaded { id: String, turn: super::Claim },
+        NeedsLoad { account: String, cancel_gen: u64, queue_gen: u64 },
+        Skip,
+    }
     std::thread::spawn(move || {
         let claimed = {
             let _sync = lock_turn_sync();
             let mut st = state();
-            st.sessions
-                .get_mut(&key)
-                .filter(|h| !h.running && !h.deleting && (h.pending_model.is_some() || h.pending_effort.is_some() || !h.priority_next.is_empty() || !h.queue.is_empty()))
-                .map(|h| {
-                    let turn = super::options::begin_switch_worker(h);
-                    (h.id.clone(), turn)
-                })
+            let is_current = super::current(&st, &ag.account, &ag.client);
+            match st.sessions.get_mut(&key) {
+                Some(h)
+                    if !h.running
+                        && !h.deleting
+                        && (h.pending_model.is_some()
+                            || h.pending_effort.is_some()
+                            || !h.priority_next.is_empty()
+                            || !h.queue.is_empty()) =>
+                {
+                    if h.loaded && is_current {
+                        let turn = super::options::begin_switch_worker(h);
+                        FlushClaim::Loaded { id: h.id.clone(), turn }
+                    } else if h.cut_off.is_none() && h.unflushed_pause.is_none() {
+                        h.dispatch_idle = true;
+                        h.queue_gen = h.queue_gen.wrapping_add(1);
+                        let (account, cancel_gen, queue_gen) = (h.account.clone(), h.cancel_gen, h.queue_gen);
+                        super::handover::register_active_idle_dispatch(&key, &account, cancel_gen, queue_gen);
+                        FlushClaim::NeedsLoad { account, cancel_gen, queue_gen }
+                    } else {
+                        FlushClaim::Skip
+                    }
+                }
+                _ => FlushClaim::Skip,
+            }
         };
-        let Some((id, turn)) = claimed else {
-            super::handover::clear_active_idle_dispatch(&key);
-            let account = ag.account.clone();
-            drop(ag);
-            super::retire_if_stale(&account);
-            return;
-        };
-        super::handover::attach_idle_dispatch_turn(&key, &turn);
-        let lease = ag.lease();
-        drop(ag);
-        super::options::run_switch_worker_loop(lease, &key, &id, turn, None);
+        match claimed {
+            FlushClaim::Loaded { id, turn } => {
+                super::handover::attach_idle_dispatch_turn(&key, &turn);
+                let lease = ag.lease();
+                drop(ag);
+                super::options::run_switch_worker_loop(lease, &key, &id, turn, None);
+            }
+            FlushClaim::NeedsLoad { account, cancel_gen, queue_gen } => {
+                let old_account = ag.account.clone();
+                drop(ag);
+                super::retire_if_stale(&old_account);
+                super::handover::dispatch_unloaded_idle(key, account, cancel_gen, queue_gen, lookup);
+            }
+            FlushClaim::Skip => {
+                super::handover::clear_active_idle_dispatch(&key);
+                let account = ag.account.clone();
+                drop(ag);
+                super::retire_if_stale(&account);
+            }
+        }
     });
 }
 
@@ -1583,5 +1656,246 @@ mod tests {
         assert!(had && ret);
         assert!(h.starting_prompt.is_none() && h.queue.is_empty());
         assert_eq!(h.returned, vec![a.into_wire(), b, c.into_wire()]);
+    }
+
+    fn q_account(name: &str, harness: &str) -> crate::config::AccountCfg {
+        serde_json::from_value(serde_json::json!({ "name": name, "harness": harness, "home": "/h" })).unwrap()
+    }
+
+    fn q_wait(what: &str, secs: u64, f: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+        while !f() {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn q_cleanup(account: &str, key: &str, dir: &std::path::Path) {
+        if let Some(ag) = state().agents.remove(account) {
+            ag.client.abort();
+        }
+        state().sessions.remove(key);
+        super::super::handover::clear_active_idle_dispatch(key);
+        super::super::remember::clear_unflushed_queue(key);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn loaded_flush_queued_serializes_concurrent_send_behind_set_config_option() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-loaded-flush-serializes-send";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        let rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        super::super::remember::remember_in(&hosted_path, rem).unwrap();
+
+        let log = dir.join("loaded-flush.log");
+        let saw_set = dir.join("saw_set");
+        let set_gate = dir.join("set_gate");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*)
+            printf 'SET:%s\n' "$line" >> '{log}'
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_opus}}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw = saw_set.display(),
+            gate = set_gate.display(),
+            opts_opus = opts_opus.replace('"', r#"\""#),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                pending_model: Some("opus".into()),
+                options: serde_json::from_str(opts).unwrap(),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let a_cfg = q_account(acct, "antigravity");
+        flush_queued(ag.clone(), key.clone());
+        q_wait("loaded flush_queued holding set_config_option", 5, || saw_set.exists());
+
+        let sent = super::super::send(&a_cfg, &key, "Sent during loaded switch", None).unwrap();
+        assert!(sent.queued.is_some(), "send during loaded flush_queued switch must queue");
+
+        std::fs::write(&set_gate, "go").unwrap();
+        q_wait("loaded switch and queued prompt finish", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 2)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 2, "expected single SET then PROMPT: {lines:?}");
+        assert!(lines[0].starts_with("SET:") && lines[0].contains("\"value\":\"opus\""));
+        assert!(lines[1].starts_with("PROMPT:") && lines[1].contains("Sent during loaded switch"));
+        drop(ag);
+        q_cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn mark_starting_in_flight_failure_after_active_commit_persists_done_and_retains_rollback_on_retry_failure() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A: `commit_turn_start` fails once after promotion already persisted `Active` on
+        // disk, while the rollback write succeeds -> disk clears `turn` and moves prompt to `returned`.
+        {
+            let acct = "test-msif-rollback-persists-done";
+            let dir = crate::store::test_dir(acct);
+            let hosted_path = dir.join("hosted.json");
+            let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+            let p = make_as("Promoted user prompt".into(), Some(QueueAuthor::User));
+            let mut rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+            rem.turn = Some(5000);
+            rem.queue = vec![p.clone()];
+            super::super::remember::remember_in(&hosted_path, rem).unwrap();
+
+            let turn = Claim::default();
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    running: true,
+                    turn: Some(turn.clone()),
+                    since: 5000,
+                    note_seq: 5000,
+                    starting_prompt: Some(StartingPrompt::new(p.clone(), Some(turn.clone()))),
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    ..Default::default()
+                },
+            );
+            super::super::remember::set_write_queue_hook(hosted_path.clone(), Some(Box::new(|| Some(Err(anyhow::anyhow!("transient disk error"))))));
+            assert!(mark_starting_in_flight(&key, &turn, Some(5000), None).is_err());
+
+            let disk = super::super::remember::load_remembered_in(&hosted_path, 6000);
+            assert_eq!(disk[0].turn, None, "rollback must clear previously committed Active turn on disk");
+            assert!(disk[0].queue.is_empty(), "rollback must remove aborted prompt from runnable queue on disk");
+            assert_eq!(disk[0].returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![p.id.as_str()]);
+            assert!(!super::super::remember::has_unflushed_queue(&key));
+            q_cleanup(acct, &key, &dir);
+        }
+
+        // Part B: disk remains unwritable for both `mark_starting_in_flight` and its rollback ->
+        // `UNFLUSHED_QUEUES` retains the returned queue + `TurnMark::Done` so restart/handover clears `Active`.
+        {
+            let acct = "test-msif-rollback-retains-unflushed";
+            let dir = crate::store::test_dir(acct);
+            let bad_path = dir.join("unwritable-dir");
+            std::fs::create_dir_all(&bad_path).unwrap();
+            let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+            let p = make_as("Promoted prompt on unwritable disk".into(), Some(QueueAuthor::User));
+            let turn = Claim::default();
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    running: true,
+                    turn: Some(turn.clone()),
+                    since: 7000,
+                    note_seq: 7000,
+                    starting_prompt: Some(StartingPrompt::new(p.clone(), Some(turn.clone()))),
+                    remembered: true,
+                    remembered_file: Some(bad_path.clone()),
+                    ..Default::default()
+                },
+            );
+            assert!(mark_starting_in_flight(&key, &turn, Some(7000), None).is_err());
+
+            assert!(super::super::remember::has_unflushed_queue(&key), "failed rollback must be retained in UNFLUSHED_QUEUES");
+            let snaps = super::super::remember::snapshot_unflushed_queues(|a| a == acct);
+            assert_eq!(snaps.len(), 1);
+            assert!(snaps[0].queue.is_empty());
+            assert_eq!(snaps[0].returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![p.id.as_str()]);
+            assert_eq!(snaps[0].pending_turn_mark, Some((7000, TurnMark::Done)));
+            q_cleanup(acct, &key, &dir);
+        }
+    }
+
+    #[test]
+    fn flush_queued_after_session_close_falls_back_to_load_aware_recovery() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-flush-queued-after-close-reloads";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let log = dir.join("flush-reload.log");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*) printf 'SET:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+            opts.replace('"', r#"\""#),
+            log.display(),
+            opts.replace('"', r#"\""#),
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        let q_msg = make_as(crate::send::by_codealong("Queued prompt after close"), Some(QueueAuthor::Codealong));
+        // Simulate `session/close` completing in the gap between caller selecting `ag` and
+        // `flush_queued`'s worker claiming the session: `loaded == false`, `held == false`,
+        // `running == false`, `deleting == false`.
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                pending_model: Some("opus".into()),
+                queue: vec![q_msg],
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let a_cfg = q_account(acct, "antigravity");
+        flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        q_wait("load-aware recovery resumes, switches, and runs prompt", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 3)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 3, "must RESUME before SET and PROMPT: {lines:?}");
+        assert_eq!(lines[0], "RESUME");
+        assert!(lines[1].starts_with("SET:") && lines[1].contains("\"value\":\"opus\""));
+        assert!(lines[2].starts_with("PROMPT:") && lines[2].contains("Queued prompt after close"));
+        drop(ag);
+        q_cleanup(acct, &key, &dir);
     }
 }
