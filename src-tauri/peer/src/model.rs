@@ -7,6 +7,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
@@ -365,6 +369,11 @@ pub struct Session {
     /// nothing the user queued is silently discarded. Empty once the next turn begins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub returned_queued: Vec<QueuedMessage>,
+    /// How many messages Codealong's outbox holds while this session waits on you to answer a
+    /// prompt (outbox.rs): a window refreshes `session_pending` when this changes so held messages
+    /// appear on the pending card without sending their text on every board.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub held_messages: u32,
     /// How its turn ended, as Jev read it (insights.rs, when `[decisions] sessions` is on) or as an
     /// agent tagged it (`codealong session tag`, tags.rs): `by` names the agent's session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -907,6 +916,7 @@ impl Session {
             queued_at: None,
             queued: Vec::new(),
             returned_queued: Vec::new(),
+            held_messages: 0,
             insight: None,
             finished: None,
             asks: false,

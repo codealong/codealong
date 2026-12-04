@@ -1,8 +1,8 @@
 // Approval prompts, plan reviews, and interactive question flows shown above SessionReply's composer.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { answerAhead } from '../ahead';
-import { dismissSuggestions, sessionPending } from '../api';
+import { answerAhead, answerHeldAhead } from '../ahead';
+import { dismissSuggestions, sessionDiscardHeld, sessionPending } from '../api';
 import { shortOf } from '../devices';
 import { answersDraft, onDraftChange, readAnswers, readDraft, writeDraft, writtenAnswers } from '../drafts';
 import { HARNESS_APP, sessionPlace } from '../harness';
@@ -11,10 +11,11 @@ import { REPLY_CHORDS } from '../menus';
 import { chordPressed, held } from '../platform';
 import { askedOf, calledOf, foldQuestions, showCall, useQuestionsFolded } from '../questionsBox';
 import { errorText } from '../report';
-import type { Answers, Pending, Question, Session, Suggestions } from '../types';
+import type { Answers, HeldMessage, Pending, Question, Session, Suggestions } from '../types';
 import { CodeBlock } from './CopyButton';
 import { ImagesFrom } from './DescriptionEditor';
 import { dialogUp } from './focusTrap';
+import { HeldMessages } from './HeldMessages';
 import { Markdown } from './Markdown';
 import { Button, cx, Icon, Rich } from './primitives';
 import { givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionPicks } from './QuestionList';
@@ -106,22 +107,64 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   const [pending, setPending] = useState<Pending | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [told, setNote] = useState<{ text: string; error: boolean } | null>(null);
+  const [discardedHeld, setDiscardedHeld] = useState<string[]>([]);
   const failed = useUnanswered(s);
   const note = told ?? (failed ? { text: failed.why, error: true } : null);
   // Asked again when its line changes too: what it asks can reach Codealong a moment after the
   // session says it waits (the plugin's hook, a background job's record), and the line says so.
   // And when it does something while it waits, which can leave its line as it was: a background
   // job's report lets out the question its transcript held back, and with it the questions can be
-  // answered here.
+  // answered here. `s.heldMessages` also triggers a refresh when Codealong's outbox holds or
+  // clears a message for this session.
   useEffect(() => {
     let live = true;
     sessionPending(s.key)
-      .then((p) => live && setPending(p))
+      .then((p) => {
+        if (!live) return;
+        setPending(p);
+        setDiscardedHeld([]);
+      })
       .catch(() => live && setPending(null));
     return () => {
       live = false;
     };
-  }, [s.key, s.statusSince, s.excerpt, s.lastActivity]);
+  }, [s.key, s.statusSince, s.excerpt, s.lastActivity, s.heldMessages]);
+
+  const heldList = (pending?.held ?? []).filter((m) => !discardedHeld.includes(m.id));
+
+  const discardHeld = (heldId: string) => {
+    if (busy) return;
+    setDiscardedHeld((prev) => (prev.includes(heldId) ? prev : [...prev, heldId]));
+    sessionDiscardHeld(s.key, heldId)
+      .then(() => {
+        setPending((cur) => (cur ? { ...cur, held: (cur.held ?? []).filter((m) => m.id !== heldId) } : cur));
+      })
+      .catch((e: unknown) => {
+        setDiscardedHeld((prev) => prev.filter((id) => id !== heldId));
+        setNote({ text: errorText(e), error: true });
+      });
+  };
+
+  const answerWithHeld = (heldId: string) => {
+    if (!pending || busy) return;
+    setBusy(true);
+    setNote(null);
+    sayUnanswered(s.key, null);
+    const since = s.statusSince ?? null;
+    void answerHeldAhead(s, pending.id, heldId)
+      .then((said) => {
+        writeDraft(answersDraft(s.key), '');
+        setNote({ text: said, error: false });
+        setPending(null);
+        onAnswered?.(said);
+      })
+      .catch((e: unknown) => {
+        const why = errorText(e);
+        setNote({ text: why, error: true });
+        sayUnanswered(s.key, { since, why });
+      })
+      .finally(() => setBusy(false));
+  };
 
   /** Answers the call; resolves with why that didn't go, or null once it did. A deny with
    *  `message` tells it what to do instead. One that lets it go on shows it working at once, so
@@ -222,7 +265,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     return (
       <div className={cx('ca-composer is-approval is-questions is-elsewhere', folded && 'is-folded')}>
         {folded ? (
-          <FoldedQuestions question={pending.questions[0].question} more={pending.questions.length - 1} onFold={fold} />
+          <FoldedQuestions question={pending.questions[0].question} more={pending.questions.length - 1} held={heldList.length} onFold={fold} />
         ) : (
           <>
             <div className="ca-approval-head">
@@ -231,6 +274,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
             </div>
             <SuggestionNote suggestions={picked} note={pickedNote} />
             <QuestionList questions={pending.questions} suggested={picked?.picks} why={picked?.why} />
+            <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
             <div className="ca-composer-foot">
               <span className="ca-composer-note" title={remoteWhere ? pending.cannot : undefined}>
                 {note?.text ?? remoteWhere}
@@ -258,6 +302,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
           </span>
         </div>
         {pending.input && pending.input !== pending.label && (pending.message ? <Plan session={s} text={pending.input} /> : <CodeBlock text={pending.input} className="ca-approval-input" />)}
+        <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
         {/* Why it can't be answered here is on the button that goes there (or the note on another device). */}
         <div className="ca-composer-foot">
           <span className="ca-composer-note" title={remoteWhere ? pending.cannot : undefined}>
@@ -288,9 +333,13 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     return (
       <Questions
         key={pending.id}
+        session={s}
         draft={answersDraft(s.key)}
         call={pending.id}
         questions={pending.questions}
+        held={heldList}
+        onUseHeld={pending.exiting || pending.dialog ? undefined : answerWithHeld}
+        onDiscardHeld={discardHeld}
         keys={keys}
         busy={busy}
         note={note}
@@ -345,6 +394,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
         )}
       </div>
       {pending.input && pending.input !== pending.label && (plan || message || moveTo ? <Plan session={s} text={pending.input} /> : <CodeBlock text={pending.input} className="ca-approval-input" />)}
+      <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
       <div className="ca-composer-foot">
         <span className={cx('ca-composer-note', (note?.error || (!note?.text && moveTo?.escalates)) && 'is-error')}>{busy ? 'Answering…' : (note?.text ?? says)}</span>
         <Button size="sm" kbd={['⌘', '⌫']} disabled={busy} title={denies} onClick={() => answer('deny')}>
@@ -403,7 +453,7 @@ function FoldQuestions({ folded, onFold }: { folded: boolean; onFold: (on: boole
 
 /** A box of questions minimized: the question showing, on one line, which shows the box again
  *  when clicked. */
-function FoldedQuestions({ question, more, onFold }: { question: string; more: number; onFold: (on: boolean) => void }) {
+function FoldedQuestions({ question, more, held = 0, onFold }: { question: string; more: number; held?: number; onFold: (on: boolean) => void }) {
   return (
     <div className="ca-approval-head">
       <button type="button" className="ca-approval-folded" title={question} onClick={() => onFold(false)}>
@@ -411,6 +461,7 @@ function FoldedQuestions({ question, more, onFold }: { question: string; more: n
           <Rich text={question} now={0} />
         </span>
         {more > 0 && <span className="ca-approval-folded-more">+{more} more</span>}
+        {held > 0 && <span className="ca-approval-folded-more">{held} held</span>}
       </button>
       <FoldQuestions folded onFold={onFold} />
     </div>
@@ -418,7 +469,11 @@ function FoldedQuestions({ question, more, onFold }: { question: string; more: n
 }
 
 interface QuestionsProps {
+  session: Session;
   questions: Question[];
+  held: HeldMessage[];
+  onUseHeld?: (heldId: string) => void;
+  onDiscardHeld: (heldId: string) => void;
   /** ⌘⏎ answers, where the keyboard is the way in (the waiting window). */
   keys?: boolean;
   busy: boolean;
@@ -454,7 +509,7 @@ interface QuestionsProps {
 
 /** Questions a session asks you (Claude Code's AskUserQuestion), answered as `QuestionSteps`
  *  has you answer them; your picks go back as its answer. */
-function Questions({ questions, draft, call, keys, busy, note, given, onAnswer, onDecline, exiting = false, dialog = false, form, suggested, onDismissSuggested, folded, onFold }: QuestionsProps) {
+function Questions({ session, questions, held, onUseHeld, onDiscardHeld, draft, call, keys, busy, note, given, onAnswer, onDecline, exiting = false, dialog = false, form, suggested, onDismissSuggested, folded, onFold }: QuestionsProps) {
   // Your picks and words as you left them, in this window or another, on the question you were
   // on. Kept as they change, they're as new as an answer that didn't go or newer, which has them
   // only where nothing was kept (storage turned down, or the suggested picks sent untouched).
@@ -521,7 +576,7 @@ function Questions({ questions, draft, call, keys, busy, note, given, onAnswer, 
   if (folded)
     return (
       <div className="ca-composer is-approval is-questions is-folded">
-        <FoldedQuestions question={q.question} more={questions.length - 1} onFold={onFold} />
+        <FoldedQuestions question={q.question} more={questions.length - 1} held={held.length} onFold={onFold} />
       </div>
     );
   // The foot is its buttons, and what's happening or went wrong: what Decline does is on it.
@@ -543,6 +598,7 @@ function Questions({ questions, draft, call, keys, busy, note, given, onAnswer, 
         onAnswer={() => answerRef.current(true)}
       />
       {suggesting && <SuggestionNote suggestions={suggested} note={pickNote} />}
+      <HeldMessages session={session} held={held} busy={busy} onUseAsAnswer={onUseHeld} onDiscard={onDiscardHeld} />
       <div className="ca-composer-foot">
         <span className={cx('ca-composer-note', note?.error && 'is-error')}>{busy ? 'Answering…' : note?.text}</span>
         <Button

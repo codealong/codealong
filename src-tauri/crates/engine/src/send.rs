@@ -469,6 +469,27 @@ impl<'a> Message<'a> {
     }
 }
 
+/// Formats `text` with the byline `sender` gets (side conversation, agent, or Codealong) and
+/// expands any attachments, for delivering it as the answer to an open question prompt.
+pub(crate) fn format_for_question(board: &Board, text: &str, sender: &Sender) -> String {
+    let raw = match sender {
+        Sender::Agent(from) | Sender::AgentFyi(from) => {
+            let b = byline(board, from.as_deref(), sender.is_fyi());
+            format!("{}\n\n{}", b.intro, text.trim())
+        }
+        Sender::Side(side) => {
+            let intro = match side.as_deref().filter(|id| !id.is_empty()) {
+                Some(id) => format!("{FROM_ITS_SIDE} (side {id})"),
+                None => FROM_ITS_SIDE.into(),
+            };
+            format!("{intro}\n\n{}", text.trim())
+        }
+        Sender::Codealong => by_codealong(text),
+        _ => text.trim().to_string(),
+    };
+    attachments::expand(&raw, Style::Path)
+}
+
 /// Whether `helper` is still a helper of `parent` on the board and was started as one by a start
 /// that said which session it made (`origins::Store::known_helper_of`), following any move of the
 /// session that started it (`origins::Store::follow_move`). One found only by matching its start to
@@ -963,6 +984,13 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
         // Its adapter has no shell of its own to hand a command to: the agent would get the words.
         if for_its_shell {
             bail!("Codealong runs {} itself, with no shell of its own to run a command that starts with ! in, so nothing was sent.", quoted(&session.title));
+        }
+        // An agent's or side conversation's message to a hosted session waiting on its user would
+        // sit silently behind the blocked turn in ACP's queue instead of being held in the outbox
+        // and surfaced on the pending card. Side messages on an open question are already resolved
+        // before reaching here (actions/prompts.rs).
+        if msg.from_agent() {
+            ensure_not_waiting(session, sender)?;
         }
         // Codealong runs it: the prompt goes in over its adapter — into the running turn when
         // asked with Send now and the adapter supports steering, otherwise after the running turn
@@ -2709,5 +2737,43 @@ mod tests {
         // Human sends are never gated.
         assert!(check_send_exhausted(&board, &cfg, &stopped, &Sender::You, now).unwrap().is_none());
         assert!(check_send_exhausted(&board, &cfg, &hosted, &Sender::You, now).unwrap().is_none());
+    }
+
+    #[test]
+    fn format_for_question_preserves_side_agent_and_codealong_bylines() {
+        let sender_session = Session { title: "Security review".into(), ..Session::new(Harness::Claude, "claude", "rev") };
+        let board = board_with(sender_session.clone());
+
+        let side = format_for_question(&board, "Use rationale only.", &Sender::Side(Some("1790-1".into())));
+        assert_eq!(from_an_agent(&side), Some("Use rationale only."));
+        assert_eq!(sender_of(&side), Some("Side conversation"));
+        assert_eq!(sender_side_of(&side), Some("1790-1"));
+
+        let agent = format_for_question(&board, "Check DLP notes.", &Sender::Agent(Some(sender_session.key.clone())));
+        assert_eq!(from_an_agent(&agent), Some("Check DLP notes."));
+        assert_eq!(sender_of(&agent), Some("Security review"));
+        assert_eq!(sender_key_of(&agent), Some(sender_session.key.as_str()));
+
+        let ca = format_for_question(&board, "PR merged.", &Sender::Codealong);
+        assert_eq!(from_codealong(&ca), Some("PR merged."));
+    }
+
+    #[test]
+    fn agent_and_side_sends_wait_on_hosted_sessions_blocked_at_a_prompt() {
+        let mut s = Session { title: "Mortenson email".into(), live: true, hosted: true, status: Status::Needs, need: Some(crate::model::Need::Question), ..Session::new(Harness::Claude, "claude", "h1") };
+        let board = board_with(s.clone());
+        let mut cfg = Config::default();
+        cfg.accounts.push(AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+
+        for sender in [Sender::Agent(None), Sender::Side(Some("side-1".into()))] {
+            let err = send_from(None, || board.clone(), &cfg, &s.key, "Rationale only", sender, false).unwrap_err();
+            assert!(err.is::<WaitsOnItsUser>(), "expected WaitsOnItsUser for hosted waiting session, got: {err:#}");
+        }
+
+        // Also holds on hosted tool approvals (`Need::Approval`).
+        s.need = Some(crate::model::Need::Approval);
+        let board_approval = board_with(s.clone());
+        let err = send_from(None, || board_approval.clone(), &cfg, &s.key, "FYI", Sender::Side(Some("side-1".into())), false).unwrap_err();
+        assert!(err.is::<WaitsOnItsUser>(), "expected WaitsOnItsUser for hosted approval, got: {err:#}");
     }
 }

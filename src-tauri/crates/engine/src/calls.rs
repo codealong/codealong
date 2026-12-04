@@ -469,6 +469,18 @@ calls! {
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_UNQUEUE, &key, actions::params::Steer { id, ..Default::default() })?)
     }
 
+    /// Discards a message held in Codealong's outbox while a session waits on its user.
+    fn session_discard_held(c, key: String, id: String) -> Result<String, String> {
+        let said = actions::run(&c.engine, &c.peers, api::SESSION_DISCARD_HELD, &key, actions::params::DiscardHeld { id, ..Default::default() })?;
+        Ok(said.as_str().unwrap_or_default().to_string())
+    }
+
+    /// Answers an open question (`pending_id`) with a message held in Codealong's outbox (`held_id`).
+    fn session_use_held(c, key: String, pending_id: String, held_id: String) -> Result<String, String> {
+        let said = actions::run(&c.engine, &c.peers, api::SESSION_USE_HELD, &key, actions::params::UseHeld { pending_id, held_id, ..Default::default() })?;
+        Ok(said.as_str().unwrap_or_default().to_string())
+    }
+
     /// Acknowledges returned queued message ids already restored into the session's reply box.
     fn session_ack_returned(c, key: String, ids: Vec<String>) -> Result<(), String> {
         actions::run(&c.engine, &c.peers, api::SESSION_ACK_RETURNED, &key, actions::params::AckReturned { ids, ..Default::default() })?;

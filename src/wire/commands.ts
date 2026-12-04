@@ -94,6 +94,7 @@ export interface ServerCommands {
   session_ack_returned: { args: { key: string; ids: Array<string> }; result: void };
   session_answer: { args: { key: string; id: string; answer: Answer; answers?: JsonValue | null; message?: string | null }; result: string };
   session_cancel: { args: { key: string }; result: string };
+  session_discard_held: { args: { key: string; id: string }; result: string };
   session_done: { args: { key: string; stop: boolean; endHelpers: Array<string>; keepHelpers: Array<string> }; result: DoneOutcome };
   session_newer: { args: { key: string; after: number }; result: TranscriptPage<TranscriptItem> };
   session_page: { args: { key: string; before?: number | null }; result: TranscriptPage<TranscriptItem> };
@@ -106,6 +107,7 @@ export interface ServerCommands {
   session_task_stop: { args: { key: string; id: string }; result: string };
   session_tokens: { args: { key: string }; result: SessionSpent };
   session_unqueue: { args: { key: string; id: string }; result: Unqueued };
+  session_use_held: { args: { key: string; pendingId: string; heldId: string }; result: string };
   session_way: { args: { key: string }; result: Way | null };
   set_decision_key: { args: { provider: string; key: string }; result: void };
   set_device_color: { args: { key: string; color?: string | null }; result: void };

@@ -34,7 +34,7 @@
 // the thread.
 
 import { useSyncExternalStore } from 'react';
-import { archiveSession, asideSessions, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, snoozeReviews, snoozeSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
+import { archiveSession, asideSessions, emitAhead, labelSessions, markSeen, markUnread, mergePr, onAhead, quietSessions, raiseSessions, renameSession, resumeSession, reviewPr, sendToSession, sessionAnswer, sessionDone, sessionSteer, sessionUnqueue, sessionUseHeld, snoozeReviews, snoozeSessions, windowLabel, type Done, type HelpersChosen, type MergeDone } from './api';
 import { readDraft, restoreDraft } from './drafts';
 import { nameShown } from './harness';
 import { stuckMidTurn } from './lanes';
@@ -490,6 +490,24 @@ export function answerAhead(s: Session, id: string, answer: 'allow' | 'deny' | '
   const a = made({ kind: 'answer', key: s.key, since: s.statusSince ?? null });
   put(a, true);
   return sessionAnswer(s.key, id, answer, answers, message).then(
+    (said) => {
+      answered(a.id, null);
+      return said;
+    },
+    (e: unknown) => {
+      drop(a.id, true);
+      throw e;
+    },
+  );
+}
+
+/** Answers an open question (`pendingId`) using a message held in Codealong's outbox (`heldId`),
+ *  showing the session working at once across windows as `answerAhead` does. */
+export function answerHeldAhead(s: Session, pendingId: string, heldId: string): Promise<string> {
+  if (s.status !== 'needs' || s.asks) return sessionUseHeld(s.key, pendingId, heldId);
+  const a = made({ kind: 'answer', key: s.key, since: s.statusSince ?? null });
+  put(a, true);
+  return sessionUseHeld(s.key, pendingId, heldId).then(
     (said) => {
       answered(a.id, null);
       return said;

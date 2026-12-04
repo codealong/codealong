@@ -433,6 +433,7 @@ impl Engine {
             crate::claude::asks::overlay(s);
             crate::terminal::overlay(s);
             crate::agentmove::overlay(s);
+            crate::outbox::overlay(s);
         }
         out
     }

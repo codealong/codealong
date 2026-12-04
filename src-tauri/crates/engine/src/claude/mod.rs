@@ -345,6 +345,7 @@ impl crate::harness::Adapter for ClaudeCode {
                 exiting: false,
                 dialog: false,
                 move_to: None,
+                held: Vec::new(),
             });
         }
         // Another session's message it holds for you: its dialog comes before any call made
@@ -367,7 +368,7 @@ impl crate::harness::Adapter for ClaudeCode {
         // Not every prompt has "Yes, and always allow" as its second choice, and a 2 pressed at
         // one without it is something else, so Always isn't offered in a terminal.
         let plan = call.text == PLAN;
-        Some(crate::harness::Pending { id: call.id.clone().unwrap_or_default(), label: call.text, input: call.input, cannot, always: false, no_once: false, plan, message: false, from_key: None, always_rule: None, questions: Vec::new(), terminal: None, exiting: false, dialog: false, move_to: None })
+        Some(crate::harness::Pending { id: call.id.clone().unwrap_or_default(), label: call.text, input: call.input, cannot, plan, ..Default::default() })
     }
 
     /// A held message denied is dropped while the turn goes on (held.rs), an exit's question
