@@ -95,6 +95,12 @@ describe('a dashboard as the view shows it', () => {
     expect(linkOf('javascript:alert(1)')).toBeNull();
   });
 
+  it('reads a PR’s page on GitHub as the PR, so a row shows its chip', () => {
+    expect(linkOf('https://github.com/northwind/api/pull/42')).toEqual({ kind: 'pr', repo: 'northwind/api', number: 42, url: 'https://github.com/northwind/api/pull/42' });
+    expect(linkOf('https://github.com/northwind/api/pull/42/files')).toEqual({ kind: 'pr', repo: 'northwind/api', number: 42, url: 'https://github.com/northwind/api/pull/42/files' });
+    expect(linkOf('https://github.com/northwind/api/issues/42')).toEqual({ kind: 'url', url: 'https://github.com/northwind/api/issues/42' });
+  });
+
   it('shows a web link in a row as the icon of where it goes', () => {
     expect(urlIcon('https://github.com/northwind/compliance/blob/main/procedures/access-review.md')).toBe('file-text');
     expect(urlIcon('https://github.com/northwind/compliance/tree/main/procedures')).toBe('file-text');

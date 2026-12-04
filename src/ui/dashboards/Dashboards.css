@@ -24,12 +24,14 @@
 
 /* A section: a card, its head saying what it is, its foot where it's from and when it was
    written. Its menu, the same on every card, shows when the card is hovered or has focus. */
-.ca-dash-sec { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); display: flex; flex-direction: column; min-width: 0; overflow: hidden; container: dashsec / inline-size; }
+.ca-dash-sec { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); display: flex; flex-direction: column; min-width: 0; overflow: hidden; container: dashsec / inline-size; }
 .ca-dash-sec.is-stale { border-style: dashed; }
 .ca-dash-sec-head { display: flex; align-items: center; gap: var(--space-2); padding: 8px var(--space-2) 8px var(--space-3); border-bottom: 1px solid var(--line); min-height: 36px; box-sizing: border-box; }
 .ca-dash-sec-title { font: var(--type-heading-sm); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ca-dash-sec-count { font: var(--type-meta); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ca-dash-sec-menu { margin-left: auto; opacity: 0; transition: opacity var(--dur-fast) ease-out; }
+/* A card with no head (headline numbers) has its menu over its top right corner. */
+.ca-dash-sec-menu.is-floating { position: absolute; top: var(--space-1); right: var(--space-1); background: var(--surface); }
 .ca-dash-sec:hover .ca-dash-sec-menu,
 .ca-dash-sec:focus-within .ca-dash-sec-menu { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
@@ -120,7 +122,10 @@ button.ca-dash-stat:hover { background: var(--surface-hover); }
 .ca-dash-links { display: flex; flex-wrap: wrap; gap: var(--space-1) 10px; font: var(--type-meta); min-width: 0; }
 /* In a row, a link is its icon or its mark (Sections.tsx `DashLinkView`), what it goes to said on
    hover; a PR keeps its chip. */
-.ca-dash-links.is-icons { flex-wrap: nowrap; align-items: center; gap: 2px; }
+.ca-dash-links.is-icons { align-items: center; gap: 2px; }
+/* A row shows three links at most (its panel has the rest), so they stay on its line; a feed entry
+   shows all of its own, so they wrap. */
+.ca-dash-item-end .ca-dash-links.is-icons { flex-wrap: nowrap; }
 .ca-dash-links.is-icons .ca-md-a:has(> .ca-dash-linkicon),
 .ca-dash-links.is-icons .ca-sesslink,
 .ca-dash-links.is-icons .ca-todolink { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: var(--radius-sm); color: var(--ink-3); text-decoration: none; }

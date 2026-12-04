@@ -5,6 +5,7 @@
 
 import { daysUntil, dueDate } from '../due';
 import { ago } from '../format';
+import { prRefOf } from '../prLinks';
 import type { DashContent, Dashboard, DashGroupBy, DashItem, DashSection, DashSeverity, DashStat, DashStatus, DashTone, DashWidth, DashWriter } from '../types';
 
 /** The columns of a dashboard's grid, which each section's width is a share of. */
@@ -159,12 +160,15 @@ export function sparkPoints(values: number[], w: number, h: number, pad = 2): st
   return values.map((v, i) => `${(pad + i * step).toFixed(1)},${(h - pad - ((v - min) / span) * (h - 2 * pad)).toFixed(1)}`).join(' ');
 }
 
-/** A link as a dashboard writes it, read. */
+/** A link as a dashboard writes it, read. A PR's page on GitHub is the PR, as `pr:` is. */
 export type DashLink = { kind: 'url'; url: string } | { kind: 'pr'; repo: string; number: number; url: string } | { kind: 'session'; key: string } | { kind: 'todo'; id: string };
 
 export function linkOf(text: string): DashLink | null {
   const t = text.trim();
-  if (/^https?:\/\/\S+$/.test(t)) return { kind: 'url', url: t };
+  if (/^https?:\/\/\S+$/.test(t)) {
+    const ref = prRefOf(t);
+    return ref ? { kind: 'pr', repo: ref.slug, number: ref.number, url: t } : { kind: 'url', url: t };
+  }
   const pr = /^pr:([^/\s]+\/[^#\s]+)#(\d+)$/.exec(t);
   if (pr) return { kind: 'pr', repo: pr[1], number: Number(pr[2]), url: `https://github.com/${pr[1]}/pull/${pr[2]}` };
   const session = /^session:(\S+)$/.exec(t);
