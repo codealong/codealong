@@ -6183,6 +6183,12 @@ asOf: number | null,
  */
 note?: string | null, };
 
+export type SignedInAs = { email?: string, 
+/**
+ * The provider's id for it.
+ */
+organization?: string, organizationName?: string, };
+
 export type SignedOut = { 
 /**
  * When the turn ended.
@@ -7306,7 +7312,13 @@ rateLimited?: boolean,
  * and nothing turns it off (no `disabled_reason`, such as `out_of_credits`). None where the
  * read doesn't say. Absent from machines of older builds.
  */
-extraUsable?: boolean | null, };
+extraUsable?: boolean | null, 
+/**
+ * Who it's signed in as, as its files say (the engine's signin.rs): what tells the same
+ * subscription on two machines from another, whatever each calls the account. None where its
+ * harness doesn't say, and from machines of older builds.
+ */
+signedInAs?: SignedInAs, };
 
 export type Verdict = "approve" | "comment" | "request-changes";
 

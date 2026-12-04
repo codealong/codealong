@@ -129,7 +129,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ServerCmd,
     },
-    /// The configured accounts: harness, sign-in, with --usage how much of each plan limit is used, and with --groups the configured routing groups (`--account <group>`).
+    /// The configured accounts: harness, sign-in, with --usage how much of each plan limit is used, with --groups the configured routing groups (`--account <group>`), and with --devices the accounts on your other Macs.
     Accounts {
         /// Read plan usage: from Codealong's server when it runs, else one call per Claude account. Don't loop it; the usage endpoint rate-limits.
         #[arg(long)]
@@ -137,6 +137,9 @@ enum Cmd {
         /// List the configured routing groups (`[[routing.groups]]`): strategy, members, boundary flag, which projects default to each, and what each group would pick now.
         #[arg(long)]
         groups: bool,
+        /// List the accounts on your other Macs (Settings › Devices) instead, as they last said: each Mac's name for it, its harness and plan, whether it's signed in there, and who as where its harness says. Each Mac signs in for itself; an account is the same subscription as one here when it's signed in as the same person in the same organization.
+        #[arg(long, conflicts_with_all = ["usage", "groups"])]
+        devices: bool,
     },
     /// One account: which subscription the session running this command is signed in to (`check`), for a repository's guard hook or a script deciding what the agent may reach.
     Account {
@@ -1039,7 +1042,8 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
     match cmd {
         Cmd::Status => status(c, json),
         Cmd::Server { cmd } => server_cmd(cmd, json),
-        Cmd::Accounts { usage, groups } => accounts(c, usage, groups, json),
+        Cmd::Accounts { devices: true, .. } => accounts_on_devices(json),
+        Cmd::Accounts { usage, groups, .. } => accounts(c, usage, groups, json),
         Cmd::Account { cmd: AccountCmd::Check { group } } => std::process::exit(account_check(group.as_deref(), json)),
         Cmd::Mcp { service, tools } => mcp(c, service.as_deref(), tools, json),
         Cmd::Tokens { days, account, by } => tokens(c, days, account.as_deref(), by, json),

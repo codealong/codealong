@@ -1,12 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { ACCOUNT_HARNESSES, HARNESSES } from '../harness';
 import type { FoundAccount } from '../types';
-import { accountStartPlaces, canSignIn, chromeTagTone, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, offersBrowserProfile, placeName, signedOutNote, startPlaceOf, startPlaces } from './AccountsSection';
+import { accountStartPlaces, canSignIn, chromeTagTone, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, offersBrowserProfile, placeName, signedOutNote, startPlaceOf, startPlaces, suggestAccount } from './AccountsSection';
 
 describe('ACCOUNT_HARNESSES', () => {
   it('excludes Aside browser integration from coding-subscription accounts', () => {
     expect(HARNESSES).toContain('aside');
     expect(ACCOUNT_HARNESSES).not.toContain('aside');
+  });
+});
+
+describe('suggestAccount', () => {
+  const taken = [{ name: 'claude', harness: 'claude' as const, home: '~/.claude', command: 'claude' }];
+
+  it('suggests the next free name, with its own folder and command', () => {
+    expect(suggestAccount('claude', taken)).toMatchObject({ name: 'claude2', home: '~/.claude2', command: 'CLAUDE_CONFIG_DIR=~/.claude2 claude' });
+  });
+
+  it('takes the name another Mac has it by when that’s free here, and the next free one when it isn’t', () => {
+    expect(suggestAccount('codex', taken, 'codex-work')).toMatchObject({ name: 'codex-work', home: '~/.codex-work', command: 'CODEX_HOME=~/.codex-work codex' });
+    expect(suggestAccount('claude', taken, 'claude')).toMatchObject({ name: 'claude2', home: '~/.claude2' });
   });
 });
 

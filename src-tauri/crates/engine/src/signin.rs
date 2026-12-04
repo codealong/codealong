@@ -16,7 +16,8 @@
 //!
 //! The cache is the process's: the server's, which every command asks while it runs, and which
 //! the engine keeps warm for the accounts in boundary groups (`Engine::read_sign_ins`), so a hook
-//! rarely waits on the provider.
+//! rarely waits on the provider. The engine reads every other account's from its files alone, for
+//! your other devices (`SignInPoll`).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -91,6 +92,12 @@ pub struct SignIn {
 }
 
 impl SignIn {
+    /// Who it says, for your other devices; none when it says no one.
+    pub fn signed_in_as(&self) -> Option<crate::model::SignedInAs> {
+        let who = crate::model::SignedInAs { email: self.email.clone(), organization: self.organization.clone(), organization_name: self.organization_name.clone() };
+        (who != crate::model::SignedInAs::default()).then_some(who)
+    }
+
     fn of(account: &AccountCfg, said: &Said, verified: bool, as_of: i64, note: Option<String>) -> SignIn {
         SignIn {
             account: account.name.clone(),
@@ -221,9 +228,11 @@ fn current_from(account: &AccountCfg, local: &Local, same: Option<Kept>, now: i6
     }
 }
 
-/// The sign-ins of the accounts in boundary groups, which the engine keeps fresh off its thread
-/// every `POLL_EVERY` (`Ask::Warm`), for the board (Settings says a member whose sign-in no longer
-/// qualifies) and so a guard hook's check rarely waits on a provider.
+/// Every account's sign-in, which the engine reads off its thread every `POLL_EVERY`: the boundary
+/// groups' members' asked of their providers when getting old (`Ask::Warm`), for the board
+/// (Settings says a member whose sign-in no longer qualifies) and so a guard hook's check rarely
+/// waits on a provider; the rest from their files only (`Ask::Never`), for your other devices to
+/// tell the same subscription there from another (`Usage::signed_in_as`).
 #[derive(Default)]
 pub struct SignInPoll {
     list: Vec<SignIn>,
@@ -231,17 +240,18 @@ pub struct SignInPoll {
     last: Option<std::time::Instant>,
 }
 
-/// How often the engine reads the boundary members' sign-ins.
+/// How often the engine reads the accounts' sign-ins.
 pub const POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(120);
 
 impl SignInPoll {
-    /// The accounts to read now: every boundary group's members that are on, once `POLL_EVERY`
-    /// has passed since the last read began, and none while one is out. Marks a read out.
-    pub fn due(&mut self, cfg: &crate::config::Config, now: std::time::Instant) -> Vec<AccountCfg> {
+    /// The accounts to read now, with how far to ask: every one that's on, once `POLL_EVERY` has
+    /// passed since the last read began, and none while one is out. Marks a read out.
+    pub fn due(&mut self, cfg: &crate::config::Config, now: std::time::Instant) -> Vec<(AccountCfg, Ask)> {
         if self.running || self.last.is_some_and(|t| now.duration_since(t) < POLL_EVERY) {
             return Vec::new();
         }
-        let asks: Vec<AccountCfg> = cfg.accounts.iter().filter(|a| !a.disabled && crate::boundary::group_of(cfg, &a.name).is_some()).cloned().collect();
+        let ask = |a: &AccountCfg| if crate::boundary::group_of(cfg, &a.name).is_some() { Ask::Warm } else { Ask::Never };
+        let asks: Vec<(AccountCfg, Ask)> = cfg.accounts.iter().filter(|a| !a.disabled).map(|a| (a.clone(), ask(a))).collect();
         if !asks.is_empty() {
             self.running = true;
             self.last = Some(now);
@@ -256,16 +266,16 @@ impl SignInPoll {
         self.running = false;
         let Some(list) = list else { return false };
         // Times move on every read: only what's said counts as a change.
-        let said = |l: &[SignIn]| l.iter().map(|s| (s.account.clone(), s.organization.clone(), s.plan.clone(), s.commercial, s.verified)).collect::<Vec<_>>();
+        let said = |l: &[SignIn]| l.iter().map(|s| (s.account.clone(), s.email.clone(), s.organization.clone(), s.organization_name.clone(), s.plan.clone(), s.commercial, s.verified)).collect::<Vec<_>>();
         let changed = said(&list) != said(&self.list);
         self.list = list;
         changed
     }
 
-    /// The members' sign-ins, for the board, in config order; none for an account no boundary
-    /// lists any more.
+    /// The accounts' sign-ins, for the board, in config order; none for an account that's gone or
+    /// turned off since.
     pub fn list(&self, cfg: &crate::config::Config) -> Vec<SignIn> {
-        self.list.iter().filter(|s| crate::boundary::group_of(cfg, &s.account).is_some()).cloned().collect()
+        self.list.iter().filter(|s| cfg.accounts.iter().any(|a| a.name == s.account && !a.disabled)).cloned().collect()
     }
 }
 
@@ -378,22 +388,25 @@ mod tests {
     }
 
     #[test]
-    fn only_boundary_members_are_polled_every_two_minutes() {
+    fn every_account_is_read_every_two_minutes_and_only_boundary_members_asked_of_their_provider() {
         use crate::config::{Config, GroupMemberCfg, RoutingGroupCfg};
-        let mut cfg = Config { accounts: vec![account("inside"), account("outside")], ..Config::default() };
+        let off = AccountCfg { disabled: true, ..account("off") };
+        let mut cfg = Config { accounts: vec![account("inside"), account("outside"), off], ..Config::default() };
         cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), boundary: true, members: vec![GroupMemberCfg { account: "inside".into(), model: String::new(), effort: String::new() }], ..RoutingGroupCfg::default() }];
         let mut poll = SignInPoll::default();
         let t0 = std::time::Instant::now();
-        let names = |v: Vec<AccountCfg>| v.into_iter().map(|a| a.name).collect::<Vec<_>>();
-        assert_eq!(names(poll.due(&cfg, t0)), ["inside"]);
+        let asked = |v: Vec<(AccountCfg, Ask)>| v.into_iter().map(|(a, ask)| (a.name, ask)).collect::<Vec<_>>();
+        assert_eq!(asked(poll.due(&cfg, t0)), [("inside".to_string(), Ask::Warm), ("outside".to_string(), Ask::Never)], "one turned off isn't read");
         assert!(poll.due(&cfg, t0).is_empty(), "nothing while a read is out");
         let read = SignIn { account: "inside".into(), commercial: true, verified: true, ..SignIn::default() };
         assert!(poll.on_read(Some(vec![read.clone()])));
-        assert!(!poll.on_read(Some(vec![SignIn { as_of: Some(5), ..read }])), "a later time alone is no change");
+        assert!(!poll.on_read(Some(vec![SignIn { as_of: Some(5), ..read.clone() }])), "a later time alone is no change");
+        assert!(poll.on_read(Some(vec![SignIn { email: Some("ada@example.com".into()), ..read }])), "another person is");
         assert!(poll.due(&cfg, t0 + POLL_EVERY / 2).is_empty());
-        assert_eq!(poll.due(&cfg, t0 + POLL_EVERY).len(), 1);
-        cfg.routing.groups.clear();
-        assert!(poll.list(&cfg).is_empty(), "no boundary lists it any more");
+        assert_eq!(poll.due(&cfg, t0 + POLL_EVERY).len(), 2);
+        assert_eq!(poll.list(&cfg).len(), 1);
+        cfg.accounts.retain(|a| a.name != "inside");
+        assert!(poll.list(&cfg).is_empty(), "an account that's gone leaves the board");
     }
 
     #[test]

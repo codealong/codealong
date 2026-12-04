@@ -596,10 +596,12 @@ fn usage(c: &Cast) -> Vec<Usage> {
         .iter()
         .map(|a| {
             let read = |plan: &str, meters: Vec<Meter>| Usage { plan: Some(plan.into()), meters, as_of: Some(c.ago(1)), loading: false, ..crate::usage::loading(a) };
+            // Who it's signed in as, as accounts() has it: the person, in a team's organization or a personal one.
+            let as_ = |u: Usage, org: &str| Usage { signed_in_as: Some(crate::model::SignedInAs { email: Some(format!("sam@{org}.example")), organization: Some(format!("org-{org}")), organization_name: None }), ..u };
             match a.name.as_str() {
-                "claude" => read("Max 20x", vec![session(100.0), week(63.0), meter("model:fable", "Fable", "Weekly, Fable only", 81.0, 3 * DAY, Some("Fable"))]),
-                "claude2" => read("Team", vec![session(12.0), week(30.0)]),
-                "codex" => read("Pro", vec![session(71.0), week(94.0)]),
+                "claude" => as_(read("Max 20x", vec![session(100.0), week(63.0), meter("model:fable", "Fable", "Weekly, Fable only", 81.0, 3 * DAY, Some("Fable"))]), "home"),
+                "claude2" => as_(read("Team", vec![session(12.0), week(30.0)]), "northwind"),
+                "codex" => as_(read("Pro", vec![session(71.0), week(94.0)]), "home"),
                 "cursor" => read("Pro", vec![meter("month", "Month", "Monthly", 38.0, 12 * DAY, None)]),
                 "antigravity" => crate::usage::loading(a),
                 _ => crate::usage::none(a, "Its harness keeps no limits Codealong can read."),

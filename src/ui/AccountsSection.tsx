@@ -6,15 +6,19 @@
 // account can give it what you set up in another of its harness's (its settings, instructions and
 // skills: harness.rs `copy_settings`), and put Codealong in it too (install.rs: the plugin in Claude
 // Code, the skill elsewhere), as Settings › Agents does; that page is where each account's plugin or
-// skill shows.
+// skill shows. With Devices on, each card says how the account stands on your other Macs, and the
+// ones only they have are listed to add here (AccountDevices.tsx).
 
 import { useEffect, useState } from 'react';
 import { installCliTask } from '../agentTasks';
 import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, foundAccounts, getAccounts, installAgents, openUrl, saveAccounts, setupChrome, signIn, stopTraining } from '../api';
+import { accountMacs } from '../deviceAccounts';
 import { agoPhrase } from '../format';
 import { ACCOUNT_HARNESSES, HARNESS_WORD } from '../harness';
 import { afterStop, flagged, readNote, trainingOf, trainingTag } from '../training';
 import type { AccountCfg, AccountInfo, ChromeProfile, ChromeSetupKind, ChromeStatus, FoundAccount, Harness, Mcp, StartPlace, Training, Usage } from '../types';
+import { useDevices } from '../useDevices';
+import { AccountOnMacs, OnOtherMacs } from './AccountDevices';
 import { browserWord, ChromeProfileSelect, findChromeProfile, parseBrowserWanted } from './PreviewBits';
 import { Button, CheckBox, Chip, cx, Icon, Rich, Seg } from './primitives';
 import { asOfPhrase, UsageMeter } from './StatusBar';
@@ -237,13 +241,14 @@ export function copySources(harness: Harness, accounts: AccountInfo[]): AccountI
 }
 
 /** The next free `claude2`, `claude3`… with its own folder. */
-export function suggestAccount(harness: Harness, taken: AccountCfg[]): Omit<Draft, 'original' | 'touched' | 'copyFrom'> {
+export function suggestAccount(harness: Harness, taken: AccountCfg[], wanted?: string): Omit<Draft, 'original' | 'touched' | 'copyFrom'> {
   const names = new Set(taken.map((a) => a.name));
   const homes = new Set(taken.map((a) => a.home.replace(/\/$/, '')));
+  const free = (name: string) => !names.has(name) && !homes.has(defaultsFor(harness, name).home);
   let n = 1;
   const nameFor = (i: number) => (i === 1 ? harness : `${harness}${i}`);
-  while (names.has(nameFor(n)) || homes.has(defaultsFor(harness, nameFor(n)).home)) n++;
-  const name = nameFor(n);
+  while (!free(nameFor(n))) n++;
+  const name = wanted && free(wanted) ? wanted : nameFor(n);
   return { harness, name, start: null, monthly: '', perToken: false, usageCap: '', chromeProfile: '', ...defaultsFor(harness, name) };
 }
 
@@ -379,6 +384,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
   const [withSkill, setWithSkill] = useState(true);
   // Chrome's profiles, for where an account's pages open: none until read, or where Chrome isn't.
   const [profiles, setProfiles] = useState<ChromeProfile[]>([]);
+  const macs = accountMacs(useDevices());
 
   const load = () => {
     // Looking for accounts reads a few folders and asks the keychain; it can come after the list.
@@ -448,18 +454,19 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
     if (await save([...accounts, toCfg(f)])) await installSkill(f.name);
   };
 
-  /** A new account of `harness`'s form, taking the first account of it Codealong can copy from. */
-  const newDraft = (harness: Harness): Draft => ({
+  /** A new account of `harness`'s form, called `name` where that's free, taking the first account
+   *  of it Codealong can copy from. */
+  const newDraft = (harness: Harness, name?: string): Draft => ({
     original: null,
     touched: { home: false, command: false },
     copyFrom: copySources(harness, accounts ?? [])[0]?.name ?? null,
-    ...suggestAccount(harness, accounts ?? []),
+    ...suggestAccount(harness, accounts ?? [], name),
   });
 
-  const startAdd = (harness: Harness) => {
+  const startAdd = (harness: Harness, name?: string) => {
     setError(null);
     setRemoving(null);
-    setDraft(newDraft(harness));
+    setDraft(newDraft(harness, name));
   };
 
   const startEdit = (a: AccountInfo) => {
@@ -770,6 +777,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
                   <dd>{placeName(startPlaceOf(a.harness, a.home, a.start, accountStartPlaces(a)) ?? accountStartPlaces(a)[0], terminal)}</dd>
                 </>
               )}
+              <AccountOnMacs mine={u ?? { account: a.name, harness: a.harness }} macs={macs} now={now} />
               {servers && (
                 <>
                   <dt>MCP servers</dt>
@@ -881,6 +889,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
           {skillBox('Install the Codealong skill in accounts you add')}
         </section>
       )}
+      {!draft && accounts !== null && <OnOtherMacs here={accounts.map((a) => usage.find((x) => x.account === a.name) ?? { account: a.name, harness: a.harness })} macs={macs} now={now} busy={busy} onAdd={(u) => startAdd(u.harness, u.account)} />}
       {!draft && accounts !== null && (
         <div className="ca-acct-add">
           {ACCOUNT_HARNESSES.map((h) => (
