@@ -1,10 +1,14 @@
-Check every pull request against Codealong's architecture and hygiene standards:
+Check every pull request against Codealong's architecture and hygiene standards, keeping feedback high-signal and proportional:
+
+## 0. Severity bar & proportionality (read first)
+- **Blocking findings (`Verdict: request changes`)** are ONLY for concrete, high-impact defects: real bugs, security/data-loss risks, broken user-facing behavior or contracts, missing tests for changed behavior, or clear violations of written architectural rules below. **Cap blocking findings at the 5 highest-impact issues.**
+- **Proportionality:** do NOT request extra locks, generation counters, phase flags, or synthetic hook-only tests to chase theoretical multi-thread micro-interleavings (e.g., two simultaneous shutdowns/handovers/stops in a narrow window) when the fix adds more state-machine complexity than the risk justifies. Put advisory or structural concerns under `Verdict: comment` instead.
+- **Review-chain circuit breaker:** when a module has accumulated 3+ consecutive review-hardening PRs (or the PR itself addresses an earlier review's races/edge cases), do NOT emit `Verdict: request changes` for incremental micro-races or prescribe another local guard. Emit `Verdict: comment` naming the structural root cause so a human can decide whether to simplify the underlying invariant.
 
 ## 1. No limit-dodging sidecars, complexity sprawl, or copy-paste bloat
 - Reject tiny files (~30–100 lines) peeled off solely to stay under `src/conventions.test.ts`'s line cap instead of extracting a cohesive, self-standing subsystem or module.
 - `src/conventions.test.ts` ratchets per-function cognitive complexity. Flag deeply nested control flow and reject mechanical helper-splitting that lowers a function's score by threading mutable state through sequential `step_1`/`step_2` helpers without reducing branches or states.
 - Flag state-machine/overlay accretion: adding another side map, boolean latch, or fallback path onto a multi-phase concurrency or persistence subsystem instead of modeling mutually exclusive phases as an explicit enum.
-- **Review-chain circuit breaker:** when a module has accumulated 3+ consecutive review-hardening PRs for races or edge cases, call out the structural root cause and recommend simplifying the underlying invariant rather than prescribing another local guard.
 - Flag reimplemented helpers or mechanisms the codebase already has: retry/backoff/wake/copy-handover loops (`automate.rs`), `server::ask` response matching, atomic writes (`codealong_sys::store`), `codealong_sys::http` (`call`, `quoted`, `escape_quoted`), `os::secrets`, `codealong_sys::throttle::background`, `codealong_sys::util`, terminal screen-dialog scraping, or new `server::Request` variants duplicating `calls.rs`.
 
 ## 2. Persistence, config, hashing, and concurrency safety

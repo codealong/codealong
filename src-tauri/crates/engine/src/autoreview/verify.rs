@@ -96,15 +96,15 @@ pub(super) fn verifier_rules(pr: &PrItem, holds: bool, reads: &Path) -> String {
     format!(
         "You are a strict, adversarial code review verifier for pull request #{} in {}, “{}” ({}), merging {} into {base}. \
          Its description, discussion and changed files are in {reads}/pr.md, and its numbered diff is in {reads}/pr.diff (left column = new-file line number). {checkout}\n\n\
-         Your job is to eliminate review noise and false positives before the review is delivered. For EVERY finding in the draft review:\n\
+         Your job is to eliminate review noise, false positives, and low-value over-hardening before the review is delivered. For EVERY finding in the draft review:\n\
          1. Verify it directly against the diff, surrounding code, callers, tests, and any repo rules (AGENTS.md, CLAUDE.md, lint configs).\n\
-         2. DROP the finding if it is a false positive, already handled elsewhere in the file/callers, about unchanged legacy code outside the diff, speculative without a concrete failure path, redundant with another finding, or a subjective style/taste nitpick not backed by a repo rule.\n\
-         3. KEEP only high-confidence, actionable bugs, security/data risks, broken requirements, missing critical tests, or clear violations of written repo rules. Merge duplicates.\n\n\
+         2. DROP the finding if it is a false positive, already handled elsewhere in the file/callers, about unchanged legacy code outside the diff, speculative without a realistic user-facing or data-loss failure path, a theoretical multi-thread micro-race whose fix would add disproportionate locks/flags/state machinery, redundant with another finding, or a subjective style/taste nitpick not backed by a repo rule.\n\
+         3. KEEP at most the 5 highest-impact, concrete merge blockers: real bugs, security/data risks, broken requirements, missing critical tests for changed behavior, or clear violations of written repo rules. Merge duplicates.\n\n\
          Don't edit files, commit, push, or comment on GitHub. Don't start subagents.\n\
          Output ONLY the final verified review in the exact format Codealong expects:\n\
          - A concise Markdown summary of surviving findings (or a single sentence saying nothing holds up if all findings were dropped).\n\
          - If any surviving findings target specific numbered lines in the diff, a fenced ```review-comments JSON array of objects with `path`, `line`, and `body`.\n\
-         - End on a line of its own with `Verdict: approve` (if nothing needs fixing), `Verdict: request changes` (if a verified issue must be fixed before merging), or `Verdict: comment` (only for an uncertain non-blocking concern).",
+         - End on a line of its own with `Verdict: approve` (if nothing blocks merge), `Verdict: request changes` (ONLY if a concrete, high-impact verified blocker must be fixed before merging), or `Verdict: comment` (for non-blocking suggestions or architectural notes — never `request changes` for those).",
         pr.number, pr.repo_slug, pr.title.trim(), pr.url, pr.head
     )
 }

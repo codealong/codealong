@@ -868,3 +868,173 @@ test('the landing test stops at a setup step that fails, where it began', { time
   expect(went.out).toContain('setup failed: cp /nowhere/land.sh');
   expect(went.out).not.toContain('landing:');
 });
+
+const PRE_QUEUE_REVIEW = `
+set -u
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+git_vars="$(git rev-parse --local-env-vars)" || exit 9
+unset $git_vars
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+tmp="$(mktemp -d)" || exit 9
+[ -n "$tmp" ] && [ -d "$tmp" ] || exit 9
+tmp="$(cd "$tmp" && pwd -P)" || exit 9
+trap 'rm -rf "$tmp"' EXIT
+step() { "$@" || { echo "setup failed: $*"; exit 9; }; }
+step git init -q --bare "$tmp/origin.git"
+step git clone -q "$tmp/origin.git" "$tmp/main" 2>/dev/null
+step cd "$tmp/main"
+step git checkout -q -b main
+step mkdir -p scripts src "$tmp/bin"
+step cp "$1" "$2" scripts/
+echo "export const x = 1;" >src/app.ts
+step git add -A
+step git commit -q -m first
+step git push -q origin main
+
+cat >"$tmp/bin/gh" <<'GH'
+#!/bin/bash
+f="$FAKE"
+case "$1 $2" in
+  "repo view") echo "acme/northwind" ;;
+  "pr list")
+    if [ -f "$f/pr" ] && [ "$(cat "$f/head")" = "$4" ]; then cat "$f/pr"; fi
+    ;;
+  "pr create")
+    n=$(( $(cat "$f/n" 2>/dev/null || echo 10) + 1 ))
+    echo "$n" >"$f/n"; echo "$n" >"$f/pr"; echo "$6" >"$f/head"
+    echo "https://github.com/acme/northwind/pull/$n"
+    ;;
+  "pr ready") ;;
+  "run list") echo "completed success 101 https://github.com/acme/northwind/actions/runs/101" ;;
+  "api graphql")
+    all="$*"
+    case "$all" in
+      *"mergeQueue(branch"*) echo MQ_1 ;;
+      *enqueuePullRequest*)
+        echo $(( $(cat "$f/enqueues" 2>/dev/null || echo 0) + 1 )) >"$f/enqueues"
+        touch "$f/queued"
+        ;;
+      *mergeQueueEntry*)
+        number="\${all##*number=}"; number="\${number%% *}"
+        if [ -f "$f/merged.$number" ]; then cat "$f/merged.$number"; exit 0; fi
+        at="$(git --git-dir="$f/origin.git" rev-parse -q --verify "refs/heads/$(cat "$f/head")" || cat "$f/at")"
+        echo "$at" >"$f/at"
+        if [ ! -f "$f/queued" ]; then
+          echo "OPEN - - PR_$number - MERGEABLE $at"
+        else
+          branch="$(cat "$f/head")"
+          rm -rf "$f/queue"
+          git clone -q "$f/origin.git" "$f/queue" 2>/dev/null && cd "$f/queue" && git checkout -q main &&
+            GIT_COMMITTER_NAME=queue git cherry-pick "main..origin/$branch" >/dev/null &&
+            git push -q origin main ":$branch" || exit 1
+          rm -f "$f/pr" "$f/queued"
+          echo "MERGED - $(git rev-parse HEAD) PR_$number - MERGEABLE $at" | tee "$f/merged.$number"
+        fi
+        ;;
+    esac
+    ;;
+esac
+GH
+step chmod +x "$tmp/bin/gh"
+
+cat >"$tmp/bin/codealong" <<'CA'
+#!/bin/bash
+f="$FAKE"
+if [ "$1" = pr ] && [ "$2" = link ]; then exit 0; fi
+if [ "$1" = pr ] && [ "$2" = show ]; then
+  echo "$*" >>"$f/shows"
+  n=$(( $(cat "$f/show_n" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" >"$f/show_n"
+  mode="$(cat "$f/mode")"
+  head="$(cat "$f/rev_head")"
+  case "$mode" in
+    changes)
+      if [ "$n" = 1 ]; then
+        echo '{"autoReview":{"stage":"reviewing","head":"'"$head"'","rounds":1}}'
+      else
+        echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"sent":"claude:claude:me"}}'
+      fi
+      ;;
+    approve)
+      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"approve","rounds":1}}'
+      ;;
+    capped)
+      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"note":"Automatic handback paused"}}'
+      ;;
+  esac
+fi
+CA
+step chmod +x "$tmp/bin/codealong"
+
+export FAKE="$tmp" PATH="$tmp/bin:$PATH" CODEALONG_LAND_POLL=0 CODEALONG_LAND_SEND_WAIT=0
+
+# 1. Code PR with request-changes stops BEFORE queueing (exit 4, 0 enqueues), then a follow-up fix
+#    commit on the same PR queues immediately without blocking a second time.
+step git worktree add -q "$tmp/feat" -b feat origin/main
+step cd "$tmp/feat"
+echo "export const x = 2;" >src/app.ts
+step git add -A
+step git commit -q -m "feat: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo changes >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+echo "request-changes: rc=$rc enqueues=$(cat "$tmp/enqueues" 2>/dev/null || echo 0) msg=$(grep -c 'wasn.t queued yet' "$tmp/out")"
+
+# Commit fix on the same branch: rev_head still points at commit 1 (rounds: 1), so land.sh queues directly.
+echo "export const x = 3;" >src/app.ts
+step git add -A
+step git commit -q -m "feat: fix review"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+echo "after-fix: rc=$rc enqueues=$(cat "$tmp/enqueues" 2>/dev/null || echo 0) landed=$(grep -c '^Landed:' "$tmp/out")"
+
+# 2. Code PR with approve queues and lands in one run.
+step git worktree add -q "$tmp/clean" -b clean origin/main
+step cd "$tmp/clean"
+echo "export const y = 1;" >src/y.ts
+step git add -A
+step git commit -q -m "clean: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo approve >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+scripts/land.sh >"$tmp/out" 2>&1
+echo "approve: rc=$? landed=$(grep -c '^Landed:' "$tmp/out")"
+
+# 3. Code PR where automatic handback was capped (note present, sent empty) does not block landing.
+step git worktree add -q "$tmp/capped" -b capped origin/main
+step cd "$tmp/capped"
+echo "export const z = 1;" >src/z.ts
+step git add -A
+step git commit -q -m "capped: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo capped >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+scripts/land.sh >"$tmp/out" 2>&1
+echo "capped: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") noted=$(grep -c 'Proceeding to queue' "$tmp/out")"
+
+# 4. --reviewed-by skips the pre-queue review wait entirely.
+rm -f "$tmp/shows"
+step git worktree add -q "$tmp/byhand" -b byhand origin/main
+step cd "$tmp/byhand"
+echo "export const w = 1;" >src/w.ts
+step git add -A
+step git commit -q -m "byhand: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo changes >"$tmp/mode"
+scripts/land.sh --reviewed-by "codex, gpt" >"$tmp/out" 2>&1
+echo "reviewed-by: rc=$? landed=$(grep -c '^Landed:' "$tmp/out") shows=$([ -f "$tmp/shows" ] && wc -l <"$tmp/shows" | tr -d ' ' || echo 0)"
+`;
+
+test('land.sh waits for code PR review before queueing and stops on request-changes', { timeout: LANDING_WAIT }, async () => {
+  const went = await run('bash', ['-c', PRE_QUEUE_REVIEW, 'prequeue', script, catchUp], LANDING_WAIT);
+  expect(went.status, went.out + went.err).toBe(0);
+  expect(went.out.trim().split('\n')).toEqual([
+    'request-changes: rc=4 enqueues=0 msg=1',
+    'after-fix: rc=0 enqueues=1 landed=1',
+    'approve: rc=0 landed=1',
+    'capped: rc=0 landed=1 noted=1',
+    'reviewed-by: rc=0 landed=1 shows=0',
+  ]);
+});

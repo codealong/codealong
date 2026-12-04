@@ -31,7 +31,7 @@ pub(super) fn layout(to: &str) -> String {
 }
 
 /// The line a review ends on, saying what its agent would do with the PR (`verdict_of`).
-pub(super) const VERDICT: &str = "Last, on a line of its own, say what you'd do with it: `Verdict: approve` when nothing you found needs fixing before it merges (minor points at most), `Verdict: request changes` when something must be fixed first, or `Verdict: comment` when you can't tell.";
+pub(super) const VERDICT: &str = "Last, on a line of its own, say what you'd do with it: `Verdict: approve` when nothing blocks merge (minor points at most), `Verdict: request changes` ONLY when a concrete, high-impact defect (bug, data loss, security/boundary break, broken requirement, or missing test for changed behavior) must be fixed first — never for speculative micro-races, style nits, or disproportionate hardening — or `Verdict: comment` for non-blocking suggestions or architectural notes.";
 
 /// Where a review goes once it's done: where config.toml posts it, or back to the agent that wrote
 /// a PR of yours (`[reviews.own]`), named by its session's harness and model.
@@ -360,6 +360,75 @@ pub(super) fn in_draft(body: &str, pr_key_: &str, head: &str, round: i64, by_han
         Some(Drafted::This)
     } else {
         (!by_hand && body.contains(&marker(pr_key_, head))).then_some(Drafted::Another)
+    }
+}
+
+/// Stable SHA-256 fingerprint of a PR's actual patch content, ignoring rebase-volatile metadata
+/// (`index` blob hashes, `@@` hunk line numbers, and unchanged context lines). Used to skip
+/// redundant re-reviews when a branch is only rebased onto a newer base commit.
+pub fn diff_fingerprint(diff: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    for line in diff.lines() {
+        let keep = line.starts_with("diff --git ")
+            || line.starts_with("--- ")
+            || line.starts_with("+++ ")
+            || line.starts_with("rename from ")
+            || line.starts_with("rename to ")
+            || line.starts_with("new file mode ")
+            || line.starts_with("deleted file mode ")
+            || line.starts_with("Binary files ")
+            || line.starts_with('+')
+            || line.starts_with('-');
+        if keep {
+            hasher.update(line.as_bytes());
+            hasher.update(b"\n");
+        }
+    }
+    hasher.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diff_fingerprint_ignores_pure_rebase_line_shifts_and_catches_real_edits() {
+        let before = "\
+diff --git a/src/foo.rs b/src/foo.rs
+index 1111111..2222222 100644
+--- a/src/foo.rs
++++ b/src/foo.rs
+@@ -10,4 +10,5 @@ fn work() {
+     let a = 1;
++    let b = 2;
+     let c = 3;
+ }
+";
+        let rebased = "\
+diff --git a/src/foo.rs b/src/foo.rs
+index 3333333..4444444 100644
+--- a/src/foo.rs
++++ b/src/foo.rs
+@@ -42,4 +42,5 @@ fn work() {
+     let a = 100;
++    let b = 2;
+     let c = 300;
+ }
+";
+        let edited = "\
+diff --git a/src/foo.rs b/src/foo.rs
+index 3333333..5555555 100644
+--- a/src/foo.rs
++++ b/src/foo.rs
+@@ -42,4 +42,5 @@ fn work() {
+     let a = 100;
++    let b = 3;
+     let c = 300;
+ }
+";
+        assert_eq!(diff_fingerprint(before), diff_fingerprint(rebased), "pure rebase must match");
+        assert_ne!(diff_fingerprint(before), diff_fingerprint(edited), "real line change must differ");
     }
 }
 
