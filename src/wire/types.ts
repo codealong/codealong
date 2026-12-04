@@ -1864,7 +1864,12 @@ export type DashWidth = "auto" | "full" | "half" | "third" | "twoThirds";
 
 export type DashWriter = { "kind": "session", key: string, title: string, bot: string | null, } | { "kind": "schedule", id: string, name: string, } | { "kind": "you" };
 
-export type DashWritten = { by: DashWriter, at: number, };
+export type DashWritten = { by: DashWriter, at: number, 
+/**
+ * The section's version number, each write's its own: what Undo and History name a version by,
+ * two written in the same millisecond too.
+ */
+rev: number, };
 
 export type Dashboard = { id: string, name: string, 
 /**

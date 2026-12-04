@@ -60,6 +60,18 @@ pub fn slug(text: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
+/// The id a thing left without one takes, from its title or label: its slug, or for one with no
+/// letters or digits a slug has (`稼働率`), one made from the words themselves, so the same words
+/// always come to the same id.
+pub fn id_of(text: &str) -> String {
+    let s = slug(text);
+    if !s.is_empty() {
+        return s;
+    }
+    let h = text.trim().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    format!("x-{h:08x}")
+}
+
 /// A section's id: lowercase letters, digits and dashes.
 pub fn section_id(id: &str) -> Result<()> {
     if id.is_empty() || id.len() > 40 || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
@@ -172,8 +184,7 @@ pub fn title_of(id: &str) -> String {
 fn give_ids<T>(things: &mut [T], id: fn(&mut T) -> &mut String, name: fn(&T) -> &str) {
     let mut seen = HashSet::new();
     for t in things.iter_mut() {
-        let base = if id(t).trim().is_empty() { slug(name(t)) } else { id(t).trim().to_string() };
-        let base = if base.is_empty() { "item".to_string() } else { base };
+        let base = if id(t).trim().is_empty() { id_of(name(t)) } else { id(t).trim().to_string() };
         let mut candidate = base.clone();
         let mut n = 2;
         while !seen.insert(candidate.clone()) {

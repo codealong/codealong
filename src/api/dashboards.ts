@@ -24,8 +24,8 @@ export async function dashboardOp(op: DashOp): Promise<DashApplied | null> {
 
 /** Calls `cb` when a dashboard changed: from another window, the command, or this window (`from`
  *  names it; null for the command). */
-export function onDashboardsChanged(cb: (changed: { project: string; id: string; from: string | null }) => void): () => void {
-  return onWindowEvent('dashboards-changed', cb);
+export function onDashboardsChanged(cb: (changed: { project: string; id: string; from: string | null }) => void, listening?: () => void): () => void {
+  return listening ? onWindowEvent('dashboards-changed', cb, listening) : onWindowEvent('dashboards-changed', cb);
 }
 
 /** Where the app serves a custom section's page (dashpage.rs), with `version` saying which of its

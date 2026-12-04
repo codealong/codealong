@@ -86,12 +86,19 @@ export function useDashboards(project: string, on: boolean): DashboardsHandle {
   useEffect(() => {
     if (on) readWhole(shownId);
   }, [on, shownId, shownAt, readWhole]);
+  // The one shown is read again on its own change, however its time reads: two writes in one
+  // millisecond leave `updatedAt` as it was. The list is read once more as the listener is up, so
+  // a change between the first read and then isn't missed.
   useEffect(() => {
     if (!on) return undefined;
-    return onDashboardsChanged((c) => {
-      if (c.project === project || project === ALL_PROJECTS) readList(project);
-    });
-  }, [on, project, readList]);
+    return onDashboardsChanged(
+      (c) => {
+        if (c.project === project || project === ALL_PROJECTS) readList(project);
+        if (c.id === shownNow.current) readWhole(c.id);
+      },
+      () => readList(project),
+    );
+  }, [on, project, readList, readWhole, shownNow]);
 
   const pick = useCallback((id: string) => setPicked((p) => ({ ...p, [project]: id })), [project, setPicked]);
 

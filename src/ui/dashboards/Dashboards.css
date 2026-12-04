@@ -133,3 +133,4 @@ button.ca-dash-stat:hover { background: var(--surface-hover); }
 .ca-dash-ask { display: flex; flex-direction: column; gap: var(--space-2); }
 .ca-dash-ask textarea { width: 100%; box-sizing: border-box; }
 .ca-dash-ask > div { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.ca-dash-asked { margin: 0; max-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: var(--type-code); color: var(--ink-2); }

@@ -5,7 +5,7 @@
 // What it does with a dashboard is useDashboardsView.ts's, which the sidebar shares; what a
 // dashboard holds is the engine's (dashboards/), and how it's shown dashboards/model.ts's.
 
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { sendToBot } from '../../bots';
 import { showContextMenu } from '../../contextMenu';
 import { sectionMenu } from '../../dashboards/menus';
@@ -15,10 +15,10 @@ import { agoPhrase, count } from '../../format';
 import { ALL_PROJECTS } from '../../quick';
 import { errorText } from '../../report';
 import type { Dashboard, DashItem, DashListed, DashSection } from '../../types';
-import { Button, cx, Icon } from '../primitives';
+import { Button, cx, Dialog, Icon } from '../primitives';
 import { Resizer, usePanelWidth } from '../Resizer';
 import { Reading } from '../Tip';
-import { CustomBody, type CustomAsks } from './CustomSection';
+import { CustomBody, heardNow, MUTED_MS, pageVersion, type PageAsk } from './CustomSection';
 import { ConfirmDialog, NameDialog } from './DashDialogs';
 import { ItemPanel } from './ItemPanel';
 import { LiveBody, liveOf, type LiveProps } from './LiveSection';
@@ -34,6 +34,9 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
   const picked = pick && pick.dashboard === d?.id ? pick : null;
   const [all, setAll] = useState<ReadonlySet<string>>(new Set());
   const [panelWidth, setPanelWidth] = usePanelWidth(PANEL_WIDTH_KEY);
+  // What a custom page asked, waiting on you; and when each page is heard again after a Cancel.
+  const [pageAsk, setPageAsk] = useState<{ section: DashSection; ask: PageAsk } | null>(null);
+  const muted = useRef<Record<string, number>>({});
   const listed = dash.listed.find((x) => x.id === dash.shownId) ?? null;
   const keeper = d?.keeper ?? listed?.keeper;
   const keeperBot = keeper?.kind === 'bot' ? (v.bots.find((b) => b.id === keeper.id) ?? null) : null;
@@ -55,7 +58,9 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
         }),
       ).catch((e: unknown) => v.toast(errorText(e))),
     showRef: v.showRef,
-    asks: { open: v.showRef, show: v.showRef, start: (prompt) => d && v.start(prompt, d) },
+    ask: (section, ask) => {
+      if (heardNow(!!pageAsk, muted.current[section.id] ?? 0, Date.now())) setPageAsk({ section, ask });
+    },
     live: (board, since) => ({ board, since, project: d?.project ?? v.project, boards: v.boards, subjects: v.subjects, homes: v.homes, now, onShow: (r) => v.reveal({ kind: 'session', laneId: r.lane.id, key: r.session.key }), onOpen: v.openSession }),
   };
 
@@ -77,6 +82,7 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
         <>
           <Resizer panel="after" cssVar="--dash-panel-w" onResize={setPanelWidth} />
           <ItemPanel
+            key={`${d.id}:${shownItem.s.id}:${shownItem.item.id}`}
             d={d}
             s={shownItem.s}
             item={shownItem.item}
@@ -98,6 +104,23 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
         </>
       )}
       {v.asking && <Asked v={v} d={d} onClose={() => v.setAsking(null)} />}
+      {pageAsk && d && (
+        <PageAsked
+          title={pageAsk.section.title}
+          ask={pageAsk.ask}
+          onDo={() => {
+            const a = pageAsk.ask;
+            if (a.ask === 'open') v.showRef(a.url);
+            else if (a.ask === 'show') v.showRef(a.ref);
+            else v.start(a.prompt, d);
+            setPageAsk(null);
+          }}
+          onCancel={() => {
+            muted.current[pageAsk.section.id] = Date.now() + MUTED_MS;
+            setPageAsk(null);
+          }}
+        />
+      )}
     </main>
   );
 }
@@ -216,6 +239,34 @@ function Asked({ v, d, onClose }: { v: DashboardsView; d: Dashboard | null; onCl
   }
 }
 
+/** What a custom page asked, put to you: done only once you press the window's own button. */
+function PageAsked({ title, ask, onDo, onCancel }: { title: string; ask: PageAsk; onDo: () => void; onCancel: () => void }) {
+  const what = ask.ask === 'open' ? { title: 'open a page in your browser', said: ask.url, done: 'Open' } : ask.ask === 'show' ? { title: 'show something in Codealong', said: ask.ref, done: 'Show' } : { title: 'start a session', said: ask.prompt, done: 'Put in the quick panel' };
+  return (
+    <Dialog
+      className="ca-renamedlg"
+      title={`${title} asks to ${what.title}`}
+      lede="A custom section's page asked for this. It's done only if you say so."
+      onClose={onCancel}
+      onSubmit={onDo}
+      foot={
+        <>
+          <Button variant="ghost" size="sm" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button variant="primary" size="sm" type="submit" autoFocus>
+            {what.done}
+          </Button>
+        </>
+      }
+    >
+      <div className="ca-dialog-body">
+        <pre className="ca-dash-asked">{what.said.length > 600 ? `${what.said.slice(0, 600)}…` : what.said}</pre>
+      </div>
+    </Dialog>
+  );
+}
+
 interface SectionCtx {
   d: Dashboard | null;
   now: number;
@@ -225,7 +276,7 @@ interface SectionCtx {
   pick: (section: string, item: string) => void;
   menu: (s: DashSection) => void;
   showRef: (ref: string) => void;
-  asks: CustomAsks;
+  ask: (section: DashSection, ask: PageAsk) => void;
   live: (board: string, since: string | null) => LiveProps;
 }
 
@@ -282,7 +333,7 @@ function SectionView({ s, ctx }: { s: DashSection; ctx: SectionCtx }) {
           <span>Custom</span>
         </span>
       );
-      return card(ctx.d && <CustomBody dashboard={ctx.d.id} s={s} html={c.html} data={c.data} now={now} asks={ctx.asks} />, { kind });
+      return card(ctx.d && <CustomBody key={pageVersion(c.html)} dashboard={ctx.d.id} s={s} html={c.html} data={c.data} now={now} onAsk={(a) => ctx.ask(s, a)} />, { kind });
     }
   }
 }

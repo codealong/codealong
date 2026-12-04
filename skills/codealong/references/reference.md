@@ -6714,10 +6714,11 @@ Commands:
   log      Add an entry to a feed: what happened, now, as written by whoever runs this.
            Makes the feed when it's new; a feed keeps its latest 200
   remove   Take a section off a dashboard
-  undo     Put back a section's last version, or with --version one of `history`'s,
-           keeping what it holds now as a version (so `undo` again goes back to it)
+  undo     Put back a section's last version, or with --version one of `history`'s by
+           its number, keeping what it holds now as a version (so `undo` again goes back
+           to it)
   history  A section's versions: what it holds now, then the earlier ones it keeps (its
-           last 5), each with who wrote it and when
+           last 5), each with its number, who wrote it and when
   order    The order of a dashboard's sections: the ones named first, in that order,
            then the rest as they were
   rename   Rename a dashboard
@@ -7056,8 +7057,8 @@ Options:
 ## codealong dashboard undo
 
 ```
-Put back a section's last version, or with --version one of `history`'s, keeping what it
-holds now as a version (so `undo` again goes back to it)
+Put back a section's last version, or with --version one of `history`'s by its number,
+keeping what it holds now as a version (so `undo` again goes back to it)
 
 Usage: codealong dashboard undo [OPTIONS] <DASHBOARD> <SECTION>
 
@@ -7073,7 +7074,7 @@ Options:
           JSON output. The default when stdout isn't a terminal
 
       --version <VERSION>
-          The version to put back, as `history` numbers them
+          The version to put back, by its number as `history` prints it
 
       --project <PROJECT>
           The project, as the app names it, or `all` for All projects. Without it, the
@@ -7093,7 +7094,7 @@ Options:
 
 ```
 A section's versions: what it holds now, then the earlier ones it keeps (its last 5),
-each with who wrote it and when
+each with its number, who wrote it and when
 
 Usage: codealong dashboard history [OPTIONS] <DASHBOARD> <SECTION>
 

@@ -2723,8 +2723,9 @@ A dashboard is a list of sections, each of one kind, drawn the same way on every
   it where it lives.
 - **Custom**: a page its writer draws itself, for what the kinds above can't show. It runs in a
   frame of its own that can't reach the network or Codealong; it's given its data and the app's
-  colors, and can only ask the window, just after you click in it, to open a web link, show a PR,
-  session or todo, or put a prompt in the quick panel for you to read and send. It loads again
+  colors, and can only ask the window to open a web link, show a PR, session or todo, or put a
+  prompt in the quick panel, each put to you in a dialog first and done only if you say so (one
+  you turn down mutes that page for a few seconds). It loads again
   only when its page changes, not for new data. Not on Windows yet, whose webview doesn't keep
   the app's own calls out of a page's frame.
 

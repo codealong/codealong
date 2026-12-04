@@ -16,6 +16,8 @@
 //! script into every frame (webview2/mod.rs, wry 0.58), so on Windows a page could be given
 //! Tauri's calls. There no page is served (`served_on`), until WebView2 is shown to keep them out.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use tauri::http::{header, Response, StatusCode};
 
 use crate::{os, view};
@@ -25,6 +27,11 @@ const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 
 
 /// What a page starts with: `window.codealong`, and the window's colors as it gives them.
 const BRIDGE: &str = include_str!("dashbridge.js");
+/// The most pages read at once, across every window: each waits on the server, on a thread of its
+/// own. One asked for past that is told to load again in a moment.
+const MOST_READS: usize = 8;
+static READING: AtomicUsize = AtomicUsize::new(0);
+
 const BASE: &str = "<style>:root{color-scheme:light dark}body{margin:0;font:13px/18px -apple-system,system-ui,sans-serif;color:var(--ink);background:transparent}</style>";
 
 /// Whether this OS's webview keeps the app's calls out of a page's frame.
@@ -34,6 +41,14 @@ fn served_on(os: os::Os) -> bool {
 
 pub fn serve(request: tauri::http::Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
     let path = request.uri().path().trim_start_matches('/').to_string();
+    if READING.fetch_add(1, Ordering::SeqCst) >= MOST_READS {
+        READING.fetch_sub(1, Ordering::SeqCst);
+        // A page's own policy doesn't stop it loading again.
+        let busy = "<!doctype html><meta http-equiv=\"refresh\" content=\"2\"><p style=\"font:12px system-ui;color:gray\">Loading…</p>";
+        let r = Response::builder().status(StatusCode::SERVICE_UNAVAILABLE).header(header::CONTENT_TYPE, "text/html; charset=utf-8").header("Content-Security-Policy", POLICY).body(busy.as_bytes().to_vec());
+        responder.respond(r.unwrap_or_else(|_| Response::new(Vec::new())));
+        return;
+    }
     std::thread::spawn(move || {
         let page = if served_on(os::current()) { page(&path) } else { Err("Custom sections aren't shown on Windows yet.".to_string()) };
         let (status, body) = match page {
@@ -46,6 +61,7 @@ pub fn serve(request: tauri::http::Request<Vec<u8>>, responder: tauri::UriScheme
             .header("Content-Security-Policy", POLICY)
             .header(header::CACHE_CONTROL, "no-store")
             .body(body.into_bytes());
+        READING.fetch_sub(1, Ordering::SeqCst);
         responder.respond(response.unwrap_or_else(|_| {
             let mut r = Response::new(Vec::new());
             *r.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
