@@ -355,7 +355,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
                 // An orchestrator's session that took over (started afresh, or a day on) retires
                 // the one it took over from, now that it's here (`retire` does it for one whose
                 // key came with its start).
-                if s.orchestrates.is_some() || s.bot.is_some() {
+                if hands_over(s) {
                     if let Some(old) = runs.of.get(&s.id).and_then(|t| target(board, s, Some(t))).filter(|old| *old != key) {
                         jobs.push(Job::Retire { id: s.id.clone(), key: old, off: false });
                     }
@@ -435,17 +435,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
         }
         let fresh: Vec<&&Fired> = go.iter().filter(|f| f.key.is_empty() || !track.seen.contains(&f.key)).collect();
         if !go.is_empty() {
-            let (why, said) = match fresh.as_slice() {
-                // A bot's: who each message is from (bots.rs `Op::Send`, a schedule's `post`).
-                [f] if s.bot.is_some() && f.fresh && f.text.is_empty() => ("Started afresh".to_string(), "started afresh".to_string()),
-                [f] if s.bot.is_some() => (crate::util::one_line(&f.title, 80), crate::util::one_line(&f.title, 80)),
-                more if s.bot.is_some() => (format!("{} messages", more.len()), format!("{} messages", more.len())),
-                [] => ("Fired again for what it ran for already".to_string(), String::new()),
-                [f] if f.by_hand => ("Run now".to_string(), "run by hand".to_string()),
-                [f] if !f.title.trim().is_empty() => (format!("Fired: {}", crate::util::one_line(&f.title, 80)), format!("fired for “{}”", crate::util::one_line(&f.title, 80))),
-                [_] => ("Fired".to_string(), "fired by a script".to_string()),
-                more => (format!("Fired {} times", more.len()), format!("fired {} times", more.len())),
-            };
+            let (why, said) = asked_words(s, &fresh);
             let found = fresh.iter().filter(|f| !f.title.trim().is_empty() || !f.text.trim().is_empty() || !f.key.is_empty()).map(|f| Found { id: f.key.clone(), title: f.title.clone(), url: String::new(), text: f.text.clone(), todo: None, ..Found::default() }).collect();
             if fresh.is_empty() {
                 notes.push(Note::Dropped { fired: go.iter().map(|f| f.id.clone()).collect() });
@@ -573,6 +563,32 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
         jobs.push(Job::Quiet { keys: quiet });
     }
     (jobs, notes, noticed)
+}
+
+/// Why runs asked of a schedule go, for its record and for its prompt: run by hand, fired, or for a
+/// bot, who each message is from (bots.rs `Op::Send`, a schedule's `post`).
+fn asked_words(s: &Schedule, fresh: &[&&Fired]) -> (String, String) {
+    if s.bot.is_some() {
+        let why = match fresh {
+            [f] if f.fresh && f.text.is_empty() => "Started afresh".to_string(),
+            [f] => crate::util::one_line(&f.title, 80),
+            more => format!("{} messages", more.len()),
+        };
+        return (why.clone(), why);
+    }
+    match fresh {
+        [] => ("Fired again for what it ran for already".to_string(), String::new()),
+        [f] if f.by_hand => ("Run now".to_string(), "run by hand".to_string()),
+        [f] if !f.title.trim().is_empty() => (format!("Fired: {}", crate::util::one_line(&f.title, 80)), format!("fired for “{}”", crate::util::one_line(&f.title, 80))),
+        [_] => ("Fired".to_string(), "fired by a script".to_string()),
+        more => (format!("Fired {} times", more.len()), format!("fired {} times", more.len())),
+    }
+}
+
+/// Whether a schedule's session is handed over to the one that takes its place, the one before
+/// marked done once the new one has shown: an orchestrator's, and a bot's.
+fn hands_over(s: &Schedule) -> bool {
+    s.orchestrates.is_some() || s.bot.is_some()
 }
 
 /// Takes in your other machines' copies of the schedules you share (machines.rs `merged`), and the
@@ -1608,7 +1624,7 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
 /// old one off your lists, where it would show as a session of yours once the new one is its
 /// orchestrator's.
 pub(crate) fn retire(engine: &Handle, s: &Schedule, before: Option<&str>, rec: &mut RunRecord) {
-    let Some(before) = before.filter(|_| (s.orchestrates.is_some() || s.bot.is_some()) && rec.outcome == Outcome::Started) else { return };
+    let Some(before) = before.filter(|_| hands_over(s) && rec.outcome == Outcome::Started) else { return };
     if rec.session.as_deref().is_some_and(|k| k != before) {
         if let Err(why) = mark_done(engine, before) {
             rec.said.push_str(&format!(" The session before it couldn't be marked done, so it's left a session of yours: {why}"));
@@ -1620,7 +1636,7 @@ pub(crate) fn retire(engine: &Handle, s: &Schedule, before: Option<&str>, rec: &
 /// one in place of a session that's gone, or an orchestrator's that takes over from the one it
 /// still has (`thread_after`). A run then would start another.
 pub(crate) fn starting(board: &Board, s: &Schedule, track: &Track) -> bool {
-    matches!(s.run.to, To::Thread | To::Session) && (s.orchestrates.is_some() || s.bot.is_some() || target(board, s, Some(track)).is_none()) && track.runs.iter().any(|r| r.pending.is_some())
+    matches!(s.run.to, To::Thread | To::Session) && (hands_over(s) || target(board, s, Some(track)).is_none()) && track.runs.iter().any(|r| r.pending.is_some())
 }
 
 /// What a run does to the session a schedule keeps going: the one it went to, or for an
@@ -1629,7 +1645,7 @@ pub(crate) fn starting(board: &Board, s: &Schedule, track: &Track) -> bool {
 pub(crate) fn thread_after(s: &Schedule, to: &Option<String>) -> Option<Option<String>> {
     match s.run.to {
         To::New | To::Command | To::Bot => None,
-        _ if (s.orchestrates.is_some() || s.bot.is_some()) && to.is_none() => None,
+        _ if hands_over(s) && to.is_none() => None,
         _ => Some(to.clone()),
     }
 }
