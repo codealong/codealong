@@ -6822,11 +6822,12 @@ done
                 }
                 // Direct `flush_queued` must also consult the account gate and send nothing.
                 let live = state().agents[acct].clone();
-                flush_queued(live.clone(), key.clone());
+                queue::flush_queued(live.clone(), key.clone());
                 std::thread::sleep(Duration::from_millis(120));
                 assert!(!prompt_log.exists(), "direct flush_queued must also respect is_cleanup_blocked");
                 assert!(live.client.abort());
                 drop(ag);
+                clear_active_idle_dispatch(&key);
                 crate::procs::clear_unverifiable_cleanup_for_test(acct);
                 state().agents.remove(acct);
                 state().sessions.remove(&key);
@@ -7061,6 +7062,8 @@ done
                     after_prompt_model: None,
                     after_prompt_effort: None,
                     after_prompt_id: None,
+                    after_prompt_model_id: None,
+                    after_prompt_effort_id: None,
                     turn_switch_err: None,
                 };
                 assert_eq!(take_over_recovered_queues_with(vec![rec], false), 1);
