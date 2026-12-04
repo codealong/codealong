@@ -1182,9 +1182,7 @@ fn send_begin_under_lock(
     held: &mut Option<(HeldPrompt, u64)>,
     cut_at: Option<i64>,
 ) -> Result<Begin> {
-    if handing_over || handover::is_handing_over_account(&a.name) || (held.is_some() && handover::is_idle_dispatch_carried(key)) {
-        bail!("Codealong is updating its server.");
-    }
+    handover::check_send_allowed(&a.name, key, handing_over, held.is_some(), cut_at.is_some())?;
     let alive = alive(st, &a.name);
     let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
     if h.deleting {
