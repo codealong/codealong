@@ -35,6 +35,16 @@
   padding: 0 8px 0 7px;
   font-size: 12px;
 }
+/* At the foot of a session's reply box (SessionReply.tsx), beside its context meter and its
+   account: only the device's square and name, said as quietly as the meter and where it runs
+   are, since nothing else down there is a chip. */
+.ca-composer-buttons > .ca-devbadge {
+  height: auto;
+  padding: 0 2px;
+  background: transparent;
+  color: var(--ink-3);
+  font: var(--type-caption);
+}
 /* On a row it stands apart from the chips, which fold away when the row is short of room, and
    from a worktree heading's branch, which shortens first (LaneRow.tsx): it never gives way. */
 .ca-agentrow-line1 > .ca-devbadge,
