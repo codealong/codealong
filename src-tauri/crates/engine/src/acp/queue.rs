@@ -319,7 +319,11 @@ fn prepare_enqueue_entry(
         (msg, replaced_id, next_priority, write)
     } else {
         let mut next_queue = h.queue.clone();
-        let (msg, replaced_id) = enqueue_entry_into(&mut next_queue, entry);
+        let (msg, replaced_id) = if omit_steering {
+            prepend_priority_entry_into(&mut next_queue, entry)
+        } else {
+            enqueue_entry_into(&mut next_queue, entry)
+        };
         let write = queue_write_for_opts(key, h, Some(&next_queue), None, None, omit_steering || supersedes_steering);
         (msg, replaced_id, next_queue, write)
     };
@@ -382,7 +386,7 @@ fn enqueue_running_with(
         if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
             return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
         }
-        if !h.running && h.cancelling == 0 {
+        if !h.running && h.cancelling == 0 && !(clear_steering && h.autonomous_busy) {
             return Ok(None);
         }
         prepare_enqueue_entry(&st, key, entry, HANDING_OVER.load(Ordering::SeqCst), clear_steering)?
@@ -417,8 +421,10 @@ fn enqueue_running_with(
             }
             return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
         }
-        if (h.running || h.cancelling > 0) && h.since == turn_id && h.queue_gen == expected_gen && !h.teardown.is_active() && !h.adopting {
-            h.close_after_turn = false;
+        if (h.running || h.cancelling > 0 || (clear_steering && h.autonomous_busy)) && h.since == turn_id && h.queue_gen == expected_gen && !h.teardown.is_active() && !h.adopting {
+            if h.running || h.cancelling > 0 {
+                h.close_after_turn = false;
+            }
             if preserve_priority {
                 h.priority_next = next_list;
             } else {
@@ -426,6 +432,9 @@ fn enqueue_running_with(
             }
             h.queue_gen = h.queue_gen.wrapping_add(1);
             if clear_steering {
+                if h.autonomous_busy {
+                    h.dispatch_idle = true;
+                }
                 super::steer::flush_steering_returned(h, None);
             } else {
                 mark_steering_superseded(h, new_pr_key.as_deref());

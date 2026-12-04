@@ -243,6 +243,8 @@ pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
         h.held = false;
         h.teardown = TearDown::None;
         h.close_after_turn = false;
+        h.autonomous_busy = false;
+        h.autonomous_at = 0;
     });
     notify(Change::Board);
     retire_if_stale(&ag.account);

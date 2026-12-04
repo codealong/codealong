@@ -745,6 +745,21 @@ pub(super) fn take_pause_after_prompt(key: &str) -> Option<std::sync::mpsc::Rece
     PAUSE_AFTER_PROMPT.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().remove(key)
 }
 
+#[cfg(test)]
+static LOST_TURN_SIGNAL: OnceLock<Mutex<HashMap<String, std::sync::mpsc::Sender<()>>>> = OnceLock::new();
+
+#[cfg(test)]
+pub(super) fn set_lost_turn_signal(key: &str, tx: std::sync::mpsc::Sender<()>) {
+    LOST_TURN_SIGNAL.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().insert(key.to_string(), tx);
+}
+
+#[cfg(test)]
+pub(super) fn signal_lost_turn(key: &str) {
+    if let Some(tx) = LOST_TURN_SIGNAL.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().remove(key) {
+        let _ = tx.send(());
+    }
+}
+
 pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Result<()> {
     #[cfg(test)]
     if let Some(res) = run_write_queue_hook(&w.path) {

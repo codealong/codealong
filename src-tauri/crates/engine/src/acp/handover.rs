@@ -8564,18 +8564,19 @@ done
             );
         }
 
-        // Pause `drain_unwritable_and_orphans` right AFTER `abort_within` so the woken
-        // `run_turn_loop` thread gets to run and touch `state()` first.
+        // Pause `drain_unwritable_and_orphans` right AFTER `abort_within` and wait on the explicit
+        // lost-turn signal from `run_turn_loop` to prove the waiter woke, checked `h.turn`, and
+        // exited BEFORE `finish_handover_abort` acquired `state()`.
+        let (lost_tx, lost_rx) = std::sync::mpsc::channel();
+        super::super::remember::set_lost_turn_signal(&key_run, lost_tx);
         let waiter_raced = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let waiter_raced_hook = waiter_raced.clone();
         let ag_hook = ag.clone();
         set_after_handover_abort_hook(
             acct,
             Box::new(move || {
-                // Wait until the RPC waiting map is drained and give the woken `run_turn_loop`
-                // thread plenty of time to acquire `state()` and exit.
                 assert!(ag_hook.client.pending_ids().is_empty());
-                std::thread::sleep(Duration::from_millis(80));
+                lost_rx.recv_timeout(Duration::from_secs(5)).expect("run_turn_loop must wake, check turn ownership, and exit before finish_handover_abort");
                 waiter_raced_hook.store(true, Ordering::SeqCst);
             }),
         );
@@ -8807,9 +8808,11 @@ done
 
     /// PR #493 review #6: Takeover and `flush_queued` must NOT flush queued prompts into a loaded
     /// session while `autonomous_busy == true`; nothing sends until `overlay_at` observes it idle.
-    #[cfg(unix)]
     #[test]
     fn pr493_autonomous_busy_handed_session_waits_for_overlay_idle_before_flushing() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
         let acct = "test-493-autonomous-takeover-gate";
         let dir = crate::store::test_dir(acct);
@@ -8905,5 +8908,490 @@ done
         assert_eq!(lines.len(), 1, "prompt must be sent exactly once after overlay_at clears autonomous_busy: {lines:?}");
         assert!(live.client.abort());
         super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #498 review #1: A successful `session/prompt` response settled by the reader `AnswerHook`
+    /// while `run_turn_loop` is paused before recording completion must still preserve queued
+    /// automated follow-ups and pending switches when a skipped-adapter handover takes ownership.
+    #[test]
+    fn pr498_settled_turn_paused_after_prompt_preserves_followups_and_switches_on_skipped_handover() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-498-settled-turn-preserves-followups";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key_ctrl = super::super::key_of(Harness::Antigravity, acct, "s-ctrl");
+        let key_run = super::super::key_of(Harness::Antigravity, acct, "s-run");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-run".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let prompt_gate = dir.join("prompt_gate");
+        let saw_prompt = dir.join("saw_prompt");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            saw = saw_prompt.display(),
+            gate = prompt_gate.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key_ctrl.clone(),
+            Hosted { account: acct.into(), id: "s-ctrl".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, loading: 1, ..Default::default() },
+        );
+        state().sessions.insert(
+            key_run.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-run".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        let (pause_tx, pause_rx) = std::sync::mpsc::channel();
+        super::super::remember::pause_after_prompt(&key_run, pause_rx);
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        super::super::send(&a_cfg, &key_run, "Turn that settles right before handover", None).unwrap();
+        super::super::tests::wait_until("prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key_run].prompt_id.is_some());
+
+        let auto_msg = queue::make_as(crate::send::by_codealong("Follow-up after settled turn"), Some(super::super::QueueAuthor::Codealong));
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key_run).unwrap();
+            h.priority_next.push(auto_msg.clone().into());
+            h.pending_model = Some("claude-opus-4-6".into());
+        }
+
+        // Release the prompt response so the reader `AnswerHook` settles `turn` (`SETTLED_OK`),
+        // while `pause_after_prompt` keeps `run_turn_loop` from acquiring `state()`.
+        std::fs::write(&prompt_gate, "go").unwrap();
+        super::super::tests::wait_until("reader settled prompt RPC", 5, || ag.client.pending_ids().is_empty());
+
+        let (handed, recovered) = hand_over_with(|a| a == acct);
+        let _ = pause_tx.send(());
+        assert!(handed.is_empty());
+        let disk = super::super::remember::load_remembered_in(&hosted_path, 5000);
+        assert_eq!(disk[0].turn, None, "settled turn must persist TurnMark::Done on disk");
+        let rec = recovered.iter().find(|r| r.key == key_run).expect("settled turn follow-up must travel in HandedRecoveredQueue");
+        assert!(rec.dispatch_idle_priority, "settled turn follow-up must arm idle dispatch on next server");
+        assert_eq!(rec.pending_model.as_deref(), Some("claude-opus-4-6"));
+        assert_eq!(rec.priority_next_ids, vec![auto_msg.id.clone()]);
+        drop(ag);
+        state().sessions.remove(&key_ctrl);
+        super::super::tests::cleanup_session(acct, &key_run, &dir);
+    }
+
+    /// PR #498 review #2: A concurrent `overlay_at` running between `claim_for_handover_abort`
+    /// and `finish_handover_abort` clears `h.autonomous_busy` because the adapter was removed from
+    /// `st.agents`; capturing `was_autonomous` in `DetachClaim` ensures an unverified exit still
+    /// records a durable recovery block (`not_cut_off` + `paused_turn`).
+    #[test]
+    fn pr498_overlay_between_claim_and_finish_keeps_unverified_autonomous_recovery_block() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-498-overlay-between-claim-and-finish";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key_ctrl = super::super::key_of(Harness::Antigravity, acct, "s-ctrl");
+        let key_auto = super::super::key_of(Harness::Antigravity, acct, "s-auto");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-auto".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        // Spawn an UNGROUPED adapter (`Client::spawn`) so `workers_verified() == false`.
+        let cmd = super::super::tests::stand_in_sh("while IFS= read -r _; do :; done");
+        let client = crate::rpc::Client::spawn(cmd, crate::rpc::Stderr::Tail, crate::rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+        assert!(!client.workers_verified());
+        let ag = Arc::new(Agent { account: acct.into(), who: None, packages: None, told: Some(client_capabilities()), client, caps: Mutex::new(Value::Null), leases: std::sync::atomic::AtomicUsize::new(0) });
+        state().agents.insert(acct.into(), ag.clone());
+        state().sessions.insert(
+            key_ctrl.clone(),
+            Hosted { account: acct.into(), id: "s-ctrl".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, loading: 1, ..Default::default() },
+        );
+        state().sessions.insert(
+            key_auto.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-auto".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                autonomous_busy: true,
+                autonomous_at: 1000,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        let key_hook = key_auto.clone();
+        let acct_hook = acct.to_string();
+        set_after_handover_abort_hook(
+            acct,
+            Box::new(move || {
+                // Concurrent board overlay sees `!is_alive` and clears `h.autonomous_busy`.
+                let mut board_sess = crate::model::Session {
+                    account: acct_hook,
+                    hosted: true,
+                    live: false,
+                    status: crate::model::Status::Idle,
+                    title: "s-auto".into(),
+                    ..crate::fixtures::session(&key_hook)
+                };
+                super::super::overlay_at(&mut board_sess, 2000, 2000);
+                assert!(!state().sessions[&key_hook].autonomous_busy);
+            }),
+        );
+
+        let _ = hand_over_with(|a| a == acct);
+        assert!(state().sessions[&key_auto].not_cut_off.is_some(), "unverified autonomous exit must record not_cut_off even after concurrent overlay_at");
+        let disk = super::super::remember::load_remembered_in(&hosted_path, 3000);
+        assert!(disk[0].paused_turn.is_some(), "unverified autonomous exit must persist durable paused_turn on disk");
+        drop(ag);
+        state().sessions.remove(&key_ctrl);
+        super::super::tests::cleanup_session(acct, &key_auto, &dir);
+    }
+
+    /// PR #498 review #3 & #10:
+    /// - #3: A loaded cut-off session (e.g. reloaded for a permission-mode change between two
+    ///   consecutive handovers) keeps its queued prompts and switches across a second skipped
+    ///   handover.
+    /// - #10: Deferred automated work on an `autonomous_busy` session survives a second skipped
+    ///   handover and is carried with `dispatch_idle_priority = true`.
+    #[test]
+    fn pr498_two_consecutive_handovers_preserve_cut_and_autonomous_deferred_work() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-498-second-skipped-handover-cut-and-auto";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key_ctrl = super::super::key_of(Harness::Antigravity, acct, "s-ctrl");
+        let key_cut = super::super::key_of(Harness::Antigravity, acct, "s-cut");
+        let key_auto = super::super::key_of(Harness::Antigravity, acct, "s-auto");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-cut".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let ag = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        let cut_auto = queue::make_as(crate::send::by_codealong("Queued behind reloaded cut"), Some(super::super::QueueAuthor::Codealong));
+        let auto_deferred = queue::make_as(crate::send::by_codealong("Deferred on autonomous session"), Some(super::super::QueueAuthor::Codealong));
+        state().sessions.insert(
+            key_ctrl.clone(),
+            Hosted { account: acct.into(), id: "s-ctrl".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, loading: 1, ..Default::default() },
+        );
+        // Loaded cut-off session (simulating a permission-mode `load` between two handovers).
+        state().sessions.insert(
+            key_cut.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-cut".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: false,
+                cut_off: Some(2000),
+                priority_next: vec![cut_auto.clone().into()],
+                pending_model: Some("claude-opus-4-6".into()),
+                after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
+                    Some(super::super::options::BoundSwitch { prompt_id: cut_auto.id.clone(), value: "claude-sonnet-4-6".into() }),
+                    None,
+                ),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        // Autonomous-busy session with deferred automated follow-up and pending switch.
+        state().sessions.insert(
+            key_auto.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-auto".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: false,
+                autonomous_busy: true,
+                autonomous_at: 2000,
+                dispatch_idle: true,
+                queue: vec![auto_deferred.clone()],
+                pending_model: Some("claude-haiku-4-5".into()),
+                ..Default::default()
+            },
+        );
+
+        let (handed, recovered) = hand_over_with(|a| a == acct);
+        assert!(handed.is_empty());
+
+        let cut_rec = recovered.iter().find(|r| r.key == key_cut).expect("reloaded cut session must carry switches across 2nd skipped handover");
+        assert!(!cut_rec.dispatch_idle_priority);
+        assert_eq!(cut_rec.priority_next_ids, vec![cut_auto.id.clone()]);
+        assert_eq!(cut_rec.pending_model.as_deref(), Some("claude-opus-4-6"));
+        assert_eq!(cut_rec.after_prompt_model_id.as_deref(), Some(cut_auto.id.as_str()));
+        assert_eq!(cut_rec.after_prompt_model.as_deref(), Some("claude-sonnet-4-6"));
+
+        let auto_rec = recovered.iter().find(|r| r.key == key_auto).expect("autonomous-busy deferred work must survive 2nd skipped handover");
+        assert!(auto_rec.dispatch_idle_priority);
+        assert_eq!(auto_rec.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![auto_deferred.id.as_str()]);
+        assert_eq!(auto_rec.pending_model.as_deref(), Some("claude-haiku-4-5"));
+
+        drop(ag);
+        state().sessions.remove(&key_ctrl);
+        state().sessions.remove(&key_auto);
+        super::super::tests::cleanup_session(acct, &key_cut, &dir);
+    }
+
+    /// PR #498 review #4 & #11:
+    /// - #4 (cold): Autonomous activity arriving between `claim_cold_work` and `send_held` leaves
+    ///   the prompt queued with `dispatch_idle = true` instead of sending into the autonomous turn.
+    /// - #4 (loaded): Autonomous activity arriving during a loaded switch RPC prevents
+    ///   `settle_switch_worker_locked` from promoting the queued prompt until `overlay_at` is idle.
+    /// - #11: `close_when_idle` closing a held `autonomous_busy` session clears `autonomous_busy`
+    ///   in `finish_close` so `on_close_finished` wakes the deferred prompt immediately.
+    #[test]
+    fn pr498_autonomous_busy_gates_cold_and_loaded_promotion_and_wakes_on_close() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A (#4 cold race): autonomous_busy arrives after cold dequeue, before `send_held`.
+        {
+            let acct = "test-498-cold-autonomous-race";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s-cold-auto");
+            let log = dir.join("cold-auto.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                log.display(),
+                log.display(),
+            );
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+            let msg = queue::make_as(crate::send::by_codealong("Hold during cold autonomous race"), Some(super::super::QueueAuthor::Codealong));
+            state().sessions.insert(
+                key.clone(),
+                Hosted { account: acct.into(), id: "s-cold-auto".into(), cwd: dir.to_string_lossy().into_owned(), loaded: false, held: false, ..Default::default() },
+            );
+            let carried = HandedRecoveredQueue {
+                key: key.clone(),
+                account: acct.into(),
+                id: "s-cold-auto".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                queue: vec![msg.clone()],
+                priority_next_ids: vec![msg.id.clone()],
+                dispatch_idle_priority: true,
+                ..Default::default()
+            };
+            assert_eq!(take_over_recovered_queues_with(vec![carried], false), 1);
+
+            let (hook_hit_tx, hook_hit_rx) = std::sync::mpsc::channel();
+            let key_hook = key.clone();
+            set_after_cold_idle_dequeue_hook(
+                key.clone(),
+                Some(Box::new(move || {
+                    // Simulate autonomous activity arriving right after `claim_cold_work` releases `state()`.
+                    super::super::set(&key_hook, |h| {
+                        h.loaded = true;
+                        h.held = true;
+                        h.autonomous_busy = true;
+                        h.autonomous_at = 1000;
+                    });
+                    let _ = hook_hit_tx.send(());
+                })),
+            );
+            let a_cfg = super::super::tests::test_account(acct, "antigravity");
+            assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+            hook_hit_rx.recv_timeout(Duration::from_secs(5)).expect("cold dequeue hook ran");
+            super::super::tests::wait_until("held prompt re-queued behind autonomous_busy", 5, || {
+                let st = state();
+                st.sessions.get(&key).is_some_and(|h| h.steering.is_none() && h.priority_next.iter().any(|m| m.id == msg.id) && h.dispatch_idle)
+            });
+            std::thread::sleep(Duration::from_millis(60));
+            assert!(!log.exists(), "send_held must NOT send into autonomous turn");
+
+            // Now `overlay_at` observes it idle -> prompt delivers once.
+            let mut board_sess = crate::model::Session {
+                account: acct.into(),
+                hosted: true,
+                live: false,
+                status: crate::model::Status::Idle,
+                title: "s-cold-auto".into(),
+                ..crate::fixtures::session(&key)
+            };
+            super::super::overlay_at(&mut board_sess, 2000, 2000);
+            super::super::tests::wait_until("re-queued prompt sent after autonomous turn ends", 5, || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Hold during cold autonomous race"))
+            });
+            drop(ag);
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+
+        // Part B (#4 loaded switch race): autonomous_busy arrives during a loaded switch RPC.
+        {
+            let acct = "test-498-loaded-switch-autonomous-race";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s-sw-auto");
+            let log = dir.join("sw-auto.log");
+            let saw_set = dir.join("saw_set");
+            let set_gate = dir.join("set_gate");
+            let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+            let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+            let script = format!(
+                r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*)
+            printf 'SET\n' >> '{log}'
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+                log = log.display(),
+                saw = saw_set.display(),
+                gate = set_gate.display(),
+                opts = opts_opus.replace('"', r#"\""#),
+            );
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
+            let mut h = Hosted {
+                account: acct.into(),
+                id: "s-sw-auto".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                pending_model: Some("opus".into()),
+                options: serde_json::from_str(opts).unwrap(),
+                ..Default::default()
+            };
+            queue::enqueue(&mut h, crate::send::by_codealong("Wait behind autonomous switch"), Some(super::super::QueueAuthor::Codealong));
+            state().sessions.insert(key.clone(), h);
+
+            queue::flush_queued(ag.clone(), key.clone());
+            super::super::tests::wait_until("switch RPC in flight", 5, || saw_set.exists());
+
+            // Autonomous activity starts WHILE `session/set_config_option` is in flight.
+            super::super::set(&key, |h| {
+                h.autonomous_busy = true;
+                h.autonomous_at = 1000;
+            });
+            std::fs::write(&set_gate, "go").unwrap();
+            super::super::tests::wait_until("switch worker went idle without promoting prompt", 5, || !state().sessions[&key].running);
+            std::thread::sleep(Duration::from_millis(60));
+            let during = std::fs::read_to_string(&log).unwrap_or_default();
+            assert!(during.contains("SET") && !during.contains("PROMPT"), "switch may complete but prompt must not promote while autonomous_busy: {during}");
+            assert!(state().sessions[&key].dispatch_idle, "held prompt must retain dispatch_idle for overlay_at wake");
+
+            let mut board_sess = crate::model::Session {
+                account: acct.into(),
+                hosted: true,
+                live: false,
+                status: crate::model::Status::Idle,
+                title: "s-sw-auto".into(),
+                ..crate::fixtures::session(&key)
+            };
+            super::super::overlay_at(&mut board_sess, 2000, 2000);
+            super::super::tests::wait_until("prompt delivered once autonomous turn ends", 5, || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Wait behind autonomous switch"))
+            });
+            drop(ag);
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+
+        // Part C (#11): `close_when_idle` closing a held `autonomous_busy` session wakes deferred work on `finish_close`.
+        {
+            let acct = "test-498-close-autonomous-wakes-idle";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s-close-auto");
+            let log = dir.join("close-auto.log");
+            let saw_close = dir.join("saw_close");
+            let close_gate = dir.join("close_gate");
+            let script = format!(
+                r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/close"'*)
+            printf 'CLOSE\n' >> '{log}'
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+        *'"method":"session/resume"'*)
+            printf 'RESUME\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+                log = log.display(),
+                saw = saw_close.display(),
+                gate = close_gate.display(),
+            );
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+            let mut h = Hosted {
+                account: acct.into(),
+                id: "s-close-auto".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                autonomous_busy: true,
+                autonomous_at: 1000,
+                dispatch_idle: true,
+                ..Default::default()
+            };
+            queue::enqueue(&mut h, crate::send::by_codealong("Wake after close_when_idle on autonomous"), Some(super::super::QueueAuthor::Codealong));
+            state().sessions.insert(key.clone(), h);
+
+            super::super::release::close_when_idle(&key);
+            super::super::tests::wait_until("session/close in flight", 5, || {
+                saw_close.exists() && state().sessions[&key].teardown == super::super::release::TearDown::Closing
+            });
+            // Park lookup via `flush_queued_with_lookup` while Closing (as any live wake does).
+            let a_cfg = super::super::tests::test_account(acct, "antigravity");
+            queue::flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+            std::fs::write(&close_gate, "go").unwrap();
+            super::super::tests::wait_until("deferred prompt resumes after close clears autonomous_busy", 5, || {
+                !state().sessions[&key].running
+                    && !state().sessions[&key].teardown.is_active()
+                    && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Wake after close_when_idle on autonomous"))
+            });
+            let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+            assert_eq!(lines[0], "CLOSE");
+            assert_eq!(lines[1], "RESUME");
+            assert!(lines[2].contains("Wake after close_when_idle on autonomous"));
+            drop(ag);
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
     }
 }
