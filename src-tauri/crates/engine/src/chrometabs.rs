@@ -458,7 +458,7 @@ type LdbRecord = (Vec<u8>, u64, u8, Vec<u8>);
 /// chooses across separate extension builds by each folder's newest `.ldb`/`.log` modification
 /// time (declining to pair on an ambiguous tie between distinct IDs).
 pub fn profile_bridge_device_in(root: &Path, dir: &str) -> Option<BridgeDevice> {
-    let mut candidates: Vec<(Option<std::time::SystemTime>, BridgeDevice)> = Vec::new();
+    let mut candidates: Vec<(Option<std::time::SystemTime>, Option<BridgeDevice>)> = Vec::new();
     for ext in EXTENSIONS {
         let ext_dir = root.join(dir).join("Local Extension Settings").join(ext);
         let Ok(entries) = std::fs::read_dir(&ext_dir) else { continue };
@@ -512,34 +512,51 @@ pub fn profile_bridge_device_in(root: &Path, dir: &str) -> Option<BridgeDevice> 
             return None;
         }
         let Some((_, id_typ, id_val)) = latest.get(b"bridgeDeviceId".as_slice()) else { continue };
-        if *id_typ != 1 {
-            continue;
-        }
-        let Some(device_id) = uuid_in(id_val) else { continue };
-        let get_str = |key: &[u8]| latest.get(key).filter(|(_, typ, _)| *typ == 1).and_then(|(_, _, v)| parse_json_str(v));
-        let display_name = get_str(b"bridgeDisplayName").or_else(|| get_str(b"bridgeDefaultDisplayName"));
-        candidates.push((newest_mtime, BridgeDevice { device_id, display_name }));
+        // Keep databases whose latest `bridgeDeviceId` is a deletion (or cleared value) in the
+        // mtime comparison so a newer extension clearing its ID never falls back to a stale build.
+        let device = if *id_typ == 1 {
+            uuid_in(id_val).map(|device_id| {
+                let get_str = |key: &[u8]| latest.get(key).filter(|(_, typ, _)| *typ == 1).and_then(|(_, _, v)| parse_json_str(v));
+                let display_name = get_str(b"bridgeDisplayName").or_else(|| get_str(b"bridgeDefaultDisplayName"));
+                BridgeDevice { device_id, display_name }
+            })
+        } else {
+            None
+        };
+        candidates.push((newest_mtime, device));
     }
     pick_extension_device(candidates)
 }
 
 /// Chooses the winning `BridgeDevice` across separate extension databases in one Chrome profile.
-/// LevelDB sequence numbers are never compared across databases: when distinct device IDs exist,
-/// every candidate must have a readable modification time and the newest database(s) must agree
-/// on a single device ID, otherwise pairing is declined (`None`).
-fn pick_extension_device(mut candidates: Vec<(Option<std::time::SystemTime>, BridgeDevice)>) -> Option<BridgeDevice> {
+/// LevelDB sequence numbers are never compared across databases: when multiple builds recorded a
+/// `bridgeDeviceId` (including a deletion tombstone as `None`), every candidate must have a
+/// readable modification time and the newest database(s) must agree on a single live device ID,
+/// otherwise pairing is declined (`None`).
+fn pick_extension_device(mut candidates: Vec<(Option<std::time::SystemTime>, Option<BridgeDevice>)>) -> Option<BridgeDevice> {
     if candidates.len() <= 1 {
-        return candidates.pop().map(|(_, dev)| dev);
+        return candidates.pop().and_then(|(_, dev)| dev);
     }
-    if candidates.iter().all(|(_, d)| d.device_id == candidates[0].1.device_id) {
-        candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.display_name.is_some().cmp(&a.1.display_name.is_some())));
-        return candidates.into_iter().next().map(|(_, dev)| dev);
+    if let Some(first_id) = candidates[0].1.as_ref().map(|d| d.device_id.as_str()) {
+        if candidates.iter().all(|(_, d)| d.as_ref().is_some_and(|dev| dev.device_id == first_id)) {
+            candidates.sort_by(|a, b| {
+                b.0.cmp(&a.0).then_with(|| {
+                    b.1.as_ref().is_some_and(|d| d.display_name.is_some())
+                        .cmp(&a.1.as_ref().is_some_and(|d| d.display_name.is_some()))
+                })
+            });
+            return candidates.into_iter().next().and_then(|(_, dev)| dev);
+        }
+    }
+    if candidates.iter().all(|(_, d)| d.is_none()) {
+        return None;
     }
     let max_mtime = candidates.iter().map(|(t, _)| *t).collect::<Option<Vec<_>>>()?.into_iter().max()?;
-    let mut winners: Vec<BridgeDevice> = candidates.into_iter().filter_map(|(t, d)| (t == Some(max_mtime)).then_some(d)).collect();
-    if winners.iter().all(|d| d.device_id == winners[0].device_id) {
-        winners.sort_by_key(|d| d.display_name.is_none());
-        winners.into_iter().next()
+    let winners: Vec<Option<BridgeDevice>> = candidates.into_iter().filter_map(|(t, d)| (t == Some(max_mtime)).then_some(d)).collect();
+    let mut live: Vec<BridgeDevice> = winners.into_iter().collect::<Option<Vec<_>>>()?;
+    if live.iter().all(|d| d.device_id == live[0].device_id) {
+        live.sort_by_key(|d| d.display_name.is_none());
+        live.into_iter().next()
     } else {
         None
     }
@@ -1270,6 +1287,27 @@ pub(crate) mod tests {
         // decline to pair rather than guessing.
         std::fs::File::options().write(true).open(&stale_path).unwrap().set_modified(now).unwrap();
         assert_eq!(profile_bridge_device_in(&root, "Profile 1"), None);
+
+        // When the newer extension database puts then deletes `bridgeDeviceId`, the deletion
+        // wins over an older extension database's stale ID (instead of falling back to it).
+        let del_path = active_dir.join("000011.log");
+        std::fs::write(&del_path, make_log(41, &[(b"bridgeDeviceId", 0, b"")])).unwrap();
+        let newer = now + std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&stale_path).unwrap().set_modified(older).unwrap();
+        std::fs::File::options().write(true).open(&del_path).unwrap().set_modified(newer).unwrap();
+        assert_eq!(profile_bridge_device_in(&root, "Profile 1"), None);
+
+        // A tie at the newest mtime between a deletion and a live ID also declines pairing.
+        std::fs::File::options().write(true).open(&stale_path).unwrap().set_modified(newer).unwrap();
+        assert_eq!(profile_bridge_device_in(&root, "Profile 1"), None);
+
+        // Conversely, when the deletion belongs to an older database and a newer database holds
+        // a live ID, the newer live database wins.
+        std::fs::File::options().write(true).open(&active_path).unwrap().set_modified(older).unwrap();
+        std::fs::File::options().write(true).open(&del_path).unwrap().set_modified(older).unwrap();
+        std::fs::File::options().write(true).open(&stale_path).unwrap().set_modified(newer).unwrap();
+        let dev2 = profile_bridge_device_in(&root, "Profile 1").unwrap();
+        assert_eq!(dev2.device_id, ID_STALE);
     }
 
     #[test]
