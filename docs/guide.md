@@ -2390,7 +2390,9 @@ told to run at other times or on something else, or with the box unticked, it ru
 **What it does.** *New session* starts one each run; *One session* starts one the first time and
 sends each later run to it, starting a new one once it's gone or archived (Mark as done, `session
 done`), for runs that were waiting for its turn to end too (or once it's `fresh_after` old,
-from the command); *A session* sends each run to one that's there, found by typing any of its title, worktree,
+from the command, though never while it's at work or waiting on you: the run waits for its turn to
+end, so nothing it asked you is put away unanswered); a helper the session before started reports
+to the new one and is listed under it; *A session* sends each run to one that's there, found by typing any of its title, worktree,
 project or account, the latest first and those in the schedule's worktree before the rest; picking
 it makes its worktree the schedule's, where its watch and *Only if* run; when that session has
 gone from the board by the time a run comes, a new one takes its place, in the schedule's worktree
@@ -5900,8 +5902,10 @@ bot; `--fresh-after`, or empty for never), is started afresh (`bot fresh`), or i
 next message starts another. A new session starts from the standing prompt, then is told what it is
 (a bot's session that a later one takes over from), where its notes are (`bots/<id>/notes.md`, to
 read first and keep up to date), the session before it and where that one's conversation is, and the
-helpers still at work for it, then what was sent to it. One waiting on you isn't taken over from
-until you've answered it, however long it has gone on; what comes meanwhile waits for it. The one a
+helpers still at work for it, then what was sent to it (with nothing sent, to go on from its notes).
+One at work or waiting on you isn't taken over from until its turn has ended, however long it has
+gone on (an orchestrator's and a thread schedule's sessions likewise); what comes meanwhile waits
+for it. The one a
 new session takes over from is marked done once the new one has shown, and the bot keeps the list of
 its earlier sessions, numbered, with why each was taken over from (`bot show`).
 
