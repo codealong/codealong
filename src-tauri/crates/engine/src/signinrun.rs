@@ -211,10 +211,16 @@ pub fn cancel(id: &str) {
 
 fn stop_where(which: impl Fn(&Run) -> bool) {
     let mut all = runs();
-    for r in all.iter().filter(|r| which(r)) {
-        pty::hang_up(r.pid, true);
+    for pid in still_running(&all, &which) {
+        pty::hang_up(pid, true);
     }
     all.retain(|r| !which(r));
+}
+
+/// The process groups of the runs `which` picks that haven't ended. One that has was reaped as
+/// it ended (`spawn`'s waiter), and its pid may be another process's by now: it's only let go.
+fn still_running(runs: &[Run], which: &impl Fn(&Run) -> bool) -> Vec<u32> {
+    runs.iter().filter(|r| which(r) && r.ended.lock().unwrap_or_else(|e| e.into_inner()).is_none()).map(|r| r.pid).collect()
 }
 
 /// Stops the runs nobody finished in `LASTS_MS`.
@@ -353,6 +359,15 @@ mod tests {
         cancel(&started.id);
         assert!(state(&started.id, &|| {}).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_run_that_hasnt_ended_is_signalled() {
+        let remote = Remote { command: |_| String::new(), env: &[], read: |_| None };
+        let run = |id: &str, pid: u32, ended: Option<i32>| Run { id: id.into(), account: "a".into(), remote, started: 0, coded: None, pid, input: None, printed: Arc::default(), ended: Arc::new(Mutex::new(ended)), told: false };
+        let all = [run("waiting", 101, None), run("done", 102, Some(0)), run("failed", 103, Some(1))];
+        assert_eq!(still_running(&all, &|_: &Run| true), [101], "one reaped already is let go: its pid may be another's");
+        assert!(still_running(&all, &|r: &Run| r.id == "done").is_empty());
     }
 
     #[test]
