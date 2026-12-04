@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-use super::{has_idle_work, merge_returned};
+use super::merge_returned;
 use crate::acp::{notify, queue, remember, state, Change, Claim, HeldPrompt, Hosted, TurnMark};
 use crate::model::QueuedMessage;
 
@@ -202,8 +202,97 @@ fn run_after_cold_idle_dequeue_hook(key: &str) {
     }
 }
 
+/// Whether an idle session holds queued prompts, a claimed-but-unwritten idle steer, or queued
+/// model/effort switches that must be dispatched/applied after a skipped-adapter recovery.
+pub(in crate::acp) fn has_idle_work(h: &Hosted) -> bool {
+    !h.priority_next.is_empty()
+        || !h.queue.is_empty()
+        || h.steering.as_ref().is_some_and(|s| !s.written && !s.superseded)
+        || h.pending_model.is_some()
+        || h.pending_effort.is_some()
+}
+
+/// Whether `h` is mid-pickup (after `Begin::Start` or switch-only claim, before `session/prompt`
+/// commits `TurnMark::Active`) with unwritten prompt or switch work that must survive handover.
+pub(in crate::acp) fn has_uncommitted_pickup(h: &Hosted) -> bool {
+    h.running
+        && h.prompt_id.is_none()
+        && h.cut_off.is_none()
+        && h.unflushed_pause.is_none()
+        && !h.turn.as_ref().is_some_and(|t| t.stopped() || t.is_cancelled() || t.is_sent())
+        && (h.starting_prompt.as_ref().is_some_and(|sp| !sp.in_flight)
+            || !h.priority_next.is_empty()
+            || !h.queue.is_empty()
+            || h.pending_model.is_some()
+            || h.pending_effort.is_some()
+            || h.inherited_switch.0.is_some()
+            || h.inherited_switch.1.is_some()
+            || h.turn_switch_err.is_some())
+}
+
+pub(in crate::acp) fn on_cleanup_settled(account: &str) {
+    resume_unblocked_idle_dispatches(account);
+    if !is_cleanup_blocked(account) {
+        notify(Change::Board);
+    }
+}
+
 pub(super) fn is_cleanup_blocked(account: &str) -> bool {
     crate::procs::is_cleanup_blocked(account)
+}
+
+/// Authoritative account-level gate consulted before claiming an idle turn or automatic cut-off
+/// continuation (`acp::send_begin_under_lock`): blocks sends while this account is handing over,
+/// while an idle dispatch is already carried across `exec`, or while `carry_on` is requested for
+/// an account with a pending or unverifiable adapter cleanup.
+pub(in crate::acp) fn check_send_allowed(account: &str, key: &str, handing_over: bool, has_held: bool, is_carry_on: bool) -> anyhow::Result<()> {
+    if handing_over || super::is_handing_over_account(account) || (has_held && is_idle_dispatch_carried(key)) {
+        anyhow::bail!("Codealong is updating its server.");
+    }
+    if is_carry_on && is_cleanup_blocked(account) {
+        anyhow::bail!("Its previous agent is still stopping; waiting to verify it exited.");
+    }
+    Ok(())
+}
+
+fn claim_unblocked_idle_sessions(pick: impl Fn(&str) -> bool, notify_ready: bool) -> Vec<(String, String, u64, u64)> {
+    let already_active: HashSet<String> = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+    let ready: Vec<(String, String, u64, u64)> = {
+        let st = state();
+        st.sessions
+            .iter()
+            .filter(|(k, h)| {
+                pick(&h.account)
+                    && !already_active.contains(*k)
+                    && !is_cleanup_blocked(&h.account)
+                    && !super::is_handing_over_account(&h.account)
+                    && !h.running
+                    && !h.deleting
+                    && !h.autonomous_busy
+                    && h.dispatch_idle
+                    && h.cut_off.is_none()
+                    && h.unflushed_pause.is_none()
+                    && has_idle_work(h)
+            })
+            .map(|(k, h)| (k.clone(), h.account.clone(), h.cancel_gen, h.queue_gen))
+            .collect()
+    };
+    if ready.is_empty() {
+        return ready;
+    }
+    let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+    let mut claimed = Vec::with_capacity(ready.len());
+    for (key, account, cancel_gen, queue_gen) in ready {
+        if map.contains_key(&key) {
+            continue;
+        }
+        map.insert(
+            key.clone(),
+            ActiveIdleDispatch { account: account.clone(), cancel_gen, queue_gen, pending_init: !notify_ready, pending_close: false, carried_by_handover: false, in_flight: false, turn: None },
+        );
+        claimed.push((key, account, cancel_gen, queue_gen));
+    }
+    claimed
 }
 
 /// Resumes any idle sessions on `account` whose queued prompts or model/effort switches were held
@@ -217,27 +306,12 @@ pub(super) fn resume_unblocked_idle_dispatches_with(account: &str, notify_ready:
     if is_cleanup_blocked(account) || super::is_handing_over_account(account) {
         return 0;
     }
-    let already_active: HashSet<String> = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
-    let ready: Vec<(String, u64, u64)> = {
-        let st = state();
-        st.sessions
-            .iter()
-            .filter(|(k, h)| {
-                h.account == account
-                    && !already_active.contains(*k)
-                    && !h.running
-                    && !h.autonomous_busy
-                    && h.dispatch_idle
-                    && h.cut_off.is_none()
-                    && h.unflushed_pause.is_none()
-                    && has_idle_work(h)
-            })
-            .map(|(k, h)| (k.clone(), h.cancel_gen, h.queue_gen))
-            .collect()
-    };
-    let n = ready.len();
-    for (key, cancel_gen, queue_gen) in ready {
-        schedule_idle_dispatch(key, account.to_string(), cancel_gen, queue_gen, notify_ready);
+    let claimed = claim_unblocked_idle_sessions(|a| a == account, notify_ready);
+    let n = claimed.len();
+    if notify_ready {
+        for (key, account, cancel_gen, queue_gen) in claimed {
+            dispatch_recovered_idle_priority(key, account, cancel_gen, queue_gen);
+        }
     }
     n
 }
@@ -257,7 +331,7 @@ pub(super) fn snapshot_skipped_idle(sync: &remember::SyncGuard, skipped_accounts
                 skipped_accounts.contains(&h.account)
                     && !handed_live.contains(*k)
                     && !h.autonomous_busy
-                    && ((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h)) || super::has_uncommitted_pickup(h))
+                    && ((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h)) || has_uncommitted_pickup(h))
             })
             .map(|(k, _)| k.clone())
             .collect()
@@ -321,12 +395,12 @@ pub(super) fn collect_final_recovered(
 }
 
 /// Runs any idle priority/follow-up dispatches deferred during `serve::start` until `acp::init`
-/// installed `NOTIFY`, keeping each entry active until its worker claims the prompt. Also
-/// registers the background orphan-reaper settlement hook so pending verifiable cleanups resume
-/// held idle work as soon as they finish verified.
+/// installed `NOTIFY`, keeping each entry active until its worker claims the prompt. Registers
+/// the background orphan-reaper settlement hook FIRST and then reconciles any held `dispatch_idle`
+/// sessions whose pending cleanup already settled before `acp::init` ran.
 pub(in crate::acp) fn flush_deferred_idle_dispatches() {
-    crate::procs::set_on_cleanup_settled(super::on_cleanup_settled);
-    let ready: Vec<(String, String, u64, u64)> = {
+    crate::procs::set_on_cleanup_settled(on_cleanup_settled);
+    let mut ready: Vec<(String, String, u64, u64)> = {
         let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
         map.iter_mut()
             .filter(|(_, d)| d.pending_init && !d.carried_by_handover && !is_cleanup_blocked(&d.account))
@@ -336,6 +410,7 @@ pub(in crate::acp) fn flush_deferred_idle_dispatches() {
             })
             .collect()
     };
+    ready.extend(claim_unblocked_idle_sessions(|_| true, true));
     for (key, account, cancel_gen, queue_gen) in ready {
         dispatch_recovered_idle_priority(key, account, cancel_gen, queue_gen);
     }
@@ -347,7 +422,7 @@ pub(in crate::acp) fn flush_deferred_idle_dispatches_with(
     lookup: impl Fn(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + Sync + 'static,
 ) -> usize {
     let lookup = Arc::new(lookup);
-    let ready: Vec<(String, String, u64, u64)> = {
+    let mut ready: Vec<(String, String, u64, u64)> = {
         let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
         map.iter_mut()
             .filter(|(_, d)| d.pending_init && !d.carried_by_handover && pick(&d.account) && !is_cleanup_blocked(&d.account))
@@ -357,6 +432,7 @@ pub(in crate::acp) fn flush_deferred_idle_dispatches_with(
             })
             .collect()
     };
+    ready.extend(claim_unblocked_idle_sessions(&pick, true));
     let n = ready.len();
     for (key, account, cancel_gen, queue_gen) in ready {
         let lookup = lookup.clone();

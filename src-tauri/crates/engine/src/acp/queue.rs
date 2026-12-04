@@ -1301,6 +1301,11 @@ pub(super) fn flush_queued_with_lookup(ag: Arc<Agent>, key: String, mut lookup: 
                         } else {
                             FlushClaim::Skip
                         }
+                    } else if crate::procs::is_cleanup_blocked(&ag.account) {
+                        if h.cut_off.is_none() && h.unflushed_pause.is_none() {
+                            h.dispatch_idle = true;
+                        }
+                        FlushClaim::Skip
                     } else if h.loaded && is_current {
                         let turn = super::options::begin_switch_worker(h);
                         FlushClaim::Loaded { id: h.id.clone(), turn }

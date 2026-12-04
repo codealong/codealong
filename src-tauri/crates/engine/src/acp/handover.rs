@@ -27,7 +27,7 @@ use serde_json::Value;
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
 pub(super) use recovered::{
-    attach_idle_dispatch_turn, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, defer_idle_dispatch_behind_close, dispatch_unloaded_idle, flush_deferred_idle_dispatches, has_active_idle_dispatch, is_idle_dispatch_carried, register_active_idle_dispatch, resume_idle_dispatch_after_close,
+    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, defer_idle_dispatch_behind_close, dispatch_unloaded_idle, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, is_idle_dispatch_carried, on_cleanup_settled, register_active_idle_dispatch, resume_idle_dispatch_after_close,
 };
 #[cfg(test)]
 pub(super) use recovered::{
@@ -240,34 +240,6 @@ pub struct HandedPause {
     unflushed_pause: (i64, i64),
 }
 
-/// Whether an idle session holds queued prompts, a claimed-but-unwritten idle steer, or queued
-/// model/effort switches that must be dispatched/applied after a skipped-adapter recovery.
-pub(super) fn has_idle_work(h: &Hosted) -> bool {
-    !h.priority_next.is_empty()
-        || !h.queue.is_empty()
-        || h.steering.as_ref().is_some_and(|s| !s.written && !s.superseded)
-        || h.pending_model.is_some()
-        || h.pending_effort.is_some()
-}
-
-/// Whether `h` is mid-pickup (after `Begin::Start` or switch-only claim, before `session/prompt`
-/// commits `TurnMark::Active`) with unwritten prompt or switch work that must survive handover.
-pub(super) fn has_uncommitted_pickup(h: &Hosted) -> bool {
-    h.running
-        && h.prompt_id.is_none()
-        && h.cut_off.is_none()
-        && h.unflushed_pause.is_none()
-        && !h.turn.as_ref().is_some_and(|t| t.stopped() || t.is_cancelled() || t.is_sent())
-        && (h.starting_prompt.as_ref().is_some_and(|sp| !sp.in_flight)
-            || !h.priority_next.is_empty()
-            || !h.queue.is_empty()
-            || h.pending_model.is_some()
-            || h.pending_effort.is_some()
-            || h.inherited_switch.0.is_some()
-            || h.inherited_switch.1.is_some()
-            || h.turn_switch_err.is_some())
-}
-
 /// Handles a pickup failure in `send_or_carry_on` that occurred because a server handover started
 /// or already captured this idle dispatch: when handover has not captured it yet, restores the
 /// unwritten `starting_prompt` and `inherited_switch` back into idle state with `dispatch_idle`
@@ -322,10 +294,6 @@ pub(super) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) 
         }
     }
     true
-}
-
-pub(super) fn on_cleanup_settled(account: &str) {
-    recovered::resume_unblocked_idle_dispatches(account);
 }
 
 /// Whether any ACP adapter process is currently running and alive, or any session holds an
@@ -568,16 +536,13 @@ fn cleanup_only_handed(account: String, ag: Option<&Agent>, cleanup: crate::proc
     }
 }
 
-/// Drains unwritable/closed skipped adapters (finishing cleanup now or detaching with an
-/// unverified recovery block and carrying owned PID/group/escaped/verification state across
-/// `exec`) and exports all pending `ChildTree` orphan reapers and unverifiable-exit obligations
-/// matching `pick` (never suppressing them behind a live adapter on the same account).
+/// Drains every skipped adapter (its stdout reader is already permanently stopped ahead of `exec`,
+/// so it must either finish abort/reap now or disarm and carry owned PID/group/escaped/verification
+/// state across `exec`) and exports all pending `ChildTree` orphan reapers and unverifiable-exit
+/// obligations matching `pick` (never suppressing them behind a live adapter on the same account).
 fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> bool, handed: &mut Vec<Handed>) {
     let incomplete_only = || crate::procs::CleanupState { pid: 0, own_group: false, escaped_procs: Vec::new(), incomplete: true };
     for ag in skipped {
-        if ag.client.is_writable() {
-            continue;
-        }
         let finished = ag.client.is_terminated() || ag.client.abort_within(Duration::from_secs(1));
         let cleanup = if finished { None } else { ag.client.disarm_for_handover() };
         let Some(cleanup) = cleanup else {
@@ -1085,7 +1050,8 @@ fn terminate_unreattached(snap: crate::procs::ChildTree) -> bool {
 /// and stopped or finished turns are never revived.
 #[cfg(test)]
 fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, terminated: bool) -> bool {
-    restore_unreused_sessions_with(account, sessions, terminated, super::NOTIFY.get().is_some())
+    let outcome = if terminated { crate::procs::CleanupOutcome::Verified } else { crate::procs::CleanupOutcome::Unverifiable };
+    restore_unreused_sessions_with(account, sessions, outcome, super::NOTIFY.get().is_some())
 }
 
 struct UnreusedIdleTurn {
@@ -1169,7 +1135,9 @@ fn reconcile_unreused_idle_turn(
     out
 }
 
-fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, terminated: bool, notify_ready: bool) -> bool {
+fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, outcome: crate::procs::CleanupOutcome, notify_ready: bool) -> bool {
+    let terminated = outcome == crate::procs::CleanupOutcome::Verified;
+    let can_keep_idle = outcome != crate::procs::CleanupOutcome::Unverifiable;
     let mut pending: Vec<UnreusedSync> = Vec::new();
     let mut to_dispatch_idle: Vec<(String, u64, u64)> = Vec::new();
     let now = crate::util::now_ms();
@@ -1340,7 +1308,7 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, t
                     error = Some("Its previous agent is still running; couldn't stop it to recover.".into());
                 }
                 let disk_pause_newer = prev_has_pause && (prev_seq > s_seq || (prev_seq == s_seq && s.not_cut_off.is_none()));
-                let keep_idle_dispatch = terminated
+                let keep_idle_dispatch = can_keep_idle
                     && turn.cut_off.is_none()
                     && turn.pending_pause.is_none()
                     && s.cut_off.is_none()
@@ -1544,6 +1512,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
     let global_pkgs_ready = !any_pkg_stale || super::install::packages_ready();
     let mut taken = 0;
     let mut restored_unreused = false;
+    let mut deferred_flushes: Vec<(Arc<Agent>, String)> = Vec::new();
     let mut retiring: Vec<RetiringAdapter> = Vec::new();
     let mut unreattached: Vec<(String, Vec<HandedSession>, crate::procs::ChildTree)> = Vec::new();
     for mut h in handed {
@@ -1647,8 +1616,14 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
         let gate = ready.clone();
         // SAFETY: `serve.rs::take_handover` received both fds from `HandOverSocket` and passed
         // exclusive ownership here.
+        let cleanup_state = crate::procs::CleanupState {
+            pid: h.pid,
+            own_group: h.own_group,
+            escaped_procs: h.escaped_procs.clone(),
+            incomplete: h.verification_incomplete,
+        };
         let restored = unsafe {
-            rpc::Client::from_handed_watched(h.pid, h.own_group, h.stdin_fd, h.stdout_fd, h.next_id, &h.pending_ids, h.unread, rpc::Wire::JsonRpc2, answer_hooks, move |link, heard| {
+            rpc::Client::from_handed_with_cleanup(cleanup_state, h.stdin_fd, h.stdout_fd, h.next_id, &h.pending_ids, h.unread, rpc::Wire::JsonRpc2, answer_hooks, move |link, heard| {
                 let (lock, cv) = &*gate;
                 let mut open = lock.lock().unwrap_or_else(|e| e.into_inner());
                 while !*open {
@@ -1850,6 +1825,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             pending_model: s.pending_model,
                             pending_effort: s.pending_effort,
                             after_prompt_switch: if pause.is_some() { None } else { s.after_prompt_switch },
+                            dispatch_idle: has_queued && pause.is_none() && s.cut_off.is_none(),
                             replaying: false,
                             text: s.text,
                             tool: s.tool,
@@ -1923,11 +1899,16 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
             resume_turn(ag.clone(), key, turn, req_id, rx, began, handoff);
         }
         for key in to_flush {
-            flush_queued(ag.clone(), key);
+            deferred_flushes.push((ag.clone(), key));
         }
         taken += 1;
     }
     restored_unreused |= finish_retiring_and_unreattached(retiring, unreattached, retire_grace, notify_ready);
+    for (ag, key) in deferred_flushes {
+        if !recovered::is_cleanup_blocked(&ag.account) {
+            flush_queued(ag, key);
+        }
+    }
     if taken > 0 || restored_unreused {
         notify(Change::Board);
     }
@@ -1938,15 +1919,15 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
 /// while nonblockingly draining their stdout pipes, then terminates any survivors and unreattached
 /// adapters together against one shared 2s deadline (recording `Pending`/`Unverifiable` per-tree
 /// obligations in `procs::CleanupTracker`) before restoring each adapter's own unreused sessions
-/// with its own termination result (while account-level dispatch permission is queried separately
-/// from `procs::is_cleanup_blocked`).
+/// with its own `CleanupOutcome` (preserving idle work on `Verified`/`Pending` while gating
+/// dispatch on `procs::is_cleanup_blocked`).
 fn finish_retiring_and_unreattached(
     mut retiring: Vec<RetiringAdapter>,
     mut unreattached: Vec<(String, Vec<HandedSession>, crate::procs::ChildTree)>,
     retire_grace: Duration,
     notify_ready: bool,
 ) -> bool {
-    let mut completed: Vec<(String, Vec<HandedSession>, bool)> = Vec::new();
+    let mut completed: Vec<(String, Vec<HandedSession>, crate::procs::CleanupOutcome)> = Vec::new();
     if !retiring.is_empty() {
         let deadline = Instant::now() + retire_grace;
         loop {
@@ -1960,7 +1941,7 @@ fn finish_retiring_and_unreattached(
                 if let Some(outcome) = retiring[i].snap.poll_graceful() {
                     let item = retiring.swap_remove(i);
                     drop(item.stdout);
-                    completed.push((item.account, item.sessions, outcome == crate::procs::CleanupOutcome::Verified));
+                    completed.push((item.account, item.sessions, outcome));
                 } else {
                     i += 1;
                 }
@@ -1984,12 +1965,12 @@ fn finish_retiring_and_unreattached(
         }
         let outcomes = crate::procs::ChildTree::terminate_all_within(snaps, Duration::from_secs(2));
         for ((account, sessions), outcome) in meta.into_iter().zip(outcomes) {
-            completed.push((account, sessions, outcome == crate::procs::CleanupOutcome::Verified));
+            completed.push((account, sessions, outcome));
         }
     }
     let mut restored_unreused = false;
-    for (account, sessions, tree_terminated) in completed {
-        restored_unreused |= restore_unreused_sessions_with(&account, sessions, tree_terminated, notify_ready);
+    for (account, sessions, outcome) in completed {
+        restored_unreused |= restore_unreused_sessions_with(&account, sessions, outcome, notify_ready);
     }
     restored_unreused
 }
@@ -5052,7 +5033,7 @@ done
                         dispatch_idle: false,
                         pending_turn_mark: None,
                         turn_switch_err: None,
-            after_prompt_switch: None,
+                        after_prompt_switch: None,
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
@@ -5172,7 +5153,7 @@ done
                         dispatch_idle: false,
                         pending_turn_mark: None,
                         turn_switch_err: None,
-            after_prompt_switch: None,
+                        after_prompt_switch: None,
                     }],
                     stdin_fd: rpc_h.stdin_fd,
                     stdout_fd: rpc_h.stdout_fd,
@@ -6576,9 +6557,12 @@ done
             }
 
             // 4b. Verifiable timeout settling in background orphan reaper clears block and
-            // automatically resumes held idle dispatch through `ON_CLEANUP_SETTLED`.
+            // automatically resumes held idle dispatch through `ON_CLEANUP_SETTLED` (installed
+            // directly without calling global `acp::init` so parallel tests' deferred dispatches
+            // are never consumed).
             {
-                super::super::init(|_| {});
+                let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+                crate::procs::set_on_cleanup_settled(on_cleanup_settled);
                 let acct = "test-475-verifiable-timeout-bg";
                 let key = format!("{acct}:s-bg");
                 let prompt_log = dir.join("bg-resumed.log");
@@ -6656,6 +6640,449 @@ done
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Regression tests for PR #478 review findings:
+    /// 1. A skipped adapter that stays WRITABLE after `stop_reader` is still terminated (or
+    ///    disarmed & transferred on timeout) rather than left stranded across `exec`.
+    /// 2. Successful reattachment via `from_handed_with_cleanup` preserves `escaped_procs` and
+    ///    `verification_incomplete` across both a second handover and a later `abort()`.
+    /// 3. A live adapter with a queued prompt in the same `take_over` batch as an older
+    ///    unverifiable obligation defers `flush_queued` past cleanup classification and dispatches
+    ///    nothing while blocked (and direct `flush_queued` respects the same account gate).
+    /// 4. A mixed batch with a verified RUNNING sibling preserves `cut_off`, while BOTH
+    ///    `acp::carry_on` and `reconnect::Continuer::due` respect `is_cleanup_blocked` until clear.
+    /// 5. `CleanupOutcome::Pending` preserves the timed-out tree's own idle review & switch so
+    ///    they resume once cleanup verifies (instead of being discarded via `queue::return_from`).
+    /// 6. Cleanup settling between `take_over_recovered_queues_with(..., false)` and init is
+    ///    reconciled by `flush_deferred_idle_dispatches_with` and dispatches once.
+    #[test]
+    fn pr478_review() {
+        let dir = crate::store::test_dir("acp-pr478-review");
+        if crate::os::procs::supports_pipe_handover() {
+            // 1a. Writable skipped adapter whose 1s abort times out exports its cleanup ownership.
+            {
+                let acct = "test-478-writable-skipped-disarm";
+                let key = format!("{acct}:s-w-disarm");
+                let cmd = super::super::tests::stand_in_sh("sleep 30");
+                let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+                let ag = Arc::new(Agent {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    client,
+                    caps: Mutex::new(Value::Null),
+                    leases: std::sync::atomic::AtomicUsize::new(1),
+                });
+                let pid = ag.client.pid();
+                let mut h = Hosted {
+                    account: acct.into(),
+                    id: "s-w-disarm".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    held: true,
+                    running: false,
+                    since: 1000,
+                    note_seq: 1000,
+                    pending_model: Some("claude-opus-4-6".into()),
+                    ..Default::default()
+                };
+                let review = queue::enqueue(&mut h, crate::send::by_codealong("Review on writable skipped adapter"), Some(super::super::QueueAuthor::Codealong));
+                {
+                    let mut st = state();
+                    st.agents.insert(acct.into(), ag.clone());
+                    st.sessions.insert(key.clone(), h);
+                }
+                assert!(ag.client.is_writable());
+                ag.client.fail_next_abort();
+                let (handed, recovered) = hand_over_with(|a| a == acct);
+                assert_eq!(handed.len(), 1, "writable skipped adapter whose abort times out must transfer cleanup ownership");
+                assert_eq!(handed[0].pid, pid);
+                assert_eq!(handed[0].stdin_fd, -1);
+                assert_eq!(recovered.len(), 1);
+                assert_eq!(recovered[0].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
+                assert_eq!(take_over_with(handed, false), 0);
+                assert!(!crate::procs::pid_alive(pid), "next server must kill and reap writable skipped adapter");
+                super::super::remember::clear_unflushed_queue(&key);
+                state().sessions.remove(&key);
+            }
+
+            // 1b. Writable skipped adapter with normal drain is killed & reaped directly.
+            {
+                let acct = "test-478-writable-skipped-abort";
+                let cmd = super::super::tests::stand_in_sh("sleep 30");
+                let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+                let ag = Arc::new(Agent {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    client,
+                    caps: Mutex::new(Value::Null),
+                    leases: std::sync::atomic::AtomicUsize::new(1),
+                });
+                let pid = ag.client.pid();
+                state().agents.insert(acct.into(), ag);
+                let (handed, _) = hand_over_with(|a| a == acct);
+                assert!(handed.is_empty());
+                assert!(!crate::procs::pid_alive(pid), "writable skipped adapter must be terminated and reaped during handover");
+            }
+
+            // 2. Successful reattachment preserves `escaped_procs` and `verification_incomplete`
+            // across a second handover AND kills the carried escaped worker on later `abort()`.
+            {
+                let acct = "test-478-reattach-preserves-tree";
+                let cmd = super::super::tests::stand_in_sh("sleep 30");
+                let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+                let ag = Arc::new(Agent {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    client,
+                    caps: Mutex::new(Value::Null),
+                    leases: std::sync::atomic::AtomicUsize::new(0),
+                });
+                state().agents.insert(acct.into(), ag);
+
+                let mut wcmd = Command::new(crate::procs::posix_tool("sleep"));
+                crate::os::procs::own_group(&mut wcmd);
+                wcmd.arg("30");
+                let mut worker = wcmd.spawn().unwrap();
+                let wpid = worker.id();
+                let start_key = crate::os::procs::proc_start_key(wpid).unwrap();
+
+                let (mut handed1, _) = hand_over_with(|a| a == acct);
+                assert_eq!(handed1.len(), 1);
+                handed1[0].escaped_procs.push((wpid, start_key));
+                handed1[0].verification_incomplete = true;
+
+                assert_eq!(take_over_with(handed1, false), 1);
+                {
+                    let live = &state().agents[acct];
+                    assert!(!live.client.workers_verified(), "incomplete verification must NOT become verified after reattachment");
+                }
+                let (handed2, _) = hand_over_with(|a| a == acct);
+                assert_eq!(handed2.len(), 1);
+                assert!(handed2[0].escaped_procs.contains(&(wpid, start_key)), "second handover must retain carried escaped worker");
+                assert!(handed2[0].verification_incomplete, "second handover must retain verification_incomplete");
+
+                assert_eq!(take_over_with(handed2, false), 1);
+                let live = state().agents.remove(acct).unwrap();
+                assert!(live.client.abort());
+                let _ = worker.wait();
+                assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(wpid)), "later abort must kill carried escaped worker");
+            }
+
+            // 3. Live adapter with queued prompt + older unverifiable obligation in the same batch:
+            // deferred flush sees the block and sends NOTHING (and direct `flush_queued` also skips).
+            {
+                let acct = "test-478-live-queued-blocked";
+                let key = format!("{acct}:s-live-q");
+                let prompt_log = dir.join("live-blocked.log");
+                let script = format!(
+                    r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                    prompt_log.display(),
+                );
+                let ag = fake_adapter(acct, &script);
+                let mut h = Hosted {
+                    account: acct.into(),
+                    id: "s-live-q".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    held: true,
+                    running: false,
+                    since: 1000,
+                    note_seq: 1000,
+                    pending_model: Some("claude-opus-4-6".into()),
+                    ..Default::default()
+                };
+                let review = queue::enqueue(&mut h, crate::send::by_codealong("Queued prompt on blocked live adapter"), Some(super::super::QueueAuthor::Codealong));
+                state().sessions.insert(key.clone(), h);
+                crate::procs::record_unverifiable_cleanup(acct);
+
+                let (handed, _) = hand_over_with(|a| a == acct);
+                assert_eq!(handed.len(), 2);
+                state().sessions.remove(&key);
+                assert_eq!(take_over_with(handed, true), 1);
+                assert!(recovered::is_cleanup_blocked(acct));
+                std::thread::sleep(Duration::from_millis(120));
+                assert!(!prompt_log.exists(), "live adapter must NOT flush queued prompt while older cleanup block is active");
+                {
+                    let h = &state().sessions[&key];
+                    assert!(h.dispatch_idle);
+                    assert_eq!(h.pending_model.as_deref(), Some("claude-opus-4-6"));
+                    assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
+                }
+                // Direct `flush_queued` must also consult the account gate and send nothing.
+                let live = state().agents[acct].clone();
+                flush_queued(live.clone(), key.clone());
+                std::thread::sleep(Duration::from_millis(120));
+                assert!(!prompt_log.exists(), "direct flush_queued must also respect is_cleanup_blocked");
+                assert!(live.client.abort());
+                drop(ag);
+                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                state().agents.remove(acct);
+                state().sessions.remove(&key);
+            }
+
+            // 4. Mixed batch with a verified RUNNING sibling: `cut_off` is preserved, while BOTH
+            // `acp::carry_on` and `reconnect::Continuer::due` refuse to start continuation until
+            // the account cleanup block clears.
+            {
+                let acct = "test-478-mixed-running-sibling";
+                let key = format!("claude:{acct}:s-run-sib");
+                let failed = Handed {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    pid: 0,
+                    own_group: false,
+                    escaped_procs: Vec::new(),
+                    verification_incomplete: true,
+                    caps: Value::Null,
+                    next_id: 1,
+                    pending_ids: Vec::new(),
+                    unread: Vec::new(),
+                    sessions: Vec::new(),
+                    stdin_fd: -1,
+                    stdout_fd: -1,
+                };
+                let running_sibling = Handed {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    pid: 0,
+                    own_group: false,
+                    escaped_procs: Vec::new(),
+                    verification_incomplete: false,
+                    caps: Value::Null,
+                    next_id: 1,
+                    pending_ids: Vec::new(),
+                    unread: Vec::new(),
+                    sessions: vec![HandedSession {
+                        key: key.clone(),
+                        id: "s-run-sib".into(),
+                        cwd: "/w".into(),
+                        loaded: true,
+                        held: true,
+                        running: true,
+                        autonomous_busy: false,
+                        prompt_id: Some(1),
+                        since: 1000,
+                        note_seq: 1000,
+                        permissions: Vec::new(),
+                        queue: Vec::new(),
+                        queued_items: Vec::new(),
+                        priority_next: Vec::new(),
+                        priority_next_ids: Vec::new(),
+                        starting_prompt: None,
+                        returned: Vec::new(),
+                        pending_model: None,
+                        pending_effort: None,
+                        after_prompt_switch: None,
+                        text: String::new(),
+                        tool: None,
+                        error: None,
+                        options: Value::Null,
+                        no_model: None,
+                        remembered: false,
+                        remembered_file: None,
+                        cut_off: None,
+                        not_cut_off: None,
+                        cancelled: false,
+                        steer_recovery: None,
+                        unflushed_pause: None,
+                        queue_dirty: false,
+                        pending_turn_mark: None,
+                        dispatch_idle: false,
+                        turn_switch_err: None,
+                    }],
+                    stdin_fd: -1,
+                    stdout_fd: -1,
+                };
+                assert_eq!(take_over_with(vec![failed, running_sibling], false), 0);
+                assert!(recovered::is_cleanup_blocked(acct));
+                assert_eq!(state().sessions[&key].cut_off, Some(1000), "verified running sibling must preserve cut_off");
+
+                let cfg: crate::config::AccountCfg = serde_json::from_value(json!({
+                    "name": acct,
+                    "harness": "claude",
+                    "home": dir.to_string_lossy(),
+                }))
+                .unwrap();
+                let err = super::super::carry_on(&cfg, &key, crate::start::CARRY_ON, None, 1000).unwrap_err();
+                assert!(err.to_string().contains("still stopping"), "carry_on must refuse while account cleanup is blocked: {err}");
+                assert_eq!(state().sessions[&key].cut_off, Some(1000), "blocked carry_on must leave cut_off unclaimed");
+
+                let mut board = crate::model::Board::default();
+                let sess = crate::model::Session {
+                    account: acct.into(),
+                    hosted: true,
+                    live: false,
+                    status: crate::model::Status::Error,
+                    title: "s-run-sib".into(),
+                    cut_off: Some(1000),
+                    ..crate::fixtures::session(&key)
+                };
+                let mut lane = crate::model::Lane::new("/w", "p", "r");
+                lane.sessions.push(sess);
+                board.lanes.push(lane);
+                let mut continuer = crate::reconnect::Continuer::default();
+                assert!(continuer.due(&board, 2000, true).jobs.is_empty(), "Continuer must withhold cut-off continuation while account cleanup is blocked");
+
+                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                assert_eq!(continuer.due(&board, 2000, true).jobs.len(), 1, "Continuer must schedule cut-off continuation once cleanup clears");
+                state().sessions.remove(&key);
+            }
+
+            // 5. `CleanupOutcome::Pending` preserves the timed-out tree's OWN idle review + switch
+            // so settlement resumes them (instead of discarding them via `queue::return_from`).
+            {
+                let acct = "test-478-pending-keeps-idle";
+                let key = format!("{acct}:s-pending-idle");
+                let mut cmd = Command::new(crate::procs::posix_tool("sleep"));
+                crate::os::procs::own_group(&mut cmd);
+                cmd.arg("30");
+                let child = cmd.spawn().unwrap();
+                let pid = child.id();
+                std::mem::forget(child);
+
+                let hold = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                let trace = Arc::new(Mutex::new(Vec::new()));
+                let ct = crate::procs::ChildTree::snapshot(pid, true).with_label(acct).with_reap_gate(hold, trace);
+                crate::procs::set_hold_orphan_reaper_for(acct, true);
+                assert_eq!(crate::procs::ChildTree::terminate_all_within(vec![ct], Duration::from_millis(40)), vec![crate::procs::CleanupOutcome::Pending]);
+                assert!(recovered::is_cleanup_blocked(acct));
+
+                let review = queue::make_as(crate::send::by_codealong("Review on timed-out tree itself"), Some(super::super::QueueAuthor::Codealong));
+                let sess = HandedSession {
+                    key: key.clone(),
+                    id: "s-pending-idle".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    held: true,
+                    running: false,
+                    autonomous_busy: false,
+                    prompt_id: None,
+                    since: 1000,
+                    note_seq: 1000,
+                    permissions: Vec::new(),
+                    queue: vec![review.clone()],
+                    queued_items: vec![review.clone()],
+                    priority_next: Vec::new(),
+                    priority_next_ids: Vec::new(),
+                    starting_prompt: None,
+                    returned: Vec::new(),
+                    pending_model: Some("claude-opus-4-6".into()),
+                    pending_effort: None,
+                    after_prompt_switch: None,
+                    text: String::new(),
+                    tool: None,
+                    error: None,
+                    options: Value::Null,
+                    no_model: None,
+                    remembered: false,
+                    remembered_file: None,
+                    cut_off: None,
+                    not_cut_off: None,
+                    cancelled: false,
+                    steer_recovery: None,
+                    unflushed_pause: None,
+                    queue_dirty: false,
+                    pending_turn_mark: None,
+                    dispatch_idle: true,
+                    turn_switch_err: None,
+                };
+                restore_unreused_sessions_with(acct, vec![sess], crate::procs::CleanupOutcome::Pending, false);
+                assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty(), "pending tree must withhold immediate dispatch");
+                {
+                    let h = &state().sessions[&key];
+                    assert!(h.dispatch_idle, "pending tree must retain dispatch_idle");
+                    assert_eq!(h.pending_model.as_deref(), Some("claude-opus-4-6"), "pending tree must retain pending_model");
+                    assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()], "pending tree must retain automated review");
+                }
+                crate::procs::set_hold_orphan_reaper_for(acct, false);
+                assert!(wait_until(Duration::from_secs(5), || !recovered::is_cleanup_blocked(acct) && !crate::procs::pid_alive(pid)));
+                // Reconcile if `ON_CLEANUP_SETTLED` wasn't registered yet; either way work must now be scheduled or resumed.
+                let _ = recovered::resume_unblocked_idle_dispatches_with(acct, false);
+                assert!(has_active_idle_dispatch(&key) || state().sessions[&key].error.is_some());
+                clear_active_idle_dispatch(&key);
+                state().sessions.remove(&key);
+            }
+
+            // 6. Settlement between `take_over_recovered_queues_with(..., false)` and init flush is
+            // reconciled by `flush_deferred_idle_dispatches_with` and dispatches once.
+            {
+                let acct = "test-478-settle-before-init";
+                let key = format!("{acct}:s-before-init");
+                let prompt_log = dir.join("before-init.log");
+                let script = format!(
+                    r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                    prompt_log.display(),
+                );
+                let ag = fake_adapter(acct, &script);
+                state().sessions.insert(
+                    key.clone(),
+                    Hosted {
+                        account: acct.into(),
+                        id: "s-before-init".into(),
+                        cwd: "/w".into(),
+                        loaded: true,
+                        held: true,
+                        ..Default::default()
+                    },
+                );
+                // Block account before queue restoration so no `active_idle_dispatches` entry is created.
+                crate::procs::record_unverifiable_cleanup(acct);
+                let review = queue::make_as(crate::send::by_codealong("Review settled before init"), Some(super::super::QueueAuthor::Codealong));
+                let rec = HandedRecoveredQueue {
+                    key: key.clone(),
+                    account: acct.into(),
+                    id: "s-before-init".into(),
+                    cwd: "/w".into(),
+                    queue: vec![review],
+                    priority_next: Vec::new(),
+                    priority_next_ids: Vec::new(),
+                    returned: Vec::new(),
+                    clear_turn_began: None,
+                    pending_turn_mark: None,
+                    dispatch_idle_priority: true,
+                    pending_model: None,
+                    pending_effort: None,
+                    after_prompt_model: None,
+                    after_prompt_effort: None,
+                    after_prompt_id: None,
+                    turn_switch_err: None,
+                };
+                assert_eq!(take_over_recovered_queues_with(vec![rec], false), 1);
+                assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty());
+                assert!(state().sessions[&key].dispatch_idle);
+
+                // Clear block before init flush (simulating reaper settlement before `acp::init`
+                // registered `ON_CLEANUP_SETTLED`): `flush_deferred_idle_dispatches_with` must
+                // reconcile `h.dispatch_idle` and dispatch the held review!
+                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                assert_eq!(
+                    flush_deferred_idle_dispatches_with(|a| a == acct, |_, _| Err(anyhow::anyhow!("loaded adapter used"))),
+                    1,
+                    "init flush must reconcile sessions whose cleanup settled before callback registration"
+                );
+                assert!(
+                    wait_until(Duration::from_secs(5), || std::fs::read_to_string(&prompt_log).is_ok_and(|s| s.contains("Review settled before init"))),
+                    "reconciled pre-init settlement must dispatch held review"
+                );
+                assert!(ag.client.abort());
+                clear_active_idle_dispatch(&key);
+                super::super::remember::clear_unflushed_queue(&key);
+                state().agents.remove(acct);
+                state().sessions.remove(&key);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn unreused_restore_honors_newer_disk_stop_dedupes_dispatched_drafts_and_reconciles_restore_active() {
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
@@ -6711,7 +7138,7 @@ done
             turn_switch_err: None,
             after_prompt_switch: None,
         };
-        assert!(restore_unreused_sessions_with(acct_stop, vec![sess_stop], true, false));
+        assert!(restore_unreused_sessions_with(acct_stop, vec![sess_stop], crate::procs::CleanupOutcome::Verified, false));
         assert!(pending_idle_dispatch_keys(|a| a == acct_stop).is_empty(), "newer Stop on disk must prevent scheduling stale dispatch_idle");
         {
             let h = &state().sessions[&key_stop];
@@ -6772,7 +7199,7 @@ done
             turn_switch_err: None,
             after_prompt_switch: None,
         };
-        assert!(restore_unreused_sessions_with(acct_dedupe, vec![sess_dedupe], true, false));
+        assert!(restore_unreused_sessions_with(acct_dedupe, vec![sess_dedupe], crate::procs::CleanupOutcome::Verified, false));
         assert_eq!(pending_idle_dispatch_keys(|a| a == acct_dedupe), vec![key_dedupe.clone()]);
         {
             let h = &state().sessions[&key_dedupe];
@@ -6830,7 +7257,7 @@ done
             turn_switch_err: None,
             after_prompt_switch: None,
         };
-        assert!(restore_unreused_sessions_with(acct_ra, vec![sess_ra], true, false));
+        assert!(restore_unreused_sessions_with(acct_ra, vec![sess_ra], crate::procs::CleanupOutcome::Verified, false));
         assert_eq!(state().sessions[&key_ra].cut_off, Some(1000), "in-memory cut_off must match RestoreActive restore=1000");
         let disk_ra = super::super::remember::load_remembered_in(&path_ra, 2600);
         assert_eq!(disk_ra[0].turn, Some(1000), "on-disk turn must match RestoreActive restore=1000");

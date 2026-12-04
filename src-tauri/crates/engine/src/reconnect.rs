@@ -284,6 +284,9 @@ pub struct Continuer {
     /// Exact interrupted turn identity for a hosted cut-off (`acp::cut_off_turn`), so two distinct
     /// cuts sharing the same displayed `s.last_activity` are each dispatched once.
     cut_turn: fn(&str) -> Option<i64>,
+    /// Whether automatic cut-off continuation for `account` is gated by a pending or unverifiable
+    /// adapter cleanup (`procs::is_cleanup_blocked`).
+    cleanup_blocked: fn(&str) -> bool,
     /// Follow-up wake timer so retry deadlines fire even when no new board is published.
     wake: crate::automate::WakeTimer,
 }
@@ -296,6 +299,7 @@ impl Default for Continuer {
             in_turn: crate::acp::in_turn,
             carry_on_aborted: crate::acp::take_carry_on_aborted,
             cut_turn: crate::acp::cut_off_turn,
+            cleanup_blocked: crate::procs::is_cleanup_blocked,
             wake: crate::automate::WakeTimer::default(),
         }
     }
@@ -327,11 +331,15 @@ impl Continuer {
         let in_turn = self.in_turn;
         let carry_on_aborted = self.carry_on_aborted;
         let cut_turn_of = self.cut_turn;
+        let cleanup_blocked = self.cleanup_blocked;
         for s in here {
             if s.archived || s.moved_to.is_some() || board.automation_blocked(&s.key) {
                 continue;
             }
             let Some((why, at, address)) = owed(s, &board.usage, now, cut_offs, self.ended.get(&s.key).copied()) else { continue };
+            if why == Why::CutOff && !s.account.is_empty() && cleanup_blocked(&s.account) {
+                continue;
+            }
             let cut_turn = (why == Why::CutOff).then(|| cut_turn_of(&s.key)).flatten();
             let run = self.runs.entry(s.key.clone()).or_default();
             let new_cut_turn = cut_turn.is_some() && run.cut_turn != cut_turn;

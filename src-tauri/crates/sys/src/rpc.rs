@@ -839,6 +839,31 @@ impl Client {
         pending_ids: &[u64],
         unread: Vec<u8>,
         wire: Wire,
+        hooks: HashMap<u64, AnswerHook>,
+        on: impl FnMut(&Link, Heard<'_>) + Send + 'static,
+    ) -> io::Result<(Client, HashMap<u64, Receiver<Answer>>)> {
+        let cleanup = procs::CleanupState { pid, own_group: handed_own_group, escaped_procs: Vec::new(), incomplete: false };
+        // SAFETY: caller upholds the same fd ownership contract.
+        unsafe { Self::from_handed_with_cleanup(cleanup, stdin_fd, stdout_fd, next_id, pending_ids, unread, wire, hooks, on) }
+    }
+
+    /// As `from_handed_watched`, preserving previously captured `escaped_procs` and
+    /// `incomplete` verification state onto the reattached `Owner::Handed(ProcessTree)` so
+    /// reparented workers and incomplete verification survive reattachment, abort, and subsequent
+    /// handovers without marking `captured = true` prematurely for future descendants.
+    ///
+    /// # Safety
+    ///
+    /// `stdin_fd` and `stdout_fd` are open pipe descriptors owned exclusively by the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn from_handed_with_cleanup(
+        cleanup: procs::CleanupState,
+        stdin_fd: Fd,
+        stdout_fd: Fd,
+        next_id: u64,
+        pending_ids: &[u64],
+        unread: Vec<u8>,
+        wire: Wire,
         mut hooks: HashMap<u64, AnswerHook>,
         on: impl FnMut(&Link, Heard<'_>) + Send + 'static,
     ) -> io::Result<(Client, HashMap<u64, Receiver<Answer>>)> {
@@ -860,8 +885,13 @@ impl Client {
             waiting.insert(id, Waiter { tx: Some(tx), on_answer: hooks.remove(&id) });
             receivers.insert(id, rx);
         }
-        let own_group = pid > 1 && procs::group_of(std::process::id()) != Some(pid) && (handed_own_group || owns_group(pid));
-        let tree = procs::ProcessTree::new(pid, own_group);
+        let pid = cleanup.pid;
+        let own_group = pid > 1 && procs::group_of(std::process::id()) != Some(pid) && (cleanup.own_group || owns_group(pid));
+        let mut tree = procs::ProcessTree::new(pid, own_group);
+        tree.seed_escaped(&cleanup.escaped_procs, cleanup.incomplete);
+        if pid <= 1 && (!cleanup.escaped_procs.is_empty() || cleanup.incomplete) {
+            tree.drop_leader();
+        }
         let verified = tree.workers_verified();
         let link = Arc::new(Link {
             pid,
