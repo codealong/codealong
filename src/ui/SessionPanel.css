@@ -32,7 +32,8 @@
 /* A session as a card of its own (SessionPanel.tsx): the floating bar's peek and the waiting
    window. Its header, the one its panel has in the main window, stays put; the conversation
    scrolls between it and the box. */
-.ca-reply {
+.ca-reply,
+.ca-reply-scroll {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -43,8 +44,9 @@
 }
 /* A card or panel too short for its header, the questions or turn-blocker card over the message
    box, and the message box itself scrolls as a whole, rather than cutting the message box off at
-   its foot. */
-.ca-reply:has(> .ca-composer.is-questions, > .ca-blocker-stack),
+   its foot. In a card, scrolling lives on `.ca-reply-scroll` so `.ca-reply` stays a non-scrolling
+   `position: relative` host for `.ca-scrim` dialogs. */
+.ca-reply-scroll:has(> .ca-composer.is-questions, > .ca-blocker-stack),
 .ca-insp.ca-sessinsp:has(> .ca-composer.is-questions, > .ca-blocker-stack) {
   overflow: hidden auto;
 }
@@ -275,7 +277,7 @@
 .ca-reply .ca-composer {
   padding: 10px 12px;
 }
-.ca-reply > .ca-blocker-stack {
+.ca-reply .ca-blocker-stack {
   padding-inline: 12px;
 }
 

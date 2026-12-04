@@ -84,7 +84,7 @@
   until(function () { return box() && q('.ca-question-choice', box()); }, 20000)
     .then(function () { return wait(300); })
     .then(function () {
-      var card = box().closest('.ca-reply');
+      var card = box().closest('.ca-reply-scroll') || box().closest('.ca-reply');
       var body = q('.ca-question-body', box());
       var thread = q('.ca-thread', card);
       var message = all('.ca-composer', card).filter(function (c) { return !c.classList.contains('is-questions'); })[0];

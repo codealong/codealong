@@ -1,6 +1,8 @@
 // Checks that a kept window at its minimum 240px height with a wrapped API error and a folded
 // account-limit warning scrolls so both the blocker's recovery action and the reply box's Send
-// button stay reachable and clickable (SessionPanel.css `:has(> .ca-blocker-stack)`).
+// button stay reachable and clickable (SessionPanel.css `.ca-reply-scroll`), and that opening
+// Move… while scrolled covers the entire visible card with `.ca-scrim` and intercepts hits over
+// Send rather than scrolling away with the content.
 // @fixture-run: PREVIEW_SIZE=400,240 scripts/preview.sh kept '' scripts/preview/blocker-fit-check.js
 (function () {
   var get = function (file) {
@@ -80,9 +82,33 @@
         return b && q('.ca-blocker-also', b) ? b : null;
       }, 20000, 'the blocker card with its folded account limit');
       await wait(100);
-      var card = blocker.closest('.ca-reply');
-      check('the short kept card enables whole-card scrolling', card.scrollHeight > card.clientHeight + 1 && getComputedStyle(card).overflowY === 'auto', card.clientHeight + ' of ' + card.scrollHeight + ' (' + getComputedStyle(card).overflowY + ')');
+      var shell = blocker.closest('.ca-reply');
+      var card = blocker.closest('.ca-reply-scroll');
+      check('the short kept card scrolls via its inner wrapper while keeping .ca-reply non-scrolling', !!card && card.scrollHeight > card.clientHeight + 1 && getComputedStyle(card).overflowY === 'auto' && getComputedStyle(shell).overflowY === 'visible', (card ? card.clientHeight + ' of ' + card.scrollHeight + ' (' + getComputedStyle(card).overflowY + ')' : 'no .ca-reply-scroll') + ', shell=' + getComputedStyle(shell).overflowY);
       check('the account limit folded into the API error card', !!q('.ca-blocker-also', blocker), blocker.textContent);
+
+      var textarea = q('.ca-composer-field textarea', card);
+      var sendBtn = q('.ca-composer-send', card);
+      var moveBtn = all('.ca-blocker-actions button', blocker).filter(function (b) { return b.textContent === 'Move…'; })[0];
+      check('Move… is rendered', !!moveBtn, all('.ca-blocker-actions button', blocker).map(function (b) { return b.textContent; }).join(' | '));
+      // Scroll down so the bottom composer / Send button are visible before opening Move….
+      sendBtn.scrollIntoView({ block: 'end' });
+      await wait(50);
+      check('the card is scrolled down before opening Move…', card.scrollTop > 0, 'scrollTop=' + card.scrollTop);
+      moveBtn.click();
+      var scrim = await until(function () { return q('.ca-reply > .ca-scrim'); }, 3000, 'Move dialog scrim');
+      await wait(50);
+      var sr = rect(scrim);
+      var cr = rect(shell);
+      check('Move dialog scrim covers the whole visible card even when scrolled', Math.abs(sr.top - cr.top) <= 1 && Math.abs(sr.bottom - cr.bottom) <= 1 && Math.abs(sr.left - cr.left) <= 1 && Math.abs(sr.right - cr.right) <= 1, JSON.stringify({ scrim: sr, shell: cr, scrollTop: card.scrollTop }));
+      var sendRect = rect(sendBtn);
+      var hitOverSend = document.elementFromPoint(sendRect.left + sendRect.width / 2, sendRect.top + sendRect.height / 2);
+      check('the scrim stays over the bottom of the card and intercepts hits over Send', !!hitOverSend && scrim.contains(hitOverSend) && !sendBtn.contains(hitOverSend), JSON.stringify({ hit: hitOverSend ? hitOverSend.className : null, scrim: sr, send: sendRect }));
+      // Close the Move dialog, then verify Try again and Send are both reachable and dispatch.
+      var cancel = all('.ca-dialog-foot button', scrim).filter(function (b) { return b.textContent === 'Cancel'; })[0];
+      cancel.click();
+      await until(function () { return !q('.ca-reply > .ca-scrim'); }, 3000, 'Move dialog closed');
+      await wait(50);
 
       var tryAgain = all('.ca-blocker-actions button', blocker).filter(function (b) { return b.textContent === 'Try again'; })[0];
       check('Try again is rendered', !!tryAgain, all('.ca-blocker-actions button', blocker).map(function (b) { return b.textContent; }).join(' | '));
@@ -92,8 +118,6 @@
       tryAgain.click();
       await until(function () { return calls('send_to_session').length === 1; }, 3000, 'Try again sending');
 
-      var textarea = q('.ca-composer-field textarea', card);
-      var sendBtn = q('.ca-composer-send', card);
       textarea.scrollIntoView({ block: 'end' });
       await wait(50);
       type(textarea, 'Checking reachability');
