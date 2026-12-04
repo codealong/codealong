@@ -98,7 +98,7 @@ export function standIn(b: BotItem, lane: Lane, now: number): Session {
     archived: false,
     attachCommand: null,
     stalledSince: null,
-    emblem: b.emoji ? { emoji: b.emoji, name: b.name } : undefined,
+    emblem: b.face ?? undefined,
     bot: { id: b.id, slug: b.slug, name: b.name, emoji: b.emoji, n: b.n, current: false, paused: b.paused },
   } as Session;
 }

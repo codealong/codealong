@@ -1297,6 +1297,12 @@ slug: string, name: string,
  */
 emoji?: string, 
 /**
+ * Its face is a picture, which the account that draws emblems (`[emblems]`, emblems.rs) draws
+ * from its name and standing prompt, asked for at this time: a later one asks for another
+ * (Draw again). Its emoji shows until the picture is there. None for its emoji alone.
+ */
+drawn?: number | null, 
+/**
  * Who it is and how it goes about things: what each of its sessions starts from, before what
  * it's sent. What a schedule that wakes it says is only what that schedule wants of it now.
  */
@@ -1349,6 +1355,11 @@ session?: string,
  * another takes over. What's sent to that one goes to the bot (`had`).
  */
 kept?: string, 
+/**
+ * What it and its sessions show beside their names: its picture (`Bot::drawn`) once there
+ * is one, else its emoji (emblems.rs `Store::of_bot`).
+ */
+face?: Emblem, 
 /**
  * Its session's number among its sessions, the first being 1; 0 before its first.
  */
@@ -1405,6 +1416,12 @@ slug: string, name: string,
  * The emoji its sessions show beside their titles, which tells them apart at a glance.
  */
 emoji?: string, 
+/**
+ * Its face is a picture, which the account that draws emblems (`[emblems]`, emblems.rs) draws
+ * from its name and standing prompt, asked for at this time: a later one asks for another
+ * (Draw again). Its emoji shows until the picture is there. None for its emoji alone.
+ */
+drawn?: number | null, 
 /**
  * Who it is and how it goes about things: what each of its sessions starts from, before what
  * it's sent. What a schedule that wakes it says is only what that schedule wants of it now.

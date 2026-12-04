@@ -28,20 +28,47 @@ fn emblem_decider(cfg: &Config, board: &Board, key: &str) -> Option<crate::decis
 impl Engine {
     /// Gives this Mac's current sessions emblems of the kind that's on (emblems.rs): asks Jev
     /// for the emoji of each that has none, at most a few new questions per board as for
-    /// insights, or starts drawing the newest that has no picture, one at a time, the schedules
-    /// before them, whose sessions take theirs. Another Mac's sessions come with the emblems that
-    /// Mac gave them. True when a session took its schedule's, which the board doesn't show yet.
+    /// insights, or starts drawing the newest that has no picture, one at a time, the bots' faces
+    /// and then the schedules before them, whose sessions take theirs. A bot's face is drawn
+    /// whatever kind is on. Another Mac's sessions come with the emblems that Mac gave them. True
+    /// when a session took its schedule's, which the board doesn't show yet.
     pub(super) fn look_emblems(&mut self, board: &Board) -> bool {
         use crate::config::EmblemKind;
         const PER_BOARD: usize = 20;
         let kind = self.cfg.emblems.kind;
-        if kind != EmblemKind::Drawn {
-            self.set_trouble(Trouble::Emblems, None);
-        }
-        if kind == EmblemKind::Off || self.passing {
+        if self.passing {
             return false;
         }
         let now = now_ms();
+        // A session's only where what it said may go: to the decision model its project or
+        // boundary group lets read it (decisions.rs), and drawn only by an account inside its
+        // boundary group (boundary.rs); a bot's standing prompt as its account's would be.
+        let drawer = crate::harness::drawing_account(&self.cfg).map(|a| a.name.clone()).unwrap_or_default();
+        let drawer_qualifies = crate::harness::drawing_account(&self.cfg).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
+        let cfg = &self.cfg;
+        let drawer_may = |account: &str| crate::boundary::group_of(cfg, account).is_none_or(|g| drawer_qualifies && crate::boundary::stays_inside(cfg, g, &drawer));
+        let bots: Vec<crate::emblems::Botted> = board
+            .bots
+            .iter()
+            .map(|i| crate::emblems::Botted {
+                id: &i.bot.id,
+                sessions: board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.bot.as_ref().is_some_and(|b| b.id == i.bot.id)).map(|s| s.key.clone()).collect(),
+                face: !i.bot.emoji.trim().is_empty() || i.bot.drawn.is_some(),
+                draw: i.bot.drawn.filter(|_| drawer_may(&i.bot.account)),
+            })
+            .collect();
+        let drawn_bots = bots.iter().any(|b| b.draw.is_some());
+        let bot_faces = self.emblems.bots(&bots, now);
+        if kind != EmblemKind::Drawn && !drawn_bots {
+            self.set_trouble(Trouble::Emblems, None);
+        }
+        if kind == EmblemKind::Off {
+            if let Some(key) = bot_faces.into_iter().next().filter(|_| self.emblems.can_draw(now)) {
+                self.draw_emblem(board, key);
+            }
+            self.emblems.save(now);
+            return false;
+        }
         self.emblems.heard(crate::schedules::machines::their_emblems(&board.machines, now).map(|(_, id, kept)| (id, kept)), crate::schedules::machines::picture_here, now);
         let mut own = crate::schedules::own_sessions(&self.schedules, &self.schedule_runs, board);
         let scheduled: Vec<crate::emblems::Scheduled> = board
@@ -56,33 +83,31 @@ impl Engine {
             })
             .collect();
         let took = self.emblems.inherit(&scheduled, now);
-        // A session's only where what it said may go: to the decision model its project or
-        // boundary group lets read it (decisions.rs), and drawn only by an account inside its
-        // boundary group (boundary.rs).
         let cfg = &self.cfg;
-        let drawer = crate::harness::drawing_account(cfg).map(|a| a.name.clone()).unwrap_or_default();
-        let drawer_qualifies = crate::harness::drawing_account(cfg).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
+        let drawer_may = |account: &str| crate::boundary::group_of(cfg, account).is_none_or(|g| drawer_qualifies && crate::boundary::stays_inside(cfg, g, &drawer));
         let may = move |l: &Lane, s: &Session| match kind {
             EmblemKind::Emoji => crate::decisions::of_session(cfg, &board.lanes, l, s).is_some(),
-            _ => crate::boundary::group_of(cfg, &s.account).is_none_or(|g| drawer_qualifies && crate::boundary::stays_inside(cfg, g, &drawer)),
+            _ => drawer_may(&s.account),
         };
         let may = &may;
         let sessions = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(move |l| l.sessions.iter().filter(move |s| s.visitor.is_none() && may(l, s)).map(move |s| (l.project.as_str(), s)));
         let wanting = self.emblems.look(sessions, kind, now);
         if kind == EmblemKind::Emoji {
             let mut asked = 0;
-            for key in wanting {
+            for key in &wanting {
                 let id = format!("emblem:{key}");
                 if asked >= PER_BOARD {
                     break;
                 }
-                let Some(subject) = crate::emblems::subject(board, &key).filter(|_| !self.jev_pending.contains(&id)) else { continue };
-                let Some(decider) = emblem_decider(&self.cfg, board, &key) else { continue };
+                let Some(subject) = crate::emblems::subject(board, key).filter(|_| !self.jev_pending.contains(&id)) else { continue };
+                let Some(decider) = emblem_decider(&self.cfg, board, key) else { continue };
                 let body = crate::emblems::emoji_request(subject, decider.model());
                 self.ask_jev(jev::Feature::Emblems, decider, id, body);
                 asked += 1;
             }
-        } else if let Some(key) = wanting.into_iter().next().filter(|_| self.emblems.can_draw(now)) {
+        }
+        let drawing = if kind == EmblemKind::Drawn { wanting } else { Vec::new() };
+        if let Some(key) = bot_faces.into_iter().chain(drawing).next().filter(|_| self.emblems.can_draw(now)) {
             self.draw_emblem(board, key);
         }
         self.emblems.save(now);

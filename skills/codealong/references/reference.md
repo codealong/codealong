@@ -2521,11 +2521,16 @@ Options:
       --table
           Tables, even when piped
 
-      --prompt <PROMPT>
-          Its standing prompt: who it is, what it looks after, and how it goes about it
+      --drawn[=<YES|NO>]
+          Its face is a picture, drawn from its name and standing prompt by the account
+          that draws emblems (`[emblems]`), its emoji showing until it's there; or not
+          (`=no`). Given to a bot whose face is drawn already, it draws another
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
+
+      --prompt <PROMPT>
+          Its standing prompt: who it is, what it looks after, and how it goes about it
 
       --prompt-file <PROMPT_FILE>
           Its standing prompt from a file, or from stdin with `-`
@@ -2617,6 +2622,11 @@ Options:
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
+
+      --drawn[=<YES|NO>]
+          Its face is a picture, drawn from its name and standing prompt by the account
+          that draws emblems (`[emblems]`), its emoji showing until it's there; or not
+          (`=no`). Given to a bot whose face is drawn already, it draws another
 
       --prompt <PROMPT>
           Its standing prompt: who it is, what it looks after, and how it goes about it

@@ -18,6 +18,11 @@
 //! for and gets none of its own. The engine asks (`engine/emblems.rs` `look_emblems`, `draw_emblem`);
 //! `Store::emblem_of` is what each session shows.
 //!
+//! A bot (bots/mod.rs) has a face its sessions and their helpers show in place of emblems of their
+//! own: the emoji you gave it, or, where you asked for one (`Bot::drawn`), a picture drawn from its
+//! name and standing prompt, kept under `bot_key`. It's drawn whatever kind `[emblems]` has on,
+//! before any schedule's or session's, and again when you ask for another (`Store::bots`).
+//!
 //! A schedule that starts sessions has one emblem, picked as a session's is from its name and
 //! prompt and kept under `schedule_key`, which each of its sessions takes (`Store::inherit`) in
 //! place of one of its own: its runs read as one thing, and a schedule that starts a session a
@@ -354,20 +359,49 @@ impl<'a> From<&'a Schedule> for Subject<'a> {
     }
 }
 
-/// What the key the engine asked under stands for: a schedule (`schedule_key`) or a session.
-pub fn subject<'a>(board: &'a Board, key: &str) -> Option<Subject<'a>> {
-    match key.strip_prefix(SCHEDULE) {
-        Some(id) => board.schedules.iter().find(|i| i.schedule.id == id).map(|i| Subject::from(&i.schedule)),
-        None => board.session(key).map(|(_, s)| Subject::from(s)),
+impl<'a> From<&'a crate::bots::Bot> for Subject<'a> {
+    fn from(b: &'a crate::bots::Bot) -> Subject<'a> {
+        Subject { title: b.name.trim(), prompt: Some(b.prompt.trim()).filter(|p| !p.is_empty()), latest: false, color: None }
     }
+}
+
+/// What the key the engine asked under stands for: a schedule (`schedule_key`), a bot (`bot_key`)
+/// or a session.
+pub fn subject<'a>(board: &'a Board, key: &str) -> Option<Subject<'a>> {
+    if let Some(id) = key.strip_prefix(SCHEDULE) {
+        return board.schedules.iter().find(|i| i.schedule.id == id).map(|i| Subject::from(&i.schedule));
+    }
+    if let Some(id) = key.strip_prefix(BOT) {
+        return board.bots.iter().find(|i| i.bot.id == id).map(|i| Subject::from(&i.bot));
+    }
+    board.session(key).map(|(_, s)| Subject::from(s))
 }
 
 /// How a schedule's key starts, which no session's does (`harness:account:id`).
 const SCHEDULE: &str = "schedule:";
 
+/// How a bot's key starts, which no session's or schedule's does.
+const BOT: &str = "bot:";
+
 /// A schedule's key among the sessions' in emblems.json.
 pub fn schedule_key(id: &str) -> String {
     format!("{SCHEDULE}{id}")
+}
+
+/// A bot's key among the sessions' in emblems.json, which keeps its picture.
+pub fn bot_key(id: &str) -> String {
+    format!("{BOT}{id}")
+}
+
+/// A bot, as the emblems go by it (`Store::bots`).
+pub struct Botted<'a> {
+    pub id: &'a str,
+    /// Its sessions on this Mac's board, by key (bots/mod.rs `sessions`).
+    pub sessions: Vec<String>,
+    /// It has a face, an emoji or a picture asked for, which its sessions show in place of their own.
+    pub face: bool,
+    /// When its picture was asked for (`Bot::drawn`), where the account that draws may read it.
+    pub draw: Option<i64>,
 }
 
 /// A schedule that starts sessions, as the emblems go by it. One that only sends to a session
@@ -697,6 +731,9 @@ pub struct Kept {
     /// though its run has long gone from what the schedule keeps of its runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<String>,
+    /// When its picture was drawn, for a bot asked for another since (`Store::bots`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn_at: Option<i64>,
 }
 
 impl Kept {
@@ -740,6 +777,8 @@ pub struct Store {
     /// The sessions that show a schedule's emblem rather than one of their own, each with its
     /// schedule's key.
     schedule_of: HashMap<String, String>,
+    /// The sessions that show a bot's face rather than one of their own, each with its bot's key.
+    bot_of: HashMap<String, String>,
     /// The schedules that start sessions, by key, each with its project and whether this Mac asks
     /// for its emblem.
     schedules: Vec<(String, String, bool)>,
@@ -774,6 +813,36 @@ impl Store {
     pub fn emblem_of(&self, s: &Session, kind: EmblemKind) -> Option<Emblem> {
         let parent = s.helper.as_ref().and_then(|h| h.parent.as_deref());
         self.kept.get(parent.unwrap_or(&s.key))?.shown(kind)
+    }
+
+    /// What a bot and its sessions show: its picture where it asked for one and has it, with its
+    /// emoji for a window that can't load it, else its emoji; none when it has neither, its
+    /// sessions then showing their own.
+    pub fn of_bot(&self, bot: &crate::bots::Bot) -> Option<Emblem> {
+        let emoji = Some(bot.emoji.trim()).filter(|e| !e.is_empty()).map(str::to_string);
+        let picture = bot.drawn.and_then(|_| self.kept.get(&bot_key(&bot.id))?.picture.clone());
+        (emoji.is_some() || picture.is_some()).then(|| Emblem { emoji, picture, name: bot.name.clone() })
+    }
+
+    /// The bots, each with its sessions, those of one with a face showing it in place of their own
+    /// (`look` gives them none). Says which want a picture drawn, by key: those asked for one that
+    /// have none drawn since, and that haven't failed lately.
+    pub fn bots(&mut self, bots: &[Botted], now: i64) -> Vec<String> {
+        self.bot_of.clear();
+        let mut wanting = Vec::new();
+        for b in bots {
+            let key = bot_key(b.id);
+            self.seen(&key, now);
+            if b.face {
+                self.bot_of.extend(b.sessions.iter().map(|s| (s.clone(), key.clone())));
+            }
+            let Some(asked) = b.draw else { continue };
+            let has = self.kept.get(&key).is_some_and(|m| m.picture.is_some() && m.drawn_at.unwrap_or(0) >= asked);
+            if !has && self.failed.get(&key).is_none_or(|at| now - at > RETRY_MS) {
+                wanting.push(key);
+            }
+        }
+        wanting
     }
 
     /// What a schedule shows, as a session of it would.
@@ -864,14 +933,22 @@ impl Store {
     /// What the other current sessions of the session's project show, by name. A schedule is set
     /// apart from the other schedules too, which their view lists together, and not from its own
     /// sessions, whatever they were given before it had one.
+    /// A bot is set apart from the other bots, which the Bots view lists together.
     pub fn taken(&self, key: &str, kind: EmblemKind) -> Vec<String> {
-        let Some(project) = self.projects.get(key) else { return Vec::new() };
-        let schedule = key.starts_with(SCHEDULE);
-        let mut names: Vec<String> = self
-            .projects
-            .iter()
-            .filter(|(k, p)| k.as_str() != key && (*p == project || (schedule && k.starts_with(SCHEDULE))) && self.schedule_of.get(k.as_str()).is_none_or(|of| of != key))
-            .filter_map(|(k, _)| self.kept.get(k))
+        let keys: Vec<&String> = if key.starts_with(BOT) {
+            self.kept.keys().filter(|k| k.starts_with(BOT) && k.as_str() != key).collect()
+        } else {
+            let Some(project) = self.projects.get(key) else { return Vec::new() };
+            let schedule = key.starts_with(SCHEDULE);
+            self.projects
+                .iter()
+                .filter(|(k, p)| k.as_str() != key && (*p == project || (schedule && k.starts_with(SCHEDULE))) && self.schedule_of.get(k.as_str()).is_none_or(|of| of != key))
+                .map(|(k, _)| k)
+                .collect()
+        };
+        let mut names: Vec<String> = keys
+            .into_iter()
+            .filter_map(|k| self.kept.get(k))
             .filter_map(|m| match kind {
                 EmblemKind::Emoji => m.emoji.clone(),
                 EmblemKind::Drawn => m.drawn.clone(),
@@ -900,7 +977,7 @@ impl Store {
         }
         let mut keys: Vec<&str> = by_key
             .iter()
-            .filter(|(k, (_, s))| current(s, now) && has_own(s) && about(s).is_some() && !self.schedule_of.contains_key(**k) && wants(k, &self.kept, &self.failed))
+            .filter(|(k, (_, s))| current(s, now) && has_own(s) && about(s).is_some() && !self.schedule_of.contains_key(**k) && !self.bot_of.contains_key(**k) && wants(k, &self.kept, &self.failed))
             .map(|(k, _)| *k)
             .collect();
         keys.sort_by_key(|k| (std::cmp::Reverse(by_key[k].1.last_prompt_at.max(by_key[k].1.started_at.unwrap_or(0))), *k));
@@ -931,6 +1008,7 @@ impl Store {
         let m = self.kept.entry(key.to_string()).or_default();
         m.picture = Some(picture);
         m.drawn = Some(name);
+        m.drawn_at = Some(now);
         m.seen_at = now;
         self.dirty = true;
     }
@@ -1156,6 +1234,48 @@ mod tests {
         let mut none = Store::default();
         assert!(!none.inherit(&[Scheduled { id: "s-2", project: "A", sessions: vec![run.key.clone()], asks: false }], NOW));
         assert_eq!(none.look([("A", &run)], EmblemKind::Emoji, NOW), vec![run.key.clone()]);
+    }
+
+    /// A bot's face is its picture once drawn, its emoji until then; it's drawn when asked for and
+    /// again when asked for another, set apart from the other bots, and its sessions get none of
+    /// their own while it has a face.
+    #[test]
+    fn a_bots_face_is_drawn_when_asked_for_and_shows_in_place_of_its_sessions_own() {
+        let mut store = Store::default();
+        let run = session("run", "Look over the alerts");
+        let other = session("other", "Other work");
+        let board = [("A", &run), ("A", &other)];
+        let mut bot = crate::bots::Bot { id: "b-1".into(), name: "Security".into(), emoji: "🛡️".into(), ..Default::default() };
+        let botted = |face, draw| vec![Botted { id: "b-1", sessions: vec![run.key.clone()], face, draw }];
+        let key = bot_key("b-1");
+        // An emoji alone: nothing to draw, and its session shows the bot's emoji, not one of its own.
+        assert!(store.bots(&botted(true, None), NOW).is_empty());
+        assert_eq!(store.look(board, EmblemKind::Drawn, NOW), vec![other.key.clone()]);
+        assert_eq!(store.of_bot(&bot), Some(Emblem { emoji: Some("🛡️".into()), picture: None, name: "Security".into() }));
+        // Asked for a picture: drawn first, whatever kind is on, its emoji showing until then.
+        bot.drawn = Some(NOW - 10);
+        assert_eq!(store.bots(&botted(true, bot.drawn), NOW), vec![key.clone()]);
+        assert_eq!(store.of_bot(&bot).and_then(|e| e.picture), None);
+        store.drawn(&key, "shield.png".into(), "shield".into(), NOW);
+        assert!(store.bots(&botted(true, bot.drawn), NOW).is_empty(), "drawn since it was asked for");
+        assert_eq!(store.of_bot(&bot), Some(Emblem { emoji: Some("🛡️".into()), picture: Some("shield.png".into()), name: "Security".into() }));
+        // Asked for another: drawn again, the one it has showing meanwhile.
+        bot.drawn = Some(NOW + 10);
+        assert_eq!(store.bots(&botted(true, bot.drawn), NOW + 20), vec![key.clone()]);
+        assert_eq!(store.of_bot(&bot).and_then(|e| e.picture).as_deref(), Some("shield.png"));
+        // Set apart from the other bots' pictures, not the sessions'.
+        store.drawn(&bot_key("b-2"), "owl.png".into(), "owl".into(), NOW);
+        store.drawn(&other.key, "crab.png".into(), "crab".into(), NOW);
+        assert_eq!(store.taken(&key, EmblemKind::Drawn), ["owl"]);
+        // Back to its emoji: the picture isn't shown, nor drawn again.
+        bot.drawn = None;
+        assert!(store.bots(&botted(true, None), NOW + 30).is_empty());
+        assert_eq!(store.of_bot(&bot).and_then(|e| e.picture), None);
+        // A bot with no face leaves its sessions to their own.
+        bot.emoji = String::new();
+        assert!(store.bots(&botted(false, None), NOW + 30).is_empty());
+        assert_eq!(store.of_bot(&bot), None);
+        assert!(store.look(board, EmblemKind::Drawn, NOW + 30).contains(&run.key));
     }
 
     /// A schedule's emblem is picked from its name and prompt, as a session's from its title and

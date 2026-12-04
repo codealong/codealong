@@ -39,7 +39,10 @@ describe('the bots a view lists', () => {
     expect(noSessionWords(bot('x', { starting: true }), NOW)).toBe('Its session is starting');
     expect(noSessionWords(bot('x', { triggers: ['s-1'] }), NOW)).toBe('No session · wakes when its schedules say');
     expect(noSessionWords(bot('x'), NOW)).toBe('No session · writing to it starts one');
-    expect(standIn(bot('x', { emoji: '🚀' }), lane({ id: '/r', path: '/r' }), NOW).emblem?.emoji).toBe('🚀');
+    // It wears its bot's face, as the engine gives it: its emoji, or its picture once drawn.
+    expect(standIn(bot('x', { emoji: '🚀', face: { emoji: '🚀', name: 'x' } }), lane({ id: '/r', path: '/r' }), NOW).emblem?.emoji).toBe('🚀');
+    expect(standIn(bot('x', { emoji: '🚀', face: { emoji: '🚀', picture: 'rocket.png', name: 'x' } }), lane({ id: '/r', path: '/r' }), NOW).emblem?.picture).toBe('rocket.png');
+    expect(standIn(bot('x', {}), lane({ id: '/r', path: '/r' }), NOW).emblem).toBeUndefined();
   });
 });
 

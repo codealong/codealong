@@ -96,6 +96,11 @@ pub struct Bot {
     #[serde(skip_serializing_if = "String::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub emoji: String,
+    /// Its face is a picture, which the account that draws emblems (`[emblems]`, emblems.rs) draws
+    /// from its name and standing prompt, asked for at this time: a later one asks for another
+    /// (Draw again). Its emoji shows until the picture is there. None for its emoji alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<i64>,
     /// Who it is and how it goes about things: what each of its sessions starts from, before what
     /// it's sent. What a schedule that wakes it says is only what that schedule wants of it now.
     pub prompt: String,
@@ -135,6 +140,7 @@ impl Default for Bot {
             slug: String::new(),
             name: String::new(),
             emoji: String::new(),
+            drawn: None,
             prompt: String::new(),
             folder: String::new(),
             account: String::new(),
@@ -445,6 +451,10 @@ pub struct Item {
     /// another takes over. What's sent to that one goes to the bot (`had`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kept: Option<String>,
+    /// What it and its sessions show beside their names: its picture (`Bot::drawn`) once there
+    /// is one, else its emoji (emblems.rs `Store::of_bot`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face: Option<crate::model::Emblem>,
     /// Its session's number among its sessions, the first being 1; 0 before its first.
     pub n: u32,
     /// When its session took over.
@@ -505,6 +515,8 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
             Item {
                 session: schedules::runner::target_in_index(board, &s, track, &moves),
                 kept: track.and_then(|t| t.thread.clone()),
+                // The engine's, from the emblems it keeps (publish.rs).
+                face: None,
                 n: track.map_or(0, |t| t.n),
                 since: track.and_then(|t| t.thread_since),
                 starting: track.is_some_and(|t| t.runs.iter().any(|r| r.pending.is_some())),
