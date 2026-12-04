@@ -1053,6 +1053,11 @@ impl crate::harness::Adapter for Cursor {
         }
     }
 
+    /// In the same `mcp.json`, as `{command, args}` under `mcpServers`.
+    fn install_mcp_server(&self, account: &AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
+        crate::mcp::put_own_in(&account.home_path().join("mcp.json"), &["mcpServers"], server, on.then(|| server.entry()).as_ref())
+    }
+
     fn records(&self, account: &AccountCfg, s: &Session) -> Vec<PathBuf> {
         match s.surface {
             Surface::App => app_db(&account.home_path()).into_iter().collect(),
@@ -2206,5 +2211,27 @@ mod tests {
         assert!(a.starts_with("cursor-prompt-") && a.len() == "cursor-prompt-".len() + 16, "{a}");
         assert_ne!(a, b);
         assert_eq!(a, mk("Run?", "ls").id());
+    }
+
+    #[test]
+    fn codealongs_mcp_server_goes_in_mcp_json_and_reads_back() {
+        let home = crate::fixtures::scratch("cursor-own-mcp");
+        let account = AccountCfg { name: "cursor".into(), harness: "cursor".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let own = crate::mcp::Own { name: "chrome-devtools", command: home.join("shim/codealong"), args: vec!["browser".into(), "mcp".into()] };
+        let file = home.join("mcp.json");
+        // The file was empty (0 bytes) on a Mac with Cursor, 2026-10-20.
+        std::fs::write(&file, "").unwrap();
+        assert!(Cursor.install_mcp_server(&account, &own, true).unwrap());
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v, json!({ "mcpServers": { "chrome-devtools": { "command": own.command(), "args": ["browser", "mcp"] } } }));
+        assert_eq!(Cursor.mcp(&account).servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["chrome-devtools"]);
+        assert!(!Cursor.install_mcp_server(&account, &own, true).unwrap(), "there already");
+        assert!(Cursor.install_mcp_server(&account, &own, false).unwrap());
+        assert!(Cursor.mcp(&account).servers.is_empty());
+        // One you wrote yourself stays, whatever the setting.
+        std::fs::write(&file, r#"{"mcpServers":{"chrome-devtools":{"command":"npx","args":["chrome-devtools-mcp@latest"]}}}"#).unwrap();
+        assert!(!Cursor.install_mcp_server(&account, &own, true).unwrap());
+        assert!(!Cursor.install_mcp_server(&account, &own, false).unwrap());
+        assert!(std::fs::read_to_string(&file).unwrap().contains("npx"));
     }
 }

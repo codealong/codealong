@@ -977,6 +977,9 @@ meeting_lead = 1               # how many minutes before a meeting starts it's o
 meeting_countdown = 5          # from how many minutes before it starts the notch, the floating bar and the Meetings button count down to it, quietly, until it's offered (0 for none, 60 at the most)
 meeting_calendars_off = []     # the calendars whose meetings aren't offered, by id; Settings lists them to untick
 
+[browser]
+devtools_mcp = false           # every account's agents get Chrome DevTools' MCP server (`chrome-devtools`): in the Codealong plugin for Claude Code, in each other agent's own MCP settings; off takes out only Codealong's
+
 [debug]
 perf_log = false               # true logs timings to ~/Library/Logs/Codealong/perf.log, on Linux ~/.local/state/codealong/perf.log (Settings › Advanced)
 

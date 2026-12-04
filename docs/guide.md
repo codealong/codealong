@@ -4863,10 +4863,35 @@ panel's Open menu, naming the Chrome profile when Chrome has more than one. Clic
 selects that specific tab in whichever window has it (by Chrome tab ID when known, or by exact URL for open Chrome DevTools / Playwright MCP tabs), bringing that window forward, or reopens its
 page in that profile once closed (shown outlined). The tabs come from the session's transcript (including Antigravity's `/browser` subagent transcripts); the profile from Claude in Chrome's extension storage in each profile, from each profile's History, or from the account's configured `chrome_profile`.
 
-A session on any account and harness can drive Chrome through Google's Chrome DevTools MCP, run as
-`codealong browser mcp` from the harness's MCP settings (`"command": "codealong", "args":
-["browser", "mcp"]`). It runs chrome-devtools-mcp (by `npx`, at the version this build was checked
-against) connected to the Chrome you have open, with its sign-ins: turn on remote debugging at
+### Chrome DevTools for every agent
+
+Claude in Chrome is Claude Code's alone. To let a session on any account and any agent drive
+Chrome, turn on `[browser] devtools_mcp = true` in config.toml (off by default; `codealong config
+check` checks it). Every account's agents then have an MCP server named `chrome-devtools`, Google's
+Chrome DevTools MCP run through `codealong browser mcp`:
+
+- A Claude Code account has it in the Codealong plugin (its `.mcp.json`), as
+  `plugin:codealong:chrome-devtools`. Turning the setting on or off brings the plugin up to date in
+  every account that has Codealong's copy, as `[sessions] live_replies` does; an account without
+  the plugin gets it with the plugin (Settings › Agents, or `codealong install --skill`).
+- A Codex account has it as `[mcp_servers.chrome-devtools]` in its `config.toml`, Cursor under
+  `mcpServers` in `~/.cursor/mcp.json`, OpenCode under `mcp.servers` in
+  `~/.config/opencode/opencode.json`, and Antigravity under `mcpServers` in
+  `~/.gemini/config/mcp_config.json` (the app's own folder's, before that folder). Its command is
+  the plugin's `bin/codealong` in Codealong's folder, which finds the app wherever it is, with
+  `browser mcp` after it.
+
+The other agents' files are brought in line as the setting changes, each time the app opens, and by
+`codealong install`. Everything else in them stays as it was written. A `chrome-devtools` server
+you added yourself is never changed or taken out, and in OpenCode, where the config files are read
+over each other, Codealong's goes when one of yours is in any of them. A file that isn't plain JSON
+(an `opencode.json` with comments) is left as it is, and `codealong install` says why. Turning the setting off takes out only the servers Codealong put in, known by their
+command. An agent sees a server that came or went in its next session; `codealong mcp` lists them.
+
+`codealong browser mcp` is an MCP server for any harness's MCP settings (`"command": "codealong",
+"args": ["browser", "mcp"]`), which the setting writes for you. It runs chrome-devtools-mcp (by
+`npx`, at the version this build was checked against) connected to the Chrome you have open, with
+its sign-ins: turn on remote debugging at
 `chrome://inspect/#remote-debugging`, and allow the connection when Chrome asks. It reaches Chrome's
 default profile only, opens its pages in the background, and leaves chrome-devtools-mcp's usage
 statistics off; arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile

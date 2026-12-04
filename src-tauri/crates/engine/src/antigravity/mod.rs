@@ -1499,6 +1499,11 @@ impl crate::harness::Adapter for Antigravity {
         setup_antigravity_chrome(account, kind)
     }
 
+    /// In the same `mcp_config.json`, as `{command, args}` under `mcpServers`.
+    fn install_mcp_server(&self, account: &AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
+        put_mcp_server(&account.home_path(), &crate::util::home(), server, on)
+    }
+
     fn records(&self, account: &AccountCfg, s: &Session) -> Vec<PathBuf> {
         let dir = folder_of(account, s);
         transcript_file(&dir, &s.id).into_iter().chain([dir.join("conversations").join(format!("{}.db", s.id)), dir.join(SUMMARIES)]).collect()
@@ -1823,8 +1828,44 @@ fn setup_antigravity_chrome(account: &AccountCfg, kind: crate::model::ChromeSetu
     }
 }
 
+/// Codealong's server in `mcp_config.json`, or out of it (mcp.rs `put_own_in`).
+fn put_mcp_server(home: &Path, user_home: &Path, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
+    crate::mcp::put_own_in(&mcp_config_file(home, user_home), &["mcpServers"], server, on.then(|| server.entry()).as_ref())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn codealongs_mcp_server_goes_where_both_read_their_servers() {
+        use serde_json::{json, Value};
+        let root = crate::fixtures::scratch("antigravity-own-mcp");
+        let home = root.join(".gemini/antigravity");
+        std::fs::create_dir_all(&home).unwrap();
+        let own = crate::mcp::Own { name: "chrome-devtools", command: root.join("shim/codealong"), args: vec!["browser".into(), "mcp".into()] };
+        let names = || {
+            let v = crate::mcp::json_file(&super::mcp_config_file(&home, &root)).unwrap().unwrap_or(Value::Null);
+            let mut names = crate::mcp::servers_in(&v["mcpServers"], "f").into_iter().map(|s| s.name).collect::<Vec<_>>();
+            names.sort();
+            names
+        };
+        // Before `~/.gemini/config`: the app's own folder, beside a server of yours.
+        std::fs::write(home.join("mcp_config.json"), r#"{"mcpServers":{"figma":{"serverUrl":"https://mcp.example.com"}}}"#).unwrap();
+        assert!(super::put_mcp_server(&home, &root, &own, true).unwrap());
+        assert_eq!(names(), ["chrome-devtools", "figma"]);
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(home.join("mcp_config.json")).unwrap()).unwrap();
+        assert_eq!(v["mcpServers"]["chrome-devtools"], json!({ "command": own.command(), "args": ["browser", "mcp"] }));
+        assert!(super::put_mcp_server(&home, &root, &own, false).unwrap());
+        assert_eq!(names(), ["figma"]);
+        // Once the shared folder is there, it goes there, and that's what's read.
+        std::fs::create_dir_all(root.join(".gemini/config")).unwrap();
+        assert!(super::put_mcp_server(&home, &root, &own, true).unwrap());
+        assert_eq!(super::mcp_config_file(&home, &root), root.join(".gemini/config/mcp_config.json"));
+        assert_eq!(names(), ["chrome-devtools"]);
+        assert!(!super::put_mcp_server(&home, &root, &own, true).unwrap(), "there already");
+        assert!(super::put_mcp_server(&home, &root, &own, false).unwrap());
+        assert!(names().is_empty());
+    }
+
     #[test]
     fn draws_only_where_its_pictures_can_be_read() {
         use crate::harness::Adapter;

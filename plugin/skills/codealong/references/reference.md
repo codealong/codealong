@@ -5427,7 +5427,8 @@ Options:
       --skill
           Only Codealong for the accounts' agents: the plugin in a Claude Code account
           (replacing a skill copy Codealong put there before), the skill in the others'
-          skills folders
+          skills folders, and Chrome DevTools' MCP server in each as `[browser]
+          devtools_mcp` says (put in when it's on, Codealong's taken out when it's off)
 
       --table
           Tables, even when piped

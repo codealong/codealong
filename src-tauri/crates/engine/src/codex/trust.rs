@@ -121,6 +121,12 @@ fn trust_target(folder: &Path) -> PathBuf {
     dunce::canonicalize(&target).unwrap_or(target)
 }
 
+/// Held while Codealong reads and writes back an account's config.toml: two writes at once (two
+/// starts trusting folders, or one and the MCP server going in) would each write back the file
+/// they read. Codex writes its own with no lock either, so only Codealong's writes wait for each
+/// other.
+pub(super) static CONFIG_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Trusts `folder` for the account whose config is `config` (`<CODEX_HOME>/config.toml`), so a
 /// session Codealong starts there in a terminal isn't stopped at the trust screen. False when
 /// Codex has an answer for it already, trusted or not, and then the file isn't touched. Not the
@@ -130,10 +136,7 @@ pub fn trust_folder(config: &Path, folder: &Path, user_home: &Path) -> anyhow::R
     if user_home.starts_with(&target) {
         anyhow::bail!("{} holds the home folder", target.display());
     }
-    // Two starts at once would each write back the file they read. Codex writes its own with no
-    // lock either, so only Codealong's writes wait for each other.
-    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let _writing = CONFIG_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let text = match std::fs::read_to_string(config) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),

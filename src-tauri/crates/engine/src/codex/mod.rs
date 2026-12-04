@@ -497,6 +497,11 @@ impl crate::harness::Adapter for Codex {
         hook::install(&account.home_path(), &codealong()?)
     }
 
+    /// `[mcp_servers.<name>]` in its config.toml (mcp.rs `put_own`).
+    fn install_mcp_server(&self, account: &crate::config::AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
+        mcp::put_own(&account.home_path(), server, on)
+    }
+
     /// Its terminal UI lists the permissions under `/permissions`, numbered, and a number picks
     /// one at once, with no question after (0.162.1 in tmux, 2026-10-24). The session's modes are
     /// that list as the reader can vouch the terminal UI read it as it started

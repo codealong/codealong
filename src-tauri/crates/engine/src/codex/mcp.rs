@@ -13,10 +13,11 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use serde_json::{json, Value};
 
 use crate::config::AccountCfg;
-use crate::mcp::{plugin_folder, servers_in, Mcp, Server};
+use crate::mcp::{plugin_folder, servers_in, Mcp, Own, Server};
 use crate::util::tilde;
 
 pub fn read(account: &AccountCfg) -> Mcp {
@@ -198,8 +199,8 @@ pub fn chrome_status(account: &AccountCfg, user_home: &Path, env: &crate::chrome
 /// `chrome-devtools` MCP server is already configured.
 pub fn add_chrome_devtools_mcp_in(file: &Path) -> anyhow::Result<bool> {
     use toml_edit::{table, value, Array, DocumentMut, Item, Table};
-    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    // One lock with Codealong's other writes of config.toml (trust.rs, `put_own`).
+    let _guard = super::trust::CONFIG_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -258,6 +259,60 @@ pub fn setup_chrome(account: &AccountCfg, kind: crate::model::ChromeSetupKind) -
         }
         ChromeSetupKind::InstallExtension => anyhow::bail!("Codex uses Chrome DevTools MCP or the ChatGPT browser extension."),
     }
+}
+
+/// Puts Codealong's server `own` in the account's config.toml at `home`, or takes out the one
+/// Codealong put there (`on` false); one of that name someone else wrote stays as it is. Whether
+/// the file changed.
+pub fn put_own(home: &Path, own: &Own, on: bool) -> anyhow::Result<bool> {
+    let file = home.join("config.toml");
+    let _writing = super::trust::CONFIG_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", file.display())),
+    };
+    let Some(next) = with_own(&text, own, on).with_context(|| format!("{} isn't TOML Codealong can change", tilde(&file)))? else { return Ok(false) };
+    crate::util::write_whole(&file, &next).with_context(|| format!("writing {}", file.display()))?;
+    Ok(true)
+}
+
+/// `text`, a Codex config.toml, with `[mcp_servers.<name>]` running `own`, or without it (`on`
+/// false); None where nothing changes or the server of that name is someone else's. Keys of yours
+/// in Codealong's entry (`enabled`, `startup_timeout_sec`) and everything else keep their text,
+/// comments included.
+fn with_own(text: &str, own: &Own, on: bool) -> anyhow::Result<Option<String>> {
+    use toml_edit::{value, Array, DocumentMut, Item, Table};
+    let mut doc: DocumentMut = text.parse()?;
+    let command = own.command();
+    let there = doc.get("mcp_servers").and_then(|s| s.get(own.name));
+    let args = |t: &Item| t.get("args").and_then(Item::as_array).map(|a| a.iter().map(|v| v.as_str().unwrap_or_default().to_string()).collect::<Vec<_>>());
+    match there {
+        Some(t) if t.get("command").and_then(Item::as_str) != Some(command.as_str()) => return Ok(None),
+        Some(t) if on && args(t).as_ref() == Some(&own.args) => return Ok(None),
+        None if !on => return Ok(None),
+        _ => {}
+    }
+    if !on {
+        if let Some(servers) = doc.get_mut("mcp_servers").and_then(Item::as_table_like_mut) {
+            servers.remove(own.name);
+        }
+        return Ok(Some(doc.to_string()));
+    }
+    let servers = doc.entry("mcp_servers").or_insert_with(|| {
+        // Each server its own `[mcp_servers.<name>]`, as `codex mcp add` writes them.
+        let mut t = Table::new();
+        t.set_implicit(true);
+        Item::Table(t)
+    });
+    let Some(servers) = servers.as_table_like_mut() else { anyhow::bail!("its `mcp_servers` isn't a table") };
+    if !servers.contains_key(own.name) {
+        servers.insert(own.name, Item::Table(Table::new()));
+    }
+    let Some(entry) = servers.get_mut(own.name).and_then(Item::as_table_like_mut) else { anyhow::bail!("its `mcp_servers.{}` isn't a table", own.name) };
+    entry.insert("command", value(command));
+    entry.insert("args", value(Array::from_iter(own.args.iter().map(String::as_str))));
+    Ok(Some(doc.to_string()))
 }
 
 #[cfg(test)]
@@ -345,5 +400,55 @@ mod tests {
         let ready = chrome_status(&acct, &dir, &env_on);
         assert_eq!(ready.state, ChromeState::Ready);
         assert_eq!(ready.setup, None);
+    }
+
+    #[test]
+    fn codealongs_server_goes_in_beside_yours_and_comes_out_alone() {
+        let own = Own { name: "chrome-devtools", command: PathBuf::from("/Users/me/Library/Application Support/Codealong/plugin-marketplace/plugin/bin/codealong"), args: vec!["browser".into(), "mcp".into()] };
+        let names = |text: &str| {
+            let mut names = servers_in(&serde_json::to_value(toml::from_str::<toml::Table>(text).unwrap()).unwrap()["mcp_servers"], "f").into_iter().map(|s| s.name).collect::<Vec<_>>();
+            names.sort();
+            names
+        };
+        // None yet: a table of its own, which reads back as a server.
+        let ours = format!("[mcp_servers.chrome-devtools]\ncommand = \"{}\"\nargs = [\"browser\", \"mcp\"]\n", own.command());
+        let made = with_own("", &own, true).unwrap().unwrap();
+        assert_eq!(made, ours);
+        assert_eq!(names(&made), ["chrome-devtools"]);
+        assert_eq!(with_own(&made, &own, true).unwrap(), None, "there already");
+
+        // Yours stay as they were, comments and all.
+        let yours = "# my settings\nmodel = \"gpt-6\"\n\n[mcp_servers.northwind]\ncommand = \"northwind\" # the one\n\n[projects.\"/r\"]\ntrust_level = \"trusted\"\n";
+        let both = with_own(yours, &own, true).unwrap().unwrap();
+        assert_eq!(both.replace(&format!("{ours}\n"), ""), yours, "beside your other servers: {both}");
+        assert_eq!(names(&both), ["chrome-devtools", "northwind"]);
+        // A key of yours in Codealong's entry stays as its command is brought up to date.
+        let tuned = both.replace("args = [\"browser\", \"mcp\"]", "args = [\"browser\"]\nstartup_timeout_sec = 60");
+        let back = with_own(&tuned, &own, true).unwrap().unwrap();
+        assert!(back.contains("startup_timeout_sec = 60") && back.contains("args = [\"browser\", \"mcp\"]"), "{back}");
+
+        // Out again: only Codealong's goes.
+        let out = with_own(&both, &own, false).unwrap().unwrap();
+        assert_eq!(names(&out), ["northwind"]);
+        assert_eq!(out, yours);
+        assert_eq!(with_own(yours, &own, false).unwrap(), None);
+        assert_eq!(with_own(&with_own("", &own, false).unwrap().unwrap_or_default(), &own, false).unwrap(), None);
+
+        // A chrome-devtools of your own is never changed or taken out.
+        let theirs = "[mcp_servers.chrome-devtools]\ncommand = \"npx\"\nargs = [\"chrome-devtools-mcp@latest\"]\n";
+        assert_eq!(with_own(theirs, &own, true).unwrap(), None);
+        assert_eq!(with_own(theirs, &own, false).unwrap(), None);
+        assert!(with_own("[[[", &own, true).is_err());
+
+        // Through the file, in a made-up account folder.
+        let home = crate::fixtures::scratch("codex-own-mcp");
+        assert!(!put_own(&home, &own, false).unwrap());
+        assert!(!home.join("config.toml").exists(), "nothing to take out makes no file");
+        assert!(put_own(&home, &own, true).unwrap());
+        let read = config(&home.join("config.toml")).unwrap();
+        assert_eq!(servers_in(&read["mcp_servers"], "f"), vec![Server::new("chrome-devtools", "f")]);
+        assert!(!put_own(&home, &own, true).unwrap());
+        assert!(put_own(&home, &own, false).unwrap());
+        assert!(servers_in(&config(&home.join("config.toml")).unwrap()["mcp_servers"], "f").is_empty());
     }
 }

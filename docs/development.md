@@ -457,8 +457,12 @@ since Claude Code drops a plain allow for it. With `[sessions] live_replies` on,
 hooks.json also has an async `MessageDisplay` hook (`install.rs` `LIVE_HOOK`, which the version's
 hash takes in), running the hidden `codealong session hook message-display`: it hands the server
 each batch of a reply as the terminal shows it, which `claude/live.rs` keeps until the record has
-the message. Changing the setting brings the plugin up to date in every account that has
-Codealong's copy (`install::follow_live_replies`).
+the message. With `[browser] devtools_mcp` on, it also has a `.mcp.json` at its root with Chrome
+DevTools' MCP server (`install.rs` `DEVTOOLS_MCP`, run by `${CLAUDE_PLUGIN_ROOT}/bin/codealong
+browser mcp`), and the other harnesses' accounts get the same server in their own MCP settings,
+run by the staged shim (`install::devtools_mcp`, each harness's `Adapter::install_mcp_server`).
+Changing either setting brings the plugin up to date in every account that has Codealong's copy
+(`install::follow_settings`).
 
 A Codex account gets the skill copy and, beside it, a `PermissionRequest` hook of Codealong's in
 its `hooks.json` (`codex/hook.rs`), which runs the hidden `codealong session hook
