@@ -615,7 +615,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             }
           />}
           {!inTerminal && listening && <LiveStrip sessionKey={s.key} listening={listening} />}
-          {!inTerminal && <SessionBlocker session={s} now={now} actions={header.actions} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
+          {!copy && <SessionBlocker session={s} now={now} actions={header.actions} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
           {inTerminal ? null : device && !device.online ? (
             <p className="ca-sessinsp-remote" role="status">
               {device.name} isn't connected, so nothing can reach this session from here right now.

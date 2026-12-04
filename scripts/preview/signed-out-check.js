@@ -69,7 +69,7 @@
   var flags = function (i) { return all('.ca-insight', row(i)).map(function (c) { return c.textContent; }); };
   var note = function () { return all('.ca-blocker').filter(function (n) { var w = n.querySelector('.ca-blocker-head'); return !!w && /sign-in was turned down/.test(w.title); })[0]; };
   var words = function () { return note().querySelector('.ca-blocker-head').title; };
-  var button = function () { return note().querySelector('.ca-blocker-actions button'); };
+  var button = function () { return all('.ca-blocker-actions button', note()).filter(function (b) { return b.textContent === 'Sign in'; })[0]; };
   var box = function () { return document.querySelector('.ca-sessinsp .ca-composer textarea') || document.querySelector('.ca-composer textarea'); };
   var noteText = function () { var n = document.querySelector('.ca-composer-note'); return n ? n.textContent : ''; };
   var enter = function () { box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); };
