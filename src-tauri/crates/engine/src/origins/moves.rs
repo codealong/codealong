@@ -205,8 +205,8 @@ pub enum SafeBasis {
 }
 
 /// A specific unresolved (`escalates == None`) hop `(from -> to)` identified by its durable
-/// destination `leg_id` (plus departure `from_skips` and whether `from` was revisited later), so
-/// resolving permissions updates only the exact occurrence the evidence describes.
+/// destination `leg_id` (plus departure `from_skips`, whether `from` was revisited later, and
+/// whether `ArchivedIndex` evidence for `to` unambiguously belongs to this visit).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnresolvedHop {
     pub from: String,
@@ -214,6 +214,37 @@ pub struct UnresolvedHop {
     pub leg_id: u64,
     pub from_skips: Option<bool>,
     pub from_revisited: bool,
+    pub allow_archived_copy: bool,
+}
+
+/// Departure and revisit context for an exact move leg (`Store::leg_escalation_context`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegEscalationContext {
+    pub from_skips: Option<bool>,
+    pub from_revisited: bool,
+    pub to_revisited: bool,
+    /// True ONLY when `copy` is no longer the active head and has neither an earlier nor a later
+    /// visit in the chain, so `ArchivedIndex::get(copy)` unambiguously describes this exact visit.
+    pub allow_archived_copy: bool,
+}
+
+/// Durable identity of an in-flight pre-launch terminal move (`MovePhase::Launching`), binding
+/// late launch confirmation to BOTH the provisional destination leg (`leg_id`) and the departing
+/// source occurrence (`source_leg_id`) so an expired launch can never supersede an intervening move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchLeg {
+    pub source_leg_id: u64,
+    pub leg_id: u64,
+}
+
+/// Outcome of confirming a pre-launch (`MovePhase::Launching`) terminal move once its terminal opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmHandoff {
+    /// Move leg is durably confirmed (or already committed) with its exact durable ID.
+    Confirmed(u64),
+    /// Provisional launch was already superseded (expired and another move took over, or pruned);
+    /// caller MUST NOT close the source or fall back to endpoint-based handover.
+    Superseded,
 }
 
 /// Ordered legs of one logical conversation moved across accounts, harnesses, or worktrees.
@@ -503,10 +534,16 @@ impl Store {
         LegLookup::Finished
     }
 
-    /// Departure and revisit context for exact leg `leg_id`: returns
-    /// `(recorded_from_skips, from_revisited_after, to_revisited_after)` so replaying an earlier
-    /// leg never overwrites its departure evidence or uses a later revisit's mode.
-    pub fn leg_escalation_context(&self, leg_id: u64) -> Option<(Option<bool>, bool, bool)> {
+    /// Latest confirmed (non-`Launching`) head of the latest chain containing `key`, if any.
+    pub fn confirmed_head_for(&self, key: &str) -> Option<String> {
+        let chain = self.latest_chain_for(key)?;
+        chain.legs.iter().rev().find(|l| l.phase != MovePhase::Launching).map(|l| l.key.clone())
+    }
+
+    /// Departure and revisit context for exact leg `leg_id` so replaying an earlier leg never
+    /// overwrites its departure evidence, uses a later revisit's mode, or reads an earlier
+    /// archived visit of `copy` during a move-back (`A -> B -> A`).
+    pub fn leg_escalation_context(&self, leg_id: u64) -> Option<LegEscalationContext> {
         for c in self.chains.iter().rev() {
             if let Some(idx) = c.legs.iter().position(|l| l.id == leg_id) {
                 if idx < 1 {
@@ -514,10 +551,57 @@ impl Store {
                 }
                 let src = &c.legs[idx - 1];
                 let dst = &c.legs[idx];
+                let before = &c.legs[..idx];
                 let after = &c.legs[idx + 1..];
                 let from_revisited = after.iter().any(|l| l.key == src.key);
+                let to_visited_before = before.iter().any(|l| l.key == dst.key);
                 let to_revisited = after.iter().any(|l| l.key == dst.key);
-                return Some((dst.from_skips, from_revisited, to_revisited));
+                let to_is_head = after.iter().all(|l| l.phase == MovePhase::Launching);
+                let allow_archived_copy = !to_is_head && !to_visited_before && !to_revisited;
+                return Some(LegEscalationContext {
+                    from_skips: dst.from_skips,
+                    from_revisited,
+                    to_revisited,
+                    allow_archived_copy,
+                });
+            }
+        }
+        None
+    }
+
+    /// Durably marks any pending `MovePhase::Transferring` leg whose departing source is in `keys`
+    /// as `ArchiveState::Superseded` (used when the user explicitly unarchives a session so
+    /// neither retry backoff nor a server restart ever re-archives it).
+    pub fn supersede_pending_archives_for(&mut self, keys: &[String]) -> bool {
+        if keys.is_empty() {
+            return false;
+        }
+        self.ensure_move_ids();
+        let mut changed = false;
+        for chain in &mut self.chains {
+            for i in 1..chain.legs.len() {
+                if !keys.iter().any(|k| k == &chain.legs[i - 1].key) {
+                    continue;
+                }
+                if let MovePhase::Transferring { only_here, archive, .. } = &mut chain.legs[i].phase {
+                    if *archive != ArchiveState::Superseded {
+                        *archive = ArchiveState::Superseded;
+                        *only_here = false;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// Looks up the departing source leg's durable ID immediately preceding `leg_id`.
+    pub fn source_leg_id_of(&self, leg_id: u64) -> Option<u64> {
+        for c in self.chains.iter().rev() {
+            if let Some(idx) = c.legs.iter().position(|l| l.id == leg_id) {
+                if idx >= 1 && c.legs[idx - 1].id > 0 {
+                    return Some(c.legs[idx - 1].id);
+                }
             }
         }
         None
@@ -540,30 +624,44 @@ impl Store {
 
     /// Promotes a provisional `MovePhase::Launching` leg to confirmed `Transferring`, or if an
     /// external process already expired the provisional tail past `LAUNCHING_TIMEOUT_MS` while
-    /// `in_terminal` was outstanding, re-records the confirmed `Transferring` leg and returns its
-    /// new durable ID.
+    /// `in_terminal` was outstanding, re-records the confirmed `Transferring` leg ONLY while its
+    /// original departing `source_leg_id` is STILL the chain head (rejecting with `Superseded` if
+    /// an intervening move already took over or the leg was pruned).
     pub fn confirm_handoff_leg(
         &mut self,
         from: &str,
         copy: &str,
-        leg_id: Option<u64>,
+        launch: Option<LaunchLeg>,
         at: i64,
         seen_through: Option<i64>,
         was_pinned: bool,
-    ) -> (bool, Option<u64>) {
+    ) -> (bool, ConfirmHandoff) {
+        let Some(launch) = launch.filter(|l| l.leg_id > 0) else {
+            return (false, ConfirmHandoff::Superseded);
+        };
         let phase = MovePhase::transferring(was_pinned, false, ArchiveState::Pending, true);
-        let (changed, id) = self.record_move_with_source_phase(leg_id, from, copy, at, seen_through, None, None, false, phase);
-        if id.is_some() {
-            return (changed, id);
+        let (changed, id) = self.record_move_with_source_phase(Some(launch.leg_id), from, copy, at, seen_through, None, None, false, phase);
+        if let Some(existing) = id {
+            return (changed, ConfirmHandoff::Confirmed(existing));
         }
-        if leg_id.is_some_and(|l| l > 0 && l <= self.pruned_through) {
-            return (false, None);
+        if launch.leg_id <= self.pruned_through || launch.source_leg_id == 0 {
+            return (false, ConfirmHandoff::Superseded);
+        }
+        self.ensure_move_ids();
+        let source_still_head = self.chains.iter().rev().any(|c| {
+            c.legs.last().is_some_and(|last| last.id == launch.source_leg_id && last.key == from)
+        });
+        if !source_still_head {
+            return (false, ConfirmHandoff::Superseded);
         }
         let entry = Entry { from: from.to_string(), how: OriginHow::Fork, at, helper: false, report: false, known: true };
         self.sessions.insert(copy.to_string(), entry);
         self.kept.remove(copy);
         let (re_changed, new_id) = self.record_move_phase(from, copy, at, seen_through, phase);
-        (re_changed || new_id.is_some(), new_id)
+        match new_id {
+            Some(id) => (re_changed || true, ConfirmHandoff::Confirmed(id)),
+            None => (false, ConfirmHandoff::Superseded),
+        }
     }
 
     /// Reconciles persisted `MovePhase::Launching` legs after a server stop between pre-launch
@@ -1184,12 +1282,16 @@ impl Store {
             let src = &chain.legs[i];
             let dst = &chain.legs[i + 1];
             let from_revisited = chain.legs[i + 2..].iter().any(|later| later.key == src.key);
+            let to_visited_before = chain.legs[..=i].iter().any(|prev| prev.key == dst.key);
+            let to_is_head = chain.legs[i + 2..].iter().all(|later| later.phase == MovePhase::Launching);
+            let allow_archived_copy = !to_is_head && !to_visited_before;
             hops.push(UnresolvedHop {
                 from: src.key.clone(),
                 to: dst.key.clone(),
                 leg_id: dst.id,
                 from_skips: dst.from_skips,
                 from_revisited,
+                allow_archived_copy,
             });
         }
         hops

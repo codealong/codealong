@@ -107,11 +107,40 @@ pub struct SeenState {
     /// placed after `"reviews"`, so turning it off later isn't undone (`config::migrate_queue_merges`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue_merges_split: bool,
-    /// Session keys whose compensating native-harness unarchive after a mid-flight reactivation
-    /// failed or was declined (`ArchiveOpResult::NeedsUnarchive`): persisted independently of the
-    /// old move leg so recovery keeps retrying until the harness confirms `Ok(None)`.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    pub pending_unarchive: std::collections::BTreeSet<String>,
+    /// Monotonic counter for durable `ArchiveIntent::op_id`, ensuring every archive/unarchive
+    /// request has a unique durable generation across workers and restarts.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub next_archive_op: u64,
+    /// Durable per-session intended native-harness archive/unarchive operations awaiting harness
+    /// confirmation. Workers apply and acknowledge ONLY their exact `op_id`; cleared once settled
+    /// or superseded by a newer request or explicit user action.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub archive_ops: std::collections::BTreeMap<String, ArchiveIntent>,
+    /// Legacy pre-unified `pending_unarchive` set read for seamless migration into `archive_ops`.
+    #[serde(default, skip_serializing)]
+    pub(crate) pending_unarchive: std::collections::BTreeSet<String>,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+/// One durable intended native-harness archive/unarchive operation for a session key.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveIntent {
+    /// Strictly monotonic operation ID from `SeenState::next_archive_op`.
+    pub op_id: u64,
+    /// Desired native-harness archive state (`true` = archive, `false` = unarchive).
+    pub archived: bool,
+    /// Handover move leg ID when requested by a handover retirement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leg_id: Option<u64>,
+    /// True once `archive_in_harness(key, true)` succeeded (`Ok(None)`) but post-check could not
+    /// confirm retirement yet (e.g. unreadable `origins.json`), so recovery knows the harness is
+    /// already archived and must unarchive if the leg turns out superseded/revisited.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_archived: bool,
 }
 
 /// The labels on a session, in the order you put them.
@@ -214,7 +243,7 @@ impl SeenState {
         Self::load_from(&path())
     }
 
-    fn load_from(path: &Path) -> Result<SeenState> {
+    pub(crate) fn load_from(path: &Path) -> Result<SeenState> {
         let Some(mut state) = store::read::<SeenState>(path, "what you've seen, pinned and snoozed")? else { return Ok(Self::fresh()) };
         // A file without a first run keeps the rest of what it says.
         if state.first_run <= 0 {
@@ -225,6 +254,18 @@ impl SeenState {
         if state.forgotten_before <= 0 {
             state.forgotten_before = now_ms() - KEEP_MS;
         }
+        let max_op = state.archive_ops.values().map(|o| o.op_id).max().unwrap_or(0);
+        if state.next_archive_op < max_op {
+            state.next_archive_op = max_op;
+        }
+        // Migrate any legacy `pending_unarchive` entries into durable `archive_ops`.
+        let legacy: Vec<String> = std::mem::take(&mut state.pending_unarchive).into_iter().collect();
+        for key in legacy {
+            state.archive_ops.entry(key).or_insert_with(|| {
+                state.next_archive_op = state.next_archive_op.saturating_add(1).max(1);
+                ArchiveIntent { op_id: state.next_archive_op, archived: false, leg_id: None, native_archived: false }
+            });
+        }
         Ok(state)
     }
 
@@ -232,7 +273,7 @@ impl SeenState {
         self.save_to(&path())
     }
 
-    fn save_to(&mut self, path: &Path) -> Result<()> {
+    pub(crate) fn save_to(&mut self, path: &Path) -> Result<()> {
         let cutoff = now_ms() - KEEP_MS;
         self.seen.retain(|_, at| *at >= cutoff);
         self.forgotten_before = self.forgotten_before.max(cutoff);
@@ -475,9 +516,82 @@ impl SeenState {
         if archived {
             self.archived.push(ArchivedSession { key: key.to_string(), at, only_here });
             self.pinned.retain(|k| k != key);
-            self.pending_unarchive.remove(key);
-        } else if !only_here {
-            self.pending_unarchive.remove(key);
+        }
+    }
+
+    fn alloc_archive_op(&mut self) -> u64 {
+        self.next_archive_op = self.next_archive_op.saturating_add(1).max(1);
+        self.next_archive_op
+    }
+
+    /// Ensures `key` has a durable `ArchiveIntent` for `(archived, leg_id)`, reusing an identical
+    /// already-queued intent (preserving its `op_id` and `native_archived` bit) or allocating a
+    /// fresh monotonic `op_id` when replacing or creating one. Returns `(intent, changed)`.
+    pub fn queue_archive_op(&mut self, key: &str, archived: bool, leg_id: Option<u64>) -> (ArchiveIntent, bool) {
+        if let Some(cur) = self.archive_ops.get(key) {
+            if cur.archived == archived && cur.leg_id == leg_id {
+                return (cur.clone(), false);
+            }
+        }
+        let op_id = self.alloc_archive_op();
+        let intent = ArchiveIntent { op_id, archived, leg_id, native_archived: false };
+        self.archive_ops.insert(key.to_string(), intent.clone());
+        (intent, true)
+    }
+
+    /// Supersedes any outstanding archive/unarchive intent for `key` (used on explicit user
+    /// archive/unarchive completion). Advances `next_archive_op` so no prior `op_id` can ever match.
+    pub fn supersede_archive_op(&mut self, key: &str) -> bool {
+        let removed = self.archive_ops.remove(key).is_some();
+        if removed {
+            let _ = self.alloc_archive_op();
+        }
+        removed
+    }
+
+    /// Reconciles `key`'s durable archive state when `key` genuinely becomes the new active chain
+    /// head (`B -> A`): clears any local `seen.archived` marker, flips a `native_archived` archive
+    /// intent into a durable unarchive intent (`archived: false`), or removes a not-yet-archived
+    /// archive intent so any queued worker aborts and any mid-flight worker compensates.
+    pub fn on_session_reactivated(&mut self, key: &str) -> bool {
+        let had_archived = self.archived.iter().any(|a| a.key == key);
+        self.archived.retain(|a| a.key != key);
+        let op_changed = match self.archive_ops.get(key) {
+            Some(cur) if cur.archived && cur.native_archived => {
+                let op_id = self.alloc_archive_op();
+                self.archive_ops.insert(key.to_string(), ArchiveIntent { op_id, archived: false, leg_id: None, native_archived: false });
+                true
+            }
+            Some(cur) if cur.archived => {
+                self.archive_ops.remove(key);
+                let _ = self.alloc_archive_op();
+                true
+            }
+            _ => false,
+        };
+        had_archived || op_changed
+    }
+
+    /// Records that native `archive_in_harness(key, true)` already succeeded (`Ok(None)`) for
+    /// exact `op_id` even though post-check `origins.json` was unreadable, so recovery can
+    /// reconcile (and compensate with unarchive if superseded) once `origins.json` recovers.
+    pub fn mark_archive_op_native_archived(&mut self, key: &str, op_id: u64) -> bool {
+        if let Some(cur) = self.archive_ops.get_mut(key) {
+            if cur.op_id == op_id && cur.archived && !cur.native_archived {
+                cur.native_archived = true;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Clears `key`'s `ArchiveIntent` ONLY if it still matches exact `op_id`.
+    pub fn clear_archive_op_if(&mut self, key: &str, op_id: u64) -> bool {
+        if self.archive_ops.get(key).is_some_and(|cur| cur.op_id == op_id) {
+            self.archive_ops.remove(key);
+            true
+        } else {
+            false
         }
     }
 

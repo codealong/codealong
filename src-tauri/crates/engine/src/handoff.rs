@@ -782,9 +782,10 @@ pub(crate) fn settle_deferred_launch(
             }
         }
     }
-    match &outcome.started.key {
-        Some(copy) => crate::actions::hand_over_leg(engine, &req.session, copy, outcome.leg_id),
-        None => {
+    match (&outcome.started.key, outcome.leg_id) {
+        (Some(copy), Some(id)) => crate::actions::hand_over_leg(engine, &req.session, copy, Some(id)),
+        (Some(_), None) => {}
+        (None, _) => {
             if !outcome.native {
                 crate::origins::pending_handoff(&req.session, &outcome.lane_id, &outcome.target_account, outcome.opening, outcome.in_terminal, false, was_pinned, seen_through);
             } else {
@@ -834,9 +835,10 @@ fn run_move_or_handoff(engine: &crate::engine::Handle, cfg: &Config, key: &str, 
             None => crate::origins::pending_handoff(key, &outcome.lane_id, &outcome.target_account, outcome.opening, outcome.in_terminal, true, false, seen_through),
         }
     } else {
-        match &outcome.started.key {
-            Some(copy) => crate::actions::hand_over_leg(engine, key, copy, outcome.leg_id),
-            None => {
+        match (&outcome.started.key, outcome.leg_id) {
+            (Some(copy), Some(id)) => crate::actions::hand_over_leg(engine, key, copy, Some(id)),
+            (Some(_), None) => {}
+            (None, _) => {
                 if !outcome.native {
                     // Atomic begin/settle: keep the source unarchived until the async target
                     // session appears on the board and `finish_pending_handover` settles the move.

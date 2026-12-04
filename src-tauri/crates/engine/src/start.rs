@@ -1819,14 +1819,14 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
             // Claim before writing origins so `claude::Reader::closed_copies` can't expose the copy
             // stopped to an automatic wake before its terminal boots.
             let copy_claim = copy.key.as_deref().and_then(crate::send::note_waking);
-            if let Some(copy) = &copy.key {
-                leg_id = note(copy, false).map_err(|e| anyhow!("Couldn't note the move, so “{}” stays where it is: {e:#}", s.title))?;
-            }
-            let _launch_guard = crate::origins::hold_launch(leg_id);
+            let launch = if let Some(c) = &copy.key {
+                crate::origins::write_launching_handoff(c, key, !keep, Some(s.last_activity)).map_err(|e| anyhow!("Couldn't note the move, so “{}” stays where it is: {e:#}", s.title))?
+            } else { None };
+            let _launch_guard = crate::origins::hold_launch(launch);
             adapter.before_start(target, &cwd);
             let label = crate::board::tab_label(&board.lanes, &cwd, &s.title);
             match in_terminal(board, cfg, &cwd, label.as_deref(), false, &copy.input, &copy.env) {
-                Ok(ran) => { runs = with_note(None, &ran, cfg); if !keep { if let Some(c) = &copy.key { leg_id = crate::origins::confirm_handoff(key, c, leg_id, Some(s.last_activity), was_pinned).map_err(|e| anyhow!("Its copy started in a terminal under {to} ({c}), but the move couldn't be confirmed, so “{}” stays where it is: {e:#}", s.title))?; } } }
+                Ok(ran) => { runs = with_note(None, &ran, cfg); if !keep { if let Some(c) = &copy.key { leg_id = Some(crate::origins::confirm_handoff_or_bail(key, c, launch, Some(s.last_activity), was_pinned, &to, &s.title)?); } } }
                 Err(e) => {
                     // No copy started, so there's none to keep.
                     if let Some(Err(forgot)) = copy.key.as_deref().map(crate::origins::forget) {

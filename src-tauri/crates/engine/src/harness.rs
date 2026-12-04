@@ -488,6 +488,18 @@ pub trait Adapter: Sync {
         None
     }
 
+    /// Checked single-read version of `asked_aside`, distinguishing an open question (`Ok(Some)`),
+    /// no open question (`Ok(None)`), and a temporarily missing/unreadable session record
+    /// (`Err(AsideRecordUnavailable)`) without re-reading the record.
+    fn asked_aside_checked(&self, ctx: &Ctx, session: &Session) -> Result<Option<Pending>> {
+        Ok(self.asked_aside(ctx, session))
+    }
+
+    /// Whether `id` has the prefix/format of an async aside question owned by this harness.
+    fn recognizes_aside_id(&self, _id: &str) -> bool {
+        false
+    }
+
     /// The message that answers the questions asked aside `id` with `answers`, by question, or
     /// declines them (none); None when `id` names nothing asked aside.
     fn aside_reply(&self, _ctx: &Ctx, _session: &Session, _id: &str, _answers: Option<&serde_json::Value>) -> Option<Result<String>> {

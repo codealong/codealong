@@ -586,6 +586,39 @@ pub fn write_handoff(
     Ok(leg_id)
 }
 
+/// Like `write_handoff` with `confirmed_launch = false`, returning the durable `LaunchLeg`
+/// (`source_leg_id` + provisional `leg_id`) so `confirm_handoff` binds late confirmation to the
+/// original departing occurrence.
+pub fn write_launching_handoff(
+    key: &str,
+    from: &str,
+    moved: bool,
+    seen_through: Option<i64>,
+) -> Result<Option<LaunchLeg>> {
+    if key == from || key.is_empty() || from.is_empty() {
+        return Ok(None);
+    }
+    let now = crate::util::now_ms();
+    let mut launch = None;
+    change(|s| {
+        let entry = Entry { from: from.to_string(), how: OriginHow::Fork, at: now, helper: false, report: false, known: true };
+        let mut changed = s.sessions.insert(key.to_string(), entry).is_none_or(|old| old.from != from || old.how != OriginHow::Fork || !old.known);
+        if moved {
+            changed |= s.kept.remove(key);
+            let (rec_changed, id) = s.record_move_phase(from, key, now, seen_through, MovePhase::Launching);
+            if let Some(leg_id) = id {
+                let source_leg_id = s.source_leg_id_of(leg_id).unwrap_or(0);
+                launch = Some(LaunchLeg { source_leg_id, leg_id });
+            }
+            changed |= rec_changed;
+        } else {
+            changed |= s.kept.insert(key.to_string());
+        }
+        changed
+    })?;
+    Ok(launch)
+}
+
 /// Active in-process pre-launch terminal moves (`in_terminal` still running): protected from
 /// `LAUNCHING_TIMEOUT_MS` expiry while the terminal launch is still outstanding.
 static IN_FLIGHT_LAUNCHES: std::sync::LazyLock<Mutex<HashSet<u64>>> = std::sync::LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -602,8 +635,8 @@ impl Drop for LaunchGuard {
     }
 }
 
-pub fn hold_launch(leg_id: Option<u64>) -> LaunchGuard {
-    if let Some(id) = leg_id.filter(|&id| id > 0) {
+pub fn hold_launch(launch: Option<LaunchLeg>) -> LaunchGuard {
+    if let Some(id) = launch.map(|l| l.leg_id).filter(|&id| id > 0) {
         IN_FLIGHT_LAUNCHES.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
         LaunchGuard(Some(id))
     } else {
@@ -613,22 +646,42 @@ pub fn hold_launch(leg_id: Option<u64>) -> LaunchGuard {
 
 /// Promotes a pre-launch (`MovePhase::Launching`) terminal move to confirmed
 /// `MovePhase::Transferring { archive: Pending, awaiting_commit: true }` once its terminal opens,
-/// carrying forward the exact durable `leg_id` allocated at pre-launch. If an external process
-/// expired that provisional leg while the slow terminal launch was outstanding, re-records the
-/// confirmed move leg cleanly and returns the new durable `leg_id` (or `Err` if persistence fails
-/// so the caller never closes the source without a durable leg).
-pub fn confirm_handoff(from: &str, copy: &str, leg_id: Option<u64>, seen_through: Option<i64>, was_pinned: bool) -> Result<Option<u64>> {
+/// bound to `launch` (`source_leg_id` + `leg_id`). Returns `ConfirmHandoff::Superseded` if the
+/// provisional launch expired and another move already took over (or was pruned), so the caller
+/// never closes the source or falls back to endpoint-based handover.
+pub fn confirm_handoff(from: &str, copy: &str, launch: Option<LaunchLeg>, seen_through: Option<i64>, was_pinned: bool) -> Result<ConfirmHandoff> {
     if from.is_empty() || copy.is_empty() || from == copy {
-        return Ok(leg_id);
+        return Ok(ConfirmHandoff::Superseded);
     }
     let now = crate::util::now_ms();
-    let mut out = None;
+    let mut out = ConfirmHandoff::Superseded;
     change(|s| {
-        let (changed, id) = s.confirm_handoff_leg(from, copy, leg_id, now, seen_through, was_pinned);
-        out = id;
+        let (changed, res) = s.confirm_handoff_leg(from, copy, launch, now, seen_through, was_pinned);
+        out = res;
         changed
     })?;
     Ok(out)
+}
+
+/// Confirms a terminal move launch or returns a user-facing error before the source is closed.
+pub fn confirm_handoff_or_bail(
+    from: &str,
+    copy: &str,
+    launch: Option<LaunchLeg>,
+    seen_through: Option<i64>,
+    was_pinned: bool,
+    to: &str,
+    title: &str,
+) -> Result<u64> {
+    match confirm_handoff(from, copy, launch, seen_through, was_pinned) {
+        Ok(ConfirmHandoff::Confirmed(id)) => Ok(id),
+        Ok(ConfirmHandoff::Superseded) => anyhow::bail!(
+            "Its copy started in a terminal under {to} ({copy}), but “{title}” had already moved on, so it stays where it is."
+        ),
+        Err(e) => anyhow::bail!(
+            "Its copy started in a terminal under {to} ({copy}), but the move couldn't be confirmed, so “{title}” stays where it is: {e:#}"
+        ),
+    }
 }
 
 /// One move whose disk write to `origins.json` failed, kept in memory so `current_checked` still
@@ -659,8 +712,14 @@ pub struct FlushOutcome {
 /// `Engine::link_origins` and `outbox::send_due_on`).
 const UNPERSISTED_FLUSH_BACKOFF: Duration = Duration::from_secs(2);
 
+#[derive(Default)]
+struct FlushPace {
+    in_flight: bool,
+    next_at: Option<Instant>,
+}
+
 static UNPERSISTED_MOVES: Mutex<Vec<UnpersistedMove>> = Mutex::new(Vec::new());
-static NEXT_UNPERSISTED_FLUSH: Mutex<Option<Instant>> = Mutex::new(None);
+static UNPERSISTED_FLUSH_PACE: Mutex<FlushPace> = Mutex::new(FlushPace { in_flight: false, next_at: None });
 
 /// Whether any move whose disk write failed is still waiting in memory (`UNPERSISTED_MOVES`)
 /// for a persistence retry.
@@ -669,28 +728,46 @@ pub fn has_unpersisted() -> bool {
 }
 
 /// Single-owner paced retry of `UNPERSISTED_MOVES` shared by `Engine::link_origins` and
-/// `outbox::send_due_on`: skips the file lock and disk read while a deferred-only or failed batch
-/// is inside `UNPERSISTED_FLUSH_BACKOFF`.
+/// `outbox::send_due_on`: atomically reserves the flush attempt under `UNPERSISTED_FLUSH_PACE`
+/// before doing I/O so overlapping callers and backed-off ticks skip `ORIGINS_IO` and disk reads.
 pub fn flush_unpersisted_paced(now: Instant) -> FlushOutcome {
-    flush_unpersisted_paced_in(&path(), &ORIGINS_IO, &UNPERSISTED_MOVES, &NEXT_UNPERSISTED_FLUSH, now)
+    flush_unpersisted_paced_in_with(&path(), &ORIGINS_IO, &UNPERSISTED_MOVES, &UNPERSISTED_FLUSH_PACE, now, || {})
 }
 
-fn flush_unpersisted_paced_in(
+fn flush_unpersisted_paced_in_with(
     path: &Path,
     sync: &Mutex<()>,
     pending_lock: &Mutex<Vec<UnpersistedMove>>,
-    next_at: &Mutex<Option<Instant>>,
+    pace: &Mutex<FlushPace>,
     now: Instant,
+    before_io: impl FnOnce(),
 ) -> FlushOutcome {
-    if pending_lock.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
-        *next_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        return FlushOutcome { changed: false, remaining: false };
+    {
+        let mut p = pace.lock().unwrap_or_else(|e| e.into_inner());
+        if pending_lock.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            p.next_at = None;
+            return FlushOutcome { changed: false, remaining: false };
+        }
+        if p.in_flight || p.next_at.is_some_and(|at| now < at) {
+            return FlushOutcome { changed: false, remaining: true };
+        }
+        p.in_flight = true;
     }
-    if next_at.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| now < at) {
-        return FlushOutcome { changed: false, remaining: true };
+    struct InFlightGuard<'a>(&'a Mutex<FlushPace>, bool);
+    impl Drop for InFlightGuard<'_> {
+        fn drop(&mut self) {
+            if self.1 {
+                self.0.lock().unwrap_or_else(|e| e.into_inner()).in_flight = false;
+            }
+        }
     }
+    let mut guard = InFlightGuard(pace, true);
+    before_io();
     let outcome = flush_unpersisted_in(path, sync, pending_lock);
-    *next_at.lock().unwrap_or_else(|e| e.into_inner()) = if outcome.remaining { Some(now + UNPERSISTED_FLUSH_BACKOFF) } else { None };
+    let mut p = pace.lock().unwrap_or_else(|e| e.into_inner());
+    p.in_flight = false;
+    p.next_at = if outcome.remaining && !outcome.changed { Some(now + UNPERSISTED_FLUSH_BACKOFF) } else { None };
+    guard.1 = false;
     outcome
 }
 
@@ -746,10 +823,25 @@ pub fn begin_handover_commit(
             phase,
         });
         MOVES_REVISION.fetch_add(1, Ordering::AcqRel);
-        *NEXT_UNPERSISTED_FLUSH.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        UNPERSISTED_FLUSH_PACE.lock().unwrap_or_else(|e| e.into_inner()).next_at = None;
         return None;
     }
     leg_id
+}
+
+/// Durably marks any pending `MovePhase::Transferring` leg retiring a session in `keys` as
+/// `ArchiveState::Superseded` when the user explicitly unarchives it.
+pub fn supersede_pending_archives(keys: &[String]) -> bool {
+    if keys.is_empty() {
+        return false;
+    }
+    match change(|s| s.supersede_pending_archives_for(keys)) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("Couldn't supersede pending handover archive for {:?}: {e:#}", keys);
+            false
+        }
+    }
 }
 
 /// Persists native harness archiving completion (`ArchivedInHarness` or `OnlyHere`) for `leg_id`.
@@ -1772,7 +1864,7 @@ mod tests {
         let hops = store.unresolved_hops_from("claude:one:a", Some(id_a0));
         assert_eq!(
             hops,
-            vec![UnresolvedHop { from: "claude:one:a".into(), to: "claude:two:b".into(), leg_id: id_b3, from_skips: None, from_revisited: false }]
+            vec![UnresolvedHop { from: "claude:one:a".into(), to: "claude:two:b".into(), leg_id: id_b3, from_skips: None, from_revisited: false, allow_archived_copy: false }]
         );
         assert!(store.update_leg_escalation(&hops[0], false, false));
         assert_eq!(store.chains[0].legs[3].escalates, Some(false));
@@ -1796,7 +1888,7 @@ mod tests {
         let mut no_src = Store::default();
         no_src.record_move_with("claude:one:a", "claude:two:b", 100, None, None);
         let id_b_nosrc = no_src.chains[0].legs[1].id;
-        let stale_hop = UnresolvedHop { from: "claude:one:a".into(), to: "claude:two:b".into(), leg_id: id_b_nosrc, from_skips: None, from_revisited: true };
+        let stale_hop = UnresolvedHop { from: "claude:one:a".into(), to: "claude:two:b".into(), leg_id: id_b_nosrc, from_skips: None, from_revisited: true, allow_archived_copy: true };
         no_src.record_move_with("claude:two:b", "claude:one:a", 200, None, Some(false));
         let rev_hops = no_src.unresolved_hops_from("claude:one:a", Some(no_src.chains[0].legs[0].id));
         assert_eq!(rev_hops, vec![stale_hop.clone()], "unchanged B remains eligible with from_revisited: true");
@@ -2276,27 +2368,52 @@ mod tests {
         // Second flush while exact leg 777_777 is still absent reports `changed: false, remaining: true`!
         let second_flush = flush_unpersisted_in(&flush_path, &flush_sync, &flush_pending);
         assert_eq!(second_flush, FlushOutcome { changed: false, remaining: true }, "deferred-only batch must report no progress so link_origins backs off");
-        // Finding 9 (PR #520): Single paced flush owner (`flush_unpersisted_paced_in`) shared by
-        // `link_origins` and `outbox::send_due_on`: after a deferred-only flush arms backoff,
-        // repeated calls during `UNPERSISTED_FLUSH_BACKOFF` return immediately WITHOUT acquiring
-        // `flush_sync` or rereading `origins.json`!
-        let flush_next_at = Mutex::new(None);
+        // Finding 9 (PR #520) & Finding 12 (PR #526): Single paced flush owner
+        // (`flush_unpersisted_paced_in_with`) shared by `link_origins` and `outbox::send_due_on`:
+        // atomically reserves the flush attempt under `FlushPace` BEFORE I/O so BOTH overlapping
+        // concurrent callers AND repeated calls during `UNPERSISTED_FLUSH_BACKOFF` skip `sync`!
+        let flush_pace = Arc::new(Mutex::new(FlushPace::default()));
         let t_flush = std::time::Instant::now();
-        assert_eq!(
-            flush_unpersisted_paced_in(&flush_path, &flush_sync, &flush_pending, &flush_next_at, t_flush),
-            FlushOutcome { changed: false, remaining: true }
-        );
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let fp_w = flush_path.clone();
+        let fs_w = Arc::new(Mutex::new(()));
+        let fs_main = Arc::clone(&fs_w);
+        let fp_pending = Arc::new(Mutex::new(flush_pending.lock().unwrap().clone()));
+        let fp_pending_main = Arc::clone(&fp_pending);
+        let pace_w = Arc::clone(&flush_pace);
+        let first_caller = std::thread::spawn(move || {
+            flush_unpersisted_paced_in_with(&fp_w, &fs_w, &fp_pending, &pace_w, t_flush, || {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            })
+        });
+        entered_rx.recv().unwrap();
         {
-            // Hold `flush_sync` on the current thread: if the paced call tried to acquire the file
-            // lock or reread `origins.json` during backoff, this would deadlock!
-            let _held_lock = flush_sync.lock().unwrap();
+            // While caller 1 is paused inside `before_io` (`in_flight == true`), hold `fs_main`:
+            // overlapping caller 2 MUST return immediately without acquiring `fs_main`!
+            let _held = fs_main.lock().unwrap();
             assert_eq!(
-                flush_unpersisted_paced_in(
+                flush_unpersisted_paced_in_with(&flush_path, &fs_main, &fp_pending_main, &flush_pace, t_flush, || {
+                    panic!("overlapping caller must not enter I/O while flush is in flight");
+                }),
+                FlushOutcome { changed: false, remaining: true },
+                "overlapping concurrent caller must skip file lock and disk read"
+            );
+        }
+        release_tx.send(()).unwrap();
+        assert_eq!(first_caller.join().unwrap(), FlushOutcome { changed: false, remaining: true });
+        {
+            // Backoff armed after deferred-only completion: subsequent caller inside backoff also skips `fs_main`.
+            let _held = fs_main.lock().unwrap();
+            assert_eq!(
+                flush_unpersisted_paced_in_with(
                     &flush_path,
-                    &flush_sync,
-                    &flush_pending,
-                    &flush_next_at,
+                    &fs_main,
+                    &fp_pending_main,
+                    &flush_pace,
                     t_flush + std::time::Duration::from_secs(1),
+                    || panic!("backed-off caller must not enter I/O"),
                 ),
                 FlushOutcome { changed: false, remaining: true },
                 "repeated board updates with a held message and deferred overlay must skip file lock during backoff"
@@ -2304,7 +2421,14 @@ mod tests {
         }
         // Once backoff elapses, the next call resumes attempting disk flush.
         assert_eq!(
-            flush_unpersisted_paced_in(&flush_path, &flush_sync, &flush_pending, &flush_next_at, t_flush + UNPERSISTED_FLUSH_BACKOFF),
+            flush_unpersisted_paced_in_with(
+                &flush_path,
+                &fs_main,
+                &fp_pending_main,
+                &flush_pace,
+                t_flush + UNPERSISTED_FLUSH_BACKOFF,
+                || {},
+            ),
             FlushOutcome { changed: false, remaining: true }
         );
         // Checked read with remaining Deferred overlay MUST report `StaleSnapshot` for `claude:one:x`
@@ -2374,13 +2498,16 @@ mod tests {
         assert!(launch_opened.pending_handovers()[0].needs_archive());
 
         // - Unconfirmed tail copy that never launched rolls back after `LAUNCHING_TIMEOUT_MS`,
-        //   UNLESS its terminal launch is still actively in flight (`in_flight(id) == true`), and
-        //   even if an external process expired it past `LAUNCHING_TIMEOUT_MS`, a late successful
-        //   `confirm_handoff_leg` re-registers a confirmed `Transferring` leg and returns its new ID!
+        //   UNLESS its terminal launch is still actively in flight (`in_flight(id) == true`).
+        // - Finding 6 (PR #520) & Findings 8 & 9 (PR #526): Late `confirm_handoff_leg` after
+        //   `LAUNCHING_TIMEOUT_MS` expiry recovers ONLY while `source_leg_id` is STILL the chain
+        //   head; if an intervening `A -> C` move took over (or `leg_id <= pruned_through`), it
+        //   returns `ConfirmHandoff::Superseded` without creating a second chain!
         let mut launch_never = Store::default();
         let (_, slow_id) = launch_never.record_move_phase("claude:one:a", "claude:two:never", now - LAUNCHING_TIMEOUT_MS - 1_000, None, MovePhase::Launching);
         let slow_id = slow_id.unwrap();
         let a_launch_id = launch_never.current_leg_id("claude:one:a");
+        let launch_handle = LaunchLeg { source_leg_id: a_launch_id, leg_id: slow_id };
         assert!(
             !launch_never.reconcile_launching_with(|_| false, |id| id == slow_id, now),
             "in-flight terminal launch must NOT be expired past LAUNCHING_TIMEOUT_MS"
@@ -2389,11 +2516,37 @@ mod tests {
         assert!(launch_never.reconcile_launching(|_| false, now));
         assert!(launch_never.pending_handovers().is_empty());
         assert_eq!(launch_never.moves_from("claude:one:a", Some(a_launch_id)), MoveResolution::Stayed, "rolled-back Launching move must unblock mail anchored at source");
-        // Finding 6 (PR #520): Late successful terminal-open response arriving AFTER `LAUNCHING_TIMEOUT_MS`
-        // expiry re-registers a durable confirmed `Transferring` leg with a fresh ID!
-        let (re_changed, confirmed_id) = launch_never.confirm_handoff_leg("claude:one:a", "claude:two:never", Some(slow_id), now + 500, None, true);
-        let confirmed_id = confirmed_id.expect("confirm_handoff_leg must recover expired provisional leg");
+
+        // Case A: Intervening move `A -> C` happened after expiry -> late confirmation of `A -> B`
+        // MUST return `ConfirmHandoff::Superseded` and NEVER create a second chain rooted at `A`!
+        let mut intervening = launch_never.clone();
+        intervening.record_move_with("claude:one:a", "claude:three:c", now + 100, None, Some(false));
+        let (int_changed, int_res) = intervening.confirm_handoff_leg("claude:one:a", "claude:two:never", Some(launch_handle), now + 500, None, true);
+        assert!(!int_changed);
+        assert_eq!(int_res, ConfirmHandoff::Superseded, "intervening A -> C must reject stale expired A -> B confirmation");
+        assert_eq!(intervening.chains.len(), 1, "must NOT fabricate a second chain rooted at A");
+        assert_eq!(
+            intervening.chains[0].legs.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(),
+            vec!["claude:one:a", "claude:three:c"]
+        );
+
+        // Case B: Pruned leg (`leg_id <= pruned_through`) -> `ConfirmHandoff::Superseded`!
+        let mut pruned_launch = launch_never.clone();
+        pruned_launch.pruned_through = slow_id;
+        assert_eq!(
+            pruned_launch.confirm_handoff_leg("claude:one:a", "claude:two:never", Some(launch_handle), now + 500, None, true).1,
+            ConfirmHandoff::Superseded,
+            "pruned leg must return Superseded instead of re-creating by endpoint"
+        );
+
+        // Case C: No intervening move -> `a_launch_id` is still chain head -> recovers cleanly!
+        let (re_changed, re_res) = launch_never.confirm_handoff_leg("claude:one:a", "claude:two:never", Some(launch_handle), now + 500, None, true);
+        let confirmed_id = match re_res {
+            ConfirmHandoff::Confirmed(id) => id,
+            other => panic!("expected Confirmed when source leg is still head, got {other:?}"),
+        };
         assert!(re_changed && confirmed_id != slow_id);
+        assert_eq!(launch_never.chains.len(), 1);
         assert_eq!(launch_never.pending_handovers().len(), 1);
         assert_eq!(launch_never.pending_handovers()[0].leg_id, confirmed_id);
         assert!(launch_never.pending_handovers()[0].was_pinned);

@@ -40,17 +40,16 @@ pub(crate) fn hosted_pending_checked(
     };
     let ctx = harness::Ctx { account: &account };
     let adapter = harness::adapter(s.harness);
-    if let Some(p) = adapter.asked_aside(&ctx, s) {
-        return Ok(Some(p));
-    }
-    if let Some(id) = intended_id {
-        if let Some(Err(e)) = adapter.aside_reply(&ctx, s, id, None) {
-            if e.is::<crate::harness::AsideRecordUnavailable>() {
-                return Err("That session's record isn't readable right now; nothing was sent. Try again.".into());
-            }
+    match adapter.asked_aside_checked(&ctx, s) {
+        Ok(pending) => Ok(pending),
+        Err(e)
+            if e.is::<crate::harness::AsideRecordUnavailable>()
+                && intended_id.is_some_and(|id| adapter.recognizes_aside_id(id)) =>
+        {
+            Err("That session's record isn't readable right now; nothing was sent. Try again.".into())
         }
+        Err(_) => Ok(None),
     }
-    Ok(None)
 }
 
 /// Answers the questions `id` with `answers`, or declines them (a deny without them), or sends
