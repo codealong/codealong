@@ -402,32 +402,17 @@ impl Reporter {
         }
         // A session Codealong runs stays open here when a server restart ends its adapter process:
         // sending to it picks it up again in a new one (acp.rs `send`, reconnect.rs `open_where_it_stopped`).
-        let runs_here = |k: &str| board.session(k).is_some_and(|(lane, s)| lane.device.is_none() && (s.live || s.hosted) && !s.archived);
         let may_resume = board.sessions.resume_for_sessions_it_started || board.sessions.resume_for_any_session;
         let reaches_stopped = self.reaches_stopped.as_ref();
-        let resumes_here = |k: &str| {
-            may_resume
-                && board.session(k).is_some_and(|(lane, s)| {
-                    lane.device.is_none()
-                        && !s.live
-                        && !s.hosted
-                        && !s.archived
-                        && !board.sessions.blocks(s)
-                        && reaches_stopped.is_none_or(|f| f(s))
-                })
-        };
-        let waited_for = |k: &str| pending_copies.values().any(|(copy, _)| *copy == k) && board.session(k).is_none();
-        // A bot's session it's done with (marked done, or gone, with none taken over yet): what its
-        // helpers say, and of its helpers' starts that stuck or never showed, goes to the bot, which
-        // starts a session for it (`plan_delivery`). Not a copy it was handed over to that hasn't
-        // shown yet, which its runs name at once: that's waited for, as any session's copy is, or
-        // the bot would start a second session meanwhile.
-        let to_bot = |k: &str| !waited_for(k) && board.session(k).is_none_or(|(_, s)| s.archived) && crate::bots::had(board, k).is_some();
-        let can_owe = |k: &str, news: &News| {
-            runs_here(k)
-                || waited_for(k)
-                || to_bot(k)
-                || (resumes_here(k) && board.session(k).is_some_and(|(_, s)| wakes_stopped(news, s)))
+        let resumes = |s: &Session| may_resume && !board.sessions.blocks(s) && reaches_stopped.is_none_or(|f| f(s));
+        // Where news for a session goes (`route`). A copy a bot's session was handed over to that
+        // hasn't shown yet is waited for, as any session's copy is: its runs name it at once, and
+        // sent to the bot meanwhile, the bot would start a second session.
+        let route_of = |k: &str| route(board, k, pending_copies.values().any(|(copy, _)| *copy == k), &resumes);
+        let can_owe = |k: &str, news: &News| match route_of(k) {
+            Route::Runs | Route::Copy | Route::Bot(_) => true,
+            Route::Resumes(s) => wakes_stopped(news, s),
+            Route::Nowhere => false,
         };
         let screen_of = |from: &str, at: i64| board.starting.get(from).and_then(|starts| starts.iter().find(|s| s.at == at)).and_then(|s| s.screen.clone());
         self.told_stuck.retain(|(from, at)| pending.iter().any(|p| parent_of(&p.from) == *from && p.at == *at));
@@ -447,7 +432,7 @@ impl Reporter {
         for p in pending.iter().filter(|p| p.report && p.stuck(now)) {
             let board_from = moved_of(&p.from);
             let from = goes_to(&board_from);
-            if !(runs_here(&from) || waited_for(&from) || to_bot(&from)) {
+            if !matches!(route_of(&from), Route::Runs | Route::Copy | Route::Bot(_)) {
                 continue;
             }
             let screen = screen_of(&board_from, p.at);
@@ -477,7 +462,7 @@ impl Reporter {
                 continue;
             }
             let from = parent_of(&e.from);
-            if !(runs_here(&from) || resumes_here(&from) || waited_for(&from) || to_bot(&from)) {
+            if matches!(route_of(&from), Route::Nowhere) {
                 continue;
             }
             self.settled_starts.insert(key.clone());
@@ -492,7 +477,7 @@ impl Reporter {
         // Whether a parent may have a helper's words (boundary.rs). What goes to a bot is judged as
         // it goes, by the bot's accounts (`plan_delivery`, `bot_may_read`): its session done with,
         // there's no reader here to go by.
-        let reads = |parent: &str, account: &str| to_bot(parent) || parent_may_read_account(cfg.as_deref(), board, parent, account, now);
+        let reads = |parent: &str, account: &str| matches!(route_of(parent), Route::Bot(_)) || parent_may_read_account(cfg.as_deref(), board, parent, account, now);
         for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
             for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
                 let Some(helper) = s.helper.as_ref().filter(|h| h.report) else { continue };
@@ -542,11 +527,12 @@ impl Reporter {
         // here so reopening the session later within the reporting window still delivers it.
         let settled = &mut self.settled_starts;
         self.owed.retain(|k, o| {
-            if o.sending.is_some() || runs_here(k) || waited_for(k) || to_bot(k) {
+            if o.sending.is_some() {
                 return true;
             }
-            if resumes_here(k) {
-                if let Some((_, s)) = board.session(k) {
+            match route_of(k) {
+                Route::Runs | Route::Copy | Route::Bot(_) => true,
+                Route::Resumes(s) => {
                     o.notes.retain(|_, n| {
                         let keep = wakes_stopped(&n.news, s);
                         if !keep && matches!(n.news, News::Unseen { .. }) {
@@ -554,13 +540,15 @@ impl Reporter {
                         }
                         keep
                     });
-                    return !o.notes.is_empty();
+                    !o.notes.is_empty()
+                }
+                Route::Nowhere => {
+                    for n in o.notes.values().filter(|n| matches!(n.news, News::Unseen { .. })) {
+                        settled.remove(&n.helper);
+                    }
+                    false
                 }
             }
-            for n in o.notes.values().filter(|n| matches!(n.news, News::Unseen { .. })) {
-                settled.remove(&n.helper);
-            }
-            false
         });
         let waits = |k: &str| board.automation_blocked(k) || board.session(k).is_some_and(|(_, s)| crate::send::waits_on_you(s));
         let at_work = |k: &str| {
@@ -590,7 +578,10 @@ impl Reporter {
             o.notes.retain(|_, n| !matches!(n.news, News::Ended) || matches!(seen.get(&n.helper), Some(Stand::Still(_))));
             // Nor is a session that hadn't shown once it has.
             o.notes.retain(|_, n| !matches!(n.news, News::Unseen { .. }) || board.session(&n.helper).is_none());
-            if o.sending.is_some() || o.notes.is_empty() || o.retry.is_waiting(now) || waits(k) || (board.session(k).is_none() && !to_bot(k)) {
+            let to = route_of(k);
+            // Held for a copy that hasn't shown yet. (One with nobody to tell was dropped above,
+            // unless it's mid-send.)
+            if o.sending.is_some() || o.notes.is_empty() || o.retry.is_waiting(now) || waits(k) || matches!(to, Route::Copy | Route::Nowhere) {
                 continue;
             }
             if now - o.since < GATHER_MS && at_work(k) {
@@ -602,7 +593,7 @@ impl Reporter {
             // moved to an outside account while `OnUser` was queued).
             strip_excerpts(board, &mut notes, |account| reads(k, account));
             o.sending = Some(notes.clone());
-            out.push(Job { session: k.clone(), notes, stopped: !runs_here(k) });
+            out.push(Job { session: k.clone(), notes, stopped: !matches!(to, Route::Runs) });
         }
         self.wake.schedule([gathering, unseen_due].into_iter().flatten().min());
         out.sort_by(|a, b| a.session.cmp(&b.session));
@@ -799,6 +790,46 @@ enum Delivered {
     Skipped,
 }
 
+/// Where what a session's helpers say goes, as the board has that session: one rule for what
+/// `Reporter::due` owes and holds and for what `plan_delivery` sends, so the two can't disagree.
+#[derive(Debug)]
+enum Route<'a> {
+    /// It runs on this Mac, or Codealong hosts it: sent to it.
+    Runs,
+    /// It's stopped on this Mac and may be resumed out of sight for news worth it
+    /// (`wakes_stopped`).
+    Resumes(&'a Session),
+    /// A copy a session went on as that hasn't shown on the board yet: held for it.
+    Copy,
+    /// A bot's session it's done with (marked done, or gone, with none taken over yet): to the
+    /// bot, which starts a session for it (`DeliveryPlan::Bot`). Its words are judged then, by the
+    /// bot's accounts (`bot_may_read`).
+    Bot(&'a crate::bots::Item),
+    /// Nobody here to tell: archived and no bot's, on another Mac, or stopped where it can't be
+    /// resumed.
+    Nowhere,
+}
+
+/// Where news for `key` goes: `copy` says it's a copy a session went on as (`Reporter::due`'s
+/// pending copies), `resumes` whether a stopped session here may be resumed for news.
+fn route<'a>(board: &'a Board, key: &str, copy: bool, resumes: impl Fn(&Session) -> bool) -> Route<'a> {
+    match board.session(key) {
+        Some((lane, s)) if !s.archived => {
+            if lane.device.is_some() {
+                Route::Nowhere
+            } else if s.live || s.hosted {
+                Route::Runs
+            } else if resumes(s) {
+                Route::Resumes(s)
+            } else {
+                Route::Nowhere
+            }
+        }
+        None if copy => Route::Copy,
+        _ => crate::bots::had(board, key).map_or(Route::Nowhere, Route::Bot),
+    }
+}
+
 /// Whether a note is still news as the board has its helper right before it's sent: a helper that
 /// moved on, was archived, or was taken over by the user between `due` and `deliver` isn't
 /// reported with stale news.
@@ -835,25 +866,18 @@ fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Con
     if board.automation_blocked(&target) {
         return DeliveryPlan::Skip;
     }
-    let Some((lane, s)) = board.session(&target).filter(|(_, s)| !s.archived) else {
-        if let Some(bot) = crate::bots::had(board, &target) {
+    let may_resume = board.sessions.resume_for_sessions_it_started || board.sessions.resume_for_any_session;
+    // A copy the target went on as is deferred to above, and `due` holds news for one itself
+    // until it shows: no copy is waited for here.
+    let (live_or_hosted, mut kept_notes): (bool, Vec<Note>) = match route(board, &target, false, |_| may_resume) {
+        Route::Runs => (true, job.notes.clone()),
+        Route::Resumes(s) => (false, job.notes.iter().filter(|n| wakes_stopped(&n.news, s)).cloned().collect()),
+        Route::Bot(bot) => {
             let mut notes: Vec<Note> = job.notes.iter().filter(|n| still_news(board, n)).cloned().collect();
             strip_excerpts(board, &mut notes, |account| bot_may_read(cfg, board, bot, account, |a| qualifies(cfg, a, now)));
             return if notes.is_empty() { DeliveryPlan::Skip } else { DeliveryPlan::Bot { bot: bot.bot.id.clone(), notes } };
         }
-        return DeliveryPlan::Skip;
-    };
-    if lane.device.is_some() {
-        return DeliveryPlan::Skip;
-    }
-    let (live_or_hosted, mut kept_notes) = if s.live || s.hosted {
-        (true, job.notes.clone())
-    } else {
-        let may_resume = board.sessions.resume_for_sessions_it_started || board.sessions.resume_for_any_session;
-        if !may_resume {
-            return DeliveryPlan::Skip;
-        }
-        (false, job.notes.iter().filter(|n| wakes_stopped(&n.news, s)).cloned().collect())
+        Route::Copy | Route::Nowhere => return DeliveryPlan::Skip,
     };
     if kept_notes.is_empty() {
         return DeliveryPlan::Skip;
@@ -2089,6 +2113,35 @@ mod tests {
         let mut r = Reporter::default();
         r.due(&starts(&[]), &published(vec![done.clone(), rev(Status::Working, 10, 20)], Vec::new()), NOW);
         assert!(r.due(&starts(&[]), &published(vec![done, rev(Status::Idle, 10, 40)], Vec::new()), NOW).is_empty());
+    }
+
+    #[test]
+    fn news_for_a_session_goes_to_it_its_copy_or_its_bot() {
+        let stopped = Session { live: false, ..boss(Status::Idle) };
+        let on = |s: Session| board(vec![s]);
+        let route_of = |b: &Board, copy: bool, resumes: bool| match route(b, BOSS, copy, |_| resumes) {
+            Route::Runs => "Runs",
+            Route::Resumes(_) => "Resumes",
+            Route::Copy => "Copy",
+            Route::Bot(_) => "Bot",
+            Route::Nowhere => "Nowhere",
+        };
+        assert_eq!(route_of(&on(boss(Status::Idle)), false, false), "Runs");
+        assert_eq!(route_of(&on(Session { hosted: true, ..stopped.clone() }), false, false), "Runs", "hosted by Codealong");
+        assert_eq!(route_of(&on(stopped.clone()), false, true), "Resumes");
+        assert_eq!(route_of(&on(stopped.clone()), false, false), "Nowhere", "stopped, not to be resumed");
+        let mut elsewhere = on(boss(Status::Idle));
+        elsewhere.lanes[0].device = Some(crate::model::DeviceTag { name: "Studio".into(), short: "st".into(), color: "blue".into(), online: true, last_seen: None });
+        assert_eq!(route_of(&elsewhere, false, true), "Nowhere", "another Mac's");
+        let none = board(Vec::new());
+        assert_eq!(route_of(&none, true, false), "Copy", "a copy not shown yet");
+        assert_eq!(route_of(&none, false, false), "Nowhere", "gone, no bot's");
+        let bots = vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..crate::bots::Bot::default() }, kept: Some(BOSS.into()), ..Default::default() }];
+        let bots_gone = Board { bots: bots.clone(), ..board(Vec::new()) };
+        assert_eq!(route_of(&bots_gone, false, false), "Bot", "a bot's, done with");
+        assert_eq!(route_of(&bots_gone, true, false), "Copy", "a bot's copy not shown yet");
+        let archived = Board { bots, ..on(Session { archived: true, ..boss(Status::Idle) }) };
+        assert_eq!(route_of(&archived, true, false), "Bot", "a bot's, archived on a board that has it");
     }
 
     /// A bot's session handed over to a copy (a Claude Code background job's resume): its runs
