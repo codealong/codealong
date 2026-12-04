@@ -275,6 +275,21 @@ fn an_agents_bot_is_sent_as_codealongs_and_its_sessions_are_the_bots() {
     assert_eq!(from(&Schedule { bot: None, ..schedule(&theirs) }).as_deref(), Some(maker));
 }
 
+/// Only your user lets a bot wake sessions, so what's asked of an edit is whether it could before
+/// and can after: turning `send` back on for one whose `wake` stayed on lets it too.
+#[test]
+fn letting_a_bot_wake_sessions_goes_by_what_it_can_do() {
+    let with = |send: bool, wake: bool| Bot { may: May { send, start: true, wake }, ..bot("b-1", "security") };
+    assert!(lets_wake(None, &with(true, true)), "a new bot that wakes");
+    assert!(!lets_wake(None, &with(true, false)));
+    assert!(lets_wake(Some(&with(true, false)), &with(true, true)), "wake turned on");
+    assert!(lets_wake(Some(&with(false, true)), &with(true, true)), "send turned on again under a wake left on");
+    assert!(!lets_wake(Some(&with(true, true)), &with(true, true)), "it could already");
+    assert!(!lets_wake(Some(&with(true, true)), &with(false, true)), "turning send off");
+    assert!(!lets_wake(Some(&with(true, true)), &with(true, false)), "turning wake off");
+    assert!(!lets_wake(Some(&with(false, false)), &with(false, true)), "wake with no send wakes nothing");
+}
+
 #[test]
 fn a_bot_never_merges_and_starts_or_sends_only_where_it_may() {
     use codealong_peer::api;
