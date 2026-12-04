@@ -615,18 +615,28 @@ impl Handle {
         };
         match start {
             handover::HandOverStart::Done(at) => Ok(Some(at)),
-            handover::HandOverStart::Archive { leg_id, from } => {
-                let result = handover::archive_leg_serialized(
+            handover::HandOverStart::Archive { leg_id, from, epoch } => {
+                let mut reply_at = None;
+                let mut send_err = None;
+                handover::ARCHIVE_COORDINATOR.archive_leg_serialized(
                     leg_id,
                     &from,
-                    &|id| crate::origins::current().leg_retires_source(id),
+                    epoch,
+                    &|id| crate::origins::current_checked().map(|s| s.leg_retires_source(id)),
                     &|k, archived| self.archive_in_harness_unlocked(k, archived),
+                    |result| {
+                        let (tx, rx) = channel();
+                        if self.tx.send(Msg::FinishHandoverArchive { leg_id, from: from.clone(), epoch, result, publish_now: true, reply: Some(tx) }).is_err() {
+                            send_err = Some(anyhow!("Codealong's engine stopped."));
+                        } else {
+                            reply_at = rx.recv_timeout(SHOWN_WAIT).ok();
+                        }
+                    },
                 );
-                let (tx, rx) = channel();
-                if self.tx.send(Msg::FinishHandoverArchive { leg_id, from, result, reply: Some(tx) }).is_err() {
-                    bail!("Codealong's engine stopped.");
+                if let Some(err) = send_err {
+                    return Err(err);
                 }
-                Ok(rx.recv_timeout(SHOWN_WAIT).ok())
+                Ok(reply_at)
             }
         }
     }
@@ -637,9 +647,12 @@ impl Handle {
     /// now, stays archived until it's active again. Says when the board shows it and what its
     /// harness kept.
     pub fn archive(&self, key: &str, archived: bool) -> Result<Archived> {
-        let kept = self.archive_in_harness(key, archived)?;
-        let only_here = kept.iter().map(|_| key.to_string()).collect();
-        Ok(Archived { at: self.set_archived(vec![key.to_string()], archived, only_here)?, kept })
+        handover::ARCHIVE_COORDINATOR.bump_epoch(key);
+        handover::ARCHIVE_COORDINATOR.with_key_lock(key, || {
+            let kept = self.archive_in_harness_unlocked(key, archived)?;
+            let only_here = kept.iter().map(|_| key.to_string()).collect();
+            Ok(Archived { at: self.set_archived(vec![key.to_string()], archived, only_here)?, kept })
+        })
     }
 
     /// Archives several sessions as `archive` does each, shown on one board: each key's result,
@@ -652,24 +665,23 @@ impl Handle {
     /// key's result (with why its harness kept it, if any), in order. One its harness refused
     /// isn't changed in Codealong either.
     pub fn archive_batch(&self, keys: &[String], archived: bool) -> Vec<Result<Option<String>>> {
-        let mut results: Vec<Result<Option<String>>> = keys.iter().map(|k| self.archive_in_harness(k, archived)).collect();
-        let only_here = keys.iter().zip(&results).filter(|(_, r)| matches!(r, Ok(Some(_)))).map(|(k, _)| k.clone()).collect();
-        let done: Vec<String> = keys.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(k, _)| k.clone()).collect();
-        if !done.is_empty() {
-            if let Err(e) = self.set_archived(done, archived, only_here) {
-                let e = crate::util::words(e);
-                for r in results.iter_mut().filter(|r| r.is_ok()) {
-                    *r = Err(anyhow!("{e}"));
+        for k in keys {
+            handover::ARCHIVE_COORDINATOR.bump_epoch(k);
+        }
+        handover::ARCHIVE_COORDINATOR.with_keys_locked(keys, || {
+            let mut results: Vec<Result<Option<String>>> = keys.iter().map(|k| self.archive_in_harness_unlocked(k, archived)).collect();
+            let only_here = keys.iter().zip(&results).filter(|(_, r)| matches!(r, Ok(Some(_)))).map(|(k, _)| k.clone()).collect();
+            let done: Vec<String> = keys.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(k, _)| k.clone()).collect();
+            if !done.is_empty() {
+                if let Err(e) = self.set_archived(done, archived, only_here) {
+                    let e = crate::util::words(e);
+                    for r in results.iter_mut().filter(|r| r.is_ok()) {
+                        *r = Err(anyhow!("{e}"));
+                    }
                 }
             }
-        }
-        results
-    }
-
-    fn archive_in_harness(&self, key: &str, archived: bool) -> Result<Option<String>> {
-        let lock = handover::archive_key_lock(key);
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.archive_in_harness_unlocked(key, archived)
+            results
+        })
     }
 
     fn archive_in_harness_unlocked(&self, key: &str, archived: bool) -> Result<Option<String>> {

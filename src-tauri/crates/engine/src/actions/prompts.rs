@@ -25,13 +25,17 @@ pub(super) fn pending(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// What the session `key` waits on you for: a terminal run, a move confirmation, or its harness,
 /// with any messages held by Codealong's outbox (`Pending::held`) attached.
 pub(super) fn pending_of(engine: &Handle, key: &str) -> Result<Option<api::Pending>, String> {
+    pending_of_for(engine, key, None)
+}
+
+fn pending_of_for(engine: &Handle, key: &str, intended_aside: Option<&str>) -> Result<Option<api::Pending>, String> {
     let mut pending = if let Some(asked) = crate::terminal::of_session(key) {
         let terminal = engine.read(|b| crate::launch::terminal_name(&b.apps.terminal_id));
         Some(crate::terminal::pending(&asked, &terminal))
     } else if let Some(asked) = crate::agentmove::pending_for(key) {
         Some(asked)
     } else if acp::hosts(key) {
-        aside::hosted_pending(engine, key)?
+        aside::hosted_pending_for(engine, key, intended_aside)?
     } else {
         let (cfg, board) = (cfg()?, engine.board());
         let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
@@ -376,7 +380,7 @@ fn try_answer_question_from_side(engine: &Handle, c: &Call, key: &str, text: &st
         intended_pending,
         |target, s| {
             if acp::hosts(target) || send::waits_on_you(s) {
-                Ok(pending_of(engine, target)?.map(|p| {
+                Ok(pending_of_for(engine, target, intended_pending)?.map(|p| {
                     let token = pending_token(target, &p);
                     (p, token)
                 }))
@@ -727,6 +731,19 @@ pub(super) fn sender_for(from: &From, by_its_copy: impl FnOnce() -> Option<Strin
     }
 }
 
+/// Side-question fast path followed by ordinary `send_or_hold`: an error from `try_side` (such as
+/// a temporarily unreadable aside rollout or a mid-delivery retry) fails closed without falling
+/// through to `send_ordinary`.
+pub(crate) fn dispatch_side_or_send<T>(
+    try_side: impl FnOnce() -> Result<Option<T>, String>,
+    send_ordinary: impl FnOnce() -> Result<T, String>,
+) -> Result<(T, bool), String> {
+    if let Some(sent) = try_side()? {
+        return Ok((sent, true));
+    }
+    Ok((send_ordinary()?, false))
+}
+
 /// Sends it a prompt where it runs (send.rs), into its running turn at once with `now`: yours
 /// from a window, an agent's from the command, which is held until the session no longer waits
 /// on its user to answer a prompt (outbox.rs). From another device, one that would only open
@@ -743,11 +760,15 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
     // One of the replies suggested for it, sent as it was written.
     let suggested = matches!(c.from, From::Here | From::Phone) && engine.read(|b| b.session(key).and_then(|(_, s)| s.suggestions.as_ref()).is_some_and(|sg| sg.replies.iter().any(|r| r.trim() == p.text.trim())));
     let intended_pending = matches!(sender, send::Sender::Side(_)).then(|| crate::side::copy_pending_id(key, &p.side)).flatten();
-    if let Some(sent) = try_answer_question_from_side(engine, c, key, &p.text, &sender, intended_pending.as_deref())? {
+    let side_sender = sender.clone();
+    let (mut sent, answered_question) = dispatch_side_or_send(
+        || try_answer_question_from_side(engine, c, key, &p.text, &side_sender, intended_pending.as_deref()),
+        || crate::outbox::send_or_hold(engine, key, &p.text, sender, p.now).map_err(words),
+    )?;
+    if answered_question {
         note_talking(engine, c, key);
         return to_value(sent);
     }
-    let mut sent = crate::outbox::send_or_hold(engine, key, &p.text, sender, p.now).map_err(words)?;
     if let Some(from_key) = from_agent.as_deref() {
         if let Some(warning) = crate::chatter::record_and_warn(&engine.board(), from_key, key) {
             sent.message = format!("{}\n\nWarning: {warning}", sent.message);

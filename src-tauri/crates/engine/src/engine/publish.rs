@@ -83,9 +83,8 @@ impl Engine {
     fn link_origins(&mut self, board: &Board) -> bool {
         let now_inst = Instant::now();
         let mut flushed = false;
-        if origins::has_unpersisted() && self.handovers.should_flush_unpersisted(now_inst) {
-            let outcome = origins::flush_unpersisted();
-            self.handovers.note_flush_attempt(now_inst, !outcome.remaining);
+        if origins::has_unpersisted() {
+            let outcome = origins::flush_unpersisted_paced(now_inst);
             if outcome.changed {
                 flushed = true;
                 crate::outbox::reconcile_moves();
@@ -99,6 +98,9 @@ impl Engine {
                 crate::outbox::reconcile_moves();
                 store = origins::current();
             }
+        }
+        if !self.seen.pending_unarchive.is_empty() {
+            self.drain_pending_unarchives(now_inst);
         }
         if store.pending.is_empty() && !store.has_pending_handovers() {
             return flushed || reconciled_launching;
