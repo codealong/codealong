@@ -1,6 +1,6 @@
 // Peer devices: discovery, linking, colors, and cross-device search (peers.rs).
 
-import type { DeviceFound, DevicesView, LabelColor } from '../types';
+import type { DeviceFound, DevicesView, LabelColor, SignInRun } from '../types';
 import { appCall, serverCall, inTauri, onServerEvent } from './core';
 
 /** Your other devices as the engine sees them now; null outside the app. */
@@ -51,4 +51,25 @@ export async function linkWithCode(code: string): Promise<string> {
 export async function searchDevices(words: string[]): Promise<DeviceFound[]> {
   if (!inTauri || words.length === 0) return [];
   return serverCall('search_devices', { words });
+}
+
+/** Starts signing one of another device's accounts in, there: it answers with the provider's page
+ *  to sign in on here, and a code to enter there or a box for the one it gives (signinrun.rs). */
+export async function deviceSignIn(device: string, account: string): Promise<SignInRun> {
+  return serverCall('device_sign_in', { device, account });
+}
+
+/** Hands a sign-in running on another device the code its page gave you. */
+export async function deviceSignInCode(device: string, id: string, code: string): Promise<SignInRun> {
+  return serverCall('device_sign_in_code', { device, id, code });
+}
+
+/** Where a sign-in running on another device stands. */
+export async function deviceSignInState(device: string, id: string): Promise<SignInRun> {
+  return serverCall('device_sign_in_state', { device, id });
+}
+
+/** Stops a sign-in running on another device. */
+export async function deviceSignInCancel(device: string, id: string): Promise<void> {
+  await serverCall('device_sign_in_cancel', { device, id });
 }

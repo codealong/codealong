@@ -791,6 +791,12 @@ pub trait Adapter: Sync {
         account.command().to_string()
     }
 
+    /// How an account is signed in for you at another device (signinrun.rs): a command that
+    /// prints a page for a browser anywhere, and how to read it. None where its sign-in can't be.
+    fn remote_sign_in(&self) -> Option<crate::signinrun::Remote> {
+        None
+    }
+
     /// Whether this harness's accounts are user-configured coding subscriptions (`[[accounts]]`,
     /// Settings › Accounts, Setup). Companion app integrations like Aside manage their own
     /// profiles (`managed_accounts`) outside `[[accounts]]`.

@@ -161,6 +161,16 @@ impl crate::harness::Adapter for ClaudeCode {
         format!("{} auth login{email}", account.command())
     }
 
+    /// `auth login`, as `sign_in_command` types it, with `BROWSER=true`, which opens nothing here
+    /// (Claude Code's own background service sets it the same): it prints the page instead, whose
+    /// sign-in ends on a page of Anthropic's that shows a code to paste back at its "Paste code
+    /// here if prompted" rather than on this machine (`localhost`), so a browser anywhere can sign
+    /// it in. It prints "Login successful." and ends 0 once signed in, and "Couldn't log in: …"
+    /// and 1 for a code turned down (2.1.335).
+    fn remote_sign_in(&self) -> Option<crate::signinrun::Remote> {
+        Some(crate::signinrun::Remote { command: |a| crate::harness::Adapter::sign_in_command(&ClaudeCode, a), env: &[("BROWSER", "true")], read: remote_link })
+    }
+
     fn installed(&self, home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
         on_path("claude") || crate::detect::is_executable(&home.join(".local/bin/claude")) || crate::detect::is_executable(&home.join(".claude/local/claude"))
     }
@@ -1577,6 +1587,13 @@ fn setup_claude_chrome(account: &AccountCfg, kind: crate::model::ChromeSetupKind
 }
 
 /// The email the account in `home` last signed in with, as its state file keeps it.
+/// The page `auth login` prints for a browser that didn't open ("If the browser didn't open,
+/// visit:"), which hands back a code to paste.
+fn remote_link(printed: &str) -> Option<crate::signinrun::Link> {
+    let url = ["https://claude.ai/", "https://claude.com/"].into_iter().filter_map(|site| crate::signinrun::url_from(printed, site)).find(|u| u.contains("oauth/authorize"))?;
+    Some(crate::signinrun::Link { url, code: None, paste: true })
+}
+
 fn signed_in_as(home: &Path) -> Option<String> {
     let state: Value = serde_json::from_slice(&std::fs::read(state_file(home)).ok()?).ok()?;
     state.pointer("/oauthAccount/emailAddress").and_then(Value::as_str).map(str::to_string)
@@ -1719,6 +1736,16 @@ fn holds_in(mode: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_from_elsewhere_reads_the_page_auth_login_prints() {
+        let printed = crate::signinrun::plain(b"Opening browser to sign in\xe2\x80\xa6\r\nIf the browser didn't open, visit:\r\n\x1b]8;;https://claude.ai/oauth/authorize?code=true&client_id=c\x07https://claude.ai/oauth/authorize?code=true&client_id=c\x1b]8;;\x07\r\nPaste code here if prompted > ");
+        let link = remote_link(&printed).expect("the page is out");
+        assert_eq!((link.url.as_str(), link.code, link.paste), ("https://claude.ai/oauth/authorize?code=true&client_id=c", None, true));
+        assert_eq!(remote_link("Opening browser to sign in…\nhttps://claude.ai/settings"), None, "only the sign-in page");
+        let remote = crate::harness::Adapter::remote_sign_in(&ClaudeCode).expect("Claude Code signs in from elsewhere");
+        assert_eq!(remote.env, &[("BROWSER", "true")], "it opens no browser here");
+    }
 
     #[test]
     fn a_held_message_shows_as_its_conversation_will_with_its_sender_as_a_link() {

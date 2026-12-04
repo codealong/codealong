@@ -130,6 +130,7 @@ pub mod shortcut;
 pub mod shown;
 mod side;
 pub mod signin;
+pub mod signinrun;
 mod skills;
 pub mod snapshot;
 mod snoozewhen;

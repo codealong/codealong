@@ -3156,6 +3156,16 @@ when last seen. Under the cards, *On your other devices* lists the accounts your
 and this one doesn't, each once with the Macs that have it; **Add here** opens the new account's
 form by its name, and you sign it in on this Mac. `codealong accounts --devices` lists them too.
 
+**Sign in…**, beside a Mac where a Claude Code or Codex account wants signing in, signs it in
+there from here. That Mac runs the account's own sign-in out of sight (`claude auth login`,
+`codex login --device-auth`), and a dialog here gives you its page to open in your browser, with
+Codex's one-time code to enter there, or a box for the code Claude Code's page gives you, which
+goes back to that Mac. The sign-in is made and kept on that Mac, as if you'd signed in at it;
+nothing of it comes here. It needs that Mac connected, and letting its linked devices act there
+(*Let my linked devices act on sessions here*, in its Settings › Devices). Closing the dialog
+before it's done stops the sign-in there, and one left waiting stops after 15 minutes. The
+`codealong` command can't start one: whoever signs in on the page is who the account is then.
+
 ## Finding and starting work
 
 ### Quick panel

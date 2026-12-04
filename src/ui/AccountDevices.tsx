@@ -1,15 +1,27 @@
 // Settings › Accounts' view of your other Macs (deviceAccounts.ts): on each account's card, how the
-// same subscription stands on each of them, and under the cards, the accounts only they have, each
-// with Add here, which opens the new-account form for it. Each Mac signs in for itself.
+// same subscription stands on each of them, with Sign in where it wants signing in there (which
+// that Mac does, with you at the provider's page here: SignInElsewhere.tsx), and under the cards,
+// the accounts only they have, each with Add here, which opens the new-account form for it. Each
+// Mac signs in for itself.
 
-import { HARNESS_WORD } from '../harness';
+import { useState } from 'react';
+import { HARNESS_WORD, SIGNS_IN_ELSEWHERE } from '../harness';
 import { type AccountKey, type Elsewhere, elsewhereNote, onlyElsewhere, onMacs, signedInWords, thereWords } from '../deviceAccounts';
 import type { DeviceView, Usage } from '../types';
 import { DeviceBadge } from './DeviceBadge';
 import { Button, cx } from './primitives';
+import { SignInElsewhere } from './SignInElsewhere';
+
+/** Why an account can't be signed in on `device` from here, when it can't. */
+export function signInBlocked(device: Pick<DeviceView, 'name' | 'online' | 'remoteControl'>): string | null {
+  if (!device.online) return `${device.name} is away.`;
+  if (!device.remoteControl) return `${device.name} doesn’t let its linked devices act there: turn on “Let my linked devices act on sessions here” in its Settings › Devices.`;
+  return null;
+}
 
 /** An account card's Devices line, for the card's `ca-kv` list: nothing without other Macs. */
 export function AccountOnMacs({ mine, macs, now }: { mine: AccountKey; macs: DeviceView[]; now: number }) {
+  const [signing, setSigning] = useState<{ device: DeviceView; account: string } | null>(null);
   if (macs.length === 0) return null;
   return (
     <>
@@ -18,14 +30,21 @@ export function AccountOnMacs({ mine, macs, now }: { mine: AccountKey; macs: Dev
         {onMacs(mine, macs).map(({ device, account }) => {
           const { words, ok } = thereWords(mine.account, account);
           const who = account && account.account !== mine.account ? signedInWords(account) : null;
+          const blocked = signInBlocked(device);
           return (
             <span key={device.key} className="ca-acct-mac" title={who ?? undefined}>
               <DeviceBadge device={device} now={now} />
               <span className={cx('ca-acct-mac-state', ok === false && 'is-attn', ok === null && 'is-none')}>{words}</span>
+              {account && ok === false && SIGNS_IN_ELSEWHERE.includes(account.harness) && (
+                <Button variant="ghost" size="sm" className="ca-acct-mac-signin" disabled={!!blocked} title={blocked ?? `Signs ${account.account} in on ${device.name}: you sign in on the provider’s page here`} onClick={() => setSigning({ device, account: account.account })}>
+                  Sign in…
+                </Button>
+              )}
             </span>
           );
         })}
       </dd>
+      {signing && <SignInElsewhere device={signing.device} account={signing.account} harness={mine.harness} onClose={() => setSigning(null)} />}
     </>
   );
 }

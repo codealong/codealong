@@ -1,0 +1,47 @@
+/* Signing an account in on another Mac (SignInElsewhere.tsx). */
+
+.ca-signin {
+  width: min(520px, 100%);
+}
+.ca-signin-note {
+  margin: 0;
+  font: var(--type-body);
+  color: var(--ink-2);
+}
+/* What to do in the browser, a numbered step to a line or two. */
+.ca-signin-steps {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding-left: var(--space-5);
+  font: var(--type-body);
+  color: var(--ink);
+}
+.ca-signin-steps > li {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+.ca-signin-steps > li > .ca-field {
+  justify-self: stretch;
+}
+/* The page, for one who'd rather copy it: one line, cut, whole on hover. */
+.ca-signin-url {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-code-sm);
+  color: var(--ink-3);
+  user-select: text;
+}
+/* The code to type on the page, big enough to read across the room. */
+.ca-signin-code {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--neutral-tint);
+  font: var(--type-code-heading);
+  color: var(--ink);
+  letter-spacing: 0.08em;
+  user-select: all;
+}

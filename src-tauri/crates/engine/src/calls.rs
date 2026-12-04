@@ -868,6 +868,27 @@ calls! {
         actions::typed(actions::run_on(&c.engine, &c.peers, api::START_OPTIONS, None, serde_json::json!({}))?)
     }
 
+    /// Starts signing one of another device's accounts in, there, for you here: what to do in
+    /// your browser comes back (signinrun.rs).
+    fn device_sign_in(c, device: String, account: String) -> Result<api::SignInRun, String> {
+        actions::typed(actions::run_on(&c.engine, &c.peers, api::ACCOUNT_SIGN_IN, Some(&device), actions::params::AccountSignIn { account })?)
+    }
+
+    /// Hands a sign-in running on another device the code its page gave you.
+    fn device_sign_in_code(c, device: String, id: String, code: String) -> Result<api::SignInRun, String> {
+        actions::typed(actions::run_on(&c.engine, &c.peers, api::ACCOUNT_SIGN_IN_CODE, Some(&device), actions::params::SignInStep { id, code })?)
+    }
+
+    /// Where a sign-in running on another device stands.
+    fn device_sign_in_state(c, device: String, id: String) -> Result<api::SignInRun, String> {
+        actions::typed(actions::run_on(&c.engine, &c.peers, api::ACCOUNT_SIGN_IN_STATE, Some(&device), actions::params::SignInStep { id, code: String::new() })?)
+    }
+
+    /// Stops a sign-in running on another device.
+    fn device_sign_in_cancel(c, device: String, id: String) -> Result<(), String> {
+        actions::run_on(&c.engine, &c.peers, api::ACCOUNT_SIGN_IN_CANCEL, Some(&device), actions::params::SignInStep { id, code: String::new() }).map(|_| ())
+    }
+
     /// Where each account on another device can start a session, asked of that device.
     fn device_start_options(c, device: String) -> Result<start::StartOptions, String> {
         actions::typed(actions::run_on(&c.engine, &c.peers, api::START_OPTIONS, Some(&device), serde_json::json!({}))?)

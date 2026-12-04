@@ -104,6 +104,14 @@ impl crate::harness::Adapter for Codex {
         format!("mkdir -p {} && {} login", account.home, codex_cli(account.command()))
     }
 
+    /// Device-code sign-in (`login --device-auth`): it prints a page of OpenAI's and a one-time
+    /// code to enter there, and signs in by itself once you have, printing "Successfully logged
+    /// in" and ending 0 (0.173.0). Plain `login` waits for a browser on this machine
+    /// (`localhost`). The code lasts 15 minutes (signinrun.rs `LASTS_MS`).
+    fn remote_sign_in(&self) -> Option<crate::signinrun::Remote> {
+        Some(crate::signinrun::Remote { command: |a| format!("{} --device-auth", crate::harness::Adapter::sign_in_command(&Codex, a)), env: &[], read: device_code })
+    }
+
     /// Improve the model for everyone, in ChatGPT's data controls.
     fn training(&self, account: &crate::config::AccountCfg) -> crate::training::Training {
         training::read(account)
@@ -1745,9 +1753,29 @@ fn walk_files(dir: &Path, depth: usize, visit: &mut dyn FnMut(&Path)) {
     }
 }
 
+
+/// The page and the one-time code `login --device-auth` prints ("1. Open this link…",
+/// "2. Enter this one-time code…", `JB0K-TOE3M`).
+fn device_code(printed: &str) -> Option<crate::signinrun::Link> {
+    let url = crate::signinrun::url_from(printed, "https://auth.openai.com/")?;
+    let is_code = |l: &str| l.split_once('-').is_some_and(|(a, b)| a.len() == 4 && (4..=6).contains(&b.len()) && (a.chars().chain(b.chars())).all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
+    let code = printed.lines().map(str::trim).find(|l| is_code(l))?;
+    Some(crate::signinrun::Link { url, code: Some(code.to_string()), paste: false })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_code_sign_in_says_its_page_and_code() {
+        let printed = "Welcome to Codex\n\n1. Open this link in your browser and sign in to your account\n   https://auth.openai.com/codex/device\n\n2. Enter this one-time code (expires in 15 minutes)\n   JB0K-TOE3M\n";
+        let link = device_code(printed).expect("both are out");
+        assert_eq!((link.url.as_str(), link.code.as_deref(), link.paste), ("https://auth.openai.com/codex/device", Some("JB0K-TOE3M"), false));
+        assert_eq!(device_code("1. Open this link in your browser\n   https://auth.openai.com/codex/device\n"), None, "not before the code is out");
+        let remote = crate::harness::Adapter::remote_sign_in(&Codex).expect("Codex signs in from elsewhere");
+        let account = crate::config::AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: Some("CODEX_HOME=~/.codex2 codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        assert!((remote.command)(&account).ends_with("login --device-auth"), "{}", (remote.command)(&account));
+    }
     use crate::codex::terminals::terminal_args;
 
     /// A start whose first turn the window may have started leaves the app's box alone, and one

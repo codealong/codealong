@@ -57,6 +57,8 @@ pub struct HarnessCaps {
     pub draws: DrawsOn,
     pub edits: bool,
     pub takes_between_steps: bool,
+    /// Its accounts can be signed in from another device (`Adapter::remote_sign_in`).
+    pub signs_in_elsewhere: bool,
 }
 
 /// Static capability table for every registered harness, in UI display order (`ADAPTERS`).
@@ -76,6 +78,7 @@ pub fn caps() -> Vec<HarnessCaps> {
             draws: a.draws_on(),
             edits: a.supports_edit_from(),
             takes_between_steps: a.takes_between_steps(),
+            signs_in_elsewhere: a.remote_sign_in().is_some(),
         })
         .collect()
 }

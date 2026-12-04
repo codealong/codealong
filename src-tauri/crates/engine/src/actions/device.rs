@@ -1,4 +1,4 @@
-//! PR detail/review/merge, image transfer, worktree preview/reusable/removal, and voice/meeting controls.
+//! PR detail/review/merge, image transfer, worktree preview/reusable/removal, voice/meeting controls, and signing an account in for you at another device.
 
 use super::*;
 
@@ -243,3 +243,35 @@ pub(super) fn remove_worktree(engine: &Handle, c: &Call) -> Result<Value, String
     })
 }
 
+/// How long a sign-in's answer is waited for: its harness's page coming out, or its taking a code,
+/// and the way there and back, through a relay at worst.
+pub(super) const SIGN_IN_WAIT: Duration = Duration::from_secs(30);
+/// How long of that the device asked waits on the harness, leaving the rest for the way.
+const SIGN_IN_HERE: Duration = Duration::from_secs(15);
+
+/// Starts signing one of this device's accounts in for you at another (signinrun.rs).
+pub(super) fn sign_in(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::AccountSignIn = c.read()?;
+    let cfg = cfg()?;
+    let account = cfg.accounts.iter().find(|a| a.name == p.account).ok_or_else(|| format!("There's no account named {} here.", p.account))?;
+    to_value(crate::signinrun::start(account, SIGN_IN_HERE, &|| engine.refresh_usage())?)
+}
+
+/// Hands a running sign-in the code its page gave you.
+pub(super) fn sign_in_code(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::SignInStep = c.read()?;
+    to_value(crate::signinrun::code(&p.id, &p.code, SIGN_IN_HERE, &|| engine.refresh_usage())?)
+}
+
+/// Where a running sign-in stands.
+pub(super) fn sign_in_state(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::SignInStep = c.read()?;
+    to_value(crate::signinrun::state(&p.id, &|| engine.refresh_usage())?)
+}
+
+/// Stops a running sign-in.
+pub(super) fn sign_in_cancel(_engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::SignInStep = c.read()?;
+    crate::signinrun::cancel(&p.id);
+    Ok(Value::Null)
+}

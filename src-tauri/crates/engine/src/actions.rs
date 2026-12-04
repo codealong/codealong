@@ -409,6 +409,12 @@ const REQUESTS: &[Request] = &[
     // agent may clean one up too. Can't be undone, so another device needs remote control. A
     // repo's own teardown can take a minute or more (cleanup.rs).
     Request { name: api::WORKTREE_REMOVE, here: remove_worktree, wait: Some(Duration::from_secs(300)), ..ANY },
+    // Signing an account in for you at another device (signinrun.rs). Whoever signs in on the page
+    // is who the account is then, so the command, which an agent may type, can't ask for it.
+    Request { name: api::ACCOUNT_SIGN_IN, here: sign_in, command: sign_in_is_yours, wait: Some(SIGN_IN_WAIT), ..ANY },
+    Request { name: api::ACCOUNT_SIGN_IN_CODE, here: sign_in_code, command: sign_in_is_yours, wait: Some(SIGN_IN_WAIT), ..ANY },
+    Request { name: api::ACCOUNT_SIGN_IN_STATE, here: sign_in_state, command: sign_in_is_yours, ..ANY },
+    Request { name: api::ACCOUNT_SIGN_IN_CANCEL, here: sign_in_cancel, command: sign_in_is_yours, ..ANY },
 ];
 
 fn find(name: &str) -> Option<&'static Request> {
@@ -474,6 +480,10 @@ fn side_in_windows(_: &Value) -> Result<(), String> {
 
 fn move_in_windows(_: &Value) -> Result<(), String> {
     Err("A session is moved to another account or folder in Codealong's windows.".into())
+}
+
+fn sign_in_is_yours(_: &Value) -> Result<(), String> {
+    Err("An account is signed in by its user, in Settings › Accounts: whoever signs in on its page is who the account is then.".into())
 }
 
 fn held_is_its_users(_: &Value) -> Result<(), String> {
