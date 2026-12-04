@@ -13,7 +13,8 @@ function renderReply(session: Session, deviceName?: string) {
   const root = createRoot(host);
   const onOpen = vi.fn();
   act(() => {
-    root.render(createElement(Reply, { session, terminal: 'Rex', deviceName, onOpen }));
+    const device = deviceName ? { name: deviceName, color: 'teal', online: true, lastSeen: null } : null;
+    root.render(createElement(Reply, { session, terminal: 'Rex', device, onOpen }));
   });
   return {
     host,
@@ -51,6 +52,9 @@ describe('Reply approval box on another device', () => {
     expect(bar?.textContent).toContain('Answer on Gordon’s Mac mini');
     expect(bar?.textContent).not.toContain('Rex');
     expect(bar?.querySelector('button')).toBeNull();
+    // The box says which Mac it sends to, left of its account and model.
+    const badge = host.querySelector('.ca-composer-buttons > .ca-devbadge');
+    expect(badge?.textContent).toContain('Mac mini');
     unmount();
   });
 
@@ -106,6 +110,8 @@ describe('Reply approval box on another device', () => {
 
     const button = host.querySelector('.ca-composer.is-waiting button');
     expect(button?.textContent).toContain('Answer in Rex');
+    // This Mac's own session says no device in its box.
+    expect(host.querySelector('.ca-devbadge')).toBeNull();
     unmount();
   });
 

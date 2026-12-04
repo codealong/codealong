@@ -29,7 +29,7 @@ import { switchPlacesFor } from '../switchPlace';
 import { accountOf, useDeviceStartAccounts } from '../startAccounts';
 import { useSessionSkills } from '../useSkills';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
-import type { Attachment, Sent, Session, StartPlace } from '../types';
+import type { Attachment, DeviceTag, Sent, Session, StartPlace } from '../types';
 import { bangCommand } from './RunButton';
 import { AttachmentStrip } from './DescriptionEditor';
 import { ModeLabel, ModeMenu, nextMode } from './ModeLabel';
@@ -50,6 +50,7 @@ import { errorText } from '../report';
 import { bare, chordPressed, cmd, held, keysIn, platform, typed } from '../platform';
 import { useKeysAlways } from '../keysShown';
 import { Approval, type CallKeys } from './SessionApproval';
+import { DeviceBadge } from './DeviceBadge';
 import { bangSays, bangTitle, boxAnswers, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, stopTimedOutNote, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
 
 export { bangSays, bangTitle, boxAnswers, boxPlace, replyPlaceholder, stopTimedOutNote, takesReply, typesCommands, useShellWay, useWay } from './replyWays';
@@ -66,9 +67,15 @@ const STOP_WAIT_MS = 8000;
 const STOP_AGAIN_MS = 2000;
 
 
+/** What the box says of the device a session runs on (DeviceBadge.tsx). */
+type DeviceBadgeTag = Pick<DeviceTag, 'name' | 'color' | 'online' | 'lastSeen'>;
+
 interface ComposerProps {
   session: Session;
   terminal: string;
+  /** The device it runs on, when that's another of yours: said beside its account, which is that
+   *  device's, so a message isn't sent thinking it goes to this one. */
+  machine?: DeviceBadgeTag | null;
   /** Puts the cursor in the box as it shows. */
   autoFocus?: boolean;
   /** The box is the side conversation's whatever shows: it's in the side conversation's own
@@ -139,7 +146,7 @@ interface BoxSays {
 }
 
 
-function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting, onSending, onSent, onFailed, onNext, onAsked, keyed = false, onAllow, onDeny, onDenySaying, asked = false, runIn, runsUnder = false, sayKeys = false, moves, onMove, above }: ComposerProps) {
+function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false, waiting, onSending, onSent, onFailed, onNext, onAsked, keyed = false, onAllow, onDeny, onDenySaying, asked = false, runIn, runsUnder = false, sayKeys = false, moves, onMove, above }: ComposerProps) {
   // A side conversation shows above the box, in this window and every other, so the box is its.
   const aside = useAside(s.key) || onlyAside;
   // Out in a window of its own, where what's asked of it here shows.
@@ -970,6 +977,7 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
           {saying && <OneLine className={cx('ca-composer-note', saying.error && 'is-error', saying.attn && 'is-attn', saying.keysOnly && 'ca-keyhint')} role="status" text={saying.text} />}
           <div className="ca-composer-buttons">
             {!aside && <ContextMeter session={s} />}
+            {machine && <DeviceBadge device={machine} now={Date.now()} />}
             {/* A side conversation's copy runs on the session's account, model and effort: said, not picked. */}
             {aside ? (
               <SessionAgent session={s} account={account} onDone={() => box.current?.focus()} />
@@ -1074,7 +1082,7 @@ export interface ReplyProps {
   session: Session;
   terminal: string;
   /** The device the session runs on, when that's another of yours. */
-  deviceName?: string;
+  device?: DeviceBadgeTag | null;
   /** Where a command led by `!` in the box runs (`ComposerProps.runIn`). */
   runIn?: string;
   /** Commands run in a terminal of Codealong's own under the session (`ComposerProps.runsUnder`). */
@@ -1117,7 +1125,7 @@ export function SideReply({ session, terminal, inWindow }: { session: Session; t
 /** The bottom of a session's panel: what it waits on you for, if anything, its side conversation
  *  while it has one, and the box that sends it a message. The box is the same one throughout, so
  *  it keeps what's in it as the session starts and stops waiting. */
-export function Reply({ session, terminal, deviceName, runIn, runsUnder, onOpen, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onNext, onAsked, sayKeys, moves, onMove, above }: ReplyProps) {
+export function Reply({ session, terminal, device, runIn, runsUnder, onOpen, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onNext, onAsked, sayKeys, moves, onMove, above }: ReplyProps) {
   const waiting = !takesReply(session);
   // What the box's ⌘⏎ and ⌘⌫ do, once there's a call to answer here.
   const [call, setCall] = useState<CallKeys | null>(null);
@@ -1126,9 +1134,9 @@ export function Reply({ session, terminal, deviceName, runIn, runsUnder, onOpen,
   useSideAnswer(session.key, session.sideAnswer);
   return (
     <>
-      {waiting && <Approval key={`wait:${session.key}`} session={session} terminal={terminal} deviceName={deviceName} onOpen={onOpen} onAnswered={onAnswered} keys={keys} onKeys={takeKeys} onNext={onNext} />}
+      {waiting && <Approval key={`wait:${session.key}`} session={session} terminal={terminal} deviceName={device?.name} onOpen={onOpen} onAnswered={onAnswered} keys={keys} onKeys={takeKeys} onNext={onNext} />}
       <SideStrip key={`side:${session.key}`} sideKey={session.key} words={SESSION_SIDES} />
-      <Composer key={`box:${session.key}`} session={session} terminal={terminal} autoFocus={autoFocus} waiting={boxAnswers(session)} onSending={onSending} onSent={onSent} onFailed={onFailed} onNext={onNext} onAsked={onAsked} keyed={keys} onAllow={callKeys?.allow} onDeny={callKeys?.deny} onDenySaying={callKeys?.denySaying} asked={callKeys?.asked} runIn={runIn} runsUnder={runsUnder} sayKeys={sayKeys} moves={moves} onMove={onMove} above={above} />
+      <Composer key={`box:${session.key}`} session={session} terminal={terminal} autoFocus={autoFocus} waiting={boxAnswers(session)} onSending={onSending} onSent={onSent} onFailed={onFailed} onNext={onNext} onAsked={onAsked} keyed={keys} onAllow={callKeys?.allow} onDeny={callKeys?.deny} onDenySaying={callKeys?.denySaying} asked={callKeys?.asked} runIn={runIn} runsUnder={runsUnder} sayKeys={sayKeys} moves={moves} onMove={onMove} above={above} machine={device} />
     </>
   );
 }
