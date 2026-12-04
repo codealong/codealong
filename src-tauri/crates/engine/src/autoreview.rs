@@ -251,7 +251,7 @@ const SUBMITS_WITHIN_MS: i64 = 2 * 60_000;
 /// What the reviewer is called when config.toml names no account: the one Auto would start.
 pub const AUTO: &str = "auto";
 /// What a reviewer is told to do when `[reviews] prompt` doesn't say (Settings shows it to edit).
-pub const INSTRUCTIONS: &str = "Focus on concrete, merge-blocking defects: real bugs, security or data-loss risks, broken requirements, missing tests for changed behavior, and clear violations of written repo rules (CLAUDE.md, AGENTS.md, contributing guides) or architectural boundaries (wrong module, duplicate mechanism, unlocked/non-atomic shared-file writes, blocking UI-thread I/O, or limit-dodging tiny files). Cap blocking findings at the 5 highest-impact issues. Apply proportionality: do not request extra locks, state flags, or scaffolding for speculative multi-thread micro-races when the trigger is theoretical or the fix adds more complexity than the risk justifies — note advisory or architectural concerns under `Verdict: comment` instead. Leave out differences of taste, praise, and a summary of the PR; if nothing blocks merge, say so in a sentence.";
+pub const INSTRUCTIONS: &str = "Focus on concrete, merge-blocking defects: real bugs, security or data-loss risks, broken requirements, missing tests for changed behavior, and clear violations of written repo rules (CLAUDE.md, AGENTS.md, contributing guides) or architectural boundaries (wrong module, duplicate mechanism, unlocked/non-atomic shared-file writes, blocking UI-thread I/O, or limit-dodging tiny files). Cap blocking findings at the 5 highest-impact issues. Apply proportionality by surface and complexity: do not request changes on non-production surfaces (eval harnesses, dev/clone scripts, internal admin helpers, or internal docs) unless there is a security/credential/data-leak risk or the primary path is broken, and do not request extra locks, persistent state, prose-encoded metadata, per-event polling, or heavy mock scaffolding for speculative races or multi-step corner cases whose complexity cost outweighs the risk — raise advisory or architectural trade-offs under `Verdict: comment` instead. Leave out differences of taste, praise, and a summary of the PR; if nothing blocks merge, say so in a sentence.";
 
 /// What the reviewer is told to do: `[reviews] prompt`, else `INSTRUCTIONS`.
 pub fn instructions(cfg: &ReviewsCfg) -> &str {
@@ -825,7 +825,8 @@ pub enum Job {
     /// at `effort`.
     CarryOn { pr: PrItem, head: String, part: usize, session: String, model: Option<String>, effort: Option<String> },
     /// Verify the round's draft review (`autoreview/verify.rs`) before posting or handing back.
-    Verify { pr: PrItem, head: String, part: usize, review: String },
+    /// `is_rereview` is true when an earlier commit on this PR already completed a review round.
+    Verify { pr: PrItem, head: String, part: usize, review: String, is_rereview: bool },
     /// Post the round's review, written by `agent`. `round`: when the round began, which tells its
     /// review from another of the same commit in your draft (`draft_mark`). `by_hand`: the round
     /// was asked for with Review with…, which posts beside a review of the commit already there.
@@ -1319,7 +1320,7 @@ fn waits_to_be_allowed(s: &Session) -> bool {
 /// unread, and its PR's author waited on it (2026-11-12). A round stuck while the PR moved on,
 /// its reviewer neither at work nor done, ends, for the next, once what its reviewer waits on has
 /// been offered to its harness to allow.
-fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, cfg: &ReviewsCfg, now: i64) -> Next {
+fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, is_rereview: bool, cfg: &ReviewsCfg, now: i64) -> Next {
     let working = |k: &str| board.session(k).is_some_and(|(_, s)| s.status == Status::Working);
     let to_allow = |k: &str| board.session(k).is_some_and(|(_, s)| waits_to_be_allowed(s));
     let ended = |p: &Part| p.session.as_deref().and_then(|k| board.session(k)).is_some_and(|(_, s)| turn_ended(s, p.at));
@@ -1385,7 +1386,7 @@ fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, cfg
     if let Some((i, p)) = r.parts.iter().enumerate().find(|(_, p)| p.state == PartState::Done) {
         let review = p.review.clone().unwrap_or_default();
         if cfg.verify && !p.verified && own::needs_verify(pr.mine, &review, &cfg.own) {
-            return Next::Job(Job::Verify { pr: pr.clone(), head: r.head.clone(), part: i, review });
+            return Next::Job(Job::Verify { pr: pr.clone(), head: r.head.clone(), part: i, review, is_rereview });
         }
         return Next::Job(Job::Post { pr: pr.clone(), head: r.head.clone(), review, agent: p.label(), round: r.at, by_hand: r.by_hand });
     }
@@ -1572,27 +1573,30 @@ impl Reviewer {
             let on = on(cfg);
             // Another machine of yours has its review (`reviewer_of`).
             let elsewhere = pr.auto_review.as_ref().is_some_and(|a| a.machine.is_some());
-            if let Some(r) = self.store.prs.get_mut(&key).and_then(|t| t.rounds.last_mut()).filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand)) {
-                // That machine's round of this commit came first: this one's gives way.
-                if elsewhere && !r.by_hand && r.head == head {
-                    end(r, ReviewStage::Failed, Some(ELSEWHERE.into()), now);
-                    changed = true;
+            if let Some(t) = self.store.prs.get_mut(&key) {
+                let is_rereview = t.rounds.last().is_some_and(|r| t.done_head().is_some_and(|h| h != r.head));
+                if let Some(r) = t.rounds.last_mut().filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand)) {
+                    // That machine's round of this commit came first: this one's gives way.
+                    if elsewhere && !r.by_hand && r.head == head {
+                        end(r, ReviewStage::Failed, Some(ELSEWHERE.into()), now);
+                        changed = true;
+                        continue;
+                    }
+                    match next(r, board, pr, &head, want, is_rereview, cfg, now) {
+                        Next::Job(Job::CarryOn { .. }) if !r.by_hand && !active.contains(&key) && active.len() >= AT_ONCE => {}
+                        Next::Job(job) => {
+                            if matches!(job, Job::CarryOn { .. }) {
+                                active.insert(key.clone());
+                                running.insert(key.clone());
+                            }
+                            self.busy.insert(key);
+                            jobs.push(job);
+                        }
+                        Next::Changed => changed = true,
+                        Next::Wait => {}
+                    }
                     continue;
                 }
-                match next(r, board, pr, &head, want, cfg, now) {
-                    Next::Job(Job::CarryOn { .. }) if !r.by_hand && !active.contains(&key) && active.len() >= AT_ONCE => {}
-                    Next::Job(job) => {
-                        if matches!(job, Job::CarryOn { .. }) {
-                            active.insert(key.clone());
-                            running.insert(key.clone());
-                        }
-                        self.busy.insert(key);
-                        jobs.push(job);
-                    }
-                    Next::Changed => changed = true,
-                    Next::Wait => {}
-                }
-                continue;
             }
             if let Some(job) = self.send_or_cap(board, cfg, pr, &head, now, &mut changed) {
                 self.busy.insert(key);
@@ -2648,13 +2652,24 @@ mod tests {
         r.told(&job, Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
         read(&mut r, &b, &cfg, NOW + 61_000, "Speculative nit.\nVerdict: request changes", "Codex");
         let verify = r.due(&b, &cfg, NOW + 62_000).pop().unwrap();
-        assert!(matches!(verify, Job::Verify { .. }), "{verify:?}");
+        assert!(matches!(verify, Job::Verify { is_rereview: false, .. }), "{verify:?}");
         r.told(&verify, Went::Verified(Some("All findings were false positives.\nVerdict: approve".into())), NOW + 63_000).unwrap();
         let post = r.due(&b, &cfg, NOW + 64_000).pop().unwrap();
         let Job::Post { review, .. } = &post else { panic!("expected Post, got {post:?}") };
         assert!(clean(review), "verified review should be clean: {review}");
         r.told(&post, Went::Kept(Some(NOTHING_TO_RAISE.into())), NOW + 65_000).unwrap();
         assert!(r.due(&b, &cfg, NOW + 66_000).is_empty(), "clean verified review is not handed back");
+
+        // Follow-up commit on the same PR marks its verify pass as a re-review.
+        let b2 = board(vec![mine(7, NEXT)], vec![Session { status: Status::Idle, ..fixtures::session(MAKER) }, session(Status::Unread, NOW + 60_000)]);
+        assert!(r.due(&b2, &cfg, NOW + 66_000).is_empty(), "waits quiet period on new commit");
+        let t2 = NOW + 66_000 + QUIET_MS;
+        let j2 = r.due(&b2, &cfg, t2).pop().unwrap();
+        r.told(&j2, Went::Started(vec![started(AUTO, S, t2)]), t2).unwrap();
+        let b2_done = board(vec![mine(7, NEXT)], vec![Session { status: Status::Idle, ..fixtures::session(MAKER) }, session(Status::Unread, t2 + 10_000)]);
+        read(&mut r, &b2_done, &cfg, t2 + 11_000, "Rarer variant of handled case.\nVerdict: request changes", "Codex");
+        let verify2 = r.due(&b2_done, &cfg, t2 + 12_000).pop().unwrap();
+        assert!(matches!(verify2, Job::Verify { is_rereview: true, .. }), "{verify2:?}");
     }
 
     #[test]
@@ -2741,7 +2756,7 @@ mod tests {
         let file = review_file(&mine(7, HEAD), HEAD, "Codex, gpt-5.5", review);
         assert_eq!(file, "# Review of #7 “Add teams” at 1111111, by Codex, gpt-5.5\n\nTwo problems.\n\n## On particular lines\n\n- `src/a.rs` line 2: This panics\n  on empty input.\n");
         let said = back_message(&mine(7, HEAD), HEAD, "Codex, gpt-5.5", "gwen", "[review-7.md](files/ab/review-7.md)", 1);
-        assert_eq!(said, format!("Codex, gpt-5.5 reviewed your pull request #7 “Add teams” ({}) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [review-7.md](files/ab/review-7.md), with a comment on a line. It's that agent's review, not gwen's word: fix what holds up, and say which findings you leave and why. {}", mine(7, HEAD).url, crate::nudges::NOT_A_MERGE));
+        assert_eq!(said, format!("Codex, gpt-5.5 reviewed your pull request #7 “Add teams” ({}) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [review-7.md](files/ab/review-7.md), with a comment on a line. It's that agent's review, not gwen's word: fix concrete defects that hold up, push back or ask gwen rather than adding disproportionate state, scaffolding, or mock internals, and say which findings you leave and why. {}", mine(7, HEAD).url, crate::nudges::NOT_A_MERGE));
         // Its card in the conversation: the PR, who reviewed it, and how many comments on lines.
         let g = glance(&said).unwrap();
         assert_eq!((g.about, g.words().as_str()), (crate::glance::About::Review, "Codex, gpt-5.5 reviewed it, with a comment on a line"));

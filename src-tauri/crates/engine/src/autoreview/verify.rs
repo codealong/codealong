@@ -83,9 +83,9 @@ pub(super) fn pick_account<'a>(cfg: &'a Config, board: &Board, reviews: &Reviews
 }
 
 /// System rules for the read-only verifier helper: inspect the diff and surrounding code, try to
-/// disprove each finding, drop false positives and style nits, and preserve Codealong's exact
-/// review format.
-pub(super) fn verifier_rules(pr: &PrItem, holds: bool, reads: &Path) -> String {
+/// disprove each finding, drop false positives, low-value over-hardening, and style nits, enforce
+/// any repo team review rules, and preserve Codealong's exact review format.
+pub(super) fn verifier_rules(pr: &PrItem, holds: bool, reads: &Path, team_instructions: &str, is_rereview: bool) -> String {
     let reads = reads.display();
     let base = pr.base.as_deref().unwrap_or("its base branch");
     let checkout = if holds {
@@ -93,18 +93,27 @@ pub(super) fn verifier_rules(pr: &PrItem, holds: bool, reads: &Path) -> String {
     } else {
         format!("The folder you're in is a checkout of {} without the PR's branch; the PR's changes are in {reads}/pr.diff.", pr.repo_slug)
     };
+    let rereview = if is_rereview {
+        "\n\nThis is a follow-up review of new commits after an earlier review. Verify whether earlier findings are resolved, and ONLY keep `Verdict: request changes` for an unresolved earlier blocker or a concrete, high-impact regression introduced by the new commits. DROP or downgrade to `Verdict: comment` rarer variants of already-handled cases and deeper corner cases inside defensive fixes."
+    } else {
+        ""
+    };
+    let team = match team_instructions.trim() {
+        "" => String::new(),
+        rules => format!("\n\n{}'s team review rules ({}) — enforce these when deciding what to keep or drop:\n\n{rules}", pr.repo_slug, crate::teamfile::FILE),
+    };
     format!(
         "You are a strict, adversarial code review verifier for pull request #{} in {}, “{}” ({}), merging {} into {base}. \
          Its description, discussion and changed files are in {reads}/pr.md, and its numbered diff is in {reads}/pr.diff (left column = new-file line number). {checkout}\n\n\
          Your job is to eliminate review noise, false positives, and low-value over-hardening before the review is delivered. For EVERY finding in the draft review:\n\
          1. Verify it directly against the diff, surrounding code, callers, tests, and any repo rules (AGENTS.md, CLAUDE.md, lint configs).\n\
-         2. DROP the finding if it is a false positive, already handled elsewhere in the file/callers, about unchanged legacy code outside the diff, speculative without a realistic user-facing or data-loss failure path, a theoretical multi-thread micro-race whose fix would add disproportionate locks/flags/state machinery, redundant with another finding, or a subjective style/taste nitpick not backed by a repo rule.\n\
-         3. KEEP at most the 5 highest-impact, concrete merge blockers: real bugs, security/data risks, broken requirements, missing critical tests for changed behavior, or clear violations of written repo rules. Merge duplicates.\n\n\
+         2. DROP the finding (or downgrade to `Verdict: comment` if genuinely informative) if it is: a false positive; already handled elsewhere in the file/callers; about unchanged legacy code outside the diff; speculative without a realistic user-facing or data-loss failure path; a minor inaccuracy that requires chaining 3+ unusual user actions or states to reproduce; a non-production surface (eval harness, benchmark/replay script, local dev/clone tool, internal admin helper, or internal docs) with no security/credential/data-leak risk and a working primary path; a theoretical micro-race or edge case whose fix adds disproportionate machinery (new persistent state, encoding control metadata in user-visible prose, per-event database/network polling out of step with neighboring code, extra locks/flags, or heavy mock/ORM-internals scaffolding); redundant with another finding; or a subjective style/taste nitpick not backed by a repo rule.\n\
+         3. KEEP at most the 5 highest-impact, concrete merge blockers: real bugs, security/data risks, broken requirements, missing critical tests for changed behavior, or clear violations of written repo rules. Merge duplicates.{rereview}{team}\n\n\
          Don't edit files, commit, push, or comment on GitHub. Don't start subagents.\n\
          Output ONLY the final verified review in the exact format Codealong expects:\n\
          - A concise Markdown summary of surviving findings (or a single sentence saying nothing holds up if all findings were dropped).\n\
          - If any surviving findings target specific numbered lines in the diff, a fenced ```review-comments JSON array of objects with `path`, `line`, and `body`.\n\
-         - End on a line of its own with `Verdict: approve` (if nothing blocks merge), `Verdict: request changes` (ONLY if a concrete, high-impact verified blocker must be fixed before merging), or `Verdict: comment` (for non-blocking suggestions or architectural notes — never `request changes` for those).",
+         - End on a line of its own with `Verdict: approve` (if nothing blocks merge), `Verdict: request changes` (ONLY if a concrete, high-impact verified blocker must be fixed before merging), or `Verdict: comment` (for non-blocking suggestions, trade-offs, or architectural notes — never `request changes` for those).",
         pr.number, pr.repo_slug, pr.title.trim(), pr.url, pr.head
     )
 }
@@ -138,7 +147,7 @@ fn verify_dir(pr: &PrItem, head: &str) -> PathBuf {
 /// Runs the verification pass on `raw_review` for `pr` at `head`. Returns `Some(verified_review)`
 /// when verification succeeds and produces a valid review, or `None` to fail open and keep
 /// `raw_review` untouched.
-pub(super) fn run_verify(engine: &Handle, pr: &PrItem, head: &str, raw_review: &str) -> Option<String> {
+pub(super) fn run_verify(engine: &Handle, pr: &PrItem, head: &str, raw_review: &str, is_rereview: bool) -> Option<String> {
     if clean(raw_review) || skipped(raw_review).is_some() {
         return None;
     }
@@ -164,7 +173,8 @@ pub(super) fn run_verify(engine: &Handle, pr: &PrItem, head: &str, raw_review: &
         Some((l, holds)) => (PathBuf::from(&l.path), holds),
         None => (reads.clone(), false),
     };
-    let rules = verifier_rules(pr, holds, &reads);
+    let team = if pr.mine { &reviews.own.team_instructions } else { &reviews.team_instructions };
+    let rules = verifier_rules(pr, holds, &reads, team, is_rereview);
     let prompt = verifier_prompt(pr, head, raw_review);
     let on = RunsOn { model: model.as_deref(), effort: None };
     let out = crate::side::run_fresh_once(account, &cwd, &rules, &reads, on, &prompt, TIMEOUT).ok();
@@ -247,10 +257,19 @@ mod tests {
     #[test]
     fn verifier_prompt_and_rules_include_pr_context_and_draft_review() {
         let pr = sample_pr();
-        let rules = verifier_rules(&pr, true, Path::new("/tmp/reads"));
+        let rules = verifier_rules(&pr, true, Path::new("/tmp/reads"), "", false);
         assert!(rules.contains("/tmp/reads/pr.diff"));
         assert!(rules.contains("DROP the finding"));
+        assert!(rules.contains("non-production surface"));
         assert!(rules.contains("Verdict: approve"));
+        assert!(!rules.contains("follow-up review"));
+        assert!(!rules.contains("team review rules"));
+
+        let rereview_rules = verifier_rules(&pr, true, Path::new("/tmp/reads"), "Check migrations.", true);
+        assert!(rereview_rules.contains("follow-up review"));
+        assert!(rereview_rules.contains("acme/web's team review rules (.codealong/config.toml)"));
+        assert!(rereview_rules.contains("Check migrations."));
+
         let prompt = verifier_prompt(&pr, "abcdef1234567", "Draft finding\nVerdict: comment");
         assert!(prompt.contains("abcdef1"));
         assert!(prompt.contains("<draft-review>"));

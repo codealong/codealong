@@ -920,7 +920,7 @@ pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
         Job::Review { pr, head, since, prev_diff_hash, seat, by_hand } => review(engine, pr, head, since.as_deref(), prev_diff_hash.as_deref(), seat, *by_hand),
         Job::Read { session, at, .. } => read(engine, session, *at),
         Job::CarryOn { pr, session, model, effort, .. } => carry_on(engine, pr, session, model.as_deref(), effort.as_deref()),
-        Job::Verify { pr, head, review, .. } => Went::Verified(verify::run_verify(engine, pr, head, review)),
+        Job::Verify { pr, head, review, is_rereview, .. } => Went::Verified(verify::run_verify(engine, pr, head, review, *is_rereview)),
         Job::Post { pr, head, review, agent, round, by_hand } => post(engine, pr, head, review, agent, *round, *by_hand),
         Job::Send { .. } => send(engine, &job, false),
         Job::Submit { pr, head, verdict, text, .. } => submit(engine, pr, head, *verdict, text.as_deref()),
