@@ -454,9 +454,11 @@ type LdbRecord = (Vec<u8>, u64, u8, Vec<u8>);
 /// Reads the Claude in Chrome `bridgeDeviceId` and display name for Chrome profile folder `dir`
 /// (`Default`, `Profile 12`, …) under `root`, or `None` when the extension isn't set up there or
 /// its LevelDB files cannot be decoded cleanly. Tracks the highest LevelDB sequence number per
-/// key across all `.ldb` tables and `.log` WAL files so deletions and replacements always win.
+/// key strictly within each extension's database so deletions and replacements always win, and
+/// chooses across separate extension builds by each folder's newest `.ldb`/`.log` modification
+/// time (declining to pair on an ambiguous tie between distinct IDs).
 pub fn profile_bridge_device_in(root: &Path, dir: &str) -> Option<BridgeDevice> {
-    let mut best: Option<(u64, BridgeDevice)> = None;
+    let mut candidates: Vec<(Option<std::time::SystemTime>, BridgeDevice)> = Vec::new();
     for ext in EXTENSIONS {
         let ext_dir = root.join(dir).join("Local Extension Settings").join(ext);
         let Ok(entries) = std::fs::read_dir(&ext_dir) else { continue };
@@ -471,10 +473,17 @@ pub fn profile_bridge_device_in(root: &Path, dir: &str) -> Option<BridgeDevice> 
             continue;
         }
         files.sort();
-        // Track highest `(seq, typ, value)` per key within this extension's LevelDB database.
+        // Track highest `(seq, typ, value)` per key strictly within this extension's LevelDB
+        // database, and newest `.ldb`/`.log` mtime to compare across separate extension builds.
         let mut latest: HashMap<&'static [u8], (u64, u8, Vec<u8>)> = HashMap::new();
+        let mut newest_mtime: Option<std::time::SystemTime> = None;
         let mut ok = true;
         for p in files {
+            if let Ok(mtime) = std::fs::metadata(&p).and_then(|m| m.modified()) {
+                if newest_mtime.is_none_or(|prev| mtime > prev) {
+                    newest_mtime = Some(mtime);
+                }
+            }
             let Ok(bytes) = std::fs::read(&p) else {
                 ok = false;
                 break;
@@ -502,18 +511,38 @@ pub fn profile_bridge_device_in(root: &Path, dir: &str) -> Option<BridgeDevice> 
             // Fail closed on undecodable storage so we never write a stale or deleted pairing.
             return None;
         }
-        let Some((id_seq, id_typ, id_val)) = latest.get(b"bridgeDeviceId".as_slice()) else { continue };
+        let Some((_, id_typ, id_val)) = latest.get(b"bridgeDeviceId".as_slice()) else { continue };
         if *id_typ != 1 {
             continue;
         }
         let Some(device_id) = uuid_in(id_val) else { continue };
         let get_str = |key: &[u8]| latest.get(key).filter(|(_, typ, _)| *typ == 1).and_then(|(_, _, v)| parse_json_str(v));
         let display_name = get_str(b"bridgeDisplayName").or_else(|| get_str(b"bridgeDefaultDisplayName"));
-        if best.as_ref().is_none_or(|(prev, _)| *id_seq >= *prev) {
-            best = Some((*id_seq, BridgeDevice { device_id, display_name }));
-        }
+        candidates.push((newest_mtime, BridgeDevice { device_id, display_name }));
     }
-    best.map(|(_, dev)| dev)
+    pick_extension_device(candidates)
+}
+
+/// Chooses the winning `BridgeDevice` across separate extension databases in one Chrome profile.
+/// LevelDB sequence numbers are never compared across databases: when distinct device IDs exist,
+/// every candidate must have a readable modification time and the newest database(s) must agree
+/// on a single device ID, otherwise pairing is declined (`None`).
+fn pick_extension_device(mut candidates: Vec<(Option<std::time::SystemTime>, BridgeDevice)>) -> Option<BridgeDevice> {
+    if candidates.len() <= 1 {
+        return candidates.pop().map(|(_, dev)| dev);
+    }
+    if candidates.iter().all(|(_, d)| d.device_id == candidates[0].1.device_id) {
+        candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.display_name.is_some().cmp(&a.1.display_name.is_some())));
+        return candidates.into_iter().next().map(|(_, dev)| dev);
+    }
+    let max_mtime = candidates.iter().map(|(t, _)| *t).collect::<Option<Vec<_>>>()?.into_iter().max()?;
+    let mut winners: Vec<BridgeDevice> = candidates.into_iter().filter_map(|(t, d)| (t == Some(max_mtime)).then_some(d)).collect();
+    if winners.iter().all(|d| d.device_id == winners[0].device_id) {
+        winners.sort_by_key(|d| d.display_name.is_none());
+        winners.into_iter().next()
+    } else {
+        None
+    }
 }
 
 fn parse_json_str(b: &[u8]) -> Option<String> {
@@ -1209,6 +1238,38 @@ pub(crate) mod tests {
         // Verify Snappy literal + copy decompression round-trip.
         let snappy = [12u8, 20, b'h', b'e', b'l', b'l', b'o', b' ', 5, 6, 0, b'!'];
         assert_eq!(snappy_decompress(&snappy).as_deref(), Some(&b"hello hello!"[..]));
+    }
+
+    #[test]
+    fn picks_most_recently_modified_extension_db_regardless_of_cross_db_sequence_numbers() {
+        const ID_STALE: &str = "44444444-5555-4666-8777-888888888888";
+        const ID_ACTIVE: &str = "55555555-6666-4777-8888-999999999999";
+        let root = crate::fixtures::scratch("chrometabs-multi-ext");
+        let stale_dir = root.join("Profile 1").join("Local Extension Settings").join(EXTENSIONS[0]);
+        let active_dir = root.join("Profile 1").join("Local Extension Settings").join(EXTENSIONS[1]);
+        std::fs::create_dir_all(&stale_dir).unwrap();
+        std::fs::create_dir_all(&active_dir).unwrap();
+
+        let stale_path = stale_dir.join("000500.ldb");
+        let active_path = active_dir.join("000010.log");
+        // Stale build has a much higher LevelDB sequence number (5000 vs 40) from its own counter,
+        // while the active build was written more recently.
+        std::fs::write(&stale_path, make_ldb(&[(b"bridgeDeviceId", 5000, 1, format!("\"{ID_STALE}\"").as_bytes()), (b"bridgeDisplayName", 5001, 1, br#""Stale Build""#)])).unwrap();
+        std::fs::write(&active_path, make_log(40, &[(b"bridgeDeviceId", 1, format!("\"{ID_ACTIVE}\"").as_bytes()), (b"bridgeDisplayName", 1, br#""Active Build""#)])).unwrap();
+
+        let now = std::time::SystemTime::now();
+        let older = now - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&stale_path).unwrap().set_modified(older).unwrap();
+        std::fs::File::options().write(true).open(&active_path).unwrap().set_modified(now).unwrap();
+
+        let dev = profile_bridge_device_in(&root, "Profile 1").unwrap();
+        assert_eq!(dev.device_id, ID_ACTIVE);
+        assert_eq!(dev.display_name.as_deref(), Some("Active Build"));
+
+        // When two extension databases have distinct device IDs and the exact same mtime,
+        // decline to pair rather than guessing.
+        std::fs::File::options().write(true).open(&stale_path).unwrap().set_modified(now).unwrap();
+        assert_eq!(profile_bridge_device_in(&root, "Profile 1"), None);
     }
 
     #[test]
