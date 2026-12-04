@@ -1284,14 +1284,14 @@ describe('no function outgrows what one reading can hold', { timeout: 300_000 },
 
   it('in the engine: cognitive complexity 50', () => {
     const allowed: Record<string, number> = {
-      'src-tauri/crates/engine/src/acp.rs::run_turn_loop': 110,
+      'src-tauri/crates/engine/src/acp.rs::run_turn_loop': 100,
       'src-tauri/crates/engine/src/acp/handover.rs::hand_over_matching': 70,
       'src-tauri/crates/engine/src/acp/handover.rs::restore_unreused_sessions_with': 130,
       'src-tauri/crates/engine/src/acp/handover.rs::take_over_with_grace': 230,
       'src-tauri/crates/engine/src/acp/handover/recovered.rs::take_over_recovered_queues_with': 100,
       'src-tauri/crates/engine/src/acp/remember.rs::queue_write_inner': 70,
       'src-tauri/crates/engine/src/acp/steer.rs::persist_timed_out_rollbacks': 70,
-      'src-tauri/crates/engine/src/acp/steer.rs::steer_queued_with': 100,
+      'src-tauri/crates/engine/src/acp/steer.rs::steer_queued_with': 90,
       'src-tauri/crates/engine/src/acp/steer/prompt.rs::SteerHandoff::on_settled': 190,
       'src-tauri/crates/engine/src/acp/steer/prompt.rs::finish_prompt_steer_after_write': 80,
       'src-tauri/crates/engine/src/acp/steer/prompt.rs::finish_prompt_steer_as': 180,

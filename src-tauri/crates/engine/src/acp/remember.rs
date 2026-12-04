@@ -789,10 +789,30 @@ pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Resul
     res
 }
 
+/// Persists `w` via `write_queue` when the session is remembered, or clears any stale cached
+/// `UNFLUSHED_QUEUES` entry (e.g. from `mark_idle_priority_dispatch_locked`) when it isn't.
+pub(super) fn write_queue_opt(sync: &SyncGuard, key: &str, w: Option<&QueueWrite>) -> Result<()> {
+    match w {
+        Some(w) => write_queue(sync, key, w),
+        None => {
+            clear_unflushed_queue(key);
+            Ok(())
+        }
+    }
+}
+
 /// Atomically commits both a queue transition (moving an in-flight prompt out of `queue` into
 /// transient `returned`) AND `TurnMark::Active` in a single checked `store::change` before
-/// `session/prompt` is written to the adapter pipe.
-pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, active_turn: Option<i64>) -> Result<()> {
+/// `session/prompt` is written to the adapter pipe. When `w` is `None` (unremembered session),
+/// still notes the turn mark if any and clears any stale `UNFLUSHED_QUEUES` dispatch entry.
+pub(super) fn commit_turn_start(sync: &SyncGuard, key: &str, w: Option<&QueueWrite>, active_turn: Option<i64>) -> Result<()> {
+    let Some(w) = w else {
+        if let Some(b) = active_turn {
+            note_turn_locked(sync, key, b, TurnMark::Active);
+        }
+        clear_unflushed_queue(key);
+        return Ok(());
+    };
     #[cfg(test)]
     let hooked = run_write_queue_hook(&w.path);
     #[cfg(not(test))]
@@ -840,9 +860,7 @@ pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_m
         if let Some((began, mark)) = turn_mark {
             note_turn_locked(sync, key, began, mark);
         }
-        if !state().sessions.contains_key(key) {
-            clear_unflushed_queue(key);
-        }
+        clear_unflushed_queue(key);
         return Ok(());
     };
     let effective_turn_mark = reconcile_turn_mark(turn_mark, pending_turn_mark(key));

@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 
 use super::handover::AgentLease;
 use super::queue::{HeldPrompt, QueueAuthor};
-use super::remember::{lock_turn_sync, note_queue_locked, queue_write_for, queue_write_for_opts, try_note_queue, try_note_queue_and_turn_locked, try_note_queue_locked, write_queue};
+use super::remember::{lock_turn_sync, note_queue_locked, queue_write_for, queue_write_for_opts, try_note_queue, try_note_queue_and_turn_locked, try_note_queue_locked, write_queue_opt};
 use super::{
     check_not_handing_over, mark_autonomous, note_queue, notify, prompt_blocks_in, queue, retire_if_stale, send_held, set, state, Agent, Change, Claim, Hosted, TurnMark,
     HANDING_OVER, REQUEST_TIMEOUT, STEERS, STEERS_PROMPT_REQUIRED,
@@ -1157,15 +1157,13 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
         match claimed {
             Claimed::PriorityNext { account, msg, before_ids, after_ids, orig_turn, orig_cancel_gen, write } => {
                 let rollback_guard = RollbackGuard::new(&account, key, Some(msg.id.clone()), orig_turn.clone(), orig_cancel_gen);
-                if let Some(w) = write.as_ref() {
-                    if let Err(e) = write_queue(&sync, key, w) {
-                        rollback_guard.mark_finishing(FlightOutcome::NotDelivered);
-                        rollback_and_note_idle_locked(&sync, &account, key, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen);
-                        drop(sync);
-                        drop(rollback_guard);
-                        notify(Change::Board);
-                        bail!("Couldn't save queue state before sending: {e:#}");
-                    }
+                if let Err(e) = write_queue_opt(&sync, key, write.as_ref()) {
+                    rollback_guard.mark_finishing(FlightOutcome::NotDelivered);
+                    rollback_and_note_idle_locked(&sync, &account, key, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen);
+                    drop(sync);
+                    drop(rollback_guard);
+                    notify(Change::Board);
+                    bail!("Couldn't save queue state before sending: {e:#}");
                 }
                 let outcome = {
                     let mut st = state();
@@ -1195,15 +1193,13 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
             Claimed::Prompt { prep, msg, before_ids, after_ids } => Ready::Prompt { prep, msg, before_ids, after_ids },
             Claimed::Extension { ag, session_id, msg, before_ids, after_ids, orig_turn, orig_prompt_id, orig_cancel_gen, write } => {
                 let guard = RollbackGuard::new(&ag.account, key, Some(msg.id.clone()), orig_turn.clone(), orig_cancel_gen);
-                if let Some(w) = write.as_ref() {
-                    if let Err(e) = write_queue(&sync, key, w) {
-                        guard.mark_finishing(FlightOutcome::NotDelivered);
-                        rollback_and_note_idle_locked(&sync, &ag.account, key, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen);
-                        drop(sync);
-                        drop(guard);
-                        notify(Change::Board);
-                        bail!("Couldn't save queue state before sending: {e:#}");
-                    }
+                if let Err(e) = write_queue_opt(&sync, key, write.as_ref()) {
+                    guard.mark_finishing(FlightOutcome::NotDelivered);
+                    rollback_and_note_idle_locked(&sync, &ag.account, key, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen);
+                    drop(sync);
+                    drop(guard);
+                    notify(Change::Board);
+                    bail!("Couldn't save queue state before sending: {e:#}");
                 }
                 Ready::Extension { ag: ag.lease(), session_id, msg, before_ids, after_ids, orig_turn, orig_prompt_id, orig_cancel_gen, guard }
             }
@@ -1329,16 +1325,14 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                 };
                 match next {
                     Next::PriorityNext(write) => {
-                        if let Some(w) = write.as_ref() {
-                            if let Err(e) = write_queue(&sync, key, w) {
-                                // Persist the restored queue if the failure was transient so a
-                                // restart won't lose an automated prompt or return a user draft.
-                                rollback_and_note_idle_locked(&sync, &account, key, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen);
-                                drop(sync);
-                                drop(rollback_guard);
-                                notify(Change::Board);
-                                bail!("Couldn't save queue state for next turn: {e:#}");
-                            }
+                        if let Err(e) = write_queue_opt(&sync, key, write.as_ref()) {
+                            // Persist the restored queue if the failure was transient so a
+                            // restart won't lose an automated prompt or return a user draft.
+                            rollback_and_note_idle_locked(&sync, &account, key, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen);
+                            drop(sync);
+                            drop(rollback_guard);
+                            notify(Change::Board);
+                            bail!("Couldn't save queue state for next turn: {e:#}");
                         }
                         let outcome = {
                             let mut st = state();

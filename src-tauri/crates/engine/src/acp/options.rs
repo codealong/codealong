@@ -1543,11 +1543,7 @@ fn settle_switch_worker_locked(key: &str, turn: &super::Claim, expected_gens: Op
         drop(st);
         super::handover::attach_idle_dispatch_turn(key, &next_claim);
         let w = state().sessions.get(key).and_then(|h| super::remember::queue_write_for(key, h, None, None));
-        if let Some(w) = w {
-            let _ = super::remember::commit_turn_start(&sync, key, &w, Some(next_since));
-        } else {
-            super::remember::note_turn_locked(&sync, key, next_since, super::TurnMark::Active);
-        }
+        let _ = super::remember::commit_turn_start(&sync, key, w.as_ref(), Some(next_since));
         return SwitchWorkerSettle::Promote(text, next_claim);
     }
     let park_remaining = !turn.stopped() && !h.teardown.is_active() && h.cut_off.is_none() && h.unflushed_pause.is_none() && super::handover::has_idle_work(h);
