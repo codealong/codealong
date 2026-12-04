@@ -490,6 +490,7 @@ pub struct Link {
     tail: Arc<Mutex<VecDeque<String>>>,
     ending: AtomicBool,
     handed_out: AtomicBool,
+    rejected_hand_over: AtomicBool,
     terminated: AtomicBool,
     workers_verified: AtomicBool,
     reaper_spawned: AtomicBool,
@@ -764,6 +765,7 @@ impl Client {
             tail: tail.clone(),
             ending: AtomicBool::new(false),
             handed_out: AtomicBool::new(false),
+            rejected_hand_over: AtomicBool::new(false),
             terminated: AtomicBool::new(false),
             workers_verified: AtomicBool::new(grouped),
             reaper_spawned: AtomicBool::new(false),
@@ -903,6 +905,7 @@ impl Client {
             tail: Arc::new(Mutex::new(VecDeque::new())),
             ending: AtomicBool::new(false),
             handed_out: AtomicBool::new(false),
+            rejected_hand_over: AtomicBool::new(false),
             terminated: AtomicBool::new(false),
             workers_verified: AtomicBool::new(verified),
             reaper_spawned: AtomicBool::new(false),
@@ -1071,6 +1074,14 @@ impl Client {
         let mut owner = lock(&self.child);
         *owner = Owner::Handed(tree);
         self.handed_out.store(false, Ordering::SeqCst);
+        self.rejected_hand_over.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether this client was writable when `hand_over()` took its stdin and was subsequently
+    /// reclaimed via `reclaim_rejected_hand_over` (so its closed stdin reflects a rejected
+    /// handover rather than an unexpected crash/EOF).
+    pub fn rejected_hand_over(&self) -> bool {
+        self.rejected_hand_over.load(Ordering::SeqCst)
     }
 
     /// Stops this client's stdout reader permanently ahead of `exec` for a skipped adapter that is

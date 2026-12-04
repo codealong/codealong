@@ -550,7 +550,7 @@ fn set_after_handover_abort_hook(account: &str, hook: Box<dyn FnOnce() + Send>) 
 fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> bool, handed: &mut Vec<Handed>) {
     let incomplete_only = || crate::procs::CleanupState { pid: 0, own_group: false, escaped_procs: Vec::new(), incomplete: true };
     for ag in skipped {
-        let was_writable = ag.client.is_writable();
+        let was_writable = ag.client.is_writable() || ag.client.rejected_hand_over();
         // Claim adapter and active-turn ownership BEFORE `abort_within` wakes outstanding RPC
         // waiters with `Failure::Closed`, so a sibling's `run_turn_loop` cannot win `state()`
         // first and drain queued prompts/switches ahead of verified-cut preservation.
@@ -9562,6 +9562,443 @@ done
             !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Prompt waits for autonomous idle after cleanup"))
         }));
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #500 review #1: A switch worker running on a loaded `autonomous_busy` session must be
+    /// detached as a switch worker (not a `Waiting` prompt `Claim` bypassed by `turn.stop()`):
+    /// - Verified exit preserves queued automated follow-ups and requested switches.
+    /// - Unverified exit records a durable recovery block (`not_cut_off` + `paused_turn`).
+    #[test]
+    fn pr500_switch_worker_on_autonomous_session_verified_and_unverified_detach() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+
+        // Part A: Verified exit with `session/set_config_option` held open preserves queue + switch.
+        {
+            let acct = "test-500-auto-switch-verified";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s-sw-v");
+            let saw_set = dir.join("saw_set");
+            let script = format!(
+                r#"while IFS= read -r line; do case "$line" in *'"method":"session/set_config_option"'*) : > '{}';; esac; done"#,
+                saw_set.display(),
+            );
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
+            let auto_msg = queue::make_as(crate::send::by_codealong("Follow-up on autonomous switch"), Some(super::super::QueueAuthor::Codealong));
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s-sw-v".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    autonomous_busy: true,
+                    autonomous_at: 1000,
+                    pending_model: Some("opus".into()),
+                    priority_next: vec![auto_msg.clone().into()],
+                    options: serde_json::from_str(opts).unwrap(),
+                    ..Default::default()
+                },
+            );
+            queue::flush_queued(ag.clone(), key.clone());
+            super::super::tests::wait_until("switch RPC in flight on autonomous session", 5, || saw_set.exists() && state().sessions[&key].switch_worker);
+
+            let (handed, recovered) = hand_over_with(|a| a == acct);
+            assert!(handed.is_empty());
+            let rec = recovered.iter().find(|r| r.key == key).expect("verified autonomous switch worker must carry follow-up and switch");
+            assert!(rec.dispatch_idle_priority);
+            assert_eq!(rec.priority_next_ids, vec![auto_msg.id.clone()]);
+            assert_eq!(rec.pending_model.as_deref(), Some("opus"));
+            drop(ag);
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+
+        // Part B: Unverified exit (ungrouped adapter) with `session/set_config_option` held open records durable pause.
+        {
+            let acct = "test-500-auto-switch-unverified";
+            let dir = crate::store::test_dir(acct);
+            let hosted_path = dir.join("hosted.json");
+            let key = super::super::key_of(Harness::Antigravity, acct, "s-sw-u");
+            super::super::remember::remember_in(
+                &hosted_path,
+                super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-sw-u".into(), dir.to_string_lossy().into_owned()),
+            )
+            .unwrap();
+            let saw_set = dir.join("saw_set");
+            let script = format!(
+                r#"while IFS= read -r line; do case "$line" in *'"method":"session/set_config_option"'*) : > '{}';; esac; done"#,
+                saw_set.display(),
+            );
+            let cmd = super::super::tests::stand_in_sh(&script);
+            let client = crate::rpc::Client::spawn(cmd, crate::rpc::Stderr::Tail, crate::rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+            assert!(!client.workers_verified());
+            let ag = Arc::new(Agent { account: acct.into(), who: None, packages: None, told: Some(client_capabilities()), client, caps: Mutex::new(Value::Null), leases: std::sync::atomic::AtomicUsize::new(0) });
+            state().agents.insert(acct.into(), ag.clone());
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s-sw-u".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    autonomous_busy: true,
+                    autonomous_at: 1000,
+                    pending_model: Some("opus".into()),
+                    options: serde_json::from_str(opts).unwrap(),
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    ..Default::default()
+                },
+            );
+            queue::flush_queued(ag.clone(), key.clone());
+            super::super::tests::wait_until("switch RPC in flight on ungrouped autonomous session", 5, || saw_set.exists() && state().sessions[&key].switch_worker);
+
+            let _ = hand_over_with(|a| a == acct);
+            assert!(state().sessions[&key].not_cut_off.is_some(), "unverified autonomous switch worker must record not_cut_off");
+            let disk = super::super::remember::load_remembered_in(&hosted_path, 3000);
+            assert!(disk[0].paused_turn.is_some(), "unverified autonomous switch worker must persist durable paused_turn");
+            drop(ag);
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+    }
+
+    /// PR #500 review #2: A single-session writable adapter whose settled prompt waiter is held
+    /// past `TURN_SETTLE_WAIT` (so `Client::hand_over()` closes stdin before `!settled` rejects
+    /// handover) must still preserve queued follow-ups and pending switches on verified detach.
+    #[test]
+    fn pr500_rejected_hand_over_after_turn_settle_wait_preserves_followups() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-500-rejected-settle-wait";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-settle-reject");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-settle-reject".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let saw_prompt = dir.join("saw_prompt");
+        let prompt_gate = dir.join("prompt_gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            saw = saw_prompt.display(),
+            gate = prompt_gate.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-settle-reject".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let (pause_tx, pause_rx) = std::sync::mpsc::channel();
+        super::super::remember::pause_after_prompt(&key, pause_rx);
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        super::super::send(&a_cfg, &key, "Turn held past TURN_SETTLE_WAIT", None).unwrap();
+        super::super::tests::wait_until("prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
+
+        let auto_msg = queue::make_as(crate::send::by_codealong("Follow-up after rejected settle wait"), Some(super::super::QueueAuthor::Codealong));
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.priority_next.push(auto_msg.clone().into());
+            h.pending_model = Some("claude-opus-4-6".into());
+        }
+        // Settle the RPC response in the reader while keeping `run_turn_loop` paused past TURN_SETTLE_WAIT.
+        std::fs::write(&prompt_gate, "go").unwrap();
+        super::super::tests::wait_until("reader settled prompt RPC", 5, || ag.client.pending_ids().is_empty());
+
+        // No artificial loading sibling: `hand_over_matching` calls `Client::hand_over()` (closing
+        // stdin), waits `TURN_SETTLE_WAIT`, rejects the transfer, and `drain_unwritable_and_orphans`
+        // must still preserve the follow-up and pending switch because handover itself closed stdin.
+        let (handed, recovered) = hand_over_with(|a| a == acct);
+        let _ = pause_tx.send(());
+        assert!(handed.is_empty(), "stalled turn waiter must cause handover rejection");
+        let rec = recovered.iter().find(|r| r.key == key).expect("rejected writable handover must preserve settled turn follow-up");
+        assert!(rec.dispatch_idle_priority);
+        assert_eq!(rec.priority_next_ids, vec![auto_msg.id.clone()]);
+        assert_eq!(rec.pending_model.as_deref(), Some("claude-opus-4-6"));
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #500 review #3: If a running turn on a skipped account is omitted by `snapshot_skipped_idle`
+    /// and its waiter then completes cleanly in `run_turn_loop`'s `HANDING_OVER` branch BEFORE
+    /// `claim_for_handover_abort`, verified detach must still preserve its queued follow-ups and
+    /// pending switches instead of draining them via `return_waiting`.
+    #[test]
+    fn pr500_turn_completing_in_handing_over_between_snapshot_and_claim_preserves_work() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-500-complete-between-snapshot-and-claim";
+        let dir = crate::store::test_dir(acct);
+        let key_ctrl = super::super::key_of(Harness::Antigravity, acct, "s-ctrl");
+        let key_run = super::super::key_of(Harness::Antigravity, acct, "s-run");
+        let saw_prompt = dir.join("saw_prompt");
+        let prompt_gate = dir.join("prompt_gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            saw = saw_prompt.display(),
+            gate = prompt_gate.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key_ctrl.clone(),
+            Hosted { account: acct.into(), id: "s-ctrl".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, loading: 1, ..Default::default() },
+        );
+        state().sessions.insert(
+            key_run.clone(),
+            Hosted { account: acct.into(), id: "s-run".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, held: true, ..Default::default() },
+        );
+
+        let (pause_tx, pause_rx) = std::sync::mpsc::channel();
+        super::super::remember::pause_after_prompt(&key_run, pause_rx);
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        super::super::send(&a_cfg, &key_run, "Turn finishing between snapshot and claim", None).unwrap();
+        super::super::tests::wait_until("prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key_run].prompt_id.is_some());
+
+        let auto_msg = queue::make_as(crate::send::by_codealong("Follow-up after HANDING_OVER finish"), Some(super::super::QueueAuthor::Codealong));
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key_run).unwrap();
+            h.priority_next.push(auto_msg.clone().into());
+            h.pending_model = Some("claude-opus-4-6".into());
+        }
+        std::fs::write(&prompt_gate, "go").unwrap();
+        super::super::tests::wait_until("reader settled prompt", 5, || ag.client.pending_ids().is_empty());
+
+        // Release `pause_after_prompt` AFTER `snapshot_skipped_idle` (which saw `h.running == true`
+        // and skipped `key_run`) and WAIT for `run_turn_loop` to complete in the `HANDING_OVER`
+        // branch (`!h.running`) BEFORE `drain_unwritable_and_orphans` calls `claim_for_handover_abort`.
+        let key_hook = key_run.clone();
+        AFTER_UNWRITABLE_SNAPSHOT_HOOK.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().insert(
+            acct.to_string(),
+            Box::new(move || {
+                let _ = pause_tx.send(());
+                super::super::tests::wait_until("run_turn_loop completed in HANDING_OVER branch", 5, || !state().sessions[&key_hook].running);
+            }),
+        );
+
+        let (handed, recovered) = hand_over_with(|a| a == acct);
+        assert!(handed.is_empty());
+        let rec = recovered.iter().find(|r| r.key == key_run).expect("idle session finished between snapshot and claim must preserve follow-up and switch");
+        assert!(rec.dispatch_idle_priority);
+        assert_eq!(rec.priority_next_ids, vec![auto_msg.id.clone()]);
+        assert_eq!(rec.pending_model.as_deref(), Some("claude-opus-4-6"));
+        drop(ag);
+        state().sessions.remove(&key_ctrl);
+        super::super::tests::cleanup_session(acct, &key_run, &dir);
+    }
+
+    /// PR #500 review #4: A board scan (`overlay_at`) arriving while `session/close` is in flight
+    /// (`TearDown::Closing`) must NOT clear `h.autonomous_busy`; if the adapter refuses the close,
+    /// `on_close_finished` must NOT resume the session or send the deferred prompt into the active
+    /// autonomous worker.
+    #[test]
+    fn pr500_overlay_during_closing_and_refused_close_preserves_autonomous_busy() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-500-closing-refused-autonomous";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-close-refused");
+        let log = dir.join("close-refused.log");
+        let saw_close = dir.join("saw_close");
+        let close_gate = dir.join("close_gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/close"'*)
+            printf 'CLOSE\n' >> '{log}'
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"busy\"}}}}"
+            ;;
+        *'"method":"session/resume"'*)
+            printf 'RESUME\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw = saw_close.display(),
+            gate = close_gate.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        let mut h = Hosted {
+            account: acct.into(),
+            id: "s-close-refused".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            autonomous_busy: true,
+            autonomous_at: 1000,
+            dispatch_idle: true,
+            ..Default::default()
+        };
+        queue::enqueue(&mut h, crate::send::by_codealong("Must wait on refused close"), Some(super::super::QueueAuthor::Codealong));
+        state().sessions.insert(key.clone(), h);
+
+        super::super::release::close_when_idle(&key);
+        super::super::tests::wait_until("session/close in flight", 5, || {
+            saw_close.exists() && state().sessions[&key].teardown == super::super::release::TearDown::Closing
+        });
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        queue::flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+
+        // Board scan during `TearDown::Closing` must NOT clear `autonomous_busy`.
+        let mut board_sess = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: false,
+            status: crate::model::Status::Idle,
+            title: "s-close-refused".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut board_sess, 2000, 2000);
+        assert!(state().sessions[&key].autonomous_busy, "overlay_at during TearDown::Closing must preserve autonomous_busy");
+
+        // Refuse `session/close`: `finish_close` leaves `held = true` and `autonomous_busy = true`,
+        // so `on_close_finished` must NOT resume or send the prompt.
+        std::fs::write(&close_gate, "go").unwrap();
+        super::super::tests::wait_until("refused close finished", 5, || !state().sessions[&key].teardown.is_active());
+        std::thread::sleep(Duration::from_millis(80));
+        let lines_after_refusal = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            !lines_after_refusal.contains("RESUME") && !lines_after_refusal.contains("PROMPT"),
+            "refused close on autonomous session must NOT resume or send prompt: {lines_after_refusal}"
+        );
+        assert!(state().sessions[&key].autonomous_busy);
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #500 review #5: When handover interrupts an in-flight post-turn `session/set_config_option`
+    /// RPC (after `take_pending_switch` moved targets into `h.inherited_switch`), verified detach
+    /// must restore outstanding `inherited_switch` targets into `pending_model`/`pending_effort`
+    /// without clobbering a newer request for the same slot.
+    #[test]
+    fn pr500_post_turn_inherited_switch_restored_on_skipped_handover_without_clobbering_newer() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-500-post-turn-inherited-switch";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-post-sw");
+        let saw_prompt = dir.join("saw_prompt");
+        let prompt_gate = dir.join("prompt_gate");
+        let saw_set = dir.join("saw_set");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"high"}]}]"#;
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            : > '{saw_p}'
+            while [ ! -f '{p_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*)
+            : > '{saw_s}'
+            ;;
+    esac
+done
+"#,
+            saw_p = saw_prompt.display(),
+            p_gate = prompt_gate.display(),
+            saw_s = saw_set.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-post-sw".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                options: serde_json::from_str(opts).unwrap(),
+                ..Default::default()
+            },
+        );
+        let auto_msg = queue::make_as(crate::send::by_codealong("Follow-up needing opus + low"), Some(super::super::QueueAuthor::Codealong));
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        super::super::send(&a_cfg, &key, "Turn finishing into post-turn switch", None).unwrap();
+        super::super::tests::wait_until("prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
+        // Queue ("opus", "high") DURING the running turn, then let `session/prompt` finish so
+        // `run_turn_loop` enters post-turn `take_pending_switch` -> `session/set_config_option`.
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.pending_model = Some("opus".into());
+            h.pending_effort = Some("high".into());
+        }
+        std::fs::write(&prompt_gate, "go").unwrap();
+        // Wait until `session/prompt` finished and `take_pending_switch` moved ("opus", "high")
+        // into `inherited_switch` and sent `session/set_config_option`.
+        super::super::tests::wait_until("post-turn set_config_option in flight", 5, || {
+            saw_set.exists() && state().sessions[&key].inherited_switch.0.as_deref() == Some("opus")
+        });
+        // Queue a newer effort ("low") while keeping `pending_model == None`, plus an automated follow-up.
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.pending_effort = Some("low".into());
+            h.priority_next.push(auto_msg.clone().into());
+        }
+
+        let (handed, recovered) = hand_over_with(|a| a == acct);
+        assert!(handed.is_empty());
+        let rec = recovered.iter().find(|r| r.key == key).expect("interrupted post-turn switch must be carried in HandedRecoveredQueue");
+        assert!(rec.dispatch_idle_priority);
+        assert_eq!(rec.pending_model.as_deref(), Some("opus"), "outstanding inherited model must be restored");
+        assert_eq!(rec.pending_effort.as_deref(), Some("low"), "newer pending_effort must NOT be clobbered by old inherited effort");
+        assert_eq!(rec.priority_next_ids, vec![auto_msg.id.clone()]);
         drop(ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
