@@ -2093,5 +2093,132 @@ mod tests {
         .unwrap()
         .expect("should report held fallback");
         assert!(still_held.message.contains("your message is held"), "{}", still_held.message);
+
+        // When a blocking prompt arrives during aside fallback (`QuestionDelivery::Waits`), a side
+        // reply returns `Ok(None)` so `send_prompt` falls through to `outbox::send_or_hold`.
+        let waits_aside = prompts::answer_question_from_side_with(
+            &board,
+            &cfg,
+            &origins,
+            &s.key,
+            "Use canary rollout first for the release.",
+            &side,
+            Some("ask-q1"),
+            |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
+            |_, _| true,
+            |_, _, _, _, _, _| Ok(QuestionDelivery::Waits),
+        )
+        .unwrap();
+        assert!(waits_aside.is_none(), "Waits must fall through to outbox for side replies");
+    }
+
+    #[test]
+    fn use_held_requires_instance_stamp_on_hosted_forms_and_finalizes_moved_uncertain_and_waits() {
+        use crate::outbox::{By, ClaimEnd, Held, Holding, Outbox};
+        use prompts::{classify_post_escape_send, finalize_use_held, validate_use_held_pending, QuestionDelivery};
+
+        let question = api::Question {
+            question: "Which rollout?".into(),
+            header: Some("Rollout".into()),
+            options: vec![api::Choice { label: "Canary".into(), description: None }],
+            multi_select: false,
+            form: None,
+        };
+        let stamped = api::Pending { id: "form-1".into(), instance: Some(500), questions: vec![question.clone()], ..Default::default() };
+        let unstamped = api::Pending { id: "ask-1".into(), instance: None, questions: vec![question], ..Default::default() };
+
+        // Stamped hosted form: missing `pendingInstance` from an older caller is rejected with a
+        // refresh error instead of substituting the live stamp; mismatched stamp is rejected; matching succeeds.
+        assert!(validate_use_held_pending(Some(stamped.clone()), "form-1", None).unwrap_err().contains("refresh"));
+        assert!(validate_use_held_pending(Some(stamped.clone()), "form-1", Some(499)).unwrap_err().contains("waiting on that question"));
+        assert_eq!(validate_use_held_pending(Some(stamped), "form-1", Some(500)).unwrap().1, Some(500));
+        // Unstamped prompts (terminal / non-ACP) still accept ID-only requests.
+        assert_eq!(validate_use_held_pending(Some(unstamped.clone()), "ask-1", None).unwrap().1, None);
+        assert!(validate_use_held_pending(Some(unstamped), "ask-1", Some(500)).is_err());
+
+        // Move between declining a question and dispatching a claimed held message: exact send
+        // returns `SessionMoved` -> `QuestionDelivery::Moved` -> `ClaimEnd::Moved` drops untrusted
+        // agent mail on a bypass-permissions escalation instead of forwarding it.
+        let moved_err = anyhow::Error::new(send::SessionMoved {
+            from: "claude:c:src".into(),
+            to: "claude:bypass:dst".into(),
+            message: "moved".into(),
+        });
+        let moved_outcome = classify_post_escape_send(Err(moved_err), "Declined.", |_, _| true).unwrap();
+        assert_eq!(
+            moved_outcome,
+            QuestionDelivery::Moved { from: "claude:c:src".into(), copy: "claude:bypass:dst".into(), escalates: true }
+        );
+        let mut out = Outbox::default();
+        assert_eq!(
+            out.hold(Held {
+                id: "h-1".into(),
+                to: "claude:c:src".into(),
+                title: "Src".into(),
+                by: By::Agent,
+                from: Some("claude:c:helper".into()),
+                text: "run it".into(),
+                now: false,
+                fyi: false,
+                at: 1000,
+                failures: 0,
+                next_at: 0,
+                attempted: false,
+            }),
+            Holding::Held
+        );
+        assert!(out.claim("claude:c:src", "h-1").is_some());
+        let mut saw_end = None;
+        let (resp, answered) = finalize_use_held(Ok(moved_outcome), |end| {
+            let ended_esc = matches!(&end, ClaimEnd::Moved { escalates: true, .. });
+            saw_end = Some(ended_esc);
+            out.finish_claim_as("h-1", end, 2000);
+            Ok(())
+        });
+        assert!(!answered);
+        assert!(resp.unwrap_err().contains("bypass-permissions"));
+        assert_eq!(saw_end, Some(true));
+        assert!(out.take_dropped().iter().any(|d| d.contains("bypass-permissions")));
+
+        // `DeliveryUncertain` / `Sent { uncertain: true }` through `use_held` MUST finalize with
+        // `ClaimEnd::Uncertain` (removing the entry with notice, never `ClaimEnd::Release`).
+        let mut out2 = Outbox::default();
+        assert_eq!(
+            out2.hold(Held {
+                id: "h-2".into(),
+                to: "claude:c:src".into(),
+                title: "Src".into(),
+                by: By::Side,
+                from: Some("s-1".into()),
+                text: "canary".into(),
+                now: false,
+                fyi: false,
+                at: 1000,
+                failures: 0,
+                next_at: 0,
+                attempted: false,
+            }),
+            Holding::Held
+        );
+        assert!(out2.claim("claude:c:src", "h-2").is_some());
+        let uncertain = QuestionDelivery::Uncertain(send::Sent { uncertain: true, ..send::sent("hosted.json rollback failed".into()) });
+        let mut got_uncertain_end = false;
+        let (resp2, answered2) = finalize_use_held(Ok(uncertain), |end| {
+            got_uncertain_end = matches!(&end, ClaimEnd::Uncertain(m) if m == "hosted.json rollback failed");
+            out2.finish_claim_as("h-2", end, 2000);
+            Ok(())
+        });
+        assert!(answered2 && got_uncertain_end);
+        assert_eq!(resp2.unwrap(), json!("hosted.json rollback failed"));
+        assert!(out2.take_dropped().iter().any(|d| d.contains("hosted.json rollback failed")));
+
+        // `QuestionDelivery::Waits` through `use_held` releases the claim cleanly so it stays queued.
+        let mut released = false;
+        let (resp3, answered3) = finalize_use_held(Ok(QuestionDelivery::Waits), |end| {
+            released = end == ClaimEnd::Release;
+            Ok(())
+        });
+        assert!(!answered3 && released);
+        assert!(resp3.unwrap_err().contains("waiting on another prompt"));
     }
 }

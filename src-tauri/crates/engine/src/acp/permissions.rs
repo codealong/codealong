@@ -307,10 +307,20 @@ pub(super) fn reply_to(key: &str, id: &str, reply: impl FnOnce(&Permission) -> R
 
 /// Like `reply_to`, validating `expected_instance` (`Permission::asked_at`) under the `state()`
 /// lock before claiming `p.answering` so a replacement adapter reusing `form-1` is never answered
-/// with a stale reply.
+/// with a stale reply, and scoping post-write cleanup to that exact `asked_at` instance.
 pub(super) fn reply_to_instance(key: &str, id: &str, expected_instance: Option<i64>, reply: impl FnOnce(&Permission) -> Result<Value>) -> Result<bool> {
+    reply_to_instance_with(key, id, expected_instance, reply, |ag, rpc, value| Ok(ag.client.respond(rpc, value)?))
+}
+
+fn reply_to_instance_with(
+    key: &str,
+    id: &str,
+    expected_instance: Option<i64>,
+    reply: impl FnOnce(&Permission) -> Result<Value>,
+    write: impl FnOnce(&Agent, &Value, Value) -> Result<()>,
+) -> Result<bool> {
     check_not_handing_over()?;
-    let (ag, rpc, value, form, began) = {
+    let (ag, rpc, asked_at, value, form, began) = {
         let mut guard = state();
         let st = &mut *guard;
         let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
@@ -323,29 +333,31 @@ pub(super) fn reply_to_instance(key: &str, id: &str, expected_instance: Option<i
         let value = reply(p)?;
         let ag = st.agents.get(&h.account).map(Agent::lease).ok_or_else(|| anyhow!("That session's agent stopped."))?;
         p.answering = true;
-        let (rpc, form) = (p.rpc.clone(), p.form.is_some());
-        (ag, rpc, value, form, h.running.then_some(h.since))
+        let (rpc, asked_at, form) = (p.rpc.clone(), p.asked_at, p.form.is_some());
+        (ag, rpc, asked_at, value, form, h.running.then_some(h.since))
     };
     if let Some(b) = began {
         sync_turn(key, b);
     }
     let account = ag.account.clone();
-    let written = ag.client.respond(&rpc, value);
+    let written = write(&ag, &rpc, value);
     {
         let mut st = state();
         // What else it asked stays, the next of them shown. Any answer to an out-of-turn
         // permission or form (Allow, Deny, Accept, Decline) resumes the agent in an autonomous
         // turn, so mark `autonomous_busy` before removing the request so a stale adapter isn't
         // retired before the agent processes the reply and the harness reports it idle.
+        // Finalize strictly by the claimed `asked_at` instance so a replacement request reusing
+        // the same connection-local JSON-RPC id (`rpc`) is never removed or cleared.
         if let Some(h) = st.sessions.get_mut(key) {
             match &written {
                 Ok(()) => {
                     if !h.running {
                         mark_autonomous(h);
                     }
-                    h.permissions.retain(|p| p.rpc != rpc);
+                    h.permissions.retain(|p| p.asked_at != asked_at);
                 }
-                Err(_) => h.permissions.iter_mut().filter(|p| p.rpc == rpc).for_each(|p| p.answering = false),
+                Err(_) => h.permissions.iter_mut().filter(|p| p.asked_at == asked_at).for_each(|p| p.answering = false),
             }
         }
     }
@@ -357,4 +369,119 @@ pub(super) fn reply_to_instance(key: &str, id: &str, expected_instance: Option<i
     notify(Change::Board);
     retire_if_stale(&account);
     Ok(form)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acp::{init, Hosted};
+    use crate::store;
+    use std::sync::{Arc, Mutex};
+
+    fn test_agent(account: &str) -> Arc<Agent> {
+        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", "sleep 5"]);
+        let log = std::fs::File::create(store::test_dir(&format!("acp-perm-log-{account}")).join("log")).unwrap();
+        let client = rpc::Client::spawn(cmd, rpc::Stderr::Log(log), rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+        Arc::new(Agent {
+            account: account.into(),
+            who: None,
+            packages: None,
+            told: Some(crate::acp::client_capabilities()),
+            client,
+            caps: Mutex::new(Value::Null),
+            leases: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    fn perm(rpc_id: i64, tool_call: &str, asked_at: i64, answering: bool) -> Permission {
+        Permission {
+            rpc: json!(rpc_id),
+            tool_call: tool_call.into(),
+            label: "Question".into(),
+            input: Some("Choose".into()),
+            options: vec![Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+            plan: false,
+            answering,
+            asked_at,
+            form: None,
+        }
+    }
+
+    #[test]
+    fn reply_cleanup_targets_only_claimed_asked_at_instance_across_reused_rpc_id() {
+        init(|_| {});
+        let acct = "test-perm-instance-cleanup";
+        let key = "claude:test-perm-instance-cleanup:s1";
+        let ag = test_agent(acct);
+
+        // Case 1: Ok(()) write; between the write and post-write cleanup, a replacement request
+        // arrives with the exact same JSON-RPC id (`1`) and `tool_call` (`form-1`) but a newer
+        // `asked_at`. Success cleanup must remove only the claimed old instance.
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), ag.clone());
+            st.sessions.insert(
+                key.into(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: "/w".into(),
+                    permissions: vec![perm(1, "form-1", 1001, false)],
+                    ..Default::default()
+                },
+            );
+        }
+        reply_to_instance_with(
+            key,
+            "form-1",
+            Some(1001),
+            |_| Ok(json!({ "action": "cancel" })),
+            |_, _, _| {
+                // Gate between write and cleanup: inject replacement reusing `rpc: 1`.
+                let mut st = state();
+                let h = st.sessions.get_mut(key).unwrap();
+                h.permissions.push(perm(1, "form-1", 2002, false));
+                Ok(())
+            },
+        )
+        .unwrap();
+        {
+            let st = state();
+            let perms = &st.sessions.get(key).unwrap().permissions;
+            assert_eq!(perms.len(), 1, "replacement request reusing rpc id must survive cleanup");
+            assert_eq!(perms[0].asked_at, 2002);
+            assert!(!perms[0].answering);
+        }
+
+        // Case 2: Err(_) write; a replacement request with the same `rpc: 1` is already being
+        // answered (`answering: true`). Error cleanup must only clear the failed claimed instance.
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(key).unwrap();
+            h.permissions = vec![perm(1, "form-1", 3003, false)];
+        }
+        let err = reply_to_instance_with(
+            key,
+            "form-1",
+            Some(3003),
+            |_| Ok(json!({ "action": "cancel" })),
+            |_, _, _| {
+                let mut st = state();
+                let h = st.sessions.get_mut(key).unwrap();
+                h.permissions.push(perm(1, "form-1", 4004, true));
+                bail!("broken pipe")
+            },
+        );
+        assert!(err.is_err());
+        {
+            let mut st = state();
+            let perms = &st.sessions.get(key).unwrap().permissions;
+            assert_eq!(perms.len(), 2);
+            assert_eq!((perms[0].asked_at, perms[0].answering), (3003, false));
+            assert_eq!((perms[1].asked_at, perms[1].answering), (4004, true), "replacement request's answering flag must stay untouched");
+            st.sessions.remove(key);
+            st.agents.remove(acct);
+        }
+    }
 }

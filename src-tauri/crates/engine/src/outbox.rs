@@ -21,7 +21,7 @@
 //! Only the server sends what's held, so only the server holds (`init`): the command run where
 //! it can't reach one (an agent's sandbox) sends by itself, and is turned away as before.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -128,19 +128,67 @@ pub enum Holding {
     Already,
     /// The session has `MOST` held already.
     Full,
+    /// The session moved to a bypass-permissions copy before this untrusted agent message could be
+    /// held, so Codealong did not hold or forward it automatically.
+    DroppedOnEscalation,
 }
 
-/// How sending a held message went.
+/// How sending a held message went — the single delivery-outcome classifier shared by the outbox
+/// worker, "Use as answer", and side-question resolution.
 #[derive(Debug, PartialEq)]
 pub enum Went {
     Sent,
-    /// The session waits on its user again (or moved before exact-recipient dispatch): it's held on.
+    /// The session waits on its user again: keep held without counting a failure.
     Waits,
+    /// The session moved to `copy` before exact-recipient dispatch: reconcile under the outbox
+    /// lock using the same permission-escalation rule as `Outbox::follow`.
+    Moved {
+        from: String,
+        copy: String,
+        escalates: bool,
+    },
     Failed(String),
-    /// Ownership of this message became uncertain in another persistent store (e.g., `hosted.json`
-    /// rollback failed after a prompt opened): remove from `held-messages.json` with an
-    /// uncertain-delivery notice and never retry so a restart cannot replay from both stores.
+    /// Delivery may already have occurred (unconfirmed terminal write, post-write steer timeout,
+    /// or failed `hosted.json` rollback): remove from `held-messages.json` with an
+    /// uncertain-delivery notice carrying the warning and never retry.
     Uncertain(String),
+}
+
+/// How to finalize a claimed held-message entry (`finish_claim_as`).
+#[derive(Debug, PartialEq)]
+pub enum ClaimEnd {
+    /// Confirmed delivered: remove from `held-messages.json`.
+    Remove,
+    /// Delivery is uncertain: remove from `held-messages.json` and record an uncertain-delivery
+    /// notice so a restart or retry can never deliver it a second time.
+    Uncertain(String),
+    /// The recipient moved before delivery: reconcile under the outbox lock using the same
+    /// permission-escalation rule as `Outbox::follow`.
+    Moved {
+        from: String,
+        copy: String,
+        escalates: bool,
+    },
+    /// Did not go (still waiting, stale question, or pre-delivery error): clear `attempted` and
+    /// return the entry to the outbox.
+    Release,
+}
+
+/// Single classifier mapping any outbound `send` result into `Went`, preserving `Sent::uncertain`,
+/// `WaitsOnItsUser`, `SessionMoved`, and `DeliveryUncertain` identically across all callers.
+pub fn classify_send(result: Result<Sent>, escalates_fn: impl FnOnce(&str, &str) -> bool) -> Went {
+    match result {
+        Ok(s) if s.uncertain => Went::Uncertain(s.message),
+        Ok(_) => Went::Sent,
+        Err(e) if e.is::<WaitsOnItsUser>() => Went::Waits,
+        Err(e) if e.is::<send::SessionMoved>() => {
+            let m = e.downcast_ref::<send::SessionMoved>().expect("checked");
+            let escalates = escalates_fn(&m.from, &m.to);
+            Went::Moved { from: m.from.clone(), copy: m.to.clone(), escalates }
+        }
+        Err(e) if e.is::<send::DeliveryUncertain>() => Went::Uncertain(format!("{e:#}")),
+        Err(e) => Went::Failed(format!("{e:#}")),
+    }
 }
 
 /// Outcome of discarding a held message (`Outbox::discard`).
@@ -161,6 +209,9 @@ pub struct Outbox {
     sending: HashSet<String>,
     /// Why each message dropped since `take_dropped` was, for a notice.
     dropped: Vec<String>,
+    /// Completed session moves (`from -> (copy, escalates_permissions)`), remembered so a late
+    /// `hold` racing after `follow` reconciles under the outbox lock with the exact same rule.
+    moves: HashMap<String, (String, bool)>,
 }
 
 impl Outbox {
@@ -180,8 +231,22 @@ impl Outbox {
         out
     }
 
-    /// Holds `h` for its session, after the ones held for it already.
-    pub fn hold(&mut self, h: Held) -> Holding {
+    /// Holds `h` for its session, after the ones held for it already. If `h.to` already moved
+    /// before this insert ran (`self.moves`), reconciles the recipient under the outbox lock using
+    /// the same permission-escalation rule as `follow` (retargeting safe moves, dropping untrusted
+    /// agent mail on escalating moves).
+    pub fn hold(&mut self, mut h: Held) -> Holding {
+        if let Some(ref f) = h.from {
+            if let Some((from_copy, _)) = self.moves.get(f) {
+                h.from = Some(from_copy.clone());
+            }
+        }
+        if let Some((copy, escalates)) = self.moves.get(&h.to).cloned() {
+            if escalates && h.by == By::Agent {
+                return Holding::DroppedOnEscalation;
+            }
+            h.to = copy;
+        }
         let theirs = || self.held.iter().filter(|o| o.to == h.to);
         if theirs().any(|o| o.by == h.by && o.from == h.from && o.text.trim() == h.text.trim()) {
             return Holding::Already;
@@ -244,6 +309,9 @@ impl Outbox {
             Went::Waits => {
                 self.held[i].attempted = false;
             }
+            Went::Moved { from, copy, escalates } => {
+                self.reconcile_moved(i, &from, copy, escalates, now);
+            }
             Went::Failed(why) => {
                 let h = &mut self.held[i];
                 h.attempted = false;
@@ -255,9 +323,9 @@ impl Outbox {
                     self.dropped(&h, &why, now);
                 }
             }
-            Went::Uncertain(_) => {
+            Went::Uncertain(why) => {
                 let h = self.held.remove(i);
-                self.dropped_uncertain(&h, now);
+                self.dropped_uncertain_with(&h, Some(&why), now);
             }
         }
     }
@@ -282,21 +350,29 @@ impl Outbox {
     }
 
     /// Like `dropped`, for a message already marked `attempted` when a previous server stopped or
-    /// couldn't save: delivery is uncertain (it may already have reached the recipient), so both
-    /// the notice and the sending agent are told to check the recipient before resending.
+    /// couldn't save, or whose delivery returned an uncertain confirmation: delivery may already
+    /// have occurred, so both the notice and the sending agent preserve any specific warning and
+    /// are told to check the recipient before resending.
     fn dropped_uncertain(&mut self, h: &Held, now: i64) {
+        self.dropped_uncertain_with(h, None, now);
+    }
+
+    fn dropped_uncertain_with(&mut self, h: &Held, detail: Option<&str>, now: i64) {
         let to = if h.title.trim().is_empty() { format!("the session {}", h.to) } else { quoted(&h.title) };
         let ago = crate::util::ago_words(h.at, now);
-        eprintln!("Codealong didn't resend an already-attempted message held for {} since {}.", h.to, h.at);
-        self.dropped.push(format!(
-            "A message for {to}, held from {ago}, was already being sent when the previous server stopped or couldn't save; Codealong didn't resend it. Check {to} before resending."
-        ));
+        let detail = detail.map(str::trim).filter(|s| !s.is_empty());
+        eprintln!("Codealong didn't resend an uncertain message held for {} since {}{}.", h.to, h.at, detail.map(|d| format!(": {d}")).unwrap_or_default());
+        let notice = match detail {
+            Some(d) => format!("Delivery of a held message for {to} (from {ago}) is uncertain: {d} Codealong didn't resend it. Check {to} before resending."),
+            None => format!("A message for {to}, held from {ago}, was already being sent when the previous server stopped or couldn't save; Codealong didn't resend it. Check {to} before resending."),
+        };
+        self.dropped.push(notice);
         let (By::Agent, Some(from)) = (&h.by, &h.from) else { return };
         let said = crate::util::clip(&h.text, 300);
-        let text = format!(
-            "Your message to {to} ({}), sent {ago}, was already being sent when Codealong stopped or couldn't save, so delivery is uncertain and Codealong didn't send it a second time. Check {to} before resending. It began: “{said}”",
-            h.to
-        );
+        let text = match detail {
+            Some(d) => format!("Your message to {to} ({}), sent {ago}, had uncertain delivery ({d}), so Codealong didn't send it a second time. Check {to} before resending. It began: “{said}”", h.to),
+            None => format!("Your message to {to} ({}), sent {ago}, was already being sent when Codealong stopped or couldn't save, so delivery is uncertain and Codealong didn't send it a second time. Check {to} before resending. It began: “{said}”", h.to),
+        };
         self.held.push(Held { id: next_id(now), to: from.clone(), title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false });
     }
 
@@ -314,6 +390,15 @@ impl Outbox {
         if from.is_empty() || copy.is_empty() || from == copy {
             return false;
         }
+        // Remember this move (compressing chains A -> B -> C) so a late `hold` or `Went::Moved`
+        // reconciles under the outbox lock using the exact same permission-escalation boundary.
+        for (dst, esc) in self.moves.values_mut() {
+            if dst == from {
+                *dst = copy.to_string();
+                *esc = *esc || escalates_permissions;
+            }
+        }
+        self.moves.insert(from.to_string(), (copy.to_string(), escalates_permissions));
         let mut changed = false;
         let mut dropped = Vec::new();
         let mut kept = Vec::with_capacity(self.held.len());
@@ -425,21 +510,67 @@ impl Outbox {
         Some(out)
     }
 
-    /// Finishes a claimed delivery: clears `sending`, removes the message when `remove` is true,
-    /// or clears `attempted` when `remove` is false so it remains deliverable later.
-    pub fn finish_claim(&mut self, id: &str, remove: bool) -> bool {
-        self.sending.remove(id);
-        if remove {
-            if let Some(i) = self.held.iter().position(|h| h.id == id) {
-                self.held.remove(i);
-                return true;
-            }
-            return false;
-        }
-        if let Some(h) = self.held.iter_mut().find(|h| h.id == id) {
+    /// Applies the canonical move-reconciliation rule to `self.held[i]` (shared by `Outbox::went`
+    /// and `Outbox::finish_claim_as`): drops untrusted agent mail on permission escalation, or
+    /// retargets safe moves and resets `attempted`/backoff.
+    fn reconcile_moved(&mut self, i: usize, from: &str, copy: String, escalates: bool, now: i64) {
+        let (target, escalates) = match self.moves.get(from).cloned() {
+            Some((known_copy, known_esc)) => (known_copy, known_esc || escalates),
+            None => (copy, escalates),
+        };
+        if escalates && self.held[i].by == By::Agent {
+            let h = self.held.remove(i);
+            self.dropped(&h, "the session moved to a bypass-permissions copy after this message was held, so Codealong did not forward it automatically", now);
+        } else {
+            let h = &mut self.held[i];
+            h.to = target;
             h.attempted = false;
+            h.failures = 0;
+            h.next_at = 0;
         }
-        false
+    }
+
+    /// Finishes a claimed delivery using one canonical rule (`ClaimEnd`): removes on `Remove`,
+    /// removes with an uncertain-delivery notice on `Uncertain` (never making it retryable),
+    /// reconciles moved recipients on `Moved`, or clears `attempted` on `Release`. Returns whether
+    /// the visible held list changed (removed, moved, or dropped).
+    pub fn finish_claim_as(&mut self, id: &str, end: ClaimEnd, now: i64) -> bool {
+        self.sending.remove(id);
+        match end {
+            ClaimEnd::Remove => {
+                if let Some(i) = self.held.iter().position(|h| h.id == id) {
+                    self.held.remove(i);
+                    return true;
+                }
+                false
+            }
+            ClaimEnd::Uncertain(why) => {
+                if let Some(i) = self.held.iter().position(|h| h.id == id) {
+                    let h = self.held.remove(i);
+                    self.dropped_uncertain_with(&h, Some(&why), now);
+                    return true;
+                }
+                false
+            }
+            ClaimEnd::Moved { from, copy, escalates } => {
+                if let Some(i) = self.held.iter().position(|h| h.id == id) {
+                    self.reconcile_moved(i, &from, copy, escalates, now);
+                    return true;
+                }
+                false
+            }
+            ClaimEnd::Release => {
+                if let Some(h) = self.held.iter_mut().find(|h| h.id == id) {
+                    h.attempted = false;
+                }
+                false
+            }
+        }
+    }
+
+    /// Compatibility helper for `finish_claim_as` with boolean `remove`.
+    pub fn finish_claim(&mut self, id: &str, remove: bool) -> bool {
+        self.finish_claim_as(id, if remove { ClaimEnd::Remove } else { ClaimEnd::Release }, crate::util::now_ms())
     }
 
     /// What to tell the engine once a batch is done, `sent` saying whether any of it went: what
@@ -586,26 +717,30 @@ pub fn claim(key: &str, id: &str) -> Result<Option<Held>> {
     Ok(Some(h))
 }
 
-/// Completes a claimed held-message delivery, persisting the removal or restored state and
-/// surfacing cleanup persistence failure as both a `Trouble::HeldMessages` notice and an `Err`.
-pub fn finish_claim(engine: &Handle, id: &str, remove: bool) -> std::result::Result<(), String> {
+/// Completes a claimed held-message delivery using the single canonical `ClaimEnd` rule,
+/// persisting the change and surfacing persistence or uncertain-delivery notices.
+pub fn finish_claim_as(engine: &Handle, id: &str, end: ClaimEnd) -> std::result::Result<(), String> {
     if !RUNS.load(Ordering::SeqCst) {
         return Ok(());
     }
     let result = {
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
-        finish_claim_with(&mut out, id, remove, save)
+        let res = finish_claim_as_with(&mut out, id, end, crate::util::now_ms(), save);
+        if !out.dropped.is_empty() {
+            report(engine, &mut out, false);
+        }
+        res
     };
     match result {
-        Ok(removed) => {
-            if removed {
+        Ok(changed) => {
+            if changed {
                 engine.hosted_changed();
             }
             Ok(())
         }
-        Err((removed, why)) => {
+        Err((changed, why)) => {
             engine.went(Trouble::HeldMessages, Err(why.clone()));
-            if removed {
+            if changed {
                 engine.hosted_changed();
             }
             Err(why)
@@ -613,14 +748,15 @@ pub fn finish_claim(engine: &Handle, id: &str, remove: bool) -> std::result::Res
     }
 }
 
-fn finish_claim_with(out: &mut Outbox, id: &str, remove: bool, save_fn: impl FnOnce(&Outbox) -> Result<()>) -> std::result::Result<bool, (bool, String)> {
-    let removed = out.finish_claim(id, remove);
+fn finish_claim_as_with(out: &mut Outbox, id: &str, end: ClaimEnd, now: i64, save_fn: impl FnOnce(&Outbox) -> Result<()>) -> std::result::Result<bool, (bool, String)> {
+    let action = match &end {
+        ClaimEnd::Remove | ClaimEnd::Uncertain(_) => "delivering",
+        ClaimEnd::Moved { .. } | ClaimEnd::Release => "requeueing",
+    };
+    let changed = out.finish_claim_as(id, end, now);
     match save_fn(out) {
-        Ok(()) => Ok(removed),
-        Err(e) => {
-            let action = if remove { "delivering" } else { "requeueing" };
-            Err((removed, format!("Couldn't update held-messages.json after {action} a held message: {e:#}")))
-        }
+        Ok(()) => Ok(changed),
+        Err(e) => Err((changed, format!("Couldn't update held-messages.json after {action} a held message: {e:#}"))),
     }
 }
 
@@ -689,7 +825,7 @@ pub fn send_or_hold_outcome(engine: &Handle, key: &str, text: &str, sender: Send
                 out.held.pop();
                 anyhow::bail!("{} is waiting on its user to answer a prompt, and Codealong couldn't keep your message to send later ({e:#}), so nothing was sent. Try again once they have.", quoted(&title));
             }
-            eprintln!("Holding a message for {to} until its user answers the prompt it waits on.");
+            eprintln!("Holding a message for {} until its user answers the prompt it waits on.", out.held.last().map(|m| m.to.as_str()).unwrap_or(&to));
         }
         holding
     };
@@ -716,6 +852,7 @@ fn held_words(title: &str, holding: Holding, told: bool) -> Result<String> {
         }
         Holding::Already => format!("Codealong already holds that message for {title} until its user answers the prompt it waits on, so it wasn't held twice."),
         Holding::Full => anyhow::bail!("{title} is waiting on its user to answer a prompt, and Codealong already holds {MOST} messages for it, so nothing was sent. Try again once they have."),
+        Holding::DroppedOnEscalation => anyhow::bail!("{title} moved to a bypass-permissions copy while it waited on its user, so Codealong did not hold or forward your message automatically."),
     })
 }
 
@@ -783,14 +920,11 @@ fn send_now(engine: &Handle, due: Vec<Held>) {
         |h, text| {
             // Bound strictly to `h.to` (`send_here_exact`): if a permission-escalating move drops
             // this entry after pre-send persistence, delivery to `h.to` refuses to forward onto the
-            // moved copy; a safe move retargets `h.to` in `Outbox::follow` and retries cleanly.
+            // moved copy; a safe move reconciles under the outbox lock and retries cleanly.
             // One that falls over counts as failed, so it isn't left as being sent for good.
             let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| send::send_here_exact(engine, &h.to, text, h.sender(), h.now)));
             match went {
-                Ok(Ok(_)) => Went::Sent,
-                Ok(Err(e)) if e.is::<WaitsOnItsUser>() || e.is::<send::SessionMoved>() => Went::Waits,
-                Ok(Err(e)) if e.is::<send::DeliveryUncertain>() => Went::Uncertain(format!("{e:#}")),
-                Ok(Err(e)) => Went::Failed(format!("{e:#}")),
+                Ok(res) => classify_send(res, |from, copy| crate::engine::escalates_permissions(&engine.board(), from, copy)),
                 Err(_) => Went::Failed("sending it stopped partway".into()),
             }
         },
@@ -847,7 +981,7 @@ fn send_due_with(
             Went::Sent => eprintln!("Sent {} the message held for it since {}.", h.to, h.at),
             Went::Failed(why) => eprintln!("Couldn't send {} the message held for it: {why}", h.to),
             Went::Uncertain(why) => eprintln!("Uncertain delivery for {}'s held message: {why}", h.to),
-            Went::Waits => {}
+            Went::Waits | Went::Moved { .. } => {}
         }
         if went == Went::Sent {
             sent_any = true;
@@ -1240,7 +1374,7 @@ mod tests {
         assert!(claimed.attempted && on_disk[0].attempted);
 
         // Releasing the claim fails to persist to disk.
-        let err = finish_claim_with(&mut out, &claimed.id, false, |_| anyhow::bail!("read-only fs")).unwrap_err();
+        let err = finish_claim_as_with(&mut out, &claimed.id, ClaimEnd::Release, NOW, |_| anyhow::bail!("read-only fs")).unwrap_err();
         assert!(!err.0);
         assert!(err.1.contains("requeueing") && err.1.contains("read-only fs"), "{}", err.1);
 
@@ -1304,7 +1438,7 @@ mod tests {
         drop(guard);
 
         // Uncertain ownership handoff (`Went::Uncertain`) removes the entry from `held-messages.json`
-        // with an uncertain-delivery notice so a restart never replays it alongside `hosted.json`.
+        // with an uncertain-delivery notice preserving the warning, and never retries.
         let mut out2 = Outbox::default();
         assert_eq!(out2.hold(held("rollback-failed msg", NOW)), Holding::Held);
         let due2 = out2.due(&idle, NOW + 1_000);
@@ -1313,6 +1447,88 @@ mod tests {
         assert!(!sent_any2);
         let guard2 = store2.lock().unwrap();
         assert!(guard2.held.iter().all(|h| h.to != TO), "uncertain entry must not remain retryable in outbox");
-        assert!(guard2.dropped.iter().any(|d| d.contains("Check")), "{:?}", guard2.dropped);
+        assert!(guard2.dropped.iter().any(|d| d.contains("rollback failed") && d.contains("Check")), "{:?}", guard2.dropped);
+    }
+
+    #[test]
+    fn late_hold_and_moved_outcome_reconcile_recipient_with_escalation_boundary() {
+        let safe_copy = "codex:codex:safe";
+        let bypass_copy = "codex:bypass:copy";
+
+        // Safe move completes before `hold` inserts: `hold` immediately retargets to `safe_copy`.
+        let mut safe_out = Outbox::default();
+        assert!(!safe_out.follow(TO, safe_copy, false, NOW));
+        assert_eq!(safe_out.hold(held("late after safe move", NOW + 1)), Holding::Held);
+        assert_eq!(safe_out.held.len(), 1);
+        assert_eq!(safe_out.held[0].to, safe_copy);
+
+        // Escalating move completes before `hold` inserts: untrusted `By::Agent` is rejected,
+        // while `By::Side` still retargets safely.
+        let mut esc_out = Outbox::default();
+        assert!(!esc_out.follow(TO, bypass_copy, true, NOW));
+        assert_eq!(esc_out.hold(held("late agent mail", NOW + 1)), Holding::DroppedOnEscalation);
+        assert!(esc_out.held.is_empty());
+        assert_eq!(esc_out.hold(Held { id: "side-1".into(), by: By::Side, from: Some("s1".into()), ..held("late side note", NOW + 2) }), Holding::Held);
+        assert_eq!(esc_out.held[0].to, bypass_copy);
+
+        // `Went::Moved` reconciles entries dispatched before `follow` ran: safe moves retarget and
+        // reset `attempted`, while escalating moves drop `By::Agent` with notice.
+        let idle = board(vec![session(TO, Status::Idle), session(safe_copy, Status::Idle), session(bypass_copy, Status::Idle)]);
+        let mut out_safe = Outbox::default();
+        assert_eq!(out_safe.hold(held("pre-move safe", NOW)), Holding::Held);
+        let due_safe = out_safe.due(&idle, NOW + 100);
+        out_safe.went(&due_safe[0].id, Went::Moved { from: TO.into(), copy: safe_copy.into(), escalates: false }, NOW + 200);
+        assert_eq!(out_safe.held.len(), 1);
+        assert_eq!(out_safe.held[0].to, safe_copy);
+        assert!(!out_safe.held[0].attempted);
+        assert_eq!(out_safe.due(&idle, NOW + 300).len(), 1);
+
+        let mut out_esc = Outbox::default();
+        assert_eq!(out_esc.hold(held("pre-move esc", NOW)), Holding::Held);
+        let due_esc = out_esc.due(&idle, NOW + 100);
+        out_esc.went(&due_esc[0].id, Went::Moved { from: TO.into(), copy: bypass_copy.into(), escalates: true }, NOW + 200);
+        assert!(out_esc.held.iter().all(|h| h.to != TO && h.to != bypass_copy));
+        assert!(out_esc.take_dropped().iter().any(|d| d.contains("bypass-permissions")));
+    }
+
+    #[test]
+    fn classify_send_preserves_uncertain_sent_warning_without_retry() {
+        let uncertain = crate::send::Sent {
+            uncertain: true,
+            ..crate::send::sent("Typed into terminal, unconfirmed whether it took.".into())
+        };
+        assert_eq!(
+            classify_send(Ok(uncertain), |_, _| false),
+            Went::Uncertain("Typed into terminal, unconfirmed whether it took.".into()),
+        );
+        assert_eq!(classify_send(Ok(crate::send::sent("Sent.".into())), |_, _| false), Went::Sent);
+        assert_eq!(
+            classify_send(Err(anyhow::Error::new(crate::send::DeliveryUncertain("host rollback failed".into()))), |_, _| false),
+            Went::Uncertain("host rollback failed".into()),
+        );
+        assert_eq!(
+            classify_send(
+                Err(anyhow::Error::new(crate::send::SessionMoved {
+                    from: TO.into(),
+                    to: "codex:codex:copy".into(),
+                    message: "moved".into(),
+                })),
+                |_, _| true,
+            ),
+            Went::Moved { from: TO.into(), copy: "codex:codex:copy".into(), escalates: true },
+        );
+
+        // `finish_claim_as` with `ClaimEnd::Uncertain` removes the entry and preserves the warning
+        // in both the notice and the Codealong message to the sender.
+        let mut out = Outbox::default();
+        assert_eq!(out.hold(held("claimed uncertain", NOW)), Holding::Held);
+        let claimed = out.claim(TO, "claimed uncertain@1800000000000").unwrap();
+        assert!(out.finish_claim_as(&claimed.id, ClaimEnd::Uncertain("Typed unconfirmed.".into()), NOW + 1_000));
+        assert!(out.held.iter().all(|h| h.to != TO));
+        let notices = out.take_dropped();
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("Typed unconfirmed.") && notices[0].contains("Check"), "{notices:?}");
+        let agent_notice = out.held.iter().find(|h| h.to == FROM && h.by == By::Codealong).expect("expected notice to sender");
+        assert!(agent_notice.text.contains("Typed unconfirmed."), "{}", agent_notice.text);
     }
 }

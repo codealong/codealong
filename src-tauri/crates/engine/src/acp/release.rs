@@ -15,16 +15,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use std::sync::atomic::Ordering;
-
 use anyhow::{bail, Result};
 use serde_json::json;
 
 use super::queue::QueueAuthor;
-use super::remember::{lock_turn_sync, note_queue_locked};
-use super::{
-    abandon_with, alive, begin, check_not_handing_over, handover, hosted_file_of, in_app, key_of, notify, options, queue, retire_if_stale, run_turn_loop, set, state, Agent, Change, Hosted, Remembered, State, TurnStart, HANDING_OVER, REQUEST_TIMEOUT, WHAT,
-};
+use super::remember::lock_turn_sync;
+use super::{alive, check_not_handing_over, hosted_file_of, key_of, notify, retire_if_stale, send_or_carry_on, set, state, Agent, CarriedOn, Change, Hosted, Remembered, State, REQUEST_TIMEOUT, WHAT};
+use crate::config::AccountCfg;
 use crate::model::Harness;
 use crate::store;
 
@@ -65,76 +62,14 @@ pub fn is_live(key: &str) -> bool {
 }
 
 /// Sends `text` to `key` ONLY if `key` is currently loaded in a live, writable ACP adapter —
-/// binding turn launch directly to that leased adapter under `state()` so a session whose adapter
-/// exited between an earlier liveness check and fallback dispatch is NEVER reloaded or restarted.
-/// Returns `Ok(None)` when the session is stopped, unloaded, or its adapter is no longer writable.
-pub fn send_live(key: &str, text: &str, author: Option<QueueAuthor>) -> Result<Option<crate::send::Sent>> {
-    in_app()?;
-    let (ag, id, was, turn) = loop {
-        let sync = lock_turn_sync();
-        let outcome = {
-            let mut st = state();
-            let Some(account) = st.sessions.get(key).map(|h| h.account.clone()) else {
-                return Ok(None);
-            };
-            if HANDING_OVER.load(Ordering::SeqCst) || handover::is_handing_over_account(&account) {
-                bail!("Codealong is updating its server.");
-            }
-            if !alive(&st, &account) {
-                return Ok(None);
-            }
-            let ag = st.agents.get(&account).filter(|a| a.client.is_writable()).map(Agent::lease);
-            let Some(ag) = ag else {
-                return Ok(None);
-            };
-            let Some(h) = st.sessions.get_mut(key) else {
-                return Ok(None);
-            };
-            if !h.loaded || h.deleting {
-                return Ok(None);
-            }
-            if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
-                return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
-            }
-            if h.running || h.cancelling > 0 {
-                None
-            } else {
-                let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
-                let carried_switch_err = h.turn_switch_err.take();
-                (h.inherited_switch, h.inherited_applying, h.switch_worker, h.dispatch_idle) = ((h.pending_model.take(), h.pending_effort.take()), false, false, false);
-                let turn = begin(h);
-                h.turn_switch_err = carried_switch_err;
-                Some((ag, h.id.clone(), was, turn))
-            }
-        };
-        if let Some((ag, id, was, turn)) = outcome {
-            note_queue_locked(&sync, key);
-            break (ag, id, was, turn);
-        }
-        if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, None)? {
-            drop(sync);
-            notify(Change::Board);
-            return Ok(Some(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) }));
-        }
-    };
-    notify(Change::Board);
-    match queue::seed_starting_prompt(key, &turn, text, author, true) {
-        Ok(true) => {}
-        Ok(false) => {
-            let account = ag.account.clone();
-            drop(ag);
-            retire_if_stale(&account);
-            bail!("Stopped before it was sent.");
-        }
-        Err(e) => {
-            abandon_with(key, &turn, was, None, &e);
-            drop(ag);
-            return Err(e);
-        }
+/// sharing `send_or_carry_on`'s queue, turn-start, and rollback transitions while binding turn
+/// launch directly to the leased writable adapter under `state()` so a stopped session is NEVER
+/// reloaded or restarted. Returns `Ok(None)` when stopped, unloaded, or unwritable.
+pub fn send_live(a: &AccountCfg, key: &str, text: &str, author: Option<QueueAuthor>) -> Result<Option<crate::send::Sent>> {
+    match send_or_carry_on(a, key, text, None, author, None, None, true)? {
+        Some(CarriedOn::Sent(s)) => Ok(Some(s)),
+        _ => Ok(None),
     }
-    options::apply_inherited_before_prompt(&ag, key, &id, &turn);
-    run_turn_loop(ag.into_arc(), key.to_string(), Some(TurnStart::Prompt(text.to_string(), author, turn)));
-    Ok(Some(crate::send::sent("Sent.".into())))
 }
 
 /// Whether `key` is held by an alive ACP adapter whose `session/close` frees its per-session
