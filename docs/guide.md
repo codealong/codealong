@@ -4921,8 +4921,8 @@ command. An agent sees a server that came or went in its next session; `codealon
 `codealong browser mcp` is an MCP server for any harness's MCP settings (`"command": "codealong",
 "args": ["browser", "mcp"]`), which the setting writes for you. It runs chrome-devtools-mcp (by
 `npx`, at the version this build was checked against; `npx` from the agent's PATH, or else from
-your login shell's, so a Node.js from fnm or nvm is found by an agent in an app opened from the
-Dock too) connected to the Chrome you have open, with
+the PATH your shell has in a terminal, your .zshrc read, so a Node.js from fnm or nvm is found by an
+agent in an app opened from the Dock too) connected to the Chrome you have open, with
 its sign-ins: turn on remote debugging at
 `chrome://inspect/#remote-debugging`, and allow the connection when Chrome asks. It reaches Chrome's
 default profile only, opens its pages in the background, and leaves chrome-devtools-mcp's usage
