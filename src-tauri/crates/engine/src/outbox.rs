@@ -87,6 +87,11 @@ pub struct Held {
     /// Not tried again before this (ms).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub next_at: i64,
+    /// Delivery was started before the last save: if the server stops or fails to persist cleanup
+    /// after sending, the next server sees this and drops it with a notice rather than sending it
+    /// a second time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub attempted: bool,
 }
 
 fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
@@ -134,6 +139,17 @@ pub enum Went {
     Failed(String),
 }
 
+/// Outcome of discarding a held message (`Outbox::discard`).
+#[derive(Debug, PartialEq)]
+pub enum Discard {
+    /// Removed from the outbox at its former index.
+    Removed(Held),
+    /// Currently in flight and could not be discarded (it may still go or return to the queue).
+    Sending,
+    /// No held message with that id was waiting for this session.
+    Missing,
+}
+
 /// The messages held for sessions, and which of them a send has now.
 #[derive(Debug, Default)]
 pub struct Outbox {
@@ -145,7 +161,19 @@ pub struct Outbox {
 
 impl Outbox {
     fn new(held: Vec<Held>) -> Outbox {
-        Outbox { held, ..Outbox::default() }
+        Self::new_at(held, crate::util::now_ms())
+    }
+
+    /// Loads persisted held messages at `now` (ms): any entry marked `attempted` was mid-delivery
+    /// when the previous server stopped or failed to save cleanup, so it is dropped with a notice
+    /// rather than sent a second time.
+    pub fn new_at(held: Vec<Held>, now: i64) -> Outbox {
+        let (attempted, kept): (Vec<Held>, Vec<Held>) = held.into_iter().partition(|h| h.attempted);
+        let mut out = Outbox { held: kept, ..Outbox::default() };
+        for h in &attempted {
+            out.dropped(h, "it was already being sent when the previous server stopped or couldn't save, so Codealong didn't send it a second time", now);
+        }
+        out
     }
 
     /// Holds `h` for its session, after the ones held for it already.
@@ -209,9 +237,12 @@ impl Outbox {
             Went::Sent => {
                 self.held.remove(i);
             }
-            Went::Waits => {}
+            Went::Waits => {
+                self.held[i].attempted = false;
+            }
             Went::Failed(why) => {
                 let h = &mut self.held[i];
+                h.attempted = false;
                 h.failures += 1;
                 if h.failures < TRIES {
                     h.next_at = now + crate::automate::RetryBackoff::delay_ms(h.failures, RETRY_MS, None);
@@ -239,7 +270,7 @@ impl Outbox {
         let (By::Agent, Some(from)) = (&h.by, &h.from) else { return };
         let said = crate::util::clip(&h.text, 300);
         let text = format!("Your message to {to} ({}), sent {ago} while it waited on its user to answer a prompt, wasn't sent: {why}. It began: “{said}”", h.to);
-        self.held.push(Held { id: next_id(now), to: from.clone(), title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0 });
+        self.held.push(Held { id: next_id(now), to: from.clone(), title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false });
     }
 
     /// What was dropped since it was last asked, a sentence each.
@@ -283,9 +314,21 @@ impl Outbox {
         changed
     }
 
-    /// How many held messages wait for `key`, excluding ones currently mid-send.
-    pub fn count_for(&self, key: &str) -> u32 {
-        self.held.iter().filter(|h| h.to == key && !self.sending.contains(&h.id)).count() as u32
+    /// Fingerprint of the held messages waiting for `key` (excluding ones currently mid-send):
+    /// changes whenever entries are added, discarded, reordered, or replaced at the same count.
+    pub fn stamp_for(&self, key: &str) -> Option<String> {
+        let mut count = 0u32;
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for h in self.held.iter().filter(|h| h.to == key && !self.sending.contains(&h.id)) {
+            count += 1;
+            for b in h.id.as_bytes() {
+                hash ^= u64::from(*b);
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            hash ^= 0xff;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        (count > 0).then(|| format!("{count}:{hash:016x}"))
     }
 
     /// The held messages waiting for `key`, in the order they'll go, formatted for `Pending::held`.
@@ -320,27 +363,43 @@ impl Outbox {
             .collect()
     }
 
-    /// Removes held message `id` for `key` if it isn't currently mid-send.
-    pub fn discard(&mut self, key: &str, id: &str) -> Option<Held> {
+    /// Removes held message `id` for `key` if it isn't currently mid-send, returning its former
+    /// index so a failed persistence write can restore it in its original delivery order.
+    pub fn discard_at(&mut self, key: &str, id: &str) -> Result<(usize, Held), Discard> {
+        let Some(i) = self.held.iter().position(|h| h.to == key && h.id == id) else {
+            return Err(Discard::Missing);
+        };
         if self.sending.contains(id) {
-            return None;
+            return Err(Discard::Sending);
         }
-        let i = self.held.iter().position(|h| h.to == key && h.id == id)?;
-        Some(self.held.remove(i))
+        Ok((i, self.held.remove(i)))
+    }
+
+    /// Marks `id` as attempted just before delivering it.
+    pub fn mark_attempted(&mut self, id: &str) -> bool {
+        if let Some(h) = self.held.iter_mut().find(|h| h.id == id) {
+            h.attempted = true;
+            return true;
+        }
+        false
     }
 
     /// Claims held message `id` for `key` while it's being delivered as a question answer, marking
-    /// it in `sending` so the background outbox loop won't double-deliver it when the question clears.
+    /// it in `sending` and `attempted` so neither the background loop nor a post-crash restart can
+    /// double-deliver it.
     pub fn claim(&mut self, key: &str, id: &str) -> Option<Held> {
         if self.sending.contains(id) {
             return None;
         }
-        let h = self.held.iter().find(|h| h.to == key && h.id == id)?.clone();
+        let h = self.held.iter_mut().find(|h| h.to == key && h.id == id)?;
+        h.attempted = true;
+        let out = h.clone();
         self.sending.insert(id.to_string());
-        Some(h)
+        Some(out)
     }
 
-    /// Finishes a claimed delivery: clears `sending` and removes the message when `remove` is true.
+    /// Finishes a claimed delivery: clears `sending`, removes the message when `remove` is true,
+    /// or clears `attempted` when `remove` is false so it remains deliverable later.
     pub fn finish_claim(&mut self, id: &str, remove: bool) -> bool {
         self.sending.remove(id);
         if remove {
@@ -348,6 +407,10 @@ impl Outbox {
                 self.held.remove(i);
                 return true;
             }
+            return false;
+        }
+        if let Some(h) = self.held.iter_mut().find(|h| h.id == id) {
+            h.attempted = false;
         }
         false
     }
@@ -404,7 +467,14 @@ fn save(out: &Outbox) -> Result<()> {
 /// `publish`), while a failed send waits to be tried again or a message to be dropped. What a
 /// server before it held is read now, to go as the first boards allow.
 pub fn start(engine: Handle) {
-    let n = outbox().lock().map(|o| o.held.len()).unwrap_or_default();
+    let n = {
+        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
+        if !out.dropped.is_empty() {
+            let _ = save(&out);
+            report(&engine, &mut out, false);
+        }
+        out.held.len()
+    };
     if n > 0 {
         eprintln!("Holding {n} message(s) for sessions that waited on their user, from before this server started.");
     }
@@ -427,14 +497,14 @@ pub fn start(engine: Handle) {
     }
 }
 
-/// Lays the held-message count onto `s` so windows refresh `session_pending` when a held message
-/// arrives or clears for `s`.
+/// Lays the held-message fingerprint onto `s` so windows refresh `session_pending` whenever
+/// held messages for `s` are added, removed, reordered, or replaced.
 pub fn overlay(s: &mut crate::model::Session) {
     if !RUNS.load(Ordering::SeqCst) {
         return;
     }
     if let Ok(out) = outbox().lock() {
-        s.held_messages = out.count_for(&s.key);
+        s.held_stamp = out.stamp_for(&s.key);
     }
 }
 
@@ -447,50 +517,63 @@ pub fn held_for(board: &Board, key: &str) -> Vec<codealong_peer::api::HeldMessag
 }
 
 /// Discards held message `id` for `key`, persists `held-messages.json`, and notifies the engine.
-pub fn discard(engine: &Handle, key: &str, id: &str) -> Result<Option<Held>> {
+/// Restores the message at its original index if persistence fails so delivery order is preserved.
+pub fn discard(engine: &Handle, key: &str, id: &str) -> Result<Discard> {
+    if !RUNS.load(Ordering::SeqCst) {
+        return Ok(Discard::Missing);
+    }
+    let result = {
+        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
+        match out.discard_at(key, id) {
+            Ok((idx, removed)) => {
+                if let Err(e) = save(&out) {
+                    out.held.insert(idx, removed);
+                    return Err(e);
+                }
+                Discard::Removed(removed)
+            }
+            Err(status) => status,
+        }
+    };
+    if matches!(result, Discard::Removed(_)) {
+        engine.hosted_changed();
+    }
+    Ok(result)
+}
+
+/// Claims held message `id` for `key` while delivering it as the answer to an open question,
+/// persisting `attempted: true` before delivery so a restart after a failed post-delivery save
+/// never sends it a second time.
+pub fn claim(key: &str, id: &str) -> Result<Option<Held>> {
     if !RUNS.load(Ordering::SeqCst) {
         return Ok(None);
     }
-    let removed = {
-        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
-        let removed = out.discard(key, id);
-        if removed.is_some() {
-            if let Err(e) = save(&out) {
-                if let Some(h) = removed {
-                    out.held.push(h);
-                }
-                return Err(e);
-            }
-        }
-        removed
+    let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(h) = out.claim(key, id) else {
+        return Ok(None);
     };
-    if removed.is_some() {
-        engine.hosted_changed();
+    if let Err(e) = save(&out) {
+        out.finish_claim(id, false);
+        return Err(e);
     }
-    Ok(removed)
+    Ok(Some(h))
 }
 
-/// Claims held message `id` for `key` while delivering it as the answer to an open question.
-pub fn claim(key: &str, id: &str) -> Option<Held> {
-    if !RUNS.load(Ordering::SeqCst) {
-        return None;
-    }
-    outbox().lock().unwrap_or_else(|e| e.into_inner()).claim(key, id)
-}
-
-/// Completes a claimed held-message delivery, removing it and persisting on success.
+/// Completes a claimed held-message delivery, persisting the removal or restored state and
+/// surfacing cleanup persistence failure as a `Trouble::HeldMessages` notice.
 pub fn finish_claim(engine: &Handle, id: &str, remove: bool) {
     if !RUNS.load(Ordering::SeqCst) {
         return;
     }
-    let removed = {
+    let (removed, save_err) = {
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
         let removed = out.finish_claim(id, remove);
-        if removed {
-            let _ = save(&out);
-        }
-        removed
+        let save_err = save(&out).err().map(|e| format!("Couldn't update held-messages.json after delivering a held message: {e:#}"));
+        (removed, save_err)
     };
+    if let Some(why) = save_err {
+        engine.went(Trouble::HeldMessages, Err(why));
+    }
     if removed {
         engine.hosted_changed();
     }
@@ -527,10 +610,12 @@ pub fn send_or_hold(engine: &Handle, key: &str, text: &str, sender: Sender, now:
     };
     let sent = send::send_here(engine, key, text, sender, now);
     let (Some(by), true, Err(e)) = (by, RUNS.load(Ordering::SeqCst), &sent) else { return sent };
-    let Some(title) = e.downcast_ref::<WaitsOnItsUser>().map(|w| w.title.clone()) else { return sent };
+    let Some(waits) = e.downcast_ref::<WaitsOnItsUser>() else { return sent };
+    let title = waits.title.clone();
+    let to = if waits.to.is_empty() { key.to_string() } else { waits.to.clone() };
     let at = crate::util::now_ms();
     let told = sender_told(&by, &from);
-    let h = Held { id: next_id(at), to: key.to_string(), title: title.clone(), by, from, text: text.to_string(), now, fyi, at, failures: 0, next_at: 0 };
+    let h = Held { id: next_id(at), to: to.clone(), title: title.clone(), by, from, text: text.to_string(), now, fyi, at, failures: 0, next_at: 0, attempted: false };
     let holding = {
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
         let holding = out.hold(h);
@@ -540,7 +625,7 @@ pub fn send_or_hold(engine: &Handle, key: &str, text: &str, sender: Sender, now:
                 out.held.pop();
                 anyhow::bail!("{} is waiting on its user to answer a prompt, and Codealong couldn't keep your message to send later ({e:#}), so nothing was sent. Try again once they have.", quoted(&title));
             }
-            eprintln!("Holding a message for {key} until its user answers the prompt it waits on.");
+            eprintln!("Holding a message for {to} until its user answers the prompt it waits on.");
         }
         holding
     };
@@ -633,6 +718,12 @@ fn send_now(engine: &Handle, due: Vec<Held>) {
             outbox().lock().unwrap_or_else(|e| e.into_inner()).went(&h.id, Went::Waits, crate::util::now_ms());
             continue;
         }
+        {
+            let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
+            if out.mark_attempted(&h.id) {
+                let _ = save(&out);
+            }
+        }
         let now = crate::util::now_ms();
         let text = h.text_at(now);
         // One that falls over counts as failed, so it isn't left as being sent for good.
@@ -655,7 +746,9 @@ fn send_now(engine: &Handle, due: Vec<Held>) {
         }
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
         out.went(&h.id, went, crate::util::now_ms());
-        let _ = save(&out);
+        if let Err(e) = save(&out) {
+            out.dropped.push(format!("Couldn't update held-messages.json after handling a held message: {e:#}."));
+        }
     }
     let changed = {
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
@@ -686,7 +779,7 @@ mod tests {
     }
 
     fn held(text: &str, at: i64) -> Held {
-        Held { id: format!("{text}@{at}"), to: TO.into(), title: "Fix the build".into(), by: By::Agent, from: Some(FROM.into()), text: text.into(), now: false, fyi: false, at, failures: 0, next_at: 0 }
+        Held { id: format!("{text}@{at}"), to: TO.into(), title: "Fix the build".into(), by: By::Agent, from: Some(FROM.into()), text: text.into(), now: false, fyi: false, at, failures: 0, next_at: 0, attempted: false }
     }
 
     fn ids(due: &[Held]) -> Vec<&str> {
@@ -896,44 +989,92 @@ mod tests {
     #[test]
     fn held_messages_list_discard_and_claim_prevent_double_delivery() {
         let mut out = Outbox::default();
-        let helper = Session { title: "Security review".into(), ..session(FROM, Status::Idle) };
+        let helper = Session { title: "Release helper".into(), ..session(FROM, Status::Idle) };
         let b = board(vec![session(TO, Status::Needs), helper]);
-        assert_eq!(out.hold(held("Use rationale only", NOW)), Holding::Held);
+        assert_eq!(out.hold(held("Use canary rollout first", NOW)), Holding::Held);
         assert_eq!(out.hold(Held { id: "side-1".into(), by: By::Side, from: Some("s-42".into()), ..held("Side note", NOW + 1) }), Holding::Held);
         assert_eq!(out.hold(Held { id: "ca-1".into(), by: By::Codealong, from: None, ..held("Notice", NOW + 2) }), Holding::Held);
 
-        assert_eq!(out.count_for(TO), 3);
+        let initial_stamp = out.stamp_for(TO).unwrap();
         let listed = out.for_session(&b, TO);
         assert_eq!(listed.len(), 3);
-        assert_eq!((listed[0].from.as_str(), listed[0].from_key.as_deref(), listed[0].from_side.as_deref()), ("Security review", Some(FROM), None));
+        assert_eq!((listed[0].from.as_str(), listed[0].from_key.as_deref(), listed[0].from_side.as_deref()), ("Release helper", Some(FROM), None));
         assert_eq!((listed[1].from.as_str(), listed[1].from_key.as_deref(), listed[1].from_side.as_deref()), ("Side conversation", None, Some("s-42")));
         assert_eq!((listed[2].from.as_str(), listed[2].from_key.as_deref(), listed[2].from_side.as_deref()), ("Codealong", None, None));
 
-        // Claiming marks it in `sending`, hiding it from `count_for`, `for_session`, `due`, and `discard`.
+        // Claiming marks it in `sending` and `attempted`, hiding it from `stamp_for`,
+        // `for_session`, `due`, and distinguishing `Discard::Sending` from `Discard::Missing`.
         let first_id = listed[0].id.clone();
         let claimed = out.claim(TO, &first_id).unwrap();
-        assert_eq!(claimed.text, "Use rationale only");
-        assert_eq!(out.count_for(TO), 2);
+        assert_eq!(claimed.text, "Use canary rollout first");
+        assert!(claimed.attempted);
+        assert_ne!(out.stamp_for(TO).as_deref(), Some(initial_stamp.as_str()));
         assert!(out.for_session(&b, TO).iter().all(|m| m.id != first_id));
-        assert!(out.discard(TO, &first_id).is_none());
+        assert_eq!(out.discard_at(TO, &first_id), Err(Discard::Sending));
         let idle = board(vec![session(TO, Status::Idle)]);
         assert!(out.due(&idle, NOW + 60_000).is_empty(), "claimed message blocks later ones from racing ahead");
 
-        // Releasing a failed claim restores it so nothing is lost.
+        // Releasing a failed or timed-out claim restores `attempted = false` so the original entry
+        // survives and is subsequently delivered once when the session clears.
         assert!(!out.finish_claim(&first_id, false));
-        assert_eq!(out.count_for(TO), 3);
+        assert_eq!(out.stamp_for(TO).as_deref(), Some(initial_stamp.as_str()));
+        assert!(!out.held.iter().find(|h| h.id == first_id).unwrap().attempted);
+        let due_after_release = out.due(&idle, NOW + 61_000);
+        assert_eq!(due_after_release[0].id, first_id);
+        for h in &due_after_release {
+            out.went(&h.id, Went::Waits, NOW + 62_000);
+        }
 
         // Claiming and finishing with `remove: true` removes it cleanly.
         assert!(out.claim(TO, &first_id).is_some());
         assert!(out.finish_claim(&first_id, true));
-        assert_eq!(out.count_for(TO), 2);
+        assert_eq!(out.for_session(&b, TO).len(), 2);
         assert!(out.for_session(&b, TO).iter().all(|m| m.id != first_id));
 
-        // Discarding removes an unclaimed message and ignores wrong session/id.
-        assert!(out.discard("other", "side-1").is_none());
-        assert!(out.discard(TO, "missing").is_none());
-        let removed = out.discard(TO, "side-1").unwrap();
+        // Discarding distinguishes wrong session/missing from an active send.
+        assert_eq!(out.discard_at("other", "side-1"), Err(Discard::Missing));
+        assert_eq!(out.discard_at(TO, "missing"), Err(Discard::Missing));
+        let Ok((_, removed)) = out.discard_at(TO, "side-1") else { panic!("expected Removed") };
         assert_eq!(removed.text, "Side note");
-        assert_eq!(out.count_for(TO), 1);
+        assert_eq!(out.for_session(&b, TO).len(), 1);
+    }
+
+    #[test]
+    fn stamp_changes_on_same_count_replacement_and_failed_discard_preserves_order() {
+        let mut out = Outbox::default();
+        assert_eq!(out.hold(held("first", NOW)), Holding::Held);
+        let stamp_a = out.stamp_for(TO).unwrap();
+        assert!(out.discard_at(TO, "first@1800000000000").is_ok());
+        assert_eq!(out.hold(held("second", NOW + 1)), Holding::Held);
+        let stamp_b = out.stamp_for(TO).unwrap();
+        assert_ne!(stamp_a, stamp_b, "same-count replacement must change held_stamp");
+
+        // Restoring a failed discard at its original index keeps FIFO delivery order intact.
+        assert_eq!(out.hold(held("third", NOW + 2)), Holding::Held);
+        let (idx, removed) = out.discard_at(TO, "second@1800000000001").unwrap();
+        assert_eq!(idx, 0);
+        out.held.insert(idx, removed);
+        assert_eq!(out.held.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(), vec!["second", "third"]);
+    }
+
+    #[test]
+    fn restart_drops_attempted_entries_instead_of_double_delivering_after_failed_save() {
+        let mut out = Outbox::default();
+        assert_eq!(out.hold(held("already delivered", NOW)), Holding::Held);
+        assert_eq!(out.hold(held("still queued", NOW + 1)), Holding::Held);
+        assert!(out.claim(TO, "already delivered@1800000000000").is_some());
+
+        // Simulate a crash or failed save after delivery: disk still has both entries, with the
+        // first marked `attempted: true`.
+        let persisted: Vec<Held> = serde_json::from_str(&serde_json::to_string(&out.held).unwrap()).unwrap();
+        let mut recovered = Outbox::new_at(persisted, NOW + 10_000);
+        let dropped = recovered.take_dropped();
+        assert_eq!(dropped.len(), 1);
+        assert!(dropped[0].contains("already being sent"), "{dropped:?}");
+        // Only the unattempted queued entry remains deliverable for `TO` (plus the Codealong notice
+        // to `FROM`).
+        let idle = board(vec![session(TO, Status::Idle), session(FROM, Status::Idle)]);
+        let to_due: Vec<String> = recovered.due(&idle, NOW + 10_000).into_iter().filter(|h| h.to == TO).map(|h| h.text).collect();
+        assert_eq!(to_due, vec!["still queued"]);
     }
 }

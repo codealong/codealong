@@ -888,6 +888,9 @@ fn steer_direct(key: &str, text: &str, author: Option<QueueAuthor>, require_prom
         let Some(account) = st.sessions.get(key).map(|h| h.account.clone()) else { return Ok(None) };
         let ag = st.agents.get(&account).cloned();
         let Some(h) = st.sessions.get_mut(key) else { return Ok(None) };
+        if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
+            return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
+        }
         if !can_steer_hosted(h, ag.as_deref(), require_prompt_required) {
             return Ok(None);
         }

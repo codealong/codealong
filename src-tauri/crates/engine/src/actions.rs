@@ -290,8 +290,8 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_CANCEL, here: cancel, ..ANY },
     Request { name: api::SESSION_STEER, here: steer, ..ANY },
     Request { name: api::SESSION_UNQUEUE, here: unqueue, ..ANY },
-    Request { name: api::SESSION_DISCARD_HELD, here: discard_held, command: in_windows, ..ANY },
-    Request { name: api::SESSION_USE_HELD, here: use_held, command: in_windows, ..ANY },
+    Request { name: api::SESSION_DISCARD_HELD, here: discard_held, command: held_is_its_users, ..ANY },
+    Request { name: api::SESSION_USE_HELD, here: use_held, command: held_is_its_users, ..ANY },
     Request { name: api::SESSION_ACK_RETURNED, here: ack_returned, ..ANY },
     Request { name: api::SESSION_TASK_OUTPUT, here: task_output, ..ANY },
     Request { name: api::SESSION_TASK_STOP, here: task_stop, ..ANY },
@@ -474,6 +474,10 @@ fn side_in_windows(_: &Value) -> Result<(), String> {
 
 fn move_in_windows(_: &Value) -> Result<(), String> {
     Err("A session is moved to another account or folder in Codealong's windows.".into())
+}
+
+fn held_is_its_users(_: &Value) -> Result<(), String> {
+    Err("Held messages are for the session's user to answer or discard, in Codealong's windows.".into())
 }
 
 /// Mark as done's helpers as `device` knows them (`params::Done`'s `end_helpers` and
@@ -1874,14 +1878,15 @@ mod tests {
 
     #[test]
     fn answerable_question_guard_and_held_actions_are_user_only() {
-        use codealong_peer::api::{MoveAsk, Pending, Question, TerminalRun};
+        use codealong_peer::api::{FormField, MoveAsk, Pending, Question, TerminalRun};
 
         let q = Question { question: "Pick one".into(), header: None, options: Vec::new(), multi_select: false, form: None };
         let ok = Pending { id: "ask-1".into(), questions: vec![q.clone()], ..Pending::default() };
         assert!(prompts::is_answerable_question(&ok));
 
-        // Non-questions, unanswerable questions, harness dialogs, and exit prompts must never be
-        // auto-resolved by a side conversation or "Use as answer".
+        // Non-questions, unanswerable questions, choices-only consent forms, harness dialogs, and
+        // exit prompts must never be auto-resolved by a side conversation or "Use as answer".
+        let consent = Question { form: Some(FormField { choices_only: true, ..Default::default() }), ..q };
         for blocked in [
             Pending { id: "ask-2".into(), ..Pending::default() },
             Pending { cannot: Some("Open terminal".into()), ..ok.clone() },
@@ -1889,27 +1894,31 @@ mod tests {
             Pending { dialog: true, ..ok.clone() },
             Pending { plan: true, ..ok.clone() },
             Pending { message: true, ..ok.clone() },
+            Pending { questions: vec![consent], ..ok.clone() },
             Pending { terminal: Some(TerminalRun { app: "Rex".into(), cwd: "/tmp".into() }), ..ok.clone() },
             Pending { move_to: Some(MoveAsk { account: "work".into(), harness: "Claude Code".into(), mcp: None, escalates: false, native: true }), ..ok.clone() },
         ] {
             assert!(!prompts::is_answerable_question(&blocked), "should reject {blocked:?}");
         }
 
-        // Held-message discard and use-as-answer are window/phone actions, never CLI agent actions.
-        assert!(command_may_ask(api::SESSION_DISCARD_HELD, &json!({ "id": "h1" })).is_err());
-        assert!(command_may_ask(api::SESSION_USE_HELD, &json!({ "pendingId": "ask-1", "heldId": "h1" })).is_err());
+        // Held-message discard and use-as-answer are window/phone actions with a specific refusal.
+        let discard_err = command_may_ask(api::SESSION_DISCARD_HELD, &json!({ "id": "h1" })).unwrap_err();
+        assert!(discard_err.contains("Held messages are for the session's user"), "{discard_err}");
+        let use_err = command_may_ask(api::SESSION_USE_HELD, &json!({ "pendingId": "ask-1", "heldId": "h1" })).unwrap_err();
+        assert!(use_err.contains("Held messages are for the session's user"), "{use_err}");
     }
 
     #[test]
-    fn side_message_auto_resolves_open_questions_but_leaves_approvals_and_agents_alone() {
+    fn side_message_auto_resolves_matching_question_only_and_guards_consent_and_stale_ids() {
         use codealong_peer::api::{Pending, Question};
         use crate::model::{Board, Need, Session, Status};
+        use prompts::QuestionDelivery;
 
-        let s = Session { title: "Mortenson email".into(), live: true, status: Status::Needs, need: Some(Need::Question), ..crate::fixtures::session("claude:work:m1") };
+        let s = Session { title: "Northwind deploy plan".into(), live: true, status: Status::Needs, need: Some(Need::Question), ..crate::fixtures::session("claude:work:m1") };
         let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![s.clone()])], ..Board::default() };
         let cfg = config::Config::default();
         let origins = crate::origins::Store::default();
-        let q = Question { question: "Commit to upgrade?".into(), header: Some("DLP".into()), options: Vec::new(), multi_select: false, form: None };
+        let q = Question { question: "Roll out to canary first?".into(), header: Some("Deploy".into()), options: Vec::new(), multi_select: false, form: None };
         let open_q = Pending { id: "ask-q1".into(), questions: vec![q], ..Pending::default() };
         let approval = Pending { id: "ask-a1".into(), label: "Bash · rm".into(), ..Pending::default() };
 
@@ -1919,9 +1928,11 @@ mod tests {
             &cfg,
             &origins,
             &s.key,
-            "Rationale only",
+            "Canary first",
             &send::Sender::Agent(Some("claude:work:other".into())),
+            Some("ask-q1"),
             |_, _| Ok(Some(open_q.clone())),
+            |_, _| true,
             |_, _, _, _, _| panic!("agent must not auto-answer"),
         )
         .unwrap();
@@ -1934,35 +1945,92 @@ mod tests {
             &cfg,
             &origins,
             &s.key,
-            "Rationale only",
+            "Canary first",
             &side,
+            Some("ask-a1"),
             |_, _| Ok(Some(approval)),
+            |_, _| true,
             |_, _, _, _, _| panic!("side must not auto-answer tool approval"),
         )
         .unwrap();
         assert!(on_approval.is_none());
 
-        // Side messages on an open question resolve it directly with the side byline.
+        // If the user already answered question A and the agent moved on to ask question B, a
+        // side message meant for A (or sent when no question was open) must NOT resolve B.
+        for stale in [Some("ask-old"), None] {
+            let skipped = prompts::answer_question_from_side_with(
+                &board,
+                &cfg,
+                &origins,
+                &s.key,
+                "Canary first",
+                &side,
+                stale,
+                |_, _| Ok(Some(open_q.clone())),
+                |_, _| true,
+                |_, _, _, _, _| panic!("stale or unprompted side message must not answer a newer question"),
+            )
+            .unwrap();
+            assert!(skipped.is_none(), "expected None for intended={stale:?}");
+        }
+
+        // If a hosted form rejects free-text saying (e.g. fallback-model consent / MCP form),
+        // leave it open so the message is held rather than declining the form.
+        let skipped_form = prompts::answer_question_from_side_with(
+            &board,
+            &cfg,
+            &origins,
+            &s.key,
+            "Canary first",
+            &side,
+            Some("ask-q1"),
+            |_, _| Ok(Some(open_q.clone())),
+            |_, _| false,
+            |_, _, _, _, _| panic!("choices-only / MCP form must not be declined"),
+        )
+        .unwrap();
+        assert!(skipped_form.is_none());
+
+        // Side messages matching the open question ID resolve it directly with the side byline.
         let mut delivered = None;
         let sent = prompts::answer_question_from_side_with(
             &board,
             &cfg,
             &origins,
             &s.key,
-            "Use rationale only for items 11 and 12.",
+            "Use canary rollout first for the release.",
             &side,
-            |_, _| Ok(Some(open_q)),
+            Some("ask-q1"),
+            |_, _| Ok(Some(open_q.clone())),
+            |_, _| true,
             |target, pending_id, raw, formatted, sender| {
                 delivered = Some((target.to_string(), pending_id.to_string(), raw.to_string(), formatted.to_string(), sender));
-                Ok("Answered.".into())
+                Ok(QuestionDelivery::Delivered("Answered.".into()))
             },
         )
         .unwrap()
-        .expect("should resolve open question");
-        assert_eq!(sent.message, "Sent to “Mortenson email”, answering its open question.");
+        .expect("should resolve matching open question");
+        assert_eq!(sent.message, "Sent to “Northwind deploy plan”, answering its open question.");
         let (target, pid, raw, formatted, got_sender) = delivered.unwrap();
-        assert_eq!((target.as_str(), pid.as_str(), raw.as_str(), got_sender), (s.key.as_str(), "ask-q1", "Use rationale only for items 11 and 12.", side));
-        assert_eq!(send::from_an_agent(&formatted), Some("Use rationale only for items 11 and 12."));
+        assert_eq!((target.as_str(), pid.as_str(), raw.as_str(), got_sender), (s.key.as_str(), "ask-q1", "Use canary rollout first for the release.", side.clone()));
+        assert_eq!(send::from_an_agent(&formatted), Some("Use canary rollout first for the release."));
         assert_eq!(send::sender_side_of(&formatted), Some("side-99"));
+
+        // When post-Escape wait times out and the message stays held, report that honestly.
+        let still_held = prompts::answer_question_from_side_with(
+            &board,
+            &cfg,
+            &origins,
+            &s.key,
+            "Use canary rollout first for the release.",
+            &side,
+            Some("ask-q1"),
+            |_, _| Ok(Some(open_q)),
+            |_, _| true,
+            |_, _, _, _, _| Ok(QuestionDelivery::StillHeld),
+        )
+        .unwrap()
+        .expect("should report held fallback");
+        assert!(still_held.message.contains("your message is held"), "{}", still_held.message);
     }
 }

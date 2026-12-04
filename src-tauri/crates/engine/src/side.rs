@@ -169,8 +169,12 @@ struct Open {
     /// The session's title, for the record.
     title: String,
     started_at: i64,
-    /// What was asked while it was answering, in order: the turns after the one it's on.
-    queue: VecDeque<String>,
+    /// What was asked while it was answering, in order: the turns after the one it's on, paired
+    /// with the open question id (if any) on the main session when that turn was submitted.
+    queue: VecDeque<(String, Option<String>)>,
+    /// The open answerable question id on the main session when the currently running turn was
+    /// asked, so a side reply meant for question A never resolves a newer question B.
+    pending_id: Option<String>,
     proc: Option<Proc>,
     used: Instant,
     /// When it finished what it was asked (`finished`), for its session to wait on you for, until
@@ -391,17 +395,34 @@ pub fn sent_by_copy(key: &str, secret: &str) -> Option<String> {
     st.open.get(key).into_iter().chain(&st.closing).find(|o| o.side.key == key && o.proc.as_ref().is_some_and(|p| p.secret == secret)).map(|o| o.side.id.clone())
 }
 
+/// The open answerable question id that was active on session `key` when the turn currently
+/// running in the copy with `secret` (`SIDE_VAR`) was asked (`Open::pending_id`).
+pub fn copy_pending_id(key: &str, secret: &str) -> Option<String> {
+    if secret.is_empty() {
+        return None;
+    }
+    let st = state();
+    st.open
+        .get(key)
+        .into_iter()
+        .chain(&st.closing)
+        .find(|o| o.side.key == key && o.proc.as_ref().is_some_and(|p| p.secret == secret))
+        .and_then(|o| o.pending_id.clone())
+}
+
 /// Asks the session's copy `text`, making the copy when there's none, and returns the side
 /// conversation with the question in it. The answer comes through `init`'s `notify`. Asked as a
 /// window shows one of the session's side conversations (`from`, its id), it goes on in that
-/// one (`Reading`).
-pub fn ask(board: &Board, cfg: &Config, key: &str, text: &str, from: Option<&str>) -> Result<Side> {
+/// one (`Reading`). `pending_id` records the main session's currently open answerable question id
+/// at the moment the user asked, so any side reply sent during that turn can resolve only that
+/// exact question and never hijack a later question.
+pub fn ask(board: &Board, cfg: &Config, key: &str, text: &str, from: Option<&str>, pending_id: Option<String>) -> Result<Side> {
     let text = text.trim();
     if text.is_empty() {
         bail!("Ask it something: /side, then your question.");
     }
     let kept_in = store_path();
-    ask_with(key, text, reading(from, &kept_in), None, || recipe(board, cfg, key))
+    ask_with_pending(key, text, reading(from, &kept_in), None, pending_id, || recipe(board, cfg, key))
 }
 
 /// The side conversation a window showed as a question was asked, which the question goes on in:
@@ -517,6 +538,10 @@ pub fn ask_pr(board: &Board, cfg: &Config, key: &str, account: &str, on: RunsOn,
 /// with `made` when there's none, on the account, model and effort the asker chose, where they
 /// chose them.
 fn ask_with(key: &str, text: &str, reading: Option<Reading>, chosen: Option<(&str, RunsOn)>, made: impl FnOnce() -> Result<(Recipe, PathBuf, String)>) -> Result<Side> {
+    ask_with_pending(key, text, reading, chosen, None, made)
+}
+
+fn ask_with_pending(key: &str, text: &str, reading: Option<Reading>, chosen: Option<(&str, RunsOn)>, pending_id: Option<String>, made: impl FnOnce() -> Result<(Recipe, PathBuf, String)>) -> Result<Side> {
     // Pasted files and screenshots go as their paths, which the copy reads, as they do to a session
     // (send.rs); the question shows as it was typed.
     let sent = crate::attachments::expand(text, crate::attachments::Style::Path);
@@ -556,7 +581,7 @@ fn ask_with(key: &str, text: &str, reading: Option<Reading>, chosen: Option<(&st
                         o
                     }
                     None => match kept {
-                        Some(Some(k)) => Open { side: Side { id: k.id, key: key.to_string(), turns: k.turns, ended: true, ..Default::default() }, title: k.title, started_at: k.started_at, queue: VecDeque::new(), proc: None, used: Instant::now(), answered_at: None },
+                        Some(Some(k)) => Open { side: Side { id: k.id, key: key.to_string(), turns: k.turns, ended: true, ..Default::default() }, title: k.title, started_at: k.started_at, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None },
                         Some(None) => bail!(DELETED),
                         // It was closing, and its copy has ended since.
                         None => bail!("Its copy just ended. Ask again."),
@@ -577,7 +602,7 @@ fn ask_with(key: &str, text: &str, reading: Option<Reading>, chosen: Option<(&st
             st.open.insert(key.to_string(), o);
             closed
         });
-        let o = st.open.entry(key.to_string()).or_insert_with(|| Open { side: Side { key: key.to_string(), ..Default::default() }, title: String::new(), started_at: now, queue: VecDeque::new(), proc: None, used: Instant::now(), answered_at: None });
+        let o = st.open.entry(key.to_string()).or_insert_with(|| Open { side: Side { key: key.to_string(), ..Default::default() }, title: String::new(), started_at: now, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None });
         let mut sent = sent;
         if let Some((copy, title)) = copy {
             // A new copy goes on in the open one where that was asked things before (its copy
@@ -601,9 +626,10 @@ fn ask_with(key: &str, text: &str, reading: Option<Reading>, chosen: Option<(&st
         o.answered_at = None;
         o.side.turns.push(Turn { question: text.to_string(), at: now, ..Default::default() });
         if o.side.running {
-            o.queue.push_back(sent);
+            o.queue.push_back((sent, pending_id));
         } else {
             o.side.running = true;
+            o.pending_id = pending_id;
             if let Some(p) = o.proc.as_mut() {
                 let lines = p.dialect.ask(&sent);
                 write(p, &lines);
@@ -1133,7 +1159,8 @@ fn apply(o: &mut Open, e: Event) {
             }
             o.used = Instant::now();
             match (o.queue.pop_front(), o.proc.as_mut()) {
-                (Some(next), Some(p)) => {
+                (Some((next, next_pending)), Some(p)) => {
+                    o.pending_id = next_pending;
                     let lines = p.dialect.ask(&next);
                     write(p, &lines);
                 }
@@ -1150,6 +1177,7 @@ fn finished(o: &mut Open) {
         o.answered_at = Some(now_ms());
     }
     o.side.running = false;
+    o.pending_id = None;
 }
 
 /// Copy `id`'s process ended: what it hadn't answered never will be.
@@ -1406,7 +1434,7 @@ mod tests {
         st.next += 1;
         let id = st.next;
         let proc = spawn(key, id, recipe, Path::new("/")).unwrap();
-        st.open.insert(key.to_string(), Open { side: Side { id: format!("t-{id}"), key: key.to_string(), ..Default::default() }, title: "A session".into(), started_at: 1, queue: VecDeque::new(), proc: Some(proc), used: Instant::now(), answered_at: None });
+        st.open.insert(key.to_string(), Open { side: Side { id: format!("t-{id}"), key: key.to_string(), ..Default::default() }, title: "A session".into(), started_at: 1, queue: VecDeque::new(), pending_id: None, proc: Some(proc), used: Instant::now(), answered_at: None });
         id
     }
 
@@ -1416,7 +1444,7 @@ mod tests {
         let o = st.open.get_mut(key).unwrap();
         o.side.turns.push(Turn { question: text.into(), ..Default::default() });
         if o.side.running {
-            o.queue.push_back(text.into());
+            o.queue.push_back((text.into(), None));
         } else {
             o.side.running = true;
             let p = o.proc.as_mut().unwrap();
@@ -1539,7 +1567,7 @@ mod tests {
     #[test]
     fn one_asked_again_and_closed_again_is_not_taken_for_answered() {
         let mut st = State::default();
-        st.closing.push(Open { side: Side { id: "a".into(), key: "claude:c:1".into(), running: true, closed: true, ..Default::default() }, title: String::new(), started_at: 1, queue: VecDeque::new(), proc: None, used: Instant::now(), answered_at: None });
+        st.closing.push(Open { side: Side { id: "a".into(), key: "claude:c:1".into(), running: true, closed: true, ..Default::default() }, title: String::new(), started_at: 1, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None });
         assert!(st.take_answered("a").is_none());
         st.closing[0].side.running = false;
         assert!(st.take_answered("a").is_some() && st.closing.is_empty());
@@ -1611,7 +1639,7 @@ mod tests {
 
     #[test]
     fn a_copy_with_nothing_to_answer_has_nothing_for_you_to_read() {
-        let mut o = Open { side: Side { id: "a".into(), key: "claude:c:1".into(), running: true, ..Default::default() }, title: "A session".into(), started_at: 1, queue: VecDeque::new(), proc: None, used: Instant::now(), answered_at: None };
+        let mut o = Open { side: Side { id: "a".into(), key: "claude:c:1".into(), running: true, ..Default::default() }, title: "A session".into(), started_at: 1, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None };
         finished(&mut o);
         assert!(o.answered_at.is_some());
         // Ending again, once it's stopped answering, says nothing new.
@@ -1624,7 +1652,7 @@ mod tests {
     /// what's kept of it once it has answered is all that's left of it.
     #[test]
     fn one_closed_while_it_answers_keeps_its_answer_for_you_to_read() {
-        let mut o = Open { side: Side { id: "a".into(), key: "claude:c:1".into(), turns: vec![Turn { question: "one".into(), ..Default::default() }], running: true, closed: true, ..Default::default() }, title: "A session".into(), started_at: 1, queue: VecDeque::new(), proc: None, used: Instant::now(), answered_at: None };
+        let mut o = Open { side: Side { id: "a".into(), key: "claude:c:1".into(), turns: vec![Turn { question: "one".into(), ..Default::default() }], running: true, closed: true, ..Default::default() }, title: "A session".into(), started_at: 1, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None };
         apply(&mut o, Event::Done(None));
         assert!(!o.side.running && o.answered_at.is_some());
         assert_eq!(kept_of(&o).unwrap().answered_at, o.answered_at);
@@ -1860,7 +1888,7 @@ mod tests {
 
     #[test]
     fn an_answer_starts_at_its_first_word() {
-        let mut o = Open { side: Side { id: "s1".into(), key: "claude:c:1".into(), turns: vec![Turn { question: "q".into(), at: 5, ..Default::default() }, Turn { question: "next".into(), at: 6, ..Default::default() }], running: true, ..Default::default() }, title: "A session".into(), started_at: 5, queue: VecDeque::new(), proc: None, used: Instant::now(), answered_at: None };
+        let mut o = Open { side: Side { id: "s1".into(), key: "claude:c:1".into(), turns: vec![Turn { question: "q".into(), at: 5, ..Default::default() }, Turn { question: "next".into(), at: 6, ..Default::default() }], running: true, ..Default::default() }, title: "A session".into(), started_at: 5, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None };
         assert_eq!(kept_of(&o), None);
         for e in [Event::Said("\n\n".into()), Event::Tool("Read · `a.rs`\nmore".into()), Event::Said("It ".into()), Event::Tool("Bash · `git status`".into())] {
             apply(&mut o, e);
@@ -1912,7 +1940,7 @@ mod tests {
         let all: Vec<(String, Glance)> = [kept("a", "claude:c:1", 10), kept("b", "claude:c:1", 50), kept("c", "codex:x:2", 30)].iter().map(|k| (k.key.clone(), glance_of_kept(k))).collect();
         assert_eq!(all[0].1, Glance { id: "a".into(), question: "Why is it slow?".into(), asked: 1, running: false, open: false, started_at: 10, last_at: 11, answered_at: None });
         // `a` asked again: its copy answers the second question.
-        let o = Open { side: Side { id: "a".into(), key: "claude:c:1".into(), turns: vec![turn("Why is it slow?", 10, true), turn("And now?", 70, false)], running: true, ..Default::default() }, title: "A session".into(), started_at: 10, queue: VecDeque::new(), proc: None, used: Instant::now(), answered_at: None };
+        let o = Open { side: Side { id: "a".into(), key: "claude:c:1".into(), turns: vec![turn("Why is it slow?", 10, true), turn("And now?", 70, false)], running: true, ..Default::default() }, title: "A session".into(), started_at: 10, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None };
         let by = glances_of(&all, vec![(o.side.key.clone(), glance_of_open(&o))]);
         let of = |key: &str| by[key].iter().map(|g| (g.id.as_str(), g.asked, g.running, g.open, g.last_at)).collect::<Vec<_>>();
         assert_eq!(of("claude:c:1"), [("b", 1, false, false, 51), ("a", 2, true, true, 70)]);
@@ -2006,7 +2034,7 @@ mod tests {
     #[test]
     fn closing_at_once_keeps_what_was_asked_and_says_what_it_cut_short() {
         let turn = |question: &str, answer: &str, done: bool| Turn { question: question.into(), answer: answer.into(), done, tool: (!done).then(|| "Read · `a.rs`".to_string()), ..Default::default() };
-        let mut o = Open { side: Side { id: "s1".into(), key: "claude:c:1".into(), turns: vec![turn("one", "Done.", true), turn("two", "Half of ", false), turn("three", "", false)], running: true, ..Default::default() }, title: "A session".into(), started_at: 5, queue: VecDeque::new(), proc: None, used: Instant::now(), answered_at: None };
+        let mut o = Open { side: Side { id: "s1".into(), key: "claude:c:1".into(), turns: vec![turn("one", "Done.", true), turn("two", "Half of ", false), turn("three", "", false)], running: true, ..Default::default() }, title: "A session".into(), started_at: 5, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None };
         cut_short(&mut o.side);
         let kept = kept_of(&o).unwrap();
         assert_eq!(kept.turns.iter().map(|t| (t.answer.as_str(), t.error.as_deref())).collect::<Vec<_>>(), [("Done.", None), ("Half of", Some("Closed before it finished.")), ("", Some("Closed before it answered."))]);
@@ -2125,5 +2153,29 @@ mod tests {
         close(owner_key);
         state().keeping.remove(keeping_id);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn side_tracks_intended_pending_id_per_turn_and_clears_when_idle() {
+        let key = "claude:work:pending-track";
+        let recipe = || Ok((Recipe { program: crate::procs::posix_tool("sh").into(), args: vec!["-c".into(), "while read -r l; do sleep 0.25; printf '%s\\n' \"$l\"; done".into()], env: Vec::new(), unset: Vec::new(), dialect: Box::new(Echo) }, PathBuf::from("/"), "Track".into()));
+        ask_with_pending(key, "first question", None, None, Some("ask-1".into()), recipe).unwrap();
+        let secret = state().open.get(key).unwrap().proc.as_ref().unwrap().secret.clone();
+        assert_eq!(copy_pending_id(key, &secret).as_deref(), Some("ask-1"));
+
+        // Queue a second ask while the first turn is still running, with a different pending id.
+        ask_with_pending(key, "second question", None, None, Some("ask-2".into()), || bail!("reuses live copy")).unwrap();
+        assert_eq!(copy_pending_id(key, &secret).as_deref(), Some("ask-1"));
+
+        // Once the first turn finishes, the queued turn becomes active with its own pending id.
+        let _ = wait_for(key, |s| s.turns.first().is_some_and(|t| t.done));
+        let during_second = copy_pending_id(key, &secret);
+        assert!(matches!(during_second.as_deref(), Some("ask-2") | None), "unexpected pending_id: {during_second:?}");
+
+        // Once all turns finish, pending_id clears so a later unrelated send can't match an old id.
+        let done = wait_for(key, |s| !s.running);
+        assert_eq!(done.turns.len(), 2);
+        assert_eq!(copy_pending_id(key, &secret), None);
+        close(key);
     }
 }

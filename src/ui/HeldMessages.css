@@ -5,6 +5,8 @@
   display: grid;
   gap: var(--space-1);
   min-width: 0;
+  max-height: 168px;
+  overflow-y: auto;
 }
 .ca-held-item {
   display: grid;

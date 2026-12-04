@@ -42,3 +42,25 @@ pub(super) fn answer(engine: &Handle, c: &Call, key: &str, id: &str, answer: api
     };
     Ok(Some(Value::String(said)))
 }
+
+/// Answers an async aside question (`id`) with a message from a side conversation or held outbox
+/// entry (`formatted` carries its sender byline for both `acp::steer` and the `acp::send_as`
+/// fallback when the turn has already settled). Returns `Ok(None)` when a live blocking ACP
+/// permission/form is open or `id` is not an aside question.
+pub(super) fn answer_saying(engine: &Handle, key: &str, id: &str, formatted: &str, sender: &send::Sender) -> Result<Option<String>, String> {
+    if acp::pending(key).is_some() {
+        return Ok(None);
+    }
+    let (cfg, board) = (cfg()?, engine.board());
+    let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+    let Some(_) = harness::adapter(s.harness).aside_reply(&harness::Ctx { account: &account }, s, id, None) else { return Ok(None) };
+    let expanded = crate::attachments::expand(formatted, crate::attachments::Style::Path);
+    let said = match acp::steer(key, &expanded).map_err(words)? {
+        Some(said) => said,
+        None => {
+            let cwd = board.session(key).map(|(l, _)| std::path::PathBuf::from(&l.path));
+            acp::send_as(&account, key, &expanded, cwd.as_deref(), acp::QueueAuthor::from_sender(sender)).map_err(words)?.message
+        }
+    };
+    Ok(Some(said))
+}
