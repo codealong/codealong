@@ -1229,7 +1229,7 @@ pub(crate) fn send_due_on(outbox_lock: &Mutex<Outbox>, engine: &Handle, board: &
         }
     }
     if crate::origins::has_unpersisted() {
-        let _ = crate::origins::flush_unpersisted();
+        let _ = crate::origins::flush_unpersisted_paced(std::time::Instant::now());
     }
     let mut origins = match crate::origins::current_checked() {
         Ok(o) => o,

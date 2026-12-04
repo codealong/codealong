@@ -12,14 +12,45 @@ use crate::util::words;
 use crate::{acp, harness, send};
 
 /// What the session `key`, which Codealong runs, waits on you for: what its agent asks in the
-/// process (`acp::pending`), else what it asked without waiting on it, from its record.
-pub(super) fn hosted_pending(engine: &Handle, key: &str) -> Result<Option<api::Pending>, String> {
-    if let Some(p) = acp::pending(key) {
-        return Ok(Some(p));
+/// process (`acp::pending`), else what it asked without waiting on it, from its record. When
+/// `intended_id` names an async aside question and no blocking ACP prompt is open, preserves a
+/// temporarily missing/unreadable rollout (`AsideRecordUnavailable`) as an error instead of
+/// flattening it to `None`.
+pub(super) fn hosted_pending_for(engine: &Handle, key: &str, intended_id: Option<&str>) -> Result<Option<api::Pending>, String> {
+    let blocking = acp::pending(key);
+    if blocking.is_some() {
+        return Ok(blocking);
     }
     let (cfg, board) = (cfg()?, engine.board());
-    let Ok((s, account)) = harness::find(&board, &cfg, key) else { return Ok(None) };
-    Ok(harness::adapter(s.harness).asked_aside(&harness::Ctx { account: &account }, s))
+    let Ok((s, _)) = harness::find(&board, &cfg, key) else { return Ok(None) };
+    hosted_pending_checked(&cfg, s, None, intended_id)
+}
+
+pub(crate) fn hosted_pending_checked(
+    cfg: &crate::config::Config,
+    s: &crate::model::Session,
+    blocking: Option<api::Pending>,
+    intended_id: Option<&str>,
+) -> Result<Option<api::Pending>, String> {
+    if let Some(p) = blocking {
+        return Ok(Some(p));
+    }
+    let Some(account) = harness::account_of(cfg, s) else {
+        return Ok(None);
+    };
+    let ctx = harness::Ctx { account: &account };
+    let adapter = harness::adapter(s.harness);
+    if let Some(p) = adapter.asked_aside(&ctx, s) {
+        return Ok(Some(p));
+    }
+    if let Some(id) = intended_id {
+        if let Some(Err(e)) = adapter.aside_reply(&ctx, s, id, None) {
+            if e.is::<crate::harness::AsideRecordUnavailable>() {
+                return Err("That session's record isn't readable right now; nothing was sent. Try again.".into());
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Answers the questions `id` with `answers`, or declines them (a deny without them), or sends

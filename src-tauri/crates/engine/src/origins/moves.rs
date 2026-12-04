@@ -13,6 +13,7 @@ use crate::model::{OriginHow, SessionOrigin};
 /// - `Pending`: source has not yet been archived in its native harness.
 /// - `ArchivedInHarness`: native harness archived the source (`only_here = false`).
 /// - `OnlyHere`: native harness kept the source (or has none), so Codealong archives it locally (`only_here = true`).
+/// - `Superseded`: an explicit unarchive or `B -> A` reactivation superseded retiring this leg's source.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum ArchiveState {
@@ -20,6 +21,7 @@ pub enum ArchiveState {
     Pending,
     ArchivedInHarness,
     OnlyHere,
+    Superseded,
 }
 
 impl ArchiveState {
@@ -29,7 +31,7 @@ impl ArchiveState {
 
     pub fn effective_only_here(self, fallback: bool) -> bool {
         match self {
-            Self::ArchivedInHarness => false,
+            Self::ArchivedInHarness | Self::Superseded => false,
             Self::OnlyHere => true,
             Self::Pending => fallback,
         }
@@ -104,6 +106,7 @@ impl MovePhase {
             let before = (*was_pinned, *only_here, *archive, *awaiting_commit);
             let merged_a = match (*archive, narch) {
                 (ArchiveState::Pending, other) => other,
+                (_, ArchiveState::Superseded) => ArchiveState::Superseded,
                 (settled, _) => settled,
             };
             *was_pinned |= nw;
@@ -418,7 +421,7 @@ impl Store {
                 }
                 if let MovePhase::Transferring { was_pinned, only_here, archive, .. } = dst.phase {
                     let src_key = &c.legs[i - 1].key;
-                    let retire_source = !c.legs[i..].iter().any(|l| l.phase != MovePhase::Launching && &l.key == src_key);
+                    let retire_source = archive != ArchiveState::Superseded && !c.legs[i..].iter().any(|l| l.phase != MovePhase::Launching && &l.key == src_key);
                     out.push(ResolvedHandover {
                         leg_id: dst.id,
                         chain_idx: ci,
@@ -462,6 +465,9 @@ impl Store {
                 if idx < 1 {
                     return false;
                 }
+                if matches!(c.legs[idx].phase, MovePhase::Transferring { archive: ArchiveState::Superseded, .. }) {
+                    return false;
+                }
                 let src_key = &c.legs[idx - 1].key;
                 return !c.legs[idx..].iter().any(|l| l.phase != MovePhase::Launching && &l.key == src_key);
             }
@@ -488,7 +494,9 @@ impl Store {
                 return match dst.phase {
                     MovePhase::Committed => LegLookup::Finished,
                     MovePhase::Launching => LegLookup::Active { leg_id, archive: ArchiveState::Pending, retire_source },
-                    MovePhase::Transferring { archive, .. } => LegLookup::Active { leg_id, archive, retire_source },
+                    MovePhase::Transferring { archive, .. } => {
+                        LegLookup::Active { leg_id, archive, retire_source: retire_source && archive != ArchiveState::Superseded }
+                    }
                 };
             }
         }
@@ -530,6 +538,34 @@ impl Store {
         })
     }
 
+    /// Promotes a provisional `MovePhase::Launching` leg to confirmed `Transferring`, or if an
+    /// external process already expired the provisional tail past `LAUNCHING_TIMEOUT_MS` while
+    /// `in_terminal` was outstanding, re-records the confirmed `Transferring` leg and returns its
+    /// new durable ID.
+    pub fn confirm_handoff_leg(
+        &mut self,
+        from: &str,
+        copy: &str,
+        leg_id: Option<u64>,
+        at: i64,
+        seen_through: Option<i64>,
+        was_pinned: bool,
+    ) -> (bool, Option<u64>) {
+        let phase = MovePhase::transferring(was_pinned, false, ArchiveState::Pending, true);
+        let (changed, id) = self.record_move_with_source_phase(leg_id, from, copy, at, seen_through, None, None, false, phase);
+        if id.is_some() {
+            return (changed, id);
+        }
+        if leg_id.is_some_and(|l| l > 0 && l <= self.pruned_through) {
+            return (false, None);
+        }
+        let entry = Entry { from: from.to_string(), how: OriginHow::Fork, at, helper: false, report: false, known: true };
+        self.sessions.insert(copy.to_string(), entry);
+        self.kept.remove(copy);
+        let (re_changed, new_id) = self.record_move_phase(from, copy, at, seen_through, phase);
+        (re_changed || new_id.is_some(), new_id)
+    }
+
     /// Reconciles persisted `MovePhase::Launching` legs after a server stop between pre-launch
     /// note and `confirm_handoff`:
     /// - If `copy_exists(&copy)` is true (independent launch evidence on the board), promotes the
@@ -538,7 +574,17 @@ impl Store {
     /// - Otherwise, once `now - leg.at > LAUNCHING_TIMEOUT_MS`, rolls back ONLY an unconfirmed
     ///   chain tail (`i + 1 == chain.legs.len()`) with no dependent leg, preserving the source
     ///   leg's durable anchor and only removing `sessions`/`kept` when no other leg uses that key.
+    #[cfg(test)]
     pub fn reconcile_launching(&mut self, copy_exists: impl Fn(&str) -> bool, now: i64) -> bool {
+        self.reconcile_launching_with(copy_exists, |_| false, now)
+    }
+
+    pub fn reconcile_launching_with(
+        &mut self,
+        copy_exists: impl Fn(&str) -> bool,
+        in_flight: impl Fn(u64) -> bool,
+        now: i64,
+    ) -> bool {
         self.ensure_move_ids();
         let mut changed = false;
         let mut expired_keys = Vec::new();
@@ -550,7 +596,7 @@ impl Store {
                 if copy_exists(&chain.legs[i].key) {
                     chain.legs[i].phase = MovePhase::transferring(false, false, ArchiveState::Pending, true);
                     changed = true;
-                } else if i + 1 == chain.legs.len() && now - chain.legs[i].at > LAUNCHING_TIMEOUT_MS {
+                } else if i + 1 == chain.legs.len() && !in_flight(chain.legs[i].id) && now - chain.legs[i].at > LAUNCHING_TIMEOUT_MS {
                     let removed = chain.legs.pop().unwrap();
                     if let Some(prev) = chain.legs.last_mut() {
                         prev.seen_through = None;
@@ -630,8 +676,9 @@ impl Store {
             let safe_escalates = match escalates {
                 Some(true) => Some(true),
                 Some(false) if safe_by_destination => (!to_revisited).then_some(false),
+                Some(false) if effective_from_skips == Some(false) => None,
                 Some(false) if to_revisited && effective_from_skips != Some(true) => None,
-                Some(false) if from_revisited && existing_from_skips.is_none() => None,
+                Some(false) if from_revisited && existing_from_skips != Some(true) => None,
                 other => other,
             };
             let (left, right) = chain.legs.split_at_mut(idx);
@@ -1161,7 +1208,8 @@ impl Store {
                     && Self::hop_eligible(chain, i)
                 {
                     let from_revisited = chain.legs[i + 2..].iter().any(|later| later.key == hop.from);
-                    if !escalates && !safe_by_destination && from_revisited && chain.legs[i + 1].from_skips.is_none() {
+                    let recorded_from_skips = chain.legs[i + 1].from_skips;
+                    if !escalates && !safe_by_destination && (recorded_from_skips == Some(false) || (from_revisited && recorded_from_skips != Some(true))) {
                         continue;
                     }
                     chain.legs[i + 1].escalates = Some(escalates);

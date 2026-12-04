@@ -320,8 +320,10 @@ pub enum Msg {
     /// synchronous `Handle::hand_over` whether it owns running `archive_in_harness` (`HandOverStart`).
     BeginHandOver { from: String, copy: String, leg_id: Option<u64>, was_pinned: bool, reply: Sender<handover::HandOverStart> },
     /// Finishes native-harness archiving for exact durable `leg_id` (shared by synchronous
-    /// `Handle::hand_over` and background publish recovery workers).
-    FinishHandoverArchive { leg_id: u64, from: String, result: crate::origins::ArchiveState, reply: Option<Sender<i64>> },
+    /// `Handle::hand_over_leg` and background publish recovery workers).
+    FinishHandoverArchive { leg_id: u64, from: String, epoch: u64, result: handover::ArchiveOpResult, publish_now: bool, reply: Option<Sender<i64>> },
+    /// Finishes a recovery compensating-unarchive attempt for a key in `SeenState::pending_unarchive`.
+    FinishPendingUnarchive { key: String, epoch: u64, confirmed: bool },
 }
 
 /// The board before the first scan has finished: loading, with the theme, zoom, glass, shortcuts
@@ -1114,7 +1116,8 @@ impl Engine {
                 Ok(Msg::Terminals) => self.mark_dirty("Codealong's terminals"),
                 Ok(Msg::Listenings) => self.mark_dirty("listenings"),
                 Ok(Msg::BeginHandOver { from, copy, leg_id, was_pinned, reply }) => self.on_begin_hand_over(&from, &copy, leg_id, was_pinned, reply),
-                Ok(Msg::FinishHandoverArchive { leg_id, from, result, reply }) => self.on_finish_handover_archive(leg_id, &from, result, reply),
+                Ok(Msg::FinishHandoverArchive { leg_id, from, epoch, result, publish_now, reply }) => self.on_finish_handover_archive(leg_id, &from, epoch, result, publish_now, reply),
+                Ok(Msg::FinishPendingUnarchive { key, epoch, confirmed }) => self.on_finish_pending_unarchive(&key, epoch, confirmed),
                 Ok(Msg::SetArchived(keys, archived, only_here, reply)) => {
                     let now = now_ms();
                     for key in &keys {

@@ -2129,6 +2129,97 @@ mod tests {
         )
         .unwrap_err();
         assert!(retry_err.contains("nothing was sent"), "Retry must abort side send cleanly without falling through: {retry_err}");
+
+        // Finding 7 (PR #520): When a hosted Codex session's rollout is ALREADY missing/unreadable
+        // at initial lookup (`send_prompt` -> `dispatch_side_or_send` -> `answer_question_from_side_with`
+        // -> `aside::hosted_pending_checked`), a side reply with `intended_pending = Some("aside-call_1")`
+        // MUST fail closed (`Err`) without calling `deliver` OR falling through to `send_or_hold`!
+        let missing_home = crate::store::test_dir("send-prompt-aside-missing");
+        let mut cx_cfg = config::Config::default();
+        cx_cfg.accounts.push(crate::config::AccountCfg {
+            name: "cx".into(),
+            harness: "codex".into(),
+            home: missing_home.display().to_string(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+        let cx_sess = Session {
+            hosted: true,
+            live: true,
+            title: "Codex hosted".into(),
+            ..Session::new(crate::model::Harness::Codex, "cx", "missing-from-outset")
+        };
+        let cx_board = Board { lanes: vec![crate::fixtures::lane("/work", vec![cx_sess.clone()])], ..Board::default() };
+        let mut ordinary_called = false;
+        let missing_res = prompts::dispatch_side_or_send(
+            || {
+                prompts::answer_question_from_side_with(
+                    &cx_board,
+                    &cx_cfg,
+                    &origins,
+                    &cx_sess.key,
+                    "Canary first",
+                    &side,
+                    Some("aside-call_1"),
+                    |_target, sess| {
+                        aside::hosted_pending_checked(&cx_cfg, sess, None, Some("aside-call_1"))
+                            .map(|opt| opt.map(|p| {
+                                let id = p.id.clone();
+                                (p, id)
+                            }))
+                    },
+                    |_, _| true,
+                    |_, _, _, _, _, _| panic!("missing rollout must fail closed before deliver"),
+                )
+            },
+            || {
+                ordinary_called = true;
+                Ok(send::sent("Sent as ordinary prompt!".into()))
+            },
+        );
+        let missing_err = missing_res.unwrap_err();
+        assert!(missing_err.contains("isn't readable right now"), "missing rollout must fail closed: {missing_err}");
+        assert!(!ordinary_called, "send_prompt must NOT fall through to send_or_hold when aside rollout is missing from the outset");
+
+        // When a live blocking ACP approval IS open even while the rollout is missing,
+        // `hosted_pending_checked` returns the blocking approval so `send_prompt` falls through
+        // to `send_or_hold` (which holds it behind the approval).
+        let mut held_fallback_called = false;
+        let blocking_res = prompts::dispatch_side_or_send(
+            || {
+                prompts::answer_question_from_side_with(
+                    &cx_board,
+                    &cx_cfg,
+                    &origins,
+                    &cx_sess.key,
+                    "Canary first",
+                    &side,
+                    Some("aside-call_1"),
+                    |_target, sess| {
+                        aside::hosted_pending_checked(&cx_cfg, sess, Some(approval.clone()), Some("aside-call_1"))
+                            .map(|opt| opt.map(|p| {
+                                let id = p.id.clone();
+                                (p, id)
+                            }))
+                    },
+                    |_, _| true,
+                    |_, _, _, _, _, _| panic!("blocking approval must not be answered as a question"),
+                )
+            },
+            || {
+                held_fallback_called = true;
+                Ok(send::sent("Held behind approval.".into()))
+            },
+        )
+        .unwrap();
+        assert!(held_fallback_called && !blocking_res.1, "live blocking approval should still fall through to send_or_hold");
+        let _ = std::fs::remove_dir_all(&missing_home);
     }
 
     #[test]

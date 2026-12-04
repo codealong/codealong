@@ -107,6 +107,11 @@ pub struct SeenState {
     /// placed after `"reviews"`, so turning it off later isn't undone (`config::migrate_queue_merges`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue_merges_split: bool,
+    /// Session keys whose compensating native-harness unarchive after a mid-flight reactivation
+    /// failed or was declined (`ArchiveOpResult::NeedsUnarchive`): persisted independently of the
+    /// old move leg so recovery keeps retrying until the harness confirms `Ok(None)`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub pending_unarchive: std::collections::BTreeSet<String>,
 }
 
 /// The labels on a session, in the order you put them.
@@ -470,6 +475,9 @@ impl SeenState {
         if archived {
             self.archived.push(ArchivedSession { key: key.to_string(), at, only_here });
             self.pinned.retain(|k| k != key);
+            self.pending_unarchive.remove(key);
+        } else if !only_here {
+            self.pending_unarchive.remove(key);
         }
     }
 
