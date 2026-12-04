@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountsAfter, addFolders, configAfter, emblemDrawers, emblemsAfter, firstPicks, folderNote, foldersPicked, type SetupPicks } from './setup';
+import { accountsAfter, addFolders, configAfter, drawingAccount, emblemDrawers, emblemsAfter, firstPicks, folderNote, foldersPicked, type SetupPicks } from './setup';
 import type { AccountCfg, Config, EmblemsCfg, SetupAccount, SetupFolder, SetupView } from './types';
 
 const account = (name: string, home: string, more: Partial<SetupAccount> = {}): SetupAccount => ({
@@ -108,5 +108,18 @@ describe('the setup wizard', () => {
     // Picking one already added earlier re-ticks it without duplicating the row.
     const second = addFolders(offered, first.added, ['~/code'], ['~/src']);
     expect(second).toEqual({ added: ['~/src', '~/extra'], folders: ['~/code', '~/src'] });
+  });
+});
+
+describe('the account that draws', () => {
+  const acct = (name: string, harness: string, disabled = false) => ({ name, harness, disabled }) as unknown as AccountCfg;
+  const withEmblems = (accounts: AccountCfg[], account: string) => ({ ...cfg(accounts), emblems: { kind: 'drawn', account, prompt: '' } }) as unknown as Config;
+  it('is the one named while it draws, else the first that does, as the engine picks it', () => {
+    const accounts = [acct('claude', 'claude'), acct('codex', 'codex'), acct('agy', 'antigravity')];
+    expect(drawingAccount(withEmblems(accounts, 'agy'))?.name).toBe('agy');
+    expect(drawingAccount(withEmblems(accounts, ''))?.name).toBe('codex');
+    expect(drawingAccount(withEmblems(accounts, 'claude'))?.name).toBe('codex');
+    expect(drawingAccount(withEmblems([acct('codex', 'codex', true), acct('agy', 'antigravity')], 'codex'))?.name).toBe('agy');
+    expect(drawingAccount(withEmblems([acct('claude', 'claude')], ''))).toBeUndefined();
   });
 });

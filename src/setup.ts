@@ -3,6 +3,7 @@
 // and when it shows by itself, is src-tauri/src/setup.rs.
 
 import type { AccountCfg, Config, EmblemsCfg, Profile, SetupAccount, SetupFolder, SetupView } from './types';
+import { draws } from './harness';
 
 export type SetupStep = 'accounts' | 'folders' | 'apps' | 'emblems' | 'ready';
 export const SETUP_STEPS: SetupStep[] = ['accounts', 'folders', 'apps', 'emblems', 'ready'];
@@ -57,6 +58,14 @@ export function firstPicks(view: SetupView, cfg: Config, terminals: Profile[], e
  *  config.toml gets for each: the ones the wizard's Drawn is offered for. */
 export function emblemDrawers(view: SetupView, picked: string[]): string[] {
   return view.accounts.filter((a) => a.draws && picked.includes(a.home)).map((a) => a.name);
+}
+
+/** The account that draws emblems and bots' faces, as the engine picks it (config.rs
+ *  `drawing_account_with`): the one `[emblems] account` names while it's on and its harness draws
+ *  here, else the first that does. */
+export function drawingAccount(cfg: Config): AccountCfg | undefined {
+  const drawers = cfg.accounts.filter((a) => !a.disabled && draws(a.harness));
+  return drawers.find((a) => a.name === cfg.emblems.account.trim()) ?? drawers[0];
 }
 
 /** The emblems config.toml gets. Drawn ones go to an account that can draw: the one picked while

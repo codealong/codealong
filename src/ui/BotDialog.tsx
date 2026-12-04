@@ -7,15 +7,16 @@
 // made in Schedules (Wakes a bot).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { botOp } from '../api';
+import { botOp, getConfig } from '../api';
 import { BOT_PREFIX } from '../bots';
 import { closeBotDialog } from '../botDialog';
 import { tildePath } from '../format';
 import { draws, HARNESS_WORD } from '../harness';
+import { drawingAccount } from '../setup';
 import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { Board, Bot, BotItem, StartPlace } from '../types';
+import type { AccountCfg, Board, Bot, BotItem, Harness, StartPlace } from '../types';
 import { AgentPromptBox } from './AgentPromptBox';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
@@ -101,13 +102,23 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => nameRef.current?.focus(), []);
   const slug = slugTouched ? draft.slug : slugOf(draft.name);
-  // Drawn by the account that draws emblems (config.rs `drawing_account`), named by its harness;
-  // a face drawn already stays a choice with none.
-  const drawer = accounts.find((a) => draws(a.harness));
-  const faces = [
-    { id: 'emoji' as const, label: 'Its emoji' },
-    ...(drawer || draft.drawn != null ? [{ id: 'drawn' as const, label: drawer ? `Drawn by ${HARNESS_WORD[drawer.harness]}` : 'Drawn' }] : []),
-  ];
+  // Drawn by the account that draws emblems (setup.ts `drawingAccount`), named by its harness
+  // once the settings are read; a face drawn already stays a choice with none.
+  const [drawer, setDrawer] = useState<AccountCfg | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    // Unread, it says only Drawn, offered while any account here draws.
+    getConfig().then(
+      (v) => live && setDrawer(drawingAccount(v.config) ?? null),
+      () => live && setDrawer(undefined),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const drawerWord = drawer ? (HARNESS_WORD[drawer.harness as Harness] ?? drawer.harness) : null;
+  const canDraw = drawer === undefined ? accounts.some((a) => draws(a.harness)) : !!drawer;
+  const faces = [{ id: 'emoji' as const, label: 'Its emoji' }, ...(canDraw || draft.drawn != null ? [{ id: 'drawn' as const, label: drawerWord ? `Drawn by ${drawerWord}` : 'Drawn' }] : [])];
   const picture = draft.drawn != null && bot?.face?.picture ? bot.face : null;
   const redrawn = draft.drawn != null && bot?.drawn != null && draft.drawn !== bot.drawn;
 
@@ -186,7 +197,7 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
           </div>
           <small>
             {draft.drawn != null
-              ? `${drawer ? HARNESS_WORD[drawer.harness] : 'An account that draws'} draws it a picture from its name and standing prompt, as Settings › Appearance has emblems drawn, which its sessions show beside their titles. Its emoji shows until the picture is there.`
+              ? `${drawerWord ?? 'An account that draws'} draws it a picture from its name and standing prompt, as Settings › Appearance has emblems drawn, which its sessions show beside their titles. Its emoji shows until the picture is there.`
               : 'Its sessions show its emoji beside their titles, in place of emblems of their own.'}
           </small>
         </div>

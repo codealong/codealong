@@ -46,7 +46,6 @@ impl Engine {
         let drawer = crate::harness::drawing_account(&self.cfg).map(|a| a.name.clone()).unwrap_or_default();
         let drawer_qualifies = crate::harness::drawing_account(&self.cfg).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
         let cfg = &self.cfg;
-        let drawer_may = |account: &str| crate::boundary::group_of(cfg, account).is_none_or(|g| drawer_qualifies && crate::boundary::stays_inside(cfg, g, &drawer));
         let bots: Vec<crate::emblems::Botted> = board
             .bots
             .iter()
@@ -54,7 +53,9 @@ impl Engine {
                 id: &i.bot.id,
                 sessions: board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.bot.as_ref().is_some_and(|b| b.id == i.bot.id)).map(|s| s.key.clone()).collect(),
                 face: !i.bot.emoji.trim().is_empty() || i.bot.drawn.is_some(),
-                draw: i.bot.drawn.filter(|_| drawer_may(&i.bot.account)),
+                // Its standing prompt goes to the drawing account where every account its sessions
+                // may start on would let it.
+                draw: i.bot.drawn.filter(|_| crate::boundary::reads_for(cfg, &i.bot.account, &drawer, drawer_qualifies)),
             })
             .collect();
         let drawn_bots = bots.iter().any(|b| b.draw.is_some());
@@ -123,7 +124,7 @@ impl Engine {
             return;
         };
         let prompt = crate::emblems::draw_prompt(subject, &self.emblems.taken(&key, config::EmblemKind::Drawn), &self.cfg.emblems.prompt);
-        self.emblems.drawing = Some(key.clone());
+        self.emblems.start_drawing(key.clone(), now_ms());
         let tx = self.tx.clone();
         // `on_emblem_drawn` hears that it's over however it ends, so the next one can start.
         throttle::background(
