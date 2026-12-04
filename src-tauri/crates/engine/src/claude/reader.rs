@@ -81,12 +81,13 @@ impl Reader {
     pub(super) fn closed_copies(&self, a: &AccountCfg, known: &HashSet<&str>, origins: &crate::origins::Store, look: &Look) -> Vec<Session> {
         let prefix = format!("{}:{}:", Harness::Claude.config(), a.name);
         let pinned = look.seen.pinned_ids("claude", &a.name);
+        let launching = origins.launching_keys();
         let mut out = Vec::new();
         for key in origins.sessions.keys() {
-            if origins.is_launching_key(key) {
+            let Some(id) = key.strip_prefix(&prefix).filter(|id| !known.contains(id)) else { continue };
+            if launching.contains(key.as_str()) {
                 continue;
             }
-            let Some(id) = key.strip_prefix(&prefix).filter(|id| !known.contains(id)) else { continue };
             let Some(from) = self.moved_copy(&a.name, origins.origin_of(key)) else { continue };
             let info = TranscriptInfo { session_id: id.to_string(), limit: None, connection_lost: None, api_error: None, signed_out: None, ..from.transcript.1.clone() };
             let seen_at = look.seen.seen_at(&from.key).max(look.seen.seen_at(key));
@@ -98,6 +99,7 @@ impl Reader {
             s.resume_command = Some(format!("{} --resume {}", a.command(), fork_args(&crate::util::sh_quote(&from.transcript.0.to_string_lossy()), id, move_name(&s))));
             s.continues = Some(from.id);
             s.origin = Some(SessionOrigin { key: from.key, how: OriginHow::Fork });
+            s.synthetic_copy = true;
             out.push(s);
         }
         out

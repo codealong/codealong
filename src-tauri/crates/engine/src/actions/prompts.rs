@@ -106,6 +106,9 @@ pub(crate) enum QuestionDelivery {
     },
     /// A blocking prompt or permission arrived during delivery; nothing was sent.
     Waits,
+    /// The session is still live with the same open aside question, but a concurrent turn or
+    /// pre-write guard invalidation aborted delivery before commit; nothing was sent.
+    Retry,
     /// The targeted question changed or cleared before delivery, so nothing was sent and the
     /// caller should keep the message held (for side sends) or report it stale (for `use_held`).
     Stale,
@@ -214,6 +217,13 @@ pub(crate) fn finalize_use_held(
             };
             (resp, false)
         }
+        Ok(QuestionDelivery::Retry) => {
+            let resp = match finish(crate::outbox::ClaimEnd::Release) {
+                Ok(()) => Err("That session was busy or updated its prompt while answering; the held message stayed queued. Try again.".into()),
+                Err(why) => Err(format!("That session was busy or updated its prompt while answering, and the held message couldn't be durably requeued ({why}).")),
+            };
+            (resp, false)
+        }
         Ok(QuestionDelivery::Stale) => {
             let resp = match finish(crate::outbox::ClaimEnd::Release) {
                 Ok(()) => Err("It isn't waiting on that question any more.".into()),
@@ -286,7 +296,8 @@ fn answer_question_with_message(
             aside::AsideAnswer::Delivered(said) => return Ok(QuestionDelivery::Delivered(said)),
             aside::AsideAnswer::Uncertain(sent) => return Ok(QuestionDelivery::Uncertain(sent)),
             aside::AsideAnswer::Moved { from, copy, escalation } => return Ok(QuestionDelivery::Moved { from, copy, escalation }),
-            aside::AsideAnswer::Waits | aside::AsideAnswer::Retry => return Ok(QuestionDelivery::Waits),
+            aside::AsideAnswer::Waits => return Ok(QuestionDelivery::Waits),
+            aside::AsideAnswer::Retry => return Ok(QuestionDelivery::Retry),
             aside::AsideAnswer::Stale => return Ok(QuestionDelivery::Stale),
             aside::AsideAnswer::Stopped => return Err("That session isn't running any more; nothing was sent.".into()),
             aside::AsideAnswer::NotAside => {}
@@ -420,6 +431,7 @@ pub(crate) fn answer_question_from_side_with(
         QuestionDelivery::Uncertain(s) => s,
         QuestionDelivery::StillHeld => send::sent(format!("Declined the open question on {}; your message is held and will be sent once it clears.", send::quoted(&s.title))),
         QuestionDelivery::Waits | QuestionDelivery::Stale | QuestionDelivery::Moved { .. } => return Ok(None),
+        QuestionDelivery::Retry => return Err("That session was busy or updated its prompt while answering; nothing was sent. Try again.".into()),
     };
     if let Some(note) = move_note {
         sent.message.push_str(&note);

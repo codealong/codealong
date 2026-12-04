@@ -283,6 +283,11 @@ pub struct Session {
     /// before it moved (board.rs `pr_item`). The UI goes by its lane's.
     #[serde(skip)]
     pub folder_branch: Option<String>,
+    /// Synthesized from Codealong's own `origins` move note (`claude::Reader::closed_copies`)
+    /// before the harness wrote a transcript or registry entry of its own; not independent launch
+    /// evidence for `origins::reconcile_launching_moves`.
+    #[serde(skip)]
+    pub synthetic_copy: bool,
     /// Archived: from Codealong, in Codex, in OpenCode, or in the Claude app. Kept last in its
     /// lane and left out of the lane's status.
     pub archived: bool,
@@ -928,6 +933,7 @@ impl Session {
             detail: None,
             branch: None,
             folder_branch: None,
+            synthetic_copy: false,
             archived: false,
             attach_command: None,
             remote_control: None,

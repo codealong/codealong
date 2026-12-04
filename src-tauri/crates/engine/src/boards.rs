@@ -316,13 +316,16 @@ fn read_in_with(p: &Path, strict_canvases: bool) -> Result<BoardsFile> {
         return Ok(with_review_split(without_own_boards(file)));
     }
     let canvas_p = p.parent().map(|d| d.join("canvas.json")).unwrap_or_else(canvases_path);
-    let text = if strict_canvases {
-        store::text(&canvas_p)?.unwrap_or_default()
+    let file = if strict_canvases {
+        match store::text(&canvas_p)? {
+            Some(text) => try_from_canvases(&text)?,
+            None => BoardsFile { version: 1, ..Default::default() },
+        }
     } else {
         // A canvas file that doesn't read gives no boards, and is left as it is.
-        store::text(&canvas_p).ok().flatten().unwrap_or_default()
+        from_canvases(&store::text(&canvas_p).ok().flatten().unwrap_or_default())
     };
-    Ok(with_review_split(without_own_boards(from_canvases(&text))))
+    Ok(with_review_split(without_own_boards(file)))
 }
 
 /// Until 2026-10-22 every project had a board of its own, `p:<project>`, that held everything in
@@ -393,10 +396,21 @@ fn has_yours(b: &BoardDoc) -> bool {
 /// `without_own_boards` keeps only when its canvas has notes or frames of yours or had cards
 /// taken off.
 /// What was taken off a canvas is taken off its board.
-fn from_canvases(text: &str) -> BoardsFile {
+fn try_from_canvases(text: &str) -> Result<BoardsFile> {
     let mut file = BoardsFile { version: 1, ..Default::default() };
-    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text) else { return file };
-    let Some(Value::Object(canvases)) = root.get("canvases") else { return file };
+    if text.trim().is_empty() {
+        return Ok(file);
+    }
+    let root: Value = serde_json::from_str(text)?;
+    let Some(obj) = root.as_object() else {
+        bail!("canvas.json doesn't hold a JSON object");
+    };
+    let Some(canvases_val) = obj.get("canvases") else {
+        return Ok(file);
+    };
+    let Some(canvases) = canvases_val.as_object() else {
+        bail!("canvas.json canvases field isn't an object");
+    };
     for (project, doc) in canvases {
         let mut doc = doc.clone();
         let mut board = BoardDoc { id: format!("p:{project}"), rule: Some(Rule::default()), ..BoardDoc::new(project, project) };
@@ -406,7 +420,11 @@ fn from_canvases(text: &str) -> BoardsFile {
         board.canvas = doc;
         file.boards.push(board);
     }
-    file
+    Ok(file)
+}
+
+fn from_canvases(text: &str) -> BoardsFile {
+    try_from_canvases(text).unwrap_or_else(|_| BoardsFile { version: 1, ..Default::default() })
 }
 
 /// Reads the file under its lock, lets `f` change it, and saves it when `f` says it changed.
@@ -1151,11 +1169,16 @@ mod tests {
         assert_eq!(after.boards[0].added, vec!["session:codex:codex:b"]);
         let _ = std::fs::remove_dir_all(&dir);
 
-        // Finding 15 (PR #512): Legacy layout with ONLY `canvas.json` (no `boards.json` yet)
-        // must still migrate and re-key the moved session card into `boards.json`!
+        // Finding 15 (PR #512) & Finding 12 (PR #513): Legacy layout with ONLY `canvas.json`
+        // (no `boards.json` yet) fails with `Err` if `canvas.json` is corrupt (so handover stays
+        // pending instead of committing past a corrupt legacy file), and once repaired, migrates
+        // and re-keys the moved session card into `boards.json`!
         let legacy_dir = crate::store::test_dir("boards-follow-legacy-canvas");
         let legacy_boards = legacy_dir.join("boards.json");
         let legacy_canvas = legacy_dir.join("canvas.json");
+        std::fs::write(&legacy_canvas, "{corrupt canvas json").unwrap();
+        assert!(follow_in(&legacy_boards, "claude:one:a", "codex:codex:b").is_err(), "corrupt legacy canvas.json must propagate Err");
+        assert!(!legacy_boards.exists(), "must not create empty boards.json over corrupt canvas.json");
         let canvas_doc = json!({
             "canvases": {
                 "Northwind": {

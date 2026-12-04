@@ -383,6 +383,7 @@ pub fn resolve_with_handovers(store: &mut Store, sessions: &[Candidate], lanes: 
                                 was_pinned: h.was_pinned,
                                 only_here: true,
                                 archive: ArchiveState::Pending,
+                                retire_source: true,
                             });
                         }
                     }
@@ -451,11 +452,23 @@ fn change_in_with_pending(
     let _io = sync.lock().unwrap_or_else(|e| e.into_inner());
     let snapshot: Vec<UnpersistedMove> = pending_lock.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut did_change = false;
+    let mut retired: Vec<bool> = vec![false; snapshot.len()];
     store::change(path, WHAT, |s: &mut Store| {
         s.ensure_move_ids();
         let mut changed = false;
-        for m in &snapshot {
-            changed |= s.merge_unpersisted_move(m, true);
+        for (i, m) in snapshot.iter().enumerate() {
+            match s.merge_unpersisted_move(m, true) {
+                MergeOutcome::Applied => {
+                    changed = true;
+                    retired[i] = true;
+                }
+                MergeOutcome::AlreadyReflected => {
+                    retired[i] = true;
+                }
+                MergeOutcome::Deferred => {
+                    retired[i] = false;
+                }
+            }
         }
         changed |= f(s);
         if changed {
@@ -464,11 +477,19 @@ fn change_in_with_pending(
         did_change = changed;
         changed
     })?;
+    let mut retired_any = false;
     if !snapshot.is_empty() {
         let mut mem = pending_lock.lock().unwrap_or_else(|e| e.into_inner());
-        mem.retain(|m| !snapshot.iter().any(|s| s.from == m.from && s.to == m.to && s.at == m.at));
+        let before = mem.len();
+        mem.retain(|m| {
+            !snapshot
+                .iter()
+                .enumerate()
+                .any(|(i, s)| retired[i] && s.existing_leg_id == m.existing_leg_id && s.from == m.from && s.to == m.to && s.at == m.at)
+        });
+        retired_any = mem.len() != before;
     }
-    if did_change || !snapshot.is_empty() {
+    if did_change || retired_any {
         MOVES_REVISION.fetch_add(1, Ordering::AcqRel);
     }
     Ok(())
@@ -639,24 +660,17 @@ pub fn mark_handover_archived(leg_id: u64, state: ArchiveState) -> bool {
     }
 }
 
-/// Independent evidence that a session on the board actually launched (never a synthetic stopped
-/// closed copy synthesized by `claude::Reader::closed_copies` from the pre-launch origins entry).
-pub(crate) fn is_independent_launch(s: &crate::model::Session) -> bool {
-    s.live
-        || s.hosted
-        || !s.resume_command.as_deref().is_some_and(|cmd| cmd.contains("--fork-session"))
-}
-
 /// Reconciles persisted pre-launch `MovePhase::Launching` legs against `board` at `now` (ms):
-/// promotes copies that have independent launch evidence on the board to `Transferring`, or rolls
-/// back unconfirmed tail copies that never launched after `LAUNCHING_TIMEOUT_MS`.
+/// promotes copies that have independent launch evidence on the board (`!sess.synthetic_copy`,
+/// never a synthetic stopped closed copy created by `claude::Reader::closed_copies`) to
+/// `Transferring`, or rolls back unconfirmed tail copies that never launched after `LAUNCHING_TIMEOUT_MS`.
 pub fn reconcile_launching_moves(board: &crate::model::Board, now: i64) -> bool {
     if board.loading {
         return false;
     }
     let mut changed = false;
     if let Err(e) = change(|s| {
-        changed = s.reconcile_launching(|copy| board.session(copy).is_some_and(|(_, sess)| is_independent_launch(sess)), now);
+        changed = s.reconcile_launching(|copy| board.session(copy).is_some_and(|(_, sess)| !sess.synthetic_copy), now);
         changed
     }) {
         eprintln!("Couldn't reconcile launching moves: {e:#}");
@@ -666,13 +680,18 @@ pub fn reconcile_launching_moves(board: &crate::model::Board, now: i64) -> bool 
 }
 
 /// Marks ownership handover complete (`MovePhase::Committed`) for the move leg identified by
-/// `leg_id` (or matching tail `from -> to`) after all ownership stores have been written.
-pub fn complete_handover(from: &str, to: &str, leg_id: Option<u64>) {
+/// `leg_id` (or matching tail `from -> to`) after all ownership stores have been written. Returns
+/// `true` only when `origins.json` persisted cleanly so callers retain backoff on write failure.
+pub fn complete_handover(from: &str, to: &str, leg_id: Option<u64>) -> bool {
     if from.is_empty() || to.is_empty() || from == to {
-        return;
+        return true;
     }
-    if let Err(e) = change(|s| s.complete_handover_leg(from, to, leg_id)) {
-        eprintln!("Couldn't mark handover complete for {from} -> {to}: {e:#}");
+    match change(|s| s.complete_handover_leg(from, to, leg_id)) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("Couldn't mark handover complete for {from} -> {to}: {e:#}");
+            false
+        }
     }
 }
 
@@ -1124,6 +1143,7 @@ mod tests {
                 was_pinned: true,
                 only_here: true,
                 archive: ArchiveState::Pending,
+                retire_source: true,
             }]
         );
         assert_eq!(store.moved_to("claude:claude:src", |_| true).as_deref(), Some("codex:codex:new1"));
@@ -1912,6 +1932,7 @@ mod tests {
                 was_pinned: true,
                 only_here: false,
                 archive: ArchiveState::Pending,
+                retire_source: true,
             }]
         );
         // Step 1 of `hand_over_leg` (`begin_handover_commit`): commits escalation (`awaiting_commit: false`)
@@ -1977,10 +1998,42 @@ mod tests {
         let _ = interior_overlay.merge_unpersisted_move(&exact_unpersisted, false);
         assert_eq!(interior_overlay.chains.len(), 1, "exact-leg overlay must NOT fabricate a second A -> B chain");
         let missing_id_unpersisted = UnpersistedMove { existing_leg_id: Some(999_999), ..exact_unpersisted };
-        assert!(!interior_overlay.merge_unpersisted_move(&missing_id_unpersisted, true), "absent existing_leg_id must defer instead of inserting by endpoint");
+        assert_eq!(
+            interior_overlay.merge_unpersisted_move(&missing_id_unpersisted, true),
+            MergeOutcome::Deferred,
+            "absent existing_leg_id > pruned_through must return Deferred instead of inserting by endpoint"
+        );
         assert_eq!(interior_overlay.chains.len(), 1);
+        // Finding 3 (PR #513): An unconfirmed `Launching` tail `C` after `A -> B (Transferring)`
+        // must NOT become `pending_handovers()[0].head` (otherwise `A`'s cards/todos would move
+        // onto `C` and strand if `C` fails to open!).
+        let mut launching_tail = Store::default();
+        launching_tail.record_move_phase("claude:one:a", "claude:two:b", now, None, MovePhase::transferring(true, false, ArchiveState::Pending, false));
+        launching_tail.record_move_phase("claude:two:b", "claude:three:c", now + 50, None, MovePhase::Launching);
+        assert_eq!(
+            launching_tail.pending_handovers()[0].head,
+            "claude:two:b",
+            "unconfirmed Launching tail C must NOT become pending handover head"
+        );
+        // Finding 7 (PR #513): `latest_leg_lookup` returns `AlreadyCommitted` once `A -> B`
+        // finished, and returns `None` once `A` returned as active head (`A -> B -> A`).
+        assert!(matches!(
+            crashed_mid_handover.latest_leg_lookup("claude:one:src", "claude:two:dst"),
+            Some(LegArchiveLookup::Active { leg_id, archive: ArchiveState::ArchivedInHarness, retire_source: true }) if leg_id == known_leg_id
+        ));
         assert!(crashed_mid_handover.complete_handover_leg("claude:one:src", "claude:two:dst", Some(known_leg_id)));
         assert!(crashed_mid_handover.pending_handovers().is_empty());
+        assert_eq!(
+            crashed_mid_handover.latest_leg_lookup("claude:one:src", "claude:two:dst"),
+            Some(LegArchiveLookup::AlreadyCommitted(known_leg_id)),
+            "completed leg must report AlreadyCommitted so sync caller never re-archives or rewrites only_here"
+        );
+        crashed_mid_handover.record_move_with("claude:three:third", "claude:one:src", now + 200, None, Some(false));
+        assert_eq!(
+            crashed_mid_handover.latest_leg_lookup("claude:one:src", "claude:two:dst"),
+            None,
+            "after A returns as active head, a brand-new move from A -> B is no longer AlreadyCommitted"
+        );
 
         // Finding 6 (PR #507): Recovering unpersisted `A -> B` (`Transferring`) ahead of persisted
         // `B -> C` must preserve B's durable ID AND install `Transferring` (not discard it!).
@@ -1997,7 +2050,7 @@ mod tests {
             from_skips: Some(false),
             phase: MovePhase::transferring(true, false, ArchiveState::Pending, false),
         };
-        assert!(bc_store.merge_unpersisted_move(&pending_ab, true));
+        assert_eq!(bc_store.merge_unpersisted_move(&pending_ab, true), MergeOutcome::Applied);
         assert_eq!(bc_store.chains[0].legs[1].id, b_durable_id, "prepend must preserve B's durable ID");
         assert_eq!(
             bc_store.pending_handovers(),
@@ -2010,18 +2063,35 @@ mod tests {
                 was_pinned: true,
                 only_here: false,
                 archive: ArchiveState::Pending,
+                retire_source: true,
             }],
             "prepended A -> B must keep its pending Transferring phase on B"
         );
 
-        // Finding 7 (PR #507) & Finding 11 (PR #512): Flushing `UNPERSISTED_MOVES` persists onto
-        // disk AND `snapshot_stamp_at` detects external file replacements without bumping `MOVES_REVISION`!
+        // Finding 7 (PR #507), Finding 11 (PR #512), & Finding 9 (PR #513): Flushing
+        // `UNPERSISTED_MOVES` persists onto disk, RETAINS `Deferred` exact-ID overlays against an
+        // older disk snapshot while retiring `Applied` items, AND `snapshot_stamp_at` detects
+        // external file replacements without bumping `MOVES_REVISION`!
         let flush_dir = crate::store::test_dir("origins-flush-unpersisted");
         let flush_path = flush_dir.join("origins.json");
         let flush_sync = Mutex::new(());
-        let flush_pending = Mutex::new(vec![pending_ab]);
+        let deferred_item = UnpersistedMove {
+            existing_leg_id: Some(777_777),
+            from: "claude:one:x".into(),
+            to: "claude:two:y".into(),
+            at: now,
+            seen_through: None,
+            escalates: Some(true),
+            from_skips: Some(false),
+            phase: MovePhase::transferring(false, false, ArchiveState::Pending, false),
+        };
+        let flush_pending = Mutex::new(vec![pending_ab, deferred_item]);
         assert!(flush_unpersisted_in(&flush_path, &flush_sync, &flush_pending));
-        assert!(flush_pending.lock().unwrap().is_empty());
+        {
+            let rem = flush_pending.lock().unwrap();
+            assert_eq!(rem.len(), 1, "Applied overlay retires while Deferred exact-ID overlay is retained");
+            assert_eq!(rem[0].existing_leg_id, Some(777_777));
+        }
         let flushed_store = store::read::<Store>(&flush_path, WHAT).unwrap().unwrap();
         assert!(flushed_store.current_leg_id_checked("claude:two:b").is_some_and(|id| id > 0));
         let snap_before_ext = snapshot_stamp_at(&flush_path);
@@ -2031,22 +2101,26 @@ mod tests {
         assert_ne!(snap_before_ext, snap_after_ext, "external replacement of origins.json must invalidate SnapshotStamp");
         let _ = std::fs::remove_dir_all(&flush_dir);
 
-        // Finding 8 (PR #507) & Findings 1 & 7 (PR #512): Reconciling `MovePhase::Launching`:
-        // - Synthetic stopped closed copy (`--fork-session`, `!live`, `!hosted`) is NOT independent launch evidence!
+        // Finding 8 (PR #507), Findings 1 & 7 (PR #512), & Findings 14 & 15 (PR #513):
+        // Reconciling `MovePhase::Launching` uses explicit `Session::synthetic_copy` instead of a
+        // `--fork-session` string heuristic, and `launching_keys()` builds an O(1) index.
         let synthetic_copy = crate::model::Session {
+            synthetic_copy: true,
+            ..crate::fixtures::session("claude:two:opened")
+        };
+        let real_copy = crate::model::Session {
+            synthetic_copy: false,
             live: false,
-            hosted: false,
             resume_command: Some("claude2 --resume /tmp/src.jsonl --fork-session --session-id opened".into()),
             ..crate::fixtures::session("claude:two:opened")
         };
-        assert!(!is_independent_launch(&synthetic_copy), "synthetic closed_copies entry must NOT count as launch evidence");
-        let real_live_copy = crate::model::Session { live: true, ..synthetic_copy.clone() };
-        assert!(is_independent_launch(&real_live_copy));
+        assert!(synthetic_copy.synthetic_copy && !real_copy.synthetic_copy);
         let mut launch_opened = Store::default();
         launch_opened.record_move_phase("claude:one:a", "claude:two:opened", now - 5_000, None, MovePhase::Launching);
-        assert!(launch_opened.is_launching_key("claude:two:opened"));
-        assert!(launch_opened.reconcile_launching(|k| k == "claude:two:opened", now));
-        assert!(!launch_opened.is_launching_key("claude:two:opened"));
+        assert!(launch_opened.launching_keys().contains("claude:two:opened"));
+        assert!(!launch_opened.launching_keys().contains("claude:one:a"));
+        assert!(launch_opened.reconcile_launching(|k| k == "claude:two:opened" && !real_copy.synthetic_copy, now));
+        assert!(!launch_opened.launching_keys().contains("claude:two:opened"));
         assert_eq!(launch_opened.pending_handovers().len(), 1);
         assert!(launch_opened.pending_handovers()[0].needs_archive());
 
@@ -2071,20 +2145,38 @@ mod tests {
         assert!(interior_launch.sessions.contains_key("claude:two:b"));
         assert_eq!(interior_launch.moves_from("claude:one:a", Some(a_int_id)), MoveResolution::Provisional, "held mail at A must stay blocked rather than inheriting B -> C's verdict");
 
-        // - Finding 10 (PR #512): Literal pre-PR JSON with `Transferring { onlyHere: true, awaitingCommit: true }`
-        //   and NO `archive` field must migrate to `ArchiveState::Pending` (requiring native archive),
-        //   distinct from newly serialized completed `ArchivedInHarness` / `OnlyHere`!
-        let pre_pr_json = r#"{"chains":[{"legs":[{"id":1,"key":"claude:one:a","at":100},{"id":2,"key":"codex:two:b","at":200,"phase":{"transferring":{"onlyHere":true,"awaitingCommit":true}}}]}]}"#;
+        // - Finding 10 (PR #512) & Finding 13 (PR #513): Literal Serde compatibility across
+        //   real on-disk formats (snake_case struct variant fields!):
+        //   (a) PR #507 pre-commit: `{"transferring":{"only_here":true,"awaiting_commit":true}}` -> Pending
+        //   (b) PR #512 pre-archive: `{"transferring":{"only_here":true,"needs_archive":true}}` -> Pending
+        //   (c) PR #512 settled archive (omitted `needs_archive: false`, `awaiting_commit: false`):
+        //       `{"transferring":{"only_here":false}}` -> ArchivedInHarness (NOT Pending!)
+        //       `{"transferring":{"only_here":true}}` -> OnlyHere (NOT Pending!)
+        //   (d) Released v0.41.0 with no `phase` field -> Committed (empty pending_handovers)
+        let pre_pr_json = r#"{"chains":[{"legs":[{"id":1,"key":"claude:one:a","at":100},{"id":2,"key":"codex:two:b","at":200,"phase":{"transferring":{"only_here":true,"awaiting_commit":true}}}]}]}"#;
         let mut migrated_pre_pr: Store = serde_json::from_str(pre_pr_json).unwrap();
         migrated_pre_pr.ensure_move_ids();
-        let pre_pr_ho = migrated_pre_pr.pending_handovers();
-        assert_eq!(pre_pr_ho.len(), 1);
-        assert_eq!(pre_pr_ho[0].archive, ArchiveState::Pending, "absent archive field in pre-PR JSON must require native archiving on recovery");
+        assert_eq!(migrated_pre_pr.pending_handovers()[0].archive, ArchiveState::Pending);
         assert!(migrated_pre_pr.mark_handover_archived_leg(2, ArchiveState::ArchivedInHarness));
-        let resaved = serde_json::to_string(&migrated_pre_pr).unwrap();
-        let reloaded_completed: Store = serde_json::from_str(&resaved).unwrap();
+        let reloaded_completed: Store = serde_json::from_str(&serde_json::to_string(&migrated_pre_pr).unwrap()).unwrap();
         assert_eq!(reloaded_completed.pending_handovers()[0].archive, ArchiveState::ArchivedInHarness);
         assert!(!reloaded_completed.pending_handovers()[0].effective_only_here());
+
+        let pr512_needs_arch = r#"{"chains":[{"legs":[{"id":1,"key":"claude:one:a","at":100},{"id":2,"key":"codex:two:b","at":200,"phase":{"transferring":{"only_here":true,"needs_archive":true}}}]}]}"#;
+        let parsed_512_needs: Store = serde_json::from_str(pr512_needs_arch).unwrap();
+        assert_eq!(parsed_512_needs.pending_handovers()[0].archive, ArchiveState::Pending, "snake_case needs_archive:true must deserialize to Pending");
+
+        let pr512_settled_harness = r#"{"chains":[{"legs":[{"id":1,"key":"claude:one:a","at":100},{"id":2,"key":"codex:two:b","at":200,"phase":{"transferring":{"only_here":false}}}]}]}"#;
+        let parsed_512_harness: Store = serde_json::from_str(pr512_settled_harness).unwrap();
+        assert_eq!(parsed_512_harness.pending_handovers()[0].archive, ArchiveState::ArchivedInHarness, "PR #512 settled archive with omitted needs_archive:false must stay ArchivedInHarness");
+
+        let pr512_settled_only_here = r#"{"chains":[{"legs":[{"id":1,"key":"claude:one:a","at":100},{"id":2,"key":"codex:two:b","at":200,"phase":{"transferring":{"only_here":true}}}]}]}"#;
+        let parsed_512_oh: Store = serde_json::from_str(pr512_settled_only_here).unwrap();
+        assert_eq!(parsed_512_oh.pending_handovers()[0].archive, ArchiveState::OnlyHere, "PR #512 settled only_here:true with omitted needs_archive:false must stay OnlyHere");
+
+        let v41_json = r#"{"chains":[{"legs":[{"id":1,"key":"claude:one:a","at":100},{"id":2,"key":"codex:two:b","at":200}]}]}"#;
+        let parsed_v41: Store = serde_json::from_str(v41_json).unwrap();
+        assert!(parsed_v41.pending_handovers().is_empty(), "released v0.41.0 record with no phase defaults to Committed");
 
         // Finding 8 (PR #504): `resolve_pending_handovers_with` MUST NOT return newly matched handovers when
         // persisting `origins.json` fails!

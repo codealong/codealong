@@ -315,15 +315,13 @@ pub enum Msg {
     /// A PR the board doesn't list, as GitHub has it, to match to worktrees and sessions for a
     /// link to it (`board::pr_card`): the repo as the link names it, the PR, and who `gh` is.
     PrCard(String, PrRaw, Option<String>, Sender<PrItem>),
-    /// Claims single-owner native-archive permission for `(from -> copy)` under `HandoverTracker`
-    /// so synchronous `Handle::hand_over` never races with an async publish recovery worker.
-    ClaimHandoverArchive { from: String, copy: String, reply: Sender<handover::ArchiveClaim> },
-    /// A session moved to `copy`: transfers todos, `SeenState`, side conversations, boards,
-    /// held outbox messages, terminals, and schedules, drains the chain in order, and publishes
-    /// once (`engine/handover.rs`).
-    HandOver { from: String, copy: String, claimed_leg: Option<u64>, was_pinned: bool, archive: crate::origins::ArchiveState, reply: Sender<i64> },
-    /// Background native-archive worker for a `MovePhase::Transferring` leg finished.
-    HandoverArchiveDone { leg_id: u64, persisted_ok: bool },
+    /// Starts or advances a move handover `(from -> copy)` under the Engine's single leg owner:
+    /// persists or updates the durable leg FIRST, drains its chain in order, publishes, and tells
+    /// synchronous `Handle::hand_over` whether it owns running `archive_in_harness` (`HandOverStart`).
+    BeginHandOver { from: String, copy: String, was_pinned: bool, reply: Sender<handover::HandOverStart> },
+    /// Finishes native-harness archiving for exact durable `leg_id` (shared by synchronous
+    /// `Handle::hand_over` and background publish recovery workers).
+    FinishHandoverArchive { leg_id: u64, from: String, result: crate::origins::ArchiveState, reply: Option<Sender<i64>> },
 }
 
 /// The board before the first scan has finished: loading, with the theme, zoom, glass, shortcuts
@@ -1115,16 +1113,8 @@ impl Engine {
                 Ok(Msg::Sides) => self.mark_dirty("side conversations"),
                 Ok(Msg::Terminals) => self.mark_dirty("Codealong's terminals"),
                 Ok(Msg::Listenings) => self.mark_dirty("listenings"),
-                Ok(Msg::ClaimHandoverArchive { from, copy, reply }) => {
-                    let _ = reply.send(self.on_claim_handover_archive(&from, &copy));
-                }
-                Ok(Msg::HandOver { from, copy, claimed_leg, was_pinned, archive, reply }) => {
-                    self.on_hand_over(&from, &copy, claimed_leg, was_pinned, archive);
-                    let _ = reply.send(self.published_at());
-                }
-                Ok(Msg::HandoverArchiveDone { leg_id, persisted_ok }) => {
-                    self.on_handover_archive_done(leg_id, persisted_ok);
-                }
+                Ok(Msg::BeginHandOver { from, copy, was_pinned, reply }) => self.on_begin_hand_over(&from, &copy, was_pinned, reply),
+                Ok(Msg::FinishHandoverArchive { leg_id, from, result, reply }) => self.on_finish_handover_archive(leg_id, &from, result, reply),
                 Ok(Msg::SetArchived(keys, archived, only_here, reply)) => {
                     let now = now_ms();
                     for key in &keys {
