@@ -396,13 +396,24 @@ impl crate::harness::Adapter for Codex {
     /// From its rollout (aside.rs). Its terminal UI and the app show them too, and answer them
     /// there.
     fn asked_aside(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
-        let (th, _) = parse_rollout(&record(self, ctx, s).ok()?, 0, None)?;
+        self.asked_aside_checked(ctx, s).ok().flatten()
+    }
+
+    fn asked_aside_checked(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<Option<crate::harness::Pending>> {
+        let path = record(self, ctx, s).map_err(|_| anyhow::Error::new(crate::harness::AsideRecordUnavailable))?;
+        let Some((th, _)) = parse_rollout(&path, 0, None) else {
+            return Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable));
+        };
         let cannot = match s.surface {
             _ if s.hosted => None,
             crate::model::Surface::Cli => Some("Codex asks in its terminal; answer it there.".to_string()),
             _ => Some("Codex asks in its own window; answer it there.".to_string()),
         };
-        Some(aside::pending(th.asked_aside.as_ref()?, cannot))
+        Ok(th.asked_aside.as_ref().map(|a| aside::pending(a, cannot)))
+    }
+
+    fn recognizes_aside_id(&self, id: &str) -> bool {
+        id.starts_with(aside::ASIDE_ID)
     }
 
     fn aside_reply(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answers: Option<&Value>) -> Option<anyhow::Result<String>> {

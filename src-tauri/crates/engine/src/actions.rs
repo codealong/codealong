@@ -2219,6 +2219,19 @@ mod tests {
         )
         .unwrap();
         assert!(held_fallback_called && !blocking_res.1, "live blocking approval should still fall through to send_or_hold");
+
+        // Finding 10 (PR #526): Single-read `hosted_pending_checked` distinguishes open aside
+        // question (`Ok(Some)`), closed question (`Ok(None)`), and missing rollout (`Err`).
+        let rollout_dir = missing_home.join("sessions/2026/12/04");
+        std::fs::create_dir_all(&rollout_dir).unwrap();
+        let rollout_file = rollout_dir.join("rollout-2026-12-04T00-00-00-missing-from-outset.jsonl");
+        let meta_line = r#"{"type":"session_meta","payload":{"id":"missing-from-outset","cwd":"/work"}}"#;
+        let open_q_line = r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","delivery":"async","id":"call_1","questions":[{"title":"Canary first?"}]}}}"#;
+        std::fs::write(&rollout_file, format!("{meta_line}\n{open_q_line}\n")).unwrap();
+        let open_found = aside::hosted_pending_checked(&cx_cfg, &cx_sess, None, Some("aside-call_1")).unwrap().expect("readable rollout with open question must return Some");
+        assert_eq!(open_found.id, "aside-call_1");
+        std::fs::write(&rollout_file, format!("{meta_line}\n{open_q_line}\n{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"user_message\",\"message\":\"Canary\"}}}}\n")).unwrap();
+        assert!(aside::hosted_pending_checked(&cx_cfg, &cx_sess, None, Some("aside-call_1")).unwrap().is_none(), "answered aside question must return Ok(None)");
         let _ = std::fs::remove_dir_all(&missing_home);
     }
 

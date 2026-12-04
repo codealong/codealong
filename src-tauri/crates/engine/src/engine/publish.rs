@@ -99,8 +99,8 @@ impl Engine {
                 store = origins::current();
             }
         }
-        if !self.seen.pending_unarchive.is_empty() {
-            self.drain_pending_unarchives(now_inst);
+        if !self.seen.archive_ops.is_empty() {
+            self.drain_archive_ops(now_inst);
         }
         if store.pending.is_empty() && !store.has_pending_handovers() {
             return flushed || reconciled_launching;

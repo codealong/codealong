@@ -1262,7 +1262,7 @@ pub(crate) fn send_due_on(outbox_lock: &Mutex<Outbox>, engine: &Handle, board: &
                     (None, true) => crate::engine::SourceBypass::RevisitUnknown,
                     (None, false) => crate::engine::SourceBypass::LookupBoard,
                 };
-                let (verdict, basis) = crate::engine::escalates_permissions_detailed(&cfg, board, &archived, &hop.from, source, &hop.to);
+                let (verdict, basis) = crate::engine::escalates_permissions_detailed(&cfg, board, &archived, &hop.from, source, &hop.to, hop.allow_archived_copy);
                 match verdict {
                     Escalation::Safe => {
                         crate::origins::resolve_leg_escalation(&hop, false, basis == Some(crate::origins::SafeBasis::Destination));
@@ -2046,7 +2046,7 @@ mod tests {
         let hops = two_out.unresolved_hops(&two_origins);
         assert_eq!(
             hops,
-            vec![crate::origins::UnresolvedHop { from: TO.to_string(), to: bypass_copy.to_string(), leg_id: b_leg_id, from_skips: None, from_revisited: false }]
+            vec![crate::origins::UnresolvedHop { from: TO.to_string(), to: bypass_copy.to_string(), leg_id: b_leg_id, from_skips: None, from_revisited: false, allow_archived_copy: true }]
         );
         // Reload from disk (`held-messages.json` + `origins.json`): still deferred!
         let persisted: Vec<Held> = serde_json::from_str(&serde_json::to_string(&two_out.held).unwrap()).unwrap();

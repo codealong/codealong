@@ -319,11 +319,13 @@ pub enum Msg {
     /// persists or updates the durable leg FIRST, drains its chain in order, publishes, and tells
     /// synchronous `Handle::hand_over` whether it owns running `archive_in_harness` (`HandOverStart`).
     BeginHandOver { from: String, copy: String, leg_id: Option<u64>, was_pinned: bool, reply: Sender<handover::HandOverStart> },
-    /// Finishes native-harness archiving for exact durable `leg_id` (shared by synchronous
-    /// `Handle::hand_over_leg` and background publish recovery workers).
-    FinishHandoverArchive { leg_id: u64, from: String, epoch: u64, result: handover::ArchiveOpResult, publish_now: bool, reply: Option<Sender<i64>> },
-    /// Finishes a recovery compensating-unarchive attempt for a key in `SeenState::pending_unarchive`.
-    FinishPendingUnarchive { key: String, epoch: u64, confirmed: bool },
+    /// Verifies that `op_id` is still the active durable `ArchiveIntent` for `key`.
+    VerifyArchiveOp { key: String, op_id: u64, reply: Sender<bool> },
+    /// Finishes executing one durable `ArchiveIntent` (shared by synchronous
+    /// `Handle::hand_over_leg` and background `throttle::background` recovery workers).
+    FinishArchiveOp { key: String, op_id: u64, outcome: handover::ArchiveOpOutcome, publish_now: bool, reply: Option<Sender<i64>> },
+    /// Releases an in-flight archive-op claim when a worker panics or fails to start.
+    ReleaseArchiveOp { key: String, op_id: u64 },
 }
 
 /// The board before the first scan has finished: loading, with the theme, zoom, glass, shortcuts
@@ -1116,14 +1118,13 @@ impl Engine {
                 Ok(Msg::Terminals) => self.mark_dirty("Codealong's terminals"),
                 Ok(Msg::Listenings) => self.mark_dirty("listenings"),
                 Ok(Msg::BeginHandOver { from, copy, leg_id, was_pinned, reply }) => self.on_begin_hand_over(&from, &copy, leg_id, was_pinned, reply),
-                Ok(Msg::FinishHandoverArchive { leg_id, from, epoch, result, publish_now, reply }) => self.on_finish_handover_archive(leg_id, &from, epoch, result, publish_now, reply),
-                Ok(Msg::FinishPendingUnarchive { key, epoch, confirmed }) => self.on_finish_pending_unarchive(&key, epoch, confirmed),
+                Ok(Msg::VerifyArchiveOp { key, op_id, reply }) => {
+                    let _ = reply.send(self.on_verify_archive_op(&key, op_id));
+                }
+                Ok(Msg::FinishArchiveOp { key, op_id, outcome, publish_now, reply }) => self.on_finish_archive_op(&key, op_id, outcome, publish_now, reply),
+                Ok(Msg::ReleaseArchiveOp { key, op_id }) => self.on_release_archive_op(&key, op_id),
                 Ok(Msg::SetArchived(keys, archived, only_here, reply)) => {
-                    let now = now_ms();
-                    for key in &keys {
-                        self.seen.set_archived(key, archived, now, only_here.contains(key));
-                    }
-                    self.save_state();
+                    let _ = self.on_set_archived_with(&mut handover::LiveHandoverIo, &keys, archived, &only_here);
                     // A harness with an archive of its own reads what's in it now.
                     let look = Self::look(&self.seen, &self.processes);
                     let harnesses: HashSet<_> = keys.iter().filter_map(|k| k.split(':').next().and_then(harness::named)).map(|a| a.harness()).collect();

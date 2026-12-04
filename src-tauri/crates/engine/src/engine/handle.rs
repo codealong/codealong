@@ -615,20 +615,34 @@ impl Handle {
         };
         match start {
             handover::HandOverStart::Done(at) => Ok(Some(at)),
-            handover::HandOverStart::Archive { leg_id, from, epoch } => {
+            handover::HandOverStart::RunOp { key, intent } => {
+                struct ReleaseOnAbort<'a>(&'a Sender<Msg>, String, u64, bool);
+                impl Drop for ReleaseOnAbort<'_> {
+                    fn drop(&mut self) {
+                        if self.3 {
+                            let _ = self.0.send(Msg::ReleaseArchiveOp { key: self.1.clone(), op_id: self.2 });
+                        }
+                    }
+                }
+                let mut abort_guard = ReleaseOnAbort(&self.tx, key.clone(), intent.op_id, true);
                 let mut reply_at = None;
                 let mut send_err = None;
-                handover::ARCHIVE_COORDINATOR.archive_leg_serialized(
-                    leg_id,
-                    &from,
-                    epoch,
+                handover::ARCHIVE_LOCKS.run_archive_op(
+                    &key,
+                    &intent,
+                    &|k, op_id| {
+                        let (vtx, vrx) = channel();
+                        self.tx.send(Msg::VerifyArchiveOp { key: k.to_string(), op_id, reply: vtx }).is_ok()
+                            && vrx.recv_timeout(SHOWN_WAIT).unwrap_or(false)
+                    },
                     &|id| crate::origins::current_checked().map(|s| s.leg_retires_source(id)),
                     &|k, archived| self.archive_in_harness_unlocked(k, archived),
-                    |result| {
+                    |outcome| {
                         let (tx, rx) = channel();
-                        if self.tx.send(Msg::FinishHandoverArchive { leg_id, from: from.clone(), epoch, result, publish_now: true, reply: Some(tx) }).is_err() {
+                        if self.tx.send(Msg::FinishArchiveOp { key: key.clone(), op_id: intent.op_id, outcome, publish_now: true, reply: Some(tx) }).is_err() {
                             send_err = Some(anyhow!("Codealong's engine stopped."));
                         } else {
+                            abort_guard.3 = false;
                             reply_at = rx.recv_timeout(SHOWN_WAIT).ok();
                         }
                     },
@@ -647,8 +661,7 @@ impl Handle {
     /// now, stays archived until it's active again. Says when the board shows it and what its
     /// harness kept.
     pub fn archive(&self, key: &str, archived: bool) -> Result<Archived> {
-        handover::ARCHIVE_COORDINATOR.bump_epoch(key);
-        handover::ARCHIVE_COORDINATOR.with_key_lock(key, || {
+        handover::ARCHIVE_LOCKS.with_key_lock(key, || {
             let kept = self.archive_in_harness_unlocked(key, archived)?;
             let only_here = kept.iter().map(|_| key.to_string()).collect();
             Ok(Archived { at: self.set_archived(vec![key.to_string()], archived, only_here)?, kept })
@@ -665,10 +678,7 @@ impl Handle {
     /// key's result (with why its harness kept it, if any), in order. One its harness refused
     /// isn't changed in Codealong either.
     pub fn archive_batch(&self, keys: &[String], archived: bool) -> Vec<Result<Option<String>>> {
-        for k in keys {
-            handover::ARCHIVE_COORDINATOR.bump_epoch(k);
-        }
-        handover::ARCHIVE_COORDINATOR.with_keys_locked(keys, || {
+        handover::ARCHIVE_LOCKS.with_keys_locked(keys, || {
             let mut results: Vec<Result<Option<String>>> = keys.iter().map(|k| self.archive_in_harness_unlocked(k, archived)).collect();
             let only_here = keys.iter().zip(&results).filter(|(_, r)| matches!(r, Ok(Some(_)))).map(|(k, _)| k.clone()).collect();
             let done: Vec<String> = keys.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(k, _)| k.clone()).collect();
