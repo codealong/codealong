@@ -654,10 +654,6 @@ $line
 EOF
 }
 
-# The commit origin has this branch at, which a pull request's head shows only some seconds
-# later: nothing when origin has no such branch, and a failure when origin doesn't answer.
-on_origin() { git ls-remote origin "refs/heads/$branch" 2>"$log" | cut -f1; }
-
 # Why the queue put a pull request out, as GitHub words it, when it has since this began, and
 # nothing when it hasn't. Fails when GitHub doesn't answer, which isn't "it hasn't".
 put_out() {
@@ -708,7 +704,7 @@ queue_it() {
       # at the commit pushed here, the pull request hasn't caught up yet, and is looked at again
       # for up to two minutes; at another, someone else pushed to it. An origin that doesn't
       # answer says neither, and is asked again in the same wait.
-      there="$(on_origin)" || there=unknown
+      there="$(git ls-remote origin "refs/heads/$branch" 2>"$log" | cut -f1)" || there=unknown
       if [ "$there" = "$head" ] || [ "$there" = unknown ]; then
         if [ "$behind" -lt 6 ]; then
           behind=$((behind + 1))
@@ -1161,13 +1157,13 @@ main() {
     if [ "$noted" = "$head" ] && [ -n "$number" ] && [ "$noted_branch" = "$branch" ]; then
       pr_url="https://github.com/$repo/pull/$number"
       look "$number"
-      # One stopped while queue_it waited for the pull request to show this commit can find
-      # GitHub still behind: origin's branch at the commit says so, and queue_it waits on.
-      if [ "$state" = OPEN ] && [ "$entry" = - ] && { [ "$at" = "$head" ] || [ "$(on_origin)" = "$head" ]; }; then
+      if [ "$state" = OPEN ] && [ "$entry" = - ]; then
         # Not in the queue. Put out of it meanwhile, by the queue or by someone, which the
         # wait says with why; or never yet in it, this having stopped while the pull request's
         # own run of CI was still going, and it's asked for now. Only GitHub's answer tells the
-        # two apart: with none, nothing is asked.
+        # two apart: with none, nothing is asked. Whether at this commit or not: one stopped
+        # while queue_it waited for the pull request to show it can find GitHub still behind,
+        # which queue_it tells from someone else's push before it asks anything of it.
         why="$(put_out "$number")" || die "GitHub wouldn't say whether pull request #$number ($pr_url) was put out of the queue, so nothing was asked of it. It's still noted: run scripts/land.sh again." 3
         if [ -z "$why" ]; then
           queue_it "$number"
