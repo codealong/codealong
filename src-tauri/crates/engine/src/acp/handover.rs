@@ -1075,6 +1075,87 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
     restore_unreused_sessions_with(account, sessions, terminated, super::NOTIFY.get().is_some())
 }
 
+struct UnreusedIdleTurn {
+    cut_off: Option<i64>,
+    not_cut_off: Option<i64>,
+    pending_pause: Option<(i64, i64)>,
+    clear_stale_cut: Option<i64>,
+    persist_active_cut: Option<i64>,
+    persist_turn_mark: Option<(i64, TurnMark)>,
+}
+
+/// Reconciles an idle `HandedSession`'s turn boundary (`pending_turn_mark`, `cut_off`,
+/// `not_cut_off`, `s_seq`) against any cold-loaded disk row (`prev_cut`, `prev_not_cut`,
+/// `prev_seq`) so neither newer Stop boundaries nor `RestoreActive` marks are overwritten.
+#[allow(clippy::too_many_arguments)]
+fn reconcile_unreused_idle_turn(
+    pending_turn_mark: Option<(i64, TurnMark)>,
+    s_cut_off: Option<i64>,
+    s_not_cut_off: Option<i64>,
+    s_seq: i64,
+    prev_present: bool,
+    prev_cut: Option<i64>,
+    prev_not_cut: Option<i64>,
+    prev_seq: i64,
+) -> UnreusedIdleTurn {
+    let prev_has_pause = prev_cut.is_none() && prev_not_cut.is_some();
+    let mut out = UnreusedIdleTurn {
+        cut_off: None,
+        not_cut_off: prev_not_cut,
+        pending_pause: None,
+        clear_stale_cut: None,
+        persist_active_cut: None,
+        persist_turn_mark: None,
+    };
+    if let Some((mark_began, mark @ TurnMark::RestoreActive { expected, restore })) = pending_turn_mark {
+        if prev_has_pause && prev_seq >= expected {
+            return out;
+        }
+        if prev_cut.is_some_and(|c| c > expected) {
+            (out.cut_off, out.not_cut_off) = (prev_cut, None);
+            return out;
+        }
+        if !prev_present || prev_cut != Some(restore) || prev_not_cut.is_some() {
+            out.persist_turn_mark = Some((mark_began, mark));
+        }
+        (out.cut_off, out.not_cut_off) = (Some(restore), None);
+        return out;
+    }
+    if let Some(s_cut) = s_cut_off {
+        if prev_has_pause && prev_seq >= s_cut {
+            // Cold disk row holds a newer Stop boundary than the handed cut.
+            return out;
+        }
+        let win_cut = prev_cut.map_or(s_cut, |pc| pc.max(s_cut));
+        let disk_cut_stale = !prev_present || prev_cut != Some(win_cut) || prev_not_cut.is_some();
+        (out.cut_off, out.not_cut_off, out.persist_active_cut) = (Some(win_cut), None, disk_cut_stale.then_some(win_cut));
+        return out;
+    }
+    if let Some(pause_at) = s_not_cut_off {
+        let pause_id = s_seq.max(pause_at);
+        if prev_cut.is_some_and(|c| c > pause_id) {
+            (out.cut_off, out.not_cut_off) = (prev_cut, None);
+            return out;
+        }
+        let resolved_at = prev_not_cut.map_or(pause_at, |w| w.max(pause_at));
+        let resolved_id = if prev_has_pause { pause_id.max(prev_seq) } else { pause_id };
+        let disk_pause_stale = !prev_present
+            || prev_cut.is_some()
+            || prev_not_cut.is_none()
+            || prev_seq < resolved_id
+            || prev_not_cut.is_some_and(|w| w < resolved_at);
+        (out.not_cut_off, out.pending_pause) = (Some(resolved_at), disk_pause_stale.then_some((resolved_id, resolved_at)));
+        return out;
+    }
+    if prev_cut.is_some_and(|c| c > s_seq) {
+        (out.cut_off, out.not_cut_off) = (prev_cut, None);
+    } else if let Some(stale_cut) = prev_cut {
+        // Handed finished turn (`s_seq >= stale_cut`) supersedes stale active disk row.
+        out.clear_stale_cut = Some(stale_cut);
+    }
+    out
+}
+
 fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, terminated: bool, notify_ready: bool) -> bool {
     let mut pending: Vec<UnreusedSync> = Vec::new();
     let mut to_dispatch_idle: Vec<(String, u64, u64)> = Vec::new();
@@ -1224,68 +1305,33 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, t
                     None => (None, None),
                 };
                 let prev_has_pause = prev_cut.is_none() && prev_not_cut.is_some();
-                let mut persist_turn_mark: Option<(i64, TurnMark)> = None;
-                let (mut cut_off, mut not_cut_off, mut pending_pause, clear_stale_cut, mut persist_active_cut) =
-                    if let Some((mark_began, mark @ TurnMark::RestoreActive { expected, restore })) = s.pending_turn_mark {
-                        if prev_has_pause && prev_seq >= expected {
-                            (None, prev_not_cut, None, None, None)
-                        } else if prev_cut.is_some_and(|c| c > expected) {
-                            (prev_cut, None, None, None, None)
-                        } else {
-                            if !prev_present || prev_cut != Some(restore) || prev_not_cut.is_some() {
-                                persist_turn_mark = Some((mark_began, mark));
-                            }
-                            (Some(restore), None, None, None, None)
-                        }
-                    } else if let Some(s_cut) = s.cut_off {
-                        if prev_has_pause && prev_seq >= s_cut {
-                            // Cold disk row holds a newer Stop boundary than the handed cut.
-                            (None, prev_not_cut, None, None, None)
-                        } else {
-                            let win_cut = prev_cut.map_or(s_cut, |pc| pc.max(s_cut));
-                            let disk_cut_stale = !prev_present || prev_cut != Some(win_cut) || prev_not_cut.is_some();
-                            (Some(win_cut), None, None, None, disk_cut_stale.then_some(win_cut))
-                        }
-                    } else if let Some(pause_at) = s.not_cut_off {
-                        let pause_id = s_seq.max(pause_at);
-                        if prev_cut.is_some_and(|c| c > pause_id) {
-                            (prev_cut, None, None, None, None)
-                        } else {
-                            let resolved_at = prev_not_cut.map_or(pause_at, |w| w.max(pause_at));
-                            let resolved_id = if prev_has_pause { pause_id.max(prev_seq) } else { pause_id };
-                            let disk_pause_stale = !prev_present
-                                || prev_cut.is_some()
-                                || prev_not_cut.is_none()
-                                || prev_seq < resolved_id
-                                || prev_not_cut.is_some_and(|w| w < resolved_at);
-                            let pending_pause = disk_pause_stale.then_some((resolved_id, resolved_at));
-                            (None, Some(resolved_at), pending_pause, None, None)
-                        }
-                    } else if prev_cut.is_some_and(|c| c > s_seq) {
-                        (prev_cut, None, None, None, None)
-                    } else if let Some(stale_cut) = prev_cut {
-                        // Handed finished turn (`s_seq >= stale_cut`) supersedes stale active disk row.
-                        (None, prev_not_cut, None, Some(stale_cut), None)
-                    } else {
-                        (None, prev_not_cut, None, None, None)
-                    };
-                if !terminated && (cut_off.is_some() || s.autonomous_busy) {
-                    let block_at = not_cut_off.unwrap_or(0).max(prev_not_cut.unwrap_or(0)).max(now).max(s_seq).max(cut_off.unwrap_or(0));
-                    let block_id = (s_seq.max(prev_seq).max(cut_off.unwrap_or(0)).max(prev_cut.unwrap_or(0)) + 1).max(block_at);
-                    cut_off = None;
-                    not_cut_off = Some(block_at);
-                    pending_pause = Some((block_id, block_at));
-                    persist_active_cut = None;
-                    persist_turn_mark = None;
+                let mut turn = reconcile_unreused_idle_turn(
+                    s.pending_turn_mark,
+                    s.cut_off,
+                    s.not_cut_off,
+                    s_seq,
+                    prev_present,
+                    prev_cut,
+                    prev_not_cut,
+                    prev_seq,
+                );
+                if !terminated && (turn.cut_off.is_some() || s.autonomous_busy) {
+                    let block_at = turn.not_cut_off.unwrap_or(0).max(prev_not_cut.unwrap_or(0)).max(now).max(s_seq).max(turn.cut_off.unwrap_or(0));
+                    let block_id = (s_seq.max(prev_seq).max(turn.cut_off.unwrap_or(0)).max(prev_cut.unwrap_or(0)) + 1).max(block_at);
+                    turn.cut_off = None;
+                    turn.not_cut_off = Some(block_at);
+                    turn.pending_pause = Some((block_id, block_at));
+                    turn.persist_active_cut = None;
+                    turn.persist_turn_mark = None;
                     error = Some("Its previous agent is still running; couldn't stop it to recover.".into());
                 }
                 let disk_pause_newer = prev_has_pause && (prev_seq > s_seq || (prev_seq == s_seq && s.not_cut_off.is_none()));
                 let keep_idle_dispatch = terminated
-                    && cut_off.is_none()
-                    && pending_pause.is_none()
+                    && turn.cut_off.is_none()
+                    && turn.pending_pause.is_none()
                     && s.cut_off.is_none()
                     && !disk_pause_newer
-                    && (s.dispatch_idle || not_cut_off.is_none())
+                    && (s.dispatch_idle || turn.not_cut_off.is_none())
                     && (s.starting_prompt.is_some()
                         || !priority_next.is_empty()
                         || !handed_queue.is_empty()
@@ -1302,7 +1348,7 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, t
                     restored_model = s.pending_model;
                     restored_effort = s.pending_effort;
                     restored_dispatch_idle = true;
-                } else if cut_off.is_none() {
+                } else if turn.cut_off.is_none() {
                     let mut all_q = Vec::new();
                     if let Some(sp) = s.starting_prompt {
                         all_q.push(sp);
@@ -1311,18 +1357,18 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, t
                     all_q.append(&mut handed_queue);
                     queue::return_from(&mut returned, all_q);
                 }
-                let sync_item = if let Some((cancel_id, at)) = pending_pause {
+                let sync_item = if let Some((cancel_id, at)) = turn.pending_pause {
                     Some(UnreusedSync::Pause(key.clone(), cancel_id, at, remembered))
-                } else if let Some(stale_cut) = clear_stale_cut {
+                } else if let Some(stale_cut) = turn.clear_stale_cut {
                     Some(UnreusedSync::Mark(key.clone(), stale_cut, TurnMark::Done, remembered))
-                } else if let Some(active_cut) = persist_active_cut {
+                } else if let Some(active_cut) = turn.persist_active_cut {
                     Some(UnreusedSync::Mark(key.clone(), active_cut, TurnMark::Active, remembered))
-                } else if let Some((mark_began, mark)) = persist_turn_mark.or_else(|| s.pending_turn_mark.filter(|(_, m)| !matches!(m, TurnMark::RestoreActive { .. }))) {
+                } else if let Some((mark_began, mark)) = turn.persist_turn_mark.or_else(|| s.pending_turn_mark.filter(|(_, m)| !matches!(m, TurnMark::RestoreActive { .. }))) {
                     Some(UnreusedSync::Mark(key.clone(), mark_began, mark, remembered))
                 } else {
                     (s.queue_dirty || !returned.is_empty() || !handed_queue.is_empty() || !priority_next.is_empty()).then(|| UnreusedSync::Queue(key.clone(), remembered))
                 };
-                (handed_queue, priority_next, cut_off, not_cut_off, pending_pause, sync_item)
+                (handed_queue, priority_next, turn.cut_off, turn.not_cut_off, turn.pending_pause, sync_item)
             };
             queue::normalize(&mut queue);
             pnext.retain(|p| !queue.iter().any(|q| q.id == p.id));

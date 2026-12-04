@@ -516,6 +516,89 @@ pub(super) fn apply_inherited_before_prompt(ag: &Agent, key: &str, id: &str, tur
     run_after_inherited_switch_hook(key);
 }
 
+fn append_err(slot: &mut Option<String>, msg: String) {
+    match slot.as_mut() {
+        Some(ex) => {
+            ex.push(' ');
+            ex.push_str(&msg);
+        }
+        None => *slot = Some(msg),
+    }
+}
+
+enum SwitchWorkerSettle {
+    Continue,
+    Carried,
+    Lost,
+    Promote(String, super::Claim),
+    Idle(Option<(std::sync::Arc<Agent>, String)>),
+}
+
+/// Settles one pass of `run_switch_worker_loop` under `TURN_SYNC` + `state()`: clears handover-
+/// carried state, rechecks pending switches, promotes the next queued prompt atomically with
+/// `TurnMark::Active`, or returns to idle (preserving prior error/since and honoring
+/// `close_after_turn`).
+fn settle_switch_worker_locked(
+    key: &str,
+    turn: &super::Claim,
+    expected_gens: Option<(u64, u64)>,
+    switch_err: &mut Option<String>,
+) -> SwitchWorkerSettle {
+    let sync = super::remember::lock_turn_sync();
+    if super::handover::is_idle_dispatch_carried(key) {
+        if let Some((cg, qg)) = expected_gens {
+            super::handover::clear_active_idle_dispatch_if(key, cg, qg);
+        } else {
+            super::handover::clear_active_idle_dispatch_for_turn(key, turn);
+        }
+        let mut st = state();
+        if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
+            (h.running, h.turn, h.prompt_id, h.switch_worker, h.inherited_applying) = (false, None, None, false, false);
+        }
+        return SwitchWorkerSettle::Carried;
+    }
+    let mut st = state();
+    let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) else {
+        drop(st);
+        super::handover::clear_active_idle_dispatch_for_turn(key, turn);
+        return SwitchWorkerSettle::Lost;
+    };
+    if !turn.stopped() && (h.pending_model.is_some() || h.pending_effort.is_some()) {
+        return SwitchWorkerSettle::Continue;
+    }
+    if let Some(text) = (!h.deleting && !turn.stopped()).then(|| super::queue::take_next_for(h, None)).flatten() {
+        let mut combined_err = h.turn_switch_err.take();
+        if let Some(se) = switch_err.take() {
+            append_err(&mut combined_err, se);
+        }
+        let next_claim = super::begin(h);
+        (h.switch_worker, h.dispatch_idle, h.turn_switch_err) = (false, false, combined_err);
+        if let Some(sp) = h.starting_prompt.as_mut() {
+            sp.claim = Some(next_claim.clone());
+        }
+        let next_since = h.since;
+        drop(st);
+        super::handover::attach_idle_dispatch_turn(key, &next_claim);
+        let w = state().sessions.get(key).and_then(|h| super::remember::queue_write_for(key, h, None, None));
+        if let Some(w) = w {
+            let _ = super::remember::commit_turn_start(&sync, key, &w, Some(next_since));
+        } else {
+            super::remember::note_turn_locked(&sync, key, next_since, super::TurnMark::Active);
+        }
+        return SwitchWorkerSettle::Promote(text, next_claim);
+    }
+    (h.running, h.turn, h.prompt_id, h.switch_worker, h.inherited_applying, h.dispatch_idle) = (false, None, None, false, false, false);
+    if let Some(se) = switch_err.take() {
+        append_err(&mut h.error, se);
+    }
+    let close = (h.loading == 0 && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn))
+        .then(|| super::release::claim_close(&mut st, key))
+        .flatten();
+    drop(st);
+    super::handover::clear_active_idle_dispatch_for_turn(key, turn);
+    SwitchWorkerSettle::Idle(close)
+}
+
 /// Shared switch-worker drain loop used by both unloaded switch-only recovery and loaded
 /// `flush_queued`: applies pending switches while tracking the in-flight target, rechecks pending
 /// switches under the `TURN_SYNC` + `state()` lock before releasing or promoting a prompt,
@@ -530,118 +613,44 @@ pub(super) fn run_switch_worker_loop(
 ) {
     let account = ag.account.clone();
     let mut switch_err: Option<String> = None;
-    let (next, deferred_close) = loop {
+    let outcome = loop {
         if !turn.stopped() && !super::handover::is_idle_dispatch_carried(key) {
             if let Some((model, effort, options)) = take_pending_switch(key, &turn) {
                 if let (Some(se), _, _) = apply_queued_switch(&ag, key, id, &turn, model, effort, options, false) {
-                    match switch_err.as_mut() {
-                        Some(ex) => {
-                            ex.push(' ');
-                            ex.push_str(&se);
-                        }
-                        None => switch_err = Some(se),
-                    }
+                    append_err(&mut switch_err, se);
                 }
                 continue;
             }
         }
         #[cfg(test)]
         run_before_switch_worker_idle_hook(key);
-        let sync = super::remember::lock_turn_sync();
-        if super::handover::is_idle_dispatch_carried(key) {
-            if let Some((cg, qg)) = expected_gens {
-                super::handover::clear_active_idle_dispatch_if(key, cg, qg);
-            } else {
-                super::handover::clear_active_idle_dispatch_for_turn(key, &turn);
-            }
-            let mut st = state();
-            if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) {
-                (h.running, h.turn, h.prompt_id, h.switch_worker, h.inherited_applying) = (false, None, None, false, false);
-            }
-            drop(sync);
-            drop(ag);
-            return;
-        }
-        let mut st = state();
-        let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) else {
-            drop(st);
-            super::handover::clear_active_idle_dispatch_for_turn(key, &turn);
-            drop(sync);
-            drop(ag);
-            retire_if_stale(&account);
-            return;
-        };
-        if !turn.stopped() && (h.pending_model.is_some() || h.pending_effort.is_some()) {
-            drop(st);
-            drop(sync);
-            continue;
-        }
-        let promoted = if !h.deleting && !turn.stopped() {
-            super::queue::take_next_for(h, None)
-        } else {
-            None
-        };
-        if let Some(text) = promoted {
-            let carried_err = h.turn_switch_err.take();
-            let next_claim = super::begin(h);
-            h.switch_worker = false;
-            h.dispatch_idle = false;
-            h.turn_switch_err = match (carried_err, switch_err.take()) {
-                (Some(mut a), Some(b)) => {
-                    a.push(' ');
-                    a.push_str(&b);
-                    Some(a)
-                }
-                (a, b) => a.or(b),
-            };
-            if let Some(sp) = h.starting_prompt.as_mut() {
-                sp.claim = Some(next_claim.clone());
-            }
-            let next_since = h.since;
-            drop(st);
-            super::handover::attach_idle_dispatch_turn(key, &next_claim);
-            let w = state().sessions.get(key).and_then(|h| super::remember::queue_write_for(key, h, None, None));
-            if let Some(w) = w {
-                let _ = super::remember::commit_turn_start(&sync, key, &w, Some(next_since));
-            } else {
-                super::remember::note_turn_locked(&sync, key, next_since, super::TurnMark::Active);
-            }
-            drop(sync);
-            break (Some((text, next_claim)), None);
-        } else {
-            (h.running, h.turn, h.prompt_id, h.switch_worker, h.inherited_applying, h.dispatch_idle) = (false, None, None, false, false, false);
-            if let Some(se) = switch_err.take() {
-                match h.error.as_mut() {
-                    Some(ex) => {
-                        ex.push(' ');
-                        ex.push_str(&se);
-                    }
-                    None => h.error = Some(se),
-                }
-            }
-            let close = if h.loading == 0 && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn) {
-                super::release::claim_close(&mut st, key)
-            } else {
-                None
-            };
-            drop(st);
-            super::handover::clear_active_idle_dispatch_for_turn(key, &turn);
-            drop(sync);
-            break (None, close);
+        match settle_switch_worker_locked(key, &turn, expected_gens, &mut switch_err) {
+            SwitchWorkerSettle::Continue => continue,
+            other => break other,
         }
     };
-    notify(Change::Board);
-    if let Some((text, next_claim)) = next {
-        super::run_turn_as(ag.into_arc(), key.to_string(), text, None, next_claim);
-    } else {
-        drop(ag);
-        if let Some((ag_close, cid)) = deferred_close {
-            if let Err(e) = super::release::finish_close(&ag_close, key, &cid) {
-                eprintln!("codealong: couldn't close {key} after switch worker: {e:#}");
-            }
-        } else {
+    match outcome {
+        SwitchWorkerSettle::Carried => drop(ag),
+        SwitchWorkerSettle::Lost => {
+            drop(ag);
             retire_if_stale(&account);
         }
+        SwitchWorkerSettle::Promote(text, next_claim) => {
+            notify(Change::Board);
+            super::run_turn_as(ag.into_arc(), key.to_string(), text, None, next_claim);
+        }
+        SwitchWorkerSettle::Idle(deferred_close) => {
+            notify(Change::Board);
+            drop(ag);
+            if let Some((ag_close, cid)) = deferred_close {
+                if let Err(e) = super::release::finish_close(&ag_close, key, &cid) {
+                    eprintln!("codealong: couldn't close {key} after switch worker: {e:#}");
+                }
+            } else {
+                retire_if_stale(&account);
+            }
+        }
+        SwitchWorkerSettle::Continue => unreachable!(),
     }
 }
 
