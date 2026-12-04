@@ -2,8 +2,10 @@
 // with its helpers under it and a bot with no session as a stand-in, which is no session; the
 // stand-in's panel is the bot's (its standing prompt, what wakes it, its notes and its earlier
 // sessions), its box writes to the bot, and its menu is the bot's (Wake now, Pause bot, Edit bot…),
-// asking nothing of a session; a bot's session's header says whose it is, and switches between its
-// conversation and its bot; its menu starts it afresh as the bot's, and opens the bot's settings.
+// asking nothing of a session; a bot's session's header has a chip that says whose it is, with no
+// lines over its title and no switch from its conversation, and opens the bot's settings, where Its
+// work has what wakes it and its earlier sessions; its menu starts it afresh as the bot's, and
+// opens the bot's settings.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bots-check.js
 (function () {
   window.__BOTS__ = {};
@@ -58,19 +60,28 @@
     })
     .then(function () {
       press(rowOf('claude:claude:api-openapi'));
-      return until(function () { return q('.ca-sessinsp-kin.is-bot'); }, 5000, 'its session’s bot line');
+      return until(function () { return q('.ca-sessinsp-head .ca-botchip'); }, 5000, 'its session’s bot chip');
     })
-    .then(function (line) {
-      check('its session’s header says whose it is', /bot:security/.test(line.textContent) && /session 14/.test(line.textContent), line.textContent);
-      check('its chips say which session it is', /Session 14/.test(q('.ca-botchips').textContent), q('.ca-botchips').textContent);
-      var bot = all('.ca-botface-seg button').filter(function (b) { return b.textContent === 'Bot'; })[0];
-      bot.click();
-      return until(function () { return q('.ca-botface-wrap .ca-botface'); }, 5000, 'its bot in the conversation’s place');
+    .then(function (chip) {
+      check('its session’s chip says whose it is', /bot:security/.test(chip.textContent) && /Session 14/.test(chip.getAttribute('title') || ''), chip.textContent + ' / ' + chip.getAttribute('title'));
+      check('no line over its title says so', !q('.ca-sessinsp-head .ca-sessinsp-kin.is-bot'));
+      check('nor does it switch from its conversation to its bot', !q('.ca-botface-seg') && !q('.ca-botface-wrap'));
+      chip.click();
+      return until(function () { return q('.ca-botdlg'); }, 5000, 'its bot’s settings, from its chip');
+    })
+    .then(function (dlg) {
+      var work = all('[role="tab"]', dlg).filter(function (t) { return /Its work/.test(t.textContent); })[0];
+      check('its settings have Its work', !!work);
+      work.click();
+      return until(function () { return q('.ca-botdlg-work'); }, 3000, 'its work');
     })
     .then(function (face) {
-      check('its bot shows what wakes it', /Weekday sweep/.test(face.textContent) && /Vulnerability scan/.test(face.textContent), face.textContent.slice(0, 300));
+      check('its work shows what wakes it', /Weekday sweep/.test(face.textContent) && /Vulnerability scan/.test(face.textContent), face.textContent.slice(0, 300));
       check('and the sessions before this one', /Session 13/.test(face.textContent) && /gone on long enough/.test(face.textContent) && /started afresh/.test(face.textContent));
-      check('the conversation isn’t drawn meanwhile', !q('.ca-sessinsp .ca-thread-said'));
+      all('button', q('.ca-botdlg')).filter(function (b) { return b.textContent.trim() === 'Cancel'; })[0].click();
+      return until(function () { return !q('.ca-botdlg'); }, 3000, 'its settings closed');
+    })
+    .then(function () {
       rightClick(rowOf('claude:claude:api-openapi'));
       return wait(100);
     })

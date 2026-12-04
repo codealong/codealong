@@ -5995,8 +5995,8 @@ harness holds it on, a question it asks with its question tool or a call to allo
 idle, with its first line as its headline. It speaks only for what you don't see already (agents in
 each other's way, a decision across sessions, what a stream of work comes to); a run with nothing
 to tell you answers with a dash, its row says Nothing new, and its conversation folds the run into a
-line (Looked: nothing new; several in a row, one line). Its header says so over its title (Orchestrator for, and when it last looked,
-or off), a click away from its schedule. Its menu has Look now, Start afresh (its session is marked
+line (Looked: nothing new; several in a row, one line). Its header's bot chip says so (its tooltip: the orchestrator for what, and when it
+last looked, or off), a click away from its bot's settings, whose Its work has its schedule. Its menu has Look now, Start afresh (its session is marked
 done, and a new one takes over now from its notes) and Turn off orchestrator, which pauses its
 schedule, so nothing wakes its bot to look; what it kept watch over goes to All projects'
 orchestrator meanwhile, and its bot keeps its session and its notes for when it's started again,
@@ -6080,22 +6080,26 @@ In the app, the bots lead Sessions under Bots, with the orchestrators: under a p
 sessions start in it; under All projects, every one. A bot's row is its session's, saying what it's
 doing and where it works, with the helpers at work for it under it (those waiting on you are under
 Needs you instead); a bot with no session has a row of its own all the same, its glyph a dashed ring,
-saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its emoji,
-its name and what it's named by, its face, where its sessions start and on what, its standing prompt,
-how long a session of it goes on, and what it may do). Its face is what its sessions and their helpers
-show beside their titles, in place of emblems of their own: its emoji, or a picture drawn of it (Face:
-Drawn by Codex, or Antigravity on a Mac), which the account that draws session emblems (Settings ›
-Appearance) draws from its name and standing prompt, as it draws those and in the style they're drawn
-in, whatever kind of emblem your sessions get; its emoji shows until the picture is there. Draw again
-asks for another once you save (`codealong bot edit <slug> --drawn` too, `--drawn=no` for its emoji).
-A bot's session's panel says over its title that it's the
-bot's (Bot, `bot:<slug>`, and which of its sessions it is), with chips for its session, the schedules
-that wake it and what it never does, and a switch between its conversation and its Bot face: its
-standing prompt, the schedules that wake it (a click shows one), the start of its notes (Open, Show
-in Finder), its earlier sessions with why each was taken over from, what came of what was sent to it
-lately, and how it's set up. A bot with no session opens on that face, under a strip with Wake now,
-Pause bot and Edit, over a box that writes to it, which starts its session; its row's menu has the
-same. A bot's session's menu, right-click or its header's …, has Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
+saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its face,
+its name and what it's named by, where its sessions start and on what, its standing prompt, how long
+a session of it goes on, and what it may do, with On or Paused at its top, which says whether its
+schedules wake it; what you write still reaches a paused one). Its face is what its sessions and their
+helpers show beside their titles, in place of emblems of their own: an emoji, which the decision model
+picks for its name once you've named it (one its account's boundary group and its folder's project
+let read it), ↻ for the next it ranked, or one you type, which a new name leaves alone; or a picture
+(Have Codex draw it, or Antigravity on a Mac), which the account that draws session emblems (Settings
+› Appearance) draws from its name and standing prompt as a robot of some shape, in the style emblems
+are drawn in, whatever kind of emblem your sessions get; its emoji shows until the picture is there,
+and ↻ asks for another once you save (`codealong bot edit <slug> --drawn` too, `--drawn=no` for its
+emoji). A bot's settings have Its work beside them: the schedules that wake it, the start of its notes
+(Open, Show in Finder), its sessions with why each earlier one was taken over from, and what came of
+what was sent to it lately. A bot's session's panel is a session's, its conversation, with a chip
+first among its header's chips that says whose it is (`bot:<slug>`; its tooltip says which of the
+bot's sessions it is, and for an orchestrator's what it keeps watch over), which opens the bot's
+settings. A bot with no session opens on its face (its standing prompt, its work and how it's set
+up), under a strip with Wake now, Pause bot and Edit, over a box that writes to it, which starts its
+session; its row's menu has the same. A bot's session's menu, right-click or its header's …, has
+Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
 or has no session; New schedule… has Wakes a bot beside the other things a schedule does. The quick
 panel finds a bot's session by the bot's name or `bot:<slug>`, first, under Bots.
