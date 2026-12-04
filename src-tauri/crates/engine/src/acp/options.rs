@@ -899,6 +899,37 @@ pub(super) fn with_current(options: &Value, category: &str, value: &str) -> Opti
     Some(options)
 }
 
+/// Overlays a hosted session's current, in-flight, and queued model, effort, and mode onto `s`
+/// for the board (`acp.rs::apply_hosted_overlay`).
+///
+/// Its agent says the model and effort it's on as soon as they're switched (and a switch queued
+/// mid-turn or currently applying shows right away, with newer queued selections taking precedence
+/// over in-flight targets); its record says so only once the next turn starts. A harness with no
+/// separate effort picker (`efforts` empty, like Antigravity) embeds the thinking level in its
+/// model id (`gemini-4-neon-high`), where its ACP server splits them across `model` and
+/// `thought_level`. For Claude/Codex, `default` is the account's own level, which only a reply names.
+pub(super) fn overlay(h: &super::Hosted, s: &mut crate::model::Session) {
+    if let Some(m) = h.pending_model.clone().or_else(|| h.inherited_switch.0.clone()).or_else(|| active_model(&h.options, s.harness)) {
+        s.model = Some(m);
+    }
+    if !crate::harness::adapter(s.harness).efforts().is_empty() {
+        let effort = h
+            .pending_effort
+            .as_deref()
+            .or(h.inherited_switch.1.as_deref())
+            .filter(|e| *e != "default")
+            .map(str::to_string)
+            .or_else(|| current_option(&h.options, "thought_level").filter(|e| e != "default"));
+        if let Some(e) = effort {
+            s.effort = Some(e);
+        }
+    }
+    s.modes = modes_offered(&h.options, s.harness);
+    if let Some(m) = current_option(&h.options, "mode").and_then(|m| s.modes.iter().find(|o| o.id == m)) {
+        s.mode = Some(m.clone());
+    }
+}
+
 /// The value a session's config option in `category` is set to (`currentValue`).
 pub(super) fn current_option(options: &Value, category: &str) -> Option<String> {
     let o = options.as_array()?.iter().find(|o| o.get("category").and_then(Value::as_str) == Some(category))?;

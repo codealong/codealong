@@ -53,7 +53,7 @@ use modelless::{no_model, ready_model, NoModel};
 #[cfg(test)]
 use modelless::lists_no_model;
 pub use options::{switch, switch_mode, Switched};
-use options::{active_model, apply_queued_switch, current_option, modes_offered, offered_option, set_config, set_model, tune, with_current};
+use options::{apply_queued_switch, current_option, offered_option, set_config, set_model, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
 pub use permissions::{answer, answer_form, pending};
@@ -1954,32 +1954,7 @@ fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_
             s.pid = None;
         }
         s.open_target = format!("s|{}|hosted", s.key);
-        // Its agent says the model and effort it's on as soon as they're switched (and a switch
-        // queued mid-turn shows right away for the next turn); its record says so only once the next
-        // turn starts. A harness with no separate effort picker (`efforts` empty, like Antigravity)
-        // embeds the thinking level in its model id (`gemini-4-neon-high`), where its ACP server
-        // splits them across `model` and `thought_level`. For Claude/Codex, `default` is the
-        // account's own level, which only a reply names.
-        if let Some(m) = h.pending_model.clone().or_else(|| h.inherited_switch.0.clone()).or_else(|| active_model(&h.options, s.harness)) {
-            s.model = Some(m);
-        }
-        if !crate::harness::adapter(s.harness).efforts().is_empty() {
-            let effort = h
-                .pending_effort
-                .as_deref()
-                .or(h.inherited_switch.1.as_deref())
-                .filter(|e| *e != "default")
-                .map(str::to_string)
-                .or_else(|| current_option(&h.options, "thought_level").filter(|e| e != "default"));
-            if let Some(e) = effort {
-                s.effort = Some(e);
-            }
-        }
-        // Its mode the same way, and the modes its agent offers, which it can be switched to here.
-        s.modes = modes_offered(&h.options, s.harness);
-        if let Some(m) = current_option(&h.options, "mode").and_then(|m| s.modes.iter().find(|o| o.id == m)) {
-            s.mode = Some(m.clone());
-        }
+        options::overlay(h, s);
         queue::overlay(h, s);
         crate::board::apply_hosted_status(
             s,
