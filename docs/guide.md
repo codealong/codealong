@@ -131,7 +131,7 @@ worktree's own name says nothing, and under a repo's heading a row names only a 
 or one on another Mac. A working session's age is how long its turn has gone on. A snoozed session's row says how long until it's
 back, and a quiet one's says Quiet. Here letters alone do nothing, so a word typed on the list by
 mistake doesn't pin, archive or rename: the keys are the chords, and they work from the panel's box
-too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading (Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Archived starts folded. Day headings in Started sort are plain dividers and don't fold. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
+too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading (Bots or Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (Bots or Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Archived starts folded. Day headings in Started sort are plain dividers and don't fold. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
 
 #### Grouped by project, repo or worktree
 
@@ -5917,6 +5917,24 @@ earlier sessions goes to the bot instead. A helper a session of the bot's starte
 and reports to it, and while the bot has none, its report goes to the bot, which starts one. Pausing
 a bot (`bot pause`) has the schedules that wake it skipped; you and other sessions can still write to
 it.
+
+In the app, the bots lead Sessions under Bots, with the orchestrators: under a project, the bots whose
+sessions start in it; under All projects, every one. A bot's row is its session's, saying what it's
+doing and where it works, with the helpers at work for it under it (those waiting on you are under
+Needs you instead); a bot with no session has a row of its own all the same, its glyph a dashed ring,
+saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its emoji,
+its name and what it's named by, where its sessions start and on what, its standing prompt, how long a
+session of it goes on, and what it may do). A bot's session's panel says over its title that it's the
+bot's (Bot, `bot:<slug>`, and which of its sessions it is), with chips for its session, the schedules
+that wake it and what it never does, and a switch between its conversation and its Bot face: its
+standing prompt, the schedules that wake it (a click shows one), the start of its notes (Open, Show
+in Finder), its earlier sessions with why each was taken over from, what came of what was sent to it
+lately, and how it's set up. A bot with no session opens on that face, under a strip with Wake now,
+Pause bot and Edit, over a box that writes to it, which starts its session; its row's menu has the
+same. A bot's session's menu has Start afresh. In Schedules, one that wakes a bot says so (Wakes the
+bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
+or has no session; New schedule… has Wakes a bot beside the other things a schedule does. The quick
+panel finds a bot's session by the bot's name or `bot:<slug>`, first, under Bots.
 
 What's sent goes as whose it is: what you send as yours, what a schedule you made sends as yours with
 its line, and what another session, a schedule an agent made or a helper sends as Codealong's. A bot's

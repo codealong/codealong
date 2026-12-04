@@ -1,0 +1,98 @@
+/* A bot's face and panel (BotFace.tsx), drawn as a schedule's panel is (SchedulePanel.css), and the
+   Bot dialog (BotDialog.tsx), drawn as a schedule's (ScheduleDialog.css). */
+
+.ca-botface {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+/* A section's heading, with what's done to it at its end. */
+.ca-botface-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.ca-botface-act {
+  margin-left: auto;
+  font: var(--type-meta);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.ca-botface-trigger {
+  width: 100%;
+}
+.ca-botface-notes {
+  max-height: 14em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.ca-botface-reveal {
+  justify-self: start;
+  margin-top: 4px;
+  font: var(--type-meta);
+}
+/* In a session's panel, in its conversation's place: the conversation's own room and edges. */
+.ca-thread.ca-botface-wrap {
+  overflow: auto;
+}
+
+/* What it's named by: `bot:security`, as a command takes it. */
+.ca-botline-handle {
+  font: var(--type-code-caption);
+}
+
+/* Its chips under a bot's session's title, with the switch between its conversation and its bot
+   at their end. */
+.ca-botchips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.ca-botface-seg {
+  margin-left: auto;
+}
+
+/* The panel of a bot with no session: its face over a box that writes to it. */
+.ca-botbox {
+  flex: none;
+}
+.ca-botbox-text {
+  width: 100%;
+  min-height: 2.5em;
+  resize: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: var(--type-body);
+  outline: none;
+}
+.ca-botbox .ca-composer-footrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ca-botbox-who {
+  font: var(--type-code-caption);
+  color: var(--ink-3);
+}
+
+/* The dialog: emoji, name and what it's named by on one line. */
+.ca-botdlg-emoji input {
+  width: 3.5em;
+  text-align: center;
+}
+.ca-botdlg-name {
+  flex: 1;
+}
+.ca-botdlg-handle {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ca-botdlg-handle code {
+  font: var(--type-code-caption);
+  color: var(--ink-3);
+}

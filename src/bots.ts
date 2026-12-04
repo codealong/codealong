@@ -1,0 +1,176 @@
+// Bots in the windows (the engine's bots/): an agent Codealong keeps going under a name of its own
+// (`bot:security`), one session at a time, with a standing prompt, notes it keeps between its
+// sessions, and the schedules that wake it. Its session leads Sessions under Bots, the
+// orchestrators with it (`botRows`); a bot with no session is listed by a stand-in (`standIn`),
+// a session that isn't one, keyed `bot:<id>`, whose panel is the bot's own (BotPanel.tsx) and
+// which nothing sends a session's request for (`isStandIn`). Its earlier sessions are archived,
+// listed only under it. What's done to a bot is a `botOp`.
+
+import { botOp } from './api';
+import type { MenuAction, MenuSpec } from './contextMenu';
+import { resetsPhrase } from './format';
+import { errorText, type Report } from './report';
+import type { BotItem, BotOp, Lane, ScheduleItem, SchedulePastSession, Session } from './types';
+import type { SessionItem } from './ui/SessionsView';
+import { ALL_PROJECTS } from './quick';
+
+/** What a bot is named by, and a stand-in's key begins with. */
+export const BOT_PREFIX = 'bot:';
+
+/** A bot's name as a command takes it: `bot:security`. */
+export function botHandle(bot: Pick<BotItem, 'slug'>): string {
+  return `${BOT_PREFIX}${bot.slug}`;
+}
+
+/** Whether a session is a bot's stand-in (`standIn`), not a session: nothing it lists is asked of
+ *  the engine as a session's. */
+export function isStandIn(s: { key: string } | null | undefined): boolean {
+  return !!s && s.key.startsWith(BOT_PREFIX);
+}
+
+/** The bot a stand-in stands for, by its key. */
+export function botOfStandIn(bots: readonly BotItem[] | undefined, key: string): BotItem | undefined {
+  return key.startsWith(BOT_PREFIX) ? bots?.find((b) => b.id === key.slice(BOT_PREFIX.length)) : undefined;
+}
+
+/** The bot whose session `s` is, now or before. */
+export function botOf(bots: readonly BotItem[] | undefined, s: Pick<Session, 'key' | 'bot'>): BotItem | undefined {
+  return isStandIn(s) ? botOfStandIn(bots, s.key) : s.bot ? bots?.find((b) => b.id === s.bot?.id) : undefined;
+}
+
+function sameProject(a: string | null | undefined, b: string | null | undefined): boolean {
+  return (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+}
+
+/** The bots a view lists: under a project, those whose sessions start in it; under All projects,
+ *  every one, by name. */
+export function botsIn(bots: readonly BotItem[] | undefined, current: string): BotItem[] {
+  const all = current === ALL_PROJECTS;
+  return (bots ?? []).filter((b) => all || sameProject(b.project, current)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A bot's rows in Sessions, under Bots: its session's, where the board lists it, else a stand-in
+ *  in the worktree it starts in (or where Codealong's chats are, for one in no project). One whose
+ *  worktree isn't on the board isn't listed. */
+export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], lanes: readonly Lane[], now: number): SessionItem[] {
+  const out: SessionItem[] = [];
+  for (const b of bots) {
+    const own = rows.find((r) => r.session.bot?.id === b.id && r.session.bot.current && !r.session.archived);
+    if (own) {
+      out.push(own);
+      continue;
+    }
+    const lane = lanes.find((l) => l.id === b.worktree) ?? (b.worktree ? undefined : lanes.find((l) => l.startsChats));
+    if (lane) out.push({ kind: 'agent', key: `${lane.id}::${BOT_PREFIX}${b.id}`, lane, session: standIn(b, lane, now) });
+  }
+  return out;
+}
+
+/** What a bot with no session is listed as: a session that isn't one, named for it, drawn as one
+ *  that isn't running (its glyph a dashed ring), saying what wakes it next. */
+export function standIn(b: BotItem, lane: Lane, now: number): Session {
+  const at = b.since ?? b.updatedAt;
+  return {
+    key: `${BOT_PREFIX}${b.id}`,
+    id: b.id,
+    shortId: b.id.slice(0, 7),
+    harness: 'claude',
+    account: b.account || 'Auto',
+    surface: 'cli',
+    status: 'stopped',
+    live: false,
+    pid: null,
+    title: b.name,
+    cwd: lane.path,
+    name: b.name,
+    startedAt: null,
+    statusSince: at,
+    lastActivity: at,
+    lastPromptAt: at,
+    excerpt: noSessionWords(b, now),
+    resumeCommand: null,
+    appAccount: false,
+    openTarget: '',
+    visitor: null,
+    headline: noSessionWords(b, now),
+    detail: noSessionWords(b, now),
+    branch: null,
+    archived: false,
+    attachCommand: null,
+    stalledSince: null,
+    emblem: b.emoji ? { emoji: b.emoji, name: b.name } : undefined,
+    bot: { id: b.id, slug: b.slug, name: b.name, emoji: b.emoji, n: b.n, current: false, paused: b.paused },
+  } as Session;
+}
+
+/** What a bot with no session says on its row: what wakes it next. */
+export function noSessionWords(b: Pick<BotItem, 'paused' | 'nextAt' | 'starting' | 'waiting' | 'triggers'>, now: number): string {
+  if (b.starting) return 'Its session is starting';
+  if (b.paused) return 'Paused: what you write still starts a session';
+  if (b.waiting > 0) return `No session · ${b.waiting} ${b.waiting === 1 ? 'message waits' : 'messages wait'}`;
+  if (b.nextAt != null) return `No session · wakes ${resetsPhrase(b.nextAt, now)}`;
+  return b.triggers.length > 0 ? 'No session · wakes when its schedules say' : 'No session · writing to it starts one';
+}
+
+/** Why one of a bot's sessions was taken over from, in a few words. */
+export function endedWords(p: Pick<SchedulePastSession, 'ended'>): string {
+  switch (p.ended) {
+    case 'stale':
+      return 'gone on long enough';
+    case 'fresh':
+      return 'started afresh';
+    case 'done':
+      return 'marked done';
+    case 'gone':
+      return 'left the board';
+  }
+}
+
+/** Which of a bot's earlier sessions started a helper of its, by number: a helper an earlier one
+ *  started works for the bot's session now (bots.rs), which says so on its row. */
+export function earlierSession(bots: readonly BotItem[] | undefined, s: Pick<Session, 'origin'>): { bot: BotItem; n: number } | null {
+  const from = s.origin?.how === 'started' ? s.origin.key : null;
+  if (!from) return null;
+  for (const bot of bots ?? []) {
+    const past = bot.past.find((p) => p.key === from);
+    if (past) return { bot, n: past.n };
+  }
+  return null;
+}
+
+/** The schedules that wake a bot, as the Schedules view has them. */
+export function triggersOf(b: Pick<BotItem, 'triggers'>, schedules: readonly ScheduleItem[] | undefined): ScheduleItem[] {
+  return b.triggers.map((id) => schedules?.find((s) => s.id === id)).filter((s): s is ScheduleItem => !!s);
+}
+
+/** Does a change to a bot, saying what came of it. */
+function op(o: BotOp, report: Report, done?: string): void {
+  void botOp(o).then(
+    () => done && report.info(done),
+    (e: unknown) => report.error(errorText(e)),
+  );
+}
+
+/** What's done to a bot from its rows' menus and its panel: start its session afresh, pause it or
+ *  let it be woken again, and change it (`onEdit`, its dialog). */
+export function botActions(b: BotItem, report: Report, onEdit?: () => void): { fresh: MenuAction; pause: MenuAction; edit?: MenuAction } {
+  return {
+    fresh: { label: b.session ? 'Start afresh' : 'Wake now', run: () => op({ op: 'fresh', id: b.id }, report, b.session ? `A new session takes over for ${b.name}, going on from its notes.` : `${b.name} starts a session, from its standing prompt and notes.`) },
+    pause: b.paused
+      ? { label: 'Resume bot', run: () => op({ op: 'pause', id: b.id, paused: false }, report, `${b.name}'s schedules wake it again.`) }
+      : { label: 'Pause bot', run: () => op({ op: 'pause', id: b.id, paused: true }, report, `${b.name} is paused: its schedules are skipped, and what you write still reaches it.`) },
+    edit: onEdit && { label: 'Edit bot…', run: onEdit },
+  };
+}
+
+/** A bot's own menu, where its row is a stand-in (no session to have a session's menu): start one,
+ *  pause it or let it be woken, and change it. */
+export function botMenu(b: BotItem, report: Report, onEdit: () => void): MenuSpec {
+  const acts = botActions(b, report, onEdit);
+  return [acts.fresh, acts.pause, 'separator', ...(acts.edit ? [acts.edit] : [])];
+}
+
+/** Writes to a bot: its session gets it, or a session starts for it. */
+export function sendToBot(b: Pick<BotItem, 'id' | 'name'>, text: string): Promise<unknown> {
+  return botOp({ op: 'send', id: b.id, text });
+}

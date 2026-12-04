@@ -3,6 +3,7 @@
 // is on the right. Pure functions of what the window has, with tests (mainSelection.test.ts).
 
 import type { ListRow } from './boardLists';
+import { BOT_PREFIX } from './bots';
 import type { RefKind } from './canvas/model';
 import type { LaneItem } from './lanes';
 import type { View } from './mainViews';
@@ -73,13 +74,14 @@ export interface ShownSessionOn {
 }
 
 /** The session whose conversation the panel shows, by key: in Sessions, under a schedule, on a
- *  Kanban card, or as the canvas's selected card. One a PR's or todo's panel shows in the peek
+ *  Kanban card, or as the canvas's selected card; never a bot's stand-in, which is no session
+ *  (bots.ts `standIn`). One a PR's or todo's panel shows in the peek
  *  isn't it: the panel stays on the PR or todo. */
 export function shownSessionOf(view: View, on: ShownSessionOn): string | null {
   return view === 'schedules'
     ? on.scheduleSession
     : view === 'sessions' || (view === 'kanban' && !on.drilled)
-      ? on.selected?.kind === 'agent'
+      ? on.selected?.kind === 'agent' && !on.selected.session.key.startsWith(BOT_PREFIX)
         ? on.selected.session.key
         : null
       : view === 'canvas' && on.canvasSel?.ref === 'session'

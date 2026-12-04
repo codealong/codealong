@@ -863,6 +863,7 @@ export function App() {
       now={now}
       sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null}
       onShowSession={mainActs.showSessionFromPanel}
+      botOf={(id) => board?.bots?.find((b) => b.id === id)}
       onRun={() => item && schedView.runSchedule(item)}
       onPause={(paused) => item && schedView.pauseSchedule(item, paused)}
       onEdit={() => item && schedView.setScheduleEdit(scheduleOf(item))}

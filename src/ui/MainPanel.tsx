@@ -43,6 +43,9 @@ import type { PanelBackTo } from './primitives';
 import type { PrRowItem } from './PrsView';
 import type { SessionItem } from './SessionsView';
 import { SessionPanel, type SessionPanelProps } from './SessionPanel';
+import { BotPanel } from './BotFace';
+import { botOf, isStandIn } from '../bots';
+import { openBotDialog } from '../botDialog';
 import { StartingPanel, startingMenu } from './StartingPanel';
 import type { FindAsk } from './ThreadFind';
 import { PrPickPanel } from './PrPickPanel';
@@ -429,6 +432,8 @@ export function MainPanel(props: MainPanelProps) {
         key={session.key}
         lane={lane}
         session={session}
+        bot={botOf(board?.bots, session)}
+        schedules={board?.schedules}
         accountLimit={accountLimit}
         terminals={board?.terminals?.[session.key] ?? NO_TERMINALS}
         apps={board?.apps ?? { terminal: 'Terminal', terminalId: '', editor: 'Editor', editorId: '' }}
@@ -477,6 +482,7 @@ export function MainPanel(props: MainPanelProps) {
         // its account's menu in the box; the strip that also reads them is Sessions' alone.
         actions={actionsRef.current.session(lane, session, 'session')}
         onRenameFailed={setToast}
+        report={report}
         onDone={queued ? (done) => void queue.answered(session.key, done) : undefined}
         autoFocus={row !== undefined && boxFocus === row}
         maximized={row !== undefined && panelMax}
@@ -669,9 +675,11 @@ export function MainPanel(props: MainPanelProps) {
  *  open the sheet (RenameDialog.tsx), which serves rows whose session the panel isn't showing too.
  *  Whether its name is a field is the panel's own, keyed by its session: one that went with its
  *  name still a field (⌘E went on to the next) heard no blur, and isn't a field when it's back. */
-function NamedSessionPanel({ onRenameFailed, ...panel }: SessionPanelProps & { onRenameFailed: (why: string) => void }) {
+function NamedSessionPanel({ onRenameFailed, report, ...panel }: SessionPanelProps & { onRenameFailed: (why: string) => void; report: Report }) {
   const [naming, setNaming] = useState(false);
-  const { session, actions } = panel;
+  const { session, actions, bot } = panel;
+  // A bot with no session (bots.ts `standIn`) has its own panel, which writes to it.
+  if (isStandIn(session)) return bot ? <BotPanel bot={bot} schedules={panel.schedules} now={panel.now} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onShowSchedule={panel.onShowSchedule} onEdit={() => openBotDialog(bot)} /> : null;
   return (
     <SessionPanel
       {...panel}

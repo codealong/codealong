@@ -365,7 +365,7 @@ function SessionLines({ s, now, stripFor = false, where, end, todos, onShowTodo,
           <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
           <RaisedChip raised={s.raised} />
           <SnoozeChip until={s.snoozedUntil} now={now} forRoom={s.snoozedForRoom} />
-          {!s.orchestrator && <QuietChip quiet={s.quiet} />}
+          {!s.orchestrator && !s.bot && <QuietChip quiet={s.quiet} />}
           <Listens sessionKey={s.key} />
           <AgentSeenChip seen={s.agentSeen} />
           <SuggestedChip suggestions={s.suggestions} />
@@ -697,7 +697,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
   // Where it works, said where neither its session's row nor its heading says it: under a repo's
   // heading, main checkouts and disposable worktrees don't repeat the repo, while non-main
   // reusable slots still name themselves.
-  const where = nested ? !!elsewhere : !inWorktree && (!inRepo || (!!lane.reuse && lane.origin !== 'main') || !!lane.device || !!s.orchestrator);
+  const where = nested ? !!elsewhere : !inWorktree && (!inRepo || (!!lane.reuse && lane.origin !== 'main') || !!lane.device || !!s.orchestrator || !!s.bot);
   const runSince = !started && listedStatus(s) === 'working' ? workingSince(s) : null;
   const pr = !nested && !inWorktree && lane.pr && <PrChip pr={lane.pr} compact onMenu={onPrMenu} onShow={onPrShow} onOpen={onPrOpen} inRow />;
   return (
@@ -732,7 +732,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
               <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
               <RaisedChip raised={s.raised} />
               <SnoozeChip until={s.snoozedUntil} now={now} forRoom={s.snoozedForRoom} />
-              {!s.orchestrator && <QuietChip quiet={s.quiet} />}
+              {!s.orchestrator && !s.bot && <QuietChip quiet={s.quiet} />}
               <Listens sessionKey={s.key} />
               <AgentSeenChip seen={s.agentSeen} />
               <SuggestedChip suggestions={s.suggestions} />

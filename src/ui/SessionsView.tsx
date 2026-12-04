@@ -40,6 +40,7 @@ import { AgentRow, FoldRow, SideRow, StartingListRow } from './LaneRow';
 import { PinnedSection } from './PinnedSection';
 import { byWords, ListTools, rowsOptions, rowsSetting, ViewMenu, viewSetting, type RowLines } from './ListBar';
 import { BAY_WORD, BayHeader, Button, SectionHeader } from './primitives';
+import { openBotDialog } from '../botDialog';
 import { useRowDrag, type DragProps } from './useRowDrag';
 
 export interface SessionItem {
@@ -332,6 +333,29 @@ export function OrchestratorButton({ title, run }: { title: string; run: () => v
   );
 }
 
+/** The heading over the bots and orchestrators that lead Sessions: Bots once a bot is among them. */
+function leadsHead(rows: readonly SessionItem[]): { icon: string; label: string } {
+  const one = rows.length === 1;
+  if (rows.some((r) => r.session.bot)) return { icon: 'robot', label: one ? 'Bot' : 'Bots' };
+  return { icon: 'compass', label: one ? 'Orchestrator' : 'Orchestrators' };
+}
+
+/** Whether a leading row leaves out where it works: a lone orchestrator's, which keeps watch from a
+ *  chat of its own; a bot's says the worktree it works in. */
+function saysNoPlace(r: SessionItem, rows: readonly SessionItem[]): boolean {
+  return rows.length === 1 && !r.session.bot;
+}
+
+/** Make a bot (BotDialog.tsx), at the strip's end, after the orchestrator's compass where that's
+ *  offered (ListBar.css). */
+export function NewBotButton() {
+  return (
+    <Button variant="ghost" size="sm" className="ca-listbar-newbot" icon="robot" title="New bot: an agent Codealong keeps going for you under a name of its own, one session at a time" onClick={() => openBotDialog('new')}>
+      New bot
+    </Button>
+  );
+}
+
 interface SessionsViewProps {
   /** The orchestrators' sessions for what the view shows (orchestrators.ts `orchestratorsIn`),
    *  which lead it, above everything, and aren't dragged or pinned: turned off, one leaves. */
@@ -606,10 +630,11 @@ export function SessionsView(props: SessionsViewProps) {
         // Above the list its rows are dragged in: an orchestrator's session isn't pinned, moved or
         // grouped, and says no worktree, since it keeps watch from a chat of its own. Where several
         // are listed (All projects), their rows' chips also say what each keeps watch over
-        // (LaneRow.tsx `PlaceChip`).
+        // (LaneRow.tsx `PlaceChip`). A bot's session, or a stand-in for a bot with none, leads with
+        // them (bots.ts), under Bots, saying where it works, its helpers under it.
         <section className="ca-bayblock ca-orchestrators">
-          <SectionHeader icon="compass" label={orchestrators.length === 1 ? 'Orchestrator' : 'Orchestrators'} count={orchestrators.length} folded={isFolded('orchestrators')} onToggle={toggleSection('orchestrators')} />
-          {!isFolded('orchestrators') && <div className="ca-bay-lanes">{orchestrators.map((r) => family(r, [], null, () => undefined, orchestrators.length === 1))}</div>}
+          <SectionHeader {...leadsHead(orchestrators)} count={orchestrators.length} folded={isFolded('orchestrators')} onToggle={toggleSection('orchestrators')} />
+          {!isFolded('orchestrators') && <div className="ca-bay-lanes">{orchestrators.map((r) => family(r, topHelpers?.get(r.session.key) ?? [], null, () => undefined, saysNoPlace(r, orchestrators)))}</div>}
         </section>
       )}
       {listening.length > 0 && (

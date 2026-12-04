@@ -235,6 +235,20 @@ describe('findSessions', () => {
     expect(findSessions(o, ALL_PROJECTS, 'orchestrator', NOW).map((r) => r.key)).toEqual(['o1', 'o2']);
   });
 
+  it('finds a bot by its name or what it’s named by, its session first, under Bots', () => {
+    const bot = { id: 'b-1', slug: 'security', name: 'Security obligations', n: 3, current: true };
+    const withBot = board([lane('app2', [session('s1', 'idle', NOW - 5, { title: 'Security headers' }), session('b1', 'working', NOW - 500, { title: 'Security obligations', bot })])]);
+    const found = findSessions(withBot, ALL_PROJECTS, 'security', NOW);
+    expect(found.map((r) => [r.key, r.group])).toEqual([
+      ['b1', 'bots'],
+      ['s1', 'found'],
+    ]);
+    expect(findSessions(withBot, ALL_PROJECTS, 'bot:security', NOW).map((r) => r.key)).toEqual(['b1']);
+    // An earlier session of the bot's is one of its sessions, no longer the bot.
+    const earlier = board([lane('app2', [session('b0', 'idle', NOW - 5, { title: 'Security obligations', bot: { ...bot, current: false } })])]);
+    expect(findSessions(earlier, ALL_PROJECTS, 'security', NOW).map((r) => r.group)).toEqual(['found']);
+  });
+
   it('finds a session by the labels it wears, after one whose title has the word', () => {
     const labelled = board([
       lane('app2', [

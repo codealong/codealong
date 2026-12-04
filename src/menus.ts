@@ -10,7 +10,7 @@
 // done; what happens once it's confirmed (the window going on, saying how it went, the dialog
 // back where GitHub refuses the merge) is here.
 
-import { closeSession, forkSession, getAccounts, moveSession, moveSessionTo, ownSessions, resumeSession, sessionCancel, sessionWindow, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, NONE_CHOSEN, type HelpersChosen } from './api';
+import { botOp, closeSession, forkSession, getAccounts, moveSession, moveSessionTo, ownSessions, resumeSession, sessionCancel, sessionWindow, signIn, stopListening, switchSessionPlace, type MergeDone, type MoveOptions, NONE_CHOSEN, type HelpersChosen } from './api';
 import { moveSubmenuLabel, moveTargetsFor, type MoveFollow, type MoveTarget } from './handoff';
 import { archiveAhead, asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead } from './ahead';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
@@ -574,6 +574,8 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   // machine's is turned off there, and isn't marked done or archived from here either, which would
   // only have its next look start another.
   const orchestrating = s.visitor || lane.device ? {} : orchestratorActions(s, report);
+  // A bot's session starts afresh as its bot's: a new one takes over from its notes (bots.ts).
+  const botFresh = !s.visitor && !lane.device && s.bot?.current && !s.archived ? { label: 'Start afresh', run: () => void botOp({ op: 'fresh', id: s.bot!.id }).then(() => report.info(`A new session takes over for ${s.bot?.name}, going on from its notes.`), (e: unknown) => report.error(errorText(e))) } : undefined;
   const turnOff = orchestrating.turnOff && { ...orchestrating.turnOff, run: () => (can.left?.('done'), orchestrating.turnOff?.run()) };
   const askAside = (ask: (seen: boolean) => Promise<boolean>) => {
     if (aside) return void ask(false).then((asked) => asked && aside.run());
@@ -689,7 +691,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     copyId: copyItem('Copy session ID', s.id, 'session ID', report) as MenuAction,
     copyResume: copyItem('Copy resume command', s.resumeCommand, 'resume command', report),
     look: orchestrating.look,
-    fresh: orchestrating.fresh,
+    fresh: orchestrating.fresh ?? botFresh,
   };
 }
 
