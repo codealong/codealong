@@ -613,7 +613,8 @@ fn complete_stopped(account: &str, link: &rpc::Link) {
     remember::persist_let_go(detached);
     notify(Change::Board);
 }
-fn complete_stopped_from_handover(account: &str, link: &rpc::Link, preserve_verified_cut_queue: bool) { let detached = { let mut st = state(); if !current(&st, account, link) { return; } let v = st.agents.get(account).is_none_or(|a| a.client.workers_verified()); let_go_with_verified(&mut st, account, v, preserve_verified_cut_queue) }; remember::persist_let_go(detached); notify(Change::Board); }
+fn claim_for_handover_abort(account: &str, link: &rpc::Link) -> Option<Vec<(String, Option<Claim>)>> { let mut st = state(); if !current(&st, account, link) { return None; } st.agents.remove(account); Some(st.sessions.iter_mut().filter(|(_, h)| h.account == account && (h.loaded || h.held)).map(|(k, h)| (k.clone(), h.turn.take())).collect()) }
+fn finish_handover_abort(claimed: Vec<(String, Option<Claim>)>, verified: bool, preserve_cut_queue: bool) { let detached: Vec<_> = { let mut st = state(); claimed.into_iter().filter_map(|(k, t)| st.sessions.get_mut(&k).map(|h| let_go_session_with_turn(&k, h, t, verified, preserve_cut_queue))).collect() }; remember::persist_let_go(detached); notify(Change::Board); }
 /// An account's process ended. Its requests fail first, and its sessions stop until sent to again.
 fn stopped(account: &str, link: &rpc::Link) {
     let Some(ag) = state().agents.get(account).filter(|a| std::ptr::eq::<rpc::Link>(&*a.client, link)).cloned() else { return };
@@ -625,13 +626,10 @@ fn mark_autonomous(h: &mut Hosted) { (h.autonomous_busy, h.autonomous_at) = (tru
 /// Forgets the account's process and stops its sessions, returning `(key, turn_mark, queue_changed)`.
 fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<(i64, TurnMark)>, bool)> {
     let verified = st.agents.get(account).is_none_or(|a| a.client.workers_verified());
-    let_go_with_verified(st, account, verified, false)
-}
-fn let_go_with_verified(st: &mut State, account: &str, verified: bool, preserve_cut_queue: bool) -> Vec<(String, Option<(i64, TurnMark)>, bool)> {
     st.agents.remove(account);
-    st.sessions.iter_mut().filter(|(_, h)| h.account == account && (h.loaded || h.held)).map(|(key, h)| let_go_session(key, h, verified, preserve_cut_queue)).collect()
+    st.sessions.iter_mut().filter(|(_, h)| h.account == account && (h.loaded || h.held)).map(|(k, h)| { let t = h.turn.take(); let_go_session_with_turn(k, h, t, verified, false) }).collect()
 }
-fn let_go_session(key: &str, h: &mut Hosted, verified: bool, preserve_cut_queue: bool) -> (String, Option<(i64, TurnMark)>, bool) {
+fn let_go_session_with_turn(key: &str, h: &mut Hosted, turn: Option<Claim>, verified: bool, preserve_cut_queue: bool) -> (String, Option<(i64, TurnMark)>, bool) {
     let was_autonomous = h.autonomous_busy;
     (h.loaded, h.held, h.close_after_turn, h.autonomous_busy, h.autonomous_at) = (false, false, false, false, 0);
     let waiting = !h.permissions.is_empty();
@@ -639,7 +637,7 @@ fn let_go_session(key: &str, h: &mut Hosted, verified: bool, preserve_cut_queue:
     let mut queue_changed = h.unflushed_queue | remember::has_unflushed_queue(key) | steer::flush_steer_recovery(h);
     let timed_out_steer_id = if h.running {
         let (now, mut blocked) = (now_ms(), false);
-        if let Some(turn) = h.turn.take() {
+        if let Some(turn) = turn {
             if turn.stop() {
                 stopped_before_send = true;
                 if let Some(cut) = h.recovering_cut.take() { (h.cut_off, h.cut_off_shown, h.claimed_cut, h.claimed_cut_turn, h.carry_on_aborted) = (Some(cut), None, None, None, true); }
@@ -1640,7 +1638,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
             // Apply any model/effort switches queued during the turn while `h.running` is still
             // true, before either starting the next queued prompt or returning to idle.
             let mut pre_switch_queue_note: Option<&'static str> = None;
-            let (sync, next, deferred_close, cut_mid_work, paused_cut, mark_began, ended_at, queue_changed) = loop {
+            let (sync, next, deferred_close, deferred_dispatch, cut_mid_work, paused_cut, mark_began, ended_at, queue_changed) = loop {
                 let pending = if cut || crate::procs::is_cleanup_blocked(&account) {
                     None
                 } else {
@@ -1686,20 +1684,20 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     if !e.ends_with(note) { e.push_str(note); }
                 }
                 let next_claim = Claim::default();
-                let (next, deferred_close) = if let Some(text) = (h.cancelling == 0 && !cleanup_blocked).then(|| queue::take_next_for(h, Some(next_claim.clone()))).flatten() {
+                let (next, deferred_close, deferred_dispatch) = if let Some(text) = (h.cancelling == 0 && !cleanup_blocked).then(|| queue::take_next_for(h, Some(next_claim.clone()))).flatten() {
                     let next_since = next_note_id(h, now);
                     h.since = next_since;
                     (h.cut_off, h.not_cut_off) = (None, None);
                     h.turn = Some(next_claim.clone());
-                    (Some((text, None, next_claim, next_since)), None)
+                    (Some((text, None, next_claim, next_since)), None, handover::IdleAction::None)
                 } else {
-                    handover::mark_idle_if_blocked(&account, h);
                     (h.running, h.turn, h.since) = (false, None, now);
                     let should_close = h.cancelling == 0 && std::mem::take(&mut h.close_after_turn);
                     let close = if should_close { release::claim_close(&mut st, &key) } else { None };
-                    (None, close)
+                    let dispatch = handover::defer_blocked_turn_followup(&mut st, &key, cleanup_blocked);
+                    (None, close, dispatch)
                 };
-                break (sync, next, deferred_close, cut_mid_work, paused_cut, mark_began, ended_at, queue_changed);
+                break (sync, next, deferred_close, deferred_dispatch, cut_mid_work, paused_cut, mark_began, ended_at, queue_changed);
             };
             if let Some((_, _, _, next_since)) = next.as_ref().filter(|_| !cut_mid_work && !paused_cut) {
                 // Commit the next queued/priority turn as active right away so a crash before
@@ -1729,6 +1727,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                         }
                     } else {
                         retire_if_stale(&account);
+                        handover::execute_idle_action(deferred_dispatch);
                     }
                     return;
                 }
