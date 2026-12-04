@@ -155,6 +155,9 @@ Commands:
                 the same switch (Reuse for new work)
   start         Start a session for a todo (or several, on one prompt) or on a prompt,
                 the way the app's New session does, and link it to the todos
+  browser       Chrome for agents: an MCP server a harness runs that drives Chrome
+                through Chrome DevTools MCP, and shows the pages each session drove on
+                its card
   config        Codealong's own settings (config.toml): show them as the app reads them,
                 and check a file before or after editing it. Change settings by editing
                 the file; the app watches it
@@ -5249,6 +5252,73 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
+```
+
+## codealong browser
+
+```
+Chrome for agents: an MCP server a harness runs that drives Chrome through Chrome
+DevTools MCP, and shows the pages each session drove on its card
+
+Usage: codealong browser [OPTIONS] <COMMAND>
+
+Commands:
+  mcp   An MCP server over stdio, for a harness's MCP settings (`"command": "codealong",
+        "args": ["browser", "mcp"]`): Google's chrome-devtools-mcp, run with npx
+        (Node.js has it) and connected to the Chrome you have open, with its sign-ins.
+        Turn on remote debugging at chrome://inspect/#remote-debugging and allow the
+        connection when Chrome asks. It connects to Chrome's default profile. The pages
+        a session opens or acts on show on its card in Codealong, which brings each one
+        back. Usage statistics are off, and pages open in the background. Arguments
+        after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile, `--
+        --browser-url=http://127.0.0.1:9222` for a Chrome started with a debugging port)
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong browser mcp
+
+```
+An MCP server over stdio, for a harness's MCP settings (`"command": "codealong", "args":
+["browser", "mcp"]`): Google's chrome-devtools-mcp, run with npx (Node.js has it) and
+connected to the Chrome you have open, with its sign-ins. Turn on remote debugging at
+chrome://inspect/#remote-debugging and allow the connection when Chrome asks. It
+connects to Chrome's default profile. The pages a session opens or acts on show on its
+card in Codealong, which brings each one back. Usage statistics are off, and pages open
+in the background. Arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a
+fresh profile, `-- --browser-url=http://127.0.0.1:9222` for a Chrome started with a
+debugging port)
+
+Usage: codealong browser mcp [OPTIONS] [-- <EXTRA>...]
+
+Arguments:
+  [EXTRA]...
+          chrome-devtools-mcp's own arguments
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
 ```
 
 ## codealong config

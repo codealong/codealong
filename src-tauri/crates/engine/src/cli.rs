@@ -35,6 +35,7 @@ mod attach;
 mod board_cmd;
 mod dashboard_cmd;
 mod bot;
+mod browser;
 mod changes;
 mod client;
 mod devices;
@@ -74,6 +75,7 @@ use self::analytics::*;
 use self::board_cmd::*;
 use self::dashboard_cmd::*;
 use self::bot::*;
+use self::browser::*;
 use self::changes::*;
 use self::client::*;
 use self::devices::*;
@@ -91,6 +93,7 @@ use self::todo::*;
 use self::whoami::*;
 use self::worktree::*;
 pub(crate) use self::account::account_check_on;
+pub(crate) use self::browser::browser_pages_on;
 
 const ABOUT: &str = "Codealong from the command line: the todo list, every agent session on this machine, the worktrees they run in, and the accounts they run on.";
 const LONG_ABOUT: &str = "Codealong from the command line: the todo list, every agent session on this machine, the worktrees they run in, and the accounts they run on.
@@ -224,6 +227,11 @@ enum Cmd {
     },
     /// Start a session for a todo (or several, on one prompt) or on a prompt, the way the app's New session does, and link it to the todos.
     Start(StartArgs),
+    /// Chrome for agents: an MCP server a harness runs that drives Chrome through Chrome DevTools MCP, and shows the pages each session drove on its card.
+    Browser {
+        #[command(subcommand)]
+        cmd: BrowserCmd,
+    },
     /// Codealong's own settings (config.toml): show them as the app reads them, and check a file before or after editing it. Change settings by editing the file; the app watches it.
     Config {
         #[command(subcommand)]
@@ -962,6 +970,10 @@ pub fn main(args: &[String]) -> i32 {
         session_hook(event);
         return 0;
     }
+    // Its stdout is the harness's MCP connection, and it needs nothing the client reads.
+    if let Cmd::Browser { cmd: BrowserCmd::Mcp { extra } } = &cli.cmd {
+        return browser_mcp(extra);
+    }
     // SAFETY: isatty reads a descriptor's kind and touches nothing.
     let json = !cli.table && (cli.json || unsafe { libc::isatty(1) } == 0);
     // A guard hook runs it before every command: one question to the server, no board.
@@ -989,6 +1001,16 @@ enum AccountCmd {
         /// A routing group the session's account must be in.
         #[arg(long)]
         group: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum BrowserCmd {
+    /// An MCP server over stdio, for a harness's MCP settings (`"command": "codealong", "args": ["browser", "mcp"]`): Google's chrome-devtools-mcp, run with npx (Node.js has it) and connected to the Chrome you have open, with its sign-ins. Turn on remote debugging at chrome://inspect/#remote-debugging and allow the connection when Chrome asks. It connects to Chrome's default profile. The pages a session opens or acts on show on its card in Codealong, which brings each one back. Usage statistics are off, and pages open in the background. Arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile, `-- --browser-url=http://127.0.0.1:9222` for a Chrome started with a debugging port).
+    Mcp {
+        /// chrome-devtools-mcp's own arguments.
+        #[arg(last = true)]
+        extra: Vec<String>,
     },
 }
 
@@ -1066,6 +1088,7 @@ fn run(cmd: Cmd, c: &mut Client, json: bool) -> Result<()> {
             session_hook(&event);
             Ok(())
         }
+        Cmd::Browser { cmd: BrowserCmd::Mcp { extra } } => std::process::exit(browser_mcp(&extra)),
         Cmd::Worktrees(args) => worktrees(c, &args, json),
         Cmd::Worktree { cmd: WorktreeCmd::Remove(a) } => worktree_remove(c, &a.worktree, a.dry_run, json),
         Cmd::Pr { cmd: PrCmd::Show { pr } } => pr_show(c, &pr, json),

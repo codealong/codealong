@@ -338,9 +338,10 @@ impl Engine {
         sessions
     }
 
-    /// The Chrome tabs each session drove, to bring back from its menu and header chips.
+    /// The Chrome tabs each session drove, to bring back from its menu and header chips: through
+    /// Claude in Chrome, then through Chrome DevTools MCP.
     fn with_chrome(&self, mut sessions: Vec<Session>) -> Vec<Session> {
-        if self.chrome_use.is_empty() {
+        if self.chrome_use.is_empty() && self.browser_pages.is_empty() {
             return sessions;
         }
         for s in &mut sessions {
@@ -356,6 +357,9 @@ impl Engine {
                     .map(|p| p.dir.as_str());
                 s.chrome = u.for_board_with(&self.chrome_profiles, fallback_dir);
                 s.browser_tabs = u.browser_tabs_with(&self.chrome_profiles, fallback_dir);
+            }
+            if let Some(kept) = self.browser_pages.get(&s.key) {
+                s.browser_tabs.extend(kept.browser_tabs());
             }
         }
         sessions
@@ -557,6 +561,31 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    /// The pages a session's `codealong browser mcp` sent are on its card, after the tabs it
+    /// drove through Claude in Chrome, and on no other session's.
+    #[test]
+    fn a_session_shows_the_pages_it_drove_through_devtools() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let page = |url: &str| crate::devtools::Page { id: Some(2), url: url.into(), title: "App".into(), open: true, at: now_ms() };
+        let codex = crate::fixtures::session("a");
+        e.take_browser_pages(&codex.key, "1-1", vec![page("http://localhost:5173/")]);
+        let mut claude = crate::fixtures::session("b");
+        let used = "Tab Context:\n- Executed on tabId: 7\n- Available tabs:\n  • tabId 7: \"Docs\" (\"https://docs.example.com/\")";
+        let mut u = chrometabs::Use::default();
+        let id = "toolu_1";
+        chrometabs::fold(&mut u, &serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"mcp__claude-in-chrome__navigate","input":{}}]}}).to_string());
+        chrometabs::fold(&mut u, &serde_json::json!({"type":"user","timestamp":"2026-09-30T17:00:00.000Z","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":[{"type":"text","text":used}]}]}}).to_string());
+        e.chrome_use.insert(claude.key.clone(), u);
+        e.take_browser_pages(&claude.key, "2-2", vec![page("https://admin.example.com/")]);
+        let shown = e.with_chrome(vec![codex, claude, crate::fixtures::session("c")]);
+        let urls = |s: &Session| s.browser_tabs.iter().map(|t| t.url.clone()).collect::<Vec<_>>();
+        assert_eq!(urls(&shown[0]), ["http://localhost:5173/"]);
+        assert_eq!(urls(&shown[1]), ["https://docs.example.com/", "https://admin.example.com/"]);
+        assert!(shown[2].browser_tabs.is_empty());
+    }
+
     /// A session its sign-in stopped is carried on only where reconnect.rs will: with the setting
     /// on, open where it stopped, on an account that's on (its usage read), in the day after; and
     /// one at work again is past it.

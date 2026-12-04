@@ -138,6 +138,17 @@ pub enum Request {
         #[serde(default)]
         group: Option<String>,
     },
+    /// The pages a session's `codealong browser mcp` drove, as it has them now (devtools.rs). The
+    /// session is found as `AccountCheck`'s is, by the process at the socket's other end (`pid`
+    /// where the OS doesn't say), else `session_var`. The reply says which session, if any.
+    BrowserPages {
+        #[serde(default)]
+        pid: u32,
+        #[serde(default)]
+        session_var: Option<String>,
+        instance: String,
+        pages: Vec<crate::devtools::Page>,
+    },
     /// Your other devices (peers.rs) as Settings › Devices shows them, with how many worktrees and
     /// sessions each has in place of the worktrees themselves.
     Devices,
@@ -1257,6 +1268,10 @@ where
             let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
             Dispatch::Reply(answered(crate::cli::account_check_on(&ctx.engine, pid, &args, session_var.as_deref(), group.as_deref())))
         }
+        Ok(Request::BrowserPages { pid, session_var, instance, pages }) => {
+            let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
+            Dispatch::Reply(answered(crate::cli::browser_pages_on(&ctx.engine, pid, session_var.as_deref(), &instance, pages)))
+        }
         Ok(Request::Subscribe { view }) => {
             let (engine, peers) = (ctx.engine.clone(), ctx.peers.clone());
             // The board as it is and your other devices' worktrees: what a view starts from.
@@ -1475,6 +1490,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::Accounts => answered(engine.accounts_as_kept().map_err(crate::util::words)),
         // `connection` answers it by the socket's own process; this is for an asker with none.
         Request::AccountCheck { pid, args, session_var, group } => answered(crate::cli::account_check_on(engine, pid, &args, session_var.as_deref(), group.as_deref())),
+        Request::BrowserPages { pid, session_var, instance, pages } => answered(crate::cli::browser_pages_on(engine, pid, session_var.as_deref(), &instance, pages)),
         Request::Start { spec } => answered(crate::start::start_here(engine, &spec).map_err(crate::util::words)),
         Request::PrReview { pr, account } => answered(crate::autoreview::review_now(engine, &ctx.reviews, &pr, account.as_deref()).map(|()| crate::autoreview::begun(&ctx.reviews, &pr))),
         Request::ExperimentOp { op } => answered(crate::experiments::report::apply_op(Some(engine), op).map_err(crate::util::words)),
@@ -2091,6 +2107,8 @@ mod tests {
         assert!(show.contains(r#""method":"show""#) && show.contains(r#""laneId":"l""#), "{show}");
         let shown = serde_json::to_string(&Request::MessageShown { hook: serde_json::json!({ "index": 0 }), home: "/h/.claude".into() }).unwrap();
         assert_eq!(shown, r#"{"method":"message-shown","hook":{"index":0},"home":"/h/.claude"}"#);
+        let pages = serde_json::to_string(&Request::BrowserPages { pid: 7, session_var: None, instance: "7-1".into(), pages: vec![crate::devtools::Page { id: Some(2), url: "https://a.example.com/".into(), title: "A".into(), open: true, at: 3 }] }).unwrap();
+        assert_eq!(pages, r#"{"method":"browser-pages","pid":7,"sessionVar":null,"instance":"7-1","pages":[{"id":2,"url":"https://a.example.com/","title":"A","open":true,"at":3}]}"#);
         let review = serde_json::to_string(&Request::PrReview { pr: "acme/app#12".into(), account: Some("cursor".into()) }).unwrap();
         assert_eq!(review, r#"{"method":"pr-review","pr":"acme/app#12","account":"cursor"}"#);
         assert!(matches!(serde_json::from_str(r#"{"method":"pr-review","pr":"acme/app#12"}"#).unwrap(), Request::PrReview { account: None, .. }));

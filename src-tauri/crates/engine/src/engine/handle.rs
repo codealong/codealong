@@ -533,6 +533,11 @@ impl Handle {
         let _ = self.tx.send(Msg::PrLinksChanged);
     }
 
+    /// The pages a session's `codealong browser mcp` drove (devtools.rs), from `instance`.
+    pub fn browser_pages(&self, key: String, instance: String, pages: Vec<crate::devtools::Page>) {
+        let _ = self.tx.send(Msg::BrowserPages(key, instance, pages));
+    }
+
     pub fn set_pinned(&self, keys: Vec<String>) {
         let _ = self.tx.send(Msg::SetPinned(keys));
     }

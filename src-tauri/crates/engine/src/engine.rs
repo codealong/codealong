@@ -199,6 +199,9 @@ pub enum Msg {
     ChromeUse(HashMap<String, chrometabs::Use>, Vec<chrome::Profile>),
     /// Calling session key → Aside session IDs found in its records (aside/child.rs).
     AsideLinks(HashMap<String, Vec<String>>),
+    /// What a session's `codealong browser mcp` sent (devtools.rs): its key, which one sent it,
+    /// and the pages it drove.
+    BrowserPages(String, String, Vec<crate::devtools::Page>),
     /// The profile folder a session's Chrome tabs are in, looked up for the tab group it had
     /// then, and Chrome's profiles.
     ChromeProfile(String, Option<i64>, Option<String>, Vec<chrome::Profile>),
@@ -538,6 +541,9 @@ struct Engine {
     logs_read: HashSet<PathBuf>,
     /// Session key → the Chrome tabs its records show it drove (chrometabs.rs).
     chrome_use: HashMap<String, chrometabs::Use>,
+    /// Session key → the pages it drove through Chrome DevTools MCP, as browser-pages.json keeps
+    /// them (devtools.rs).
+    browser_pages: crate::devtools::Store,
     /// Calling session key → Aside session IDs referenced by its records (aside/child.rs).
     aside_links: HashMap<String, Vec<String>>,
     /// A headless run's key → the session that started it (`with_run_origins`), found while its
@@ -731,6 +737,7 @@ impl Engine {
             artifacts: HashMap::new(),
             logs_read: HashSet::new(),
             chrome_use: HashMap::new(),
+            browser_pages: if crate::os::in_tests() { Default::default() } else { crate::devtools::load() },
             aside_links: HashMap::new(),
             run_origins: Mutex::default(),
             helper_origins: Mutex::default(),
@@ -1054,6 +1061,7 @@ impl Engine {
                 }
                 Ok(Msg::ChromeUse(found, profiles)) => self.take_chrome_use(found, profiles),
                 Ok(Msg::AsideLinks(found)) => self.take_aside_links(found),
+                Ok(Msg::BrowserPages(key, instance, pages)) => self.take_browser_pages(&key, &instance, pages),
                 Ok(Msg::ChromeProfile(key, group, dir, profiles)) => {
                     self.chrome_profiles = profiles;
                     if let Some(u) = self.chrome_use.get_mut(&key).filter(|u| u.group == group) {

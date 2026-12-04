@@ -3,6 +3,8 @@ paths:
   - "src-tauri/crates/engine/src/chrome.rs"
   - "src-tauri/crates/engine/src/chrometabs.rs"
   - "src-tauri/crates/engine/src/previews.rs"
+  - "src-tauri/crates/engine/src/devtools.rs"
+  - "src-tauri/crates/engine/src/cli/browser.rs"
 ---
 
 # Chrome
@@ -44,6 +46,26 @@ this Mac, 2026-09-29) and Claude in Chrome 1.0.97, `fcoeoabgfenejglbffodgkkbkcdh
 - The extension's storage (LevelDB: `bridgeDeviceId`, `tabGroups`, how soon a gone group's
   record is dropped): `chrometabs.rs` (module header). Not said there: it keeps `displayName`
   too, and rewrites `tabGroups` whole on each change.
+
+## Chrome DevTools MCP
+
+chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headless run,
+2026-12-04), behind `codealong browser mcp`:
+
+- What its results say of pages, and that `pageId` is required on page tools (`pageIdRouting`,
+  on by default since the CLI resolves it so): `devtools.rs` (module header). Not said there:
+  `structuredContent` (`pages`, `openedPages`, `navigatedToUrl`) is sent only with
+  `--experimentalStructuredContent`, so the text is what's read; and `get_tab_id`'s "tab ID" is
+  puppeteer's `_tabId`, the tab target's DevTools id, not the id AppleScript and extensions use,
+  so a chip finds its tab by URL.
+- `--autoConnect` reads the running Chrome's `DevToolsActivePort` (Chrome 144 and later, remote
+  debugging turned on at `chrome://inspect/#remote-debugging`), Chrome asks before letting it in,
+  and with several profiles open it attaches to the default one; there's no flag for another.
+  `--remote-debugging-port` is refused on Chrome's default user data folder, so a Chrome started
+  with a port has a separate profile, without your sign-ins.
+- `--backgroundNewPages` opens `new_page`'s tabs in the background and takes `background` off the
+  tool's schema; the new page is selected either way. Usage statistics go to Google unless
+  `--no-usage-statistics`.
 
 ## Unchecked
 
