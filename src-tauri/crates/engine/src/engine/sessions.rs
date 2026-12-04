@@ -342,8 +342,17 @@ impl Engine {
         }
         for s in &mut sessions {
             if let Some(u) = self.chrome_use.get(&s.key) {
-                s.chrome = u.for_board(&self.chrome_profiles);
-                s.browser_tabs = u.browser_tabs(&self.chrome_profiles);
+                let fallback_dir = self
+                    .cfg
+                    .accounts
+                    .iter()
+                    .find(|a| a.name == s.account)
+                    .and_then(|a| a.chrome_profile.as_deref())
+                    .and_then(|w| chrome::find(&self.chrome_profiles, w))
+                    .filter(|p| p.browser == chrome::Browser::Chrome)
+                    .map(|p| p.dir.as_str());
+                s.chrome = u.for_board_with(&self.chrome_profiles, fallback_dir);
+                s.browser_tabs = u.browser_tabs_with(&self.chrome_profiles, fallback_dir);
             }
         }
         sessions

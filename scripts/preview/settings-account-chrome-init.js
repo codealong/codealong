@@ -8,8 +8,23 @@
     return Object.assign({ name: name, harness: harness, home: home, command: name, start: null, acp: null, monthly: null, per_token: false, disabled: false, makesPages: harness === 'claude', folderExists: true, signedIn: true, email: null, signInNote: null }, over);
   };
   var accounts = [
-    info('claude', 'claude', '~/.claude', { email: 'ana@example.com', chrome_profile: 'Personal' }),
-    info('claude2', 'claude', '~/.claude2', { email: 'ana@work.example', chrome_profile: 'Work' }),
+    info('claude', 'claude', '~/.claude', {
+      email: 'ana@example.com',
+      chrome_profile: 'Personal',
+      chromeStatus: { state: 'ready', label: 'Chrome ready', detail: 'Paired with Chrome’s Personal profile.' },
+    }),
+    info('antigravity', 'antigravity', '~/.gemini/antigravity', {
+      command: 'agy',
+      chromeStatus: { state: 'needsSetup', label: 'Remote debugging off', detail: 'Turn on remote debugging in Chrome (chrome://inspect/#remote-debugging) so Antigravity can attach to your Chrome tabs.', setup: 'enableRemoteDebugging', setupLabel: 'Enable in Chrome' },
+    }),
+    info('codex', 'codex', '~/.codex', {
+      chromeStatus: { state: 'notConfigured', label: 'Chrome not set up', detail: 'Add Chrome DevTools MCP to config.toml to let Codex drive your Chrome tabs.', setup: 'addChromeMcp', setupLabel: 'Set up Chrome' },
+    }),
+    info('claude2', 'claude', '~/.claude2', {
+      email: 'ana@work.example',
+      chrome_profile: 'Work',
+      chromeStatus: { state: 'needsSetup', label: 'Extension not installed', detail: 'Claude in Chrome isn’t installed in Chrome’s Work profile.', setup: 'installExtension', setupLabel: 'Install extension' },
+    }),
   ];
   var profiles = [
     { id: 'Personal', name: 'Personal', dir: 'Default', email: 'ana@example.com' },

@@ -73,6 +73,59 @@ pub struct AppNames {
     pub run_in: crate::config_types::RunIn,
 }
 
+/// Readiness of Chrome browser control for an account, shown in Settings › Accounts.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum ChromeState {
+    /// Ready for this account's sessions to drive Chrome.
+    Ready,
+    /// Partially configured or blocked (e.g. profile chosen without extension, or Chrome remote
+    /// debugging turned off); an action or setting fixes it.
+    NeedsSetup,
+    /// Not configured yet (no browser MCP or extension set up on this account).
+    NotConfigured,
+}
+
+/// One-click setup action Codealong can run from Settings › Accounts to configure Chrome for an
+/// account.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum ChromeSetupKind {
+    /// Opens the extension's Chrome Web Store listing (or `chrome://extensions` when disabled) in
+    /// the account's configured Chrome profile.
+    InstallExtension,
+    /// Opens Chrome to `chrome://inspect/#remote-debugging` so the user can turn on remote
+    /// debugging.
+    EnableRemoteDebugging,
+    /// Adds `chrome-devtools-mcp --autoConnect` to this account's MCP config (and opens remote
+    /// debugging in Chrome if it's still off).
+    AddChromeMcp,
+}
+
+/// What Settings › Accounts shows for an account's Chrome browser automation readiness.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ChromeStatus {
+    pub state: ChromeState,
+    /// Short label for the account card tag (e.g. "Chrome ready", "Remote debugging off",
+    /// "Extension not installed").
+    pub label: String,
+    /// Plain-English explanation shown on the Chrome row and tooltip.
+    pub detail: String,
+    /// Optional one-click setup action for the account card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub setup: Option<ChromeSetupKind>,
+    /// Button label when `setup` is present (e.g. "Set up Chrome", "Enable in Chrome",
+    /// "Install extension").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub setup_label: Option<String>,
+}
+
 /// A configured account and whether it's ready, for the Accounts dialog.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -109,6 +162,11 @@ pub struct AccountInfo {
     /// make open in.
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "chrome_profile")]
     pub chrome_profile: Option<String>,
+    /// Whether Chrome browser automation is configured and ready for this account, or how to set
+    /// it up; `None` for harnesses without Chrome browser-control integration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub chrome_status: Option<ChromeStatus>,
     /// Its harness records the pages its sessions make (`Adapter::artifact_needles`), so a Chrome
     /// profile set for it has something to open: Settings offers one only then.
     #[serde(default)]

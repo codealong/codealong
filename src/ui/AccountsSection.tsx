@@ -10,11 +10,11 @@
 
 import { useEffect, useState } from 'react';
 import { installCliTask } from '../agentTasks';
-import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, foundAccounts, getAccounts, installAgents, openUrl, saveAccounts, signIn, stopTraining } from '../api';
+import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, foundAccounts, getAccounts, installAgents, openUrl, saveAccounts, setupChrome, signIn, stopTraining } from '../api';
 import { agoPhrase } from '../format';
 import { ACCOUNT_HARNESSES, HARNESS_WORD } from '../harness';
 import { afterStop, flagged, readNote, trainingOf, trainingTag } from '../training';
-import type { AccountCfg, AccountInfo, ChromeProfile, FoundAccount, Harness, Mcp, StartPlace, Training, Usage } from '../types';
+import type { AccountCfg, AccountInfo, ChromeProfile, ChromeSetupKind, ChromeStatus, FoundAccount, Harness, Mcp, StartPlace, Training, Usage } from '../types';
 import { browserWord, ChromeProfileSelect, findChromeProfile, parseBrowserWanted } from './PreviewBits';
 import { Button, CheckBox, Chip, cx, Icon, Rich, Seg } from './primitives';
 import { asOfPhrase, UsageMeter } from './StatusBar';
@@ -284,6 +284,70 @@ export function foundNote(f: FoundAccount, now: number): string {
   return [where, runs].filter(Boolean).join(' · ');
 }
 
+/** Whether the Edit form should offer the Browser profile picker: accounts whose harness publishes
+ *  pages or tracks Chrome browser readiness. */
+export function offersBrowserProfile(a?: Pick<AccountInfo, 'makesPages' | 'chromeStatus'>): boolean {
+  return Boolean(a?.makesPages || a?.chromeStatus);
+}
+
+/** Header badge tone for an account's Chrome status (`notConfigured` stays quiet in the Chrome row
+ *  instead of adding an attention badge to every unconfigured account). */
+export function chromeTagTone(status?: ChromeStatus | null): 'ok' | 'attn' | null {
+  if (!status || status.state === 'notConfigured') return null;
+  return status.state === 'ready' ? 'ok' : 'attn';
+}
+
+function ChromeStatusTag({ status }: { status?: ChromeStatus | null }) {
+  const tone = chromeTagTone(status);
+  if (!status || !tone) return null;
+  return (
+    <span className={cx('ca-tag', tone === 'ok' ? 'is-ok' : 'is-attn')} title={status.detail}>
+      <Icon name="brand-chrome" size={12} />
+      {status.label}
+    </span>
+  );
+}
+
+function ChromeStatusRow({ status }: { status?: ChromeStatus | null }) {
+  if (!status) return null;
+  return (
+    <>
+      <dt>Chrome</dt>
+      <dd className="ca-acct-chrome">{status.detail}</dd>
+    </>
+  );
+}
+
+/** Drops Chrome setup feedback notes once the account is gone or reports `ready`. */
+function pruneChromeNotes(prev: Record<string, string>, list: AccountInfo[]): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [k, v] of Object.entries(prev)) {
+    const acct = list.find((a) => a.name === k);
+    if (acct && acct.chromeStatus?.state !== 'ready') next[k] = v;
+  }
+  return next;
+}
+
+function ChromeSetupNote({ note }: { note?: string }) {
+  if (!note) return null;
+  return (
+    <p className="ca-acct-note" role="status">
+      {note}
+    </p>
+  );
+}
+
+function ChromeSetupAction({ account, busy, onSetup }: { account: AccountInfo; busy: boolean; onSetup: (name: string, kind: ChromeSetupKind) => void }) {
+  const status = account.chromeStatus;
+  if (!status?.setup || !status.setupLabel) return null;
+  const variant = status.state === 'ready' ? 'ghost' : undefined;
+  return (
+    <Button variant={variant} size="sm" icon="brand-chrome" disabled={busy} title={status.detail} onClick={() => onSetup(account.name, status.setup as ChromeSetupKind)}>
+      {status.setupLabel}
+    </Button>
+  );
+}
+
 /** An account as config.toml has it. Saving writes every account's table anew, so whatever the
  *  form doesn't edit (its ACP command) goes back as it came. */
 function toCfg(a: AccountCfg): AccountCfg {
@@ -308,6 +372,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
   const [draft, setDraft] = useState<Draft | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [chromeNotes, setChromeNotes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   // Whether an account you add gets Codealong (the plugin, or the skill), so its agents can use
   // the board. Settings › Agents shows where each account stands.
@@ -321,7 +386,10 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
       .then(setFound)
       .catch(() => setFound([]));
     return getAccounts()
-      .then(setAccounts)
+      .then((list) => {
+        setAccounts(list);
+        setChromeNotes((prev) => pruneChromeNotes(prev, list));
+      })
       .catch((e: unknown) => setError(String(e)));
   };
 
@@ -488,6 +556,21 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
     signIn(name).catch((e: unknown) => setError(String(e)));
   };
 
+  const runChromeSetup = async (name: string, kind: ChromeSetupKind) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const note = await setupChrome(name, kind);
+      setChromeNotes((prev) => ({ ...prev, [name]: note }));
+      await load();
+      onSaved();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // The account being edited, as the engine describes it: a new one isn't read yet, so whether
   // its harness makes pages is known once it's added.
   const draftEdits = draft?.original ? accounts?.find((a) => a.name === draft.original) : undefined;
@@ -593,11 +676,11 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
         </label>
         <small>Auto, routing groups and automatic reviews pass over this account once any limit a session would spend reaches this percentage (90% when empty).</small>
       </div>
-      {draftEdits?.makesPages && (profiles.length > 0 || draft.chromeProfile) && (
+      {offersBrowserProfile(draftEdits) && (profiles.length > 0 || draft.chromeProfile) && (
         <div className="ca-field">
           <span>Browser profile</span>
           <ChromeProfileSelect value={draft.chromeProfile} profiles={profiles} none="None: the default browser" onChange={(chromeProfile) => setDraft({ ...draft, chromeProfile })} />
-          <small>The pages its sessions make open in this profile, and Claude in Chrome selects it automatically when the extension is signed in there. A right-click on a link offers every profile.</small>
+          <small>Pages and reopened browser tabs for this account open in this profile. For Claude Code, Claude in Chrome selects it automatically when the extension is signed in there. A right-click on a link offers every profile.</small>
         </div>
       )}
       {!draft.original && skillBox(draft.harness === 'claude' ? 'Install the Codealong plugin' : 'Install the Codealong skill')}
@@ -654,6 +737,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
                     {tag.word}
                   </span>
                 )}
+                <ChromeStatusTag status={a.chromeStatus} />
               </span>
             </div>
             {u && u.meters.length > 0 && (
@@ -674,6 +758,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
                 <Rich text={signedOutNote(a) as string} now={now} />
               </p>
             )}
+            <ChromeSetupNote note={chromeNotes[a.name]} />
             <dl className="ca-kv">
               <dt>Folder</dt>
               <dd className="ca-code">{a.home}</dd>
@@ -718,6 +803,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
                   <dd>{chromeWords(a.chrome_profile, profiles)}</dd>
                 </>
               )}
+              <ChromeStatusRow status={a.chromeStatus} />
             </dl>
             {removing === a.name ? (
               <div className="ca-acct-confirm" role="alert">
@@ -753,6 +839,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
                     Open settings
                   </Button>
                 )}
+                <ChromeSetupAction account={a} busy={busy} onSetup={(name, kind) => void runChromeSetup(name, kind)} />
                 <Button variant="ghost" size="sm" onClick={() => startEdit(a)}>
                   Edit
                 </Button>

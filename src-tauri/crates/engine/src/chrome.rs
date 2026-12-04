@@ -30,6 +30,9 @@ use crate::util::home;
 
 pub const BUNDLE_ID: &str = "com.google.Chrome";
 pub const ASIDE_BUNDLE_ID: &str = crate::aside::APP_BUNDLE_ID;
+pub const REMOTE_DEBUGGING_URL: &str = "chrome://inspect/#remote-debugging";
+pub const EXTENSIONS_URL: &str = "chrome://extensions";
+pub const MIN_REMOTE_DEBUGGING_MAJOR: u32 = 144;
 
 /// Which Chromium browser owns a profile or opens links.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -286,6 +289,272 @@ pub fn open_page(url: &str) -> Result<()> {
     open_page_in(url, Browser::Chrome)
 }
 
+/// Opens `chrome://inspect/#remote-debugging` in Google Chrome so the user can toggle native
+/// remote debugging on. Passes the `chrome://` URL via `--args` on macOS so LaunchServices hands
+/// it directly to Chrome instead of rejecting the `chrome:` scheme.
+pub fn open_remote_debugging() -> Result<()> {
+    let opened = match os::current() {
+        Os::MacOs => os::open::launch(App::Id(BUNDLE_ID), true, &[REMOTE_DEBUGGING_URL], Duration::from_secs(10)),
+        Os::Linux => linux_command(Browser::Chrome).and_then(|cmd| os::open::start_detached(cmd, &[REMOTE_DEBUGGING_URL], Duration::from_secs(10))),
+        Os::Windows => os::open::start_detached(&windows_command(Browser::Chrome), &[REMOTE_DEBUGGING_URL], Duration::from_secs(10)),
+    };
+    opened.map_err(|e| anyhow!("Couldn't open {REMOTE_DEBUGGING_URL} in Chrome: {e}"))
+}
+
+/// Install/enable state of a Chrome extension inside one Chrome profile directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtensionState {
+    Missing,
+    Disabled,
+    Enabled,
+}
+
+/// Checks whether any extension in `ext_ids` is installed and enabled in `root/<dir>` by reading
+/// Chrome's `Secure Preferences` / `Preferences` and `Extensions/<id>` directory. `Enabled` wins
+/// over `Disabled` wins over `Missing` across multiple IDs.
+pub fn extension_state_in(root: &std::path::Path, dir: &str, ext_ids: &[&str]) -> ExtensionState {
+    let profile_path = root.join(dir);
+    let prefs: Vec<serde_json::Value> = ["Secure Preferences", "Preferences"]
+        .iter()
+        .filter_map(|name| std::fs::read_to_string(profile_path.join(name)).ok())
+        .filter_map(|t| serde_json::from_str(&t).ok())
+        .collect();
+    let mut best = ExtensionState::Missing;
+    for id in ext_ids {
+        let state = one_extension_state(&profile_path, &prefs, id);
+        if state == ExtensionState::Enabled {
+            return ExtensionState::Enabled;
+        }
+        if state == ExtensionState::Disabled {
+            best = ExtensionState::Disabled;
+        }
+    }
+    best
+}
+
+fn one_extension_state(profile_path: &std::path::Path, prefs: &[serde_json::Value], ext_id: &str) -> ExtensionState {
+    let entry = prefs.iter().find_map(|p| p.pointer(&format!("/extensions/settings/{ext_id}")).filter(|v| v.is_object()));
+    let Some(ext) = entry else { return ExtensionState::Missing };
+    let ext_dir = profile_path.join("Extensions").join(ext_id);
+    let has_version = std::fs::read_dir(&ext_dir).ok().is_some_and(|rd| rd.flatten().any(|e| e.file_type().is_ok_and(|t| t.is_dir())));
+    let pref_path_ok = ext.get("path").and_then(|v| v.as_str()).is_some_and(|p| {
+        let raw = std::path::Path::new(p);
+        raw.is_dir() || profile_path.join("Extensions").join(raw).is_dir()
+    });
+    if !has_version && !pref_path_ok {
+        return ExtensionState::Missing;
+    }
+    let state_disabled = ext.get("state").and_then(|v| v.as_i64()) == Some(0);
+    let reasons_disabled = match ext.get("disable_reasons") {
+        Some(serde_json::Value::Array(a)) => !a.is_empty(),
+        Some(serde_json::Value::Number(n)) => n.as_i64().is_some_and(|v| v != 0),
+        _ => false,
+    };
+    if state_disabled || reasons_disabled { ExtensionState::Disabled } else { ExtensionState::Enabled }
+}
+
+/// Checks whether a Chromium native messaging host manifest (`<name>.json`) is installed under
+/// `root/NativeMessagingHosts/`. On Windows Chrome registers manifests in HKCU rather than files
+/// under `User Data`, so this returns `true` there to avoid false negatives.
+pub fn has_native_host_in(root: &std::path::Path, name: &str) -> bool {
+    if os::current() == Os::Windows {
+        return true;
+    }
+    root.join("NativeMessagingHosts").join(format!("{name}.json")).is_file()
+}
+
+/// Machine-wide Chrome DevTools remote-debugging readiness (Chrome 144+ `chrome://inspect/#remote-debugging`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoteDebugging {
+    pub chrome_installed: bool,
+    pub chrome_major: Option<u32>,
+    /// `Local State` `devtools.remote_debugging.user-enabled` (persisted toggle).
+    pub user_enabled: bool,
+    /// `DevToolsActivePort` exists (debugging endpoint currently active).
+    pub active_port: bool,
+    /// `Local State` `devtools.remote_debugging.allowed == false` (blocked by enterprise policy).
+    pub policy_blocked: bool,
+    /// `npx` is reachable on `PATH` / login shell (required to launch `chrome-devtools-mcp`).
+    pub has_npx: bool,
+}
+
+impl RemoteDebugging {
+    pub fn is_enabled(&self) -> bool {
+        self.user_enabled || self.active_port
+    }
+
+    pub fn is_too_old(&self) -> bool {
+        self.chrome_major.is_some_and(|v| v < MIN_REMOTE_DEBUGGING_MAJOR)
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.chrome_installed && !self.policy_blocked && !self.is_too_old() && self.is_enabled() && self.has_npx
+    }
+
+    /// Returns a `ChromeStatus` describing why Chrome remote debugging isn't ready yet for
+    /// `subject` (e.g. "Antigravity" or "chrome-devtools MCP"), or `None` when ready.
+    pub fn blocker(&self, subject: &str, uses_npx: bool) -> Option<crate::model::ChromeStatus> {
+        use crate::model::{ChromeSetupKind, ChromeState, ChromeStatus};
+        if !self.chrome_installed {
+            return Some(ChromeStatus {
+                state: ChromeState::NotConfigured,
+                label: "Chrome not installed".into(),
+                detail: format!("Install Google Chrome ({MIN_REMOTE_DEBUGGING_MAJOR}+) to let {subject} drive Chrome."),
+                setup: None,
+                setup_label: None,
+            });
+        }
+        if self.policy_blocked {
+            return Some(ChromeStatus {
+                state: ChromeState::NeedsSetup,
+                label: "Blocked by policy".into(),
+                detail: "Chrome’s enterprise policy disables remote debugging (RemoteDebuggingAllowed).".into(),
+                setup: None,
+                setup_label: None,
+            });
+        }
+        if let Some(major) = self.chrome_major.filter(|&v| v < MIN_REMOTE_DEBUGGING_MAJOR) {
+            return Some(ChromeStatus {
+                state: ChromeState::NeedsSetup,
+                label: "Update Chrome".into(),
+                detail: format!("Remote debugging needs Google Chrome {MIN_REMOTE_DEBUGGING_MAJOR} or later (found {major})."),
+                setup: None,
+                setup_label: None,
+            });
+        }
+        if uses_npx && !self.has_npx {
+            return Some(ChromeStatus {
+                state: ChromeState::NeedsSetup,
+                label: "No npx on PATH".into(),
+                detail: format!("Install Node.js so npx is on PATH for {subject}."),
+                setup: None,
+                setup_label: None,
+            });
+        }
+        if !self.is_enabled() {
+            return Some(ChromeStatus {
+                state: ChromeState::NeedsSetup,
+                label: "Remote debugging off".into(),
+                detail: format!("Turn on remote debugging in Chrome ({REMOTE_DEBUGGING_URL}) so {subject} can attach to your Chrome tabs."),
+                setup: Some(ChromeSetupKind::EnableRemoteDebugging),
+                setup_label: Some("Enable in Chrome".into()),
+            });
+        }
+        None
+    }
+}
+
+/// Reads Chrome's `Local State` and `DevToolsActivePort` under `root`.
+pub fn remote_debugging_in(root: &std::path::Path, chrome_installed: bool, chrome_major: Option<u32>, has_npx: bool) -> RemoteDebugging {
+    let mut out = RemoteDebugging {
+        chrome_installed,
+        chrome_major,
+        active_port: root.join("DevToolsActivePort").is_file(),
+        has_npx,
+        ..Default::default()
+    };
+    if let Ok(text) = std::fs::read_to_string(root.join("Local State")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            out.user_enabled = v.pointer("/devtools/remote_debugging/user-enabled").and_then(|x| x.as_bool()) == Some(true)
+                || v.pointer("/devtools/remote_debugging/enabled").and_then(|x| x.as_bool()) == Some(true);
+            out.policy_blocked = v.pointer("/devtools/remote_debugging/allowed").and_then(|x| x.as_bool()) == Some(false);
+        }
+    }
+    out
+}
+
+/// Reads Chrome's major version from `Google Chrome.app/Contents/Info.plist` on macOS (pure file
+/// read, no subprocess). Returns `None` on other platforms or if unreadable.
+pub fn chrome_major_version() -> Option<u32> {
+    if os::current() != Os::MacOs {
+        return None;
+    }
+    let plist = crate::detect::app("Google Chrome.app")?.join("Contents/Info.plist");
+    let text = std::fs::read_to_string(plist).ok()?;
+    chrome_major_version_from_plist(&text)
+}
+
+fn chrome_major_version_from_plist(text: &str) -> Option<u32> {
+    let key = "<key>CFBundleShortVersionString</key>";
+    let after = text.split_once(key)?.1;
+    let start = after.find("<string>")? + "<string>".len();
+    let end = after[start..].find("</string>")?;
+    after[start..start + end].trim().split('.').next()?.parse().ok()
+}
+
+pub fn remote_debugging() -> RemoteDebugging {
+    let has_npx = crate::detect::on_user_path("npx") || crate::detect::shell_finds("npx");
+    remote_debugging_in(&data_dir(), Browser::Chrome.installed(), chrome_major_version(), has_npx)
+}
+
+/// Snapshot of local Chrome state read once per `accounts()` call and injected directly in tests
+/// so harness `chrome_status` checks never read real Chrome state under tests.
+#[derive(Clone, Debug, Default)]
+pub struct Env {
+    pub data_dir: PathBuf,
+    pub profiles: Vec<Profile>,
+    pub remote: RemoteDebugging,
+}
+
+impl Env {
+    pub fn read() -> Self {
+        let dir = data_dir();
+        let profiles = all_profiles(None);
+        let remote = remote_debugging();
+        Self { data_dir: dir, profiles, remote }
+    }
+}
+
+/// A browser-automation MCP server recognized in a harness's MCP config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BrowserMcp {
+    /// `chrome-devtools-mcp` configured with `--autoConnect` / `--auto-connect` (uses Chrome's
+    /// native remote debugging).
+    ChromeDevToolsAutoConnect { name: String, uses_npx: bool },
+    /// `chrome-devtools-mcp` running standalone / with `--browserUrl` or `--userDataDir`.
+    ChromeDevTools { name: String, uses_npx: bool },
+    /// `@playwright/mcp` / Playwright MCP server.
+    Playwright { name: String, uses_npx: bool },
+}
+
+/// Classifies an enabled MCP server map (`mcpServers` JSON or `[mcp_servers]` TOML converted to
+/// JSON) into the first recognized browser-automation server, skipping disabled entries.
+pub fn find_browser_mcp(map: &serde_json::Value) -> Option<BrowserMcp> {
+    let obj = map.as_object()?;
+    let mut fallback = None;
+    for (name, cfg) in obj {
+        if cfg.get("disabled").and_then(|v| v.as_bool()) == Some(true) || cfg.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
+            continue;
+        }
+        let Some(found) = classify_mcp_entry(name, cfg) else { continue };
+        if matches!(found, BrowserMcp::ChromeDevToolsAutoConnect { .. }) {
+            return Some(found);
+        }
+        fallback.get_or_insert(found);
+    }
+    fallback
+}
+
+fn classify_mcp_entry(name: &str, cfg: &serde_json::Value) -> Option<BrowserMcp> {
+    let cmd = cfg.get("command").and_then(|v| v.as_str()).unwrap_or("");
+    let args: Vec<&str> = cfg.get("args").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+    let uses_npx = std::path::Path::new(cmd).file_name().and_then(|f| f.to_str()).is_some_and(|f| f.eq_ignore_ascii_case("npx") || f.eq_ignore_ascii_case("npx.cmd"));
+    let joined = format!("{} {}", cmd, args.join(" ")).to_ascii_lowercase();
+    let lname = name.to_ascii_lowercase();
+    if joined.contains("chrome-devtools-mcp") || lname.contains("chrome-devtools") || lname.contains("chrome_devtools") {
+        let auto = args.iter().any(|a| matches!(a.to_ascii_lowercase().as_str(), "--autoconnect" | "--auto-connect"));
+        return Some(if auto {
+            BrowserMcp::ChromeDevToolsAutoConnect { name: name.to_string(), uses_npx }
+        } else {
+            BrowserMcp::ChromeDevTools { name: name.to_string(), uses_npx }
+        });
+    }
+    if joined.contains("@playwright/mcp") || joined.contains("playwright-mcp") || lname == "playwright" || lname.contains("playwright-mcp") {
+        return Some(BrowserMcp::Playwright { name: name.to_string(), uses_npx });
+    }
+    None
+}
+
 fn linux_command(browser: Browser) -> Result<&'static str> {
     match browser {
         Browser::Chrome => Ok("google-chrome"),
@@ -418,5 +687,78 @@ mod tests {
         played.got.unwrap();
         assert_eq!(played.log.len(), 1);
         assert!(played.log[0].contains("-g") && played.log[0].contains("-n") && played.log[0].contains("--profile-directory=Profile 12"), "{:?}", played.log);
+    }
+
+    #[test]
+    fn reads_remote_debugging_extension_state_and_plist_version() {
+        let root = crate::fixtures::scratch("chrome-readiness");
+        assert!(!remote_debugging_in(&root, true, Some(158), true).is_ready());
+
+        // Local State user-enabled toggle makes remote debugging ready.
+        std::fs::write(root.join("Local State"), r#"{"devtools":{"remote_debugging":{"user-enabled":true}}}"#).unwrap();
+        let ready = remote_debugging_in(&root, true, Some(158), true);
+        assert!(ready.user_enabled && ready.is_ready() && !ready.policy_blocked && !ready.is_too_old());
+
+        // Enterprise policy block overrides user-enabled.
+        std::fs::write(root.join("Local State"), r#"{"devtools":{"remote_debugging":{"user-enabled":true,"allowed":false}}}"#).unwrap();
+        let blocked = remote_debugging_in(&root, true, Some(158), true);
+        assert!(blocked.policy_blocked && !blocked.is_ready());
+
+        // Active DevToolsActivePort counts even before Local State flushes.
+        std::fs::write(root.join("Local State"), r#"{}"#).unwrap();
+        std::fs::write(root.join("DevToolsActivePort"), "9222\n/devtools/browser/abc\n").unwrap();
+        assert!(remote_debugging_in(&root, true, Some(144), true).is_ready());
+        assert!(!remote_debugging_in(&root, true, Some(143), true).is_ready());
+
+        // Extension enabled vs disabled vs missing in Secure Preferences.
+        let ext = "fcoeoabgfenejglbffodgkkbkcdhcgfn";
+        let prof = root.join("Profile 1");
+        std::fs::create_dir_all(prof.join("Extensions").join(ext).join("1.0.0_0")).unwrap();
+        std::fs::write(
+            prof.join("Secure Preferences"),
+            format!(r#"{{"extensions":{{"settings":{{"{ext}":{{"disable_reasons":[],"path":"{ext}/1.0.0_0"}}}}}}}}"#),
+        )
+        .unwrap();
+        assert_eq!(extension_state_in(&root, "Profile 1", &[ext]), ExtensionState::Enabled);
+
+        std::fs::write(
+            prof.join("Secure Preferences"),
+            format!(r#"{{"extensions":{{"settings":{{"{ext}":{{"disable_reasons":[1],"state":0,"path":"{ext}/1.0.0_0"}}}}}}}}"#),
+        )
+        .unwrap();
+        assert_eq!(extension_state_in(&root, "Profile 1", &[ext]), ExtensionState::Disabled);
+        assert_eq!(extension_state_in(&root, "Profile 1", &["otherext"]), ExtensionState::Missing);
+
+        // Info.plist major version extraction.
+        let plist = "<plist><dict><key>CFBundleShortVersionString</key>\n\t<string>158.0.8127.108</string></dict></plist>";
+        assert_eq!(chrome_major_version_from_plist(plist), Some(158));
+
+        // Opening remote debugging passes chrome:// URL via --args on macOS.
+        let played = crate::launch::stage::play(Default::default(), |_| Ok(String::new()), || {
+            os::as_if(Os::MacOs, open_remote_debugging)
+        });
+        played.got.unwrap();
+        assert!(played.log[0].contains("--args") && played.log[0].contains(REMOTE_DEBUGGING_URL), "{:?}", played.log);
+    }
+
+    #[test]
+    fn classifies_browser_mcp_servers() {
+        let map = serde_json::json!({
+            "disabled-chrome": { "command": "npx", "args": ["-y", "chrome-devtools-mcp@latest", "--autoConnect"], "disabled": true },
+            "pw": { "command": "npx", "args": ["-y", "@playwright/mcp@latest"] },
+            "chrome-devtools": { "command": "npx", "args": ["-y", "chrome-devtools-mcp@latest", "--autoConnect"] },
+        });
+        assert_eq!(
+            find_browser_mcp(&map),
+            Some(BrowserMcp::ChromeDevToolsAutoConnect { name: "chrome-devtools".into(), uses_npx: true })
+        );
+        let pw_only = serde_json::json!({
+            "pw": { "command": "npx", "args": ["-y", "@playwright/mcp@latest"] },
+            "off": { "command": "npx", "args": ["chrome-devtools-mcp"], "enabled": false },
+        });
+        assert_eq!(
+            find_browser_mcp(&pw_only),
+            Some(BrowserMcp::Playwright { name: "pw".into(), uses_npx: true })
+        );
     }
 }

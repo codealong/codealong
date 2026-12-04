@@ -735,7 +735,9 @@ impl Handle {
     /// PATH misses.
     pub fn accounts_as_kept(&self) -> Result<Vec<AccountInfo>> {
         let cfg = config::current()?;
-        Ok(cfg.accounts.iter().map(usage::describe).collect())
+        let home = home();
+        let env = chrome::Env::read();
+        Ok(cfg.accounts.iter().map(|a| usage::describe_with(a, &home, Some(&env))).collect())
     }
 
     /// Saves the account list to config.toml. The watcher sees the change and reloads.
@@ -796,6 +798,24 @@ impl Handle {
         let after = training::stop(a)?;
         let _ = self.tx.send(Msg::TrainingOne(crate::accountpoll::identity(a), after.clone()));
         Ok(after)
+    }
+
+    /// Runs a one-click Chrome browser setup action for `name` (opening an extension listing,
+    /// opening Chrome remote debugging, or adding `chrome-devtools-mcp` to its config). When MCP
+    /// config changes, re-reads that account's MCP servers in the background so Settings updates.
+    pub fn setup_chrome(&self, name: &str, kind: crate::model::ChromeSetupKind) -> Result<String> {
+        let cfg = config::current()?;
+        let a = cfg.accounts.iter().find(|a| a.name == name).ok_or_else(|| anyhow!("There's no account named {name}."))?.clone();
+        let ad = harness::of(&a).ok_or_else(|| anyhow!("Codealong doesn't know {name}'s harness."))?;
+        let note = ad.setup_chrome(&a, kind)?;
+        if kind == crate::model::ChromeSetupKind::AddChromeMcp {
+            let tx = self.tx.clone();
+            let asked_as = crate::accountpoll::identity(&a);
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::McpOne(asked_as, crate::mcp::read(&a)));
+            });
+        }
+        Ok(note)
     }
 
     /// Uses one of an account's limit resets, `credit`, else the first to expire, and answers how

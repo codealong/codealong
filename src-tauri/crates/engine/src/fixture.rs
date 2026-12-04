@@ -739,6 +739,38 @@ pub fn board(now: i64) -> Board {
 
 /// The accounts as Settings lists them: every one signed in, with its folder there.
 pub fn accounts() -> Vec<AccountInfo> {
+    use crate::model::{ChromeSetupKind, ChromeState, ChromeStatus};
+    let chrome_for = |name: &str| match name {
+        "claude" => Some(ChromeStatus {
+            state: ChromeState::Ready,
+            label: "Chrome ready".into(),
+            detail: "Paired with Chrome’s Personal profile.".into(),
+            setup: None,
+            setup_label: None,
+        }),
+        "claude2" => Some(ChromeStatus {
+            state: ChromeState::NeedsSetup,
+            label: "Extension not installed".into(),
+            detail: "Claude in Chrome isn’t installed in Chrome’s Work profile.".into(),
+            setup: Some(ChromeSetupKind::InstallExtension),
+            setup_label: Some("Install extension".into()),
+        }),
+        "codex" => Some(ChromeStatus {
+            state: ChromeState::NotConfigured,
+            label: "Chrome not set up".into(),
+            detail: "Add Chrome DevTools MCP to config.toml to let Codex drive your Chrome tabs.".into(),
+            setup: Some(ChromeSetupKind::AddChromeMcp),
+            setup_label: Some("Set up Chrome".into()),
+        }),
+        "antigravity" => Some(ChromeStatus {
+            state: ChromeState::NeedsSetup,
+            label: "Remote debugging off".into(),
+            detail: "Turn on remote debugging in Chrome (chrome://inspect/#remote-debugging) so Antigravity can attach to your Chrome tabs.".into(),
+            setup: Some(ChromeSetupKind::EnableRemoteDebugging),
+            setup_label: Some("Enable in Chrome".into()),
+        }),
+        _ => None,
+    };
     config()
         .accounts
         .iter()
@@ -755,6 +787,7 @@ pub fn accounts() -> Vec<AccountInfo> {
             usage_cap: a.usage_cap,
             disabled: a.disabled,
             chrome_profile: a.chrome_profile.clone(),
+            chrome_status: chrome_for(&a.name),
             makes_pages: crate::harness::of(a).is_some_and(|h| !h.artifact_needles().is_empty()),
             copies_settings: crate::harness::of(a).is_some_and(|h| h.copies_settings()),
             folder_exists: true,

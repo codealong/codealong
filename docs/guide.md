@@ -2980,12 +2980,12 @@ about a pull request, and no pick of it by Auto or in the quick panel. Its usage
 leaves the usage bar and Settings › Agents. Its sessions still show on the board, and running ones
 still take what you send them. **Turn on** brings it back; **Remove** stops reading it at all.
 
-An account whose sessions make pages on the web (Claude Code's artifacts) can name the browser
+An account whose sessions make pages on the web or drive Chrome (Claude Code, Antigravity, and Codex) can name the browser
 profile signed in to it, in its Edit form (**Browser profile**) or as `chrome_profile` in its
 `[[accounts]]` table, by the name Chrome or Aside's profile picker shows (`aside:<name>` for Aside),
-the account signed in to it, or its folder. A page one of its sessions made then opens there, signed in to see it, wherever
+the account signed in to it, or its folder. A page one of its sessions made (or a closed browser tab chip) then opens there, signed in to see it, wherever
 its link is clicked: its chip in the session's header, the list under it, the line under the call
-that made it, or the page's link in a reply (as Claude Code links what it published, or as the Claude app links one you look at or comment on). For a Claude Code account pointing at a Chrome profile with the Claude in Chrome extension installed, Codealong also pairs that account's Claude state (`chromeExtension.pairedDeviceId`) to that profile's bridge device ID so Claude in Chrome selects it automatically, and the plugin's `PreToolUse` hook opens a window for that profile when needed before a Claude in Chrome tool runs (keeping cold Chrome launches in the background via `open -g -n` on macOS; an already-running Chrome may still bring the new window forward). With more than one account having made the same page,
+that made it, or the page's link in a reply (as Claude Code links what it published, or as the Claude app links one you look at or comment on). For a Claude Code account pointing at a Chrome profile with the Claude in Chrome extension installed, Codealong also pairs that account's Claude state (`chromeExtension.pairedDeviceId`) to that profile's bridge device ID so Claude in Chrome selects it automatically, and the plugin's `PreToolUse` hook opens a window for that profile when needed before a Claude in Chrome tool runs (keeping cold Chrome launches in the background via `open -g -n` on macOS; an already-running Chrome may still bring the new window forward). Each Claude Code, Antigravity, and Codex card also shows whether Chrome browser control is ready (checking the Claude in Chrome extension and pairing, Chrome 144+ remote debugging in Chrome's `Local State` / `DevToolsActivePort`, and `chrome-devtools-mcp` / Playwright MCP / Codex's bundled browser extension) with a one-click setup button to install the extension in that profile, open `chrome://inspect/#remote-debugging`, or add `chrome-devtools-mcp --autoConnect` to the account's config. With more than one account having made the same page,
 the session that last did something with it and whose account names a profile decides. Without
 one, its pages open in the default browser (`[apps] browser`, or the system default) as any link does. The card says where its pages open,
 and a profile that browser doesn't have opens them in the default browser (`codealong --snapshot --link
@@ -4793,15 +4793,12 @@ looked at, and only on this device.
 
 ### Chrome tabs
 
-A Claude Code session that drove Chrome through Claude in Chrome lists its linked tabs as clickable
+A session that drove Chrome — Claude Code through Claude in Chrome, Antigravity through `/browser` or Chrome DevTools / Playwright MCP, or Codex through Chrome DevTools MCP, Playwright MCP, or its bundled browser plugin — lists its linked tabs as clickable
 chips in its conversation header (the active tab first, with `+N` for overflow, and a right-click
 menu to copy or open in another profile) as well as Show in Chrome in its right-click menu and its
 panel's Open menu, naming the Chrome profile when Chrome has more than one. Clicking a tab chip
-selects that specific tab in whichever window has it, bringing that window forward, or reopens its
-page in that profile once closed (shown outlined). The tabs come from the session's transcript (each
-of the extension's results lists the session's tab group); the profile from the extension's storage
-in each profile, which records its tab groups and `bridgeDeviceId`, or from each profile's History
-for a group it no longer remembers.
+selects that specific tab in whichever window has it (by Chrome tab ID when known, or by exact URL for open Chrome DevTools / Playwright MCP tabs), bringing that window forward, or reopens its
+page in that profile once closed (shown outlined). The tabs come from the session's transcript (including Antigravity's `/browser` subagent transcripts); the profile from Claude in Chrome's extension storage in each profile, from each profile's History, or from the account's configured `chrome_profile`.
 
 ### On Linux
 

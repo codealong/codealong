@@ -79,6 +79,11 @@ disabled?: boolean,
  */
 chrome_profile?: string | null, 
 /**
+ * Whether Chrome browser automation is configured and ready for this account, or how to set
+ * it up; `None` for harnesses without Chrome browser-control integration.
+ */
+chromeStatus?: ChromeStatus, 
+/**
  * Its harness records the pages its sessions make (`Adapter::artifact_needles`), so a Chrome
  * profile set for it has something to open: Settings offers one only then.
  */
@@ -1542,6 +1547,30 @@ email: string | null,
  * Which browser owns this profile (`"chrome"` or `"aside"`).
  */
 browser?: BrowserKind, };
+
+export type ChromeSetupKind = "installExtension" | "enableRemoteDebugging" | "addChromeMcp";
+
+export type ChromeState = "ready" | "needsSetup" | "notConfigured";
+
+export type ChromeStatus = { state: ChromeState, 
+/**
+ * Short label for the account card tag (e.g. "Chrome ready", "Remote debugging off",
+ * "Extension not installed").
+ */
+label: string, 
+/**
+ * Plain-English explanation shown on the Chrome row and tooltip.
+ */
+detail: string, 
+/**
+ * Optional one-click setup action for the account card.
+ */
+setup?: ChromeSetupKind, 
+/**
+ * Button label when `setup` is present (e.g. "Set up Chrome", "Enable in Chrome",
+ * "Install extension").
+ */
+setupLabel?: string, };
 
 export type ChromeTabs = { 
 /**
