@@ -759,7 +759,7 @@ pub(super) fn claim_for_handover_abort(account: &str, link: &rpc::Link) -> Optio
     Some(
         st.sessions
             .iter_mut()
-            .filter(|(_, h)| h.account == account && (h.loaded || h.held))
+            .filter(|(_, h)| h.account == account && (h.loaded || h.held || !h.permissions.is_empty() || h.autonomous_busy))
             .map(|(k, h)| claim_detach(k.clone(), h))
             .collect(),
     )
@@ -793,7 +793,7 @@ pub(in crate::acp) fn let_go(st: &mut State, account: &str) -> Vec<(String, Opti
     st.agents.remove(account);
     st.sessions
         .iter_mut()
-        .filter(|(_, h)| h.account == account && (h.loaded || h.held))
+        .filter(|(_, h)| h.account == account && (h.loaded || h.held || !h.permissions.is_empty() || h.autonomous_busy))
         .map(|(k, h)| {
             let c = claim_detach(k.clone(), h);
             let o = let_go_session_with_turn(h, c, verified, false);
@@ -941,21 +941,42 @@ pub(super) fn snapshot_skipped_idle(sync: &remember::SyncGuard, skipped_accounts
     idle_keys.into_iter().filter_map(|key| remember::snapshot_live_idle_dispatch_locked(sync, &key)).collect()
 }
 
-fn recovery_suppressed(key: &str, dispositions: &HashMap<String, DetachDisposition>, st: &State) -> bool {
-    if dispositions.get(key) == Some(&DetachDisposition::Suppress) {
-        return true;
-    }
-    st.sessions.get(key).is_some_and(|h| {
-        !h.permissions.is_empty()
-            || h.autonomous_busy
-            || h.unflushed_pause.is_some()
-            || (h.cut_off.is_none() && h.not_cut_off.is_some())
-    })
+fn live_is_suppressed(h: &Hosted) -> bool {
+    !h.permissions.is_empty()
+        || h.autonomous_busy
+        || h.unflushed_pause.is_some()
+        || (h.cut_off.is_none() && h.not_cut_off.is_some())
 }
 
-/// Builds `recovered` from the final post-detach `UNFLUSHED_QUEUES` state, remaining live idle
-/// dispatches, and `pre_detach_idle` fallback snapshots using one carried `DetachDisposition` rule,
-/// tracking `queue_dirty` independently of whether runnable work survives suppression.
+fn live_has_recoverable_work(h: &Hosted, skipped_accounts: &HashSet<String>, active_idle_cg: Option<u64>) -> bool {
+    ((!h.running && h.cut_off.is_none() && has_idle_work(h))
+        && (h.dispatch_idle || skipped_accounts.contains(&h.account) || active_idle_cg.is_some_and(|cg| h.cancel_gen == cg)))
+        || (!h.running && h.cut_off.is_none() && h.turn_switch_err.is_some())
+        || super::has_uncommitted_pickup(h)
+        || has_cut_switches(h)
+}
+
+fn scrub_suppressed(q: &mut HandedRecoveredQueue) -> bool {
+    let mut drained = std::mem::take(&mut q.priority_next);
+    drained.append(&mut q.queue);
+    queue::return_from(&mut q.returned, drained);
+    q.priority_next_ids.clear();
+    q.dispatch_idle_priority = false;
+    (q.pending_model, q.pending_effort, q.after_prompt_model_id, q.after_prompt_effort_id) = (None, None, None, None);
+    (q.after_prompt_model, q.after_prompt_effort, q.fallback_model, q.fallback_effort, q.turn_switch_err) = (None, None, None, None, None);
+    q.queue_dirty || !q.returned.is_empty() || q.pending_turn_mark.is_some() || q.clear_turn_began.is_some()
+}
+
+enum RecoveryChoice {
+    Live { key: String, dirty: bool },
+    PreDetach(HandedRecoveredQueue),
+    Cached(HandedRecoveredQueue),
+    Suppressed(HandedRecoveredQueue),
+}
+
+/// Builds `recovered` by resolving ONE authoritative source per session key from its carried
+/// `DetachDisposition` across live state, `UNFLUSHED_QUEUES`, and `pre_detach_idle`, keeping
+/// `queue_dirty` independent of whether runnable work survives suppression.
 pub(super) fn collect_final_recovered(
     sync: &remember::SyncGuard,
     pick: &impl Fn(&str) -> bool,
@@ -964,93 +985,91 @@ pub(super) fn collect_final_recovered(
     pre_detach_idle: Vec<HandedRecoveredQueue>,
     dispositions: &HashMap<String, DetachDisposition>,
 ) -> Vec<HandedRecoveredQueue> {
-    let mut recovered: Vec<HandedRecoveredQueue> = remember::snapshot_unflushed_queues(pick).into_iter().filter(|q| !handed_live.contains(&q.key)).collect();
+    let mut cached: HashMap<String, HandedRecoveredQueue> = remember::snapshot_unflushed_queues(pick)
+        .into_iter()
+        .filter(|q| !handed_live.contains(&q.key))
+        .map(|q| (q.key.clone(), q))
+        .collect();
+    let mut pre_detach: HashMap<String, HandedRecoveredQueue> = pre_detach_idle
+        .into_iter()
+        .filter(|q| !handed_live.contains(&q.key))
+        .map(|q| (q.key.clone(), q))
+        .collect();
     let active_idle: HashMap<String, u64> = mark_active_idle_for_handover(pick, handed_live).into_iter().collect();
-    let idle_keys: Vec<String> = {
+    let choices: Vec<RecoveryChoice> = {
         let st = state();
-        st.sessions
-            .iter()
-            .filter(|(k, h)| {
-                pick(&h.account)
-                    && !handed_live.contains(*k)
-                    && !recovery_suppressed(k, dispositions, &st)
-                    && (((!h.running && h.cut_off.is_none() && has_idle_work(h))
-                        && (h.dispatch_idle || skipped_accounts.contains(&h.account) || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg)))
-                        || (!h.running && h.cut_off.is_none() && h.turn_switch_err.is_some())
-                        || super::has_uncommitted_pickup(h)
-                        || has_cut_switches(h))
+        let mut keys: HashSet<String> = cached.keys().chain(pre_detach.keys()).chain(dispositions.keys()).cloned().collect();
+        for (k, h) in &st.sessions {
+            if pick(&h.account) && !handed_live.contains(k) {
+                keys.insert(k.clone());
+            }
+        }
+        keys.into_iter()
+            .filter(|k| !handed_live.contains(k))
+            .filter_map(|key| {
+                let h = st.sessions.get(&key).filter(|h| pick(&h.account));
+                let disp = match dispositions.get(&key).copied() {
+                    Some(DetachDisposition::Suppress) => Some(DetachDisposition::Suppress),
+                    _ if h.is_some_and(live_is_suppressed) => Some(DetachDisposition::Suppress),
+                    other => other,
+                };
+                let cached_entry = cached.remove(&key);
+                let pre_entry = pre_detach.remove(&key);
+                let dirty = cached_entry.as_ref().is_some_and(|q| q.queue_dirty);
+                match disp {
+                    Some(DetachDisposition::Suppress) => {
+                        let mut q = cached_entry.or_else(|| {
+                            h.filter(|h| !h.remembered && !h.returned.is_empty()).map(|h| HandedRecoveredQueue {
+                                key: key.clone(),
+                                account: h.account.clone(),
+                                id: h.id.clone(),
+                                cwd: h.cwd.clone(),
+                                returned: h.returned.clone(),
+                                ..Default::default()
+                            })
+                        })?;
+                        scrub_suppressed(&mut q).then_some(RecoveryChoice::Suppressed(q))
+                    }
+                    Some(DetachDisposition::FallbackToPreDetach) => {
+                        if let Some(mut snap) = pre_entry.filter(|_| h.is_none_or(|h| h.cut_off.is_none())) {
+                            snap.queue_dirty |= dirty;
+                            Some(RecoveryChoice::PreDetach(snap))
+                        } else {
+                            cached_entry.map(RecoveryChoice::Cached)
+                        }
+                    }
+                    Some(DetachDisposition::Preserve) | None => {
+                        if h.is_some_and(|h| live_has_recoverable_work(h, skipped_accounts, active_idle.get(&key).copied())) {
+                            Some(RecoveryChoice::Live { key, dirty })
+                        } else if disp.is_none() {
+                            if let Some(mut snap) = pre_entry.filter(|_| h.is_none_or(|h| h.cut_off.is_none())) {
+                                snap.queue_dirty |= dirty;
+                                Some(RecoveryChoice::PreDetach(snap))
+                            } else {
+                                cached_entry.map(RecoveryChoice::Cached)
+                            }
+                        } else {
+                            cached_entry.map(RecoveryChoice::Cached)
+                        }
+                    }
+                }
             })
-            .map(|(k, _)| k.clone())
             .collect()
     };
-    let upsert = |list: &mut Vec<HandedRecoveredQueue>, mut snap: HandedRecoveredQueue| {
-        if let Some(existing) = list.iter_mut().find(|q| q.key == snap.key) {
-            snap.queue_dirty |= existing.queue_dirty;
-            *existing = snap;
-        } else {
-            list.push(snap);
-        }
-    };
-    let mut post_detach_live = HashSet::new();
-    for key in idle_keys {
-        if let Some(snap) = remember::snapshot_live_idle_dispatch_locked(sync, &key) {
-            post_detach_live.insert(key);
-            upsert(&mut recovered, snap);
+    let mut recovered = Vec::with_capacity(choices.len());
+    for choice in choices {
+        match choice {
+            RecoveryChoice::Live { key, dirty } => {
+                if let Some(mut snap) = remember::snapshot_live_idle_dispatch_locked(sync, &key) {
+                    snap.queue_dirty |= dirty;
+                    recovered.push(snap);
+                }
+            }
+            RecoveryChoice::PreDetach(snap) | RecoveryChoice::Cached(snap) | RecoveryChoice::Suppressed(snap) => {
+                recovered.push(snap);
+            }
         }
     }
-    let suppressed_drafts: Vec<HandedRecoveredQueue> = {
-        let st = state();
-        dispositions
-            .iter()
-            .filter(|(k, d)| **d == DetachDisposition::Suppress && !handed_live.contains(*k) && !recovered.iter().any(|q| &q.key == *k))
-            .filter_map(|(k, _)| st.sessions.get(k).filter(|h| pick(&h.account) && !h.remembered && !h.returned.is_empty()).map(|h| HandedRecoveredQueue {
-                key: k.clone(),
-                account: h.account.clone(),
-                id: h.id.clone(),
-                cwd: h.cwd.clone(),
-                returned: h.returned.clone(),
-                ..Default::default()
-            }))
-            .collect()
-    };
-    for snap in suppressed_drafts {
-        upsert(&mut recovered, snap);
-    }
-    let pre_detach_allowed: Vec<HandedRecoveredQueue> = {
-        let st = state();
-        pre_detach_idle
-            .into_iter()
-            .filter(|snap| {
-                !post_detach_live.contains(&snap.key)
-                    && !recovery_suppressed(&snap.key, dispositions, &st)
-                    && st.sessions.get(&snap.key).is_none_or(|h| h.cut_off.is_none())
-            })
-            .collect()
-    };
-    for snap in pre_detach_allowed {
-        upsert(&mut recovered, snap);
-    }
-    let scrub_keys: HashSet<String> = {
-        let st = state();
-        recovered
-            .iter()
-            .filter(|q| recovery_suppressed(&q.key, dispositions, &st))
-            .map(|q| q.key.clone())
-            .collect()
-    };
-    recovered.retain_mut(|q| {
-        if !scrub_keys.contains(&q.key) {
-            return true;
-        }
-        let mut drained = std::mem::take(&mut q.priority_next);
-        drained.append(&mut q.queue);
-        queue::return_from(&mut q.returned, drained);
-        q.priority_next_ids.clear();
-        q.dispatch_idle_priority = false;
-        (q.pending_model, q.pending_effort, q.after_prompt_model_id, q.after_prompt_effort_id) = (None, None, None, None);
-        (q.after_prompt_model, q.after_prompt_effort, q.fallback_model, q.fallback_effort, q.turn_switch_err) = (None, None, None, None, None);
-        q.queue_dirty || !q.returned.is_empty() || q.pending_turn_mark.is_some() || q.clear_turn_began.is_some()
-    });
     recovered
 }
 
@@ -1301,7 +1320,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                     // Done, Paused, or no turn mark at all: preserve existing drafts, move any
                     // carryover prompts into `returned`, keep runnable queues empty, clear stale
                     // recovered switches/errors, and never arm `dispatch_idle_priority`.
-                    if r.queue_dirty && entry.unflushed_pause.is_none() {
+                    if r.queue_dirty {
                         entry.returned = r.returned.clone();
                     } else {
                         merge_returned(&mut entry.returned, r.returned.clone());
@@ -1354,6 +1373,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                 // (without re-arming `dispatch_idle_priority` once handed off for dispatch).
                 if !remember::snapshot_unflushed_queues(|a| a == account).iter().any(|q| q.key == key) {
                     let mut kept = r;
+                    kept.queue_dirty = true;
                     if should_dispatch {
                         kept.dispatch_idle_priority = false;
                     }

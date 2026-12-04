@@ -448,7 +448,7 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
         }
         for h in &mut handed {
             for s in &mut h.sessions {
-                if super::remember::has_unflushed_queue(&s.key) {
+                if super::remember::is_unflushed_queue_dirty(&s.key) {
                     s.queue_dirty = true;
                 }
                 if s.pending_turn_mark.is_none() {
@@ -723,7 +723,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     cancelled: h.turn.as_ref().is_some_and(Claim::is_cancelled),
                     steer_recovery,
                     unflushed_pause: h.unflushed_pause,
-                    queue_dirty: super::remember::has_unflushed_queue(&key),
+                    queue_dirty: super::remember::is_unflushed_queue_dirty(&key),
                     pending_turn_mark: super::remember::pending_turn_mark(&key),
                     dispatch_idle: h.dispatch_idle || (!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h)),
                     turn_switch_err: h.turn_switch_err.clone(),
@@ -1443,10 +1443,8 @@ pub fn take_over_pauses(pauses: Vec<HandedPause>) -> usize {
                 continue;
             }
             let prev = st.sessions.remove(&p.key);
-            let mut returned = p.returned;
-            if let Some(old) = &prev {
-                merge_returned(&mut returned, old.returned.clone());
-            }
+            // Keep `p.returned` from the previous server; never merge stale disk drafts back in.
+            let returned = p.returned;
             let remembered = p.remembered || prev.as_ref().is_some_and(|old| old.remembered);
             #[cfg(test)]
             let remembered_file = p.remembered_file.or_else(|| prev.and_then(|old| old.remembered_file));
@@ -1694,7 +1692,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             loaded: s.loaded,
                             held: s.held,
                             close_after_turn: s.close_after_turn,
-                            running: true,
+                            running: true, autonomous_busy: s.autonomous_busy, autonomous_at: s.autonomous_at,
                             phase: super::Phase::PromptTurn,
                             turn: Some(turn.clone()),
                             prompt_id: Some(req_id),
@@ -1773,7 +1771,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                                 loaded: s.loaded,
                                 held: s.held,
                                 close_after_turn: false,
-                                running: false,
+                                running: false, autonomous_busy: s.autonomous_busy, autonomous_at: s.autonomous_at,
                                 turn: None,
                                 prompt_id: None,
                                 since: s.since,
@@ -11972,6 +11970,7 @@ done
             account: acct.into(),
             id: "s-dirty-empty".into(),
             cwd: dir.to_string_lossy().into_owned(),
+            queue_dirty: true,
             ..Default::default()
         });
         let form_params = json!({
@@ -12286,5 +12285,364 @@ done
             assert!(wait_until(Duration::from_secs(30), || !crate::procs::pid_alive(pid)), "the adapter was ended");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// PR #521 review #1: A reattached running prompt must restore `autonomous_busy` and
+    /// `autonomous_at` alongside `close_after_turn` (e.g. after an out-of-turn form was answered
+    /// mid-turn), so if the prompt settles before the next scan, `claim_deferred_close` keeps
+    /// `close_after_turn` armed until a fresh `Idle` scan arrives.
+    #[test]
+    fn pr521_reattached_running_prompt_preserves_autonomous_busy_and_defers_close_until_idle() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-521-running-prompt-autonomous-close";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-run-auto-close");
+        let log = dir.join("run-auto-close.log");
+        let saw_prompt = dir.join("saw_prompt");
+        let prompt_gate = dir.join("prompt_gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            : > '{saw}'
+            (
+                while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ) &
+            ;;
+        *'"method":"session/close"'*)
+            printf 'CLOSE\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+    esac
+done
+"#,
+            saw = saw_prompt.display(),
+            gate = prompt_gate.display(),
+            log = log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "close": {} } });
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-run-auto-close".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                ..Default::default()
+            },
+        );
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        super::super::send(&a_cfg, &key, "Direct prompt while out-of-turn form answered", None).unwrap();
+        super::super::tests::wait_until("prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
+
+        // Archive during the running prompt and mark autonomous work (as answering an out-of-turn
+        // form mid-turn does, leaving permissions empty and `autonomous_busy = true`).
+        super::super::set(&key, |h| {
+            h.close_after_turn = true;
+            h.autonomous_busy = true;
+            h.autonomous_at = 2000;
+        });
+
+        let (handed, _recovered) = hand_over_with(|a| a == acct);
+        assert_eq!(handed.len(), 1);
+        assert!(handed[0].sessions[0].running && handed[0].sessions[0].autonomous_busy && handed[0].sessions[0].close_after_turn);
+        drop(ag);
+        state().agents.remove(acct);
+        state().sessions.remove(&key);
+
+        assert_eq!(super::super::take_over(handed), 1);
+        {
+            let h = &state().sessions[&key];
+            assert!(h.running && h.autonomous_busy && h.autonomous_at == 2000 && h.close_after_turn);
+        }
+
+        // Prompt settles before any Idle scan -> must NOT send `session/close` while autonomous_busy!
+        std::fs::write(&prompt_gate, "go").unwrap();
+        super::super::tests::wait_until("resumed prompt settled", 5, || !state().sessions[&key].running);
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(!log.exists(), "session/close must NOT run before fresh Idle scan clears autonomous_busy");
+        assert!(state().sessions[&key].close_after_turn);
+
+        let mut idle_sess = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: true,
+            status: crate::model::Status::Idle,
+            title: "s-run-auto-close".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut idle_sess, 5000, 5000);
+        super::super::tests::wait_until("archived worker closed once on fresh Idle scan", 5, || {
+            !state().sessions[&key].held && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("CLOSE"))
+        });
+        let raw = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(raw.lines().collect::<Vec<_>>(), vec!["CLOSE"]);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #521 review #2: Deferred-close eligibility (`!autonomous_busy`) must remain separate from
+    /// idle dispatch registration in `Loading::drop` and `cancel`: a regular prompt queued without
+    /// `dispatch_idle` while an autonomous chunk arrives before `Loading`/`Cancelling` drops must
+    /// still park in `IDLE_DISPATCHES` so the next `Idle` scan dispatches it.
+    #[test]
+    fn pr521_prompt_queued_during_stop_with_autonomous_chunk_parks_and_dispatches_on_idle() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-521-stop-resume-autonomous-park";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-park-auto");
+        let log = dir.join("park-auto.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let queued = queue::make("Prompt accepted while cancelling".into());
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-park-auto".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: false,
+                autonomous_busy: true,
+                autonomous_at: 2000,
+                dispatch_idle: false,
+                queue: vec![queued],
+                ..Default::default()
+            },
+        );
+
+        // Drop a `Loading` guard while `autonomous_busy == true` and `dispatch_idle == false`.
+        {
+            let _loading = super::super::Loading::new(&key);
+            super::super::set(&key, |h| h.loading += 1);
+        }
+        assert!(has_waiting_idle_dispatch(&key), "Loading::drop must register Waiting dispatch even when autonomous_busy");
+        assert!(state().sessions[&key].dispatch_idle, "Loading::drop must mark dispatch_idle so Idle scan wakes it");
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(!log.exists(), "prompt must NOT dispatch while autonomous_busy is true");
+
+        // Fresh Idle scan clears `autonomous_busy` and wakes the parked prompt once.
+        let mut idle_sess = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: true,
+            status: crate::model::Status::Idle,
+            title: "s-park-auto".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut idle_sess, 5000, 5000);
+        super::super::tests::wait_until("parked prompt dispatched on fresh Idle scan", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Prompt accepted while cancelling"))
+        });
+        let raw = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(raw.lines().count(), 1);
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #521 review #3: In production startup order (`take_over_pauses` -> `take_over_recovered_queues_with`),
+    /// when `hosted.json` holds a stale delivered draft and the first pause flush fails, reconciling
+    /// the authoritative dirty empty queue must NOT resurrect the stale draft when the next write succeeds.
+    #[test]
+    fn pr521_failed_take_over_pauses_then_dirty_empty_queue_flushes_without_reviving_old_draft() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-521-pause-and-dirty-empty";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-pause-dirty");
+        let mut rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-pause-dirty".into(), dir.to_string_lossy().into_owned());
+        rem.turn = Some(1000);
+        rem.returned = vec![QueuedMessage { id: "stale-1".into(), at: 900, text: "Stale delivered draft".into() }];
+        super::super::remember::remember_in(&hosted_path, rem).unwrap();
+
+        // Cold startup loads stale `hosted.json` into memory (containing "Stale delivered draft").
+        let cold = super::super::remember::load_remembered_in(&hosted_path, 1500)[0].clone().into_hosted(1500);
+        assert_eq!(cold.returned.len(), 1);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+
+        // First flush fails (disk still unwritable during `take_over_pauses` and `take_over_recovered_queues`).
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), Some(Box::new(|| Some(Err(anyhow::anyhow!("disk full"))))));
+        let pause = HandedPause {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s-pause-dirty".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            since: 1000,
+            note_seq: 2000,
+            returned: Vec::new(),
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(hosted_path.clone()),
+            not_cut_off: Some(1900),
+            unflushed_pause: (2000, 1900),
+        };
+        assert_eq!(take_over_pauses(vec![pause]), 1);
+        assert!(state().sessions[&key].unflushed_pause.is_some(), "failed pause flush must keep unflushed_pause");
+
+        let dirty_empty = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s-pause-dirty".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue_dirty: true,
+            ..Default::default()
+        };
+        assert_eq!(take_over_recovered_queues_with(vec![dirty_empty], false), 1);
+        assert!(state().sessions[&key].returned.is_empty(), "dirty empty snapshot must override stale disk draft even while unflushed_pause is set");
+
+        // Disk recovers -> next write succeeds and saves empty `returned` + `paused_turn` cleanly.
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), None);
+        let sync = super::super::remember::lock_turn_sync();
+        super::super::remember::try_note_queue_and_turn_locked(&sync, &key, Some((2000, super::super::TurnMark::Paused(1900)))).unwrap();
+        drop(sync);
+        let disk = super::super::remember::load_remembered_in(&hosted_path, 3000);
+        assert!(disk[0].returned.is_empty(), "disk write must NOT resurrect stale delivered draft: {:?}", disk[0]);
+        assert_eq!(disk[0].paused_turn, Some(2000));
+        assert_eq!(disk[0].turn, None);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #521 review #4: An out-of-turn form arriving during a cold `session/resume` pickup
+    /// (`loaded == false, held == false`) must still be claimed by `claim_for_handover_abort`, so
+    /// an unverified abort persists `TurnMark::Paused` to `hosted.json` and prevents an old active
+    /// `turn` on disk from reappearing on cold reload.
+    #[test]
+    fn pr521_cold_pickup_with_out_of_turn_form_and_unverified_abort_persists_paused_turn() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-521-cold-pickup-form-unverified";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-cold-unver");
+        let mut rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-cold-unver".into(), dir.to_string_lossy().into_owned());
+        rem.turn = Some(1000);
+        super::super::remember::remember_in(&hosted_path, rem).unwrap();
+
+        let ag = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        let turn = Claim::default();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-cold-unver".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                loading: 1,
+                running: true,
+                phase: super::super::Phase::PromptTurn,
+                turn: Some(turn),
+                since: 1000,
+                note_seq: 1000,
+                cut_off: Some(1000),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let form_params = json!({
+            "sessionId": "s-cold-unver",
+            "toolCallId": "toolu_cold_unver",
+            "mode": "form",
+            "message": "Form during cold pickup.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q": { "type": "string", "title": "Proceed", "oneOf": [{ "const": "Yes", "title": "Yes" }] }
+                }
+            }
+        });
+        super::super::permissions::on_form(acct, &ag.client, json!("f-cold-unver"), &form_params);
+        assert!(!state().sessions[&key].loaded && !state().sessions[&key].held && !state().sessions[&key].autonomous_busy);
+        ag.client.fail_next_abort();
+
+        let (_handed, _recovered) = hand_over_with(|a| a == acct);
+        let disk = super::super::remember::load_remembered_in(&hosted_path, 5000);
+        assert!(disk[0].paused_turn.is_some(), "unverified cold pickup with form must persist paused_turn: {:?}", disk[0]);
+        assert_eq!(disk[0].turn, None, "old active turn must be cleared on disk");
+        let reloaded = disk[0].clone().into_hosted(6000);
+        assert_eq!(reloaded.cut_off, None, "cold reload must NOT revive old active cut_off turn");
+        assert!(reloaded.not_cut_off.is_some());
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #521 review #5: `mark_idle_priority_dispatch_locked` caching dispatch intent after a
+    /// successful queue write must keep `queue_dirty == false`, so applying that clean dispatch
+    /// snapshot onto a paused session preserves existing pause drafts instead of overwriting them.
+    #[test]
+    fn pr521_clean_dispatch_only_snapshot_preserves_queue_dirty_false_and_existing_pause_drafts() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-521-clean-dispatch-not-dirty";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-clean-disp");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-clean-disp".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let queued = queue::make_as(crate::send::by_codealong("Already persisted prompt"), Some(super::super::QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-clean-disp".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                queue: vec![queued],
+                unflushed_queue: false,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        // Persist queue successfully, then mark dispatch intent in UNFLUSHED_QUEUES.
+        let sync = super::super::remember::lock_turn_sync();
+        super::super::remember::try_note_queue_locked(&sync, &key).unwrap();
+        super::super::remember::mark_idle_priority_dispatch_locked(&sync, &key);
+        drop(sync);
+
+        let snaps = super::super::remember::snapshot_unflushed_queues(|a| a == acct);
+        assert_eq!(snaps.len(), 1);
+        assert!(!snaps[0].queue_dirty, "clean dispatch-only snapshot must keep queue_dirty == false");
+        assert!(!super::super::remember::is_unflushed_queue_dirty(&key));
+
+        // Applying this clean dispatch snapshot onto a paused session must preserve existing drafts.
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-clean-disp".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                not_cut_off: Some(2000),
+                returned: vec![QueuedMessage { id: "pause-draft".into(), at: 1500, text: "Keep my pause draft".into() }],
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(take_over_recovered_queues_with(snaps, false), 1);
+        assert!(
+            state().sessions[&key].returned.iter().any(|m| m.text == "Keep my pause draft"),
+            "clean dispatch snapshot must NOT erase existing pause drafts: {:?}",
+            state().sessions[&key].returned
+        );
+        super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }
