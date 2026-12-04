@@ -1,7 +1,9 @@
 // Checks Settings › Accounts with your other Macs (ui/AccountDevices.tsx, deviceAccounts.ts): each
 // card's Devices line says how the same subscription stands on each linked Mac, matched by who it's
 // signed in as (the made-up Mac's claude is sam@home.example, as the Mac mini's claude-home is) and
-// else by name (Antigravity says no one); a Mac that has none says Not added; and the accounts only
+// else by name (Antigravity says no one), the one signed in as the same person first; one whose
+// usage can't say it's signed in says only that it's there; a Mac that has none says Not added;
+// and the accounts only
 // the other Macs have are listed once, with the Macs that have them, and Add here opens the new
 // account's form by that name. The accounts and the other Macs are made up here; who this Mac's are
 // signed in as is the made-up Mac's usage (fixture.rs `usage`).
@@ -68,7 +70,7 @@
       check('the same sign-in under another name, and the same under the same', macs('claude').join(' | ') === 'Mac mini: Signed in, as claude-home | Studio: Signed in', macs('claude').join(' | '));
       check('one that wants signing in there says so, and a Mac without it says Not added', macs('claude2').join(' | ') === 'Mac mini: Not signed in | Studio: Not added', macs('claude2').join(' | '));
       check('another person’s account by another name isn’t this one', macs('codex').join(' | ') === 'Mac mini: Not added | Studio: Not added', macs('codex').join(' | '));
-      check('one that says no one goes by its name', macs('antigravity').join(' | ') === 'Mac mini: Not added | Studio: Signed in', macs('antigravity').join(' | '));
+      check('one that says no one goes by its name, and one that can’t say it’s signed in says only that it’s there', macs('antigravity').join(' | ') === 'Mac mini: Not added | Studio: Added', macs('antigravity').join(' | '));
       check('a phone keeps no accounts', !all('.ca-acct-mac .ca-devbadge').some(function (b) { return /iPhone/.test(b.textContent); }));
       var attn = all('.ca-acct-mac-state.is-attn', card('claude2')).map(function (s) { return s.textContent.trim(); });
       check('Not signed in is marked as wanting you', attn.join() === 'Not signed in', attn.join());

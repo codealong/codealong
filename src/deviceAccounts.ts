@@ -5,23 +5,46 @@
 // their usage feeds) and never the sign-in. Two accounts are the same subscription when both say
 // who they're signed in as and it's the same person in the same organization, whatever each Mac
 // calls them; where either can't say (a harness that doesn't record it, a Mac of an older build),
-// when they have the same name.
+// when they have the same name. An account's usage says it wants signing in (`needsSignIn`), and
+// says who it's signed in as or brings numbers only with a sign-in; anything else (still reading,
+// a harness with no limits to read) leaves its sign-in unknown, which is said as such.
 
 import type { DevicesView, DeviceView, Usage } from './types';
 
 /** An account as matched: its name, its harness and who it's signed in as. */
 export type AccountKey = Pick<Usage, 'account' | 'harness' | 'signedInAs'>;
 
-/** Whether `a` and `b` are the same subscription (the file's header says when they are). */
-export function sameAccount(a: AccountKey, b: AccountKey): boolean {
-  if (a.harness !== b.harness) return false;
+/** How `a` and `b` are the same subscription, if they are: by who they're signed in as, or by
+ *  name where either can't say (the file's header says when). */
+export function matchOf(a: AccountKey, b: AccountKey): 'sign-in' | 'name' | null {
+  if (a.harness !== b.harness) return null;
   const x = a.signedInAs;
   const y = b.signedInAs;
   if (x?.email && y?.email) {
     const sameOrg = !x.organization || !y.organization || x.organization === y.organization;
-    return x.email.toLowerCase() === y.email.toLowerCase() && sameOrg;
+    return x.email.toLowerCase() === y.email.toLowerCase() && sameOrg ? 'sign-in' : null;
   }
-  return a.account === b.account;
+  return a.account === b.account ? 'name' : null;
+}
+
+/** Whether `a` and `b` are the same subscription. */
+export function sameAccount(a: AccountKey, b: AccountKey): boolean {
+  return matchOf(a, b) !== null;
+}
+
+/** The account in `list` that's the same subscription as `mine`: one signed in as the same person
+ *  before one that only has its name. */
+export function sameIn<T extends AccountKey>(mine: AccountKey, list: T[]): T | null {
+  return list.find((u) => matchOf(mine, u) === 'sign-in') ?? list.find((u) => matchOf(mine, u) === 'name') ?? null;
+}
+
+/** Whether an account's usage says it's signed in: true or false, or null where it can't say
+ *  (the file's header says when). The same rule as codealong-peer's `Usage::signed_in`. */
+export function signedIn(u: Pick<Usage, 'needsSignIn' | 'signedInAs' | 'meters' | 'error' | 'loading'>): boolean | null {
+  if (u.needsSignIn) return false;
+  if (u.signedInAs?.email || u.signedInAs?.organization) return true;
+  if (!u.loading && !u.error && u.meters.length > 0) return true;
+  return null;
 }
 
 /** Your other Macs whose accounts Settings shows: the linked ones with boards of their own, while
@@ -39,7 +62,7 @@ export interface There {
 
 /** `mine` on each of `macs`, in their order. */
 export function onMacs(mine: AccountKey, macs: DeviceView[]): There[] {
-  return macs.map((device) => ({ device, account: device.usage.find((u) => sameAccount(mine, u)) ?? null }));
+  return macs.map((device) => ({ device, account: sameIn(mine, device.usage) }));
 }
 
 /** How an account stands on another Mac, in a few words, and whether that's as it should be:
@@ -47,7 +70,9 @@ export function onMacs(mine: AccountKey, macs: DeviceView[]): There[] {
 export function thereWords(mine: string, there: Usage | null): { words: string; ok: boolean | null } {
   if (!there) return { words: 'Not added', ok: null };
   const called = there.account === mine ? '' : `, as ${there.account}`;
-  if (there.needsSignIn) return { words: `Not signed in${called}`, ok: false };
+  const signed = signedIn(there);
+  if (signed === false) return { words: `Not signed in${called}`, ok: false };
+  if (signed === null) return { words: `Added${called}`, ok: null };
   return { words: `Signed in${called}`, ok: true };
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { accountMacs, onlyElsewhere, onMacs, sameAccount, signedInWords, thereWords } from './deviceAccounts';
-import { deviceView, devicesView, usage } from './testing/fixtures';
+import { accountMacs, onlyElsewhere, onMacs, sameAccount, signedIn, signedInWords, thereWords } from './deviceAccounts';
+import { deviceView, devicesView, meter, usage } from './testing/fixtures';
 
 const ada = { email: 'ada@example.com', organization: 'org-personal' };
 
@@ -38,9 +38,15 @@ describe('an account here on your other Macs', () => {
   });
 
   it('says how it stands there, and what it’s called there when that differs', () => {
-    expect(thereWords('claude', usage({ account: 'claude-home' }))).toEqual({ words: 'Signed in, as claude-home', ok: true });
+    expect(thereWords('claude', usage({ account: 'claude-home', signedInAs: ada }))).toEqual({ words: 'Signed in, as claude-home', ok: true });
     expect(thereWords('work', usage({ account: 'work', needsSignIn: true }))).toEqual({ words: 'Not signed in', ok: false });
     expect(thereWords('work', null)).toEqual({ words: 'Not added', ok: null });
+  });
+
+  it('finds the one signed in as the same person before one with only its name', () => {
+    const mac = deviceView({ usage: [usage({ account: 'codex', harness: 'codex', needsSignIn: true }), usage({ account: 'work', harness: 'codex', signedInAs: ada })] });
+    const [there] = onMacs(usage({ account: 'codex', harness: 'codex', signedInAs: ada }), [mac]);
+    expect(there.account?.account).toBe('work');
   });
 
   it('lists only linked Macs, and none while Devices is off', () => {
@@ -48,6 +54,24 @@ describe('an account here on your other Macs', () => {
     expect(accountMacs(view)).toEqual([studio]);
     expect(accountMacs({ ...view, enabled: false })).toEqual([]);
     expect(accountMacs(null)).toEqual([]);
+  });
+});
+
+describe('whether an account is signed in, as its usage says', () => {
+  it('is when it says who, or brings numbers', () => {
+    expect(signedIn(usage({ signedInAs: ada }))).toBe(true);
+    expect(signedIn(usage({ meters: [meter()] }))).toBe(true);
+  });
+
+  it('isn’t when it wants signing in', () => {
+    expect(signedIn(usage({ needsSignIn: true, signedInAs: ada }))).toBe(false);
+  });
+
+  it('can’t say while it’s read, nor for a harness with no limits to read, signed in or not', () => {
+    expect(signedIn(usage({ loading: true, asOf: null }))).toBeNull();
+    // Cursor with no sign-in of its own: no limits, and nothing that says it wants one.
+    expect(signedIn(usage({ account: 'cursor', harness: 'cursor', noLimits: true, error: 'Cursor isn’t signed in.' }))).toBeNull();
+    expect(thereWords('cursor', usage({ account: 'cursor', harness: 'cursor', noLimits: true, error: 'Cursor isn’t signed in.' }))).toEqual({ words: 'Added', ok: null });
   });
 });
 
