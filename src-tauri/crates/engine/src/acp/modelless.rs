@@ -31,18 +31,47 @@ pub(super) fn lists_no_model(options: &Value) -> bool {
     options.as_array().is_some_and(|os| !os.iter().any(|o| o.get("category").and_then(Value::as_str) == Some("model")))
 }
 
+#[cfg(test)]
+static BEFORE_MODELLESS_REFRESH_HOOK: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Box<dyn FnOnce() + Send>>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(super) fn set_before_modelless_refresh_hook(key: String, hook: Option<Box<dyn FnOnce() + Send>>) {
+    let mut map = BEFORE_MODELLESS_REFRESH_HOOK
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match hook {
+        Some(f) => {
+            map.insert(key, f);
+        }
+        None => {
+            map.remove(&key);
+        }
+    }
+}
+
 /// A session's config options as its agent lists them now, where they list no model
 /// (`lists_no_model`): `agy acp` says nothing when it can list its models again, but its answer
-/// to any `session/set_config_option` lists them, so the mode is set to the one it's in. When
-/// `turn` is `Some`, guards the mode write on `turn` ownership at dispatch so a Stop winning
-/// while waiting for stdin prevents the old worker from writing into a successor's session.
+/// to any `session/set_config_option` lists them, so the mode is set to the one it's in. Guarded
+/// by `SwitchSlotKind::ModeRefresh` so a newer mode switch or Stop invalidates the refresh before
+/// it can write the older snapshotted mode back to the adapter.
 pub(super) fn listed_again_for(ag: &Agent, key: &str, id: &str, options: Value, gate: &SwitchGate<'_>) -> ConfigApply {
     if !lists_no_model(&options) {
         return ConfigApply::Applied(options, 0);
     }
     let Some(mode) = current_option(&options, "mode") else { return ConfigApply::Applied(options, 0) };
     let Some(config_id) = offered_option(&options, "mode", &mode) else { return ConfigApply::Applied(options, 0) };
-    match set_config_for(ag, key, id, options.clone(), &config_id, &mode, gate, SwitchSlotKind::Model) {
+    #[cfg(test)]
+    if let Some(f) = BEFORE_MODELLESS_REFRESH_HOOK
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(key)
+    {
+        f();
+    }
+    match set_config_for(ag, key, id, options.clone(), &config_id, &mode, gate, SwitchSlotKind::ModeRefresh) {
         Ok(ConfigApply::Applied(next, seq)) => ConfigApply::Applied(next, seq),
         Ok(ConfigApply::Stale) => ConfigApply::Stale,
         Err(_) => ConfigApply::Applied(options, 0),
@@ -54,15 +83,22 @@ pub(super) fn listed_again_for(ag: &Agent, key: &str, id: &str, options: Value, 
 /// model it was asked to start on, else the one its agent says it's on. While the agent still
 /// lists none, the prompt goes as it is, and the agent's answer says why it can't run.
 pub(super) fn ready_model(ag: &Agent, key: &str, id: &str, turn: &Claim) {
-    let Some((options, asked, owner)) = state()
+    let Some((options, asked, owner, snap_mode_gen)) = state()
         .sessions
         .get(key)
         .filter(|h| h.no_model.is_some() || lists_no_model(&h.options))
-        .map(|h| (h.options.clone(), h.no_model.as_ref().and_then(|n| n.asked.clone()), std::sync::Arc::clone(&h.config_owner.0)))
+        .map(|h| {
+            (
+                h.options.clone(),
+                h.no_model.as_ref().and_then(|n| n.asked.clone()),
+                std::sync::Arc::clone(&h.config_owner.0),
+                h.config_owner.0.mode_gen(),
+            )
+        })
     else {
         return;
     };
-    let gate = SwitchGate::Turn(turn, &owner);
+    let gate = SwitchGate::Turn(turn, &owner, snap_mode_gen);
     let ConfigApply::Applied(options, _) = listed_again_for(ag, key, id, options, &gate) else { return };
     if lists_no_model(&options) {
         return;
@@ -73,6 +109,10 @@ pub(super) fn ready_model(ag: &Agent, key: &str, id: &str, turn: &Claim) {
         match set_model_for(ag, key, id, options.clone(), &m, &gate) {
             Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
                 chosen = Some((next, seq));
+                break;
+            }
+            Ok(ModelApply::PartialErr(_, confirmed, seq)) => {
+                chosen = Some((confirmed, seq));
                 break;
             }
             Ok(ModelApply::Stale) => return,

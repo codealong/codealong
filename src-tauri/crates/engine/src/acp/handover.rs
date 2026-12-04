@@ -138,6 +138,7 @@ struct HandedSession {
     /// Prompt-bound after-prompt model/effort switch preserved across clean handover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     after_prompt_switch: Option<super::options::AfterPromptSwitch>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] out_of_turn_permissions: Vec<i64>,
 }
 
 /// Serializes `HandedSession::queue` as bare strings for rollback compatibility with pre-#331 builds.
@@ -689,6 +690,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     dispatch_idle: h.dispatch_idle || (!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h)),
                     turn_switch_err: h.turn_switch_err.clone(),
                     after_prompt_switch: h.after_prompt_switch.clone(),
+                    out_of_turn_permissions: h.permissions.iter().filter(|p| h.permission_owners.get(&p.asked_at).is_some_and(Option::is_none)).map(|p| p.asked_at).collect(),
                 });
             }
             if ok && handed.pending_ids.iter().any(|id| !prompt_ids.contains(id)) {
@@ -1657,7 +1659,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             steer_recovery,
                             since: s.since,
                             note_seq: s.note_seq.max(s.since),
-                            permission_owners: s.permissions.iter().map(|p| (p.asked_at, Some(turn.clone()))).collect(),
+                            permission_owners: s.permissions.iter().map(|p| (p.asked_at, (!s.out_of_turn_permissions.contains(&p.asked_at)).then(|| turn.clone()))).collect(),
                             permissions: s.permissions,
                             queue: handed_queue,
                             priority_next,
@@ -2925,7 +2927,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         let bytes = serde_json::to_vec(&sample).unwrap();
 
@@ -3254,7 +3256,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         })
         .unwrap();
         let decoded: HandedSession = serde_json::from_slice(&serialized).unwrap();
@@ -3556,7 +3558,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
             }],
             stdin_fd: -1,
             stdout_fd: -1,
@@ -3639,7 +3641,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(account, vec![sess_steer], true));
         assert_eq!(
@@ -3721,7 +3723,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_a, vec![sess_a], true));
         {
@@ -3781,7 +3783,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_b, vec![sess_b], true));
         {
@@ -3861,7 +3863,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_c, vec![sess_c], true));
         let texts_c: Vec<String> = state().sessions[&key_c].returned.iter().map(|m| m.text.clone()).collect();
@@ -3915,7 +3917,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_c, vec![sess_c2], true));
         assert_eq!(state().sessions[&key_c2].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Prompt 1", "Prompt 2"]);
@@ -4001,7 +4003,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
             };
             assert!(restore_unreused_sessions(acct_e, vec![sess_e], true));
             assert_eq!(state().sessions[&key_e].cut_off, None);
@@ -4053,7 +4055,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_f, vec![sess_f1], true));
         let disk_f1 = super::super::remember::load_remembered_in(&path_f1, 2600);
@@ -4108,7 +4110,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_f, vec![sess_f2], true));
         assert_eq!(state().sessions[&key_f2].unflushed_pause, Some((2501, 2500)), "failed flush of newer pause over older pause must retain unflushed_pause");
@@ -4164,7 +4166,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_g, vec![sess_g], true));
         {
@@ -4289,7 +4291,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
                 }],
                 stdin_fd: -1,
                 stdout_fd: -1,
@@ -4352,7 +4354,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_blk, vec![sess_blk], false));
         {
@@ -4437,7 +4439,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_run, vec![sess_run], true));
         {
@@ -4500,7 +4502,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_cut, vec![sess_cut], true));
         assert_eq!(state().sessions[&key_cut].cut_off, Some(2000));
@@ -4564,7 +4566,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_st_x, vec![sess_st_x], true));
         assert_eq!(
@@ -4679,7 +4681,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_rq, vec![sess_rq], false));
         let block_seq = state().sessions[&key_rq].note_seq;
@@ -4801,7 +4803,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct_dirty, vec![sess_dirty], true));
         assert!(state().sessions[&key_dirty].returned.is_empty(), "dirty empty handed returned must not resurrect delivered cold draft");
@@ -4879,7 +4881,7 @@ done
                 dispatch_idle: false,
                 pending_turn_mark: None,
                 turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
             };
             assert!(restore_unreused_sessions(acct, vec![sess], false));
             assert!(state().sessions[&key].unflushed_pause.is_none(), "block flushed to disk");
@@ -5026,7 +5028,7 @@ done
                         dispatch_idle: false,
                         pending_turn_mark: None,
                         turn_switch_err: None,
-                        after_prompt_switch: None,
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
@@ -5149,7 +5151,7 @@ done
                         dispatch_idle: false,
                         pending_turn_mark: None,
                         turn_switch_err: None,
-                        after_prompt_switch: None,
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
                     }],
                     stdin_fd: rpc_h.stdin_fd,
                     stdout_fd: rpc_h.stdout_fd,
@@ -6483,7 +6485,7 @@ done
                         pending_turn_mark: None,
                         dispatch_idle: true,
                         turn_switch_err: None,
-                        after_prompt_switch: None,
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
@@ -6901,7 +6903,7 @@ done
                         returned: Vec::new(),
                         pending_model: None,
                         pending_effort: None,
-                        after_prompt_switch: None,
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
                         text: String::new(),
                         tool: None,
                         error: None,
@@ -6998,7 +7000,7 @@ done
                     returned: Vec::new(),
                     pending_model: Some("claude-opus-4-6".into()),
                     pending_effort: None,
-                    after_prompt_switch: None,
+                    after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
                     text: String::new(),
                     tool: None,
                     error: None,
@@ -7196,7 +7198,7 @@ done
                 returned: Vec::new(),
                 pending_model: None,
                 pending_effort: None,
-                after_prompt_switch: None,
+                after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -7419,7 +7421,7 @@ done
                 returned: Vec::new(),
                 pending_model: None,
                 pending_effort: None,
-                after_prompt_switch: None,
+                after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -7616,7 +7618,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: true,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions_with(acct_stop, vec![sess_stop], crate::procs::CleanupOutcome::Verified, false));
         assert!(pending_idle_dispatch_keys(|a| a == acct_stop).is_empty(), "newer Stop on disk must prevent scheduling stale dispatch_idle");
@@ -7678,7 +7680,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: true,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions_with(acct_dedupe, vec![sess_dedupe], crate::procs::CleanupOutcome::Verified, false));
         assert_eq!(pending_idle_dispatch_keys(|a| a == acct_dedupe), vec![key_dedupe.clone()]);
@@ -7737,7 +7739,7 @@ done
             pending_turn_mark: Some((2000, TurnMark::RestoreActive { expected: 2000, restore: 1000 })),
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None,
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions_with(acct_ra, vec![sess_ra], crate::procs::CleanupOutcome::Verified, false));
         assert_eq!(state().sessions[&key_ra].cut_off, Some(1000), "in-memory cut_off must match RestoreActive restore=1000");
@@ -8222,6 +8224,7 @@ done
                 Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }),
                 None,
             ),
+            out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct, vec![sess], true));
         {
@@ -8279,6 +8282,7 @@ done
                 Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }),
                 Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "high".into() }),
             ),
+            out_of_turn_permissions: Vec::new(),
         };
         assert!(restore_unreused_sessions(acct, vec![orphan_sess], true));
         {
@@ -8976,7 +8980,7 @@ done
                 returned: Vec::new(),
                 pending_model: None,
                 pending_effort: None,
-                after_prompt_switch: None,
+                after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -10609,6 +10613,38 @@ done
             !state().sessions[&key2].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Second recheck wave"))
         });
 
+        // PR #509 review #19: If the front key panics while a second key is already queued,
+        // `schedule_idle_recheck` keeps the active key recoverable for a bounded retry and still
+        // drains the second queued key without waiting for an unrelated withdrawal.
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        for (k, text) in [(&key1, "Recovered after transient panic"), (&key2, "Queued behind panicking key")] {
+            super::super::set(k, |h| {
+                h.dispatch_idle = true;
+                h.queue.push(queue::make_as(crate::send::by_codealong(text), Some(queue::QueueAuthor::Codealong)));
+            });
+        }
+        recovered::set_on_idle_recheck_hook(
+            key1.clone(),
+            Some(Box::new(move || {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                panic!("simulated transient idle-recheck panic");
+            })),
+        );
+        schedule_idle_recheck(key1.clone());
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("worker entered key1 hook");
+        // Queue `key2` while `key1` is still running before `key1` panics!
+        schedule_idle_recheck(key2.clone());
+        let _ = release_tx.send(());
+        super::super::tests::wait_until("key1 retried and key2 drained after panic", 5, || {
+            !state().sessions[&key1].running
+                && !state().sessions[&key2].running
+                && std::fs::read_to_string(&log).is_ok_and(|l| {
+                    l.contains("Recovered after transient panic") && l.contains("Queued behind panicking key")
+                })
+        });
+
         drop(ag);
         state().sessions.remove(&key2);
         super::super::tests::cleanup_session(acct, &key1, &dir);
@@ -11024,6 +11060,87 @@ done
             "takeover must restore user text as returned draft"
         );
         drop(ag2);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #509 review #5: Clean handover preserves per-permission ownership (`out_of_turn_permissions`)
+    /// so an autonomous permission open when a direct prompt started survives `clear_for_turn` after
+    /// takeover when the resumed prompt settles.
+    #[test]
+    fn handover_preserves_out_of_turn_permission_ownership_across_direct_prompt() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-509-handover-perm-ownership";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let saw_prompt = dir.join("saw_prompt");
+        let prompt_gate = dir.join("prompt.gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            : > '{saw}'
+            (
+                while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ) &
+            ;;
+    esac
+done
+"#,
+            saw = saw_prompt.display(),
+            gate = prompt_gate.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let mut h = Hosted {
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            ..Default::default()
+        };
+        // Autonomous permission arrives while idle (`permission_owners[1000] == None`).
+        h.permissions.push(super::super::Permission {
+            rpc: json!(85),
+            tool_call: "tc-auto-85".into(),
+            label: "Autonomous approval".into(),
+            input: None,
+            options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+            plan: false,
+            answering: false,
+            asked_at: 1000,
+            form: None,
+        });
+        h.permission_owners.insert(1000, None);
+        state().sessions.insert(key.clone(), h);
+
+        // Direct user prompt starts while `tc-auto-85` is still open.
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        assert!(super::super::send(&a_cfg, &key, "Direct user prompt", None).unwrap().queued.is_none());
+        super::super::tests::wait_until("direct prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
+
+        // Hand over and take over: `out_of_turn_permissions` must carry `1000` across exec.
+        let (handed, _recovered) = hand_over_with(|a| a == acct);
+        assert_eq!(handed.len(), 1);
+        assert_eq!(handed[0].sessions[0].out_of_turn_permissions, vec![1000]);
+        state().sessions.remove(&key);
+        take_over_with_grace(handed, false, Duration::from_secs(60));
+
+        // Let the resumed direct prompt settle -> `tc-auto-85` MUST survive `clear_for_turn`!
+        std::fs::write(&prompt_gate, "go").unwrap();
+        super::super::tests::wait_until("resumed prompt settled", 5, || !state().sessions[&key].running);
+        assert!(
+            state().sessions[&key].permissions.iter().any(|p| p.tool_call == "tc-auto-85"),
+            "autonomous permission carried across handover must survive resumed prompt settlement"
+        );
+        drop(ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }

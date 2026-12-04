@@ -266,8 +266,9 @@ impl Hosted {
     pub(in crate::acp) fn phase(&self) -> Phase {
         if !self.running { Phase::Idle } else if self.phase == Phase::Idle { Phase::PromptTurn } else { self.phase }
     }
-    pub(in crate::acp) fn in_prompt_turn(&self) -> bool { self.phase() == Phase::PromptTurn && self.turn.as_ref().is_some_and(|t| t.is_sent() && !t.is_settled()) }
-    pub(in crate::acp) fn sync_prompt_blocked(&self) { self.config_owner.0.set_prompt_blocked(self.autonomous_busy || !self.permissions.is_empty()); }
+    pub(in crate::acp) fn in_prompt_turn(&self) -> bool { self.phase() == Phase::PromptTurn && self.turn.as_ref().is_some_and(Claim::is_active_prompt) }
+    pub(in crate::acp) fn sync_prompt_blocked(&self) { if let Some(t) = &self.turn { t.set_blocked(self.autonomous_busy || !self.permissions.is_empty()); } }
+    pub(in crate::acp) fn reset_config_owner(&mut self) { self.config_owner = Default::default(); self.applied_switch_seq = 0; self.idle_switch_target = (None, None); }
     #[cfg(test)]
     pub(in crate::acp) fn is_switch_worker(&self) -> bool { self.phase() == Phase::SwitchWorker }
     pub(in crate::acp) fn set_phase(&mut self, phase: Phase) {
@@ -289,10 +290,13 @@ impl Claim {
     const SENT: u8 = 1;
     const STOPPED: u8 = 2;
     const CANCELLED: u8 = 3;
-    /// Orthogonal bit set once `session/prompt` settles (while keeping `SENT` vs `CANCELLED` intact).
-    const SETTLED: u8 = 0x80;
+    /// Held prompt declined atomically at send because an out-of-turn blocker was active.
+    const PARKED: u8 = 4;
+    /// Orthogonal bits: `BLOCKED` (out-of-turn blocker active while `WAITING`), `SETTLED`, `SETTLED_OK`.
+    const BLOCKED: u8 = 0x20;
     const SETTLED_OK: u8 = 0x40;
-    const FLAGS: u8 = Self::SETTLED | Self::SETTLED_OK;
+    const SETTLED: u8 = 0x80;
+    const FLAGS: u8 = Self::SETTLED | Self::SETTLED_OK | Self::BLOCKED;
 
     /// A claim whose prompt was already sent before a server hand-over.
     fn already_sent() -> Self {
@@ -304,22 +308,28 @@ impl Claim {
         Self(Arc::new(AtomicU8::new(Self::CANCELLED)))
     }
 
-    fn from_waiting(&self, to: u8) -> bool {
-        self.0.compare_exchange(Self::WAITING, to, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    fn cas(&self, f: impl Fn(u8) -> Option<u8>) -> Option<u8> {
+        let mut v = self.0.load(Ordering::SeqCst);
+        while let Some(n) = f(v) {
+            match self.0.compare_exchange_weak(v, n, Ordering::SeqCst, Ordering::SeqCst) { Ok(_) => return Some(n), Err(x) => v = x }
+        }
+        None
     }
-
-    /// Takes the claim to write the prompt: false when the turn was stopped first.
-    fn send(&self) -> bool {
-        self.from_waiting(Self::SENT)
+    /// Synchronizes out-of-turn blocker state into `WAITING` claims so `try_send(true)` linearizes atomically.
+    fn set_blocked(&self, blocked: bool) {
+        self.cas(|v| ((v & !Self::FLAGS) == Self::WAITING).then(|| if blocked { v | Self::BLOCKED } else { v & !Self::BLOCKED }).filter(|&n| n != v));
     }
-
-    /// Stops the turn before its prompt is written: false when it has been, or the turn was
-    /// stopped already.
+    /// Takes the claim to write the prompt: false when stopped first or (for `held`) atomically `PARKED`.
+    fn try_send(&self, held: bool) -> bool {
+        self.cas(|v| ((v & !Self::FLAGS) == Self::WAITING).then(|| if held && (v & Self::BLOCKED) != 0 { Self::PARKED } else { Self::SENT })) == Some(Self::SENT)
+    }
+    #[cfg(test)]
+    fn send(&self) -> bool { self.try_send(false) }
+    /// Stops the turn before its prompt is written: false when sent, stopped, or parked already.
     fn stop(&self) -> bool {
-        self.from_waiting(Self::STOPPED)
+        self.cas(|v| ((v & !Self::FLAGS) == Self::WAITING).then_some(Self::STOPPED)).is_some()
     }
 
-    fn cas(&self, f: impl Fn(u8) -> Option<u8>) { let mut v = self.0.load(Ordering::SeqCst); while let Some(n) = f(v) { match self.0.compare_exchange_weak(v, n, Ordering::SeqCst, Ordering::SeqCst) { Ok(_) => return, Err(x) => v = x } } }
     fn mark_cancelled(&self) { self.cas(|v| (v & !Self::FLAGS == Self::SENT).then_some(Self::CANCELLED | (v & Self::FLAGS))); }
     fn mark_settled(&self) { self.cas(|v| matches!(v & !Self::FLAGS, Self::SENT | Self::CANCELLED).then_some(v | Self::SETTLED)); }
     fn mark_settled_val(&self, v: Option<&Value>) {
@@ -331,12 +341,14 @@ impl Claim {
     pub(super) fn mark_settled_from_answer(&self, ans: &rpc::Answer) { if !matches!(ans, Err(rpc::Failure::Closed(_))) { self.mark_settled_val(ans.as_ref().ok()); } }
     pub(super) fn mark_settled_from_result(&self, r: &Result<Value>, cut: bool) { if !cut { self.mark_settled_val(r.as_ref().ok()); } }
     fn is_sent(&self) -> bool { (self.0.load(Ordering::SeqCst) & !Self::FLAGS) == Self::SENT }
+    fn is_active_prompt(&self) -> bool { matches!(self.0.load(Ordering::SeqCst) & !Self::FLAGS, Self::SENT | Self::CANCELLED) && !self.is_settled() }
+    fn is_parked(&self) -> bool { (self.0.load(Ordering::SeqCst) & !Self::FLAGS) == Self::PARKED }
     fn is_settled(&self) -> bool { (self.0.load(Ordering::SeqCst) & Self::SETTLED) != 0 }
     fn is_settled_ok(&self) -> bool { (self.0.load(Ordering::SeqCst) & Self::SETTLED_OK) != 0 }
     fn is_cancelled(&self) -> bool { (self.0.load(Ordering::SeqCst) & !Self::FLAGS) == Self::CANCELLED }
 
     fn stopped(&self) -> bool {
-        self.0.load(Ordering::SeqCst) == Self::STOPPED
+        (self.0.load(Ordering::SeqCst) & !Self::FLAGS) == Self::STOPPED
     }
 
     fn is(&self, other: &Claim) -> bool {
@@ -684,7 +696,10 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
             _ => None,
         };
         if let Some(options) = options {
+            let bumps_mode = kind == "current_mode_update" || current_option(&options, "mode") != current_option(&h.options, "mode");
+            let seq = h.config_owner.0.advance_for_notification(bumps_mode);
             h.options = options;
+            h.applied_switch_seq = h.applied_switch_seq.max(seq);
             drop(st);
             notify(Change::Board);
             return;
@@ -1331,7 +1346,13 @@ impl Drop for Loading<'_> {
 /// Opens a session in the process: resumed where the agent can, else loaded from its history.
 /// Returns the agent's answer, which lists the session's config options.
 fn load(ag: &Agent, key: &str, id: &str, cwd: &str) -> Result<Value> {
-    set(key, |h| h.loading += 1);
+    let load_owner = state().sessions.get_mut(key).map(|h| { h.loading += 1; (Arc::clone(&h.config_owner.0), h.config_owner.0.next_write_seq()) });
+    let publish_opts = |h: &mut Hosted, options: Value| {
+        if load_owner.as_ref().is_none_or(|(o, seq)| Arc::ptr_eq(&h.config_owner.0, o) && *seq >= h.applied_switch_seq) {
+            if let Some((_, seq)) = &load_owner { h.applied_switch_seq = *seq; }
+            (h.no_model, h.options) = (h.no_model.take().or_else(|| no_model(&options, None)), options);
+        }
+    };
     let _loading = Loading::new(key);
     let params = session_params(ag, Path::new(cwd), Some(id));
     let missing_cwd = |e: anyhow::Error| {
@@ -1361,12 +1382,12 @@ fn load(ag: &Agent, key: &str, id: &str, cwd: &str) -> Result<Value> {
             (h.adopting, h.remembered) = (false, true);
             persist = release::harness_of(key).map(|harness| Remembered::new(harness, h.account.clone(), h.id.clone(), h.cwd.clone()));
         }
-        (h.no_model, h.options) = (h.no_model.take().or_else(|| no_model(&options, None)), options);
+        publish_opts(h, options);
     });
     if let Some(r) = persist { remember_for(key, r); } else if moved { note_cwd(key); }
     let answer = start_mode(ag, id, answer)?;
     let options = answer.get("configOptions").cloned().unwrap_or_default();
-    set(key, |h| (h.loaded, h.no_model, h.options) = (true, h.no_model.take().or_else(|| no_model(&options, None)), options));
+    set(key, |h| { h.loaded = true; publish_opts(h, options); });
     Ok(answer)
 }
 
@@ -1529,10 +1550,10 @@ fn run_turn_step(ag: &Arc<Agent>, key: &str, step: TurnStart) -> Option<TurnStep
                 (h.map(|h| h.id.clone()).unwrap_or_default(), h.filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).map(|h| h.since))
             };
             ready_model(ag, key, &id, &turn);
-            let Ok(Some((owner, is_held))) = queue::mark_starting_in_flight(key, &turn, began, Some((&text, author))) else { return None };
+            let Ok(Some(is_held)) = queue::mark_starting_in_flight(key, &turn, began, Some((&text, author))) else { return None };
             let prompt = prompt_blocks_in(&text, ag.can("image"), &crate::attachments::images_dir(), &crate::attachments::files_dir());
             let turn_hook = turn.clone();
-            let started = ag.client.try_start_request_if_watched("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, Box::new(move |ans| turn_hook.mark_settled_from_answer(ans)), || (!is_held || !owner.is_prompt_blocked()) && turn.send());
+            let started = ag.client.try_start_request_if_watched("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, Box::new(move |ans| turn_hook.mark_settled_from_answer(ans)), || turn.try_send(is_held));
             let Some(started) = started else {
                 if !queue::repark_blocked_starting(key, &turn, began) { if let Some(b) = began { note_turn(key, b, TurnMark::Done); } }
                 return None;
@@ -1925,9 +1946,14 @@ pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
                 h.cut_off_shown = Some(shown);
             }
         }
-        became_idle.then_some(account)
+        let close_pending = became_idle && h.close_after_turn && h.permissions.is_empty() && !h.running;
+        became_idle.then_some((account, close_pending))
     };
-    if let Some(account) = retire_account { retire_if_stale(&account); handover::resume_unblocked_idle_dispatches(&account); }
+    if let Some((account, close_pending)) = retire_account {
+        retire_if_stale(&account);
+        handover::resume_unblocked_idle_dispatches(&account);
+        if close_pending { handover::schedule_idle_recheck(s.key.clone()); }
+    }
 }
 
 fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_worker: bool, seen_at: i64) {

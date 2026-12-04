@@ -376,9 +376,10 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         if let Err(e) = closed {
             set(key, |h| {
                 h.teardown = TearDown::None;
-                h.config_owner = Default::default();
+                h.reset_config_owner();
             });
             notify(Change::Board);
+            super::handover::on_close_finished(key);
             retire_if_stale(&account);
             return Err(e);
         }
@@ -392,9 +393,10 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
                 drop(_sync);
                 set(key, |h| {
                     h.teardown = TearDown::None;
-                    h.config_owner = Default::default();
+                    h.reset_config_owner();
                 });
                 notify(Change::Board);
+                super::handover::on_close_finished(key);
                 retire_if_stale(&account);
                 return Err(e);
             }
