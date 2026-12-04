@@ -35,7 +35,9 @@
       window.__TAURI_INTERNALS__.invoke('terminal_open', { key: sessionKey, folder: '/Users/me/projects/northwind-app', command: 'npm test' });
       var drawer = await until(function () { return q('.ca-termdrawer.is-open', card); }, 5000, 'the drawer open in the card');
       var tabs = all('.ca-termtab', drawer);
-      check('it shows itself in a drawer under the card’s box, with a tab for it', tabs.length === 1 && drawer.parentElement === card && !!q(':scope > .ca-composer', card) && (q(':scope > .ca-composer', card).compareDocumentPosition(drawer) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, tabs.map(function (t) { return t.textContent; }).join(' | '));
+      var body = q(':scope > .ca-reply-scroll', card) || card;
+      var composer = q(':scope > .ca-composer', body);
+      check('it shows itself in a drawer under the card’s box, with a tab for it', tabs.length === 1 && drawer.parentElement === body && !!composer && (composer.compareDocumentPosition(drawer) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, tabs.map(function (t) { return t.textContent; }).join(' | '));
       check('leaving the keyboard in the box', document.activeElement === box, document.activeElement && document.activeElement.className);
       await until(function () { return q('.ca-term-canvas', drawer) && sent('terminal_watch').some(function (w) { return w.on; }); }, 3000, 'the terminal drawn and watched');
       await until(function () { return sent('terminal_resize').length; }, 3000, 'its size given');
