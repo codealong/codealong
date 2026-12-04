@@ -918,7 +918,7 @@ pub(super) fn collect_final_recovered(
         suppressed
             .iter()
             .filter(|k| !handed_live.contains(*k) && !recovered.iter().any(|q| &q.key == *k))
-            .filter_map(|k| st.sessions.get(k).filter(|h| pick(&h.account) && !h.returned.is_empty()).map(|h| HandedRecoveredQueue {
+            .filter_map(|k| st.sessions.get(k).filter(|h| pick(&h.account) && !h.remembered && !h.returned.is_empty()).map(|h| HandedRecoveredQueue {
                 key: k.clone(),
                 account: h.account.clone(),
                 id: h.id.clone(),

@@ -258,7 +258,7 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
     let existing_mark = pending_turn_mark(key);
     let st = state();
     st.sessions.get(key).map(|h| {
-        let has_pickup_prompt = h.activity() == super::Activity::PromptTurn && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
+        let has_pickup_prompt = h.phase() == super::Phase::PromptTurn && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
         let (model, effort, after_model_id, after_model, after_effort_id, after_effort) = if has_pickup_prompt {
             let pickup_id = h.starting_prompt.as_ref().map(|s| s.msg.id.clone());
             let (after_m_id, after_m) = match h.pending_model.clone() {
@@ -277,7 +277,7 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
             };
             (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), after_m_id, after_m, after_e_id, after_e)
         } else {
-            let after = (h.activity() != super::Activity::PromptTurn).then(|| h.after_prompt_switch.as_ref()).flatten();
+            let after = (h.phase() != super::Phase::PromptTurn).then(|| h.after_prompt_switch.as_ref()).flatten();
             let (after_m_id, after_m) = match after.and_then(|a| a.model_target()) {
                 Some((pid, m)) => (Some(pid.to_string()), Some(m.to_string())),
                 None => (None, None),

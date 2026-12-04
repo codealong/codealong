@@ -792,7 +792,8 @@ fn repark_starting_locked(key: &str, h: &mut Hosted) {
     if h.pending_effort.is_none() {
         h.pending_effort = h.inherited_switch.1.take();
     }
-    (h.running, h.turn, h.prompt_id, h.inherited_switch, h.inherited_applying, h.switch_worker) = (false, None, None, (None, None), false, false);
+    h.set_phase(super::Phase::Idle);
+    (h.turn, h.prompt_id, h.inherited_switch, h.inherited_applying) = (None, None, (None, None), false);
     h.queue_gen = h.queue_gen.wrapping_add(1);
     super::handover::park_waiting_idle_dispatch_locked(key, h, None);
 }
