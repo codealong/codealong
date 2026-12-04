@@ -691,7 +691,7 @@ say_failed() {
 # GitHub lets nobody push to its branch (.claude/rules/github.md), so what's queued is this
 # commit until it lands or is put out.
 queue_it() {
-  local number="$1" said=0 began=$SECONDS run status conclusion run_id run_url looks=0 missing=0 quiet=0
+  local number="$1" said=0 began=$SECONDS run status conclusion run_id run_url looks=0 missing=0 quiet=0 behind=0 there
   while :; do
     look "$number"
     if [ "$state" != OPEN ]; then
@@ -699,8 +699,28 @@ queue_it() {
       die "Pull request #$number ($pr_url) is $state, so it isn't this landing's to queue."
     fi
     if [ "$at" != "$head" ]; then
+      # GitHub's pull request shows a push some seconds after its branch has it (twice on #532,
+      # 2026-12-04, right after this pushed), so where origin has the branch says which this is:
+      # at the commit pushed here, the pull request hasn't caught up yet, and is looked at again
+      # for up to two minutes; at another, someone else pushed to it. An origin that doesn't
+      # answer says neither, and is asked again in the same wait.
+      there="$(git ls-remote origin "refs/heads/$branch" 2>"$log" | cut -f1)" || there=unknown
+      if [ "$there" = "$head" ] || [ "$there" = unknown ]; then
+        if [ "$behind" -lt 6 ]; then
+          behind=$((behind + 1))
+          pause
+          continue
+        fi
+        # Not queued, so not noted: running this again pushes nothing new and asks again.
+        rm -f "$sent"
+        if [ "$there" = unknown ]; then
+          cat "$log" >&2
+          die "Pull request #$number ($pr_url) shows its branch at $(short "$at"), not the commit this landing pushed ($(short "$head")), and origin wouldn't say where the branch is. Nothing was asked of it: run scripts/land.sh again." 3
+        fi
+        die "Pull request #$number ($pr_url) still shows its branch at $(short "$at") two minutes after this landing pushed $(short "$head") there: GitHub hasn't caught up with the push. Nothing was asked of it: run scripts/land.sh again." 3
+      fi
       rm -f "$sent"
-      echo "Pull request #$number's branch is at $(short "$at"), not the commit this landing pushed ($(short "$head")):" >&2
+      echo "Pull request #$number's branch is at $(short "${there:-$at}"), not the commit this landing pushed ($(short "$head")):" >&2
       die "someone else pushed to it. Nothing was asked of it; look at it before landing again."
     fi
     # In the queue already, at this commit: a landing taken up again.

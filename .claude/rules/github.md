@@ -233,5 +233,10 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
     #14, 2026-11-20: zero check runs for three hours until `gh pr close` + `gh pr reopen` fired
     it), so `land.sh`'s `queue_it` gives up once empty answers persist rather than wait three
     hours, keeping `$sent` so reopening and rerunning picks up the same pull request.
+  - A pull request's `headRefOid` shows a push some seconds after the branch has it (twice on
+    #532, 2026-12-04: right after `land.sh` pushed, GraphQL's wasn't yet the commit pushed, and
+    `git ls-remote` and `gh pr view --json headRefOid` both had it seconds later). So a head that isn't
+    the commit just pushed is someone else's push only when `git ls-remote` says so too;
+    `land.sh`'s `queue_it` otherwise looks again for up to two minutes.
   - A workflow run's `pull_requests` lists every open pull request whose branch or commit
     matches, not the one that started it: nothing says which pull request a run was for.
