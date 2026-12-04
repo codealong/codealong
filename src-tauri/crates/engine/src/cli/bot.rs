@@ -176,13 +176,13 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         }
         BotCmd::Add(a) => {
             let b = with_bot_options(c, Bot { name: a.name, ..Bot::default() }, a.options, true)?;
-            only_yours_wakes(c, false, &b)?;
+            only_yours_wakes(c, None, &b)?;
             Op::Save { bot: b }
         }
         BotCmd::Edit(e) => {
             let was = bots::load()?.find(&e.bot).cloned().ok_or_else(|| no_bot(&e.bot))?;
             let mut b = with_bot_options(c, was.clone(), e.options, false)?;
-            only_yours_wakes(c, was.may.wake, &b)?;
+            only_yours_wakes(c, Some(&was), &b)?;
             if let Some(name) = e.name {
                 b.name = name;
             }
@@ -236,9 +236,9 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
 
 /// A bot's messages going as your user's would (`May::wake`) is your user's to turn on, never an
 /// agent's: the bot's own session could otherwise let itself, steered by what it reads. Turning it
-/// off is anyone's.
-fn only_yours_wakes(c: &mut Client, was: bool, b: &Bot) -> Result<()> {
-    if !b.may.wake || was {
+/// off is anyone's (`bots::lets_wake`).
+fn only_yours_wakes(c: &mut Client, was: Option<&Bot>, b: &Bot) -> Result<()> {
+    if !bots::lets_wake(was, b) {
         return Ok(());
     }
     if find_me(c)?.0.is_some() {

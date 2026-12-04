@@ -605,6 +605,13 @@ impl Bot {
     }
 }
 
+/// Whether saving `now` over `was` (none for a new bot) lets it wake sessions where it couldn't,
+/// which only your user does (cli/bot.rs). By what it can do, not the flag alone: one whose `wake`
+/// stayed on while it may not message sessions gets it back as `send` is turned on again.
+pub fn lets_wake(was: Option<&Bot>, now: &Bot) -> bool {
+    now.wakes() && !was.is_some_and(Bot::wakes)
+}
+
 /// Why a bot's session may not ask for a request (actions.rs, as the `codealong` command it runs
 /// asks it), past what any agent may not: merging, reviewing or approving a PR, removing a
 /// worktree and archiving sessions are never a bot's to do, since they reach other people or
