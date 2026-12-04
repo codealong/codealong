@@ -2,7 +2,8 @@
 //! a session on any account and harness runs as `codealong browser mcp` (cli/browser.rs). That
 //! command passes every line between the harness and chrome-devtools-mcp as it is, folds the
 //! calls and their results into `Driven` here, and sends the server the session's pages as they
-//! change. The server finds the session by the command's process, as `whoami` does, and keeps
+//! change. The server finds the session by the command's process, as `whoami` does, or by a call
+//! in the session's record where no process is the session's (`Call`), and keeps
 //! what came (`Kept`, browser-pages.json) for the session's header chips (`browser_tabs`).
 //!
 //! What chrome-devtools-mcp answers, as of `VERSION` (its `McpResponse.js` and `tools/pages.js`):
@@ -226,6 +227,49 @@ fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
+/// A tool call the harness sent, which finds the session that made it where no process above
+/// `codealong browser mcp` is the session's: an app's threads run their MCP servers under its one
+/// app-server, and Codex gives them none of the thread's environment. Each thread starts its
+/// own, so one call found in a thread's record says whose the server is.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Call {
+    pub tool: String,
+    #[serde(default)]
+    pub arguments: Value,
+}
+
+impl Call {
+    /// The tool call a line the harness sent is, if it's one.
+    pub fn of(line: &Value) -> Option<Call> {
+        if line.get("method").and_then(Value::as_str) != Some("tools/call") {
+            return None;
+        }
+        let tool = line.pointer("/params/name").and_then(Value::as_str)?;
+        Some(Call { tool: tool.to_string(), arguments: line.pointer("/params/arguments").cloned().unwrap_or_default() })
+    }
+
+    /// Whether a call a session recorded, its input whole (`Adapter::turn_calls`), is this one:
+    /// the tool by the name harnesses give an MCP server's tools, `mcp__<server>__<tool>` (Codex
+    /// calls `tools.mcp__chrome_devtools__new_page({url:"…"})` in the JavaScript a call runs),
+    /// and every one-word string among its arguments (a URL, an element's uid) somewhere in it.
+    /// Free text is left out, since quoting and escapes change how it's written.
+    pub fn made_in(&self, input: &str) -> bool {
+        let name = format!("__{}", self.tool);
+        let named = input.match_indices(&name).any(|(i, _)| !input[i + name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
+        named && words(&self.arguments).iter().all(|w| input.contains(w))
+    }
+}
+
+/// The strings among a call's arguments that are written the same in any record of it.
+fn words(v: &Value) -> Vec<&str> {
+    match v {
+        Value::String(s) if !s.is_empty() && s.is_ascii() && !s.contains(|c: char| c.is_whitespace() || "\"'`\\$".contains(c)) => vec![s.as_str()],
+        Value::Array(a) => a.iter().flat_map(words).collect(),
+        Value::Object(o) => o.values().flat_map(words).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// A session's pages as the server keeps them: those its current chrome-devtools-mcp sent, and
 /// the ones earlier servers of its had, closed (a harness starts its MCP servers again as a
 /// session resumes, and a new server's ids start over).
@@ -444,5 +488,30 @@ mod tests {
         assert_eq!(store.len(), 2);
         keep(&mut store, "codex:codex:new", "2-2", page(KEPT_FOR_MS + 2), KEPT_FOR_MS + 2);
         assert_eq!(store.keys().collect::<Vec<_>>(), ["codex:codex:new"]);
+    }
+
+    #[test]
+    fn finds_a_call_in_what_a_session_recorded() {
+        let line = |tool: &str, args: Value| json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": tool, "arguments": args } });
+        assert_eq!(Call::of(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })), None);
+        let open = Call::of(&line("new_page", json!({ "url": "https://example.com/a?b=1", "background": true }))).unwrap();
+        assert_eq!(open.tool, "new_page");
+        // Codex 0.156's code mode, as a thread of its app-server records the call it runs.
+        let codex = r#"const r=await tools.mcp__chrome_devtools__new_page({url:"https://example.com/a?b=1",background:true});text(r)"#;
+        assert!(open.made_in(codex));
+        // Claude Code's name for the tool, its input the arguments.
+        assert!(open.made_in(r#"mcp__chrome-devtools__new_page {"url":"https://example.com/a?b=1"}"#));
+        // Another page, another tool whose name starts the same, or the tool's name as a word of
+        // something else: not this call.
+        assert!(!open.made_in(&codex.replace("/a?b=1", "/c")));
+        assert!(!open.made_in(&codex.replace("new_page", "new_pages")));
+        let click = Call::of(&line("click", json!({ "uid": "1_23", "pageId": 2 }))).unwrap();
+        assert!(!click.made_in(r#"document.querySelector("a").click(); // 1_23"#));
+        assert!(click.made_in(r#"await tools.mcp__chrome_devtools__click({uid:"1_23",pageId:2})"#));
+        // Text with spaces or quotes is written differently in each record, so it isn't looked for.
+        let fill = Call::of(&line("fill", json!({ "uid": "1_4", "value": "Say \"hi\" there" }))).unwrap();
+        assert!(fill.made_in(r#"await tools.mcp__chrome_devtools__fill({uid:"1_4",value:'Say "hi" there'})"#));
+        let list = Call::of(&line("list_pages", Value::Null)).unwrap();
+        assert!(list.made_in("text(await tools.mcp__chrome_devtools__list_pages({}))"));
     }
 }

@@ -244,10 +244,20 @@ pub fn with_images_before(rollout: &Path, mut page: Page) -> Page {
 /// The inputs of the calls at the end of a rollout with no output yet: a call is written there
 /// before it runs, and waits there while the app asks you to approve it.
 pub(super) fn open_calls(path: &Path) -> Vec<String> {
-    let Ok(page) = crate::transcript::file_page(path, call_items, None, 30) else { return Vec::new() };
-    // A turn that ended or was stopped leaves no call running.
+    crate::transcript::open_tools(&last_turn(path)).into_iter().filter_map(|i| i.input.clone()).collect()
+}
+
+/// The inputs of the calls of the turn at the end of a rollout, answered or not.
+pub(super) fn turn_calls(path: &Path) -> Vec<String> {
+    last_turn(path).into_iter().filter(|i| i.kind == "tool").filter_map(|i| i.input).collect()
+}
+
+/// The calls and outputs at the end of a rollout since its last turn started: none once that
+/// turn ended or was stopped, which leaves no call running.
+fn last_turn(path: &Path) -> Vec<Item> {
+    let Ok(mut page) = crate::transcript::file_page(path, call_items, None, 30) else { return Vec::new() };
     let turn = page.items.iter().rposition(|i| i.kind == "note").map_or(0, |i| i + 1);
-    crate::transcript::open_tools(&page.items[turn..]).into_iter().filter_map(|i| i.input.clone()).collect()
+    page.items.split_off(turn)
 }
 
 /// A rollout line as the tool calls in it: a call (`tool`, its code or arguments whole as the
@@ -286,9 +296,11 @@ mod tests {
         ];
         std::fs::write(&path, lines.join("\n") + "\n").unwrap();
         assert_eq!(open_calls(&path), vec![exec.to_string()]);
+        // The turn's calls, answered or not (`codealong browser mcp` looks for its call there).
+        assert_eq!(turn_calls(&path), vec![exec.to_string(), r#"{"cmd":"ls"}"#.to_string()]);
         // Once the turn ends, nothing is running, whatever went unanswered.
         std::fs::write(&path, [lines.join("\n"), line("event_msg", r#"{"type":"turn_aborted"}"#)].join("\n") + "\n").unwrap();
-        assert!(open_calls(&path).is_empty());
+        assert!(open_calls(&path).is_empty() && turn_calls(&path).is_empty());
     }
 
     /// A command you ran with `!` in its terminal UI, as 0.162.1 records it (a scratch thread in

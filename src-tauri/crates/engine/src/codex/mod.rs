@@ -297,6 +297,10 @@ impl crate::harness::Adapter for Codex {
         record(self, ctx, s).map(|p| open_calls(&p)).unwrap_or_default()
     }
 
+    fn turn_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
+        record(self, ctx, s).map(|p| conversation::turn_calls(&p)).unwrap_or_default()
+    }
+
     /// A terminal's thread runs its commands under that terminal's `codex`; the app's threads
     /// have no process of their own.
     fn runs_its_commands(&self) -> bool {

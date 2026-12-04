@@ -5,7 +5,7 @@
 //! change (devtools.rs `Driven`). Nothing the server says or doesn't say holds a line up: a
 //! server that isn't running, or doesn't know the session yet, is asked again a little later.
 //! And the server's side, `browser_pages_on`: which session sent them, found as `whoami` finds
-//! it.
+//! it, or by the call it just made where no process above this one is the session's.
 
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::devtools::{Driven, Page};
+use crate::devtools::{Call, Driven, Page};
 use crate::engine;
 use crate::rpc::{Client, Heard, Stderr, Wire};
 use crate::server::{self, Request};
@@ -22,6 +22,7 @@ use crate::start;
 use crate::util::now_ms;
 
 use super::*;
+use crate::config::Config;
 
 /// What chrome-devtools-mcp is told to connect to when the arguments don't say: the Chrome the
 /// user has open, with its sign-ins, once they've turned on remote debugging at
@@ -30,10 +31,11 @@ use super::*;
 const CONNECT: &str = "--autoConnect";
 
 /// How long the server has to take a session's pages, and how often, and how many times, pages no
-/// session was found for are sent again: a session the board doesn't show yet shows in seconds.
+/// session was found for are sent again: a session the board doesn't show yet shows in seconds,
+/// and a call in its session's record a moment after it's made, until its turn ends.
 const ASK_WAIT: Duration = Duration::from_secs(5);
-const AGAIN_AFTER: Duration = Duration::from_secs(5);
-const TRIES: u32 = 24;
+const AGAIN_AFTER: Duration = Duration::from_secs(2);
+const TRIES: u32 = 60;
 
 /// chrome-devtools-mcp's command line, with `extra` (what follows `--`) after Codealong's.
 /// Usage statistics are off (it sends them to Google by default), and the pages it opens open
@@ -62,7 +64,7 @@ pub(super) fn browser_mcp(extra: &[String]) -> i32 {
                 let _ = writeln!(out, "{line}").and_then(|_| out.flush());
                 let mut d = driven.lock().unwrap_or_else(|e| e.into_inner());
                 if d.heard(line, now_ms()) {
-                    let _ = report.send(d.pages().to_vec());
+                    let _ = report.send(Update::Pages(d.pages().to_vec()));
                 }
             }
             Heard::Closed(tail) => {
@@ -85,6 +87,9 @@ pub(super) fn browser_mcp(extra: &[String]) -> i32 {
         // MCP's stdio is a JSON message a line; anything else isn't for the server.
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         driven.lock().unwrap_or_else(|e| e.into_inner()).sent(&v);
+        if let Some(call) = Call::of(&v) {
+            let _ = report.send(Update::Call(call));
+        }
         if client.send(&v).is_err() {
             break;
         }
@@ -93,52 +98,111 @@ pub(super) fn browser_mcp(extra: &[String]) -> i32 {
     0
 }
 
-/// A thread that sends the server a session's pages, the latest of what came while it was busy,
-/// and sends them again a little later when no session was found for them.
-fn reporter() -> Sender<Vec<Page>> {
-    let (tx, rx) = channel::<Vec<Page>>();
+/// What the reporter is told: the session's pages as they are now, or a call the harness made.
+enum Update {
+    Pages(Vec<Page>),
+    Call(Call),
+}
+
+/// What the reporter has for the server, and the session the server found for it.
+#[derive(Default)]
+struct Report {
+    pages: Vec<Page>,
+    /// The latest call, until a session is found: the server looks for it in the records of
+    /// sessions no process above this one is (`browser_pages_on`).
+    call: Option<Call>,
+    /// The session found, which the server is told again with each change: a call finds it only
+    /// while it's in its turn.
+    session: Option<String>,
+    /// There's something to send, and how many times it has been.
+    due: bool,
+    tries: u32,
+}
+
+impl Report {
+    fn take(&mut self, update: Update) {
+        match update {
+            Update::Pages(pages) => self.pages = pages,
+            Update::Call(_) if self.session.is_some() => return,
+            Update::Call(call) => self.call = Some(call),
+        }
+        (self.due, self.tries) = (true, 0);
+    }
+
+    fn request(&self, instance: &str, session_var: Option<String>) -> Request {
+        let (pages, session, call) = (self.pages.clone(), self.session.clone(), self.call.clone());
+        Request::BrowserPages { pid: std::process::id(), session_var, instance: instance.to_string(), pages, session, call }
+    }
+
+    /// The server's answer: the session that took the pages, or none, when they're sent again
+    /// a little later, a few times.
+    fn answered(&mut self, found: Option<String>) {
+        match found {
+            Some(key) => (self.session, self.call, self.due) = (Some(key), None, false),
+            None => {
+                self.tries += 1;
+                self.due = self.tries < TRIES;
+            }
+        }
+    }
+}
+
+/// A thread that sends the server a session's pages, or the call it made before it found the
+/// session, the latest of what came while it was busy, and sends them again a little later when
+/// no session was found for them.
+fn reporter() -> Sender<Update> {
+    let (tx, rx) = channel::<Update>();
     let instance = format!("{}-{}", std::process::id(), now_ms());
     let session_var = std::env::var(start::SESSION_VAR).ok();
     std::thread::spawn(move || {
-        let mut pending: Option<(Vec<Page>, u32)> = None;
+        let mut report = Report::default();
         loop {
-            let next = match &pending {
-                Some(_) => rx.recv_timeout(AGAIN_AFTER),
-                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
+            let next = if report.due { rx.recv_timeout(AGAIN_AFTER) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
             match next {
-                Ok(pages) => pending = Some((rx.try_iter().last().unwrap_or(pages), 0)),
+                Ok(update) => std::iter::once(update).chain(rx.try_iter()).for_each(|u| report.take(u)),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            let Some((pages, tries)) = pending.take() else { continue };
-            let req = Request::BrowserPages { pid: std::process::id(), session_var: session_var.clone(), instance: instance.clone(), pages: pages.clone() };
-            let found = matches!(server::ask_within(&req, ASK_WAIT), Some(Ok(Value::String(_))));
-            if !found && tries + 1 < TRIES {
-                pending = Some((pages, tries + 1));
+            if !report.due {
+                continue;
             }
+            let found = match server::ask_within(&report.request(&instance, session_var.clone()), ASK_WAIT) {
+                Some(Ok(Value::String(key))) => Some(key),
+                _ => None,
+            };
+            report.answered(found);
         }
     });
     tx
 }
 
 /// The server's side: the session the command `pid` runs in, found as `whoami` finds it by the
-/// board as it is, takes `pages`. Answers its key, or none when no session runs it: a Codex app
-/// thread has no process of its own, and its MCP servers no `CODEALONG_SESSION`, so none is found
-/// for one (docs/guide.md says so).
-pub(crate) fn browser_pages_on(engine: &engine::Handle, pid: u32, var: Option<&str>, instance: &str, pages: Vec<Page>) -> std::result::Result<Option<String>, String> {
+/// board as it is, takes `pages`; else the `session` found for it before, else the one session
+/// that could be making `call` now whose turn has it (an app's thread, which has no process of
+/// its own and gives its MCP servers none of its environment). Answers its key, or none.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn browser_pages_on(engine: &engine::Handle, pid: u32, var: Option<&str>, instance: &str, pages: Vec<Page>, session: Option<&str>, call: Option<&Call>) -> std::result::Result<Option<String>, String> {
     let cfg = crate::config::current().map_err(|e| format!("{e:#}"))?;
-    let (board, archived) = engine.snapshot();
-    let Ok((key, _)) = session_running_with(&board, archived.iter().map(|(_, s)| s), |k| Ok::<bool, std::convert::Infallible>(archived.contains(k)), &cfg, pid, &[], var, now_ms());
+    let key = driving_session(engine, &cfg, pid, var, session, call, now_ms());
     if let Some(key) = &key {
         engine.browser_pages(key.clone(), instance.to_string(), pages);
     }
     Ok(key)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn driving_session(engine: &engine::Handle, cfg: &Config, pid: u32, var: Option<&str>, session: Option<&str>, call: Option<&Call>, now: i64) -> Option<String> {
+    let (board, archived) = engine.snapshot();
+    let Ok((key, _)) = session_running_with(&board, archived.iter().map(|(_, s)| s), |k| Ok::<bool, std::convert::Infallible>(archived.contains(k)), cfg, pid, &[], var, now);
+    let known = || session.filter(|k| board.session(k).is_some() || archived.contains(k)).map(String::from);
+    let making = || call.and_then(|c| making_call_with(&board, archived.iter().map(|(_, s)| s), cfg, |input| c.made_in(input), now));
+    key.or_else(known).or_else(making)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Board, Harness, Session, Status};
 
     fn args(cmd: &std::process::Command) -> Vec<String> {
         cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect()
@@ -156,5 +220,82 @@ mod tests {
         }
         // An argument that only starts like one that picks a browser doesn't count.
         assert!(args(&command(&["--isolatedContext=x".to_string()])).contains(&"--autoConnect".to_string()));
+    }
+
+    fn new_page(url: &str) -> Call {
+        Call { tool: "new_page".into(), arguments: serde_json::json!({ "url": url }) }
+    }
+
+    #[test]
+    fn tells_the_server_its_calls_until_it_finds_the_session() {
+        let mut r = Report::default();
+        let sent = |r: &Report| match r.request("1-1", None) {
+            Request::BrowserPages { session, call, .. } => (session, call.map(|c| c.tool)),
+            _ => unreachable!(),
+        };
+        r.take(Update::Call(new_page("https://example.com/")));
+        assert!(r.due);
+        assert_eq!(sent(&r), (None, Some("new_page".to_string())));
+        // Not found yet (the thread hadn't written its call): sent again a little later, a few times.
+        r.answered(None);
+        assert!(r.due && r.tries == 1);
+        r.take(Update::Pages(vec![Page { url: "https://example.com/".into(), ..Page::default() }]));
+        assert_eq!(r.tries, 0);
+        r.answered(Some("codex:codex:t".into()));
+        assert!(!r.due);
+        // Once found, its calls aren't news, and its pages go to that session.
+        r.take(Update::Call(new_page("https://example.com/b")));
+        assert!(!r.due);
+        r.take(Update::Pages(vec![]));
+        assert_eq!(sent(&r), (Some("codex:codex:t".to_string()), None));
+        for _ in 0..TRIES {
+            r.answered(None);
+        }
+        assert!(!r.due);
+    }
+
+    /// Two threads of an app's one app-server, neither with a process of its own: the wrapper's
+    /// call finds the one whose turn made it.
+    #[test]
+    fn finds_an_app_thread_by_the_call_in_its_turn() {
+        let home = crate::fixtures::scratch("browser-calling");
+        let sessions = home.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let rollout = |id: &str, js: &str| {
+            let call = serde_json::json!({ "type": "response_item", "payload": { "type": "custom_tool_call", "call_id": "c", "name": "exec", "input": js } });
+            let lines = [r#"{"type":"event_msg","payload":{"type":"task_started"}}"#.to_string(), call.to_string()];
+            std::fs::write(sessions.join(format!("rollout-2026-12-04-{id}.jsonl")), lines.join("\n") + "\n").unwrap();
+        };
+        rollout("one", r#"await tools.mcp__chrome_devtools__new_page({url:"https://a.example.com/"})"#);
+        rollout("two", r#"await tools.exec_command({cmd:"cargo test"})"#);
+        let cfg = Config {
+            accounts: vec![crate::config::AccountCfg {
+                name: "codex".into(),
+                harness: "codex".into(),
+                home: home.to_string_lossy().into_owned(),
+                command: None,
+                start: None,
+                acp: None,
+                monthly: None,
+                per_token: false,
+                usage_cap: None,
+                disabled: false,
+                chrome_profile: None,
+            }],
+            ..Config::default()
+        };
+        let thread = |id: &str| Session { harness: Harness::Codex, account: "codex".into(), id: id.into(), pid: None, status: Status::Working, last_activity: now_ms(), ..crate::fixtures::session(&format!("codex:codex:{id}")) };
+        let board = Board { lanes: vec![crate::fixtures::lane("/p/north", vec![thread("one"), thread("two")])], ..Board::default() };
+        let engine = crate::engine::Handle::for_tests_extracted(board);
+        let find = |session: Option<&str>, call: Option<&Call>| driving_session(&engine, &cfg, u32::MAX, None, session, call, now_ms());
+        assert_eq!(find(None, Some(&new_page("https://a.example.com/"))).as_deref(), Some("codex:codex:one"));
+        // A call no thread's turn has, or none: no session; one found before is still the one.
+        assert_eq!(find(None, Some(&new_page("https://b.example.com/"))), None);
+        assert_eq!(find(None, None), None);
+        assert_eq!(find(Some("codex:codex:one"), None).as_deref(), Some("codex:codex:one"));
+        assert_eq!(find(Some("codex:codex:gone"), None), None);
+        // Both threads made it: neither is taken.
+        rollout("two", r#"await tools.mcp__chrome_devtools__new_page({url:"https://a.example.com/"})"#);
+        assert_eq!(find(None, Some(&new_page("https://a.example.com/"))), None);
     }
 }
