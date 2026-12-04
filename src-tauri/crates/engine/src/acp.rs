@@ -53,7 +53,7 @@ use modelless::{no_model, ready_model, NoModel};
 #[cfg(test)]
 use modelless::lists_no_model;
 pub use options::{switch, switch_mode, Switched};
-use options::{apply_queued_switch, current_option, offered_option, set_config, set_model, tune, with_current};
+use options::{apply_queued_switch, current_option, offered_option, set_config, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
 pub use permissions::{answer, answer_form, form_instance, pending};
@@ -1567,7 +1567,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                         let h = st.sessions.get(&key);
                         (h.map(|h| h.id.clone()).unwrap_or_default(), h.filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).map(|h| h.since))
                     };
-                    ready_model(&ag, &key, &id);
+                    ready_model(&ag, &key, &id, &turn);
                     // Commit `in_flight` (moving any claimed prompt out of persisted FIFO `queue`)
                     // and `TurnMark::Active` before writing `session/prompt` to the pipe. If saving
                     // `in_flight` to `hosted.json` fails, abort before writing to the adapter so the
@@ -1753,9 +1753,9 @@ struct CancelAsked { ag: Arc<Agent>, id: String, permissions: Vec<Permission>, c
 /// answered as cancelled first, as the protocol asks. A turn whose prompt hasn't been written
 /// yet, its session still being picked up in the process, ends here, and its prompt never goes.
 pub fn cancel(key: &str) -> Result<()> {
-    let asked = {
+    let (asked, deferred_close) = {
         let sync = lock_turn_sync();
-        let (asked, queue_changed, stopped_turn) = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
+        let (asked, queue_changed, stopped_turn, deferred_close) = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
         if let Some((cancel_id, mark, checked)) = stopped_turn {
             if checked {
                 remember::try_note_queue_and_turn_locked(&sync, key, Some((cancel_id, mark)))?;
@@ -1768,16 +1768,19 @@ pub fn cancel(key: &str) -> Result<()> {
         } else if queue_changed {
             note_queue_locked(&sync, key);
         }
-        asked
+        (asked, deferred_close)
     };
-    cancel_finish(key, asked)
+    cancel_finish(key, asked, deferred_close)
 }
 
-fn cancel_finish(key: &str, asked: Option<CancelAsked>) -> Result<()> {
+fn cancel_finish(key: &str, asked: Option<CancelAsked>, deferred_close: Option<(Arc<Agent>, String)>) -> Result<()> {
     let Some(asked) = asked else {
         notify(Change::Board);
-        let account = state().sessions.get(key).map(|h| h.account.clone());
-        if let Some(account) = account {
+        if let Some((ag, id)) = deferred_close {
+            if let Err(e) = release::finish_close(&ag, key, &id) {
+                eprintln!("codealong: couldn't close {key} after stop: {e:#}");
+            }
+        } else if let Some(account) = { let a = state().sessions.get(key).map(|h| h.account.clone()); a } {
             retire_if_stale(&account);
         }
         return Ok(());
@@ -1791,15 +1794,27 @@ fn cancel_finish(key: &str, asked: Option<CancelAsked>) -> Result<()> {
         .and_then(|()| asked.ag.client.notify("session/cancel", json!({ "sessionId": asked.id })));
     drop(asked.ag);
     drop(_cancelling);
+    let close = deferred_close.or_else(|| {
+        let mut st = state();
+        let should = st.sessions.get_mut(key).is_some_and(|h| !h.running && h.loading == 0 && h.permissions.is_empty() && h.cancelling == 0 && std::mem::take(&mut h.close_after_turn));
+        if should { release::claim_close(&mut st, key) } else { None }
+    });
     notify(Change::Board);
-    retire_if_stale(&account);
+    if let Some((ag, id)) = close {
+        if let Err(e) = release::finish_close(&ag, key, &id) {
+            eprintln!("codealong: couldn't close {key} after stop: {e:#}");
+        }
+    } else {
+        retire_if_stale(&account);
+    }
     rpc.map_err(Into::into)
 }
 
 /// Checks `handing_over` and live-adapter ownership under `state()` before mutating session state,
 /// reserving a monotonic `hosted.json` note id independent of any in-flight `session/prompt` or
 /// same-tick `begin`.
-fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option<CancelAsked>, bool, Option<(i64, TurnMark, bool)>)> {
+#[allow(clippy::type_complexity)]
+fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option<CancelAsked>, bool, Option<(i64, TurnMark, bool)>, Option<(Arc<Agent>, String)>)> {
     if handing_over { bail!("Codealong is updating its server."); }
     let account = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?.account.clone();
     let live_agent = st.agents.get(&account).filter(|ag| !ag.client.is_closed()).cloned();
@@ -1816,12 +1831,19 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
         if stopped_cut.is_some() {
             h.unflushed_pause = Some((cancel_id, at));
         }
+        let asked = live_agent.filter(|_| h.autonomous_busy || !h.permissions.is_empty()).map(|ag| {
+            h.cancelling += 1;
+            CancelAsked { ag, id: h.id.clone(), permissions: std::mem::take(&mut h.permissions), cancel_id, at }
+        });
+        h.autonomous_busy = false;
         (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.dispatch_idle, h.since) = (false, None, None, None, None, (None, None), None, false, false, None, false, at);
-        return Ok((None, queue_changed, Some((cancel_id, TurnMark::Paused(at), stopped_cut.is_some()))));
+        let should_close = asked.is_none() && h.loading == 0 && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn);
+        let deferred_close = if should_close { release::claim_close(st, key) } else { None };
+        return Ok((asked, queue_changed, Some((cancel_id, TurnMark::Paused(at), stopped_cut.is_some())), deferred_close));
     }
     if !h.running && h.permissions.is_empty() {
         if let Some((cancel_id, at)) = h.unflushed_pause {
-            return Ok((None, false, Some((cancel_id, TurnMark::Paused(at), true))));
+            return Ok((None, false, Some((cancel_id, TurnMark::Paused(at), true)), None));
         }
     }
     let Some(ag) = live_agent.filter(|_| h.running || !h.permissions.is_empty() || h.loaded) else {
@@ -1839,7 +1861,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
     let cancel_id = next_note_id(h, at);
     h.not_cut_off = Some(h.not_cut_off.map_or(at, |was| was.max(at)));
     h.cancelling += 1;
-    Ok((Some(CancelAsked { ag, id: h.id.clone(), permissions: std::mem::take(&mut h.permissions), cancel_id, at }), queue_changed, None))
+    Ok((Some(CancelAsked { ag, id: h.id.clone(), permissions: std::mem::take(&mut h.permissions), cancel_id, at }), queue_changed, None, None))
 }
 
 /// Stops a running hosted turn (including an autonomous turn on a loaded adapter or one waiting on
@@ -1978,7 +2000,7 @@ fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_
 mod tests {
     use super::*;
 
-    fn wait_until(what: &str, secs: u64, f: impl Fn() -> bool) {
+    pub(super) fn wait_until(what: &str, secs: u64, f: impl Fn() -> bool) {
         let end = std::time::Instant::now() + Duration::from_secs(secs);
         while !f() {
             assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
@@ -3364,7 +3386,7 @@ done"#;
             !st.agents.contains_key(account) && st.sessions[&key].turn.is_none() && asked.ag.client.is_closed()
         });
 
-        let _ = cancel_finish(&key, Some(asked));
+        let _ = cancel_finish(&key, Some(asked), None);
         {
             let st = state();
             let h = &st.sessions[&key];
@@ -3894,6 +3916,31 @@ done"#
         assert_eq!((h.loaded, h.running, h.error.as_deref()), (false, false, Some("Its agent stopped.")));
         assert_eq!(ag.request("session/new", json!({}), None).unwrap_err().to_string(), "test-adapter-lines's agent stopped.");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Minimal `AccountCfg` for ACP tests (with optional custom `acp` shell command).
+    pub(super) fn test_account(name: &str, harness: &str) -> AccountCfg {
+        serde_json::from_value(json!({ "name": name, "harness": harness, "home": "/h" })).unwrap()
+    }
+
+    pub(super) fn test_account_with_acp(name: &str, harness: &str, acp_cmd: &str) -> AccountCfg {
+        serde_json::from_value(json!({ "name": name, "harness": harness, "home": "/h", "acp": acp_cmd })).unwrap()
+    }
+
+    /// Removes `account`'s adapter and `key`'s session from `state()`, releasing the `state()`
+    /// mutex BEFORE calling `client.abort()` so child shutdown never stalls unrelated ACP tests.
+    pub(super) fn cleanup_session(account: &str, key: &str, dir: &Path) {
+        let ag = {
+            let mut st = state();
+            st.sessions.remove(key);
+            st.agents.remove(account)
+        };
+        if let Some(ag) = ag {
+            ag.client.abort();
+        }
+        handover::clear_active_idle_dispatch(key);
+        remember::clear_unflushed_queue(key);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A stand-in adapter, made `account`'s process: `script` runs in sh with the file to keep
@@ -5724,7 +5771,7 @@ done
 
             // Now `cancel_begin` or `let_go` races before `write_within` returns.
             if mode == "cancel" {
-                let (_, queue_changed, _) = {
+                let (_, queue_changed, _, _) = {
                     let mut st = state();
                     cancel_begin(&mut st, &key, false).unwrap()
                 };
