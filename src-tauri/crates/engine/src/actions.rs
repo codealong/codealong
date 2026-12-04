@@ -2170,6 +2170,7 @@ mod tests {
                 next_at: 0,
                 attempted: false,
                 leg: None,
+                legacy_deferred_to: None,
             }),
             Holding::Held
         );
@@ -2204,6 +2205,7 @@ mod tests {
                 next_at: 0,
                 attempted: false,
                 leg: None,
+                legacy_deferred_to: None,
             }),
             Holding::Held
         );

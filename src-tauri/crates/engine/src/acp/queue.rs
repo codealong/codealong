@@ -2128,6 +2128,7 @@ done
             next_at: 0,
             attempted: true,
             leg: None,
+            legacy_deferred_to: None,
         };
         assert_eq!(out.hold(h), crate::outbox::Holding::Held);
         out.went("h-uncertain", crate::outbox::Went::Uncertain(format!("{err_fail:#}")), 2_000);

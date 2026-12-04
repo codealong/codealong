@@ -529,6 +529,35 @@ pub trait Adapter: Sync {
         false
     }
 
+    /// Whether the adapter's configured launcher command (`account.command`) unconditionally
+    /// bypasses permissions regardless of destination-worktree settings or config files — never
+    /// reads relative paths or account defaults that a destination worktree could override.
+    fn unconditionally_skips_permissions(&self, _account: &AccountCfg, _place: crate::start::Place) -> bool {
+        false
+    }
+
+    /// Effective permission-bypass classification of a published session for handover fencing:
+    /// `Some(true)` = confirmed skipping permissions / full access,
+    /// `Some(false)` = confirmed not skipping permissions,
+    /// `None` = unknown (unconfirmed predicted mode, unrecognized custom mode, or missing record).
+    /// Harnesses whose display `SessionMode` can mask underlying permissions (such as Codex `Plan`
+    /// over `danger-full-access` or `workspace-write` + `never` shown as `Other`) override this.
+    fn effective_skips_permissions(&self, ctx: &Ctx, session: &Session) -> Option<bool> {
+        if self.skips_permission_prompts(ctx, session) {
+            return Some(true);
+        }
+        let mode = session.mode.as_ref().filter(|m| !m.expected)?;
+        match mode.kind {
+            crate::model::ModeKind::Skips => Some(true),
+            crate::model::ModeKind::Plan
+            | crate::model::ModeKind::ReadOnly
+            | crate::model::ModeKind::Asks
+            | crate::model::ModeKind::Edits
+            | crate::model::ModeKind::Auto => Some(false),
+            crate::model::ModeKind::Other => None,
+        }
+    }
+
     /// A copy of the session's conversation as far as it's written, to go on with in a new
     /// terminal while the session itself carries on: what to type there. A harness that copies
     /// through a service has made the copy by the time this returns.

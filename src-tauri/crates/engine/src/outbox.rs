@@ -99,6 +99,10 @@ pub struct Held {
     /// persisted so dispatch, release, and restart all agree on which moves this message crossed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leg: Option<usize>,
+    /// Legacy `deferredTo` field from earlier `held-messages.json` files: read once on load to
+    /// migrate `leg` to the occurrence of `to` preceding `deferredTo`, and never serialized back.
+    #[serde(default, rename = "deferredTo", skip_serializing)]
+    pub(crate) legacy_deferred_to: Option<String>,
 }
 
 fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
@@ -243,16 +247,19 @@ enum Reconcile {
 pub struct Outbox {
     held: Vec<Held>,
     phases: HashMap<String, DeliveryPhase>,
+    /// Set when legacy `held-messages.json` entries (missing `leg` or carrying `deferredTo`) were
+    /// migrated on load so `start` persists the migrated shape.
+    migrated: bool,
     /// Why each message dropped since `take_dropped` was, for a notice.
     dropped: Vec<String>,
 }
 
 fn sender_notice_target(origins: &Origins, h: &Held) -> Option<String> {
     let (By::Agent, Some(from)) = (&h.by, &h.from) else { return None };
-    let target = origins
-        .moved_to_recorded(from, |_| true)
-        .map(|(copy, _)| copy)
-        .unwrap_or_else(|| from.clone());
+    let target = match origins.moves_from(from, None) {
+        MoveResolution::Moved { target, .. } => target,
+        _ => origins.legacy_moved_to_recorded(from, |_| true).unwrap_or_else(|| from.clone()),
+    };
     Some(target)
 }
 
@@ -270,8 +277,21 @@ impl Outbox {
     }
 
     pub fn new_at_with(origins: &Origins, held: Vec<Held>, now: i64) -> Outbox {
-        let (attempted, kept): (Vec<Held>, Vec<Held>) = held.into_iter().partition(|h| h.attempted);
-        let mut out = Outbox { held: kept, ..Outbox::default() };
+        let (attempted, mut kept): (Vec<Held>, Vec<Held>) = held.into_iter().partition(|h| h.attempted);
+        let mut migrated = false;
+        for h in &mut kept {
+            let legacy_dest = h.legacy_deferred_to.take();
+            if h.leg.is_none() {
+                h.leg = Some(match legacy_dest.as_deref() {
+                    Some(dest) => origins.leg_before_target(&h.to, dest).unwrap_or(0),
+                    None => origins.current_leg(&h.to),
+                });
+                migrated = true;
+            } else if legacy_dest.is_some() {
+                migrated = true;
+            }
+        }
+        let mut out = Outbox { held: kept, migrated, ..Outbox::default() };
         for h in &attempted {
             out.dropped_uncertain_with(origins, h, None, now);
         }
@@ -298,11 +318,12 @@ impl Outbox {
     pub fn hold_with(&mut self, origins: &Origins, mut h: Held) -> Holding {
         let check_leg = h.leg;
         match origins.moves_from(&h.to, check_leg) {
-            MoveResolution::Stayed => {
+            MoveResolution::Stayed | MoveResolution::Provisional => {
                 if h.leg.is_none() {
                     h.leg = Some(origins.current_leg(&h.to));
                 }
             }
+            MoveResolution::StaleSnapshot => {}
             MoveResolution::Moved { target, target_leg, escalates } => match Escalation::from_option(escalates) {
                 Escalation::Escalates if h.by == By::Agent => return Holding::DroppedOnEscalation,
                 Escalation::Unknown if h.by == By::Agent => {
@@ -318,7 +339,7 @@ impl Outbox {
                 }
             },
         }
-        let theirs = || self.held.iter().filter(|o| o.to == h.to && o.leg == h.leg);
+        let theirs = || self.held.iter().filter(|o| o.to == h.to && o.leg.unwrap_or(0) == h.leg.unwrap_or(0));
         if theirs().any(|o| o.by == h.by && o.from == h.from && o.text.trim() == h.text.trim()) {
             return Holding::Already;
         }
@@ -352,6 +373,14 @@ impl Outbox {
         let effective_leg = leg_override.or(self.held[i].leg);
         let resolution = match origins.moves_from(&self.held[i].to, effective_leg) {
             MoveResolution::Moved { target, target_leg, escalates } => Some((target, Some(target_leg), Escalation::from_option(escalates))),
+            MoveResolution::Provisional | MoveResolution::StaleSnapshot => {
+                // Provisional move not yet committed, or stale snapshot behind this entry's leg:
+                // keep the entry untouched and block dispatch until history settles.
+                if let Some(leg) = effective_leg {
+                    self.held[i].leg = Some(leg);
+                }
+                return Reconcile::Deferred;
+            }
             MoveResolution::Stayed => fallback.map(|(_, copy, esc)| (copy.to_string(), None, esc)),
         };
         let Some((target, target_leg, esc)) = resolution else {
@@ -410,8 +439,8 @@ impl Outbox {
         changed
     }
 
-    /// Collects every unresolved `(from, to)` move hop currently blocking a held `By::Agent` entry.
-    pub fn unresolved_hops(&self, origins: &Origins) -> Vec<(String, String)> {
+    /// Collects every unresolved committed hop currently blocking a held `By::Agent` entry.
+    pub fn unresolved_hops(&self, origins: &Origins) -> Vec<crate::origins::UnresolvedHop> {
         let mut hops = Vec::new();
         for h in &self.held {
             if h.by != By::Agent || self.is_claimed(&h.id) {
@@ -473,6 +502,13 @@ impl Outbox {
     /// How sending the held message `id` went, reconciling non-delivered outcomes against `origins`
     /// using the leg position bound when the claim was acquired.
     pub fn went_with(&mut self, origins: &Origins, id: &str, went: Went, now: i64) {
+        self.went_with_opt(Some(origins), id, went, now);
+    }
+
+    /// Like `went_with`, preserving the original `(to, leg)` untouched for every undelivered
+    /// outcome when `origins` is `None` (failed settlement read of `origins.json`) so a fallback
+    /// `Moved` verdict can never skip an unresolved intervening hop.
+    pub fn went_with_opt(&mut self, origins: Option<&Origins>, id: &str, went: Went, now: i64) {
         let claim_leg = match self.phases.remove(id) {
             Some(DeliveryPhase::Claimed { leg }) => Some(leg),
             _ => None,
@@ -484,16 +520,28 @@ impl Outbox {
             }
             Went::Waits => {
                 self.held[i].attempted = false;
-                self.reconcile_entry(origins, i, claim_leg, None, now);
+                if let Some(origins) = origins {
+                    self.reconcile_entry(origins, i, claim_leg, None, now);
+                } else if let Some(leg) = claim_leg {
+                    self.held[i].leg = Some(leg);
+                }
             }
             Went::Moved { from, copy, escalation } => {
                 self.held[i].attempted = false;
-                self.reconcile_entry(origins, i, claim_leg, Some((&from, &copy, escalation)), now);
+                if let Some(origins) = origins {
+                    self.reconcile_entry(origins, i, claim_leg, Some((&from, &copy, escalation)), now);
+                } else if let Some(leg) = claim_leg {
+                    self.held[i].leg = Some(leg);
+                }
             }
             Went::Failed(why) => {
                 self.held[i].attempted = false;
-                if self.reconcile_entry(origins, i, claim_leg, None, now) != Reconcile::Stayed {
-                    return;
+                if let Some(origins) = origins {
+                    if self.reconcile_entry(origins, i, claim_leg, None, now) != Reconcile::Stayed {
+                        return;
+                    }
+                } else if let Some(leg) = claim_leg {
+                    self.held[i].leg = Some(leg);
                 }
                 let h = &mut self.held[i];
                 h.failures += 1;
@@ -501,12 +549,14 @@ impl Outbox {
                     h.next_at = now + crate::automate::RetryBackoff::delay_ms(h.failures, RETRY_MS, None);
                 } else {
                     let h = self.held.remove(i);
-                    self.dropped_with(origins, &h, &why, now);
+                    let empty = Origins::default();
+                    self.dropped_with(origins.unwrap_or(&empty), &h, &why, now);
                 }
             }
             Went::Uncertain(why) => {
                 let h = self.held.remove(i);
-                self.dropped_uncertain_with(origins, &h, Some(&why), now);
+                let empty = Origins::default();
+                self.dropped_uncertain_with(origins.unwrap_or(&empty), &h, Some(&why), now);
             }
         }
     }
@@ -527,7 +577,7 @@ impl Outbox {
         let said = crate::util::clip(&h.text, 300);
         let text = format!("Your message to {to} ({}), sent {ago} while it waited on its user to answer a prompt, wasn't sent: {why}. It began: “{said}”", h.to);
         let leg = Some(origins.current_leg(&notify));
-        self.held.push(Held { id: next_id(now), to: notify, title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false, leg });
+        self.held.push(Held { id: next_id(now), to: notify, title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false, leg, legacy_deferred_to: None });
     }
 
     /// Like `dropped_with`, for a message already marked `attempted` when a previous server stopped
@@ -549,7 +599,7 @@ impl Outbox {
             None => format!("Your message to {to} ({}), sent {ago}, was already being sent when Codealong stopped or couldn't save, so delivery is uncertain and Codealong didn't send it a second time. Check {to} before resending. It began: “{said}”", h.to),
         };
         let leg = Some(origins.current_leg(&notify));
-        self.held.push(Held { id: next_id(now), to: notify, title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false, leg });
+        self.held.push(Held { id: next_id(now), to: notify, title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false, leg, legacy_deferred_to: None });
     }
 
     /// What was dropped since it was last asked, a sentence each.
@@ -667,6 +717,12 @@ impl Outbox {
     /// outcomes against `origins` from the claim's acquisition leg so an escalating round trip
     /// during the claim is never lost.
     pub fn finish_claim_as_with_origins(&mut self, origins: &Origins, id: &str, end: ClaimEnd, now: i64) -> bool {
+        self.finish_claim_as_with_opt(Some(origins), id, end, now)
+    }
+
+    /// Like `finish_claim_as_with_origins`, preserving the original `(to, leg)` untouched for
+    /// undelivered outcomes (`Moved`, `Release`) when `origins` is `None` (failed settlement read).
+    pub fn finish_claim_as_with_opt(&mut self, origins: Option<&Origins>, id: &str, end: ClaimEnd, now: i64) -> bool {
         let claim_leg = match self.phases.remove(id) {
             Some(DeliveryPhase::Claimed { leg }) => Some(leg),
             _ => None,
@@ -682,7 +738,8 @@ impl Outbox {
             ClaimEnd::Uncertain(why) => {
                 if let Some(i) = self.held.iter().position(|h| h.id == id) {
                     let h = self.held.remove(i);
-                    self.dropped_uncertain_with(origins, &h, Some(&why), now);
+                    let empty = Origins::default();
+                    self.dropped_uncertain_with(origins.unwrap_or(&empty), &h, Some(&why), now);
                     return true;
                 }
                 false
@@ -690,14 +747,26 @@ impl Outbox {
             ClaimEnd::Moved { from, copy, escalation } => {
                 if let Some(i) = self.held.iter().position(|h| h.id == id) {
                     self.held[i].attempted = false;
-                    return self.reconcile_entry(origins, i, claim_leg, Some((&from, &copy, escalation)), now) != Reconcile::Stayed;
+                    if let Some(origins) = origins {
+                        return self.reconcile_entry(origins, i, claim_leg, Some((&from, &copy, escalation)), now) != Reconcile::Stayed;
+                    }
+                    if let Some(leg) = claim_leg {
+                        self.held[i].leg = Some(leg);
+                    }
+                    return true;
                 }
                 false
             }
             ClaimEnd::Release => {
                 if let Some(i) = self.held.iter().position(|h| h.id == id) {
                     self.held[i].attempted = false;
-                    return self.reconcile_entry(origins, i, claim_leg, None, now) != Reconcile::Stayed;
+                    if let Some(origins) = origins {
+                        return self.reconcile_entry(origins, i, claim_leg, None, now) != Reconcile::Stayed;
+                    }
+                    if let Some(leg) = claim_leg {
+                        self.held[i].leg = Some(leg);
+                    }
+                    return true;
                 }
                 false
             }
@@ -764,7 +833,8 @@ fn save(out: &Outbox) -> Result<()> {
 pub fn start(engine: Handle) {
     let n = {
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
-        if !out.dropped.is_empty() {
+        if out.migrated || !out.dropped.is_empty() {
+            out.migrated = false;
             let _ = save(&out);
             report(&engine, &mut out, false);
         }
@@ -862,10 +932,10 @@ pub fn finish_claim_as(engine: &Handle, id: &str, end: ClaimEnd) -> std::result:
     if !RUNS.load(Ordering::SeqCst) {
         return Ok(());
     }
-    let origins = crate::origins::current_checked().unwrap_or_else(|_| crate::origins::current());
+    let origins = crate::origins::current_checked().ok();
     let result = {
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
-        let res = finish_claim_as_with(&mut out, &origins, id, end, crate::util::now_ms(), save);
+        let res = finish_claim_as_with(&mut out, origins.as_deref(), id, end, crate::util::now_ms(), save);
         if !out.dropped.is_empty() {
             report(engine, &mut out, false);
         }
@@ -888,12 +958,12 @@ pub fn finish_claim_as(engine: &Handle, id: &str, end: ClaimEnd) -> std::result:
     }
 }
 
-fn finish_claim_as_with(out: &mut Outbox, origins: &Origins, id: &str, end: ClaimEnd, now: i64, save_fn: impl FnOnce(&Outbox) -> Result<()>) -> std::result::Result<bool, (bool, String)> {
+fn finish_claim_as_with(out: &mut Outbox, origins: Option<&Origins>, id: &str, end: ClaimEnd, now: i64, save_fn: impl FnOnce(&Outbox) -> Result<()>) -> std::result::Result<bool, (bool, String)> {
     let action = match &end {
         ClaimEnd::Remove | ClaimEnd::Uncertain(_) => "delivering",
         ClaimEnd::Moved { .. } | ClaimEnd::Release => "requeueing",
     };
-    let changed = out.finish_claim_as_with_origins(origins, id, end, now);
+    let changed = out.finish_claim_as_with_opt(origins, id, end, now);
     match save_fn(out) {
         Ok(()) => Ok(changed),
         Err(e) => Err((changed, format!("Couldn't update held-messages.json after {action} a held message: {e:#}"))),
@@ -961,10 +1031,10 @@ pub fn send_or_hold_outcome(engine: &Handle, key: &str, text: &str, sender: Send
     let now_origins = crate::origins::current_checked().map_err(|e| {
         anyhow::anyhow!("{} is waiting on its user to answer a prompt, and Codealong couldn't verify session move history ({e:#}), so nothing was sent.", quoted(&title))
     })?;
-    let leg = Some(before_origins.as_ref().map_or_else(|_| now_origins.current_leg(&to), |o| o.current_leg(&to)));
+    let leg = Some(initial_hold_leg(before_origins.as_ref().map(|o| o.as_ref()), &to, &title)?);
     let at = crate::util::now_ms();
     let told = sender_told(&by, &from);
-    let h = Held { id: next_id(at), to: to.clone(), title: title.clone(), by, from, text: text.to_string(), now, fyi, at, failures: 0, next_at: 0, attempted: false, leg };
+    let h = Held { id: next_id(at), to: to.clone(), title: title.clone(), by, from, text: text.to_string(), now, fyi, at, failures: 0, next_at: 0, attempted: false, leg, legacy_deferred_to: None };
     let holding = {
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
         let holding = out.hold_with(&now_origins, h);
@@ -982,6 +1052,19 @@ pub fn send_or_hold_outcome(engine: &Handle, key: &str, text: &str, sender: Send
         engine.hosted_changed();
     }
     Ok(SendOutcome::Held(send::sent(held_words(&title, holding, told)?)))
+}
+
+/// Establishes the starting leg for holding a message that hit `WaitsOnItsUser`: requires the
+/// pre-send checked origins read so a round trip completed while `send_here` waited can never be
+/// hidden by substituting the post-send leg.
+fn initial_hold_leg(before_origins: std::result::Result<&Origins, &anyhow::Error>, to: &str, title: &str) -> Result<usize> {
+    let before = before_origins.map_err(|e| {
+        anyhow::anyhow!(
+            "{} is waiting on its user to answer a prompt, and Codealong couldn't verify session move history before sending ({e:#}), so nothing was sent.",
+            quoted(title)
+        )
+    })?;
+    Ok(before.current_leg(to))
 }
 
 /// Whether the sender is a session that Codealong can tell if a held message is dropped (`By::Agent`
@@ -1020,6 +1103,13 @@ pub fn send_due(engine: &Handle, board: &Board, now: i64) -> Result<(), String> 
 }
 
 pub(crate) fn send_due_on(outbox_lock: &Mutex<Outbox>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
+    // Fast path: ordinary board updates with nothing held incur zero origins.json I/O.
+    {
+        let out = outbox_lock.lock().map_err(|_| POISONED_MSG.to_string())?;
+        if out.held.is_empty() {
+            return Ok(());
+        }
+    }
     let mut origins = match crate::origins::current_checked() {
         Ok(o) => o,
         Err(e) => {
@@ -1042,14 +1132,14 @@ pub(crate) fn send_due_on(outbox_lock: &Mutex<Outbox>, engine: &Handle, board: &
         if let Ok(cfg) = crate::config::current() {
             let (_, archived) = engine.snapshot();
             let mut resolved_any = false;
-            for (from, to) in hops {
-                match crate::engine::escalates_permissions(&cfg, board, &archived, &from, &to) {
+            for hop in hops {
+                match crate::engine::escalates_permissions(&cfg, board, &archived, &hop.from, &hop.to) {
                     Escalation::Safe => {
-                        crate::origins::resolve_leg_escalation(&from, &to, false);
+                        crate::origins::resolve_leg_escalation(&hop, false);
                         resolved_any = true;
                     }
                     Escalation::Escalates => {
-                        crate::origins::resolve_leg_escalation(&from, &to, true);
+                        crate::origins::resolve_leg_escalation(&hop, true);
                         resolved_any = true;
                     }
                     Escalation::Unknown => {}
@@ -1151,41 +1241,49 @@ fn send_due_with<O: std::borrow::Borrow<Origins>>(
     let mut stopped: HashSet<String> = HashSet::new();
     let mut sent_any = false;
     for h in due {
-        if stopped.contains(&h.to) {
-            let mut out = store.lock().unwrap_or_else(|e| e.into_inner());
-            if let Ok(o) = origins_fn() {
-                out.went_with(o.borrow(), &h.id, Went::Waits, now_fn());
-            } else {
-                out.phases.remove(&h.id);
-            }
-            continue;
-        }
         let prepared = {
             let mut out = store.lock().unwrap_or_else(|e| e.into_inner());
-            match origins_fn() {
-                Err(e) => {
+            let current_to = out.held.iter().find(|e| e.id == h.id).map(|e| e.to.clone());
+            if stopped.contains(&h.to) || current_to.as_deref().is_some_and(|t| stopped.contains(t)) {
+                if let Ok(o) = origins_fn() {
+                    out.went_with(o.borrow(), &h.id, Went::Waits, now_fn());
+                } else {
                     out.phases.remove(&h.id);
-                    out.dropped.push(format!("Couldn't verify session moves before sending a held message: {e:#}."));
-                    stopped.insert(h.to.clone());
-                    None
                 }
-                Ok(origins) => match out.mark_attempted_with(origins.borrow(), &h.id, now_fn()) {
-                    None => {
+                None
+            } else {
+                match origins_fn() {
+                    Err(e) => {
                         out.phases.remove(&h.id);
-                        let _ = save_fn(&out);
+                        out.dropped.push(format!("Couldn't verify session moves before sending a held message: {e:#}."));
+                        stopped.insert(h.to.clone());
+                        if let Some(cur) = current_to {
+                            stopped.insert(cur);
+                        }
                         None
                     }
-                    Some(claimed) => {
-                        if let Err(e) = save_fn(&out) {
-                            out.went_with(origins.borrow(), &h.id, Went::Waits, now_fn());
-                            out.dropped.push(format!("Couldn't save held-messages.json before sending a held message: {e:#}."));
-                            stopped.insert(h.to.clone());
+                    Ok(origins) => match out.mark_attempted_with(origins.borrow(), &h.id, now_fn()) {
+                        None => {
+                            out.phases.remove(&h.id);
+                            let _ = save_fn(&out);
                             None
-                        } else {
-                            Some(claimed)
                         }
-                    }
-                },
+                        Some(claimed) => {
+                            if stopped.contains(&claimed.to) {
+                                out.went_with(origins.borrow(), &h.id, Went::Waits, now_fn());
+                                None
+                            } else if let Err(e) = save_fn(&out) {
+                                out.went_with(origins.borrow(), &h.id, Went::Waits, now_fn());
+                                out.dropped.push(format!("Couldn't save held-messages.json before sending a held message: {e:#}."));
+                                stopped.insert(h.to.clone());
+                                stopped.insert(claimed.to.clone());
+                                None
+                            } else {
+                                Some(claimed)
+                            }
+                        }
+                    },
+                }
             }
         };
         let Some(claimed) = prepared else {
@@ -1203,14 +1301,12 @@ fn send_due_with<O: std::borrow::Borrow<Origins>>(
         if went == Went::Sent {
             sent_any = true;
         } else {
+            stopped.insert(h.to.clone());
             stopped.insert(claimed.to.clone());
         }
         let settle_origins = origins_fn();
         let mut out = store.lock().unwrap_or_else(|e| e.into_inner());
-        match settle_origins {
-            Ok(o) => out.went_with(o.borrow(), &claimed.id, went, now_fn()),
-            Err(_) => out.went_with(&Origins::default(), &claimed.id, went, now_fn()),
-        }
+        out.went_with_opt(settle_origins.as_ref().ok().map(std::borrow::Borrow::borrow), &claimed.id, went, now_fn());
         if let Err(e) = save_fn(&out) {
             out.dropped.push(format!("Couldn't update held-messages.json after handling a held message: {e:#}."));
         }
@@ -1236,7 +1332,7 @@ mod tests {
     }
 
     fn held(text: &str, at: i64) -> Held {
-        Held { id: format!("{text}@{at}"), to: TO.into(), title: "Fix the build".into(), by: By::Agent, from: Some(FROM.into()), text: text.into(), now: false, fyi: false, at, failures: 0, next_at: 0, attempted: false, leg: None }
+        Held { id: format!("{text}@{at}"), to: TO.into(), title: "Fix the build".into(), by: By::Agent, from: Some(FROM.into()), text: text.into(), now: false, fyi: false, at, failures: 0, next_at: 0, attempted: false, leg: None, legacy_deferred_to: None }
     }
 
     fn ids(due: &[Held]) -> Vec<&str> {
@@ -1632,7 +1728,7 @@ mod tests {
         assert!(claimed.attempted && on_disk[0].attempted);
 
         // Releasing the claim fails to persist to disk.
-        let err = finish_claim_as_with(&mut out, &Origins::default(), &claimed.id, ClaimEnd::Release, NOW, |_| anyhow::bail!("read-only fs")).unwrap_err();
+        let err = finish_claim_as_with(&mut out, Some(&Origins::default()), &claimed.id, ClaimEnd::Release, NOW, |_| anyhow::bail!("read-only fs")).unwrap_err();
         assert!(!err.0);
         assert!(err.1.contains("requeueing") && err.1.contains("read-only fs"), "{}", err.1);
 
@@ -1802,14 +1898,18 @@ mod tests {
         two_origins.record_move_with(bypass_copy, third_copy, NOW + 20, None, Some(false));
         assert!(!two_out.reconcile_with(&two_origins, NOW + 20), "safe second move must not advance past unresolved first hop");
         assert!(two_out.due_with(&two_origins, &idle, NOW + 25).is_empty(), "agent mail must stay deferred before reload");
-        assert_eq!(two_out.unresolved_hops(&two_origins), vec![(TO.to_string(), bypass_copy.to_string())]);
+        let hops = two_out.unresolved_hops(&two_origins);
+        assert_eq!(
+            hops,
+            vec![crate::origins::UnresolvedHop { from: TO.to_string(), to: bypass_copy.to_string(), leg_idx: 1, leg_at: NOW + 10 }]
+        );
         // Reload from disk (`held-messages.json` + `origins.json`): still deferred!
         let persisted: Vec<Held> = serde_json::from_str(&serde_json::to_string(&two_out.held).unwrap()).unwrap();
         let mut reloaded = Outbox::new_at_with(&two_origins, persisted, NOW + 30);
         assert!(!reloaded.reconcile_with(&two_origins, NOW + 30));
         assert!(reloaded.due_with(&two_origins, &idle, NOW + 35).is_empty(), "agent mail must stay deferred after reload too");
         // Once A -> B resolves as Escalates, agent mail drops with notice instead of dispatching on C!
-        assert!(two_origins.update_leg_escalation(TO, bypass_copy, true));
+        assert!(two_origins.update_leg_escalation(&hops[0], true));
         assert!(reloaded.reconcile_with(&two_origins, NOW + 40));
         assert!(reloaded.held.iter().all(|h| h.to != TO && h.to != third_copy));
         assert!(reloaded.take_dropped().iter().any(|d| d.contains("bypass-permissions")));
@@ -1886,5 +1986,177 @@ mod tests {
         assert!(notices[0].contains("Typed unconfirmed.") && notices[0].contains("Check"), "{notices:?}");
         let agent_notice = out.held.iter().find(|h| h.to == FROM && h.by == By::Codealong).expect("expected notice to sender");
         assert!(agent_notice.text.contains("Typed unconfirmed."), "{}", agent_notice.text);
+    }
+
+    #[test]
+    fn failed_settlement_read_preserves_recipient_and_leg_instead_of_applying_safe_fallback() {
+        let mid_b = "claude:two:b";
+        let final_c = "claude:three:c";
+        let idle = board(vec![session(TO, Status::Idle), session(mid_b, Status::Idle), session(final_c, Status::Idle)]);
+        let mut origins = Origins::default();
+        let mut out = Outbox::default();
+        assert_eq!(out.hold_with(&origins, held("chain msg", NOW)), Holding::Held);
+        let due = out.due_with(&origins, &idle, NOW + 1_000);
+        let store = Mutex::new(out);
+
+        // Pre-send read succeeds; settlement read fails while delivery returned `Went::Moved { A -> C, Safe }`.
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let sent_any = send_due_with(
+            &store,
+            due,
+            || {
+                if reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Ok(origins.clone())
+                } else {
+                    Err(anyhow::anyhow!("origins.json unreadable at settlement"))
+                }
+            },
+            || NOW + 2_000,
+            |_| Ok(()),
+            |_, _| Went::Moved { from: TO.into(), copy: final_c.into(), escalation: Escalation::Safe },
+        );
+        assert!(!sent_any);
+        let mut guard = store.lock().unwrap();
+        assert_eq!(guard.held.len(), 1);
+        assert_eq!((guard.held[0].to.as_str(), guard.held[0].leg), (TO, Some(0)), "must preserve original (A, leg 0) on settlement read error");
+        // Once origins recovers with `A -> B (Unknown) -> C (Safe)`, reconciliation sees `Unknown` and keeps it fenced!
+        origins.record_move_with(TO, mid_b, NOW + 1_500, None, None);
+        origins.record_move_with(mid_b, final_c, NOW + 1_600, None, Some(false));
+        assert!(!guard.reconcile_with(&origins, NOW + 3_000));
+        assert!(guard.due_with(&origins, &idle, NOW + 3_100).is_empty(), "must NOT release onto C across unresolved A -> B");
+        drop(guard);
+
+        // Same guarantee for `finish_claim_as_with` when settlement read fails (`origins: None`).
+        let mut out_claim = Outbox::default();
+        assert_eq!(out_claim.hold_with(&Origins::default(), held("claimed chain", NOW)), Holding::Held);
+        let claimed = out_claim.claim_with(&Origins::default(), TO, "claimed chain@1800000000000", NOW + 100).unwrap();
+        finish_claim_as_with(
+            &mut out_claim,
+            None,
+            &claimed.id,
+            ClaimEnd::Moved { from: TO.into(), copy: final_c.into(), escalation: Escalation::Safe },
+            NOW + 200,
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!((out_claim.held[0].to.as_str(), out_claim.held[0].leg), (TO, Some(0)), "claim settlement error must preserve original (A, leg 0)");
+    }
+
+    #[test]
+    fn provisional_move_blocks_dispatch_without_retargeting_or_dropping_and_stale_snapshot_never_mutates() {
+        let bypass_copy = "claude:bypass:copy";
+        let idle = board(vec![session(TO, Status::Idle), session(bypass_copy, Status::Idle)]);
+        let mut out = Outbox::default();
+        assert_eq!(out.hold(held("agent msg", NOW)), Holding::Held);
+        assert_eq!(out.hold(Held { id: "side-1".into(), by: By::Side, from: Some("s1".into()), ..held("side msg", NOW + 1) }), Holding::Held);
+
+        // Provisional move (terminal launch not yet succeeded): blocks dispatch, does NOT retarget
+        // side mail or drop agent mail.
+        let mut prov_origins = Origins::default();
+        prov_origins.record_provisional_move(TO, bypass_copy, NOW + 10, None);
+        assert!(!out.reconcile_with(&prov_origins, NOW + 15));
+        assert!(out.due_with(&prov_origins, &idle, NOW + 20).is_empty(), "provisional move must pause dispatch");
+        assert!(out.held.iter().all(|h| h.to == TO), "provisional move must not retarget side or drop agent mail");
+        assert!(out.take_dropped().is_empty());
+
+        // Rolling back origins (`forget`) restores normal delivery for both entries on `TO`.
+        let rolled_back = Origins::default();
+        assert_eq!(ids(&out.due_with(&rolled_back, &idle, NOW + 25)), ["agent msg@1800000000000", "side-1"]);
+        out.went_with(&rolled_back, "agent msg@1800000000000", Went::Waits, NOW + 26);
+        out.went_with(&rolled_back, "side-1", Went::Waits, NOW + 26);
+
+        // Stale snapshot `[A (0), B (1, esc=true)]` encountering fresh mail held at `(A, leg 2)`
+        // after `B -> A` must NOT fall back to leg 0 or drop the fresh mail.
+        let mut fresh_out = Outbox::default();
+        let mut full_origins = Origins::default();
+        full_origins.record_move_with(TO, bypass_copy, NOW + 5, None, Some(true));
+        full_origins.record_move_with(bypass_copy, TO, NOW + 10, None, Some(false));
+        assert_eq!(fresh_out.hold_with(&full_origins, held("fresh after return", NOW + 15)), Holding::Held);
+        assert_eq!(fresh_out.held[0].leg, Some(2));
+        let mut stale_origins = Origins::default();
+        stale_origins.record_move_with(TO, bypass_copy, NOW + 5, None, Some(true));
+        assert!(!fresh_out.reconcile_with(&stale_origins, NOW + 20), "stale snapshot must not mutate newer leg");
+        assert!(fresh_out.due_with(&stale_origins, &idle, NOW + 20).is_empty(), "stale snapshot must not dispatch");
+        assert_eq!(fresh_out.held.len(), 1);
+        assert_eq!((fresh_out.held[0].to.as_str(), fresh_out.held[0].leg), (TO, Some(2)));
+        assert!(fresh_out.take_dropped().is_empty());
+    }
+
+    #[test]
+    fn legacy_held_messages_json_migrates_deferred_to_and_deduplicates_with_new_entries() {
+        let mid_b = "claude:two:b";
+        let idle = board(vec![session(TO, Status::Idle), session(mid_b, Status::Idle)]);
+        let mut origins = Origins::default();
+        origins.record_move_with(TO, mid_b, NOW + 5, None, None);
+        origins.record_move_with(mid_b, TO, NOW + 10, None, Some(false));
+
+        // Literal JSON from the previous version: `deferredTo` present, no `leg` field.
+        let legacy_json = format!(
+            r#"[{{"id":"legacy-1","to":"{TO}","title":"Fix","by":"agent","from":"{FROM}","text":"pre-move note","at":{NOW},"deferredTo":"{mid_b}"}}]"#
+        );
+        let parsed: Vec<Held> = serde_json::from_str(&legacy_json).unwrap();
+        let mut migrated = Outbox::new_at_with(&origins, parsed, NOW + 20);
+        assert!(migrated.migrated);
+        assert_eq!(migrated.held[0].leg, Some(0), "deferredTo must pin migrated leg to leg 0 before A -> B -> A");
+        assert!(!migrated.reconcile_with(&origins, NOW + 25));
+        assert!(migrated.due_with(&origins, &idle, NOW + 25).is_empty(), "migrated deferred entry must NOT release after A -> B -> A");
+
+        // Without any move, a restored legacy entry (`leg: None`) migrates to `Some(0)` so it
+        // deduplicates and shares `MOST` with newly enqueued `Some(0)` entries.
+        let plain_legacy = format!(
+            r#"[{{"id":"legacy-2","to":"{TO}","title":"Fix","by":"agent","from":"{FROM}","text":"same note","at":{NOW}}}]"#
+        );
+        let parsed_plain: Vec<Held> = serde_json::from_str(&plain_legacy).unwrap();
+        let mut plain_out = Outbox::new_at_with(&Origins::default(), parsed_plain, NOW + 20);
+        assert_eq!(plain_out.held[0].leg, Some(0));
+        assert_eq!(plain_out.hold_with(&Origins::default(), held("same note", NOW + 30)), Holding::Already);
+        for n in 1..MOST {
+            assert_eq!(plain_out.hold_with(&Origins::default(), held(&format!("msg {n}"), NOW + 30 + n as i64)), Holding::Held);
+        }
+        assert_eq!(plain_out.hold_with(&Origins::default(), held("overflow", NOW + 100)), Holding::Full);
+    }
+
+    #[test]
+    fn stopped_recipient_blocks_second_message_retargeted_between_due_and_preparation() {
+        let safe_copy = "claude:two:safe";
+        let idle = board(vec![session(TO, Status::Idle), session(safe_copy, Status::Idle)]);
+        let mut origins = Origins::default();
+        let mut out = Outbox::default();
+        assert_eq!(out.hold_with(&origins, held("first", NOW)), Holding::Held);
+        assert_eq!(out.hold_with(&origins, held("second", NOW + 1)), Holding::Held);
+        // `due` selects both while both are addressed to `TO`.
+        let due = out.due_with(&origins, &idle, NOW + 100);
+        assert_eq!(due.len(), 2);
+        // Before preparation runs, a safe move `TO -> safe_copy` retargets both entries in `out`.
+        origins.record_move_with(TO, safe_copy, NOW + 110, None, Some(false));
+        assert!(out.reconcile_with(&origins, NOW + 110));
+        assert!(out.held.iter().all(|h| h.to == safe_copy));
+
+        let store = Mutex::new(out);
+        let mut delivered = Vec::new();
+        let sent_any = send_due_with(
+            &store,
+            due,
+            || Ok(origins.clone()),
+            || NOW + 120,
+            |_| Ok(()),
+            |h, _| {
+                delivered.push((h.id.clone(), h.to.clone()));
+                Went::Failed("temporary error".into())
+            },
+        );
+        assert!(!sent_any);
+        assert_eq!(delivered, vec![("first@1800000000000".to_string(), safe_copy.to_string())], "second message must NOT jump ahead of failed first message after safe retarget");
+        assert!(store.lock().unwrap().phases.is_empty());
+    }
+
+    #[test]
+    fn initial_hold_leg_rejects_missing_pre_send_origins_snapshot() {
+        let err = initial_hold_leg(Err(&anyhow::anyhow!("corrupt origins.json")), TO, "Fix").unwrap_err();
+        assert!(err.to_string().contains("before sending"), "{err:#}");
+        let mut origins = Origins::default();
+        origins.record_move_with(TO, "claude:two:b", NOW, None, Some(false));
+        origins.record_move_with("claude:two:b", TO, NOW + 1, None, Some(false));
+        assert_eq!(initial_hold_leg(Ok(&origins), TO, "Fix").unwrap(), 2);
     }
 }

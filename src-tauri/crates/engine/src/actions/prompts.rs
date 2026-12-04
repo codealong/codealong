@@ -248,6 +248,20 @@ enum HeldDispatch {
 /// held message onto a bypass-permissions copy, and a post-Escape timeout returns
 /// `QuestionDelivery::StillHeld` so the caller releases its claim and preserves the original
 /// outbox entry.
+fn map_exact_move_err(engine: &Handle, err: anyhow::Error) -> Result<QuestionDelivery, String> {
+    if err.is::<send::SessionMoved>() {
+        let escalates = |from: &str, copy: &str| {
+            let (b, archived) = engine.snapshot();
+            cfg().map_or(crate::engine::Escalation::Unknown, |c| crate::engine::escalates_permissions(&c, &b, &archived, from, copy))
+        };
+        if let crate::outbox::Went::Moved { from, copy, escalation } = crate::outbox::classify_send(Err(err), escalates) {
+            return Ok(QuestionDelivery::Moved { from, copy, escalation });
+        }
+        unreachable!();
+    }
+    Err(words(err))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn answer_question_with_message(
     engine: &Handle,
@@ -260,27 +274,44 @@ fn answer_question_with_message(
     sender: send::Sender,
     dispatch: HeldDispatch,
 ) -> Result<QuestionDelivery, String> {
+    let check_exact = || -> anyhow::Result<()> {
+        if let HeldDispatch::Claimed(leg) = dispatch {
+            let origins = crate::origins::current_checked()?;
+            send::ensure_not_moved_exact_from(&origins, &engine.board(), key, leg)?;
+        }
+        Ok(())
+    };
     if acp::hosts(key) {
-        match aside::answer_saying(engine, key, pending_id, formatted, &sender)? {
+        match aside::answer_saying(engine, key, pending_id, formatted, &sender, &check_exact)? {
             aside::AsideAnswer::Delivered(said) => return Ok(QuestionDelivery::Delivered(said)),
             aside::AsideAnswer::Uncertain(sent) => return Ok(QuestionDelivery::Uncertain(sent)),
+            aside::AsideAnswer::Moved { from, copy, escalation } => return Ok(QuestionDelivery::Moved { from, copy, escalation }),
             aside::AsideAnswer::Waits => return Ok(QuestionDelivery::Waits),
             aside::AsideAnswer::Stale => return Ok(QuestionDelivery::Stale),
             aside::AsideAnswer::Stopped => return Err("That session isn't running any more; nothing was sent.".into()),
             aside::AsideAnswer::NotAside => {}
         }
-        return match acp::answer_saying_instance(key, pending_id, expected_instance, formatted).map_err(words)? {
-            acp::SayingOutcome::Answered(said) => Ok(QuestionDelivery::Delivered(said)),
-            acp::SayingOutcome::Stale => Ok(QuestionDelivery::Stale),
-            acp::SayingOutcome::NotFreeText => Err("That form doesn't take a free-text message as its answer.".into()),
+        return match acp::answer_saying_instance_checked(key, pending_id, expected_instance, formatted, &check_exact) {
+            Ok(acp::SayingOutcome::Answered(said)) => Ok(QuestionDelivery::Delivered(said)),
+            Ok(acp::SayingOutcome::Stale) => Ok(QuestionDelivery::Stale),
+            Ok(acp::SayingOutcome::NotFreeText) => Err("That form doesn't take a free-text message as its answer.".into()),
+            Err(e) => map_exact_move_err(engine, e),
         };
     }
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
     let ctx = harness::Ctx { account: &account };
     let adapter = harness::adapter(s.harness);
-    if let Some(said) = adapter.deny_saying(&ctx, s, pending_id, formatted).map_err(words)? {
-        return Ok(QuestionDelivery::Delivered(said));
+    match send::at_the_box(key, || {
+        check_exact()?;
+        adapter.deny_saying(&ctx, s, pending_id, formatted)
+    }) {
+        Ok(Some(said)) => return Ok(QuestionDelivery::Delivered(said)),
+        Ok(None) => {}
+        Err(e) => return map_exact_move_err(engine, e),
+    }
+    if let Err(e) = check_exact() {
+        return map_exact_move_err(engine, e);
     }
     let stops_it = adapter.deny_stops(pending_id);
     let said = noting_deny(engine, c, key, stops_it, || adapter.answer(&ctx, s, pending_id, api::Answer::Deny)).map_err(words)?;

@@ -40,19 +40,33 @@ impl Escalation {
     }
 }
 
-fn confirmed_mode(s: &Session) -> Option<ModeKind> {
-    s.mode.as_ref().filter(|m| !m.expected).map(|m| m.kind)
+fn session_effective_skips(cfg: &Config, s: &Session) -> Option<bool> {
+    let adapter = harness::adapter(s.harness);
+    if let Some(acct) = cfg.accounts.iter().find(|a| a.name == s.account) {
+        return adapter.effective_skips_permissions(&harness::Ctx { account: acct }, s);
+    }
+    let fallback = AccountCfg {
+        name: s.account.clone(),
+        harness: s.harness.word().to_lowercase(),
+        home: String::new(),
+        command: None,
+        start: None,
+        acp: None,
+        monthly: None,
+        per_token: false,
+        usage_cap: None,
+        disabled: false,
+        chrome_profile: None,
+    };
+    adapter.effective_skips_permissions(&harness::Ctx { account: &fallback }, s)
 }
 
-fn is_confirmed_non_skipping(kind: ModeKind) -> bool {
-    matches!(kind, ModeKind::Plan | ModeKind::ReadOnly | ModeKind::Asks | ModeKind::Edits | ModeKind::Auto)
-}
-
-/// Evaluates whether moving `from -> copy` escalates permissions using affirmative confirmed
-/// evidence from the published `board`, `archived` sessions, and `cfg`. Unrecognized custom ACP
-/// modes (`ModeKind::Other`), unconfirmed predicted mode switches (`SessionMode::expected`), and
-/// unpublished destinations whose worktree settings aren't yet known return `Escalation::Unknown`
-/// rather than guessing `Safe`.
+/// Evaluates whether moving `from -> copy` escalates permissions using each harness's effective
+/// permission classification (`Adapter::effective_skips_permissions`) from the published `board`,
+/// `archived` sessions, and `cfg`. Unrecognized custom ACP modes (`ModeKind::Other`), unconfirmed
+/// predicted mode switches (`SessionMode::expected`), Codex `Plan` without rollout confirmation,
+/// and unpublished destinations without an unconditional launcher bypass flag return
+/// `Escalation::Unknown` rather than guessing from server CWD or overridable account defaults.
 pub(crate) fn escalates_permissions(
     cfg: &Config,
     board: &Board,
@@ -61,12 +75,7 @@ pub(crate) fn escalates_permissions(
     copy: &str,
 ) -> Escalation {
     let from_session = board.session(from).or_else(|| archived.get(from));
-    let from_acct = from_session.and_then(|(_, s)| cfg.accounts.iter().find(|a| a.name == s.account));
-    let from_skips = from_session.map(|(_, s)| {
-        confirmed_mode(s) == Some(ModeKind::Skips)
-            || from_acct.is_some_and(|acct| harness::adapter(s.harness).skips_permission_prompts(&harness::Ctx { account: acct }, s))
-    });
-    if from_skips == Some(true) {
+    if from_session.and_then(|(_, s)| session_effective_skips(cfg, s)) == Some(true) {
         return Escalation::Safe;
     }
 
@@ -76,16 +85,13 @@ pub(crate) fn escalates_permissions(
 
     let copy_skips: Option<bool> = if let Some((_, s)) = copy_session {
         let custom_acp = s.hosted && copy_acct.is_some_and(|acct| acct.acp.as_deref().is_some_and(|c| !c.trim().is_empty()));
-        if confirmed_mode(s) == Some(ModeKind::Skips)
-            || custom_acp
-            || copy_acct.is_some_and(|acct| harness::adapter(s.harness).skips_permission_prompts(&harness::Ctx { account: acct }, s))
-        {
+        if custom_acp {
             Some(true)
-        } else if confirmed_mode(s).is_some_and(is_confirmed_non_skipping) {
-            Some(false)
+        } else if let Some(verdict) = session_effective_skips(cfg, s) {
+            Some(verdict)
         } else if s.mode.is_some() {
-            // Either `ModeKind::Other` (unknown custom ACP mode) or `expected: true` (unconfirmed
-            // predicted switch): never record `Safe` without affirmative confirmation.
+            // Unrecognized `ModeKind::Other`, Codex `Plan` without rollout evidence, or
+            // `expected: true`: never guess `Safe`.
             None
         } else if let Some(acct) = copy_acct {
             let place = if s.hosted { crate::start::Place::Codealong } else { crate::start::Place::Terminal };
@@ -98,14 +104,13 @@ pub(crate) fn escalates_permissions(
             None
         }
     } else if let Some(dst_acct) = copy_acct {
-        // Destination is not yet published on the board, so we don't have its actual worktree
-        // folder (`move_to_folder` can launch in a different worktree with its own permission
-        // settings). Only report `Escalates` when the account itself skips unconditionally
-        // (custom ACP launcher or account-level bypass flags); otherwise keep `Unknown` until the
-        // destination appears on the board.
+        // Destination is not yet published on the board, so its actual worktree folder and
+        // worktree-level overrides aren't known. Only report `Escalates` for a custom ACP launcher
+        // or an unconditional CLI launcher flag (`unconditionally_skips_permissions`) — never read
+        // relative config files against server CWD or overridable account defaults.
         let place = if crate::acp::hosts(copy) { crate::start::Place::Codealong } else { crate::start::Place::Terminal };
         if (place == crate::start::Place::Codealong && dst_acct.acp.as_deref().is_some_and(|c| !c.trim().is_empty()))
-            || harness::of(dst_acct).is_some_and(|a| a.starts_skipping_permissions(dst_acct, std::path::Path::new(""), place))
+            || harness::of(dst_acct).is_some_and(|a| a.unconditionally_skips_permissions(dst_acct, place))
         {
             Some(true)
         } else {
@@ -318,5 +323,61 @@ mod tests {
             ..Board::default()
         });
         assert_eq!(escalates_permissions(&cfg, &board_without_b, &archived_with_b, &b.key, &c.key), Escalation::Safe);
+
+        // Codex effective permissions (Finding 2 & Finding 10):
+        // 1. Codex Plan mode over `danger-full-access` rollout -> Escalates (NOT Safe!).
+        // 2. Codex `workspace-write` + `never` ("Never ask", displayed as `ModeKind::Other`) -> Safe (NOT Unknown!).
+        // 3. Unpublished Codex destination with account-level `sandbox_mode = "danger-full-access"`
+        //    in config.toml (overridable by destination worktree) -> Unknown (NOT Escalates!).
+        let dir = crate::store::test_dir("handover-codex-perms");
+        let codex_home = dir.join("codex-home");
+        let sessions_dir = codex_home.join("sessions/2026/12/04");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        std::fs::write(codex_home.join("config.toml"), "sandbox_mode = \"danger-full-access\"\n").unwrap();
+        let plan_full_id = "019a0000-0000-7000-8000-000000000001";
+        let ws_never_id = "019a0000-0000-7000-8000-000000000002";
+        std::fs::write(
+            sessions_dir.join(format!("rollout-2026-12-04T00-00-00-{plan_full_id}.jsonl")),
+            "{\"type\":\"turn_context\",\"payload\":{\"collaboration_mode\":{\"mode\":\"plan\"},\"sandbox_policy\":{\"type\":\"danger-full-access\"},\"approval_policy\":\"never\"}}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            sessions_dir.join(format!("rollout-2026-12-04T00-00-00-{ws_never_id}.jsonl")),
+            "{\"type\":\"turn_context\",\"payload\":{\"sandbox_policy\":{\"type\":\"workspace-write\"},\"approval_policy\":\"never\"}}\n",
+        )
+        .unwrap();
+        cfg.accounts.push(crate::config::AccountCfg {
+            name: "cx".into(),
+            harness: "codex".into(),
+            home: codex_home.to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+        let cx_plan_full = Session {
+            mode: Some(SessionMode { kind: ModeKind::Plan, label: "Plan".into(), detail: String::new(), id: String::new(), expected: false }),
+            ..Session::new(Harness::Codex, "cx", plan_full_id)
+        };
+        let cx_ws_never = Session {
+            mode: Some(SessionMode { kind: ModeKind::Other, label: "Never ask".into(), detail: String::new(), id: String::new(), expected: false }),
+            ..Session::new(Harness::Codex, "cx", ws_never_id)
+        };
+        let cx_board = Board {
+            lanes: vec![crate::fixtures::lane("/r", vec![a.clone(), cx_plan_full.clone(), cx_ws_never.clone()])],
+            ..Board::default()
+        };
+        assert_eq!(escalates_permissions(&cfg, &cx_board, &empty_archived, &a.key, &cx_plan_full.key), Escalation::Escalates, "Codex Plan over danger-full-access must escalate");
+        assert_eq!(escalates_permissions(&cfg, &cx_board, &empty_archived, &a.key, &cx_ws_never.key), Escalation::Safe, "Codex workspace-write + never must classify Safe");
+        assert_eq!(
+            escalates_permissions(&cfg, &cx_board, &empty_archived, &a.key, "codex:cx:unpublished-worktree"),
+            Escalation::Unknown,
+            "unpublished Codex copy with account config.toml default (overridable by worktree) must stay Unknown"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

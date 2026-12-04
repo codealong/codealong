@@ -1253,6 +1253,11 @@ impl crate::harness::Adapter for Antigravity {
 
     fn acp_start_mode(&self, home: &Path) -> Option<String> { acp::start_mode(home) }
     fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool { acp::starts_skipping_permissions(account) }
+    fn unconditionally_skips_permissions(&self, account: &AccountCfg, _place: crate::start::Place) -> bool {
+        account.command.as_deref().is_some_and(|cmd| {
+            cmd.split_whitespace().any(|w| matches!(w, "--dangerously-skip-permissions" | "--yolo" | "always-proceed" | "--mode=always-proceed"))
+        })
+    }
 
     fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
     fn name_kept(&self) -> &'static str { "Antigravity keeps it with the conversation, for agy and the Antigravity app." }

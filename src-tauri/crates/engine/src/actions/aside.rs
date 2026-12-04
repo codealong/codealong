@@ -59,41 +59,71 @@ pub(super) enum AsideAnswer {
     /// Delivery may already have occurred (unconfirmed steer or failed `hosted.json` rollback):
     /// preserve the original warning and never retry or release a held claim.
     Uncertain(send::Sent),
+    /// The claimed held message's session moved before delivery could commit.
+    Moved {
+        from: String,
+        copy: String,
+        escalation: crate::engine::Escalation,
+    },
 }
 
 /// Answers an async aside question (`id`) with a message from a side conversation or held outbox
 /// entry (`formatted` carries its sender byline for both `acp::steer_aside` and the live-only
-/// `acp::send_live` fallback when the live turn has already settled), preserving `WaitsOnItsUser`,
-/// `DeliveryUncertain`, and `Sent::uncertain` for the caller.
-pub(super) fn answer_saying(engine: &Handle, key: &str, id: &str, formatted: &str, sender: &send::Sender) -> Result<AsideAnswer, String> {
+/// `acp::send_live` fallback when the live turn has already settled), revalidating `check_exact`
+/// inside `send::at_the_box(key)` immediately before both writes and preserving `WaitsOnItsUser`,
+/// `DeliveryUncertain`, `SessionMoved`, and `Sent::uncertain` for the caller.
+pub(super) fn answer_saying(
+    engine: &Handle,
+    key: &str,
+    id: &str,
+    formatted: &str,
+    sender: &send::Sender,
+    check_exact: &dyn Fn() -> anyhow::Result<()>,
+) -> Result<AsideAnswer, String> {
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+    let escalates = |from: &str, copy: &str| {
+        let (b, archived) = engine.snapshot();
+        crate::engine::escalates_permissions(&cfg, &b, &archived, from, copy)
+    };
     answer_saying_with(
         acp::pending(key).is_some(),
         || harness::adapter(s.harness).aside_reply(&harness::Ctx { account: &account }, s, id, None),
         || acp::is_live(key),
         formatted,
-        |text| acp::steer_aside(key, text),
-        |text| acp::send_live(&account, key, text, acp::QueueAuthor::from_sender(sender)),
+        check_exact,
+        &escalates,
+        |text| send::at_the_box(key, || { check_exact()?; acp::steer_aside(key, text) }),
+        |text| send::at_the_box(key, || { check_exact()?; acp::send_live(&account, key, text, acp::QueueAuthor::from_sender(sender)) }),
     )
 }
 
-fn classify_aside_delivery(res: anyhow::Result<Option<send::Sent>>) -> Result<Option<AsideAnswer>, String> {
+fn classify_aside_delivery(
+    res: anyhow::Result<Option<send::Sent>>,
+    escalates: &dyn Fn(&str, &str) -> crate::engine::Escalation,
+) -> Result<Option<AsideAnswer>, String> {
     match res {
         Ok(None) => Ok(None),
         Ok(Some(sent)) if sent.uncertain => Ok(Some(AsideAnswer::Uncertain(sent))),
         Ok(Some(sent)) => Ok(Some(AsideAnswer::Delivered(sent.message))),
         Err(e) if e.is::<send::WaitsOnItsUser>() => Ok(Some(AsideAnswer::Waits)),
         Err(e) if e.is::<send::DeliveryUncertain>() => Ok(Some(AsideAnswer::Uncertain(send::Sent { uncertain: true, ..send::sent(format!("{e:#}")) }))),
+        Err(e) if e.is::<send::SessionMoved>() => match crate::outbox::classify_send(Err(e), |f, c| escalates(f, c)) {
+            crate::outbox::Went::Moved { from, copy, escalation } => Ok(Some(AsideAnswer::Moved { from, copy, escalation })),
+            _ => unreachable!(),
+        },
         Err(e) => Err(words(e)),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn answer_saying_with(
     has_blocking_pending: bool,
     check_aside: impl FnOnce() -> Option<anyhow::Result<String>>,
     is_live: impl FnOnce() -> bool,
     formatted: &str,
+    check_exact: &dyn Fn() -> anyhow::Result<()>,
+    escalates: &dyn Fn(&str, &str) -> crate::engine::Escalation,
     steer: impl FnOnce(&str) -> anyhow::Result<Option<send::Sent>>,
     send_live: impl FnOnce(&str) -> anyhow::Result<Option<send::Sent>>,
 ) -> Result<AsideAnswer, String> {
@@ -106,11 +136,17 @@ fn answer_saying_with(
     if !is_live() {
         return Ok(AsideAnswer::Stopped);
     }
-    let expanded = crate::attachments::expand(formatted, crate::attachments::Style::Path);
-    if let Some(outcome) = classify_aside_delivery(steer(&expanded))? {
+    if let Some(outcome) = classify_aside_delivery(check_exact().map(|()| None), escalates)? {
         return Ok(outcome);
     }
-    match classify_aside_delivery(send_live(&expanded))? {
+    let expanded = crate::attachments::expand(formatted, crate::attachments::Style::Path);
+    if let Some(outcome) = classify_aside_delivery(steer(&expanded), escalates)? {
+        return Ok(outcome);
+    }
+    if let Some(outcome) = classify_aside_delivery(check_exact().map(|()| None), escalates)? {
+        return Ok(outcome);
+    }
+    match classify_aside_delivery(send_live(&expanded), escalates)? {
         Some(outcome) => Ok(outcome),
         None => Ok(AsideAnswer::Stopped),
     }
@@ -124,6 +160,8 @@ mod tests {
     fn stale_or_displaced_aside_question_does_not_steer_or_send() {
         let mut steered = false;
         let mut sent = false;
+        let ok_check = || Ok(());
+        let unknown_esc = |_: &str, _: &str| crate::engine::Escalation::Unknown;
         // Case 1: question A was replaced by question B between initial lookup and delivery:
         // `Codex::aside_reply` returns `Some(Err("It isn't asking that any more."))`.
         let out = answer_saying_with(
@@ -131,6 +169,8 @@ mod tests {
             || Some(Err(anyhow::anyhow!("It isn't asking that any more."))),
             || true,
             "Answer for A",
+            &ok_check,
+            &unknown_esc,
             |_| {
                 steered = true;
                 Ok(Some(send::sent("Steered.".into())))
@@ -152,6 +192,8 @@ mod tests {
             || Some(Ok("decline".into())),
             || true,
             "Answer for A",
+            &ok_check,
+            &unknown_esc,
             |_| {
                 steered = true;
                 Ok(Some(send::sent("Steered.".into())))
@@ -168,6 +210,8 @@ mod tests {
 
     #[test]
     fn stopped_hosted_adapter_is_not_reloaded_while_live_settled_turn_sends() {
+        let ok_check = || Ok(());
+        let unknown_esc = |_: &str, _: &str| crate::engine::Escalation::Unknown;
         // Case 1: hosted adapter already exited before check -> must stay stopped.
         let mut steered = false;
         let mut sent = false;
@@ -176,6 +220,8 @@ mod tests {
             || Some(Ok("decline".into())),
             || false,
             "Answer for A",
+            &ok_check,
+            &unknown_esc,
             |_| {
                 steered = true;
                 Ok(None)
@@ -196,6 +242,8 @@ mod tests {
             || Some(Ok("decline".into())),
             || true,
             "Answer for A",
+            &ok_check,
+            &unknown_esc,
             |_| Ok(None),
             |_| Ok(None),
         )
@@ -209,6 +257,8 @@ mod tests {
             || Some(Ok("decline".into())),
             || true,
             "Answer for A",
+            &ok_check,
+            &unknown_esc,
             |_| Ok(None),
             |text| {
                 sent_text = Some(text.to_string());
@@ -222,6 +272,8 @@ mod tests {
 
     #[test]
     fn aside_delivery_preserves_waits_delivery_uncertain_and_uncertain_steer() {
+        let ok_check = || Ok(());
+        let unknown_esc = |_: &str, _: &str| crate::engine::Escalation::Unknown;
         // Case 1: `steer_aside` returns `Sent { uncertain: true }` -> preserves uncertain flag and
         // original warning without falling back to `send_live`.
         let mut fallback_called = false;
@@ -230,6 +282,8 @@ mod tests {
             || Some(Ok("decline".into())),
             || true,
             "Answer",
+            &ok_check,
+            &unknown_esc,
             |_| Ok(Some(send::Sent { uncertain: true, ..send::sent("Steer timed out after write; check the session.".into()) })),
             |_| {
                 fallback_called = true;
@@ -250,6 +304,8 @@ mod tests {
             || Some(Ok("decline".into())),
             || true,
             "Answer",
+            &ok_check,
+            &unknown_esc,
             |_| Ok(None),
             |_| Err(anyhow::Error::new(send::WaitsOnItsUser { to: "codex:c:1".into(), title: "Fix".into(), agent: true })),
         )
@@ -263,6 +319,8 @@ mod tests {
             || Some(Ok("decline".into())),
             || true,
             "Answer",
+            &ok_check,
+            &unknown_esc,
             |_| Ok(None),
             |_| Err(anyhow::Error::new(send::DeliveryUncertain("hosted.json rollback failed".into()))),
         )
@@ -271,5 +329,75 @@ mod tests {
             rollback_err,
             AsideAnswer::Uncertain(send::Sent { uncertain: true, ..send::sent("hosted.json rollback failed".into()) }),
         );
+    }
+
+    #[test]
+    fn aside_revalidates_claimed_leg_before_steer_and_before_send_live() {
+        let unknown_esc = |_: &str, _: &str| crate::engine::Escalation::Unknown;
+        let moved_err = || -> anyhow::Result<()> {
+            Err(send::SessionMoved {
+                from: "codex:one:a".into(),
+                to: "codex:bypass:b".into(),
+                message: "moved".into(),
+                escalates: Some(true),
+            }
+            .into())
+        };
+
+        // Case 1: round-trip / move detected before `steer` -> returns `Moved` without steering or sending.
+        let mut steered = false;
+        let mut sent = false;
+        let before_steer = answer_saying_with(
+            false,
+            || Some(Ok("decline".into())),
+            || true,
+            "Held answer",
+            &moved_err,
+            &unknown_esc,
+            |_| {
+                steered = true;
+                Ok(Some(send::sent("Steered".into())))
+            },
+            |_| {
+                sent = true;
+                Ok(Some(send::sent("Sent".into())))
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            before_steer,
+            AsideAnswer::Moved { from: "codex:one:a".into(), copy: "codex:bypass:b".into(), escalation: crate::engine::Escalation::Escalates }
+        );
+        assert!(!steered && !sent);
+
+        // Case 2: first check passes, `steer` returns `Ok(None)`, move completes before `send_live`
+        // -> second check rejects with `Moved` without calling `send_live`.
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        let check_on_second = || -> anyhow::Result<()> {
+            if checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                Ok(())
+            } else {
+                moved_err()
+            }
+        };
+        let before_live = answer_saying_with(
+            false,
+            || Some(Ok("decline".into())),
+            || true,
+            "Held answer",
+            &check_on_second,
+            &unknown_esc,
+            |_| Ok(None),
+            |_| {
+                sent = true;
+                Ok(Some(send::sent("Sent".into())))
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            before_live,
+            AsideAnswer::Moved { from: "codex:one:a".into(), copy: "codex:bypass:b".into(), escalation: crate::engine::Escalation::Escalates }
+        );
+        assert!(!sent, "must not call send_live after move detected between steer and send_live");
     }
 }

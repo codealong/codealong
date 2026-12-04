@@ -857,8 +857,9 @@ struct Persist {
     moved_ids: HashMap<String, std::collections::HashSet<String>>,
 }
 
+static PERSIST: OnceLock<Mutex<Persist>> = OnceLock::new();
+
 fn persist() -> std::sync::MutexGuard<'static, Persist> {
-    static PERSIST: OnceLock<Mutex<Persist>> = OnceLock::new();
     PERSIST.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -2347,8 +2348,8 @@ mod tests {
         let mut origins = crate::origins::Store::default();
         origins.chains.push(crate::origins::MoveChain {
             legs: vec![
-                crate::origins::MoveLeg { key: old_key.into(), at: 1, seen_through: None, escalates: None },
-                crate::origins::MoveLeg { key: new_key.into(), at: 2, seen_through: None, escalates: None },
+                crate::origins::MoveLeg { key: old_key.into(), at: 1, seen_through: None, escalates: None, provisional: false },
+                crate::origins::MoveLeg { key: new_key.into(), at: 2, seen_through: None, escalates: None, provisional: false },
             ],
         });
         let (target, _) = crate::send::resolve_moved_target(&origins, &board, old_key, &sender).unwrap();
@@ -2545,21 +2546,18 @@ mod tests {
             },
         )
         .unwrap();
-        let (follow_done_tx, follow_done_rx) = std::sync::mpsc::channel();
         let (follow_handle_tx, follow_handle_rx) = std::sync::mpsc::channel();
         let follow_path = path.clone();
         forget_with_path_hook(&path, race_old, &race_side.id, || {
-            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            // Directly prove `persist()` is held across ownership verification and cleanup (no
+            // wall-clock sleep or timeout), so `follow_with_path` cannot slip in between.
+            assert!(
+                PERSIST.get().expect("persist initialized").try_lock().is_err(),
+                "persist() must remain locked between ownership check and cleanup"
+            );
             let h = std::thread::spawn(move || {
-                started_tx.send(()).unwrap();
                 follow_with_path(race_old, race_new, Some(&follow_path));
-                let _ = follow_done_tx.send(());
             });
-            started_rx.recv().unwrap();
-            // If `persist()` had been released before cleanup, `follow_with_path` would complete
-            // right here and move the closing copy + disk record to `race_new` before cleanup ran.
-            let slipped_in = follow_done_rx.recv_timeout(Duration::from_millis(50)).is_ok();
-            assert!(!slipped_in, "follow_with_path must wait on persist() until forget completes its cleanup");
             follow_handle_tx.send(h).unwrap();
         })
         .unwrap();
