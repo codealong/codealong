@@ -31,7 +31,7 @@ pub(super) use recovered::{
 };
 #[cfg(test)]
 pub(super) use recovered::{
-    flush_deferred_idle_dispatches_with, pending_idle_dispatch_keys, set_after_cold_idle_dequeue_hook, take_over_recovered_queues_with,
+    flush_deferred_idle_dispatches_with, pending_idle_dispatch_keys, set_after_cold_idle_dequeue_hook, set_after_idle_recheck_eval_hook, take_over_recovered_queues_with,
 };
 
 use super::{client_capabilities, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, State, TurnMark, HANDING_OVER};
@@ -12644,5 +12644,427 @@ done
             state().sessions[&key].returned
         );
         super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #514 review #7: A permission withdrawal arriving after `on_close_finished` evaluates a
+    /// blocker and before `schedule_idle_recheck` removes the active key must schedule a second
+    /// pass rather than dropping the wake and stranding the parked prompt.
+    #[test]
+    fn idle_recheck_withdrawal_after_eval_before_removal_triggers_second_pass_and_dispatches() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-recheck-wake-while-active";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("recheck-active.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let follow = queue::make_as(crate::send::by_codealong("Follow-up woken on second pass"), Some(super::super::QueueAuthor::Codealong));
+        let mut h = Hosted {
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            dispatch_idle: true,
+            queue: vec![follow],
+            permissions: vec![super::super::Permission {
+                rpc: json!(86),
+                tool_call: "tc-86".into(),
+                label: "Approve".into(),
+                input: None,
+                options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                plan: false,
+                answering: false,
+                asked_at: 1000,
+                form: None,
+            }],
+            ..Default::default()
+        };
+        park_waiting_idle_dispatch_locked(&key, &mut h, None);
+        state().sessions.insert(key.clone(), h);
+
+        // Hook runs AFTER pass #1's `on_close_finished` saw the permission open and BEFORE the
+        // worker removes `key` from `active`: withdrawing the permission must re-arm a second pass!
+        let ag_hook = ag.clone();
+        set_after_idle_recheck_eval_hook(
+            key.clone(),
+            Some(Box::new(move || {
+                super::super::permissions::on_withdrawn(acct, &ag_hook.client, &json!(86));
+            })),
+        );
+
+        schedule_idle_recheck(key.clone());
+        super::super::tests::wait_until("second recheck pass dispatched parked prompt", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Follow-up woken on second pass"))
+        });
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #514 review #8: Withdrawing a permission while `h.loading > 0` (pickup in progress) must
+    /// leave `h.close_after_turn` pending instead of clearing it early, so `Loading::drop` still
+    /// runs `session/close` once pickup finishes.
+    #[test]
+    fn withdrawing_permission_during_pickup_preserves_close_after_turn_until_loading_drops() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-close-preserved-during-loading";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("close-loading.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/close"'*) printf 'CLOSE\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "close": {} } });
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                loading: 1,
+                close_after_turn: true,
+                permissions: vec![super::super::Permission {
+                    rpc: json!(87),
+                    tool_call: "tc-87".into(),
+                    label: "Approve".into(),
+                    input: None,
+                    options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                    plan: false,
+                    answering: false,
+                    asked_at: 1000,
+                    form: None,
+                }],
+                ..Default::default()
+            },
+        );
+        let loading_guard = super::super::Loading::new(&key);
+
+        // Withdrawing permission while `h.loading == 1` must keep `close_after_turn == true` and not close yet.
+        super::super::permissions::on_withdrawn(acct, &ag.client, &json!(87));
+        on_close_finished(&key);
+        assert!(state().sessions[&key].close_after_turn, "on_close_finished must preserve close_after_turn while loading > 0");
+        assert!(!log.exists(), "must not close while pickup is still loading");
+
+        // Dropping `Loading` completes pickup and runs the deferred `session/close` once.
+        drop(loading_guard);
+        super::super::tests::wait_until("deferred close ran on Loading::drop", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|s| s.contains("CLOSE"))
+        });
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #514 review #12: Panic retry budget is bounded per key, NOT across the whole worker
+    /// chain: when A panics twice (exhausts its budget) and B panics once, B's retry AND healthy C
+    /// still complete without any external wake.
+    #[test]
+    fn idle_recheck_bounds_panic_retries_per_key_so_later_keys_still_drain_without_external_wake() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-recheck-per-key-budget";
+        let dir = crate::store::test_dir(acct);
+        let key_a = super::super::key_of(Harness::Antigravity, acct, "s-a");
+        let key_b = super::super::key_of(Harness::Antigravity, acct, "s-b");
+        let key_c = super::super::key_of(Harness::Antigravity, acct, "s-c");
+
+        let log = dir.join("per-key-budget.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        for (k, id, text) in [
+            (&key_b, "s-b", "Prompt B succeeds on retry"),
+            (&key_c, "s-c", "Prompt C succeeds cleanly"),
+        ] {
+            let msg = queue::make_as(crate::send::by_codealong(text), Some(super::super::QueueAuthor::Codealong));
+            let mut h = Hosted {
+                account: acct.into(),
+                id: id.into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                dispatch_idle: true,
+                queue: vec![msg],
+                ..Default::default()
+            };
+            park_waiting_idle_dispatch_locked(k, &mut h, None);
+            state().sessions.insert(k.clone(), h);
+        }
+
+        // Gate key_a's first attempt until B and C are also queued, then panic A twice (re-arming
+        // A's panic hook once on attempt 1) and panic B once (no re-arm -> attempt 2 succeeds).
+        let (a_entered_tx, a_entered_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        let a_hits = Arc::new(AtomicUsize::new(0));
+        let a_hits_1 = Arc::clone(&a_hits);
+        let ka_retry = key_a.clone();
+        recovered::set_on_idle_recheck_hook(
+            key_a.clone(),
+            Some(Box::new(move || {
+                let _ = a_entered_tx.send(());
+                let _ = go_rx.recv_timeout(Duration::from_secs(5));
+                a_hits_1.fetch_add(1, Ordering::SeqCst);
+                let a_hits_2 = Arc::clone(&a_hits_1);
+                recovered::set_on_idle_recheck_hook(
+                    ka_retry,
+                    Some(Box::new(move || {
+                        a_hits_2.fetch_add(1, Ordering::SeqCst);
+                        panic!("simulated second panic on key A");
+                    })),
+                );
+                panic!("simulated first panic on key A");
+            })),
+        );
+        let b_hits = Arc::new(AtomicUsize::new(0));
+        let b_hits_1 = Arc::clone(&b_hits);
+        recovered::set_on_idle_recheck_hook(
+            key_b.clone(),
+            Some(Box::new(move || {
+                b_hits_1.fetch_add(1, Ordering::SeqCst);
+                panic!("simulated first panic on key B");
+            })),
+        );
+
+        schedule_idle_recheck(key_a.clone());
+        a_entered_rx.recv_timeout(Duration::from_secs(5)).expect("worker entered key A");
+        schedule_idle_recheck(key_b.clone());
+        schedule_idle_recheck(key_c.clone());
+        let _ = go_tx.send(());
+
+        // Without any external wake, A exhausts its 2 attempts, B retries and delivers, and C delivers!
+        super::super::tests::wait_until("B retry and healthy C both delivered", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Prompt B succeeds on retry") && s.contains("Prompt C succeeds cleanly"))
+        });
+        assert_eq!(a_hits.load(Ordering::SeqCst), 2, "key A must run initial attempt + 1 retry");
+        assert_eq!(b_hits.load(Ordering::SeqCst), 1, "key B panicked once before succeeding on retry");
+        drop(ag);
+        state().sessions.remove(&key_b);
+        state().sessions.remove(&key_c);
+        super::super::tests::cleanup_session(acct, &key_a, &dir);
+    }
+
+    /// PR #514 review #13: Answering an out-of-turn permission while a direct prompt is running
+    /// removes the permission and sets `autonomous_busy`/`autonomous_at`. Handover and takeover
+    /// must restore both fields on the running session so its queued successor stays parked until
+    /// a fresh `Idle` scan clears `autonomous_busy`.
+    #[test]
+    fn handover_preserves_autonomous_busy_after_answering_out_of_turn_permission_during_direct_prompt() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-handover-running-auto-busy";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("running-auto.log");
+        let saw_prompt = dir.join("saw_prompt");
+        let prompt_gate = dir.join("prompt.gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            if [ ! -f '{saw}' ]; then
+                : > '{saw}'
+                (
+                    while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+                ) &
+            else
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            fi
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw = saw_prompt.display(),
+            gate = prompt_gate.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let mut h = Hosted {
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            ..Default::default()
+        };
+        h.permissions.push(super::super::Permission {
+            rpc: json!(88),
+            tool_call: "tc-auto-88".into(),
+            label: "Autonomous approval".into(),
+            input: None,
+            options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+            plan: false,
+            answering: false,
+            asked_at: 1000,
+            form: None,
+        });
+        h.permission_owners.insert(1000, None);
+        state().sessions.insert(key.clone(), h);
+
+        // Direct user prompt starts while `tc-auto-88` is open; then queue a follow-up prompt.
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        assert!(super::super::send(&a_cfg, &key, "Direct turn 1", None).unwrap().queued.is_none());
+        super::super::tests::wait_until("direct turn 1 in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
+        assert!(super::super::send(&a_cfg, &key, "Queued successor waits for idle", None).unwrap().queued.is_some());
+
+        // Answer the out-of-turn permission before handover -> permission removed, `autonomous_busy` set!
+        let perm_id = super::super::permissions::pending(&key).expect("autonomous permission pending").id;
+        super::super::permissions::answer(&key, &perm_id, codealong_peer::api::Answer::Allow).unwrap();
+        let auto_at = {
+            let h = &state().sessions[&key];
+            assert!(h.permissions.is_empty());
+            assert!(h.autonomous_busy && h.autonomous_at > 0);
+            h.autonomous_at
+        };
+
+        // Hand over and take over: `autonomous_busy` and `autonomous_at` must survive on the running session.
+        let (handed, _recovered) = hand_over_with(|a| a == acct);
+        assert!(handed[0].sessions[0].autonomous_busy);
+        assert_eq!(handed[0].sessions[0].autonomous_at, auto_at);
+        state().sessions.remove(&key);
+        take_over_with_grace(handed, false, Duration::from_secs(60));
+        {
+            let h = &state().sessions[&key];
+            assert!(h.autonomous_busy, "take_over must restore autonomous_busy on running session");
+            assert_eq!(h.autonomous_at, auto_at, "take_over must restore autonomous_at on running session");
+        }
+
+        // Let the resumed direct prompt settle -> successor MUST stay parked while `autonomous_busy` is true!
+        std::fs::write(&prompt_gate, "go").unwrap();
+        super::super::tests::wait_until("resumed direct turn settled", 5, || !state().sessions[&key].running);
+        std::thread::sleep(Duration::from_millis(80));
+        let mid_log = std::fs::read_to_string(&log).unwrap();
+        assert!(!mid_log.contains("Queued successor waits for idle"), "successor must stay parked while autonomous_busy: {mid_log}");
+
+        // Fresh Idle scan clears `autonomous_busy` and dispatches the queued successor once.
+        let fresh = auto_at + 5000;
+        let mut idle_sess = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: true,
+            status: crate::model::Status::Idle,
+            title: "s1".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut idle_sess, fresh, fresh);
+        super::super::tests::wait_until("successor delivered after fresh Idle", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Queued successor waits for idle"))
+        });
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #514 review #15: Deferred `finish_close` is dispatched off the single `schedule_idle_recheck`
+    /// worker so a second session's permission withdrawal resumes immediately even while the first
+    /// adapter's `session/close` RPC reply is still held.
+    #[test]
+    fn deferred_close_runs_off_recheck_worker_so_other_session_resumes_while_close_is_held() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct1 = "test-514-off-worker-close-1";
+        let acct2 = "test-514-off-worker-close-2";
+        let dir1 = crate::store::test_dir(acct1);
+        let dir2 = crate::store::test_dir(acct2);
+        let key1 = super::super::key_of(Harness::Antigravity, acct1, "s1");
+        let key2 = super::super::key_of(Harness::Antigravity, acct2, "s2");
+
+        let saw_close1 = dir1.join("saw_close1");
+        let close1_gate = dir1.join("close1.gate");
+        let script1 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/close"'*) : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}") & ;; esac; done"#,
+            saw_close1.display(),
+            close1_gate.display(),
+        );
+        let log2 = dir2.join("s2.log");
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log2.display(),
+        );
+        let ag1 = super::super::tests::stand_in(acct1, &script1, &dir1);
+        *ag1.caps.lock().unwrap() = json!({ "sessionCapabilities": { "close": {} } });
+        let ag2 = super::super::tests::stand_in(acct2, &script2, &dir2);
+
+        state().sessions.insert(
+            key1.clone(),
+            Hosted {
+                account: acct1.into(),
+                id: "s1".into(),
+                cwd: dir1.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                close_after_turn: true,
+                permissions: vec![super::super::Permission {
+                    rpc: json!(89),
+                    tool_call: "tc-89".into(),
+                    label: "Approve".into(),
+                    input: None,
+                    options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                    plan: false,
+                    answering: false,
+                    asked_at: 1000,
+                    form: None,
+                }],
+                ..Default::default()
+            },
+        );
+        let msg2 = queue::make_as(crate::send::by_codealong("Session 2 resumes while session 1 closes"), Some(super::super::QueueAuthor::Codealong));
+        let mut h2 = Hosted {
+            account: acct2.into(),
+            id: "s2".into(),
+            cwd: dir2.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            dispatch_idle: true,
+            queue: vec![msg2],
+            permissions: vec![super::super::Permission {
+                rpc: json!(90),
+                tool_call: "tc-90".into(),
+                label: "Approve".into(),
+                input: None,
+                options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                plan: false,
+                answering: false,
+                asked_at: 1000,
+                form: None,
+            }],
+            ..Default::default()
+        };
+        park_waiting_idle_dispatch_locked(&key2, &mut h2, None);
+        state().sessions.insert(key2.clone(), h2);
+
+        // Withdraw session 1's permission -> claims `session/close` and holds on `close1_gate`.
+        super::super::permissions::on_withdrawn(acct1, &ag1.client, &json!(89));
+        super::super::tests::wait_until("session 1 close RPC in flight", 5, || saw_close1.exists());
+
+        // Withdraw session 2's permission while session 1's close is STILL held -> session 2 MUST deliver!
+        super::super::permissions::on_withdrawn(acct2, &ag2.client, &json!(90));
+        super::super::tests::wait_until("session 2 resumed while session 1 close held", 5, || {
+            !state().sessions[&key2].running && std::fs::read_to_string(&log2).is_ok_and(|s| s.contains("Session 2 resumes while session 1 closes"))
+        });
+
+        // Now release session 1's close gate cleanly.
+        std::fs::write(&close1_gate, "go").unwrap();
+        super::super::tests::wait_until("session 1 finished closing", 5, || !state().sessions[&key1].teardown.is_active());
+        drop((ag1, ag2));
+        super::super::tests::cleanup_session(acct1, &key1, &dir1);
+        super::super::tests::cleanup_session(acct2, &key2, &dir2);
     }
 }

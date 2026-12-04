@@ -2,12 +2,17 @@
 //! offers, tuning a session at start or adoption, and switching options live or queued mid-turn.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+mod owner;
+pub(in crate::acp) use owner::{
+    merge_into_hosted, on_options_notification, publish_load_options, ConfigOwner, ConfigOwnerGuard, OptionSlots, SlotSeq, SwitchGate, SwitchSlotKind,
+};
+use owner::GateOutcome;
 
 use super::modelless::{listed_again_for, lists_no_model};
 use super::{agent, alive, current, in_app, load, notify, resume_cwd, retire_if_stale, set, state, Agent, AgentLease, Change, Loading, REQUEST_TIMEOUT};
@@ -89,204 +94,10 @@ impl AfterPromptSwitch {
     }
 }
 
-/// Single per-`Hosted`-instance owner for config-option generations, wire-write ordering, and
-/// live-instance identity:
-/// - `alive`: flipped to `false` when `Hosted` is released, removed, or replaced so delayed
-///   writes or replies from an old instance never touch a re-adopted session sharing the same key.
-/// - `model_gen` / `effort_gen`: latest validated generation per slot (compound `<model>-<level>`
-///   selections reserve both slots they write).
-/// - `write_seq`: monotonic wire-write sequence stamped inside `ag.request_if`'s `wanted()`
-///   closure under the adapter's stdin writer lock across model, effort, mode, rollback, and
-///   modelless refresh writes so `h.options` always converges to the last RPC actually written.
-#[derive(Debug)]
-pub(super) struct ConfigOwner {
-    alive: AtomicBool,
-    next_gen: AtomicU64,
-    model_gen: AtomicU64,
-    effort_gen: AtomicU64,
-    mode_gen: AtomicU64,
-    write_seq: AtomicU64,
-}
-
-impl Default for ConfigOwner {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ConfigOwner {
-    pub(super) fn new() -> Self {
-        Self {
-            alive: AtomicBool::new(true),
-            next_gen: AtomicU64::new(0),
-            model_gen: AtomicU64::new(0),
-            effort_gen: AtomicU64::new(0),
-            mode_gen: AtomicU64::new(0),
-            write_seq: AtomicU64::new(0),
-        }
-    }
-
-    pub(super) fn invalidate(&self) {
-        self.alive.store(false, Ordering::SeqCst);
-    }
-
-    pub(super) fn is_alive(&self) -> bool {
-        self.alive.load(Ordering::SeqCst)
-    }
-
-    fn next_id(&self) -> u64 {
-        self.next_gen.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
-    pub(super) fn mode_gen(&self) -> u64 {
-        self.mode_gen.load(Ordering::SeqCst)
-    }
-
-    pub(super) fn bump_mode_gen(&self) -> u64 {
-        let g = self.next_id();
-        self.mode_gen.store(g, Ordering::SeqCst);
-        g
-    }
-
-    /// Advances the owner's write sequence (and `mode_gen` when a mode/config notification changes
-    /// mode) so an earlier in-flight RPC reply can never overwrite a later adapter notification.
-    pub(super) fn advance_for_notification(&self, bumps_mode: bool) -> u64 {
-        if bumps_mode {
-            self.bump_mode_gen();
-        }
-        self.next_write_seq()
-    }
-
-    pub(super) fn reserve(&self, is_model: bool, also_effort: bool) -> u64 {
-        let g = self.next_id();
-        if is_model {
-            self.model_gen.store(g, Ordering::SeqCst);
-            if also_effort {
-                self.effort_gen.store(g, Ordering::SeqCst);
-            }
-        } else {
-            self.effort_gen.store(g, Ordering::SeqCst);
-        }
-        g
-    }
-
-    pub(super) fn is_current(&self, is_model: bool, gen: u64) -> bool {
-        let cur = if is_model { self.model_gen.load(Ordering::SeqCst) } else { self.effort_gen.load(Ordering::SeqCst) };
-        cur == gen
-    }
-
-    fn is_current_compound_level(&self, gen: u64) -> bool {
-        self.model_gen.load(Ordering::SeqCst) == gen && self.effort_gen.load(Ordering::SeqCst) <= gen
-    }
-
-    fn stamp_compound_effort(&self, gen: u64) {
-        self.effort_gen.fetch_max(gen, Ordering::SeqCst);
-    }
-
-    pub(super) fn next_write_seq(&self) -> u64 {
-        self.write_seq.fetch_add(1, Ordering::SeqCst) + 1
-    }
-}
-
-/// Owns a `Hosted` session's `ConfigOwner` lifetime: dropping `Hosted` (via `release`, removal,
-/// or handover replacement) automatically invalidates `alive = false`.
-#[derive(Debug)]
-pub(super) struct ConfigOwnerGuard(pub(super) Arc<ConfigOwner>);
-
-impl Default for ConfigOwnerGuard {
-    fn default() -> Self {
-        Self(Arc::new(ConfigOwner::new()))
-    }
-}
-
-/// Cloned `Hosted` snapshots receive a fresh inert owner so dropping a snapshot never invalidates
-/// the live hosted session's `ConfigOwner`.
-impl Clone for ConfigOwnerGuard {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl Drop for ConfigOwnerGuard {
-    fn drop(&mut self) {
-        self.0.invalidate();
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum SwitchSlotKind {
-    Model,
-    Effort,
-    CompoundLevel,
-    ModeRefresh,
-}
-
-pub(super) enum SwitchGate<'a> {
-    None,
-    Turn(&'a super::Claim, &'a ConfigOwner, u64),
-    Mode(&'a ConfigOwner),
-    Idle { owner: &'a ConfigOwner, gen: u64, snap_mode_gen: u64 },
-}
-
-impl SwitchGate<'_> {
-    fn owner(&self) -> Option<&ConfigOwner> {
-        match self {
-            Self::None => None,
-            Self::Turn(_, owner, _) | Self::Mode(owner) | Self::Idle { owner, .. } => Some(owner),
-        }
-    }
-
-    fn precheck(&self, key: &str, slot: SwitchSlotKind) -> bool {
-        match self {
-            Self::None => true,
-            Self::Turn(t, owner, snap_mode_gen) => {
-                owner.is_alive()
-                    && owns_turn(key, t)
-                    && (!matches!(slot, SwitchSlotKind::ModeRefresh) || owner.mode_gen() == *snap_mode_gen)
-            }
-            Self::Mode(owner) => owner.is_alive(),
-            Self::Idle { owner, gen, snap_mode_gen } => {
-                owner.is_alive()
-                    && match slot {
-                        SwitchSlotKind::Model => owner.is_current(true, *gen),
-                        SwitchSlotKind::Effort => owner.is_current(false, *gen),
-                        SwitchSlotKind::CompoundLevel => owner.is_current_compound_level(*gen),
-                        SwitchSlotKind::ModeRefresh => owner.is_current(true, *gen) && owner.mode_gen() == *snap_mode_gen,
-                    }
-            }
-        }
-    }
-
-    fn claim_write_seq(&self, slot: SwitchSlotKind) -> Option<u64> {
-        match self {
-            Self::None => Some(0),
-            Self::Turn(t, owner, snap_mode_gen) => {
-                let mode_ok = !matches!(slot, SwitchSlotKind::ModeRefresh) || owner.mode_gen() == *snap_mode_gen;
-                (owner.is_alive() && !t.stopped() && mode_ok).then(|| owner.next_write_seq())
-            }
-            Self::Mode(owner) => owner.is_alive().then(|| owner.next_write_seq()),
-            Self::Idle { owner, gen, snap_mode_gen } => {
-                let ok = owner.is_alive()
-                    && match slot {
-                        SwitchSlotKind::Model => owner.is_current(true, *gen),
-                        SwitchSlotKind::Effort => owner.is_current(false, *gen),
-                        SwitchSlotKind::CompoundLevel => {
-                            let cur = owner.is_current_compound_level(*gen);
-                            if cur {
-                                owner.stamp_compound_effort(*gen);
-                            }
-                            cur
-                        }
-                        SwitchSlotKind::ModeRefresh => owner.is_current(true, *gen) && owner.mode_gen() == *snap_mode_gen,
-                    };
-                ok.then(|| owner.next_write_seq())
-            }
-        }
-    }
-}
-
 pub(super) enum ConfigApply {
     Applied(Value, u64),
+    /// A mode change is in flight or completed after our snapshot while we still own the turn/slot.
+    ModeStale,
     Stale,
 }
 
@@ -301,6 +112,8 @@ pub(super) enum ModelApply {
     /// Target model/level was not offered; carries confirmed `(options, seq)` (rollback state if
     /// rollback succeeded, else confirmed base model state if rollback failed).
     NotOffered(Option<(Value, u64)>),
+    /// Modelless refresh hit a concurrent/newer mode change while caller still owns the turn/slot.
+    ModeStale,
     Stale,
 }
 
@@ -316,15 +129,20 @@ fn is_compound_model(options: &Value, model: &str) -> bool {
 }
 
 pub(super) fn set_model_for(ag: &Agent, key: &str, id: &str, options: Value, model: &str, gate: &SwitchGate<'_>) -> Result<ModelApply> {
-    if !gate.precheck(key, SwitchSlotKind::Model) {
-        return Ok(ModelApply::Stale);
+    match gate.precheck(key, SwitchSlotKind::Model) {
+        GateOutcome::Allow(_) => {}
+        GateOutcome::ModeStale => return Ok(ModelApply::ModeStale),
+        GateOutcome::Lost => return Ok(ModelApply::Stale),
     }
-    let ConfigApply::Applied(options, _) = listed_again_for(ag, key, id, options, gate) else {
-        return Ok(ModelApply::Stale);
+    let options = match listed_again_for(ag, key, id, options, gate) {
+        ConfigApply::Applied(v, _) => v,
+        ConfigApply::ModeStale => return Ok(ModelApply::ModeStale),
+        ConfigApply::Stale => return Ok(ModelApply::Stale),
     };
     if let Some(config_id) = offered_option(&options, "model", model) {
         return Ok(match set_config_for(ag, key, id, options, &config_id, model, gate, SwitchSlotKind::Model)? {
             ConfigApply::Applied(v, seq) => ModelApply::Applied(v, seq),
+            ConfigApply::ModeStale => ModelApply::ModeStale,
             ConfigApply::Stale => ModelApply::Stale,
         });
     }
@@ -335,6 +153,7 @@ pub(super) fn set_model_for(ag: &Agent, key: &str, id: &str, options: Value, mod
     let (mut next, mut base_seq) = if changed {
         match set_config_for(ag, key, id, options, &config_id, base, gate, SwitchSlotKind::Model)? {
             ConfigApply::Applied(v, seq) => (v, seq),
+            ConfigApply::ModeStale => return Ok(ModelApply::ModeStale),
             ConfigApply::Stale => return Ok(ModelApply::Stale),
         }
     } else {
@@ -346,7 +165,7 @@ pub(super) fn set_model_for(ag: &Agent, key: &str, id: &str, options: Value, mod
     if let Some(level_id) = offered_option(&next, "thought_level", level) {
         return match set_config_for(ag, key, id, next.clone(), &level_id, level, gate, SwitchSlotKind::CompoundLevel) {
             Ok(ConfigApply::Applied(v, seq)) => Ok(ModelApply::Applied(v, base_seq.max(seq))),
-            Ok(ConfigApply::Stale) => Ok(if changed { ModelApply::PartialBase(next, base_seq) } else { ModelApply::Stale }),
+            Ok(ConfigApply::Stale | ConfigApply::ModeStale) => Ok(if changed { ModelApply::PartialBase(next, base_seq) } else { ModelApply::Stale }),
             Err(e) => {
                 if changed {
                     Ok(ModelApply::PartialErr(e, next, base_seq))
@@ -378,7 +197,7 @@ pub(super) fn set_model(ag: &Agent, id: &str, options: Value, model: &str) -> Re
     match set_model_for(ag, "", id, options, model, &SwitchGate::None)? {
         ModelApply::Applied(v, _) | ModelApply::PartialBase(v, _) => Ok(Some(v)),
         ModelApply::PartialErr(e, _, _) => Err(e),
-        ModelApply::NotOffered(_) | ModelApply::Stale => Ok(None),
+        ModelApply::NotOffered(_) | ModelApply::Stale | ModelApply::ModeStale => Ok(None),
     }
 }
 
@@ -395,21 +214,28 @@ pub(super) fn set_config_for(
     let params = json!({ "sessionId": id, "configId": config_id, "value": value });
     let (got, stamped) = match gate {
         SwitchGate::None => (ag.request("session/set_config_option", params, Some(REQUEST_TIMEOUT))?, 0),
-        SwitchGate::Turn(..) | SwitchGate::Mode(_) | SwitchGate::Idle { .. } => {
-            if !gate.precheck(key, slot) {
-                return Ok(ConfigApply::Stale);
+        SwitchGate::Turn(..) | SwitchGate::Adopt { .. } | SwitchGate::Mode(_) | SwitchGate::StartupMode { .. } | SwitchGate::Idle { .. } => {
+            match gate.precheck(key, slot) {
+                GateOutcome::Allow(_) => {}
+                GateOutcome::ModeStale => return Ok(ConfigApply::ModeStale),
+                GateOutcome::Lost => return Ok(ConfigApply::Stale),
             }
-            let mut stamped = 0;
-            let res = ag.request_if("session/set_config_option", params, Some(REQUEST_TIMEOUT), || match gate.claim_write_seq(slot) {
-                Some(seq) => {
-                    stamped = seq;
-                    true
-                }
-                None => false,
+            let mut outcome = GateOutcome::Lost;
+            let res = ag.request_if("session/set_config_option", params, Some(REQUEST_TIMEOUT), || {
+                outcome = gate.claim_write_seq(slot);
+                matches!(outcome, GateOutcome::Allow(_))
             });
             match res {
-                Some(r) => (r?, stamped),
-                None => return Ok(ConfigApply::Stale),
+                Some(r) => {
+                    let GateOutcome::Allow(seq) = outcome else { unreachable!() };
+                    (r?, seq)
+                }
+                None => {
+                    return Ok(match outcome {
+                        GateOutcome::ModeStale => ConfigApply::ModeStale,
+                        _ => ConfigApply::Stale,
+                    });
+                }
             }
         }
     };
@@ -421,8 +247,88 @@ pub(super) fn set_config_for(
 pub(super) fn set_config(ag: &Agent, id: &str, options: Value, config_id: &str, value: &str) -> Result<Value> {
     match set_config_for(ag, "", id, options, config_id, value, &SwitchGate::None, SwitchSlotKind::Effort)? {
         ConfigApply::Applied(v, _) => Ok(v),
-        ConfigApply::Stale => unreachable!("ungated set_config cannot be stale"),
+        ConfigApply::Stale | ConfigApply::ModeStale => unreachable!("ungated set_config cannot be stale"),
     }
+}
+
+/// Runs `set_model_for`, retrying against confirmed options whenever a concurrent/newer mode
+/// switch invalidates a modelless refresh while the caller still owns its turn/slot.
+#[allow(clippy::too_many_arguments)]
+fn set_model_with_mode_retry<'a>(
+    ag: &Agent,
+    key: &str,
+    id: &str,
+    mut options: Value,
+    model: &str,
+    owner: &'a ConfigOwner,
+    mut snap_mode_gen: u64,
+    mut make_gate: impl FnMut(u64) -> SwitchGate<'a>,
+    mut reload: impl FnMut() -> Option<(Value, u64)>,
+) -> Result<(ModelApply, Value, u64)> {
+    for _ in 0..4 {
+        let gate = make_gate(snap_mode_gen);
+        match set_model_for(ag, key, id, options.clone(), model, &gate)? {
+            ModelApply::ModeStale => {
+                if !owner.wait_mode_idle(REQUEST_TIMEOUT) {
+                    return Ok((ModelApply::Stale, options, snap_mode_gen));
+                }
+                let Some((fresh_opts, fresh_gen)) = reload() else {
+                    return Ok((ModelApply::Stale, options, snap_mode_gen));
+                };
+                options = fresh_opts;
+                snap_mode_gen = fresh_gen;
+            }
+            other => return Ok((other, options, snap_mode_gen)),
+        }
+    }
+    Ok((ModelApply::Stale, options, snap_mode_gen))
+}
+
+fn reload_snapshot(key: &str, owner: &Arc<ConfigOwner>, extra: impl FnOnce(&super::Hosted) -> bool) -> Option<(Value, u64)> {
+    state()
+        .sessions
+        .get(key)
+        .filter(|h| Arc::ptr_eq(&h.config_owner.0, owner) && owner.is_alive() && extra(h))
+        .map(|h| (h.options.clone(), h.config_owner.0.mode_gen()))
+}
+
+/// Tunes an adopted session's optional `model`/`effort` through its `ConfigOwner` sequence so
+/// adoption never overwrites a newer `config_option_update` / `current_mode_update` notification.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tune_adopted(ag: &Agent, key: &str, id: &str, meta: Option<(Arc<ConfigOwner>, u64)>, turn: Option<&super::Claim>, model: Option<&str>, effort: Option<&str>) -> Result<()> {
+    if model.is_none() && effort.is_none() { return Ok(()); }
+    let Some((owner, _)) = meta else { return Ok(()) };
+    let Some((mut options, mut snap_mode_gen)) = reload_snapshot(key, &owner, |_| true) else { return Ok(()) };
+    let mut last_seq = 0u64;
+    if let Some(m) = model {
+        let (applied, opts_after, gen_after) = set_model_with_mode_retry(
+            ag, key, id, options, m, &owner, snap_mode_gen,
+            |mg| SwitchGate::Adopt { owner: &owner, turn, snap_mode_gen: mg },
+            || reload_snapshot(key, &owner, |_| turn.is_none_or(|t| !t.stopped())),
+        )?;
+        (options, snap_mode_gen) = (opts_after, gen_after);
+        match applied {
+            ModelApply::Applied(v, seq) | ModelApply::PartialBase(v, seq) => { options = v; last_seq = last_seq.max(seq); }
+            ModelApply::PartialErr(e, confirmed, seq) => { publish_config_options(key, &owner, confirmed, seq, true); return Err(e); }
+            ModelApply::NotOffered(Some((confirmed, seq))) => { options = confirmed; last_seq = last_seq.max(seq); }
+            ModelApply::NotOffered(None) | ModelApply::Stale | ModelApply::ModeStale => {}
+        }
+    }
+    if let Some((v, config_id)) = effort.and_then(|v| Some((v, offered_option(&options, "thought_level", v)?))) {
+        let gate = SwitchGate::Adopt { owner: &owner, turn, snap_mode_gen };
+        if let ConfigApply::Applied(next, seq) = set_config_for(ag, key, id, options.clone(), &config_id, v, &gate, SwitchSlotKind::Effort)? {
+            options = next;
+            last_seq = last_seq.max(seq);
+        }
+    }
+    if last_seq > 0 {
+        set(key, |h| {
+            if Arc::ptr_eq(&h.config_owner.0, &owner) && owner.is_alive() && merge_into_hosted(h, options, last_seq, OptionSlots::All) {
+                h.no_model = super::no_model(&h.options, model);
+            }
+        });
+    }
+    Ok(())
 }
 
 /// How a model or effort switch on a hosted session went (`switch`).
@@ -514,28 +420,37 @@ fn queue_switch_locked(h: &mut super::Hosted, account_name: &str, harness: Harne
                 bail!("{account_name}'s agent doesn't offer {value}.");
             }
             let compound = is_compound_model(&h.options, value);
-            h.config_owner.0.reserve(true, compound);
+            let g = h.config_owner.0.reserve(true, compound);
             clear_after_prompt_slot(&mut h.after_prompt_switch, true);
             if compound {
                 // Compound `<model>-<level>` sets both model and effort, superseding any older
                 // queued effort so `apply_queued_switch` does not overwrite the compound level.
                 h.pending_effort = None;
+                h.pending_effort_seq = 0;
                 clear_after_prompt_slot(&mut h.after_prompt_switch, false);
             }
             let idle_differs = h.idle_switch_target.0.as_ref().is_some_and(|(_, cur)| cur != value);
             if live_loaded && active_model(&h.options, harness).as_deref() == Some(value) {
                 if idle_differs {
                     h.pending_model = Some(value.to_string());
+                    h.pending_model_seq = g;
                     return Ok(Switched::Queued);
                 }
                 h.pending_model = None;
-                return Ok(reconcile_in_flight_slot(&mut h.inherited_switch.0, &mut h.pending_model, h.inherited_applying, value));
+                h.pending_model_seq = 0;
+                let sw = reconcile_in_flight_slot(&mut h.inherited_switch.0, &mut h.pending_model, h.inherited_applying, value);
+                if h.pending_model.is_some() {
+                    h.pending_model_seq = g;
+                }
+                return Ok(sw);
             }
             if !idle_differs && h.inherited_switch.0.as_deref() == Some(value) {
                 h.pending_model = None;
+                h.pending_model_seq = 0;
                 return Ok(Switched::Unchanged);
             }
             h.pending_model = Some(value.to_string());
+            h.pending_model_seq = g;
             Ok(Switched::Queued)
         }
         Switch::Effort(value) => {
@@ -543,22 +458,30 @@ fn queue_switch_locked(h: &mut super::Hosted, account_name: &str, harness: Harne
             if live_loaded && h.options.is_array() && !has_pending_model && offered_option(&h.options, "thought_level", value).is_none() {
                 bail!("{account_name}'s agent doesn't offer {value}.");
             }
-            h.config_owner.0.reserve(false, false);
+            let g = h.config_owner.0.reserve(false, false);
             clear_after_prompt_slot(&mut h.after_prompt_switch, false);
             let idle_differs = h.idle_switch_target.1.as_ref().is_some_and(|(_, cur)| cur != value);
             if live_loaded && !has_pending_model && current_option(&h.options, "thought_level").as_deref() == Some(value) {
                 if idle_differs {
                     h.pending_effort = Some(value.to_string());
+                    h.pending_effort_seq = g;
                     return Ok(Switched::Queued);
                 }
                 h.pending_effort = None;
-                return Ok(reconcile_in_flight_slot(&mut h.inherited_switch.1, &mut h.pending_effort, h.inherited_applying, value));
+                h.pending_effort_seq = 0;
+                let sw = reconcile_in_flight_slot(&mut h.inherited_switch.1, &mut h.pending_effort, h.inherited_applying, value);
+                if h.pending_effort.is_some() {
+                    h.pending_effort_seq = g;
+                }
+                return Ok(sw);
             }
             if !idle_differs && h.pending_model.is_none() && h.inherited_switch.1.as_deref() == Some(value) {
                 h.pending_effort = None;
+                h.pending_effort_seq = 0;
                 return Ok(Switched::Unchanged);
             }
             h.pending_effort = Some(value.to_string());
+            h.pending_effort_seq = g;
             Ok(Switched::Queued)
         }
     }
@@ -610,13 +533,11 @@ fn run_before_idle_switch_write_hook(key: &str, gen: u64) {
 }
 
 /// Publishes `options` onto `key` ONLY if `owner` still identifies the live `Hosted` instance
-/// and `seq >= h.applied_switch_seq`.
+/// and merges per-slot against `h.applied_seq`.
 fn publish_config_options(key: &str, owner: &Arc<ConfigOwner>, options: Value, seq: u64, clear_no_model: bool) {
     set(key, |h| {
-        if Arc::ptr_eq(&h.config_owner.0, owner) && seq >= h.applied_switch_seq {
-            h.options = options;
-            h.applied_switch_seq = seq;
-            if clear_no_model {
+        if Arc::ptr_eq(&h.config_owner.0, owner) && owner.is_alive() {
+            if merge_into_hosted(h, options, seq, OptionSlots::All) && clear_no_model {
                 h.no_model = None;
             }
         }
@@ -718,7 +639,7 @@ fn resolve_idle_start_gen(
             }
             let slot = if is_model { &mut h.idle_switch_target.0 } else { &mut h.idle_switch_target.1 };
             let (cur_id, _) = slot.as_mut().filter(|(id, _)| *id == old_tid)?;
-            let g = owner.reserve(is_model, also_effort);
+            let g = owner.promote_deferred(is_model, also_effort, old_tid);
             *cur_id = g;
             Some(g)
         })
@@ -739,34 +660,42 @@ fn execute_idle_rpc(
     to: Switch,
     owner: &Arc<ConfigOwner>,
     start_gen: u64,
+    order: u64,
     snap_mode_gen: u64,
 ) -> Result<(Option<(Value, u64)>, bool)> {
-    let gate = SwitchGate::Idle { owner, gen: start_gen, snap_mode_gen };
     match to {
-        Switch::Model(value) => match set_model_for(ag, key, id, options, value, &gate)? {
-            ModelApply::Applied(options, seq) => Ok((Some((options, seq)), false)),
-            ModelApply::PartialBase(options, seq) => Ok((Some((options, seq)), true)),
-            ModelApply::PartialErr(e, confirmed, seq) => {
-                publish_config_options(key, owner, confirmed, seq, true);
-                notify(Change::Board);
-                Err(e)
-            }
-            ModelApply::Stale => Ok((None, true)),
-            ModelApply::NotOffered(confirmed) => {
-                if let Some((opts, seq)) = confirmed {
-                    publish_config_options(key, owner, opts, seq, false);
+        Switch::Model(value) => {
+            let (applied, _, _) = set_model_with_mode_retry(
+                ag, key, id, options, value, owner, snap_mode_gen,
+                |mg| SwitchGate::Idle { owner, gen: start_gen, order, snap_mode_gen: mg },
+                || reload_snapshot(key, owner, |_| owner.is_current(true, start_gen)),
+            )?;
+            match applied {
+                ModelApply::Applied(options, seq) => Ok((Some((options, seq)), false)),
+                ModelApply::PartialBase(options, seq) => Ok((Some((options, seq)), true)),
+                ModelApply::PartialErr(e, confirmed, seq) => {
+                    publish_config_options(key, owner, confirmed, seq, true);
                     notify(Change::Board);
+                    Err(e)
                 }
-                bail!("{}'s agent doesn't offer {value}.", a.name);
+                ModelApply::Stale | ModelApply::ModeStale => Ok((None, true)),
+                ModelApply::NotOffered(confirmed) => {
+                    if let Some((opts, seq)) = confirmed {
+                        publish_config_options(key, owner, opts, seq, false);
+                        notify(Change::Board);
+                    }
+                    bail!("{}'s agent doesn't offer {value}.", a.name);
+                }
             }
-        },
+        }
         Switch::Effort(value) => {
             let Some(config_id) = offered_option(&options, "thought_level", value) else {
                 bail!("{}'s agent doesn't offer {value}.", a.name);
             };
+            let gate = SwitchGate::Idle { owner, gen: start_gen, order, snap_mode_gen };
             match set_config_for(ag, key, id, options, &config_id, value, &gate, SwitchSlotKind::Effort)? {
                 ConfigApply::Applied(options, seq) => Ok((Some((options, seq)), false)),
-                ConfigApply::Stale => Ok((None, true)),
+                ConfigApply::Stale | ConfigApply::ModeStale => Ok((None, true)),
             }
         }
     }
@@ -810,7 +739,7 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) ->
     };
     #[cfg(test)]
     run_before_idle_switch_write_hook(key, start_gen);
-    let rpc_res = execute_idle_rpc(&ag, a, key, &id, options, to, &owner, start_gen, snap_mode_gen);
+    let rpc_res = execute_idle_rpc(&ag, a, key, &id, options, to, &owner, start_gen, target_id, snap_mode_gen);
     drop(ag);
     retire_if_stale(&a.name);
     let (Some((options, seq)), partial_superseded) = rpc_res? else {
@@ -825,22 +754,20 @@ fn finish_idle_switch(key: &str, owner: &Arc<ConfigOwner>, is_model: bool, start
     let sync = super::remember::lock_turn_sync();
     let mut current_slot = false;
     set(key, |h| {
-        if !Arc::ptr_eq(&h.config_owner.0, owner) {
+        if !Arc::ptr_eq(&h.config_owner.0, owner) || !owner.is_alive() {
             return;
         }
-        if seq >= h.applied_switch_seq {
-            h.options = options;
-            h.applied_switch_seq = seq;
-            if is_model {
-                h.no_model = None;
-            }
+        if merge_into_hosted(h, options, seq, OptionSlots::All) && is_model {
+            h.no_model = None;
         }
         if owner.is_current(is_model, start_gen) {
             current_slot = true;
             if is_model {
                 h.pending_model = None;
+                h.pending_model_seq = 0;
             } else {
                 h.pending_effort = None;
+                h.pending_effort_seq = 0;
             }
             clear_after_prompt_slot(&mut h.after_prompt_switch, is_model);
             super::handover::clear_idle_if_empty_locked(key, h);
@@ -942,9 +869,7 @@ fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: 
         retire_if_stale(&a.name);
         bail!("{}'s agent doesn't offer {value}.", a.name);
     };
-    if category == "mode" {
-        owner.bump_mode_gen();
-    }
+    let mut mode_guard = (category == "mode").then(|| owner.begin_mode_write());
     let gate = SwitchGate::Mode(&owner);
     let res = set_config_for(&ag, key, &id, options, &config_id, value, &gate, SwitchSlotKind::Effort);
     drop(ag);
@@ -955,12 +880,12 @@ fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: 
     let still_live = {
         let mut live = false;
         set(key, |h| {
-            if Arc::ptr_eq(&h.config_owner.0, &owner) {
+            if Arc::ptr_eq(&h.config_owner.0, &owner) && owner.is_alive() {
                 live = true;
-                if seq >= h.applied_switch_seq {
-                    h.options = options.clone();
-                    h.applied_switch_seq = seq;
-                }
+                merge_into_hosted(h, options.clone(), seq, OptionSlots::All);
+            }
+            if let Some(g) = mode_guard.as_mut() {
+                g.finish();
             }
         });
         live
@@ -1073,13 +998,18 @@ pub(super) fn begin_switch_worker(h: &mut super::Hosted) -> super::Claim {
     turn
 }
 
+pub(super) struct PendingSwitch {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) order: (u64, u64),
+    pub(super) prev_inherited: (Option<String>, Option<String>),
+    pub(super) options: Value,
+}
+
 /// Atomically claims pending model/effort switches for `turn` into `h.inherited_switch` with
 /// `h.inherited_applying = true` so `options::switch` and the board overlay see the in-flight
-/// target while RPCs run, returning `(model, effort, prev_inherited, options)`.
-pub(super) fn take_pending_switch(
-    key: &str,
-    turn: &super::Claim,
-) -> Option<(Option<String>, Option<String>, (Option<String>, Option<String>), Value)> {
+/// target while RPCs run.
+pub(super) fn take_pending_switch(key: &str, turn: &super::Claim) -> Option<PendingSwitch> {
     let mut st = state();
     let h = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn)))?;
     if h.pending_model.is_none() && h.pending_effort.is_none() {
@@ -1088,6 +1018,7 @@ pub(super) fn take_pending_switch(
     let prev_inherited = h.inherited_switch.clone();
     let model = h.pending_model.take();
     let effort = h.pending_effort.take();
+    let order = (std::mem::take(&mut h.pending_model_seq), std::mem::take(&mut h.pending_effort_seq));
     if let Some(m) = model.as_ref() {
         h.inherited_switch.0 = Some(m.clone());
     }
@@ -1095,7 +1026,7 @@ pub(super) fn take_pending_switch(
         h.inherited_switch.1 = Some(e.clone());
     }
     h.inherited_applying = true;
-    Some((model, effort, prev_inherited, h.options.clone()))
+    Some(PendingSwitch { model, effort, order, prev_inherited, options: h.options.clone() })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1111,10 +1042,12 @@ fn commit_model_result(
     err: Option<String>,
 ) -> Option<(Value, u64, Option<String>)> {
     let mut st = state();
-    let h = st.sessions.get_mut(key).filter(|h| Arc::ptr_eq(&h.config_owner.0, owner) && h.turn.as_ref().is_some_and(|t| t.is(turn)))?;
-    if seq > 0 && seq >= h.applied_switch_seq {
-        h.options = options;
-        h.applied_switch_seq = seq;
+    let h = st
+        .sessions
+        .get_mut(key)
+        .filter(|h| Arc::ptr_eq(&h.config_owner.0, owner) && owner.is_alive() && h.turn.as_ref().is_some_and(|t| t.is(turn)))?;
+    if seq > 0 {
+        merge_into_hosted(h, options, seq, OptionSlots::All);
     }
     if model_ok {
         h.succeeded_switch.0 = resolved.map(str::to_string);
@@ -1135,15 +1068,15 @@ fn commit_model_result(
     if let Some(se) = err {
         append_err(&mut h.turn_switch_err, se);
     }
-    Some((h.options.clone(), h.applied_switch_seq, compound_level))
+    Some((h.options.clone(), h.applied_seq.max_seq(), compound_level))
 }
 
 fn latest_options(key: &str, owner: &ConfigOwner, options: Value, last_seq: u64) -> (Value, u64) {
     state()
         .sessions
         .get(key)
-        .filter(|h| std::ptr::eq(Arc::as_ptr(&h.config_owner.0), owner) && h.applied_switch_seq > last_seq)
-        .map_or((options, last_seq), |h| (h.options.clone(), h.applied_switch_seq))
+        .filter(|h| std::ptr::eq(Arc::as_ptr(&h.config_owner.0), owner) && owner.is_alive() && h.applied_seq.max_seq() > last_seq)
+        .map_or((options, last_seq), |h| (h.options.clone(), h.applied_seq.max_seq()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1152,7 +1085,8 @@ fn apply_model_with_fallback(
     key: &str,
     id: &str,
     owner: &Arc<ConfigOwner>,
-    gate: &SwitchGate<'_>,
+    turn: &super::Claim,
+    snap_mode_gen: &mut u64,
     mut options: Value,
     mut last_seq: u64,
     model: &str,
@@ -1160,17 +1094,24 @@ fn apply_model_with_fallback(
     failed: &mut Vec<String>,
 ) -> Option<(Value, u64, bool, Option<String>)> {
     let harness = super::release::harness_of(key).unwrap_or(Harness::Claude);
-    match set_model_for(ag, key, id, options.clone(), model, gate) {
-        Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
+    match set_model_with_mode_retry(
+        ag, key, id, options.clone(), model, owner, *snap_mode_gen,
+        |mg| SwitchGate::Turn(turn, owner, mg),
+        || reload_snapshot(key, owner, |h| h.turn.as_ref().is_some_and(|t| t.is(turn))),
+    ) {
+        Ok((ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq), _, g)) => {
+            *snap_mode_gen = g;
             return Some((next, last_seq.max(seq), true, Some(model.to_string())));
         }
-        Ok(ModelApply::PartialErr(e, confirmed, seq)) => {
+        Ok((ModelApply::PartialErr(e, confirmed, seq), _, g)) => {
+            *snap_mode_gen = g;
             options = confirmed;
             last_seq = last_seq.max(seq);
             failed.push(format!("{e:#}"));
         }
-        Ok(ModelApply::Stale) => return None,
-        Ok(ModelApply::NotOffered(rollback)) => {
+        Ok((ModelApply::Stale | ModelApply::ModeStale, _, _)) => return None,
+        Ok((ModelApply::NotOffered(rollback), _, g)) => {
+            *snap_mode_gen = g;
             if let Some((restored, rb_seq)) = rollback {
                 options = restored;
                 last_seq = last_seq.max(rb_seq);
@@ -1186,19 +1127,26 @@ fn apply_model_with_fallback(
     if active_model(&options, harness).as_deref() == Some(fb) {
         return Some((options, last_seq, false, Some(fb.to_string())));
     }
-    match set_model_for(ag, key, id, options.clone(), fb, gate) {
-        Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
+    match set_model_with_mode_retry(
+        ag, key, id, options.clone(), fb, owner, *snap_mode_gen,
+        |mg| SwitchGate::Turn(turn, owner, mg),
+        || reload_snapshot(key, owner, |h| h.turn.as_ref().is_some_and(|t| t.is(turn))),
+    ) {
+        Ok((ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq), _, g)) => {
+            *snap_mode_gen = g;
             Some((next, last_seq.max(seq), false, Some(fb.to_string())))
         }
-        Ok(ModelApply::PartialErr(e, confirmed, seq)) => {
+        Ok((ModelApply::PartialErr(e, confirmed, seq), _, g)) => {
+            *snap_mode_gen = g;
             options = confirmed;
             last_seq = last_seq.max(seq);
             let cur = active_model(&options, harness).unwrap_or_else(|| "default".into());
             failed.push(format!("fallback {fb} failed ({e:#}); staying on {cur}"));
             Some((options, last_seq, false, None))
         }
-        Ok(ModelApply::Stale) => None,
-        Ok(ModelApply::NotOffered(rollback)) => {
+        Ok((ModelApply::Stale | ModelApply::ModeStale, _, _)) => None,
+        Ok((ModelApply::NotOffered(rollback), _, g)) => {
+            *snap_mode_gen = g;
             if let Some((restored, rb_seq)) = rollback {
                 options = restored;
                 last_seq = last_seq.max(rb_seq);
@@ -1237,7 +1185,7 @@ fn apply_effort_with_fallback(
                 last_seq = last_seq.max(seq);
                 return Some((next, last_seq, true, Some(effort.to_string())));
             }
-            Ok(ConfigApply::Stale) => return None,
+            Ok(ConfigApply::Stale | ConfigApply::ModeStale) => return None,
             Err(e) => failed.push(format!("{e:#}")),
         }
     } else {
@@ -1255,7 +1203,7 @@ fn apply_effort_with_fallback(
                 last_seq = last_seq.max(seq);
                 Some((next, last_seq, false, Some(fb.to_string())))
             }
-            Ok(ConfigApply::Stale) => None,
+            Ok(ConfigApply::Stale | ConfigApply::ModeStale) => None,
             Err(e) => {
                 let cur = current_option(&options, "thought_level").unwrap_or_else(|| "default".into());
                 failed.push(format!("fallback {fb} effort failed ({e:#}); staying on {cur}"));
@@ -1270,26 +1218,17 @@ fn apply_effort_with_fallback(
 }
 
 /// Applies one batch of queued model/effort switches for `key` while `h.running` is still true:
-/// resolves and commits model (including fallback, rejection error, compound effort clearing, and
-/// any newer `config_option_update` options) BEFORE evaluating effort against the winning options.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn apply_queued_switch(
-    ag: &Agent,
-    key: &str,
-    id: &str,
-    turn: &super::Claim,
-    model: Option<String>,
-    effort: Option<String>,
-    prev_inherited: (Option<String>, Option<String>),
-    options: Value,
-) -> (Option<String>, bool, bool) {
-    let (owner, mut options, snap_mode_gen, saved_fallback) = state()
+/// resolves and commits model (including fallback, rejection error, compound effort clearing,
+/// modelless mode-refresh retry, cold selection ordering, and any newer notification options)
+/// BEFORE evaluating effort against the winning options.
+pub(super) fn apply_queued_switch(ag: &Agent, key: &str, id: &str, turn: &super::Claim, pending: PendingSwitch) -> (Option<String>, bool, bool) {
+    let PendingSwitch { model, mut effort, order, prev_inherited, options } = pending;
+    let (owner, mut options, mut snap_mode_gen, saved_fallback) = state()
         .sessions
         .get(key)
         .map(|h| (Arc::clone(&h.config_owner.0), h.options.clone(), h.config_owner.0.mode_gen(), h.succeeded_switch.clone()))
         .unwrap_or_else(|| (Arc::default(), options, 0, (None, None)));
     let mut fallback = (saved_fallback.0.or(prev_inherited.0), saved_fallback.1.or(prev_inherited.1));
-    let gate = SwitchGate::Turn(turn, &owner, snap_mode_gen);
     let mut model_failed = Vec::new();
     let mut effort_failed = Vec::new();
     let mut model_ok = false;
@@ -1304,7 +1243,8 @@ pub(super) fn apply_queued_switch(
             key,
             id,
             &owner,
-            &gate,
+            turn,
+            &mut snap_mode_gen,
             options,
             last_seq,
             m,
@@ -1313,6 +1253,10 @@ pub(super) fn apply_queued_switch(
         ) else {
             return (None, false, false);
         };
+        if effort.is_some() && order.0 > order.1 && is_compound_model(&next_opts, m) {
+            effort = None;
+            effort_touched = false;
+        }
         let model_err = (!model_failed.is_empty()).then(|| format!("Queued switch failed: {}.", model_failed.join("; ")));
         let Some((winning_opts, winning_seq, compound_level)) = commit_model_result(
             key,
@@ -1332,6 +1276,7 @@ pub(super) fn apply_queued_switch(
         }
         (options, last_seq, model_ok, model_resolved) = (winning_opts, winning_seq, ok, resolved);
     }
+    let gate = SwitchGate::Turn(turn, &owner, snap_mode_gen);
     if let Some(e) = effort.as_deref() {
         let Some((next_opts, next_seq, ok, resolved)) = apply_effort_with_fallback(
             ag,
@@ -1358,7 +1303,7 @@ pub(super) fn apply_queued_switch(
                         last_seq = last_seq.max(seq);
                         effort_resolved = Some(prev_e.to_string());
                     }
-                    Ok(ConfigApply::Stale) => return (None, false, false),
+                    Ok(ConfigApply::Stale | ConfigApply::ModeStale) => return (None, false, false),
                     Err(e) => {
                         let cur = current_option(&options, "thought_level").unwrap_or_else(|| "default".into());
                         effort_failed.push(format!("restoring {prev_e} effort failed ({e:#}); staying on {cur}"));
@@ -1375,12 +1320,11 @@ pub(super) fn apply_queued_switch(
     all_failed.extend(effort_failed);
     let err = (!all_failed.is_empty()).then(|| format!("Queued switch failed: {}.", all_failed.join("; ")));
     set(key, |h| {
-        if !Arc::ptr_eq(&h.config_owner.0, &owner) || !h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+        if !Arc::ptr_eq(&h.config_owner.0, &owner) || !owner.is_alive() || !h.turn.as_ref().is_some_and(|t| t.is(turn)) {
             return;
         }
-        if last_seq > 0 && last_seq >= h.applied_switch_seq {
-            h.options = options;
-            h.applied_switch_seq = last_seq;
+        if last_seq > 0 {
+            merge_into_hosted(h, options, last_seq, OptionSlots::All);
         }
         h.no_model = h.no_model.take().filter(|_| !all_failed.is_empty());
         h.inherited_applying = false;
@@ -1492,7 +1436,7 @@ fn run_before_switch_worker_idle_hook(key: &str) {
 /// and verifying `turn` ownership before mutating state.
 pub(super) fn apply_inherited_before_prompt(ag: &Agent, key: &str, id: &str, turn: &super::Claim) {
     let harness = super::release::harness_of(key).unwrap_or(Harness::Claude);
-    let Some((model, effort, options)) = ({
+    let Some(pending) = ({
         let mut st = state();
         st.sessions
             .get_mut(key)
@@ -1501,26 +1445,33 @@ pub(super) fn apply_inherited_before_prompt(ag: &Agent, key: &str, id: &str, tur
                 // Reconcile selections queued during cold `session/resume` (while `h.options` was
                 // null) against the freshly loaded `configOptions` before sending any RPC.
                 if h.pending_model.as_deref().is_some_and(|m| active_model(&h.options, harness).as_deref() == Some(m)) {
-                    h.pending_model = None;
-                    h.inherited_switch.0 = None;
-                    h.succeeded_switch.0 = None;
+                    let sup_eff = h.pending_model.as_deref().is_some_and(|m| is_compound_model(&h.options, m))
+                        && h.pending_model_seq > h.pending_effort_seq;
+                    (h.pending_model, h.pending_model_seq, h.inherited_switch.0, h.succeeded_switch.0) = (None, 0, None, None);
+                    if sup_eff {
+                        (h.pending_effort, h.pending_effort_seq, h.inherited_switch.1, h.succeeded_switch.1) = (None, 0, None, None);
+                    }
                 }
                 let has_model = h.pending_model.is_some() || h.inherited_switch.0.is_some();
                 if !has_model && h.pending_effort.as_deref().is_some_and(|e| current_option(&h.options, "thought_level").as_deref() == Some(e)) {
-                    h.pending_effort = None;
-                    h.inherited_switch.1 = None;
-                    h.succeeded_switch.1 = None;
+                    (h.pending_effort, h.pending_effort_seq, h.inherited_switch.1, h.succeeded_switch.1) = (None, 0, None, None);
                 }
                 if h.inherited_switch.0.is_none() && h.inherited_switch.1.is_none() {
                     return None;
                 }
                 h.inherited_applying = true;
-                Some((h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), h.options.clone()))
+                Some(PendingSwitch {
+                    model: h.inherited_switch.0.clone(),
+                    effort: h.inherited_switch.1.clone(),
+                    order: h.inherited_switch_seq,
+                    prev_inherited: (None, None),
+                    options: h.options.clone(),
+                })
             })
     }) else {
         return;
     };
-    let _ = apply_queued_switch(ag, key, id, turn, model, effort, (None, None), options);
+    let _ = apply_queued_switch(ag, key, id, turn, pending);
     #[cfg(test)]
     run_after_inherited_switch_hook(key);
 }
@@ -1631,8 +1582,8 @@ pub(super) fn run_switch_worker_loop(
     let account = ag.account.clone();
     let outcome = loop {
         if !turn.stopped() && !super::handover::is_idle_dispatch_carried(key) {
-            if let Some((model, effort, prev_inherited, options)) = take_pending_switch(key, &turn) {
-                let _ = apply_queued_switch(&ag, key, id, &turn, model, effort, prev_inherited, options);
+            if let Some(pending) = take_pending_switch(key, &turn) {
+                let _ = apply_queued_switch(&ag, key, id, &turn, pending);
                 continue;
             }
         }
@@ -5940,7 +5891,7 @@ done
             {
                 let h = &state().sessions[&key];
                 assert_eq!(current_option(&h.options, "model").as_deref(), Some("sonnet"), "re-adopted instance must keep its options");
-                assert_eq!(h.applied_switch_seq, 0, "re-adopted instance must not inherit old instance's applied_switch_seq");
+                assert_eq!(h.applied_seq.max_seq(), 0, "re-adopted instance must not inherit old instance's applied_seq");
             }
             drop(ag);
             cleanup(acct, &key, &dir);
@@ -6100,7 +6051,7 @@ done
             {
                 let h = &state().sessions[&key];
                 assert_eq!(current_option(&h.options, "model").as_deref(), Some("sonnet"), "rollback must restore sonnet");
-                assert!(h.applied_switch_seq >= 2, "rollback must publish rollback write_seq ({})", h.applied_switch_seq);
+                assert!(h.applied_seq.max_seq() >= 2, "rollback must publish rollback write_seq ({:?})", h.applied_seq);
             }
             drop(ag);
             cleanup(acct, &key, &dir);
@@ -6301,11 +6252,12 @@ done
         let opts_no_model = r#"[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"plan"}]}]"#;
         let opts_plan_with_model = r#"[{"id":"mode","category":"mode","currentValue":"plan","options":[{"value":"default"},{"value":"plan"}]},{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"}]}]"#;
         let script = format!(
-            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"plan"'*) printf 'SET:plan\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"default"'*) printf 'SET:default\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"plan"'*) printf 'SET:plan\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"default"'*) printf 'SET:default\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"sonnet"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
             log.display(),
             opts_plan_with_model.replace('"', r#"\""#),
             log.display(),
             opts_no_model.replace('"', r#"\""#),
+            opts_plan_with_model.replace('"', r#"\""#),
         );
         let ag = stand_in(acct, &script, &dir);
         let turn = Claim::default();
@@ -6409,6 +6361,11 @@ done
             Some("default"),
             "older model reply must NOT overwrite later restrictive mode notification"
         );
+        assert_eq!(
+            current_option(&state().sessions[&key].options, "model").as_deref(),
+            Some("opus"),
+            "field-scoped current_mode_update must preserve confirmed model update from reply"
+        );
         drop(ag);
         cleanup(acct, &key, &dir);
     }
@@ -6445,7 +6402,7 @@ done
                 cwd: dir.to_string_lossy().into_owned(),
                 loaded: true,
                 held: true,
-                applied_switch_seq: 5,
+                applied_seq: SlotSeq { model: 5, effort: 5, mode: 5, other: 5 },
                 options: serde_json::from_str(opts_sonnet).unwrap(),
                 ..Default::default()
             },
@@ -6471,7 +6428,7 @@ done
         assert!(super::super::release(&key, Harness::Antigravity).is_err());
         {
             let h = &state().sessions[&key];
-            assert_eq!(h.applied_switch_seq, 0, "refused release must reset applied_switch_seq");
+            assert_eq!(h.applied_seq.max_seq(), 0, "refused release must reset applied_seq");
             assert_eq!(h.idle_switch_target, (None, None), "refused release must clear stale idle_switch_target");
         }
 
@@ -6737,7 +6694,7 @@ done
             {
                 let h = &state().sessions[&key];
                 assert_eq!(current_option(&h.options, "model").as_deref(), Some("gemini-4-neon"), "confirmed base model must be published on level RPC refusal");
-                assert!(h.applied_switch_seq >= 1);
+                assert!(h.applied_seq.max_seq() >= 1);
             }
             drop(ag);
             cleanup(acct, &key, &dir);
@@ -6772,7 +6729,7 @@ done
             {
                 let h = &state().sessions[&key];
                 assert_eq!(current_option(&h.options, "model").as_deref(), Some("gemini-4-neon"), "confirmed base model must be published when rollback fails");
-                assert!(h.applied_switch_seq >= 1);
+                assert!(h.applied_seq.max_seq() >= 1);
             }
             drop(ag);
             cleanup(acct, &key, &dir);
@@ -7148,10 +7105,13 @@ done
                 &key,
                 "s1",
                 &turn,
-                Some("opus".into()),
-                None,
-                (None, Some("high".into())),
-                serde_json::from_str(opts_sonnet_high).unwrap(),
+                PendingSwitch {
+                    model: Some("opus".into()),
+                    effort: None,
+                    order: (1, 0),
+                    prev_inherited: (None, Some("high".into())),
+                    options: serde_json::from_str(opts_sonnet_high).unwrap(),
+                },
             );
             assert_eq!(err, None, "restoring previous effort should succeed cleanly");
             assert!(model_ok);
@@ -7311,10 +7271,13 @@ done
             &key,
             "s1",
             &turn,
-            Some("titan".into()),
-            None,
-            (Some("opus".into()), None),
-            serde_json::from_str(opts_sonnet).unwrap(),
+            PendingSwitch {
+                model: Some("titan".into()),
+                effort: None,
+                order: (1, 0),
+                prev_inherited: (Some("opus".into()), None),
+                options: serde_json::from_str(opts_sonnet).unwrap(),
+            },
         );
         assert!(!model_ok);
         let msg = err.expect("failed primary + fallback must return an error message");
@@ -7491,16 +7454,16 @@ done
         );
 
         // Batch 1: effort = "high" succeeds.
-        let (m1, e1, prev1, opts1) = take_pending_switch(&key, &turn).unwrap();
-        let (err1, _, ok1) = apply_queued_switch(&ag1, &key, "s1", &turn, m1, e1, prev1, opts1);
+        let p1 = take_pending_switch(&key, &turn).unwrap();
+        let (err1, _, ok1) = apply_queued_switch(&ag1, &key, "s1", &turn, p1);
         assert_eq!(err1, None);
         assert!(ok1);
         assert_eq!(state().sessions[&key].succeeded_switch.1.as_deref(), Some("high"));
 
         // Batch 2: compound model = "opus-low" succeeds -> must clear stale `high` effort slots!
         state().sessions.get_mut(&key).unwrap().pending_model = Some("opus-low".into());
-        let (m2, e2, prev2, opts2) = take_pending_switch(&key, &turn).unwrap();
-        let (err2, ok2, _) = apply_queued_switch(&ag1, &key, "s1", &turn, m2, e2, prev2, opts2);
+        let p2 = take_pending_switch(&key, &turn).unwrap();
+        let (err2, ok2, _) = apply_queued_switch(&ag1, &key, "s1", &turn, p2);
         assert_eq!(err2, None);
         assert!(ok2);
         {
@@ -7622,7 +7585,13 @@ done
             let req_model = if use_fallback { "titan" } else { "opus" }.to_string();
             let prev_inh = (use_fallback.then(|| "opus".into()), None);
             let worker = std::thread::spawn(move || {
-                apply_queued_switch(&ag_bg, &key_bg, "s1", &turn_bg, Some(req_model), Some("high".into()), prev_inh, opts_bg)
+                apply_queued_switch(
+                    &ag_bg,
+                    &key_bg,
+                    "s1",
+                    &turn_bg,
+                    PendingSwitch { model: Some(req_model), effort: Some("high".into()), order: (1, 2), prev_inherited: prev_inh, options: opts_bg },
+                )
             });
 
             wait_until("opus RPC in flight", 5, || saw_opus.exists());
@@ -7704,10 +7673,13 @@ done
                 &key,
                 "s1",
                 &turn,
-                Some("opus-low".into()),
-                Some("xhigh".into()),
-                (None, Some("high".into())),
-                serde_json::from_str(opts_init).unwrap(),
+                PendingSwitch {
+                    model: Some("opus-low".into()),
+                    effort: Some("xhigh".into()),
+                    order: (1, 2),
+                    prev_inherited: (None, Some("high".into())),
+                    options: serde_json::from_str(opts_init).unwrap(),
+                },
             );
             assert!(model_ok);
             assert!(!effort_ok);
@@ -7854,7 +7826,13 @@ done
         let (ag_bg, key_bg, turn_bg) = (ag.clone(), key.clone(), turn.clone());
         let opts_bg: Value = serde_json::from_str(opts_init).unwrap();
         let worker = std::thread::spawn(move || {
-            apply_queued_switch(&ag_bg, &key_bg, "s1", &turn_bg, Some("opus-low".into()), None, (None, None), opts_bg)
+            apply_queued_switch(
+                &ag_bg,
+                &key_bg,
+                "s1",
+                &turn_bg,
+                PendingSwitch { model: Some("opus-low".into()), effort: None, order: (1, 0), prev_inherited: (None, None), options: opts_bg },
+            )
         });
 
         wait_until("compound base opus RPC in flight", 5, || saw_base.exists());
@@ -7880,6 +7858,485 @@ done
         assert_eq!(lines, vec!["SET:opus", "SET:low"], "must send SET:low without rolling back opus: {lines:?}");
         assert_eq!(current_option(&state().sessions[&key].options, "model").as_deref(), Some("opus"));
         assert_eq!(current_option(&state().sessions[&key].options, "thought_level").as_deref(), Some("low"));
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    /// PR #514 review #3: Starting a modelless refresh while an explicit `switch_mode("default")`
+    /// reply is still in flight must NOT snapshot the new `mode_gen` alongside the old
+    /// `bypassPermissions` mode and write `bypassPermissions` back after `default`.
+    #[test]
+    fn modelless_refresh_started_while_explicit_mode_reply_is_in_flight_never_reverses_mode() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-refresh-during-inflight-mode";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("mode-refresh.log");
+        let saw_mode = dir.join("saw_mode");
+        let mode_gate = dir.join("mode.gate");
+        let opts_modelless_perm = r#"[{"id":"mode","category":"mode","currentValue":"bypassPermissions","options":[{"value":"default"},{"value":"bypassPermissions"}]}]"#;
+        let opts_default_full = r#"[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"bypassPermissions"}]},{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_default_opus = r#"[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"bypassPermissions"}]},{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"configId":"mode"'*'"value":"default"'*) printf 'MODE:default\n' >> '{}'; : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}") & ;; *'"configId":"mode"'*'"value":"bypassPermissions"'*) printf 'MODE:bypassPermissions\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"configId":"model"'*'"value":"opus"'*) printf 'MODEL:opus\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+            log.display(),
+            saw_mode.display(),
+            mode_gate.display(),
+            opts_default_full.replace('"', r#"\""#),
+            log.display(),
+            opts_modelless_perm.replace('"', r#"\""#),
+            log.display(),
+            opts_default_opus.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                options: serde_json::from_str(opts_modelless_perm).unwrap(),
+                no_model: Some(super::super::NoModel { asked: None }),
+                ..Default::default()
+            },
+        );
+
+        let a_cfg = account(acct, "antigravity");
+        let (a_m, k_m) = (a_cfg.clone(), key.clone());
+        let mode_sw = std::thread::spawn(move || switch_mode(&a_m, &k_m, "default", None));
+        wait_until("explicit switch_mode in flight", 5, || saw_mode.exists());
+
+        // Start a modelless model switch AFTER `mode_gen` was bumped and BEFORE `switch_mode`
+        // publishes its reply: it sees old `bypassPermissions` in `h.options` and must wait for
+        // `switch_mode` to publish rather than writing `bypassPermissions`.
+        let (a_s, k_s) = (a_cfg.clone(), key.clone());
+        let model_sw = std::thread::spawn(move || switch(&a_s, &k_s, Switch::Model("opus"), None));
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(
+            !std::fs::read_to_string(&log).unwrap_or_default().contains("MODE:bypassPermissions"),
+            "refresh must NOT write old bypassPermissions while explicit switch_mode is in flight"
+        );
+
+        std::fs::write(&mode_gate, "go").unwrap();
+        assert_eq!(mode_sw.join().unwrap().unwrap(), "default");
+        assert_eq!(model_sw.join().unwrap().unwrap(), Switched::Now);
+
+        let events = std::fs::read_to_string(&log).unwrap();
+        assert!(!events.contains("MODE:bypassPermissions"), "refresh must NEVER reverse mode back to bypassPermissions: {events}");
+        assert!(events.contains("MODEL:opus"), "model switch must succeed after retrying against confirmed mode: {events}");
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(current_option(&h.options, "mode").as_deref(), Some("default"));
+            assert_eq!(current_option(&h.options, "model").as_deref(), Some("opus"));
+        }
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    /// PR #514 review #5: Overlapping pickups with a configured startup mode (`agentMode = "auto"`)
+    /// gate and sequence `start_mode_for` at the writer lock so a superseded pickup cannot write
+    /// `auto` after a newer explicit `switch_mode("default")`.
+    #[test]
+    fn overlapping_pickups_with_startup_mode_gate_and_sequence_start_mode_at_writer() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-overlap-pickup-start-mode";
+        let dir = store::test_dir(acct);
+        let app_home = dir.join("antigravity");
+        let cli_home = dir.join("antigravity-cli");
+        std::fs::create_dir_all(&app_home).unwrap();
+        std::fs::create_dir_all(&cli_home).unwrap();
+        std::fs::write(cli_home.join("settings.json"), json!({ "agentMode": "auto" }).to_string()).unwrap();
+
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let log = dir.join("start-mode.log");
+        let saw_r1 = dir.join("saw_r1");
+        let gate_r1 = dir.join("gate_r1");
+        let opts_def = r#"[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"auto"}]}]"#;
+        let opts_auto = r#"[{"id":"mode","category":"mode","currentValue":"auto","options":[{"value":"default"},{"value":"auto"}]}]"#;
+        let script = format!(
+            r#"n=0; while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) n=$((n+1)); if [ "$n" -eq 1 ]; then : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}") & else echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}"; fi ;; *'"configId":"mode"'*'"value":"auto"'*) printf 'SET:auto\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"configId":"mode"'*'"value":"default"'*) printf 'SET:default\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+            saw_r1.display(),
+            gate_r1.display(),
+            opts_def.replace('"', r#"\""#),
+            opts_def.replace('"', r#"\""#),
+            log.display(),
+            opts_auto.replace('"', r#"\""#),
+            log.display(),
+            opts_def.replace('"', r#"\""#),
+        );
+        let ag = super::super::connect_as(
+            acct,
+            Some((Harness::Antigravity, app_home)),
+            None,
+            super::super::tests::stand_in_sh(&script),
+            std::fs::File::create(dir.join("log")).unwrap(),
+        )
+        .unwrap();
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        state().agents.insert(acct.into(), ag.clone());
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                ..Default::default()
+            },
+        );
+
+        // Pickup #1 starts and blocks inside `session/resume`.
+        let (ag1, k1, cwd1) = (ag.clone(), key.clone(), dir.to_string_lossy().into_owned());
+        let p1 = std::thread::spawn(move || super::super::load(&ag1, &k1, "s1", &cwd1));
+        wait_until("pickup #1 paused in session/resume", 5, || saw_r1.exists());
+
+        // Pickup #2 runs to completion (applying startup mode `auto`), then user explicitly sets `default`.
+        super::super::load(&ag, &key, "s1", &dir.to_string_lossy()).unwrap();
+        assert_eq!(current_option(&state().sessions[&key].options, "mode").as_deref(), Some("auto"));
+        let a_cfg = account(acct, "antigravity");
+        assert_eq!(switch_mode(&a_cfg, &key, "default", None).unwrap(), "default");
+
+        // Now release Pickup #1: its stale `start_mode_for` must NOT write `auto` after `default`!
+        std::fs::write(&gate_r1, "go").unwrap();
+        p1.join().unwrap().unwrap();
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines, vec!["SET:auto", "SET:default"], "superseded pickup must NOT write startup mode after explicit default: {lines:?}");
+        assert_eq!(current_option(&state().sessions[&key].options, "mode").as_deref(), Some("default"));
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    /// PR #514 review #6: Public `adopt_as` with `model: None, effort: None` carries owner/sequence
+    /// through `load_with_meta` -> `tune_adopted` so a newer `config_option_update` arriving during
+    /// `session/resume` is never overwritten by the stale resume response.
+    #[test]
+    fn adopt_without_model_or_effort_preserves_newer_config_notification() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-adopt-preserves-notif";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        let saw_resume = dir.join("saw_resume");
+        let resume_gate = dir.join("resume.gate");
+        let opts_stale = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"mode","category":"mode","currentValue":"bypassPermissions","options":[{"value":"default"},{"value":"bypassPermissions"}]}]"#;
+        let opts_newer = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"bypassPermissions"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}") & ;; esac; done"#,
+            saw_resume.display(),
+            resume_gate.display(),
+            opts_stale.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+
+        let a_cfg = account(acct, "antigravity");
+        let (a_bg, d_bg) = (a_cfg.clone(), dir.clone());
+        let adopt_th = std::thread::spawn(move || super::super::adopt_as(&a_bg, "s1", &d_bg, "", None, None, None));
+        wait_until("adopt paused in session/resume", 5, || saw_resume.exists());
+
+        // Newer `config_option_update` arrives before `session/resume` returns.
+        super::super::on_update(
+            acct,
+            &ag.client,
+            &json!({ "sessionId": "s1", "update": { "sessionUpdate": "config_option_update", "configOptions": serde_json::from_str::<Value>(opts_newer).unwrap() } }),
+        );
+        std::fs::write(&resume_gate, "go").unwrap();
+        assert_eq!(adopt_th.join().unwrap().unwrap(), key);
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(current_option(&h.options, "model").as_deref(), Some("opus"), "adopt must NOT overwrite newer model notification");
+            assert_eq!(current_option(&h.options, "mode").as_deref(), Some("default"), "adopt must NOT overwrite newer mode notification");
+        }
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    /// PR #514 review #9: When `release` invalidates `ConfigOwner` and keeps the same `Arc` on
+    /// `Hosted` while `session/close` is in flight, a `switch_mode` reply arriving in that interval
+    /// must fail and must NOT publish its options onto `Hosted`.
+    #[test]
+    fn switch_mode_reply_during_in_flight_release_returns_err_and_does_not_publish() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-mode-reply-during-release";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        let saw_mode = dir.join("saw_mode");
+        let mode_gate = dir.join("mode.gate");
+        let saw_close = dir.join("saw_close");
+        let close_gate = dir.join("close.gate");
+        let opts_perm = r#"[{"id":"mode","category":"mode","currentValue":"bypassPermissions","options":[{"value":"default"},{"value":"bypassPermissions"}]}]"#;
+        let opts_def = r#"[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"bypassPermissions"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"configId":"mode"'*'"value":"default"'*) : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}") & ;; *'"method":"session/close"'*) : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}") & ;; esac; done"#,
+            saw_mode.display(),
+            mode_gate.display(),
+            opts_def.replace('"', r#"\""#),
+            saw_close.display(),
+            close_gate.display(),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "close": {} } });
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                options: serde_json::from_str(opts_perm).unwrap(),
+                ..Default::default()
+            },
+        );
+
+        let a_cfg = account(acct, "antigravity");
+        let (a_m, k_m) = (a_cfg.clone(), key.clone());
+        let mode_sw = std::thread::spawn(move || switch_mode(&a_m, &k_m, "default", None));
+        wait_until("switch_mode RPC in flight", 5, || saw_mode.exists());
+
+        // Start `release`: invalidates `ConfigOwner` while keeping the same `Arc` in `state().sessions`
+        // until `session/close` completes!
+        let k_rel = key.clone();
+        let rel_th = std::thread::spawn(move || super::super::release(&k_rel, Harness::Antigravity));
+        wait_until("release session/close in flight", 5, || saw_close.exists());
+        assert!(state().sessions.contains_key(&key), "Hosted must still exist while session/close is in flight");
+
+        // Release `switch_mode` reply during `session/close`: MUST return Err and NOT publish `default`.
+        std::fs::write(&mode_gate, "go").unwrap();
+        assert!(mode_sw.join().unwrap().is_err(), "switch_mode reply arriving after release invalidated owner must fail");
+        assert_eq!(
+            current_option(&state().sessions[&key].options, "mode").as_deref(),
+            Some("bypassPermissions"),
+            "invalidated switch_mode must NOT publish onto closing Hosted"
+        );
+
+        std::fs::write(&close_gate, "go").unwrap();
+        rel_th.join().unwrap().unwrap();
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    /// PR #514 review #10: While cold `session/resume` is paused (`h.options == Value::Null`),
+    /// queuing `Effort("low")` then `Model("gemini-4-neon-xhigh")` must preserve selection order
+    /// (ending on `xhigh`), while queuing `Model("gemini-4-neon-xhigh")` then `Effort("low")` must
+    /// end on `low`.
+    #[test]
+    fn cold_queued_compound_model_and_effort_preserve_selection_order_while_resume_paused() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        for (tag, effort_first, expected_level) in [
+            ("effort-then-compound", true, "xhigh"),
+            ("compound-then-effort", false, "low"),
+        ] {
+            let acct = format!("test-514-cold-order-{tag}");
+            let dir = store::test_dir(&acct);
+            let key = key_of(Harness::Antigravity, &acct, "s1");
+
+            let saw_resume = dir.join("saw_resume");
+            let resume_gate = dir.join("resume.gate");
+            let log = dir.join("order.log");
+            let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_neon = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_xhigh = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"xhigh","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_low = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}") & ;; *'"value":"gemini-4-neon"'*) printf 'MODEL:neon\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"xhigh"'*) printf 'EFFORT:xhigh\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"low"'*) printf 'EFFORT:low\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                saw_resume.display(),
+                resume_gate.display(),
+                opts_init.replace('"', r#"\""#),
+                log.display(),
+                opts_neon.replace('"', r#"\""#),
+                log.display(),
+                opts_xhigh.replace('"', r#"\""#),
+                log.display(),
+                opts_low.replace('"', r#"\""#),
+            );
+            let ag = stand_in(&acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.clone(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: false,
+                    held: false,
+                    options: Value::Null,
+                    ..Default::default()
+                },
+            );
+
+            let a_cfg = account(&acct, "antigravity");
+            let (a_s, k_s) = (a_cfg.clone(), key.clone());
+            let send_th = std::thread::spawn(move || super::super::send(&a_s, &k_s, "Cold prompt", None));
+            wait_until("cold send paused in session/resume", 5, || saw_resume.exists());
+
+            if effort_first {
+                assert_eq!(switch(&a_cfg, &key, Switch::Effort("low"), None).unwrap(), Switched::Queued);
+                assert_eq!(switch(&a_cfg, &key, Switch::Model("gemini-4-neon-xhigh"), None).unwrap(), Switched::Queued);
+            } else {
+                assert_eq!(switch(&a_cfg, &key, Switch::Model("gemini-4-neon-xhigh"), None).unwrap(), Switched::Queued);
+                assert_eq!(switch(&a_cfg, &key, Switch::Effort("low"), None).unwrap(), Switched::Queued);
+            }
+
+            std::fs::write(&resume_gate, "go").unwrap();
+            send_th.join().unwrap().unwrap();
+            wait_until("cold turn and queued switches settled", 5, || !state().sessions[&key].running);
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(current_option(&h.options, "model").as_deref(), Some("gemini-4-neon"), "{tag}");
+                assert_eq!(current_option(&h.options, "thought_level").as_deref(), Some(expected_level), "{tag}: log={:?}", std::fs::read_to_string(&log));
+            }
+            drop(ag);
+            cleanup(&acct, &key, &dir);
+        }
+    }
+
+    /// PR #514 review #11: A delayed cold idle compound-model request (`order = 1`) must NOT
+    /// overwrite a newer explicit `Switch::Effort("low")` (`order = 2`) that succeeded during resume.
+    #[test]
+    fn delayed_cold_compound_model_preserves_newer_effort_completed_during_resume() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-cold-compound-keeps-newer-effort";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        let saw_r1 = dir.join("saw_r1");
+        let gate_r1 = dir.join("gate_r1");
+        let log = dir.join("cold-compound.log");
+        let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+        let opts_low = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+        let opts_neon_low = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+        let opts_neon_xhigh = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"xhigh","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+        let script = format!(
+            r#"n=0; while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) n=$((n+1)); if [ "$n" -eq 1 ]; then : > '{}'; (while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}") & else echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}"; fi ;; *'"value":"low"'*) printf 'EFFORT:low\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"gemini-4-neon"'*) printf 'MODEL:neon\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"xhigh"'*) printf 'EFFORT:xhigh\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+            saw_r1.display(),
+            gate_r1.display(),
+            opts_init.replace('"', r#"\""#),
+            opts_init.replace('"', r#"\""#),
+            log.display(),
+            opts_low.replace('"', r#"\""#),
+            log.display(),
+            opts_neon_low.replace('"', r#"\""#),
+            log.display(),
+            opts_neon_xhigh.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                options: Value::Null,
+                ..Default::default()
+            },
+        );
+
+        let a_cfg = account(acct, "antigravity");
+        let (a_m, k_m) = (a_cfg.clone(), key.clone());
+        let compound_sw = std::thread::spawn(move || switch(&a_m, &k_m, Switch::Model("gemini-4-neon-xhigh"), None));
+        wait_until("compound model paused in cold session/resume", 5, || saw_r1.exists());
+
+        // Newer explicit effort arrives and completes while older compound model's resume is still paused!
+        assert_eq!(switch(&a_cfg, &key, Switch::Effort("low"), None).unwrap(), Switched::Now);
+        assert_eq!(current_option(&state().sessions[&key].options, "thought_level").as_deref(), Some("low"));
+
+        // Release older compound model: base model applies, but `xhigh` MUST NOT overwrite `low`!
+        std::fs::write(&gate_r1, "go").unwrap();
+        assert_eq!(compound_sw.join().unwrap().unwrap(), Switched::Superseded);
+        let events = std::fs::read_to_string(&log).unwrap();
+        assert!(!events.contains("EFFORT:xhigh"), "delayed cold compound model must NOT write xhigh over newer low effort: {events}");
+        assert!(events.contains("MODEL:neon"), "base model must still apply: {events}");
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(current_option(&h.options, "model").as_deref(), Some("gemini-4-neon"));
+            assert_eq!(current_option(&h.options, "thought_level").as_deref(), Some("low"));
+        }
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    /// PR #514 review #14: When a concurrent `switch_mode` changes mode during a modelless refresh
+    /// inside `apply_queued_switch`, the worker still owns the turn and must retry against the
+    /// confirmed mode rather than returning early and silently losing both model and effort.
+    #[test]
+    fn queued_switch_retries_modelless_refresh_against_confirmed_mode_without_losing_selections() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-queued-switch-mode-retry";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("queued-retry.log");
+        let opts_modelless_perm = r#"[{"id":"mode","category":"mode","currentValue":"bypassPermissions","options":[{"value":"default"},{"value":"bypassPermissions"}]}]"#;
+        let opts_modelless_def = r#"[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"bypassPermissions"}]}]"#;
+        let opts_def_full = r#"[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"bypassPermissions"}]},{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+        let opts_def_opus = r#"[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"bypassPermissions"}]},{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+        let opts_def_opus_high = r#"[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default"},{"value":"bypassPermissions"}]},{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"medium"},{"value":"high"}]}]"#;
+        let script = format!(
+            r#"def_calls=0; while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"configId":"mode"'*'"value":"bypassPermissions"'*) printf 'MODE:bypassPermissions\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"configId":"mode"'*'"value":"default"'*) def_calls=$((def_calls+1)); printf 'MODE:default#%s\n' "$def_calls" >> '{}'; if [ "$def_calls" -eq 1 ]; then echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}"; else echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}"; fi ;; *'"configId":"model"'*'"value":"opus"'*) printf 'MODEL:opus\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"configId":"thought_level"'*'"value":"high"'*) printf 'EFFORT:high\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+            log.display(),
+            opts_modelless_perm.replace('"', r#"\""#),
+            log.display(),
+            opts_modelless_def.replace('"', r#"\""#),
+            opts_def_full.replace('"', r#"\""#),
+            log.display(),
+            opts_def_opus.replace('"', r#"\""#),
+            log.display(),
+            opts_def_opus_high.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        let turn = super::super::Claim::default();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: true,
+                phase: super::super::Phase::PostTurnSwitch,
+                turn: Some(turn.clone()),
+                pending_model: Some("opus".into()),
+                pending_effort: Some("high".into()),
+                options: serde_json::from_str(opts_modelless_perm).unwrap(),
+                no_model: Some(super::super::NoModel { asked: None }),
+                ..Default::default()
+            },
+        );
+
+        let a_cfg = account(acct, "antigravity");
+        let (a_hook, k_hook) = (a_cfg.clone(), key.clone());
+        super::super::modelless::set_before_modelless_refresh_hook(
+            key.clone(),
+            Some(Box::new(move || {
+                // Explicit mode switch runs right before the first refresh writes!
+                assert_eq!(switch_mode(&a_hook, &k_hook, "default", None).unwrap(), "default");
+            })),
+        );
+
+        let pending = take_pending_switch(&key, &turn).expect("pending switch claimed");
+        let (err, model_ok, effort_ok) = apply_queued_switch(&ag, &key, "s1", &turn, pending);
+        assert_eq!(err, None, "retry against confirmed mode must succeed cleanly");
+        assert!(model_ok && effort_ok, "both model and effort must apply after mode refresh retry");
+        let events = std::fs::read_to_string(&log).unwrap();
+        assert!(!events.contains("MODE:bypassPermissions"), "stale refresh must never write old mode: {events}");
+        assert!(events.contains("MODEL:opus") && events.contains("EFFORT:high"), "both model and effort must run: {events}");
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(current_option(&h.options, "mode").as_deref(), Some("default"));
+            assert_eq!(current_option(&h.options, "model").as_deref(), Some("opus"));
+            assert_eq!(current_option(&h.options, "thought_level").as_deref(), Some("high"));
+        }
         drop(ag);
         cleanup(acct, &key, &dir);
     }

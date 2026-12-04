@@ -51,12 +51,15 @@ pub(super) struct StartingPrompt {
     /// `take_next_for`), so a permission or autonomous turn arriving before `session/prompt`
     /// writes reparks it back into its queue slot with its original ID and priority.
     pub(super) held: bool,
+    /// Original constituent prompts when `take_next_prompt` coalesced a Codealong batch so
+    /// reparking filters superseded reviews per-item without dropping sibling messages.
+    pub(super) parts: Vec<HeldPrompt>,
     pub(super) deferred_returned: Vec<QueuedMessage>,
 }
 
 impl StartingPrompt {
     pub(super) fn new(msg: HeldPrompt, claim: Option<Claim>) -> Self {
-        Self { msg, claim, in_flight: false, priority: false, held: false, deferred_returned: Vec::new() }
+        Self { msg, claim, in_flight: false, priority: false, held: false, parts: Vec::new(), deferred_returned: Vec::new() }
     }
 }
 
@@ -166,6 +169,9 @@ pub(super) fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
         return None;
     }
     let body = crate::send::from_codealong(&entry.text)?;
+    if parse_batch_items(body).is_some() {
+        return None;
+    }
     let g = crate::glance::of_single(body);
     if g.about != crate::glance::About::Review {
         return None;
@@ -577,14 +583,14 @@ fn parse_batch_items(text: &str) -> Option<Vec<String>> {
 }
 
 /// Selects and removes the next runnable prompt (or coalesced Codealong batch) from
-/// `h.priority_next` / `h.queue`, returning `(entry, is_priority)`. Shared by `take_next_for`
-/// (loaded adapters) and cold recovered idle dispatch (`acp/handover.rs`) so both apply identical
-/// user-first and Codealong batching rules.
-pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, bool)> {
+/// `h.priority_next` / `h.queue`, returning `(entry, constituent_parts, is_priority)`. Shared by
+/// `take_next_for` (loaded adapters) and cold recovered idle dispatch (`acp/handover.rs`) so both
+/// apply identical user-first and Codealong batching rules and preserve constituent messages on repark.
+pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, Vec<HeldPrompt>, bool)> {
     if !h.priority_next.is_empty() {
         let entry = h.priority_next.remove(0);
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        return Some((entry, true));
+        return Some((entry, Vec::new(), true));
     }
     if h.queue.is_empty() {
         return None;
@@ -592,23 +598,23 @@ pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, bool)> {
     if let Some(pos) = h.queue.iter().position(is_user) {
         let entry = h.queue.remove(pos);
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        return Some((entry, false));
+        return Some((entry, Vec::new(), false));
     }
     if !is_codealong(&h.queue[0]) {
         let entry = h.queue.remove(0);
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        return Some((entry, false));
+        return Some((entry, Vec::new(), false));
     }
     let Some(first_body) = crate::send::from_codealong(&h.queue[0].text) else {
         let entry = h.queue.remove(0);
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        return Some((entry, false));
+        return Some((entry, Vec::new(), false));
     };
     let is_bound = |id: &str| h.after_prompt_switch.as_ref().is_some_and(|a| a.matches_prompt(id));
     if is_bound(&h.queue[0].id) {
         let entry = h.queue.remove(0);
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        return Some((entry, false));
+        return Some((entry, Vec::new(), false));
     }
     let mut count = 1usize;
     let mut bytes = first_body.len();
@@ -626,14 +632,14 @@ pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, bool)> {
     if count == 1 {
         let entry = h.queue.remove(0);
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        return Some((entry, false));
+        return Some((entry, Vec::new(), false));
     }
     let drained: Vec<HeldPrompt> = h.queue.drain(..count).collect();
     h.queue_gen = h.queue_gen.wrapping_add(1);
     let bodies: Vec<&str> = drained.iter().map(|m| crate::send::from_codealong(&m.text).unwrap_or(&m.text)).collect();
     let text = format_batch(&bodies);
     let msg = HeldPrompt { id: drained[0].id.clone(), at: drained.last().unwrap().at, text, author: Some(QueueAuthor::Codealong) };
-    Some((msg, false))
+    Some((msg, drained, false))
 }
 
 /// Claims the next prompt to run from `h.queue` into `h.starting_prompt` (tagged with `claim`,
@@ -644,9 +650,9 @@ pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, bool)> {
 ///   `MAX_BATCH_ITEMS` / `MAX_BATCH_BYTES` are coalesced into one turn.
 /// - Otherwise, pops the head message unchanged.
 pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<String> {
-    let (entry, priority) = take_next_prompt(h)?;
+    let (entry, parts, priority) = take_next_prompt(h)?;
     let text = entry.text.clone();
-    h.starting_prompt = Some(StartingPrompt { priority, held: true, ..StartingPrompt::new(entry, claim) });
+    h.starting_prompt = Some(StartingPrompt { priority, held: true, parts, ..StartingPrompt::new(entry, claim) });
     Some(text)
 }
 
@@ -793,25 +799,59 @@ pub(super) fn set_before_repark_blocked_hook(key: String, hook: Option<Box<dyn F
     }
 }
 
+/// Single transition for disposing of an unwritten `starting_prompt` shared across Stop
+/// (`cancel_begin`), adapter detach (`let_go_session_with_turn`), and blocked-write repark
+/// (`repark_blocked_starting`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UnwrittenDisposition {
+    /// Stop / suppress-detach: return user drafts from `starting_prompt`, `priority_next`, and `queue`.
+    ReturnAll,
+    /// Blocker-repark / preserve-detach: restore non-superseded constituents of `starting_prompt`
+    /// back to the head of `priority_next`/`queue` and rebind `after_prompt_switch` / `inherited_switch`.
+    Repark,
+}
+
+/// Disposes of an unwritten prompt under `state()` according to `disposition`.
+/// Returns `(queue_changed, should_wake_idle)` (`should_wake_idle` is meaningful for `Repark`).
+pub(super) fn dispose_unwritten_prompt_locked(key: &str, h: &mut Hosted, disposition: UnwrittenDisposition) -> (bool, bool) {
+    match disposition {
+        UnwrittenDisposition::ReturnAll => (return_all(h).0, false),
+        UnwrittenDisposition::Repark => {
+            let had_sp = h.starting_prompt.is_some();
+            let should_wake = repark_starting_locked(key, h);
+            (had_sp || !h.queue.is_empty() || !h.priority_next.is_empty(), should_wake)
+        }
+    }
+}
+
 /// Reparks a held `starting_prompt` back to the head of `priority_next` or `queue` (preserving
-/// its original ID, priority, and before-prompt vs after-prompt switch bindings without
-/// overwriting a newer own-PR review that arrived meanwhile) and transitions the session to
-/// `DispatchPhase::Waiting` when an out-of-turn blocker prevented writing `session/prompt`.
+/// each constituent item's original ID, priority, and before-prompt vs after-prompt switch bindings
+/// without discarding sibling batch items when one review in a batch was superseded) and transitions
+/// the session to `DispatchPhase::Waiting` when an out-of-turn blocker prevented writing `session/prompt`.
 /// Returns whether the blocker has already cleared (so the caller must schedule an immediate wake).
 fn repark_starting_locked(key: &str, h: &mut Hosted) -> bool {
     let mut reparked_id = None;
     let mut superseded_by_newer = false;
     if let Some(sp) = h.starting_prompt.take() {
-        let newer_pr_exists = review_pr_key(&sp.msg).is_some_and(|pk| {
-            h.priority_next.iter().any(|m| review_pr_key(m).as_deref() == Some(pk.as_str()))
-                || h.queue.iter().any(|m| review_pr_key(m).as_deref() == Some(pk.as_str()))
-        });
-        if newer_pr_exists {
-            superseded_by_newer = true;
-        } else {
-            reparked_id = Some(sp.msg.id.clone());
+        let items = if sp.parts.is_empty() { vec![sp.msg] } else { sp.parts };
+        let mut kept = Vec::with_capacity(items.len());
+        for item in items {
+            let newer_pr_exists = review_pr_key(&item).is_some_and(|pk| {
+                h.priority_next.iter().any(|m| review_pr_key(m).as_deref() == Some(pk.as_str()))
+                    || h.queue.iter().any(|m| review_pr_key(m).as_deref() == Some(pk.as_str()))
+            });
+            if newer_pr_exists {
+                superseded_by_newer = true;
+            } else {
+                kept.push(item);
+            }
+        }
+        if !kept.is_empty() {
+            reparked_id = kept.last().map(|m| m.id.clone());
             let target = if sp.priority { &mut h.priority_next } else { &mut h.queue };
-            target.insert(0, sp.msg);
+            for item in kept.into_iter().rev() {
+                target.insert(0, item);
+            }
         }
         for d in sp.deferred_returned {
             if !h.returned.iter().any(|e| e.id == d.id) {
@@ -853,8 +893,8 @@ fn repark_starting_locked(key: &str, h: &mut Hosted) -> bool {
 
 /// Reparks a held `starting_prompt` when `Claim::try_send(true)` atomically declined the write
 /// into `Claim::PARKED` because an out-of-turn blocker was set before `session/prompt` was
-/// written. Always restores the unsent prompt, persists queue + `TurnMark::Done` atomically, and
-/// re-schedules idle dispatch if the blocker cleared while transitioning.
+/// written. Claims `PARKED -> STOPPED` atomically under `state()` so Stop or detach arriving in
+/// the pre-lock window wins cleanly without repark resurrecting the prompt.
 pub(super) fn repark_blocked_starting(key: &str, turn: &Claim, began: Option<i64>) -> bool {
     if !turn.is_parked() {
         return false;
@@ -871,8 +911,12 @@ pub(super) fn repark_blocked_starting(key: &str, turn: &Claim, began: Option<i64
     let sync = lock_turn_sync();
     let (reparked, should_wake) = {
         let mut st = state();
-        match st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn)) && h.starting_prompt.as_ref().is_some_and(|sp| sp.held)) {
-            Some(h) => (true, repark_starting_locked(key, h)),
+        match st
+            .sessions
+            .get_mut(key)
+            .filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn)) && h.starting_prompt.as_ref().is_some_and(|sp| sp.held) && turn.take_parked())
+        {
+            Some(h) => (true, dispose_unwritten_prompt_locked(key, h, UnwrittenDisposition::Repark).1),
             None => (false, false),
         }
     };
@@ -1793,7 +1837,7 @@ mod tests {
         let b = make_as("Deferred B".into(), Some(QueueAuthor::User)).into_wire();
         let c = make_as("Queued C".into(), Some(QueueAuthor::User));
         let mut h = Hosted {
-            starting_prompt: Some(StartingPrompt { msg: a.clone(), claim: None, in_flight: false, priority: false, held: false, deferred_returned: vec![b.clone()] }),
+            starting_prompt: Some(StartingPrompt { msg: a.clone(), claim: None, in_flight: false, priority: false, held: false, parts: Vec::new(), deferred_returned: vec![b.clone()] }),
             queue: vec![c.clone()],
             ..Default::default()
         };
@@ -3683,7 +3727,7 @@ done
                 held: true,
                 running: true,
                 turn: Some(turn.clone()),
-                starting_prompt: Some(StartingPrompt { msg, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, deferred_returned: Vec::new() }),
+                starting_prompt: Some(StartingPrompt { msg, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, parts: Vec::new(), deferred_returned: Vec::new() }),
                 permissions: vec![super::super::Permission {
                     rpc: serde_json::json!(93),
                     tool_call: "tc-93".into(),
@@ -3758,7 +3802,7 @@ done
                     held: true,
                     running: true,
                     turn: Some(turn.clone()),
-                    starting_prompt: Some(StartingPrompt { msg: review_a, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, deferred_returned: Vec::new() }),
+                    starting_prompt: Some(StartingPrompt { msg: review_a, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, parts: Vec::new(), deferred_returned: Vec::new() }),
                     queue: vec![review_b],
                     after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
                         Some(super::super::options::BoundSwitch { prompt_id: a_id, value: "sonnet".into() }),
@@ -3827,7 +3871,7 @@ done
                     running: true,
                     since: 1000,
                     turn: Some(turn.clone()),
-                    starting_prompt: Some(StartingPrompt { msg: msg_a, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, deferred_returned: Vec::new() }),
+                    starting_prompt: Some(StartingPrompt { msg: msg_a, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, parts: Vec::new(), deferred_returned: Vec::new() }),
                     // User selected `sonnet` while prompt A was starting (belongs AFTER A!).
                     pending_model: Some("sonnet".into()),
                     options: serde_json::from_str(opts_opus).unwrap(),
@@ -3870,5 +3914,159 @@ done
             drop(ag);
             super::super::tests::cleanup_session(acct, &key, &dir);
         }
+    }
+
+    /// PR #514 review #1: Stop arriving after `Claim::try_send(true)` records `PARKED` and before
+    /// `repark_blocked_starting` acquires `state()` must claim the parked prompt atomically,
+    /// write zero `session/prompt` RPCs, and return exactly one user draft.
+    #[test]
+    fn stop_claims_parked_prompt_before_repark_returns_single_draft_and_writes_zero_prompts() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-stop-claims-parked";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("stop-parked.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let user_msg = make_as("User draft stopped while parked".into(), Some(QueueAuthor::User));
+        let turn = Claim::default();
+        turn.set_blocked(true);
+        assert!(!turn.try_send(true), "blocked held claim must transition WAITING -> PARKED");
+        assert!(turn.is_parked());
+
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: true,
+                turn: Some(turn.clone()),
+                starting_prompt: Some(StartingPrompt { msg: user_msg, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, parts: Vec::new(), deferred_returned: Vec::new() }),
+                permissions: vec![super::super::Permission {
+                    rpc: serde_json::json!(97),
+                    tool_call: "tc-97".into(),
+                    label: "Approve".into(),
+                    input: None,
+                    options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                    plan: false,
+                    answering: false,
+                    asked_at: 1000,
+                    form: None,
+                }],
+                ..Default::default()
+            },
+        );
+
+        // Stop arrives in the exact window after `PARKED` is recorded and before repark locks `state()`.
+        let key_hook = key.clone();
+        set_before_repark_blocked_hook(
+            key.clone(),
+            Some(Box::new(move || {
+                super::super::cancel(&key_hook).unwrap();
+            })),
+        );
+
+        assert!(!repark_blocked_starting(&key, &turn, Some(1000)), "Stop already claimed the parked prompt");
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!log.exists(), "stopped parked prompt must write zero session/prompt RPCs");
+        {
+            let h = &state().sessions[&key];
+            assert!(!h.running);
+            assert!(h.starting_prompt.is_none());
+            assert!(h.queue.is_empty() && h.priority_next.is_empty());
+            assert_eq!(h.returned.len(), 1, "must return exactly one user draft: {:?}", h.returned);
+            assert_eq!(h.returned[0].text, "User draft stopped while parked");
+        }
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #514 review #2: When a reparked `StartingPrompt` was a coalesced Codealong batch `[A, B]`
+    /// and a newer review `A'` arrives before repark, only `A` is discarded; `B` and `A'` are
+    /// each delivered once when the blocker clears.
+    #[test]
+    fn repark_batched_starting_prompt_drops_only_superseded_review_and_delivers_sibling_and_newer_review_once() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-514-repark-batch-constituents";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("batch-repark.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+
+        let review_a_old = make_as(
+            crate::send::by_codealong("Codex reviewed your pull request #123 “PR” (https://github.com/codealong/codealong/pull/123) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [old.md](files/a/old.md)."),
+            Some(QueueAuthor::Codealong),
+        );
+        let sibling_b = make_as(crate::send::by_codealong("Sibling notice B must survive repark"), Some(QueueAuthor::Codealong));
+        let review_a_new = make_as(
+            crate::send::by_codealong("Codex reviewed your pull request #123 “PR” (https://github.com/codealong/codealong/pull/123) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [new.md](files/a/new.md)."),
+            Some(QueueAuthor::Codealong),
+        );
+
+        let turn = Claim::default();
+        let mut h = Hosted {
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            running: true,
+            turn: Some(turn.clone()),
+            queue: vec![review_a_old, sibling_b],
+            ..Default::default()
+        };
+        let batched = take_next_for(&mut h, Some(turn.clone())).expect("batch dequeued");
+        assert!(batched.contains("1111111") && batched.contains("Sibling notice B must survive repark"));
+        assert_eq!(h.starting_prompt.as_ref().unwrap().parts.len(), 2);
+
+        // Newer review A' arrives and an out-of-turn permission blocks `try_send(true)` into `PARKED`.
+        h.queue.push(review_a_new);
+        h.permissions.push(super::super::Permission {
+            rpc: serde_json::json!(98),
+            tool_call: "tc-98".into(),
+            label: "Approve".into(),
+            input: None,
+            options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+            plan: false,
+            answering: false,
+            asked_at: 1000,
+            form: None,
+        });
+        h.sync_prompt_blocked();
+        assert!(!turn.try_send(true));
+        state().sessions.insert(key.clone(), h);
+
+        assert!(repark_blocked_starting(&key, &turn, Some(1000)));
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(h.queue.len(), 2, "sibling B and newer review A' must both remain queued: {:?}", h.queue);
+            assert!(h.queue[0].text.contains("Sibling notice B must survive repark"));
+            assert!(h.queue[1].text.contains("2222222"));
+        }
+
+        // Withdraw permission -> B and A' are each delivered once; old A (1111111) never delivered!
+        super::super::permissions::on_withdrawn(acct, &ag.client, &serde_json::json!(98));
+        super::super::tests::wait_until("B and newer A delivered", 5, || {
+            !state().sessions[&key].running
+                && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Sibling notice B must survive repark") && s.contains("2222222"))
+        });
+        let content = std::fs::read_to_string(&log).unwrap();
+        assert!(!content.contains("1111111"), "superseded old review A must not be delivered: {content}");
+        assert_eq!(content.matches("Sibling notice B must survive repark").count(), 1);
+        assert_eq!(content.matches("2222222").count(), 1);
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }
