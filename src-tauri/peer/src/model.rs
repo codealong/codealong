@@ -1885,6 +1885,20 @@ pub struct Usage {
     pub signed_in_as: Option<SignedInAs>,
 }
 
+impl Usage {
+    /// Whether it says the account is signed in: it wants signing in, or says who it's signed in
+    /// as or brings numbers, which only a sign-in does; None where it can't say (still reading, a
+    /// harness with no limits to read, signed in or not). The windows' deviceAccounts.ts
+    /// `signedIn` goes by the same rule.
+    pub fn signed_in(&self) -> Option<bool> {
+        if self.needs_sign_in {
+            return Some(false);
+        }
+        let says_who = self.signed_in_as.as_ref().is_some_and(|w| w.email.is_some() || w.organization.is_some());
+        (says_who || (!self.loading && self.error.is_none() && !self.meters.is_empty())).then_some(true)
+    }
+}
+
 /// Who an account is signed in as: the person, and the provider's organization or workspace,
 /// which tells a personal plan from a team's under the same email.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
@@ -1937,6 +1951,20 @@ pub enum LoadLevel {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn usage_says_an_account_is_signed_in_only_where_it_can() {
+        use super::{Harness, Meter, Severity, SignedInAs, Usage};
+        let read = Usage { account: "work".into(), harness: Harness::Claude, plan: None, meters: Vec::new(), as_of: None, error: None, needs_sign_in: false, loading: false, no_limits: false, preferred: false, rate_limited: false, extra_usable: None, signed_in_as: None };
+        let meter = Meter { key: "week".into(), label: "Week".into(), window: "Weekly".into(), percent: 10.0, resets_at: None, severity: Severity::Normal, model: None };
+        let who = SignedInAs { email: Some("ada@example.com".into()), ..SignedInAs::default() };
+        assert_eq!(Usage { signed_in_as: Some(who.clone()), ..read.clone() }.signed_in(), Some(true));
+        assert_eq!(Usage { meters: vec![meter.clone()], ..read.clone() }.signed_in(), Some(true));
+        assert_eq!(Usage { needs_sign_in: true, signed_in_as: Some(who), ..read.clone() }.signed_in(), Some(false));
+        assert_eq!(Usage { loading: true, ..read.clone() }.signed_in(), None, "still reading");
+        assert_eq!(Usage { no_limits: true, error: Some("Cursor isn't signed in.".into()), ..read.clone() }.signed_in(), None, "a harness with no limits to read");
+        assert_eq!(Usage { meters: vec![meter], error: Some("rate limited".into()), ..read }.signed_in(), None, "numbers kept from before a read that failed");
+    }
+
     #[test]
     fn a_session_runs_in_one_place() {
         let s = || Session { live: true, ..crate::fixtures::session("claude:claude:a") };

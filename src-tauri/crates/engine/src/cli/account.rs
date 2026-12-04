@@ -191,7 +191,9 @@ struct DeviceAccountRow {
     harness: crate::model::Harness,
     #[serde(skip_serializing_if = "Option::is_none")]
     plan: Option<String>,
-    signed_in: bool,
+    /// Whether it's signed in there, as its usage says (`Usage::signed_in`): null where that
+    /// can't say (still reading, a harness with no limits to read).
+    signed_in: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -210,7 +212,7 @@ fn device_account_rows(view: &server::DevicesSummary) -> Vec<DeviceAccountRow> {
                 account: u.account.clone(),
                 harness: u.harness,
                 plan: u.plan.clone(),
-                signed_in: !u.needs_sign_in,
+                signed_in: u.signed_in(),
                 email: u.signed_in_as.as_ref().and_then(|w| w.email.clone()),
                 organization: u.signed_in_as.as_ref().and_then(|w| w.organization_name.clone().or_else(|| w.organization.clone())),
             })
@@ -236,7 +238,11 @@ pub(super) fn accounts_on_devices(json: bool) -> Result<()> {
         .iter()
         .map(|r| {
             let device = if r.away { format!("{} (away)", r.device) } else { r.device.clone() };
-            let sign_in = if r.signed_in { "signed in" } else { "not signed in" };
+            let sign_in = match r.signed_in {
+                Some(true) => "signed in",
+                Some(false) => "not signed in",
+                None => "",
+            };
             vec![device, r.account.clone(), r.harness.word().to_string(), r.plan.clone().unwrap_or_default(), sign_in.to_string(), r.email.clone().unwrap_or_default()]
         })
         .collect();
@@ -670,11 +676,12 @@ mod tests {
         let used = |account: &str, needs_sign_in: bool, who: Option<SignedInAs>| Usage { plan: Some("Max 20x".into()), needs_sign_in, signed_in_as: who, ..crate::usage::none(&AccountCfg { name: account.into(), harness: "claude".into(), home: String::new(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }, "") };
         let ada = SignedInAs { email: Some("ada@example.com".into()), organization: Some("org-1".into()), organization_name: None };
         let mac = |name: &str, online: bool, usage: Vec<Usage>| server::DeviceSummary { device: crate::peers::DeviceView { name: name.into(), online, usage, ..Default::default() }, ..Default::default() };
-        let view = server::DevicesSummary { enabled: true, devices: vec![mac("Mac mini", true, vec![used("claude-home", false, Some(ada)), used("work", true, None)]), mac("Studio", false, vec![])], ..Default::default() };
+        let view = server::DevicesSummary { enabled: true, devices: vec![mac("Mac mini", true, vec![used("claude-home", false, Some(ada)), used("work", true, None), used("cursor", false, None)]), mac("Studio", false, vec![])], ..Default::default() };
         let rows = device_account_rows(&view);
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         assert_eq!(serde_json::to_value(&rows[0]).unwrap(), json!({ "device": "Mac mini", "account": "claude-home", "harness": "claude", "plan": "Max 20x", "signedIn": true, "email": "ada@example.com", "organization": "org-1" }));
-        assert_eq!((rows[1].account.as_str(), rows[1].signed_in, rows[1].email.as_deref(), rows[1].harness), ("work", false, None, Harness::Claude));
+        assert_eq!((rows[1].account.as_str(), rows[1].signed_in, rows[1].email.as_deref(), rows[1].harness), ("work", Some(false), None, Harness::Claude));
+        assert_eq!(rows[2].signed_in, None, "no limits to read and no one named: it can't say");
     }
 
     #[test]

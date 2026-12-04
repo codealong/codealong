@@ -3085,11 +3085,13 @@ there and leave this one's turned down, and the providers have you sign in throu
 pages. What your Macs tell each other is which accounts each has and who each is signed in as,
 never the sign-in. So each account's card has a **Devices** line: each linked Mac's badge and
 how the same subscription stands there, *Signed in* (with what that Mac calls it, when that's
-another name), *Not signed in*, or *Not added*. An account on two Macs is the same subscription
+another name), *Not signed in*, *Not added*, or *Added* where that Mac can't tell yet (its usage
+is still being read, or its agent has no limits to read, as Cursor without a sign-in of its own). An account on two Macs is the same subscription
 when both say who they're signed in as and it's the same person in the same organization (a
 personal plan and a team's under one email are two), whatever each Mac calls it; Claude Code and
 Codex say, from the account's own files, and an account of another agent, or on a Mac of an
-earlier build, is the same one when it has the same name. A Mac that's away says what it said
+earlier build, is the same one when it has the same name (one signed in as the same person is
+taken first). A Mac that's away says what it said
 when last seen. Under the cards, *On your other devices* lists the accounts your other Macs have
 and this one doesn't, each once with the Macs that have it; **Add here** opens the new account's
 form by its name, and you sign it in on this Mac. `codealong accounts --devices` lists them too.
