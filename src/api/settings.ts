@@ -1,7 +1,7 @@
 // Accounts, setup, config, updates, zoom, decision models, analytics, theme, and browser helpers.
 
 import type { ServerCommands } from '../wire/commands';
-import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, AtLogin, ChromeProfile, Config, ConfigView, ExperimentReport, FolderLook, FoundAccount, JevReport, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
+import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, AtLogin, ChromeProfile, ChromeSetupKind, Config, ConfigView, ExperimentReport, FolderLook, FoundAccount, JevReport, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
 import type { ZoomStep } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
@@ -233,6 +233,12 @@ export async function signIn(name: string): Promise<void> {
 export async function stopTraining(name: string): Promise<Training> {
   if (!inTauri) throw new Error('Turning training off needs the app.');
   return serverCall('stop_training', { name });
+}
+
+/** Runs a one-click Chrome setup action for an account from Settings › Accounts. */
+export async function setupChrome(name: string, kind: ChromeSetupKind): Promise<string> {
+  if (!inTauri) throw new Error('Setting up Chrome needs the app.');
+  return serverCall('setup_chrome', { name, kind });
 }
 
 /** Uses one of an account's limit resets, `credit` when it names one, answering how it went (not

@@ -137,6 +137,14 @@ impl crate::harness::Adapter for Codex {
         mcp::read(account)
     }
 
+    fn chrome_status(&self, account: &crate::config::AccountCfg, home: &Path, env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
+        Some(mcp::chrome_status(account, home, env))
+    }
+
+    fn setup_chrome(&self, account: &crate::config::AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<String> {
+        mcp::setup_chrome(account, kind)
+    }
+
     fn installed(&self, _home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
         on_path("codex") || crate::detect::codex_app_cli().is_some()
     }

@@ -1132,6 +1132,16 @@ pub trait Adapter: Sync {
         Ok(false)
     }
 
+    /// Chrome browser automation readiness for `account`, shown in Settings › Accounts.
+    fn chrome_status(&self, _account: &AccountCfg, _home: &Path, _env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
+        None
+    }
+
+    /// Runs a one-click Chrome setup action from Settings › Accounts (`ChromeSetupKind`).
+    fn setup_chrome(&self, _account: &AccountCfg, _kind: crate::model::ChromeSetupKind) -> Result<String> {
+        bail!("{} has no Chrome setup action.", self.harness().word())
+    }
+
     /// What a new terminal types to start a session (`Place::Terminal`).
     fn start_in_terminal(&self, account: &AccountCfg, _ask: &StartAsk) -> Typed {
         Typed { input: format!("{}\n", account.command()), env: Vec::new(), key: None }

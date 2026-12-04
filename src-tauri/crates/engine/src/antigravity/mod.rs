@@ -1483,12 +1483,20 @@ impl crate::harness::Adapter for Antigravity {
     /// the app and `agy` share in `~/.gemini/config`; before that folder, the app kept it in its
     /// own folder.
     fn mcp(&self, account: &AccountCfg) -> crate::mcp::Mcp {
-        let shared = crate::util::home().join(".gemini/config/mcp_config.json");
-        let file = if shared.is_file() { shared } else { account.home_path().join("mcp_config.json") };
+        let file = mcp_config_file(&account.home_path(), &crate::util::home());
         match crate::mcp::json_file(&file) {
             Ok(v) => crate::mcp::Mcp::new(account, v.map(|v| crate::mcp::servers_in(&v["mcpServers"], &crate::util::tilde(&file))).unwrap_or_default(), None),
             Err(why) => crate::mcp::Mcp::new(account, Vec::new(), Some(why)),
         }
+    }
+
+    fn chrome_status(&self, account: &AccountCfg, home: &Path, env: &crate::chrome::Env) -> Option<crate::model::ChromeStatus> {
+        let acct_home = crate::util::expand_in(&account.home, home);
+        Some(antigravity_chrome_status(&acct_home, home, env))
+    }
+
+    fn setup_chrome(&self, account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<String> {
+        setup_antigravity_chrome(account, kind)
     }
 
     fn records(&self, account: &AccountCfg, s: &Session) -> Vec<PathBuf> {
@@ -1672,6 +1680,146 @@ impl crate::harness::Adapter for Antigravity {
 
     fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
         Box::new(Reader::default())
+    }
+}
+
+/// The `mcp_config.json` Antigravity reads: shared `~/.gemini/config/mcp_config.json` when that
+/// file (or its `~/.gemini/config` folder) exists, else `<account_home>/mcp_config.json`.
+fn mcp_config_file(account_home: &Path, user_home: &Path) -> PathBuf {
+    let shared = user_home.join(".gemini/config/mcp_config.json");
+    if shared.is_file() || shared.parent().is_some_and(Path::is_dir) {
+        shared
+    } else {
+        account_home.join("mcp_config.json")
+    }
+}
+
+fn antigravity_chrome_status(account_home: &Path, user_home: &Path, env: &crate::chrome::Env) -> crate::model::ChromeStatus {
+    use crate::chrome::BrowserMcp;
+    use crate::model::{ChromeSetupKind, ChromeState, ChromeStatus};
+    let file = mcp_config_file(account_home, user_home);
+    let mcp = crate::mcp::json_file(&file).ok().flatten().and_then(|v| crate::chrome::find_browser_mcp(&v["mcpServers"]));
+    match mcp {
+        Some(BrowserMcp::Playwright { name, uses_npx }) => {
+            if uses_npx && !env.remote.has_npx {
+                return ChromeStatus {
+                    state: ChromeState::NeedsSetup,
+                    label: "No npx on PATH".into(),
+                    detail: format!("Install Node.js so npx is on PATH for {name} MCP."),
+                    setup: None,
+                    setup_label: None,
+                };
+            }
+            ChromeStatus {
+                state: ChromeState::Ready,
+                label: "Playwright ready".into(),
+                detail: format!("Configured via {name} MCP in {}.", crate::util::tilde(&file)),
+                setup: None,
+                setup_label: None,
+            }
+        }
+        Some(BrowserMcp::ChromeDevTools { name, uses_npx }) => {
+            if uses_npx && !env.remote.has_npx {
+                return ChromeStatus {
+                    state: ChromeState::NeedsSetup,
+                    label: "No npx on PATH".into(),
+                    detail: format!("Install Node.js so npx is on PATH for {name} MCP."),
+                    setup: None,
+                    setup_label: None,
+                };
+            }
+            ChromeStatus {
+                state: ChromeState::Ready,
+                label: "Chrome ready".into(),
+                detail: format!("Configured via {name} MCP in {}.", crate::util::tilde(&file)),
+                setup: None,
+                setup_label: None,
+            }
+        }
+        Some(BrowserMcp::ChromeDevToolsAutoConnect { name, uses_npx }) => {
+            if let Some(blocker) = env.remote.blocker(&format!("{name} MCP"), uses_npx) {
+                return blocker;
+            }
+            ChromeStatus {
+                state: ChromeState::Ready,
+                label: "Chrome ready".into(),
+                detail: format!("Chrome remote debugging is on and {name} MCP is configured (works in /browser and Codealong sessions)."),
+                setup: None,
+                setup_label: None,
+            }
+        }
+        None => {
+            if let Some(blocker) = env.remote.blocker("Antigravity", true) {
+                return blocker;
+            }
+            ChromeStatus {
+                state: ChromeState::Ready,
+                label: "Chrome ready".into(),
+                detail: "Chrome remote debugging is on (/browser works in agy). Add Chrome DevTools MCP for plain-language browser control in Codealong.".into(),
+                setup: Some(ChromeSetupKind::AddChromeMcp),
+                setup_label: Some("Add Chrome MCP".into()),
+            }
+        }
+    }
+}
+
+/// Adds `chrome-devtools` (`npx -y chrome-devtools-mcp@latest --autoConnect`) to `file`
+/// (`mcp_config.json`) without disturbing other entries. Returns `false` when already configured.
+fn add_chrome_devtools_mcp_in(file: &Path) -> anyhow::Result<bool> {
+    use crate::jsonedit::Node;
+    use serde_json::value::RawValue;
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) if !t.trim().is_empty() => t,
+        Ok(_) => "{}".to_string(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".to_string(),
+        Err(e) => return Err(e.into()),
+    };
+    if let Ok(v) = serde_json::from_str::<Value>(&text) {
+        if matches!(crate::chrome::find_browser_mcp(&v["mcpServers"]), Some(crate::chrome::BrowserMcp::ChromeDevToolsAutoConnect { .. } | crate::chrome::BrowserMcp::ChromeDevTools { .. })) {
+            return Ok(false);
+        }
+    }
+    let mut top = Node::entries(&text)?;
+    let servers = Node::object_in(&mut top, "mcpServers")?;
+    let entry = serde_json::json!({
+        "command": "npx",
+        "args": ["-y", "chrome-devtools-mcp@latest", "--autoConnect"]
+    });
+    let raw = RawValue::from_string(serde_json::to_string_pretty(&entry)?)?;
+    match servers.iter_mut().rev().find(|(k, _)| k == "chrome-devtools") {
+        Some((_, v)) => *v = Node::Raw(raw),
+        None => servers.push(("chrome-devtools".to_string(), Node::Raw(raw))),
+    }
+    let mut out = serde_json::to_string_pretty(&Node::Object(top))?;
+    out.push('\n');
+    crate::util::write_whole(file, &out)?;
+    Ok(true)
+}
+
+fn setup_antigravity_chrome(account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<String> {
+    use crate::model::ChromeSetupKind;
+    match kind {
+        ChromeSetupKind::EnableRemoteDebugging => {
+            crate::chrome::open_remote_debugging()?;
+            Ok(format!("Opened {} in Chrome. Turn on “Allow remote debugging for this browser instance”, then switch back here.", crate::chrome::REMOTE_DEBUGGING_URL))
+        }
+        ChromeSetupKind::AddChromeMcp => {
+            let file = mcp_config_file(&account.home_path(), &crate::util::home());
+            let added = add_chrome_devtools_mcp_in(&file)?;
+            let where_file = crate::util::tilde(&file);
+            if !crate::chrome::remote_debugging().is_enabled() {
+                crate::chrome::open_remote_debugging()?;
+                return Ok(format!("Added chrome-devtools MCP to {where_file} and opened {} in Chrome. Turn on remote debugging, then switch back here.", crate::chrome::REMOTE_DEBUGGING_URL));
+            }
+            Ok(if added {
+                format!("Added chrome-devtools MCP to {where_file}. Antigravity is ready to drive Chrome.")
+            } else {
+                format!("chrome-devtools MCP is already configured in {where_file}.")
+            })
+        }
+        ChromeSetupKind::InstallExtension => anyhow::bail!("Antigravity uses Chrome remote debugging rather than an extension."),
     }
 }
 
@@ -3477,5 +3625,43 @@ mod tests {
             sent.files,
             vec!["/Users/me/.gemini/antigravity-cli/brain/id/mocks.md", "/Users/me/.gemini/antigravity-cli/brain/id/light.png"]
         );
+    }
+
+    #[test]
+    fn antigravity_chrome_status_and_mcp_setup_handle_empty_and_populated_configs() {
+        use crate::chrome::{Env, RemoteDebugging};
+        use crate::model::{ChromeSetupKind, ChromeState};
+        let dir = crate::fixtures::scratch("ag-chrome-status");
+        let user_home = dir.join("home");
+        let acct_home = user_home.join(".gemini/antigravity");
+        let shared = user_home.join(".gemini/config/mcp_config.json");
+        std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&acct_home).unwrap();
+        // Empty mcp_config.json (as Antigravity leaves it by default).
+        std::fs::write(&shared, "").unwrap();
+
+        let off_env = Env {
+            data_dir: dir.join("Chrome"),
+            profiles: Vec::new(),
+            remote: RemoteDebugging { chrome_installed: true, chrome_major: Some(158), has_npx: true, ..Default::default() },
+        };
+        let off = antigravity_chrome_status(&acct_home, &user_home, &off_env);
+        assert_eq!(off.state, ChromeState::NeedsSetup);
+        assert_eq!(off.setup, Some(ChromeSetupKind::EnableRemoteDebugging));
+
+        let on_env = Env {
+            remote: RemoteDebugging { user_enabled: true, ..off_env.remote.clone() },
+            ..off_env.clone()
+        };
+        let on_no_mcp = antigravity_chrome_status(&acct_home, &user_home, &on_env);
+        assert_eq!(on_no_mcp.state, ChromeState::Ready);
+        assert_eq!(on_no_mcp.setup, Some(ChromeSetupKind::AddChromeMcp));
+
+        // Adding MCP writes cleanly into empty file and is idempotent.
+        assert!(add_chrome_devtools_mcp_in(&shared).unwrap());
+        assert!(!add_chrome_devtools_mcp_in(&shared).unwrap());
+        let on_with_mcp = antigravity_chrome_status(&acct_home, &user_home, &on_env);
+        assert_eq!(on_with_mcp.state, ChromeState::Ready);
+        assert_eq!(on_with_mcp.setup, None);
     }
 }

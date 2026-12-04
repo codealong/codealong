@@ -29,6 +29,17 @@ const CHROME_EXT: &str = "chromeExtension";
 const PAIRED_ID: &str = "pairedDeviceId";
 const PAIRED_NAME: &str = "pairedDeviceName";
 
+/// Reads `chromeExtension.pairedDeviceId` from `home`'s Claude Code state file without writing.
+pub fn paired_chrome_device_id(home: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(state_file(home)).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    v.pointer("/chromeExtension/pairedDeviceId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
 /// Pairs Claude Code's Claude in Chrome bridge with `device_id` (`bridgeDeviceId` from the
 /// account's configured Chrome profile) in its state file (`chromeExtension.pairedDeviceId`), so
 /// Claude in Chrome selects that browser automatically on startup. Returns `false` without taking

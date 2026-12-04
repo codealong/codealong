@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ACCOUNT_HARNESSES, HARNESSES } from '../harness';
 import type { FoundAccount } from '../types';
-import { accountStartPlaces, canSignIn, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, placeName, signedOutNote, startPlaceOf, startPlaces } from './AccountsSection';
+import { accountStartPlaces, canSignIn, chromeTagTone, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, offersBrowserProfile, placeName, signedOutNote, startPlaceOf, startPlaces } from './AccountsSection';
 
 describe('ACCOUNT_HARNESSES', () => {
   it('excludes Aside browser integration from coding-subscription accounts', () => {
@@ -138,5 +138,20 @@ describe('chromeWords', () => {
     expect(chromeWords('aside:Play', profiles)).toBe('Aside’s Play profile, which Aside doesn’t have');
     expect(chromeWords('Play', [])).toBe('Chrome’s Play profile');
     expect(chromeWords('aside:Play', [profiles[0]])).toBe('Aside’s Play profile');
+  });
+});
+
+describe('chromeTagTone and offersBrowserProfile', () => {
+  it('shows ok/attn badges for ready and needsSetup and keeps notConfigured quiet', () => {
+    expect(chromeTagTone(null)).toBeNull();
+    expect(chromeTagTone({ state: 'notConfigured', label: 'Chrome not set up', detail: 'Add MCP.' })).toBeNull();
+    expect(chromeTagTone({ state: 'ready', label: 'Chrome ready', detail: 'Paired.' })).toBe('ok');
+    expect(chromeTagTone({ state: 'needsSetup', label: 'Remote debugging off', detail: 'Turn on.' })).toBe('attn');
+  });
+
+  it('offers the browser profile picker when an account makes pages or reports Chrome status', () => {
+    expect(offersBrowserProfile({ makesPages: false })).toBe(false);
+    expect(offersBrowserProfile({ makesPages: true })).toBe(true);
+    expect(offersBrowserProfile({ makesPages: false, chromeStatus: { state: 'notConfigured', label: 'Chrome not set up', detail: 'Add MCP.' } })).toBe(true);
   });
 });

@@ -790,6 +790,11 @@ calls! {
         c.engine.stop_training(&name).map_err(words)
     }
 
+    /// Runs a one-click Chrome setup action for an account from Settings › Accounts.
+    fn setup_chrome(c, name: String, kind: model::ChromeSetupKind) -> Result<String, String> {
+        c.engine.setup_chrome(&name, kind).map_err(words)
+    }
+
     /// Uses one of an account's limit resets, `credit` when it names one (resets.rs).
     fn use_reset(c, name: String, credit: Option<String>) -> Result<resets::ResetUsed, String> {
         c.engine.use_reset(&name, credit.as_deref()).map_err(words)

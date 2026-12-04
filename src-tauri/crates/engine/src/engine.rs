@@ -249,6 +249,9 @@ pub enum Msg {
     /// The read of the accounts' MCP servers is over (mcp.rs): what it read, or none when it fell
     /// over or never started.
     McpRead(Option<Vec<crate::mcp::Mcp>>),
+    /// One account's MCP servers, read again after Codealong updated its MCP config (e.g.
+    /// `setup_chrome`), for the account the change began on (`accountpoll::identity`).
+    McpOne(String, crate::mcp::Mcp),
     /// The read of the terminals of starts that wait for their session is over (starting.rs
     /// `read`): what each showed, or none when it fell over or never started.
     Screens(Option<Vec<crate::starting::Found>>),
@@ -1225,6 +1228,10 @@ impl Engine {
                 }
                 Ok(Msg::McpRead(list)) => {
                     let changed = self.mcp.on_read(list);
+                    self.dirty_if(changed, "MCP");
+                }
+                Ok(Msg::McpOne(asked_as, m)) => {
+                    let changed = self.mcp.on_changed(&asked_as, m);
                     self.dirty_if(changed, "MCP");
                 }
                 Ok(Msg::Screens(found)) => {

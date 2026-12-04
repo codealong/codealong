@@ -1,22 +1,20 @@
-//! The Chrome tabs a Claude Code session drives through Claude in Chrome, read from its
-//! transcript, and bringing them back: its tab in whichever window of whichever profile holds
-//! it, or its last page again in that profile once its tabs are gone.
+//! The Chrome tabs a session drives — through Claude in Chrome, Chrome DevTools MCP (Antigravity
+//! `/browser`, Antigravity `mcp_config.json`, Codex `config.toml`), Playwright MCP, or Codex's
+//! bundled browser plugin — read from its transcript, and bringing them back: its tab in whichever
+//! window of whichever profile holds it, or its last page again in that profile once its tabs are
+//! gone.
 //!
-//! Each result of the extension's tools ends with a "Tab Context" block: the tab the call acted
-//! on (`- Executed on tabId: N`) and the tabs of the session's tab group, one a line (`• tabId N:
-//! "title" ("url")`), none once they're closed. `tabs_context_mcp` also answers JSON with the
-//! group's id (`{"availableTabs":[…],"selectedTabId":N,"tabGroupId":G}`). Chrome gives a tab one
-//! id for extensions and for AppleScript (both `SessionTabHelper`'s), unique across all its
-//! profiles' windows while it runs, so AppleScript finds the tab by it.
+//! Claude in Chrome ends each tool result with a "Tab Context" block (`- Executed on tabId: N`,
+//! `• tabId N: "title" ("url")`) and answers `tabs_context_mcp` with `{"availableTabs":[…],
+//! "selectedTabId":N,"tabGroupId":G}`. Chrome gives a tab one id for extensions and AppleScript
+//! (`SessionTabHelper`'s), unique across all profiles' windows while running. Chrome DevTools MCP
+//! formats open pages under `## Pages` (`1: Title (https://…) [selected]`) and Playwright MCP
+//! under `### Open tabs` (`- 0: (current) [Title](https://…)`) / `Page URL:`, without Chrome's
+//! numeric `tabId`, so clicking an open chip focuses by exact URL and falls back to reopening it.
 //!
-//! Which profile the tabs are in comes from the extension's storage in each profile (LevelDB
-//! under `Local Extension Settings/<extension id>`): its `tabGroups` record has each group it
-//! made, `{"<main tab id>":{"chromeGroupId":G,…}}`, and `bridgeDeviceId` is the id
-//! `list_connected_browsers` and `select_browser` name that profile's browser by. The files are
-//! read as bytes: the log is plain, and the tables' compression leaves most numbers whole. The
-//! extension forgets a group once it's gone, and a few days on its storage no longer has it;
-//! then each profile's History (SQLite, which Chrome holds locked, so it's read as immutable)
-//! says which profile visited the session's last page, and when.
+//! Which profile the tabs are in comes from Claude in Chrome's extension storage in each profile
+//! (LevelDB under `Local Extension Settings/<extension id>`), then each profile's History (SQLite,
+//! read as immutable), and finally the session account's configured `chrome_profile`.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -28,10 +26,60 @@ use serde_json::Value;
 use crate::chrome;
 use crate::model::{BrowserTab, ChromeTabs, TabBrowser};
 
-/// Text a transcript line has when it's worth decoding here: a call to one of Claude in Chrome's
-/// tools, or what its results say. Other tools' output can say the same (a search of these very
-/// transcripts), so a result counts only when it answers one of its calls.
-pub const NEEDLES: [&str; 7] = ["claude-in-chrome__", "Tab Context:", "availableTabs", "deviceId", "tab group no longer exists", "Selected browser", "Connected to browser"];
+/// Substrings that identify a browser-tool call line in Claude, Antigravity, or Codex transcripts.
+const CALL_NEEDLES: [&str; 16] = [
+    "claude-in-chrome__",
+    "chrome-devtools",
+    "chrome_devtools",
+    "list_pages",
+    "navigate_page",
+    "new_page",
+    "select_page",
+    "close_page",
+    "open_browser_url",
+    "browser_navigate",
+    "browser_tabs",
+    "browser_close",
+    "browser_snapshot",
+    "playwright",
+    "node_repl",
+    "cua_repl",
+];
+
+/// Text a transcript line has when it's worth decoding here: a call to a browser automation tool
+/// (Claude in Chrome, Chrome DevTools MCP, Playwright MCP, or Codex's bundled browser), or what
+/// its results say. Other tools' output can say the same (a search of these transcripts), so a
+/// result counts only when it answers a tracked browser call.
+pub const NEEDLES: [&str; 28] = [
+    "claude-in-chrome__",
+    "chrome-devtools",
+    "chrome_devtools",
+    "list_pages",
+    "navigate_page",
+    "new_page",
+    "select_page",
+    "close_page",
+    "open_browser_url",
+    "browser_navigate",
+    "browser_tabs",
+    "browser_close",
+    "browser_snapshot",
+    "playwright",
+    "node_repl",
+    "cua_repl",
+    "Tab Context:",
+    "availableTabs",
+    "deviceId",
+    "tab group no longer exists",
+    "Selected browser",
+    "Connected to browser",
+    "## Pages",
+    "### Open tabs",
+    "Page URL:",
+    "Navigated to",
+    "providerTabId",
+    "\"url\":\"http",
+];
 
 /// Calls waiting for their results that a session keeps track of: a result follows its call
 /// within the turn, so more are ones that never got one.
@@ -39,13 +87,31 @@ const CALLS_KEPT: usize = 64;
 
 /// Claude in Chrome's extension, from the Chrome Web Store, and the two other builds its native
 /// host lets in.
-const EXTENSIONS: [&str; 3] = ["fcoeoabgfenejglbffodgkkbkcdhcgfn", "dihbgbndebgnbjfmelmegjepbnkhlgni", "dngcpimnedloihjnnfngkgjoidhnaolf"];
+pub(crate) const EXTENSIONS: [&str; 3] = ["fcoeoabgfenejglbffodgkkbkcdhcgfn", "dihbgbndebgnbjfmelmegjepbnkhlgni", "dngcpimnedloihjnnfngkgjoidhnaolf"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tab {
-    pub id: i64,
+    /// Chrome's numeric `SessionTabHelper` tab ID when known (Claude in Chrome, Codex extension
+    /// `providerTabId`); `None` for MCPs that only report page indices (Chrome DevTools / Playwright).
+    pub id: Option<i64>,
     pub title: String,
     pub url: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    ClaudeInChrome,
+    ChromeDevTools,
+    Playwright,
+    CodexBrowser,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PendingCall {
+    id: String,
+    source: Source,
+    tool: String,
+    fallback_url: Option<String>,
 }
 
 /// What a session's lines say about its Chrome tabs, as of the last of them.
@@ -61,11 +127,11 @@ pub struct Use {
     /// The browsers the last `list_connected_browsers` named, as (device id, name):
     /// `switch_browser` answers with a name.
     browsers: Vec<(String, String)>,
-    /// Claude in Chrome's calls whose results haven't come, by tool-use id.
-    calls: Vec<String>,
+    /// Browser tool calls whose results haven't arrived yet.
+    calls: Vec<PendingCall>,
     /// When it last used Chrome.
     pub at: i64,
-    /// The profile's folder, once the extension's storage said (`Storage::profile_of`).
+    /// The profile's folder, once the extension's storage or History said (`Clues::profile_of`).
     pub profile: Option<String>,
 }
 
@@ -77,31 +143,41 @@ impl Use {
     /// What the board shows, or none when there's nothing to bring back: no tab open, and no
     /// web page to open again. `profiles` names the profile, when Chrome has more than one.
     pub fn for_board(&self, profiles: &[chrome::Profile]) -> Option<ChromeTabs> {
+        self.for_board_with(profiles, None)
+    }
+
+    pub fn for_board_with(&self, profiles: &[chrome::Profile], fallback_profile_dir: Option<&str>) -> Option<ChromeTabs> {
         let page = self.page.as_ref().or(self.tabs.first());
         let url = page.map(|p| p.url.clone()).unwrap_or_default();
         if self.tabs.is_empty() && !is_web(&url) {
             return None;
         }
-        let profile = self.profile.as_ref().and_then(|dir| profiles.iter().find(|p| &p.dir == dir));
+        let dir = self.profile.as_deref().or(fallback_profile_dir);
+        let profile = dir.and_then(|d| profiles.iter().find(|p| p.dir == d));
         Some(ChromeTabs {
-            tabs: self.tabs.iter().map(|t| t.id).collect(),
+            tabs: self.tabs.iter().filter_map(|t| t.id).collect(),
             url,
             title: page.map(|p| p.title.clone()).unwrap_or_default(),
             profile: profile.filter(|_| profiles.len() > 1).map(|p| p.name.clone()),
-            profile_dir: self.profile.clone(),
+            profile_dir: dir.map(String::from),
             at: self.at,
         })
     }
+
     /// Unified browser tabs for a session's header chips: each live tab in its tab group
     /// (active tab first, hiding blank/new-tab placeholders when real pages exist), or the last
     /// visited web page marked closed (`open: false`) once the group's tabs have closed.
     pub fn browser_tabs(&self, profiles: &[chrome::Profile]) -> Vec<BrowserTab> {
-        let profile = self
-            .profile
-            .as_ref()
-            .and_then(|dir| profiles.iter().find(|p| &p.dir == dir))
+        self.browser_tabs_with(profiles, None)
+    }
+
+    pub fn browser_tabs_with(&self, profiles: &[chrome::Profile], fallback_profile_dir: Option<&str>) -> Vec<BrowserTab> {
+        let dir = self.profile.as_deref().or(fallback_profile_dir);
+        let profile = dir
+            .and_then(|d| profiles.iter().find(|p| p.dir == d))
             .filter(|_| profiles.len() > 1)
             .map(|p| p.name.clone());
+        let profile_dir = dir.map(String::from);
         if !self.tabs.is_empty() {
             let has_real = self.tabs.iter().any(|t| !is_blank(&t.url));
             return self
@@ -110,12 +186,12 @@ impl Use {
                 .filter(|t| !has_real || !is_blank(&t.url))
                 .map(|t| BrowserTab {
                     browser: TabBrowser::Chrome,
-                    tab_id: Some(t.id.to_string()),
+                    tab_id: t.id.map(|id| id.to_string()),
                     window_id: None,
                     url: t.url.clone(),
                     title: t.title.clone(),
                     profile: profile.clone(),
-                    profile_dir: self.profile.clone(),
+                    profile_dir: profile_dir.clone(),
                     open: true,
                     at: self.at,
                 })
@@ -131,7 +207,7 @@ impl Use {
             url: page.url.clone(),
             title: page.title.clone(),
             profile,
-            profile_dir: self.profile.clone(),
+            profile_dir,
             open: false,
             at: self.at,
         }]
@@ -143,13 +219,13 @@ fn is_web(url: &str) -> bool {
 }
 
 fn is_blank(url: &str) -> bool {
-    url.is_empty() || url == "about:blank" || url == "chrome://newtab/" || url == "chrome://newtab"
+    matches!(url, "" | "about:blank" | "chrome://newtab/" | "chrome://newtab" | "chrome://new-tab-page/" | "chrome://new-tab-page")
 }
 
 /// Folds lines a session just wrote into `u`; says whether they changed anything. Most
-/// sessions never call Claude in Chrome, and their lines are passed over whole.
+/// sessions never call a browser tool, and their lines are passed over whole.
 pub fn fold_text(u: &mut Use, text: &str) -> bool {
-    if u.calls.is_empty() && !text.contains(NEEDLES[0]) {
+    if u.calls.is_empty() && !CALL_NEEDLES.iter().any(|n| text.contains(n)) {
         return false;
     }
     let mut changed = false;
@@ -159,49 +235,473 @@ pub fn fold_text(u: &mut Use, text: &str) -> bool {
     changed
 }
 
-/// Folds one transcript line into `u`; says whether it changed anything. A line is decoded when
-/// it calls one of Claude in Chrome's tools, or may be the result of a call waiting for one.
+/// Folds one transcript line (Claude Code, Antigravity, or Codex) into `u`; says whether it
+/// changed anything. A line is decoded only when it may carry a browser tool call or answer a
+/// tracked call waiting for its result.
 pub fn fold(u: &mut Use, line: &str) -> bool {
-    let call = line.contains(NEEDLES[0]);
-    if !call && (u.calls.is_empty() || !NEEDLES[1..].iter().any(|n| line.contains(n))) {
+    let may_call = CALL_NEEDLES.iter().any(|n| line.contains(n));
+    if !may_call && u.calls.is_empty() {
         return false;
     }
     let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
-    let Some(parts) = v.pointer("/message/content").and_then(Value::as_array) else { return false };
     let before = u.clone();
+    if v.pointer("/message/content").is_some() {
+        fold_claude(u, &v);
+    } else if v.get("step_index").is_some() {
+        fold_antigravity(u, &v);
+    } else if v.get("payload").is_some() {
+        fold_codex(u, &v);
+    }
+    *u != before
+}
+
+fn push_call(u: &mut Use, call: PendingCall) {
+    if u.calls.len() >= CALLS_KEPT {
+        u.calls.remove(0);
+    }
+    u.calls.push(call);
+}
+
+fn take_call(u: &mut Use, id: &str) -> Option<PendingCall> {
+    let i = u.calls.iter().position(|c| c.id == id)?;
+    Some(u.calls.remove(i))
+}
+
+/// Classifies a tool name + optional MCP server/namespace into a supported browser protocol and
+/// its bare tool name.
+fn classify_tool<'a>(server: Option<&'a str>, name: &'a str) -> Option<(Source, &'a str)> {
+    let (srv, bare) = split_tool_name(server, name);
+    let srv_lower = srv.map(str::to_ascii_lowercase);
+    let srv_ref = srv_lower.as_deref();
+    if srv_ref.is_some_and(|s| s.contains("claude-in-chrome")) {
+        return Some((Source::ClaudeInChrome, bare));
+    }
+    if srv_ref.is_some_and(|s| s.contains("chrome-devtools") || s.contains("chrome_devtools")) {
+        return Some((Source::ChromeDevTools, bare));
+    }
+    if srv_ref.is_some_and(|s| s.contains("playwright")) {
+        return Some((Source::Playwright, bare));
+    }
+    if srv_ref.is_some_and(|s| s == "node_repl" || s == "cua_repl") {
+        return Some((Source::CodexBrowser, bare));
+    }
+    if matches!(bare, "list_pages" | "navigate_page" | "new_page" | "select_page" | "close_page" | "open_browser_url") {
+        return Some((Source::ChromeDevTools, bare));
+    }
+    if matches!(bare, "browser_navigate" | "browser_tabs" | "browser_close" | "browser_snapshot" | "browser_navigate_back") {
+        return Some((Source::Playwright, bare));
+    }
+    None
+}
+
+fn split_tool_name<'a>(server: Option<&'a str>, name: &'a str) -> (Option<&'a str>, &'a str) {
+    let srv = server.map(|s| s.trim_start_matches("mcp__")).filter(|s| !s.is_empty());
+    if let Some(rest) = name.strip_prefix("mcp__") {
+        if let Some((s, tool)) = rest.split_once("__") {
+            return (Some(s), tool);
+        }
+    }
+    if let Some(rest) = name.strip_prefix("mcp_") {
+        for prefix in ["chrome-devtools_", "chrome_devtools_", "playwright_"] {
+            if let Some(tool) = rest.strip_prefix(prefix) {
+                return (Some(prefix.trim_end_matches('_')), tool);
+            }
+        }
+    }
+    if let Some((s, tool)) = name.split_once(':') {
+        return (Some(s), tool);
+    }
+    (srv, name)
+}
+
+fn unquote_arg(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if s.starts_with('"') => Some(serde_json::from_str::<String>(s).unwrap_or_else(|_| s.clone())),
+        Value::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn url_from_args(args: &Value) -> Option<String> {
+    ["url", "Url", "URL"].iter().find_map(|k| args.get(*k).and_then(unquote_arg)).filter(|u| is_web(u))
+}
+
+fn url_from_js(code: &str) -> Option<String> {
+    for needle in [".goto(", "goto("] {
+        if let Some(at) = code.rfind(needle) {
+            let after = code[at + needle.len()..].trim_start();
+            let q = after.chars().next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
+            let rest = &after[q.len_utf8()..];
+            if let Some(end) = rest.find(q) {
+                let candidate = rest[..end].trim();
+                if is_web(candidate) {
+                    return Some(candidate.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn is_browser_repl_code(args: &Value) -> bool {
+    let text = match args {
+        Value::String(s) => s.as_str(),
+        Value::Object(m) => m.get("code").or_else(|| m.get("input")).and_then(Value::as_str).unwrap_or(""),
+        _ => "",
+    };
+    ["browser", "openTabs", "claimTab", "newTab", "markDeliverable", ".goto(", "tab."].iter().any(|k| text.contains(k))
+}
+
+fn text_from_content(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(a) => {
+            let joined = a
+                .iter()
+                .filter_map(|x| x.get("text").and_then(Value::as_str).or_else(|| x.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            (!joined.is_empty()).then_some(joined)
+        }
+        _ => None,
+    }
+}
+
+fn fold_claude(u: &mut Use, v: &Value) {
+    let Some(parts) = v.pointer("/message/content").and_then(Value::as_array) else { return };
     let at = v.get("timestamp").and_then(Value::as_str).and_then(crate::util::parse_rfc3339_ms).unwrap_or(0);
     for p in parts {
         match p.get("type").and_then(Value::as_str) {
             Some("tool_use") => {
-                let Some(name) = p.get("name").and_then(Value::as_str).filter(|n| n.contains("claude-in-chrome__")) else { continue };
+                let Some(name) = p.get("name").and_then(Value::as_str) else { continue };
+                let Some((source, bare)) = classify_tool(None, name) else { continue };
+                let input = p.get("input").unwrap_or(&Value::Null);
                 if let Some(id) = p.get("id").and_then(Value::as_str) {
-                    if u.calls.len() >= CALLS_KEPT {
-                        u.calls.remove(0);
-                    }
-                    u.calls.push(id.to_string());
+                    push_call(u, PendingCall { id: id.to_string(), source, tool: bare.to_string(), fallback_url: url_from_args(input) });
                 }
-                if name.ends_with("__select_browser") {
-                    if let Some(d) = p.pointer("/input/deviceId").and_then(Value::as_str) {
+                if source == Source::ClaudeInChrome && bare == "select_browser" {
+                    if let Some(d) = input.get("deviceId").and_then(Value::as_str) {
                         u.device = Some(d.to_string());
                     }
                 }
             }
             Some("tool_result") => {
-                let Some(i) = p.get("tool_use_id").and_then(Value::as_str).and_then(|id| u.calls.iter().position(|c| c == id)) else { continue };
-                u.calls.remove(i);
-                let text = match p.get("content") {
-                    Some(Value::String(s)) => s.clone(),
-                    Some(Value::Array(a)) => a.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
-                    _ => continue,
-                };
-                if result(u, &text) {
+                let Some(id) = p.get("tool_use_id").and_then(Value::as_str) else { continue };
+                let Some(call) = take_call(u, id) else { continue };
+                if p.get("is_error").and_then(Value::as_bool) == Some(true) {
+                    continue;
+                }
+                let Some(text) = p.get("content").and_then(text_from_content) else { continue };
+                if apply_result(u, &call, &text) {
                     u.at = u.at.max(at);
                 }
             }
             _ => {}
         }
     }
-    *u != before
+}
+
+fn fold_antigravity(u: &mut Use, v: &Value) {
+    let Some(index) = v.get("step_index").and_then(Value::as_i64) else { return };
+    let at = v.get("created_at").and_then(Value::as_str).and_then(crate::util::parse_rfc3339_ms).unwrap_or(0);
+    if let Some(calls) = v.get("tool_calls").and_then(Value::as_array) {
+        for (k, c) in calls.iter().enumerate() {
+            let Some(name) = c.get("name").and_then(Value::as_str) else { continue };
+            let Some((source, bare)) = classify_tool(None, name) else { continue };
+            let args = c.get("args").unwrap_or(&Value::Null);
+            let result_step = index + 1 + k as i64;
+            push_call(u, PendingCall { id: format!("ag:{result_step}"), source, tool: bare.to_string(), fallback_url: url_from_args(args) });
+        }
+        return;
+    }
+    let key = format!("ag:{index}");
+    let Some(call) = take_call(u, &key) else { return };
+    let status = v.get("status").and_then(Value::as_str).unwrap_or("");
+    if matches!(status, "ERROR" | "CANCELED" | "FAILED") {
+        return;
+    }
+    let text = v.get("content").and_then(Value::as_str).unwrap_or("");
+    if apply_result(u, &call, text) {
+        u.at = u.at.max(at);
+    }
+}
+
+fn fold_codex(u: &mut Use, v: &Value) {
+    let Some(p) = v.get("payload") else { return };
+    let at = v.get("timestamp").and_then(Value::as_str).and_then(crate::util::parse_rfc3339_ms).unwrap_or(0);
+    match (v.get("type").and_then(Value::as_str), p.get("type").and_then(Value::as_str)) {
+        (Some("event_msg"), Some("item_completed")) => {
+            let Some(it) = p.get("item").filter(|i| i.get("type").and_then(Value::as_str) == Some("McpToolCall")) else { return };
+            let srv = it.get("server").and_then(Value::as_str);
+            let tool = it.get("tool").and_then(Value::as_str).unwrap_or("");
+            let Some((source, bare)) = classify_tool(srv, tool) else { return };
+            let args = it.get("arguments").unwrap_or(&Value::Null);
+            if source == Source::CodexBrowser && !is_browser_repl_code(args) {
+                return;
+            }
+            let Some(res) = it.get("result") else { return };
+            if res.get("isError").and_then(Value::as_bool) == Some(true) {
+                return;
+            }
+            let text = res.get("content").and_then(text_from_content).unwrap_or_default();
+            let fallback = url_from_args(args).or_else(|| args.get("code").and_then(Value::as_str).and_then(url_from_js));
+            let call = PendingCall { id: String::new(), source, tool: bare.to_string(), fallback_url: fallback };
+            let done_at = p.get("completed_at_ms").and_then(Value::as_i64).unwrap_or(at);
+            if apply_result(u, &call, &text) {
+                u.at = u.at.max(done_at);
+            }
+        }
+        (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
+            let Some(call_id) = p.get("call_id").and_then(Value::as_str) else { return };
+            let name = p.get("name").and_then(Value::as_str).unwrap_or("");
+            let ns = p.get("namespace").and_then(Value::as_str);
+            let Some((source, bare)) = classify_tool(ns, name) else { return };
+            let raw_args = p.get("arguments").or_else(|| p.get("input")).unwrap_or(&Value::Null);
+            let parsed = match raw_args {
+                Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::String(s.clone())),
+                other => other.clone(),
+            };
+            if source == Source::CodexBrowser && !is_browser_repl_code(&parsed) {
+                return;
+            }
+            let fallback = url_from_args(&parsed)
+                .or_else(|| parsed.get("code").and_then(Value::as_str).and_then(url_from_js))
+                .or_else(|| raw_args.as_str().and_then(url_from_js));
+            push_call(u, PendingCall { id: call_id.to_string(), source, tool: bare.to_string(), fallback_url: fallback });
+        }
+        (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
+            let Some(call_id) = p.get("call_id").and_then(Value::as_str) else { return };
+            let Some(call) = take_call(u, call_id) else { return };
+            let Some(text) = p.get("output").and_then(text_from_content) else { return };
+            if apply_result(u, &call, &text) {
+                u.at = u.at.max(at);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn apply_result(u: &mut Use, call: &PendingCall, text: &str) -> bool {
+    match call.source {
+        Source::ClaudeInChrome => result(u, text),
+        Source::ChromeDevTools => apply_devtools_result(u, &call.tool, text, call.fallback_url.as_deref()),
+        Source::Playwright => apply_playwright_result(u, &call.tool, text, call.fallback_url.as_deref()),
+        Source::CodexBrowser => apply_codex_browser_result(u, text, call.fallback_url.as_deref()),
+    }
+}
+
+fn apply_devtools_result(u: &mut Use, tool: &str, text: &str, fallback_url: Option<&str>) -> bool {
+    if let Some((tabs, selected)) = parse_devtools_pages(text) {
+        set_tabs_by_index(u, tabs, selected);
+        return true;
+    }
+    if tool == "close_page" {
+        if u.tabs.len() <= 1 {
+            u.tabs.clear();
+            return true;
+        }
+        return false;
+    }
+    if matches!(tool, "navigate_page" | "new_page" | "open_browser_url") {
+        if let Some(url) = fallback_url.or_else(|| first_web_url_in(text)) {
+            let title = line_after_prefix(text, "Page Title:").unwrap_or_default();
+            upsert_active_tab(u, Tab { id: None, title, url: url.to_string() });
+            return true;
+        }
+    }
+    false
+}
+
+/// Parses Chrome DevTools MCP's `## Pages` block:
+/// `1: Example Domain (https://example.com/) [selected]` or `0: https://example.com/ [selected]`.
+fn parse_devtools_pages(text: &str) -> Option<(Vec<Tab>, Option<usize>)> {
+    let at = text.rfind("## Pages")?;
+    let mut tabs = Vec::new();
+    let mut selected = None;
+    for raw in text[at + "## Pages".len()..].lines().skip(1) {
+        let l = raw.trim();
+        if l.is_empty() {
+            if !tabs.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if l.starts_with('#') {
+            break;
+        }
+        let item = l.trim_start_matches(['-', '*']).trim();
+        let Some((num, rest)) = item.split_once(':') else {
+            if !tabs.is_empty() {
+                break;
+            }
+            continue;
+        };
+        if !num.trim().chars().all(|c| c.is_ascii_digit()) || num.trim().is_empty() {
+            if !tabs.is_empty() {
+                break;
+            }
+            continue;
+        }
+        let mut body = rest.trim();
+        let is_selected = body.ends_with("[selected]");
+        if is_selected {
+            body = body.trim_end_matches("[selected]").trim();
+        }
+        if let Some((title, url)) = split_title_and_url(body) {
+            if is_selected {
+                selected = Some(tabs.len());
+            }
+            tabs.push(Tab { id: None, title, url });
+        }
+    }
+    Some((tabs, selected))
+}
+
+fn is_browser_url(s: &str) -> bool {
+    ["https://", "http://", "chrome://", "about:", "file://", "edge://"].iter().any(|p| s.starts_with(p))
+}
+
+fn split_title_and_url(body: &str) -> Option<(String, String)> {
+    if let Some(without_end) = body.strip_suffix(')') {
+        if let Some(cut) = without_end.rfind(" (") {
+            let inside = without_end[cut + 2..].trim();
+            if is_browser_url(inside) {
+                return Some((without_end[..cut].trim().to_string(), inside.to_string()));
+            }
+        }
+    }
+    if is_browser_url(body) {
+        let (url, rest) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
+        let title = rest.trim().strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or("").trim().to_string();
+        return Some((title, url.to_string()));
+    }
+    None
+}
+
+fn apply_playwright_result(u: &mut Use, tool: &str, text: &str, fallback_url: Option<&str>) -> bool {
+    if let Some((tabs, selected)) = parse_playwright_tabs(text) {
+        set_tabs_by_index(u, tabs, selected);
+        return true;
+    }
+    if tool == "browser_close" {
+        u.tabs.clear();
+        return true;
+    }
+    if let Some(url) = line_after_prefix(text, "Page URL:").filter(|u| is_web(u)).or_else(|| fallback_url.map(String::from)) {
+        let title = line_after_prefix(text, "Page Title:").unwrap_or_default();
+        upsert_active_tab(u, Tab { id: None, title, url });
+        return true;
+    }
+    false
+}
+
+/// Parses Playwright MCP's `### Open tabs` section (`- 0: (current) [Title](https://...)`).
+fn parse_playwright_tabs(text: &str) -> Option<(Vec<Tab>, Option<usize>)> {
+    let at = text.rfind("### Open tabs")?;
+    let mut tabs = Vec::new();
+    let mut selected = None;
+    for raw in text[at + "### Open tabs".len()..].lines().skip(1) {
+        let l = raw.trim();
+        if l.is_empty() {
+            if !tabs.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if l.starts_with('#') {
+            break;
+        }
+        let item = l.trim_start_matches(['-', '*']).trim();
+        let Some((_, rest)) = item.split_once(':') else { break };
+        let mut body = rest.trim();
+        let is_current = body.starts_with("(current)");
+        if is_current {
+            body = body.trim_start_matches("(current)").trim();
+        }
+        if let Some((title, url)) = parse_md_link(body) {
+            if is_current {
+                selected = Some(tabs.len());
+            }
+            tabs.push(Tab { id: None, title, url });
+        }
+    }
+    (!tabs.is_empty()).then_some((tabs, selected))
+}
+
+fn parse_md_link(s: &str) -> Option<(String, String)> {
+    let rest = s.strip_prefix('[')?;
+    let without_end = rest.strip_suffix(')')?;
+    let cut = without_end.rfind("](")?;
+    let url = without_end[cut + 2..].trim();
+    is_browser_url(url).then(|| (without_end[..cut].trim().to_string(), url.to_string()))
+}
+
+fn apply_codex_browser_result(u: &mut Use, text: &str, fallback_url: Option<&str>) -> bool {
+    if let Some(tabs) = parse_codex_json_tabs(text) {
+        set_tabs_by_index(u, tabs, Some(0));
+        return true;
+    }
+    if let Some(url) = line_after_prefix(text, "Page URL:").or_else(|| line_after_prefix(text, "URL:")).filter(|u| is_web(u)) {
+        let title = line_after_prefix(text, "Page Title:").or_else(|| line_after_prefix(text, "Title:")).unwrap_or_default();
+        upsert_active_tab(u, Tab { id: None, title, url });
+        return true;
+    }
+    if let Some(url) = fallback_url {
+        upsert_active_tab(u, Tab { id: None, title: String::new(), url: url.to_string() });
+        return true;
+    }
+    false
+}
+
+fn parse_codex_json_tabs(text: &str) -> Option<Vec<Tab>> {
+    let trimmed = text.trim();
+    let v: Value = serde_json::from_str(trimmed).ok()?;
+    let items: Vec<&Value> = match &v {
+        Value::Array(a) => a.iter().collect(),
+        Value::Object(m) => m.get("tabs").and_then(Value::as_array).map(|a| a.iter().collect()).unwrap_or_else(|| vec![&v]),
+        _ => return None,
+    };
+    let tabs: Vec<Tab> = items
+        .into_iter()
+        .filter_map(|t| {
+            let url = t.get("url").and_then(Value::as_str).filter(|u| is_browser_url(u))?;
+            let id = t.get("providerTabId").or_else(|| t.get("tabId")).and_then(|x| x.as_i64().or_else(|| x.as_str().and_then(|s| s.parse().ok())));
+            let title = str_of(t, "title");
+            Some(Tab { id, title, url: url.to_string() })
+        })
+        .collect();
+    (!tabs.is_empty()).then_some(tabs)
+}
+
+fn line_after_prefix(text: &str, prefix: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let trimmed = l.trim().trim_start_matches(['-', '*']).trim();
+        let rest = trimmed.strip_prefix(prefix)?.trim();
+        (!rest.is_empty()).then(|| rest.to_string())
+    })
+}
+
+fn first_web_url_in(text: &str) -> Option<&str> {
+    text.split_whitespace()
+        .map(|w| w.trim_matches(|c: char| matches!(c, '(' | ')' | '"' | '\'' | ',' | '.' | '<' | '>' | '`')))
+        .find(|w| is_web(w))
+}
+
+fn set_tabs_by_index(u: &mut Use, mut tabs: Vec<Tab>, selected: Option<usize>) {
+    if let Some(i) = selected.filter(|&i| i < tabs.len()) {
+        let t = tabs.remove(i);
+        tabs.insert(0, t);
+    }
+    if let Some(first) = tabs.first() {
+        u.page = Some(first.clone());
+    }
+    u.tabs = tabs;
+}
+
+fn upsert_active_tab(u: &mut Use, tab: Tab) {
+    u.tabs.retain(|t| t.url != tab.url);
+    u.page = Some(tab.clone());
+    u.tabs.insert(0, tab);
 }
 
 /// Takes in one tool result's text; says whether it was one of Claude in Chrome's.
@@ -216,7 +716,7 @@ fn result(u: &mut Use, text: &str) -> bool {
             let tabs: Vec<Tab> = v
                 .get("availableTabs")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|t| Some(Tab { id: t.get("tabId")?.as_i64()?, title: str_of(t, "title"), url: str_of(t, "url") })).collect())
+                .map(|a| a.iter().filter_map(|t| Some(Tab { id: Some(t.get("tabId")?.as_i64()?), title: str_of(t, "title"), url: str_of(t, "url") })).collect())
                 .unwrap_or_default();
             set_tabs(u, tabs, active);
             seen = true;
@@ -273,7 +773,7 @@ fn tab_context(block: &str) -> (Vec<Tab>, Option<i64>) {
             let Some(body) = rest.strip_prefix('"').and_then(|r| r.strip_suffix("\")")) else { break };
             let Some(cut) = body.rfind("\" (\"") else { break };
             let Ok(id) = id.parse() else { break };
-            tabs.push(Tab { id, title: body[..cut].to_string(), url: body[cut + 4..].to_string() });
+            tabs.push(Tab { id: Some(id), title: body[..cut].to_string(), url: body[cut + 4..].to_string() });
         } else {
             break;
         }
@@ -283,7 +783,7 @@ fn tab_context(block: &str) -> (Vec<Tab>, Option<i64>) {
 
 /// The group's tabs now, the one it acted on first, and that tab as its last page.
 fn set_tabs(u: &mut Use, mut tabs: Vec<Tab>, active: Option<i64>) {
-    if let Some(i) = active.and_then(|a| tabs.iter().position(|t| t.id == a)) {
+    if let Some(i) = active.and_then(|a| tabs.iter().position(|t| t.id == Some(a))) {
         let t = tabs.remove(i);
         tabs.insert(0, t);
     }
@@ -393,9 +893,9 @@ impl Clues {
         let stored = u
             .group
             .and_then(number)
-            .or_else(|| u.tabs.iter().find_map(|t| number(t.id)))
+            .or_else(|| u.tabs.iter().filter_map(|t| t.id).find_map(number))
             .or_else(|| u.device.as_ref().and_then(|d| self.devices.get(d)))
-            .or_else(|| u.page.as_ref().and_then(|p| number(p.id)))
+            .or_else(|| u.page.as_ref().and_then(|p| p.id).and_then(number))
             .copied();
         let i = match stored {
             Some(i) => i,
@@ -1067,21 +1567,26 @@ const SHOW_EXACT_URL: &str = r#"on run argv
 end run"#;
 
 /// Brings a single linked browser tab (`BrowserTab`) forward in Chrome, or reopens its exact web
-/// URL in that tab's Chrome profile when closed. Never searches across profiles by URL when
-/// `profile_dir` is known, so a closed Work tab won't raise a Personal window with the same URL.
+/// URL in that tab's Chrome profile when closed. Never searches across profiles by URL for a
+/// closed tab whose `profile_dir` is known, so a closed Work tab won't raise a Personal window
+/// with the same URL; open tabs without a numeric `tab_id` (Chrome DevTools / Playwright MCP)
+/// focus by exact URL before falling back to reopening.
 pub fn show_browser_tab(tab: &BrowserTab) -> Result<()> {
     let TabBrowser::Chrome = tab.browser;
     if crate::os::is_macos() {
         // For live Chrome tabs, try exact tabId first (unique across all profiles' windows).
+        let numeric_id = tab.tab_id.as_deref().filter(|id| id.parse::<i64>().is_ok());
         if tab.open {
-            if let Some(tid) = tab.tab_id.as_deref().filter(|id| id.parse::<i64>().is_ok()) {
+            if let Some(tid) = numeric_id {
                 if !crate::launch::osascript_in("Chrome", SHOW_TAB, &[tid])?.trim().is_empty() {
                     return Ok(());
                 }
             }
         }
-        // Only match by exact URL across Chrome windows when no specific profile is known.
-        if tab.profile_dir.is_none() && !tab.url.trim().is_empty() {
+        // Match by exact URL across Chrome windows when open without a numeric tabId, or when no
+        // specific profile is known.
+        let try_exact_url = (tab.open && numeric_id.is_none()) || tab.profile_dir.is_none();
+        if try_exact_url && !tab.url.trim().is_empty() {
             if crate::launch::osascript_in("Chrome", SHOW_EXACT_URL, &[tab.url.as_str()]).is_ok_and(|out| out.trim() == "ok") {
                 return Ok(());
             }
@@ -1150,13 +1655,13 @@ pub(crate) mod tests {
         let ctx = r#"{"availableTabs":[{"tabId":11,"title":"New Tab","url":"chrome://newtab/"}],"tabGroupId":1858426758}"#;
         assert!(call(&mut u, "tabs_context_mcp", "2026-09-30T17:00:53.116Z", ctx));
         assert_eq!(u.group, Some(1858426758));
-        assert_eq!(u.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [11]);
+        assert_eq!(u.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [Some(11)]);
         // Nothing to bring back yet: a new tab isn't a page to open again, but it's open.
         assert!(u.for_board(&[]).is_some());
 
         let nav = "Navigated to https://admin.google.com/ac/users\n\n\nTab Context:\n- Executed on tabId: 12\n- Available tabs:\n  • tabId 11: \"Say \"hi\" (twice)\" (\"https://example.com/a?b=(c)\")\n  • tabId 12: \"Users\" (\"https://admin.google.com/ac/users\")\n<system-reminder>batch</system-reminder>";
         assert!(call(&mut u, "navigate", "2026-09-30T17:01:00.000Z", nav));
-        assert_eq!(u.tabs, vec![Tab { id: 12, title: "Users".into(), url: "https://admin.google.com/ac/users".into() }, Tab { id: 11, title: "Say \"hi\" (twice)".into(), url: "https://example.com/a?b=(c)".into() }]);
+        assert_eq!(u.tabs, vec![Tab { id: Some(12), title: "Users".into(), url: "https://admin.google.com/ac/users".into() }, Tab { id: Some(11), title: "Say \"hi\" (twice)".into(), url: "https://example.com/a?b=(c)".into() }]);
         assert_eq!(u.at, crate::util::parse_rfc3339_ms("2026-09-30T17:01:00.000Z").unwrap());
 
         // Closing the last tab empties the group; its page stays, to open again.
@@ -1214,7 +1719,7 @@ pub(crate) mod tests {
         assert_eq!(s.profile_of(&u).as_deref(), Some("Profile 12"));
         u.group = Some(42);
         assert_eq!(s.profile_of(&u), None);
-        u.tabs = vec![Tab { id: 199479133, title: String::new(), url: String::new() }];
+        u.tabs = vec![Tab { id: Some(199479133), title: String::new(), url: String::new() }];
         assert_eq!(s.profile_of(&u).as_deref(), Some("Profile 12"));
         let picked = Use { device: Some("ab08c4a2-ed95-4e5c-a5c5-3c249283f197".into()), ..Default::default() };
         assert_eq!(s.profile_of(&picked).as_deref(), Some("Profile 3"));
@@ -1234,7 +1739,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(root.join("Default")).unwrap();
         history("Default", &[("https://near.example.com/", at - 40 * 60_000)]);
         let mut s = Clues::read_in(&root, &["Profile 3".to_string(), "Profile 12".to_string(), "Default".to_string()]);
-        let gone = |url: &str| Use { group: Some(42), page: Some(Tab { id: 7, title: String::new(), url: url.into() }), at, ..Default::default() };
+        let gone = |url: &str| Use { group: Some(42), page: Some(Tab { id: Some(7), title: String::new(), url: url.into() }), at, ..Default::default() };
         assert_eq!(s.profile_of(&gone("https://app.example.com/a")).as_deref(), Some("Profile 3"), "the only one that visited it");
         assert_eq!(s.profile_of(&gone("https://both.example.com/")).as_deref(), Some("Profile 3"), "its visit came clearly nearest");
         assert_eq!(s.profile_of(&gone("https://near.example.com/")), None, "two visits too near each other to say");
@@ -1244,7 +1749,7 @@ pub(crate) mod tests {
             chrome::Profile { id: "Dev".into(), name: "Dev".into(), dir: "Profile 3".into(), email: None, browser: chrome::Browser::Chrome },
             chrome::Profile { id: "spruce.example".into(), name: "spruce.example".into(), dir: "Profile 12".into(), email: None, browser: chrome::Browser::Chrome },
         ];
-        let u = Use { page: Some(Tab { id: 1, title: "Users".into(), url: "https://example.com/".into() }), profile: Some("Profile 12".into()), ..Default::default() };
+        let u = Use { page: Some(Tab { id: Some(1), title: "Users".into(), url: "https://example.com/".into() }), profile: Some("Profile 12".into()), ..Default::default() };
         assert_eq!(u.for_board(&profiles).unwrap().profile.as_deref(), Some("spruce.example"));
         // With one profile there's no need to say which.
         assert_eq!(u.for_board(&profiles[1..]).unwrap().profile, None);
@@ -1258,11 +1763,11 @@ pub(crate) mod tests {
         ];
         let u = Use {
             tabs: vec![
-                Tab { id: 12, title: "Users".into(), url: "https://admin.google.com/ac/users".into() },
-                Tab { id: 11, title: "New Tab".into(), url: "chrome://newtab/".into() },
-                Tab { id: 13, title: "Docs".into(), url: "https://docs.example.com".into() },
+                Tab { id: Some(12), title: "Users".into(), url: "https://admin.google.com/ac/users".into() },
+                Tab { id: Some(11), title: "New Tab".into(), url: "chrome://newtab/".into() },
+                Tab { id: Some(13), title: "Docs".into(), url: "https://docs.example.com".into() },
             ],
-            page: Some(Tab { id: 12, title: "Users".into(), url: "https://admin.google.com/ac/users".into() }),
+            page: Some(Tab { id: Some(12), title: "Users".into(), url: "https://admin.google.com/ac/users".into() }),
             profile: Some("Profile 12".into()),
             at: 1_790_000_000_000,
             ..Default::default()
@@ -1768,5 +2273,170 @@ pub(crate) mod tests {
         });
         assert_eq!(profile_for_home(&cfg, &home_a), Some("Work"));
         assert_eq!(profile_for_home(&cfg, &home_b), None);
+    }
+
+    #[test]
+    fn folds_antigravity_chrome_devtools_mcp_and_open_browser_url() {
+        let mut u = Use::default();
+        // Antigravity PLANNER_RESPONSE + GENERIC result with Chrome DevTools MCP `## Pages`.
+        let plan = line(serde_json::json!({
+            "step_index": 4,
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-12-04T16:00:00Z",
+            "tool_calls": [
+                { "name": "mcp_chrome-devtools_navigate_page", "args": { "url": "\"http://localhost:3000/dashboard\"" } }
+            ]
+        }));
+        let res = line(serde_json::json!({
+            "step_index": 5,
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-12-04T16:00:02Z",
+            "content": "Navigated to http://localhost:3000/dashboard\n\n## Pages\n1: New Tab (chrome://new-tab-page/)\n2: Analytics Dashboard (http://localhost:3000/dashboard) [selected]\n3: Docs (https://antigravity.google/docs/browser)"
+        }));
+        assert!(fold_text(&mut u, &[plan.as_str(), res.as_str()].join("\n")));
+        let chips = u.browser_tabs(&[]);
+        assert_eq!(chips.len(), 2, "blank chrome://new-tab-page/ filtered out: {chips:?}");
+        assert_eq!((chips[0].title.as_str(), chips[0].url.as_str(), chips[0].open, chips[0].tab_id.as_deref()), ("Analytics Dashboard", "http://localhost:3000/dashboard", true, None));
+        assert_eq!((chips[1].title.as_str(), chips[1].url.as_str()), ("Docs", "https://antigravity.google/docs/browser"));
+
+        // Non-browser tool outputting `## Pages` must be ignored.
+        let grep_plan = line(serde_json::json!({
+            "step_index": 10,
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-12-04T16:01:00Z",
+            "tool_calls": [{ "name": "run_command", "args": { "CommandLine": "rg '## Pages'" } }]
+        }));
+        let grep_res = line(serde_json::json!({
+            "step_index": 11,
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-12-04T16:01:01Z",
+            "content": "## Pages\n1: Fake (https://evil.example/) [selected]"
+        }));
+        assert!(!fold_text(&mut u, &[grep_plan.as_str(), grep_res.as_str()].join("\n")));
+        assert_eq!(u.tabs[0].url, "http://localhost:3000/dashboard");
+
+        // Fallback URL when `open_browser_url` returns without a `## Pages` block.
+        let open_plan = line(serde_json::json!({
+            "step_index": 12,
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-12-04T16:02:00Z",
+            "tool_calls": [{ "name": "open_browser_url", "args": { "Url": "\"http://localhost:5173/checkout\"" } }]
+        }));
+        let open_res = line(serde_json::json!({
+            "step_index": 13,
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-12-04T16:02:01Z",
+            "content": "Navigated to http://localhost:5173/checkout"
+        }));
+        assert!(fold_text(&mut u, &[open_plan.as_str(), open_res.as_str()].join("\n")));
+        assert_eq!(u.tabs[0].url, "http://localhost:5173/checkout");
+    }
+
+    #[test]
+    fn folds_codex_chrome_devtools_playwright_and_bundled_browser() {
+        // 1. Codex `item_completed` McpToolCall with chrome-devtools-mcp URL-first format.
+        let mut u = Use::default();
+        let mcp_line = line(serde_json::json!({
+            "timestamp": "2026-12-04T17:00:00Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "completed_at_ms": 1_796_403_600_000i64,
+                "item": {
+                    "type": "McpToolCall",
+                    "server": "chrome-devtools",
+                    "tool": "list_pages",
+                    "arguments": {},
+                    "result": {
+                        "content": [{ "type": "text", "text": "# list_pages response\n## Pages\n0: https://example.com/ (Example)\n1: http://localhost:4000/app [selected]" }]
+                    }
+                }
+            }
+        }));
+        assert!(fold(&mut u, &mcp_line));
+        let chips = u.browser_tabs(&[]);
+        assert_eq!(chips.len(), 2);
+        assert_eq!(chips[0].url, "http://localhost:4000/app");
+        assert_eq!((chips[1].title.as_str(), chips[1].url.as_str()), ("Example", "https://example.com/"));
+
+        // 2. Codex `response_item` function_call + function_call_output with Playwright MCP.
+        let mut pw = Use::default();
+        let pw_call = line(serde_json::json!({
+            "timestamp": "2026-12-04T17:05:00Z",
+            "type": "response_item",
+            "payload": {
+                "type": "function_call",
+                "call_id": "call_pw_1",
+                "name": "browser_tabs",
+                "namespace": "mcp__playwright",
+                "arguments": "{\"action\":\"list\"}"
+            }
+        }));
+        let pw_out = line(serde_json::json!({
+            "timestamp": "2026-12-04T17:05:01Z",
+            "type": "response_item",
+            "payload": {
+                "type": "function_call_output",
+                "call_id": "call_pw_1",
+                "output": "### Open tabs\n- 0: [Home](https://home.example/)\n- 1: (current) [Checkout](http://localhost:3000/checkout)"
+            }
+        }));
+        assert!(fold_text(&mut pw, &[pw_call.as_str(), pw_out.as_str()].join("\n")));
+        assert_eq!(pw.tabs.len(), 2);
+        assert_eq!((pw.tabs[0].title.as_str(), pw.tabs[0].url.as_str()), ("Checkout", "http://localhost:3000/checkout"));
+
+        // 3. Codex bundled browser plugin (`node_repl`) returning claimed Chrome `providerTabId`.
+        let mut repl = Use::default();
+        let repl_call = line(serde_json::json!({
+            "timestamp": "2026-12-04T17:10:00Z",
+            "type": "response_item",
+            "payload": {
+                "type": "function_call",
+                "call_id": "call_repl_1",
+                "name": "js",
+                "namespace": "mcp__node_repl",
+                "arguments": "{\"code\":\"await browser.user.openTabs()\"}"
+            }
+        }));
+        let repl_out = line(serde_json::json!({
+            "timestamp": "2026-12-04T17:10:01Z",
+            "type": "response_item",
+            "payload": {
+                "type": "function_call_output",
+                "call_id": "call_repl_1",
+                "output": "[{\"providerTabId\":7741,\"title\":\"Staging\",\"url\":\"https://staging.example.com/\"}]"
+            }
+        }));
+        assert!(fold_text(&mut repl, &[repl_call.as_str(), repl_out.as_str()].join("\n")));
+        let repl_chips = repl.browser_tabs(&[]);
+        assert_eq!(repl_chips.len(), 1);
+        assert_eq!((repl_chips[0].tab_id.as_deref(), repl_chips[0].title.as_str(), repl_chips[0].url.as_str()), (Some("7741"), "Staging", "https://staging.example.com/"));
+    }
+
+    #[test]
+    fn show_browser_tab_focuses_open_url_only_tab_by_exact_url() {
+        use crate::launch::stage::{play, Sent, Setup};
+        let open_mcp_tab = BrowserTab {
+            browser: TabBrowser::Chrome,
+            tab_id: None,
+            window_id: None,
+            url: "http://localhost:3000/dashboard".into(),
+            title: "Dashboard".into(),
+            profile: Some("Work".into()),
+            profile_dir: Some("Profile 12".into()),
+            open: true,
+            at: 1_796_400_000_000,
+        };
+        let focused = crate::os::as_if(crate::os::Os::MacOs, || {
+            play(Setup::default(), |s: &Sent| if s.what.starts_with("script#") { Ok("ok\n".into()) } else { Ok(String::new()) }, || {
+                show_browser_tab(&open_mcp_tab)
+            })
+        });
+        focused.got.unwrap();
+        assert_eq!(focused.log.len(), 1);
+        assert!(focused.log[0].starts_with("script#") && focused.log[0].contains("http://localhost:3000/dashboard"), "{:?}", focused.log);
     }
 }

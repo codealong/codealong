@@ -96,10 +96,17 @@ pub(crate) fn title(s: &str) -> String {
 /// settings file. When its command line is installed but unavailable (`Adapter::cli_unavailable`),
 /// it isn't reported as signed in.
 pub fn describe(a: &AccountCfg) -> AccountInfo {
-    describe_in(a, &crate::util::home())
+    let env = crate::chrome::Env::read();
+    describe_with(a, &crate::util::home(), Some(&env))
 }
 
+#[cfg(test)]
 pub(crate) fn describe_in(a: &AccountCfg, home: &Path) -> AccountInfo {
+    let env = (home == crate::util::home()).then(crate::chrome::Env::read);
+    describe_with(a, home, env.as_ref())
+}
+
+pub(crate) fn describe_with(a: &AccountCfg, home: &Path, chrome_env: Option<&crate::chrome::Env>) -> AccountInfo {
     let dir = crate::util::expand_in(&a.home, home);
     let harness = crate::harness::of(a);
     let (mut signed_in, email) = harness.map_or((false, None), |h| h.signed_in(&dir));
@@ -111,6 +118,7 @@ pub(crate) fn describe_in(a: &AccountCfg, home: &Path) -> AccountInfo {
             sign_in_note = Some(why);
         }
     }
+    let chrome_status = chrome_env.and_then(|env| harness.and_then(|h| h.chrome_status(a, home, env)));
     AccountInfo {
         name: a.name.clone(),
         harness: a.harness.clone(),
@@ -124,6 +132,7 @@ pub(crate) fn describe_in(a: &AccountCfg, home: &Path) -> AccountInfo {
         usage_cap: a.usage_cap,
         disabled: a.disabled,
         chrome_profile: a.chrome_profile.clone(),
+        chrome_status,
         makes_pages: harness.is_some_and(|h| !h.artifact_needles().is_empty()),
         copies_settings: harness.is_some_and(|h| h.copies_settings()),
         folder_exists: dir.is_dir(),

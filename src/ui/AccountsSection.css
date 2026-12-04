@@ -71,3 +71,9 @@
   flex-basis: 100%;
   color: var(--ink-3);
 }
+
+/* Chrome readiness detail is a sentence, so it wraps like Training instead of clipping. */
+.ca-kv dd.ca-acct-chrome {
+  overflow: visible;
+  white-space: normal;
+}
