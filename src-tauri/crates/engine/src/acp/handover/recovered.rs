@@ -302,8 +302,16 @@ pub(in crate::acp) fn on_cleanup_settled(account: &str) {
     }
 }
 
-pub(super) fn is_cleanup_blocked(account: &str) -> bool {
+pub(in crate::acp) fn is_cleanup_blocked(account: &str) -> bool {
     crate::procs::is_cleanup_blocked(account)
+}
+
+/// If `account` currently has a pending or unverifiable adapter cleanup and `h` holds idle work
+/// behind no active cut/pause, marks `h.dispatch_idle = true` so cleanup settlement resumes it.
+pub(in crate::acp) fn mark_idle_if_blocked(account: &str, h: &mut Hosted) {
+    if is_cleanup_blocked(account) && h.cancelling == 0 && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h) {
+        h.dispatch_idle = true;
+    }
 }
 
 /// Authoritative account-level gate consulted before claiming an idle turn or automatic cut-off
@@ -323,7 +331,7 @@ pub(in crate::acp) fn check_send_allowed(account: &str, key: &str, handing_over:
 /// Resumes any idle sessions on `account` whose queued prompts or model/effort switches were held
 /// back with `dispatch_idle == true` while a verifiable `ChildTree` cleanup was pending in the
 /// background orphan reaper, once that cleanup finishes verified and no other obligation remains.
-pub(super) fn resume_unblocked_idle_dispatches(account: &str) {
+pub(in crate::acp) fn resume_unblocked_idle_dispatches(account: &str) {
     resume_unblocked_idle_dispatches_with(account, crate::acp::NOTIFY.get().is_some());
 }
 
