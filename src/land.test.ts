@@ -202,7 +202,10 @@ step git push -q origin main
 # it has been seen there, "gone" before anyone sees it there, and "mute" has GitHub not say
 # whether it was; "lagging" holds how many looks, once it has been seen there, it's out of the
 # queue with no word of being put out before it shows as merged, as GitHub shows one the queue
-# has just merged; "moved" has its branch pushed to.
+# has just merged; "moved" has its branch pushed to. "behind" holds how many looks, once its
+# branch has moved, the pull request still shows the commit it showed before, as GitHub shows a
+# push a few seconds late; "pushed" has someone else push to its branch just after this landing
+# has.
 cat >"$tmp/bin/gh" <<'GH'
 #!/bin/bash
 f="$FAKE"
@@ -298,7 +301,17 @@ case "$1 $2" in
           cat "$f/merged.$number"
           exit 0
         fi
-        at="$(git --git-dir="$f/origin.git" rev-parse -q --verify "refs/heads/$(cat "$f/head")" || cat "$f/at")"
+        branch="$(cat "$f/head")"
+        if [ -f "$f/pushed" ] && git --git-dir="$f/origin.git" rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
+          rm "$f/pushed"
+          theirs="$(git --git-dir="$f/origin.git" commit-tree -p "refs/heads/$branch" -m "someone else's" "refs/heads/$branch^{tree}")" &&
+            git --git-dir="$f/origin.git" update-ref "refs/heads/$branch" "$theirs" || exit 1
+        fi
+        at="$(git --git-dir="$f/origin.git" rev-parse -q --verify "refs/heads/$branch" || cat "$f/at")"
+        if [ -f "$f/behind" ] && [ "$(cat "$f/behind")" -gt 0 ] && [ -f "$f/at" ] && [ "$(cat "$f/at")" != "$at" ]; then
+          echo $(($(cat "$f/behind") - 1)) >"$f/behind"
+          at="$(cat "$f/at")"
+        fi
         echo "$at" >"$f/at"
         if [ ! -f "$f/queued" ]; then
           standing=-
@@ -787,6 +800,41 @@ step git commit -q -m "shown late: one"
 echo 2 >"$tmp/lagging"
 echo "merged, shown a moment late: $(scripts/land.sh 2>&1 | landed)"
 rm -f "$tmp/lagging"
+# Its pull request shows the push a look or two late, as GitHub does a few seconds after it:
+# origin's branch is at the commit pushed, so it's waited for, not taken for someone else's push.
+step git worktree add -q "$tmp/trailing" -b trailing origin/main
+step cd "$tmp/trailing"
+here
+echo tr >docs/tr.md
+step git add -A
+step git commit -q -m "trailing: one"
+echo 2 >"$tmp/behind"
+echo "its pull request a push behind: $(scripts/land.sh 2>&1 | landed) ($(cat "$tmp/behind") looks left behind)"
+# And for longer than it's waited for: it stops, asking nothing of the pull request, and says to
+# run it again, which then lands it as the same pull request.
+step git worktree add -q "$tmp/stuck" -b stuck origin/main
+step cd "$tmp/stuck"
+here
+echo st >docs/st.md
+step git add -A
+step git commit -q -m "stuck: one"
+echo 99 >"$tmp/behind"
+scripts/land.sh >"$tmp/out" 2>&1
+echo "its pull request behind for two minutes: $? $(grep -c "hasn't caught up" "$tmp/out") $(grep -c 'someone else pushed' "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued)"
+rm "$tmp/behind"
+prs="$(cat "$tmp/last")"
+echo "asked again: $(scripts/land.sh 2>&1 | landed), $(($(cat "$tmp/last") - prs)) more pull requests"
+# Someone else pushes to its branch just after this landing has: said, and nothing is asked of
+# the pull request.
+step git worktree add -q "$tmp/elbowed" -b elbowed origin/main
+step cd "$tmp/elbowed"
+here
+echo eb >docs/eb.md
+step git add -A
+step git commit -q -m "elbowed: one"
+touch "$tmp/pushed"
+scripts/land.sh >"$tmp/out" 2>&1
+echo "someone else's push just after this one: $? $(grep -c 'someone else pushed to it' "$tmp/out") $(grep -c "hasn't caught up" "$tmp/out") ($(ls "$tmp" | grep -c '^queued$') queued), theirs on origin: $(git -C "$tmp/origin.git" log --format=%s -1 elbowed)"
 step cd "$tmp/main"
 scripts/land.sh >"$tmp/out" 2>&1
 echo "from main: $(grep -c 'is on main' "$tmp/out")"
@@ -855,8 +903,12 @@ test('a landing queues its pull request as the commit that was asked for, on a m
     'taken pull request linked: 2',
     'codealong link failing: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
     'merged, shown a moment late: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
+    'its pull request a push behind: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>). (0 looks left behind)',
+    'its pull request behind for two minutes: 3 1 0 (0 queued)',
+    'asked again: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>)., 0 more pull requests',
+    "someone else's push just after this one: 1 1 0 (0 queued), theirs on origin: someone else's",
     'from main: 1',
-    'main, at the end: shown late: one,linkfail: one,ignoring: one,main: keeps a directory,again: fixed,again: one,twin: one,main: once more,early: one,main: meanwhile,shared: one,main: late,main: the same file,main: ab,half: one,main, on the same lines,docs: four,docs: three,a script, fixed,a script,main moved again,docs: two,main moved,first,',
+    'main, at the end: stuck: one,trailing: one,shown late: one,linkfail: one,ignoring: one,main: keeps a directory,again: fixed,again: one,twin: one,main: once more,early: one,main: meanwhile,shared: one,main: late,main: the same file,main: ab,half: one,main, on the same lines,docs: four,docs: three,a script, fixed,a script,main moved again,docs: two,main moved,first,',
     'tags on origin: 0',
   ]);
 });
