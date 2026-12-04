@@ -1273,19 +1273,30 @@ mod tests {
 /// Calls `f` with each line of a file that has one of `needles` in it, read a line at a time:
 /// transcripts run to hundreds of megabytes, and only a few lines in them matter.
 pub fn each_line_with(path: &Path, needles: &[&str], mut f: impl FnMut(&str)) {
+    each_line_with_while(path, needles, |line| {
+        f(line);
+        false
+    });
+}
+
+/// Like [`each_line_with`], except when `f` returns `true`, the immediately following lines are
+/// also passed to `f` even if they contain none of `needles` (e.g. while a parser has pending
+/// browser tool calls waiting for a plain `"OK"` / `DONE` result line) until `f` returns `false`.
+pub fn each_line_with_while(path: &Path, needles: &[&str], mut f: impl FnMut(&str) -> bool) {
     use std::io::BufRead;
     let Ok(file) = std::fs::File::open(path) else { return };
     let mut r = std::io::BufReader::with_capacity(1 << 20, file);
     let finders: Vec<memchr::memmem::Finder> = needles.iter().map(|n| memchr::memmem::Finder::new(n.as_bytes())).collect();
     let mut line = Vec::new();
+    let mut pass_all = false;
     loop {
         line.clear();
         match r.read_until(b'\n', &mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        if finders.iter().any(|x| x.find(&line).is_some()) {
-            f(String::from_utf8_lossy(&line).trim_end());
+        if pass_all || finders.iter().any(|x| x.find(&line).is_some()) {
+            pass_all = f(String::from_utf8_lossy(&line).trim_end());
         }
     }
 }

@@ -122,10 +122,26 @@ fn trust_target(folder: &Path) -> PathBuf {
 }
 
 /// Held while Codealong reads and writes back an account's config.toml: two writes at once (two
-/// starts trusting folders, or one and the MCP server going in) would each write back the file
+/// starts trusting folders, or one and an MCP server going in) would each write back the file
 /// they read. Codex writes its own with no lock either, so only Codealong's writes wait for each
 /// other.
 pub(super) static CONFIG_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Serializes every Codealong read-modify-write of a Codex `config.toml` (`trust_folder`,
+/// `mcp::add_chrome_devtools_mcp_in`, and `mcp::put_own`) under `CONFIG_WRITES` so concurrent
+/// edits never overwrite each other. Returns `Ok(false)` without touching the file when `edit`
+/// returns `Ok(None)`.
+pub(super) fn edit_config_toml(config: &Path, edit: impl FnOnce(&str) -> anyhow::Result<Option<String>>) -> anyhow::Result<bool> {
+    let _writing = CONFIG_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let text = match std::fs::read_to_string(config) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let Some(next) = edit(&text)? else { return Ok(false) };
+    crate::util::write_whole(config, &next)?;
+    Ok(true)
+}
 
 /// Trusts `folder` for the account whose config is `config` (`<CODEX_HOME>/config.toml`), so a
 /// session Codealong starts there in a terminal isn't stopped at the trust screen. False when
@@ -136,15 +152,9 @@ pub fn trust_folder(config: &Path, folder: &Path, user_home: &Path) -> anyhow::R
     if user_home.starts_with(&target) {
         anyhow::bail!("{} holds the home folder", target.display());
     }
-    let _writing = CONFIG_WRITES.lock().unwrap_or_else(|e| e.into_inner());
-    let text = match std::fs::read_to_string(config) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e.into()),
-    };
-    let Some(next) = with_trust(&text, &lookup_keys(folder), &target.to_string_lossy())? else { return Ok(false) };
-    crate::util::write_whole(config, &next)?;
-    Ok(true)
+    let keys = lookup_keys(folder);
+    let target = target.to_string_lossy().into_owned();
+    edit_config_toml(config, |text| with_trust(text, &keys, &target))
 }
 
 /// `text`, a Codex config.toml, with `target` trusted, or None when one of `keys` has an answer

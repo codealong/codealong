@@ -1316,8 +1316,13 @@ pub enum OriginHow {
 #[serde(rename_all = "camelCase")]
 pub struct ChromeTabs {
     /// Chrome's ids for its tab group's tabs, the one it last acted on first; empty once
-    /// they're closed.
+    /// they're closed (or when driven through URL-only MCPs such as Chrome DevTools MCP).
     pub tabs: Vec<i64>,
+    /// True while at least one tracked Chrome tab is live, including URL-only MCP tabs whose
+    /// `tabs` numeric ID list is empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    pub open: bool,
     /// The page it last acted on, kept after its tabs close to open again.
     pub url: String,
     pub title: String,
@@ -1329,6 +1334,14 @@ pub struct ChromeTabs {
     pub profile_dir: Option<String>,
     /// When it last used Chrome.
     pub at: i64,
+}
+
+impl ChromeTabs {
+    /// True when this session has a live Chrome tab (either by numeric `tabId` or via a live
+    /// URL-only browser MCP session).
+    pub fn is_open(&self) -> bool {
+        self.open || !self.tabs.is_empty()
+    }
 }
 
 /// Which browser owns a linked `BrowserTab`.

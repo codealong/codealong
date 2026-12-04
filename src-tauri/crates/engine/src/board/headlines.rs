@@ -292,7 +292,7 @@ pub fn sessions_with_page_by<'a>(lanes: &'a [Lane], url: &str, same_page: impl F
 /// with the site of its last page, and the profile when Chrome has more than one. `chromeLabel`
 /// in `src/open.ts` says the same.
 pub fn chrome_label(c: &ChromeTabs) -> String {
-    let what = if c.tabs.is_empty() { format!("Reopen {} in Chrome", site(&c.url)) } else { "Show in Chrome".to_string() };
+    let what = if !c.is_open() { format!("Reopen {} in Chrome", site(&c.url)) } else { "Show in Chrome".to_string() };
     match &c.profile {
         Some(p) => format!("{what} ({p})"),
         None => what,
@@ -600,7 +600,7 @@ mod tests {
         let apps = AppNames { terminal: "Ghostty".into(), ..Default::default() };
         let a = acct("claude2");
         let mut s = claude_session(&a, Some(&reg("idle", NOW)), Some(&tr()), 0, NOW, &Quiet::default()).unwrap();
-        s.chrome = Some(ChromeTabs { tabs: vec![12, 11], url: "https://www.admin.google.com/ac/users?x=1".into(), title: "Users".into(), profile: Some("Work".into()), profile_dir: Some("Profile 12".into()), at: NOW });
+        s.chrome = Some(ChromeTabs { tabs: vec![12, 11], open: true, url: "https://www.admin.google.com/ac/users?x=1".into(), title: "Users".into(), profile: Some("Work".into()), profile_dir: Some("Profile 12".into()), at: NOW });
         let (t, default) = targets(&seed("/r/x", "x"), &[s.clone()], None, None, &apps);
         let c = t.iter().find(|x| x.id == "s|claude:claude2:abc1234567|chrome").expect("a Chrome target");
         assert_eq!((c.label.as_str(), c.group.as_str()), ("Show in Chrome (Work)", "browser"));
@@ -609,6 +609,8 @@ mod tests {
         assert_eq!(default.as_deref(), Some(s.open_target.as_str()));
         let tabs = s.chrome.as_mut().unwrap();
         tabs.tabs.clear();
+        assert_eq!(chrome_label(tabs), "Show in Chrome (Work)", "live URL-only tab stays open in the session menu");
+        tabs.open = false;
         tabs.profile = None;
         assert_eq!(chrome_label(tabs), "Reopen admin.google.com in Chrome");
     }

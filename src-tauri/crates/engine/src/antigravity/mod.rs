@@ -1495,13 +1495,17 @@ impl crate::harness::Adapter for Antigravity {
         Some(antigravity_chrome_status(&acct_home, home, env))
     }
 
-    fn setup_chrome(&self, account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<String> {
+    fn setup_chrome(&self, account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
         setup_antigravity_chrome(account, kind)
     }
 
     /// In the same `mcp_config.json`, as `{command, args}` under `mcpServers`.
     fn install_mcp_server(&self, account: &AccountCfg, server: &crate::mcp::Own, on: bool) -> anyhow::Result<bool> {
         put_mcp_server(&account.home_path(), &crate::util::home(), server, on)
+    }
+
+    fn browser_events(&self, line: &str, scope: &str) -> Vec<crate::chrometabs::Event> {
+        transcript::browser_events(line, scope)
     }
 
     fn records(&self, account: &AccountCfg, s: &Session) -> Vec<PathBuf> {
@@ -1688,24 +1692,39 @@ impl crate::harness::Adapter for Antigravity {
     }
 }
 
-/// The `mcp_config.json` Antigravity reads: shared `~/.gemini/config/mcp_config.json` when that
-/// file (or its `~/.gemini/config` folder) exists, else `<account_home>/mcp_config.json`.
+/// The `mcp_config.json` Antigravity reads: prefers an existing shared
+/// `~/.gemini/config/mcp_config.json`, then an existing `<account_home>/mcp_config.json` (so a
+/// `~/.gemini/config` directory created only for skills never hides an account's MCP servers),
+/// before choosing `~/.gemini/config/mcp_config.json` when that folder exists, else the account
+/// folder.
 fn mcp_config_file(account_home: &Path, user_home: &Path) -> PathBuf {
     let shared = user_home.join(".gemini/config/mcp_config.json");
-    if shared.is_file() || shared.parent().is_some_and(Path::is_dir) {
+    let local = account_home.join("mcp_config.json");
+    if shared.is_file() {
+        shared
+    } else if local.is_file() {
+        local
+    } else if shared.parent().is_some_and(Path::is_dir) {
         shared
     } else {
-        account_home.join("mcp_config.json")
+        local
     }
 }
 
 fn antigravity_chrome_status(account_home: &Path, user_home: &Path, env: &crate::chrome::Env) -> crate::model::ChromeStatus {
-    use crate::chrome::BrowserMcp;
+    use crate::chrome::{BrowserMcp, BrowserMcpEntry};
     use crate::model::{ChromeSetupKind, ChromeState, ChromeStatus};
     let file = mcp_config_file(account_home, user_home);
-    let mcp = crate::mcp::json_file(&file).ok().flatten().and_then(|v| crate::chrome::find_browser_mcp(&v["mcpServers"]));
-    match mcp {
-        Some(BrowserMcp::Playwright { name, uses_npx }) => {
+    let entry = crate::mcp::json_file(&file).ok().flatten().and_then(|v| crate::chrome::find_browser_mcp_entry(&v["mcpServers"]));
+    match entry {
+        Some(BrowserMcpEntry { mcp, enabled: false }) => ChromeStatus {
+            state: ChromeState::NeedsSetup,
+            label: "Chrome MCP disabled".into(),
+            detail: format!("{} MCP is disabled in {}. Re-enable it to let Antigravity drive Chrome.", mcp.name(), crate::util::tilde(&file)),
+            setup: Some(ChromeSetupKind::AddChromeMcp),
+            setup_label: Some("Enable Chrome MCP".into()),
+        },
+        Some(BrowserMcpEntry { mcp: BrowserMcp::Playwright { name, uses_npx }, enabled: true }) => {
             if uses_npx && !env.remote.has_npx {
                 return ChromeStatus {
                     state: ChromeState::NeedsSetup,
@@ -1723,7 +1742,7 @@ fn antigravity_chrome_status(account_home: &Path, user_home: &Path, env: &crate:
                 setup_label: None,
             }
         }
-        Some(BrowserMcp::ChromeDevTools { name, uses_npx }) => {
+        Some(BrowserMcpEntry { mcp: BrowserMcp::ChromeDevTools { name, uses_npx }, enabled: true }) => {
             if uses_npx && !env.remote.has_npx {
                 return ChromeStatus {
                     state: ChromeState::NeedsSetup,
@@ -1741,7 +1760,7 @@ fn antigravity_chrome_status(account_home: &Path, user_home: &Path, env: &crate:
                 setup_label: None,
             }
         }
-        Some(BrowserMcp::ChromeDevToolsAutoConnect { name, uses_npx }) => {
+        Some(BrowserMcpEntry { mcp: BrowserMcp::ChromeDevToolsAutoConnect { name, uses_npx }, enabled: true }) => {
             if let Some(blocker) = env.remote.blocker(&format!("{name} MCP"), uses_npx) {
                 return blocker;
             }
@@ -1768,9 +1787,18 @@ fn antigravity_chrome_status(account_home: &Path, user_home: &Path, env: &crate:
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AgMcpChange {
+    Added,
+    Reenabled,
+    Unchanged,
+}
+
 /// Adds `chrome-devtools` (`npx -y chrome-devtools-mcp@latest --autoConnect`) to `file`
-/// (`mcp_config.json`) without disturbing other entries. Returns `false` when already configured.
-fn add_chrome_devtools_mcp_in(file: &Path) -> anyhow::Result<bool> {
+/// (`mcp_config.json`) without disturbing other entries, or re-enables a disabled browser MCP
+/// entry in place while preserving all its custom settings.
+fn add_chrome_devtools_mcp_in(file: &Path) -> anyhow::Result<AgMcpChange> {
+    use crate::chrome::{find_browser_mcp_entry, BrowserMcpEntry};
     use crate::jsonedit::Node;
     use serde_json::value::RawValue;
     static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1781,48 +1809,81 @@ fn add_chrome_devtools_mcp_in(file: &Path) -> anyhow::Result<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".to_string(),
         Err(e) => return Err(e.into()),
     };
-    if let Ok(v) = serde_json::from_str::<Value>(&text) {
-        if matches!(crate::chrome::find_browser_mcp(&v["mcpServers"]), Some(crate::chrome::BrowserMcp::ChromeDevToolsAutoConnect { .. } | crate::chrome::BrowserMcp::ChromeDevTools { .. })) {
-            return Ok(false);
-        }
+    let parsed = serde_json::from_str::<Value>(&text).ok();
+    let existing = parsed.as_ref().and_then(|v| find_browser_mcp_entry(&v["mcpServers"]));
+    if let Some(BrowserMcpEntry { enabled: true, .. }) = &existing {
+        return Ok(AgMcpChange::Unchanged);
     }
+
     let mut top = Node::entries(&text)?;
     let servers = Node::object_in(&mut top, "mcpServers")?;
+
+    // Re-enable an existing disabled browser MCP entry in place, keeping its custom fields intact.
+    if let Some(BrowserMcpEntry { mcp, enabled: false }) = existing {
+        let name = mcp.name().to_string();
+        let fields = Node::object_in(servers, &name)?;
+        fields.retain(|(k, _)| k != "disabled");
+        if let Some((_, v)) = fields.iter_mut().rev().find(|(k, _)| k == "enabled") {
+            *v = Node::Raw(RawValue::from_string("true".into())?);
+        }
+        let mut out = serde_json::to_string_pretty(&Node::Object(top))?;
+        out.push('\n');
+        crate::util::write_whole(file, &out)?;
+        return Ok(AgMcpChange::Reenabled);
+    }
+
+    // Refuse to clobber an unrelated server that already occupies `chrome-devtools`.
+    if servers.iter().any(|(k, _)| k == "chrome-devtools") {
+        anyhow::bail!("{} already defines `mcpServers.chrome-devtools`; edit it directly to avoid losing its settings.", crate::util::tilde(file));
+    }
+
     let entry = serde_json::json!({
         "command": "npx",
         "args": ["-y", "chrome-devtools-mcp@latest", "--autoConnect"]
     });
     let raw = RawValue::from_string(serde_json::to_string_pretty(&entry)?)?;
-    match servers.iter_mut().rev().find(|(k, _)| k == "chrome-devtools") {
-        Some((_, v)) => *v = Node::Raw(raw),
-        None => servers.push(("chrome-devtools".to_string(), Node::Raw(raw))),
-    }
+    servers.push(("chrome-devtools".to_string(), Node::Raw(raw)));
     let mut out = serde_json::to_string_pretty(&Node::Object(top))?;
     out.push('\n');
     crate::util::write_whole(file, &out)?;
-    Ok(true)
+    Ok(AgMcpChange::Added)
 }
 
-fn setup_antigravity_chrome(account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<String> {
+fn setup_antigravity_chrome(account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
     use crate::model::ChromeSetupKind;
     match kind {
         ChromeSetupKind::EnableRemoteDebugging => {
             crate::chrome::open_remote_debugging()?;
-            Ok(format!("Opened {} in Chrome. Turn on “Allow remote debugging for this browser instance”, then switch back here.", crate::chrome::REMOTE_DEBUGGING_URL))
+            Ok((
+                format!("Opened {} in Chrome. Turn on “Allow remote debugging for this browser instance”, then switch back here.", crate::chrome::REMOTE_DEBUGGING_URL),
+                false,
+            ))
         }
         ChromeSetupKind::AddChromeMcp => {
             let file = mcp_config_file(&account.home_path(), &crate::util::home());
-            let added = add_chrome_devtools_mcp_in(&file)?;
+            let change = add_chrome_devtools_mcp_in(&file)?;
+            let changed = change != AgMcpChange::Unchanged;
             let where_file = crate::util::tilde(&file);
+            let verb = match change {
+                AgMcpChange::Added => "Added",
+                AgMcpChange::Reenabled => "Re-enabled",
+                AgMcpChange::Unchanged => "Already configured",
+            };
             if !crate::chrome::remote_debugging().is_enabled() {
                 crate::chrome::open_remote_debugging()?;
-                return Ok(format!("Added chrome-devtools MCP to {where_file} and opened {} in Chrome. Turn on remote debugging, then switch back here.", crate::chrome::REMOTE_DEBUGGING_URL));
+                let msg = if changed {
+                    format!("{verb} chrome-devtools MCP in {where_file} and opened {} in Chrome. Turn on remote debugging, then switch back here.", crate::chrome::REMOTE_DEBUGGING_URL)
+                } else {
+                    format!("chrome-devtools MCP is already configured in {where_file}; opened {} in Chrome. Turn on remote debugging, then switch back here.", crate::chrome::REMOTE_DEBUGGING_URL)
+                };
+                return Ok((msg, changed));
             }
-            Ok(if added {
-                format!("Added chrome-devtools MCP to {where_file}. Antigravity is ready to drive Chrome.")
-            } else {
-                format!("chrome-devtools MCP is already configured in {where_file}.")
-            })
+            let msg = match change {
+                AgMcpChange::Added => format!("Added chrome-devtools MCP to {where_file}. Antigravity is ready to drive Chrome."),
+                AgMcpChange::Reenabled => format!("Re-enabled chrome-devtools MCP in {where_file}. Antigravity is ready to drive Chrome."),
+                AgMcpChange::Unchanged => format!("chrome-devtools MCP is already configured in {where_file}."),
+            };
+            Ok((msg, changed))
         }
         ChromeSetupKind::InstallExtension => anyhow::bail!("Antigravity uses Chrome remote debugging rather than an extension."),
     }
@@ -3699,10 +3760,39 @@ mod tests {
         assert_eq!(on_no_mcp.setup, Some(ChromeSetupKind::AddChromeMcp));
 
         // Adding MCP writes cleanly into empty file and is idempotent.
-        assert!(add_chrome_devtools_mcp_in(&shared).unwrap());
-        assert!(!add_chrome_devtools_mcp_in(&shared).unwrap());
+        assert_eq!(add_chrome_devtools_mcp_in(&shared).unwrap(), AgMcpChange::Added);
+        assert_eq!(add_chrome_devtools_mcp_in(&shared).unwrap(), AgMcpChange::Unchanged);
         let on_with_mcp = antigravity_chrome_status(&acct_home, &user_home, &on_env);
         assert_eq!(on_with_mcp.state, ChromeState::Ready);
         assert_eq!(on_with_mcp.setup, None);
+
+        // Existing account mcp_config.json wins over a shared ~/.gemini/config dir that has no
+        // mcp_config.json yet (e.g. created only for skills).
+        let skills_home = dir.join("skills-layout");
+        let skills_acct = skills_home.join(".gemini/antigravity");
+        std::fs::create_dir_all(skills_home.join(".gemini/config/skills")).unwrap();
+        std::fs::create_dir_all(&skills_acct).unwrap();
+        let local_mcp = skills_acct.join("mcp_config.json");
+        std::fs::write(&local_mcp, r#"{"mcpServers":{"northwind":{"command":"northwind"}}}"#).unwrap();
+        assert_eq!(mcp_config_file(&skills_acct, &skills_home), local_mcp);
+
+        // Disabled custom chrome-devtools server is surfaced explicitly and re-enabled in place
+        // without discarding its custom command, args, or env.
+        std::fs::write(
+            &local_mcp,
+            r#"{"mcpServers":{"chrome-devtools":{"command":"/opt/custom-devtools","args":["--browserUrl","http://127.0.0.1:9333"],"env":{"FOO":"bar"},"disabled":true}}}"#,
+        )
+        .unwrap();
+        let disabled_st = antigravity_chrome_status(&skills_acct, &skills_home, &on_env);
+        assert_eq!(disabled_st.state, ChromeState::NeedsSetup);
+        assert_eq!(disabled_st.label, "Chrome MCP disabled");
+        assert_eq!(disabled_st.setup, Some(ChromeSetupKind::AddChromeMcp));
+
+        assert_eq!(add_chrome_devtools_mcp_in(&local_mcp).unwrap(), AgMcpChange::Reenabled);
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&local_mcp).unwrap()).unwrap();
+        assert_eq!(saved["mcpServers"]["chrome-devtools"]["command"], "/opt/custom-devtools");
+        assert_eq!(saved["mcpServers"]["chrome-devtools"]["env"]["FOO"], "bar");
+        assert!(saved["mcpServers"]["chrome-devtools"].get("disabled").is_none(), "{saved}");
+        assert_eq!(antigravity_chrome_status(&skills_acct, &skills_home, &on_env).state, ChromeState::Ready);
     }
 }

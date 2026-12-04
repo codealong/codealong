@@ -355,8 +355,9 @@ impl Engine {
                     .and_then(|w| chrome::find(&self.chrome_profiles, w))
                     .filter(|p| p.browser == chrome::Browser::Chrome)
                     .map(|p| p.dir.as_str());
-                s.chrome = u.for_board_with(&self.chrome_profiles, fallback_dir);
-                s.browser_tabs = u.browser_tabs_with(&self.chrome_profiles, fallback_dir);
+                let allow_playwright = !self.playwright_non_chrome.contains(&s.account);
+                s.chrome = u.for_board_with(&self.chrome_profiles, fallback_dir, allow_playwright);
+                s.browser_tabs = u.browser_tabs_with(&self.chrome_profiles, fallback_dir, allow_playwright);
             }
             // What `codealong browser mcp` saw the session drive takes the place of the pages its
             // transcript lists (every tab of the profile, the user's own among them); Claude in

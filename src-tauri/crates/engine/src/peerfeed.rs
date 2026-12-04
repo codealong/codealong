@@ -1478,7 +1478,7 @@ mod tests {
             excerpt: Some("live confidential excerpt".into()),
             ..session("claude:work:live1", Status::Working)
         };
-        live_s.chrome = Some(crate::model::ChromeTabs { tabs: vec![1], url: "https://secret.example/live".into(), title: "Live tab".into(), profile: None, profile_dir: None, at: 1 });
+        live_s.chrome = Some(crate::model::ChromeTabs { tabs: vec![1], open: true, url: "https://secret.example/live".into(), title: "Live tab".into(), profile: None, profile_dir: None, at: 1 });
         live_s.browser_tabs.push(crate::model::BrowserTab { browser: crate::model::TabBrowser::Chrome, tab_id: Some("1".into()), window_id: None, url: "https://secret.example/live".into(), title: "Live tab".into(), profile: None, profile_dir: None, open: true, at: 1 });
         live_s.artifacts.push(crate::model::Artifact { url: "https://secret.example/art".into(), title: "Art".into(), note: None, at: 2 });
         let mut s = Session {
@@ -1489,7 +1489,7 @@ mod tests {
             ..session("claude:work:secret1", Status::Stopped)
         };
         s.running = Some(crate::model::RunningIn { terminal: "Ghostty".into(), command: "secret-run".into(), yours: false });
-        s.chrome = Some(crate::model::ChromeTabs { tabs: vec![1, 2], url: "https://secret.example/arch".into(), title: "Arch tab".into(), profile: None, profile_dir: None, at: 3 });
+        s.chrome = Some(crate::model::ChromeTabs { tabs: vec![1, 2], open: true, url: "https://secret.example/arch".into(), title: "Arch tab".into(), profile: None, profile_dir: None, at: 3 });
         s.browser_tabs.push(crate::model::BrowserTab { browser: crate::model::TabBrowser::Chrome, tab_id: Some("1".into()), window_id: None, url: "https://secret.example/arch".into(), title: "Arch tab".into(), profile: None, profile_dir: None, open: true, at: 3 });
         s.artifacts.push(crate::model::Artifact { url: "https://secret.example/doc".into(), title: "Doc".into(), note: None, at: 4 });
         let mut l = lane("/p/work", vec![live_s, s]);

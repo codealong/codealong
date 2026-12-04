@@ -141,8 +141,53 @@ impl crate::harness::Adapter for Codex {
         Some(mcp::chrome_status(account, home, env))
     }
 
-    fn setup_chrome(&self, account: &crate::config::AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<String> {
+    fn setup_chrome(&self, account: &crate::config::AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
         mcp::setup_chrome(account, kind)
+    }
+
+    fn playwright_targets_non_chrome(&self, account: &crate::config::AccountCfg) -> bool {
+        mcp::playwright_targets_non_chrome(account)
+    }
+
+    fn browser_events(&self, line: &str, _scope: &str) -> Vec<crate::chrometabs::Event> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+        let Some(p) = v.get("payload") else { return Vec::new() };
+        let at = v.get("timestamp").and_then(Value::as_str).and_then(crate::util::parse_rfc3339_ms).unwrap_or(0);
+        match (v.get("type").and_then(Value::as_str), p.get("type").and_then(Value::as_str)) {
+            (Some("event_msg"), Some("item_completed")) => {
+                let Some(it) = p.get("item").filter(|i| i.get("type").and_then(Value::as_str) == Some("McpToolCall")) else {
+                    return Vec::new();
+                };
+                let server = it.get("server").and_then(Value::as_str).map(String::from);
+                let tool = it.get("tool").and_then(Value::as_str).unwrap_or("").to_string();
+                let args = it.get("arguments").cloned().unwrap_or(Value::Null);
+                let Some(res) = it.get("result") else { return Vec::new() };
+                let is_error = res.get("isError").and_then(Value::as_bool) == Some(true);
+                let text = res.get("content").and_then(crate::chrometabs::text_from_content).unwrap_or_default();
+                let id = it.get("call_id").or_else(|| it.get("id")).and_then(Value::as_str).map(String::from);
+                let done_at = p.get("completed_at_ms").and_then(Value::as_i64).unwrap_or(at);
+                vec![crate::chrometabs::Event::Complete { id, server, tool, args, text, is_error, succeeded: !is_error, at: done_at }]
+            }
+            (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
+                let Some(call_id) = p.get("call_id").and_then(Value::as_str) else { return Vec::new() };
+                let tool = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let server = p.get("namespace").and_then(Value::as_str).map(String::from);
+                let raw_args = p.get("arguments").or_else(|| p.get("input")).unwrap_or(&Value::Null);
+                let args = match raw_args {
+                    Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::String(s.clone())),
+                    other => other.clone(),
+                };
+                vec![crate::chrometabs::Event::Call { id: call_id.to_string(), server, tool, args }]
+            }
+            (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
+                let Some(call_id) = p.get("call_id").and_then(Value::as_str) else { return Vec::new() };
+                let Some(text) = p.get("output").and_then(crate::chrometabs::text_from_content) else { return Vec::new() };
+                // `function_call_output` carries no structured `isError` boolean; `chrometabs`
+                // checks error patterns and requires positive confirmation before fallback URLs.
+                vec![crate::chrometabs::Event::Result { id: call_id.to_string(), text, is_error: false, succeeded: false, at }]
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn installed(&self, _home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {

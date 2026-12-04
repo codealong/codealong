@@ -349,6 +349,7 @@ mod tests {
         s.status = crate::model::Status::Needs;
         s.chrome = Some(crate::model::ChromeTabs {
             tabs: vec![1, 2],
+            open: true,
             url: "https://internal.example.com/customer?token=secret".into(),
             title: "Confidential customer".into(),
             profile: Some("Work".into()),

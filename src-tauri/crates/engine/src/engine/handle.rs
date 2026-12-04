@@ -771,9 +771,7 @@ impl Handle {
     /// PATH misses.
     pub fn accounts_as_kept(&self) -> Result<Vec<AccountInfo>> {
         let cfg = config::current()?;
-        let home = home();
-        let env = chrome::Env::read();
-        Ok(cfg.accounts.iter().map(|a| usage::describe_with(a, &home, Some(&env))).collect())
+        Ok(usage::describe_all(&cfg.accounts))
     }
 
     /// Saves the account list to config.toml. The watcher sees the change and reloads.
@@ -837,19 +835,15 @@ impl Handle {
     }
 
     /// Runs a one-click Chrome browser setup action for `name` (opening an extension listing,
-    /// opening Chrome remote debugging, or adding `chrome-devtools-mcp` to its config). When MCP
-    /// config changes, re-reads that account's MCP servers in the background so Settings updates.
+    /// opening Chrome remote debugging, or adding/re-enabling `chrome-devtools-mcp` in its config).
+    /// When MCP config actually changed, queues a bounded reread through the engine's `AccountPoll`.
     pub fn setup_chrome(&self, name: &str, kind: crate::model::ChromeSetupKind) -> Result<String> {
         let cfg = config::current()?;
         let a = cfg.accounts.iter().find(|a| a.name == name).ok_or_else(|| anyhow!("There's no account named {name}."))?.clone();
         let ad = harness::of(&a).ok_or_else(|| anyhow!("Codealong doesn't know {name}'s harness."))?;
-        let note = ad.setup_chrome(&a, kind)?;
-        if kind == crate::model::ChromeSetupKind::AddChromeMcp {
-            let tx = self.tx.clone();
-            let asked_as = crate::accountpoll::identity(&a);
-            std::thread::spawn(move || {
-                let _ = tx.send(Msg::McpOne(asked_as, crate::mcp::read(&a)));
-            });
+        let (note, changed) = ad.setup_chrome(&a, kind)?;
+        if changed {
+            let _ = self.tx.send(Msg::RereadMcp(name.to_string()));
         }
         Ok(note)
     }

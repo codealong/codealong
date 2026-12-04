@@ -353,14 +353,31 @@ fn one_extension_state(profile_path: &std::path::Path, prefs: &[serde_json::Valu
     if state_disabled || reasons_disabled { ExtensionState::Disabled } else { ExtensionState::Enabled }
 }
 
-/// Checks whether a Chromium native messaging host manifest (`<name>.json`) is installed under
-/// `root/NativeMessagingHosts/`. On Windows Chrome registers manifests in HKCU rather than files
-/// under `User Data`, so this returns `true` there to avoid false negatives.
-pub fn has_native_host_in(root: &std::path::Path, name: &str) -> bool {
+/// Registration state of a Chromium native messaging host manifest (`<name>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeHostState {
+    Present,
+    Missing,
+    /// Couldn't verify registration (e.g. `reg.exe` wasn't reachable on Windows).
+    Unverified,
+}
+
+/// Checks whether a Chromium native messaging host (`name`) is registered: under
+/// `root/NativeMessagingHosts/<name>.json` on macOS/Linux, or in the Windows Registry
+/// (`HKCU`/`HKLM` `Software\Google\Chrome\NativeMessagingHosts\<name>`) on Windows.
+pub fn native_host_state_in(root: &std::path::Path, name: &str) -> NativeHostState {
     if os::current() == Os::Windows {
-        return true;
+        return match crate::os::system::chrome_native_host_registered(name) {
+            Some(true) => NativeHostState::Present,
+            Some(false) => NativeHostState::Missing,
+            None => NativeHostState::Unverified,
+        };
     }
-    root.join("NativeMessagingHosts").join(format!("{name}.json")).is_file()
+    if root.join("NativeMessagingHosts").join(format!("{name}.json")).is_file() {
+        NativeHostState::Present
+    } else {
+        NativeHostState::Missing
+    }
 }
 
 /// Machine-wide Chrome DevTools remote-debugging readiness (Chrome 144+ `chrome://inspect/#remote-debugging`).
@@ -517,22 +534,95 @@ pub enum BrowserMcp {
     Playwright { name: String, uses_npx: bool },
 }
 
-/// Classifies an enabled MCP server map (`mcpServers` JSON or `[mcp_servers]` TOML converted to
-/// JSON) into the first recognized browser-automation server, skipping disabled entries.
-pub fn find_browser_mcp(map: &serde_json::Value) -> Option<BrowserMcp> {
-    let obj = map.as_object()?;
-    let mut fallback = None;
-    for (name, cfg) in obj {
-        if cfg.get("disabled").and_then(|v| v.as_bool()) == Some(true) || cfg.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
-            continue;
+/// A recognized Chrome-compatible browser MCP server and whether it is currently enabled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrowserMcpEntry {
+    pub mcp: BrowserMcp,
+    pub enabled: bool,
+}
+
+impl BrowserMcp {
+    pub fn name(&self) -> &str {
+        match self {
+            BrowserMcp::ChromeDevToolsAutoConnect { name, .. } | BrowserMcp::ChromeDevTools { name, .. } | BrowserMcp::Playwright { name, .. } => name,
         }
-        let Some(found) = classify_mcp_entry(name, cfg) else { continue };
-        if matches!(found, BrowserMcp::ChromeDevToolsAutoConnect { .. }) {
-            return Some(found);
-        }
-        fallback.get_or_insert(found);
     }
-    fallback
+}
+
+fn is_mcp_entry_enabled(cfg: &serde_json::Value) -> bool {
+    cfg.get("disabled").and_then(|v| v.as_bool()) != Some(true) && cfg.get("enabled").and_then(|v| v.as_bool()) != Some(false)
+}
+
+/// Classifies an MCP server map (`mcpServers` JSON or `[mcp_servers]` TOML converted to JSON)
+/// into the best Chrome-compatible browser automation server, preferring enabled entries over
+/// disabled ones so callers can offer an explicit re-enable without overwriting custom settings.
+/// Playwright servers explicitly configured for a non-Chrome browser (`--browser firefox|webkit|…`)
+/// are ignored.
+pub fn find_browser_mcp_entry(map: &serde_json::Value) -> Option<BrowserMcpEntry> {
+    let obj = map.as_object()?;
+    let mut enabled_fallback = None;
+    let mut disabled_devtools = None;
+    let mut disabled_fallback = None;
+    for (name, cfg) in obj {
+        let Some(found) = classify_mcp_entry(name, cfg) else { continue };
+        if is_mcp_entry_enabled(cfg) {
+            if matches!(found, BrowserMcp::ChromeDevToolsAutoConnect { .. }) {
+                return Some(BrowserMcpEntry { mcp: found, enabled: true });
+            }
+            enabled_fallback.get_or_insert(BrowserMcpEntry { mcp: found, enabled: true });
+        } else if matches!(found, BrowserMcp::ChromeDevToolsAutoConnect { .. } | BrowserMcp::ChromeDevTools { .. }) {
+            disabled_devtools.get_or_insert(BrowserMcpEntry { mcp: found, enabled: false });
+        } else {
+            disabled_fallback.get_or_insert(BrowserMcpEntry { mcp: found, enabled: false });
+        }
+    }
+    enabled_fallback.or(disabled_devtools).or(disabled_fallback)
+}
+
+/// Classifies an enabled MCP server map into the first recognized Chrome-compatible browser server.
+#[cfg(test)]
+pub fn find_browser_mcp(map: &serde_json::Value) -> Option<BrowserMcp> {
+    find_browser_mcp_entry(map).filter(|e| e.enabled).map(|e| e.mcp)
+}
+
+/// Returns true when an enabled Playwright MCP entry in `map` explicitly targets a non-Chrome
+/// browser (such as Firefox, WebKit, or Edge), so Playwright transcripts from that account don't
+/// emit Chrome chips that would open in the user's signed-in Chrome profile.
+pub fn playwright_targets_non_chrome(map: &serde_json::Value) -> bool {
+    let Some(obj) = map.as_object() else { return false };
+    obj.iter().any(|(name, cfg)| {
+        if !is_mcp_entry_enabled(cfg) {
+            return false;
+        }
+        let cmd = cfg.get("command").and_then(|v| v.as_str()).unwrap_or("");
+        let args: Vec<&str> = cfg.get("args").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+        is_playwright_mcp(name, cmd, &args) && playwright_browser_arg(cfg, &args).is_some_and(|b| !is_chrome_playwright_browser(&b))
+    })
+}
+
+fn is_playwright_mcp(name: &str, cmd: &str, args: &[&str]) -> bool {
+    let joined = format!("{} {}", cmd, args.join(" ")).to_ascii_lowercase();
+    let lname = name.to_ascii_lowercase();
+    joined.contains("@playwright/mcp") || joined.contains("playwright-mcp") || lname == "playwright" || lname.contains("playwright-mcp")
+}
+
+fn playwright_browser_arg(cfg: &serde_json::Value, args: &[&str]) -> Option<String> {
+    let mut it = args.iter().copied();
+    while let Some(a) = it.next() {
+        let lower = a.to_ascii_lowercase();
+        if lower == "--browser" {
+            if let Some(val) = it.next().map(str::trim).filter(|v| !v.is_empty()) {
+                return Some(val.to_string());
+            }
+        } else if let Some(val) = lower.strip_prefix("--browser=").map(str::trim).filter(|v| !v.is_empty()) {
+            return Some(val.to_string());
+        }
+    }
+    cfg.pointer("/env/PLAYWRIGHT_MCP_BROWSER").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
+}
+
+fn is_chrome_playwright_browser(browser: &str) -> bool {
+    matches!(browser.to_ascii_lowercase().as_str(), "chrome" | "chromium" | "chrome-beta" | "chrome-canary" | "chrome-dev" | "chrome-for-testing")
 }
 
 fn classify_mcp_entry(name: &str, cfg: &serde_json::Value) -> Option<BrowserMcp> {
@@ -556,7 +646,10 @@ fn classify_mcp_entry(name: &str, cfg: &serde_json::Value) -> Option<BrowserMcp>
             BrowserMcp::ChromeDevTools { name: name.to_string(), uses_npx }
         });
     }
-    if joined.contains("@playwright/mcp") || joined.contains("playwright-mcp") || lname == "playwright" || lname.contains("playwright-mcp") {
+    if is_playwright_mcp(name, cmd, &args) {
+        if playwright_browser_arg(cfg, &args).is_some_and(|b| !is_chrome_playwright_browser(&b)) {
+            return None;
+        }
         return Some(BrowserMcp::Playwright { name: name.to_string(), uses_npx });
     }
     None
@@ -773,5 +866,45 @@ mod tests {
         assert_eq!(find_browser_mcp(&own), Some(BrowserMcp::ChromeDevToolsAutoConnect { name: "chrome-devtools".into(), uses_npx: true }));
         let isolated = serde_json::json!({ "browser": { "command": "codealong", "args": ["browser", "mcp", "--", "--isolated"] } });
         assert_eq!(find_browser_mcp(&isolated), Some(BrowserMcp::ChromeDevTools { name: "browser".into(), uses_npx: true }));
+
+        // Non-Chrome Playwright (--browser firefox / webkit) is not reported as Chrome-ready.
+        let pw_firefox = serde_json::json!({
+            "playwright": { "command": "npx", "args": ["-y", "@playwright/mcp@latest", "--browser", "firefox"] },
+        });
+        assert_eq!(find_browser_mcp_entry(&pw_firefox), None);
+        assert!(playwright_targets_non_chrome(&pw_firefox));
+        assert!(!playwright_targets_non_chrome(&pw_only));
+
+        // Disabled chrome-devtools entry is still surfaced with enabled = false so setup re-enables
+        // it in place instead of overwriting custom settings.
+        let disabled_only = serde_json::json!({
+            "chrome-devtools": { "command": "custom-devtools", "args": ["--autoConnect"], "enabled": false },
+        });
+        assert_eq!(
+            find_browser_mcp_entry(&disabled_only),
+            Some(BrowserMcpEntry {
+                mcp: BrowserMcp::ChromeDevToolsAutoConnect { name: "chrome-devtools".into(), uses_npx: false },
+                enabled: false,
+            })
+        );
+    }
+
+    #[test]
+    fn windows_native_host_state_distinguishes_missing_and_unverified() {
+        let root = crate::fixtures::scratch("win-nmh-state");
+        crate::procs::stand_in::set(Some(Box::new(|_, _, _, _| Err(anyhow!("reg.exe ERROR: The system was unable to find the specified registry key or value.")))));
+        assert_eq!(os::as_if(Os::Windows, || native_host_state_in(&root, "com.anthropic.claude_code_browser_extension")), NativeHostState::Missing);
+
+        crate::procs::stand_in::set(Some(Box::new(|_, _, _, _| Err(anyhow!("couldn't start reg.exe: not found")))));
+        assert_eq!(os::as_if(Os::Windows, || native_host_state_in(&root, "com.anthropic.claude_code_browser_extension")), NativeHostState::Unverified);
+
+        let manifest = root.join("host.json");
+        std::fs::write(&manifest, "{}").unwrap();
+        let manifest_str = manifest.to_string_lossy().into_owned();
+        crate::procs::stand_in::set(Some(Box::new(move |_, args, _, _| {
+            Ok(format!("\n{}\n    (Default)    REG_SZ    {manifest_str}\n", args[1]))
+        })));
+        assert_eq!(os::as_if(Os::Windows, || native_host_state_in(&root, "com.anthropic.claude_code_browser_extension")), NativeHostState::Present);
+        crate::procs::stand_in::set(None);
     }
 }

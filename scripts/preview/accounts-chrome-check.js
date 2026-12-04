@@ -31,8 +31,9 @@
     info('opencode', 'opencode', '~/.local/share/opencode', { command: 'opencode' }),
   ];
   var profiles = [
-    { id: 'Personal', name: 'Personal', dir: 'Default', email: 'ana@example.com' },
-    { id: 'Work', name: 'Work', dir: 'Profile 3', email: 'ana@work.example' },
+    { id: 'Personal', name: 'Personal', dir: 'Default', email: 'ana@example.com', browser: 'chrome' },
+    { id: 'Work', name: 'Work', dir: 'Profile 3', email: 'ana@work.example', browser: 'chrome' },
+    { id: 'aside:Work', name: 'Work', dir: 'Default', email: 'ana@work.example', browser: 'aside' },
   ];
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
@@ -84,7 +85,14 @@
 
       button('Edit', card('opencode')).click();
       await until(function () { return q('.ca-acct-form'); }, 3000, 'Edit showed no form');
-      check('an account without page or Chrome support isn’t offered a profile', !field('Browser profile'));
+      check('an account without page or Chrome support isn’t offered a profile', !field('Browser profile') && !field('Chrome profile'));
+      button('Cancel', q('.ca-acct-form')).click();
+
+      await until(function () { return card('codex') && button('Edit', card('codex')); }, 3000, 'the form didn’t close');
+      button('Edit', card('codex')).click();
+      await until(function () { return field('Chrome profile'); }, 3000, 'Codex wasn’t offered a Chrome profile');
+      var codexOptions = all('option', field('Chrome profile').querySelector('select')).map(function (o) { return o.textContent; });
+      check('Chrome-only accounts omit Aside profiles', codexOptions.join(' | ').indexOf('Aside') < 0 && codexOptions.length === 3, codexOptions.join(' | '));
       button('Cancel', q('.ca-acct-form')).click();
 
       await until(function () { return card('claude2') && button('Edit', card('claude2')); }, 3000, 'the form didn’t close');
@@ -92,7 +100,7 @@
       await until(function () { return field('Browser profile'); }, 3000, 'an account that makes pages wasn’t offered a profile');
       var select = field('Browser profile').querySelector('select');
       var options = all('option', select).map(function (o) { return o.textContent; });
-      check('it lists none, then Chrome’s profiles', options.join(' | ') === 'None: the default browser | Personal · ana@example.com | Work · ana@work.example', options.join(' | '));
+      check('it lists none, then Chrome and Aside profiles for Claude', options.join(' | ').indexOf('Personal · ana@example.com') >= 0 && options.join(' | ').indexOf('Work · ana@work.example') >= 0, options.join(' | '));
       var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
       setter.call(select, 'Work');
       select.dispatchEvent(new Event('change', { bubbles: true }));

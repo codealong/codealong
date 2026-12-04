@@ -295,6 +295,40 @@ export function offersBrowserProfile(a?: Pick<AccountInfo, 'makesPages' | 'chrom
   return Boolean(a?.makesPages || a?.chromeStatus);
 }
 
+/** Browser profiles offered for an account in Edit: harnesses that publish web pages (Claude
+ *  Code) can open links in Chrome or Aside; Chrome-only browser harnesses (Codex, Antigravity)
+ *  only reopen Chrome tabs, so Aside profiles are omitted to match what the opener supports. */
+export function browserProfilesFor(a: Pick<AccountInfo, 'makesPages'> | undefined, profiles: ChromeProfile[]): ChromeProfile[] {
+  return a?.makesPages ? profiles : profiles.filter((p) => (p.browser ?? 'chrome') === 'chrome');
+}
+
+function BrowserProfileField({
+  account,
+  profiles,
+  value,
+  onChange,
+}: {
+  account?: Pick<AccountInfo, 'makesPages' | 'chromeStatus'>;
+  profiles: ChromeProfile[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  if (!offersBrowserProfile(account)) return null;
+  const choices = browserProfilesFor(account, profiles);
+  if (choices.length === 0 && !value) return null;
+  const label = account?.makesPages ? 'Browser profile' : 'Chrome profile';
+  const help = account?.makesPages
+    ? 'Pages and reopened browser tabs for this account open in this profile. For Claude Code, Claude in Chrome selects it automatically when the extension is signed in there. A right-click on a link offers every profile.'
+    : 'Reopened Chrome tabs for this account open in this profile. A right-click on a link offers every profile.';
+  return (
+    <div className="ca-field">
+      <span>{label}</span>
+      <ChromeProfileSelect value={value} profiles={choices} none="None: the default browser" onChange={onChange} />
+      <small>{help}</small>
+    </div>
+  );
+}
+
 /** Header badge tone for an account's Chrome status (`notConfigured` stays quiet in the Chrome row
  *  instead of adding an attention badge to every unconfigured account). */
 export function chromeTagTone(status?: ChromeStatus | null): 'ok' | 'attn' | null {
@@ -683,13 +717,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
         </label>
         <small>Auto, routing groups and automatic reviews pass over this account once any limit a session would spend reaches this percentage (90% when empty).</small>
       </div>
-      {offersBrowserProfile(draftEdits) && (profiles.length > 0 || draft.chromeProfile) && (
-        <div className="ca-field">
-          <span>Browser profile</span>
-          <ChromeProfileSelect value={draft.chromeProfile} profiles={profiles} none="None: the default browser" onChange={(chromeProfile) => setDraft({ ...draft, chromeProfile })} />
-          <small>Pages and reopened browser tabs for this account open in this profile. For Claude Code, Claude in Chrome selects it automatically when the extension is signed in there. A right-click on a link offers every profile.</small>
-        </div>
-      )}
+      <BrowserProfileField account={draftEdits} profiles={profiles} value={draft.chromeProfile} onChange={(chromeProfile) => setDraft({ ...draft, chromeProfile })} />
       {!draft.original && skillBox(draft.harness === 'claude' ? 'Install the Codealong plugin' : 'Install the Codealong skill')}
       <div className="ca-acct-actions">
         <Button variant="primary" size="sm" type="submit" disabled={busy}>
@@ -807,7 +835,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
               )}
               {a.chrome_profile && (
                 <>
-                  <dt>Pages open in</dt>
+                  <dt>{a.makesPages ? 'Pages open in' : 'Chrome profile'}</dt>
                   <dd>{chromeWords(a.chrome_profile, profiles)}</dd>
                 </>
               )}

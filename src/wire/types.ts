@@ -1601,9 +1601,14 @@ setupLabel?: string, };
 export type ChromeTabs = { 
 /**
  * Chrome's ids for its tab group's tabs, the one it last acted on first; empty once
- * they're closed.
+ * they're closed (or when driven through URL-only MCPs such as Chrome DevTools MCP).
  */
 tabs: Array<number>, 
+/**
+ * True while at least one tracked Chrome tab is live, including URL-only MCP tabs whose
+ * `tabs` numeric ID list is empty.
+ */
+open?: boolean, 
 /**
  * The page it last acted on, kept after its tabs close to open again.
  */

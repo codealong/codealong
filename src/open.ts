@@ -48,7 +48,7 @@ export function openWords(target: string, terminal: string): string {
  *  with the site of its last page, and the profile when Chrome has more than one. board.rs's
  *  `chrome_label` says the same. */
 export function chromeLabel(c: ChromeTabs): string {
-  const what = c.tabs.length > 0 ? 'Show in Chrome' : `Reopen ${site(c.url)} in Chrome`;
+  const what = c.open || c.tabs.length > 0 ? 'Show in Chrome' : `Reopen ${site(c.url)} in Chrome`;
   return c.profile ? `${what} (${c.profile})` : what;
 }
 

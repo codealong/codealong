@@ -92,19 +92,24 @@ pub(crate) fn title(s: &str) -> String {
     }
 }
 
-/// Where the account stands, for `codealong accounts` and Settings › Accounts. Reads no secret:
-/// the keychain is asked whether it holds a sign-in, and the email comes from the account's own
-/// settings file. When its command line is installed but unavailable (`Adapter::cli_unavailable`),
-/// it isn't reported as signed in.
+/// Where the account stands, for discovery and sign-in checks (`detect.rs`). Skips reading Chrome
+/// preferences so discovery never repeatedly scans browser profiles just to check sign-in state;
+/// callers that display Chrome readiness use [`describe_all`] or [`describe_with`].
 pub fn describe(a: &AccountCfg) -> AccountInfo {
+    describe_with(a, &crate::util::home(), None)
+}
+
+/// Describes every account in `accounts` sharing one local Chrome snapshot (`chrome::Env::read`),
+/// for `codealong accounts`, snapshots, and Settings › Accounts.
+pub fn describe_all(accounts: &[AccountCfg]) -> Vec<AccountInfo> {
+    let home = crate::util::home();
     let env = crate::chrome::Env::read();
-    describe_with(a, &crate::util::home(), Some(&env))
+    accounts.iter().map(|a| describe_with(a, &home, Some(&env))).collect()
 }
 
 #[cfg(test)]
 pub(crate) fn describe_in(a: &AccountCfg, home: &Path) -> AccountInfo {
-    let env = (home == crate::util::home()).then(crate::chrome::Env::read);
-    describe_with(a, home, env.as_ref())
+    describe_with(a, home, None)
 }
 
 pub(crate) fn describe_with(a: &AccountCfg, home: &Path, chrome_env: Option<&crate::chrome::Env>) -> AccountInfo {

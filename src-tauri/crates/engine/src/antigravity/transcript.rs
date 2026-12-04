@@ -160,6 +160,44 @@ pub(super) fn arg(args: &Value, key: &str) -> Option<String> {
     }
 }
 
+/// Decodes one Antigravity transcript line into harness-neutral browser events for `chrometabs`,
+/// reusing [`arg`] and [`result_of`] and scoping step indices by `scope` (the transcript path) so
+/// parent and nested `/browser` subagent step numbers never collide.
+pub(super) fn browser_events(line: &str, scope: &str) -> Vec<crate::chrometabs::Event> {
+    let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+    let Some(index) = v.get("step_index").and_then(Value::as_i64) else { return Vec::new() };
+    let at = v.get("created_at").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
+    if let Some(calls) = v.get("tool_calls").and_then(Value::as_array) {
+        let mut out = Vec::new();
+        for (k, c) in calls.iter().enumerate() {
+            let Some(tool) = c.get("name").and_then(Value::as_str) else { continue };
+            let raw_args = c.get("args").unwrap_or(&Value::Null);
+            let decoded = match raw_args.as_object() {
+                Some(map) => Value::Object(
+                    map.keys()
+                        .filter_map(|key| Some((key.clone(), Value::String(arg(raw_args, key)?))))
+                        .collect(),
+                ),
+                None => raw_args.clone(),
+            };
+            let result_step = index + 1 + k as i64;
+            out.push(crate::chrometabs::Event::Call {
+                id: format!("{scope}:ag:{result_step}"),
+                server: None,
+                tool: tool.to_string(),
+                args: decoded,
+            });
+        }
+        return out;
+    }
+    let status = v.get("status").and_then(Value::as_str).unwrap_or("");
+    let content = v.get("content").and_then(Value::as_str).unwrap_or("");
+    let (text, failed) = result_of(content, status);
+    let is_error = failed || status == "FAILED";
+    let succeeded = status == "DONE" && !is_error;
+    vec![crate::chrometabs::Event::Result { id: format!("{scope}:ag:{index}"), text, is_error, succeeded, at }]
+}
+
 pub(super) fn call(c: &Value, result_step: i64) -> Call {
     let name = c.get("name").and_then(Value::as_str).unwrap_or("tool");
     let args = c.get("args").cloned().unwrap_or(Value::Null);

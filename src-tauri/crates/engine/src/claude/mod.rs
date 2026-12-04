@@ -1229,8 +1229,38 @@ impl crate::harness::Adapter for ClaudeCode {
         Some(claude_chrome_status(account.chrome_profile.as_deref(), &acct_home, env))
     }
 
-    fn setup_chrome(&self, account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<String> {
+    fn setup_chrome(&self, account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
         setup_claude_chrome(account, kind)
+    }
+
+    fn playwright_targets_non_chrome(&self, account: &AccountCfg) -> bool {
+        let state = trust::state_file(&account.home_path());
+        crate::mcp::json_file(&state).ok().flatten().is_some_and(|v| crate::chrome::playwright_targets_non_chrome(&v["mcpServers"]))
+    }
+
+    fn browser_events(&self, line: &str, _scope: &str) -> Vec<crate::chrometabs::Event> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+        let Some(parts) = v.pointer("/message/content").and_then(Value::as_array) else { return Vec::new() };
+        let at = v.get("timestamp").and_then(Value::as_str).and_then(crate::util::parse_rfc3339_ms).unwrap_or(0);
+        let mut out = Vec::new();
+        for p in parts {
+            match p.get("type").and_then(Value::as_str) {
+                Some("tool_use") => {
+                    let Some(tool) = p.get("name").and_then(Value::as_str) else { continue };
+                    let id = p.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let args = p.get("input").cloned().unwrap_or(Value::Null);
+                    out.push(crate::chrometabs::Event::Call { id, server: None, tool: tool.to_string(), args });
+                }
+                Some("tool_result") => {
+                    let Some(id) = p.get("tool_use_id").and_then(Value::as_str) else { continue };
+                    let Some(text) = p.get("content").and_then(crate::chrometabs::text_from_content) else { continue };
+                    let is_error = p.get("is_error").and_then(Value::as_bool) == Some(true);
+                    out.push(crate::chrometabs::Event::Result { id: id.to_string(), text, is_error, succeeded: !is_error, at });
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Claude Code takes `session_id` as its own (`--session-id`), so the board knows the
@@ -1364,8 +1394,39 @@ fn sync_chrome_profile_in(account_home: &Path, profile: &crate::chrome::Profile,
 const CLAUDE_STORE_URL: &str = "https://chromewebstore.google.com/detail/fcoeoabgfenejglbffodgkkbkcdhcgfn";
 const CLAUDE_NATIVE_HOSTS: [&str; 2] = ["com.anthropic.claude_code_browser_extension", "com.anthropic.claude_browser_extension"];
 
-fn claude_has_native_host(chrome_root: &Path) -> bool {
-    CLAUDE_NATIVE_HOSTS.iter().any(|h| crate::chrome::has_native_host_in(chrome_root, h))
+fn claude_native_host_state(chrome_root: &Path) -> crate::chrome::NativeHostState {
+    use crate::chrome::NativeHostState;
+    let mut best = NativeHostState::Missing;
+    for h in CLAUDE_NATIVE_HOSTS {
+        match crate::chrome::native_host_state_in(chrome_root, h) {
+            NativeHostState::Present => return NativeHostState::Present,
+            NativeHostState::Unverified => best = NativeHostState::Unverified,
+            NativeHostState::Missing => {}
+        }
+    }
+    best
+}
+
+fn claude_native_host_blocker(state: crate::chrome::NativeHostState) -> Option<crate::model::ChromeStatus> {
+    use crate::chrome::NativeHostState;
+    use crate::model::{ChromeState, ChromeStatus};
+    match state {
+        NativeHostState::Present => None,
+        NativeHostState::Missing => Some(ChromeStatus {
+            state: ChromeState::NeedsSetup,
+            label: "Native host missing".into(),
+            detail: "Claude in Chrome’s native host isn’t registered yet. Run claude --chrome once or open the Claude app.".into(),
+            setup: None,
+            setup_label: None,
+        }),
+        NativeHostState::Unverified => Some(ChromeStatus {
+            state: ChromeState::NeedsSetup,
+            label: "Native host unverified".into(),
+            detail: "Couldn’t verify Claude in Chrome’s native host registration. Run claude --chrome once to confirm.".into(),
+            setup: None,
+            setup_label: None,
+        }),
+    }
 }
 
 fn claude_chrome_status(wanted: Option<&str>, account_home: &Path, env: &crate::chrome::Env) -> crate::model::ChromeStatus {
@@ -1424,14 +1485,8 @@ fn claude_profile_chrome_status(p: &crate::chrome::Profile, account_home: &Path,
             setup_label: Some("Open extensions".into()),
         },
         ExtensionState::Enabled => {
-            if !claude_has_native_host(&env.data_dir) {
-                return ChromeStatus {
-                    state: ChromeState::NeedsSetup,
-                    label: "Native host missing".into(),
-                    detail: "Claude in Chrome’s native host isn’t registered yet. Run claude --chrome once or open the Claude app.".into(),
-                    setup: None,
-                    setup_label: None,
-                };
+            if let Some(blocker) = claude_native_host_blocker(claude_native_host_state(&env.data_dir)) {
+                return blocker;
             }
             let Some(dev) = crate::chrometabs::profile_bridge_device_in(&env.data_dir, &p.dir) else {
                 return ChromeStatus {
@@ -1471,14 +1526,8 @@ fn claude_unpicked_chrome_status(account_home: &Path, env: &crate::chrome::Env) 
             setup_label: Some("Install extension".into()),
         };
     }
-    if !claude_has_native_host(&env.data_dir) {
-        return ChromeStatus {
-            state: ChromeState::NeedsSetup,
-            label: "Native host missing".into(),
-            detail: "Claude in Chrome’s native host isn’t registered yet. Run claude --chrome once or open the Claude app.".into(),
-            setup: None,
-            setup_label: None,
-        };
+    if let Some(blocker) = claude_native_host_blocker(claude_native_host_state(&env.data_dir)) {
+        return blocker;
     }
     if let Some(paired_id) = trust::paired_chrome_device_id(account_home) {
         if let Some(p) = enabled.iter().find(|p| crate::chrometabs::profile_bridge_device_in(&env.data_dir, &p.dir).is_some_and(|d| d.device_id == paired_id)) {
@@ -1511,7 +1560,7 @@ fn claude_unpicked_chrome_status(account_home: &Path, env: &crate::chrome::Env) 
     }
 }
 
-fn setup_claude_chrome(account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<String> {
+fn setup_claude_chrome(account: &AccountCfg, kind: crate::model::ChromeSetupKind) -> anyhow::Result<(String, bool)> {
     if kind != crate::model::ChromeSetupKind::InstallExtension {
         anyhow::bail!("Claude Code uses the Claude in Chrome extension.");
     }
@@ -1521,15 +1570,15 @@ fn setup_claude_chrome(account: &AccountCfg, kind: crate::model::ChromeSetupKind
                 let state = crate::chrome::extension_state_in(&crate::chrome::data_dir(), &profile.dir, &crate::chrometabs::EXTENSIONS);
                 if state == crate::chrome::ExtensionState::Disabled {
                     crate::chrome::open(crate::chrome::EXTENSIONS_URL, &profile)?;
-                    return Ok(format!("Opened chrome://extensions in Chrome’s {} profile. Enable Claude in Chrome, then switch back here.", profile.name));
+                    return Ok((format!("Opened chrome://extensions in Chrome’s {} profile. Enable Claude in Chrome, then switch back here.", profile.name), false));
                 }
                 crate::chrome::open(CLAUDE_STORE_URL, &profile)?;
-                return Ok(format!("Opened Claude in Chrome in Chrome’s {} profile. Install it and sign in, then switch back here.", profile.name));
+                return Ok((format!("Opened Claude in Chrome in Chrome’s {} profile. Install it and sign in, then switch back here.", profile.name), false));
             }
         }
     }
     crate::chrome::open_page(CLAUDE_STORE_URL)?;
-    Ok("Opened Claude in Chrome in Chrome. Install it and sign in, then switch back here.".into())
+    Ok(("Opened Claude in Chrome in Chrome. Install it and sign in, then switch back here.".into(), false))
 }
 
 /// The email the account in `home` last signed in with, as its state file keeps it.
@@ -2518,5 +2567,12 @@ done
         let ready = crate::os::as_if(crate::os::Os::MacOs, || claude_chrome_status(Some("Work"), &acct_home, &env));
         assert_eq!(ready.state, ChromeState::Ready);
         assert!(ready.detail.contains("Paired with Chrome’s Work profile"), "{}", ready.detail);
+
+        // Windows missing registry entry must NOT claim Chrome ready.
+        crate::procs::stand_in::set(Some(Box::new(|_, _, _, _| Err(anyhow::anyhow!("reg.exe ERROR: The system was unable to find the specified registry key or value.")))));
+        let win_missing = crate::os::as_if(crate::os::Os::Windows, || claude_chrome_status(Some("Work"), &acct_home, &env));
+        crate::procs::stand_in::set(None);
+        assert_eq!(win_missing.state, ChromeState::NeedsSetup);
+        assert_eq!(win_missing.label, "Native host missing");
     }
 }
