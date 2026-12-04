@@ -1602,79 +1602,8 @@ impl DatabaseMarks {
 /// The longest name a session takes: Claude Code's own limit.
 pub const NAME_MAX: usize = 200;
 
-/// Whether a harness supports renaming sessions where it keeps names (`Adapter::rename`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RenameSupport {
-    None,
-    LiveOnly,
-    All,
-}
-
-/// Which OS platforms a harness supports image drawing on (`Adapter::draw`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DrawsOn {
-    None,
-    MacOnly,
-    All,
-}
-
-impl DrawsOn {
-    /// Whether a harness with this capability draws session emblems on this OS.
-    pub fn here(self) -> bool {
-        match self {
-            DrawsOn::All => true,
-            DrawsOn::MacOnly => crate::os::is_macos(),
-            DrawsOn::None => false,
-        }
-    }
-}
-
-impl dyn Adapter {
-    /// Whether this adapter's accounts draw pictures (`draw`) on this OS. Non-overridable and
-    /// derived directly from `draws_on()` so the engine and generated `HARNESS_CAPS` stay in step.
-    pub fn draws(&self) -> bool {
-        self.draws_on().here()
-    }
-}
-
-/// Static capability manifest for one harness, exported to `src/wire/harness.ts`
-/// so `src/harness.ts` derives every list and label from `ADAPTERS` rather than hand-copying them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HarnessCaps {
-    pub id: &'static str,
-    pub word: &'static str,
-    pub app: &'static str,
-    pub account: bool,
-    pub rename: RenameSupport,
-    pub name_kept: &'static str,
-    pub moves_accounts: bool,
-    pub moves_folders: bool,
-    pub fresh_side: bool,
-    pub draws: DrawsOn,
-    pub edits: bool,
-    pub takes_between_steps: bool,
-}
-
-/// Static capability table for every registered harness, in UI display order (`ADAPTERS`).
-pub fn caps() -> Vec<HarnessCaps> {
-    ADAPTERS
-        .iter()
-        .map(|a| HarnessCaps {
-            id: a.harness().config(),
-            word: a.harness().word(),
-            app: a.app_label(),
-            account: a.is_account(),
-            rename: a.rename_support(),
-            name_kept: a.name_kept(),
-            moves_accounts: a.moves_accounts(),
-            moves_folders: a.supports_move_folder(),
-            fresh_side: a.supports_fresh_side(),
-            draws: a.draws_on(),
-            edits: a.supports_edit_from(),
-            takes_between_steps: a.takes_between_steps(),
-        })
-        .collect()
-}
+mod caps;
+pub use caps::{caps, DrawsOn, HarnessCaps, RenameSupport};
 
 /// A name as typed, made one line as Claude Code makes its names: control, line-break,
 /// direction and zero-width characters become spaces, and then runs of spaces one; the ends are
