@@ -147,6 +147,14 @@
 .ca-listbar-end {
   margin-left: auto;
 }
+/* Make a bot (SessionsView.tsx `NewBotButton`): at the strip's end too, after the compass where
+   that's there. */
+.ca-listbar-newbot {
+  margin-left: auto;
+}
+.ca-listbar-end + .ca-listbar-newbot {
+  margin-left: 0;
+}
 
 /* The find takes the rest of the strip, after the view's tools. Its field sits on the strip's
    sunken ground: raised, with a line. */

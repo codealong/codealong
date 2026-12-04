@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+import { botOfStandIn, botRows, botsIn, earlierSession, endedWords, isStandIn, noSessionWords, standIn } from './bots';
+import { ALL_PROJECTS } from './quick';
+import { lane, session } from './testing/fixtures';
+import type { BotItem } from './types';
+import type { SessionItem } from './ui/SessionsView';
+
+const NOW = 1_800_000_000_000;
+
+function bot(id: string, over: Partial<BotItem> = {}): BotItem {
+  return { id, slug: id, name: `Bot ${id}`, prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', ...over };
+}
+
+describe('the bots a view lists', () => {
+  it('lists a project’s under it and every one under All projects, by name', () => {
+    const bots = [bot('b', { name: 'Zed', project: 'Northwind' }), bot('a', { name: 'Atlas helper', project: 'Atlas' }), bot('c', { name: 'Chat bot' })];
+    expect(botsIn(bots, ALL_PROJECTS).map((b) => b.id)).toEqual(['a', 'c', 'b']);
+    expect(botsIn(bots, 'northwind').map((b) => b.id)).toEqual(['b']);
+  });
+
+  it('is its session’s row where the board lists it, else a stand-in in its worktree that’s no session', () => {
+    const l = lane({ id: '/r', path: '/r', sessions: [] });
+    const own: SessionItem = { kind: 'agent', key: '/r::k', lane: l, session: session({ key: 'k', status: 'working', bot: { id: 'b-1', slug: 's', name: 'S', n: 2, current: true } }) };
+    const rows = botRows([bot('b-1', { worktree: '/r' }), bot('b-2', { worktree: '/r', nextAt: NOW + 3_600_000 })], [own], [l], NOW);
+    expect(rows.map((r) => r.key)).toEqual(['/r::k', '/r::bot:b-2']);
+    const stand = rows[1].session;
+    expect(isStandIn(stand) && !isStandIn(own.session)).toBe(true);
+    expect(stand.status).toBe('stopped');
+    expect(stand.detail).toBe(noSessionWords(bot('b-2', { nextAt: NOW + 3_600_000 }), NOW));
+    expect(botOfStandIn([bot('b-2')], stand.key)?.id).toBe('b-2');
+    // An earlier session of its, or one in a worktree the board doesn't have, isn't its row.
+    const earlier: SessionItem = { ...own, session: { ...own.session, bot: { ...own.session.bot!, current: false } } };
+    expect(botRows([bot('b-1', { worktree: '/gone' })], [earlier], [l], NOW)).toEqual([]);
+  });
+
+  it('says what wakes one with no session next', () => {
+    expect(noSessionWords(bot('x', { paused: true }), NOW)).toMatch(/^Paused/);
+    expect(noSessionWords(bot('x', { waiting: 2 }), NOW)).toBe('No session · 2 messages wait');
+    expect(noSessionWords(bot('x', { starting: true }), NOW)).toBe('Its session is starting');
+    expect(noSessionWords(bot('x', { triggers: ['s-1'] }), NOW)).toBe('No session · wakes when its schedules say');
+    expect(noSessionWords(bot('x'), NOW)).toBe('No session · writing to it starts one');
+    expect(standIn(bot('x', { emoji: '🚀' }), lane({ id: '/r', path: '/r' }), NOW).emblem?.emoji).toBe('🚀');
+  });
+});
+
+describe('a bot’s earlier sessions', () => {
+  it('says why each was taken over from', () => {
+    expect(['stale', 'fresh', 'done', 'gone'].map((ended) => endedWords({ ended: ended as 'stale' }))).toEqual(['gone on long enough', 'started afresh', 'marked done', 'left the board']);
+  });
+
+  it('tells a helper an earlier one started, which works for the bot now', () => {
+    const b = bot('b-1', { past: [{ key: 'old', n: 13, from: 0, to: 1, ended: 'stale' }] });
+    expect(earlierSession([b], { origin: { key: 'old', how: 'started' } })).toEqual({ bot: b, n: 13 });
+    expect(earlierSession([b], { origin: { key: 'old', how: 'fork' } })).toBeNull();
+    expect(earlierSession([b], { origin: { key: 'new', how: 'started' } })).toBeNull();
+  });
+});

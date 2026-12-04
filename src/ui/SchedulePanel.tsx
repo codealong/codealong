@@ -9,7 +9,7 @@
 import { absolute, ago, agoPhrase, tildePath } from '../format';
 import { HARNESS_APP, HARNESS_WORD } from '../harness';
 import { nextWords, OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
-import type { HarnessSchedule, Lane, ScheduleItem, Session } from '../types';
+import type { BotItem, HarnessSchedule, Lane, ScheduleItem, Session } from '../types';
 import { Button, Icon, SessionEmblem, SessionGlyph, cx, headerMenu } from './primitives';
 import { QueueStrip, type StripAction } from './SessionPanel';
 import { NOWHERE } from '../viewQueue';
@@ -26,6 +26,8 @@ export interface SchedulePanelProps {
   /** A session and its worktree by key, where the board has it. */
   sessionOf: (key: string) => { lane: Lane; session: Session } | null;
   onShowSession: (lane: Lane, session: Session) => void;
+  /** A bot by its id, for a schedule that wakes one (bots.ts). */
+  botOf?: (id: string) => BotItem | undefined;
   onRun: () => void;
   onPause: (paused: boolean) => void;
   onEdit: () => void;
@@ -39,6 +41,10 @@ function settingsWords(s: ScheduleItem): string[] {
   if (r.to === 'command') {
     const folder = (s.runsIn ?? r.folder).trim();
     out.push(folder ? `Runs in ${tildePath(folder)} through your login shell.` : 'Runs in your home folder through your login shell.');
+  } else if (r.to === 'bot') {
+    out.push('While the bot is at work or waits on you, this waits, and goes with its next message.');
+    out.push('With no session, it starts one for the bot, from its standing prompt and notes.');
+    out.push('Where it works, on what account, and what it may do are the bot’s.');
   } else if (r.to !== 'session') {
     const on = [r.account.trim() || 'Auto', r.model, r.effort].filter(Boolean).join(', ');
     out.push(`On ${on}, ${r.place ? `in ${r.place.replace('-', ' ')}` : 'out of sight'}${r.worktree ? ', in a new worktree each time' : ''}.`);
@@ -46,8 +52,8 @@ function settingsWords(s: ScheduleItem): string[] {
   if (r.to === 'thread' && r.freshAfter.trim()) out.push(`A new session once its session is ${r.freshAfter.trim()} old.`);
   if (r.to === 'session') out.push('If that session is gone, a new one starts in its place, told where its conversation is.');
   if (s.once) out.push('Stops after its first run. Run now doesn’t count.');
-  if (r.to !== 'command' && s.quiet) out.push('Its sessions are quiet: they wait on you only when they need you.');
-  if (r.to !== 'command' && s.notes) out.push('Each run reads and adds to its notes.');
+  if (r.to !== 'command' && r.to !== 'bot' && s.quiet) out.push('Its sessions are quiet: they wait on you only when they need you.');
+  if (r.to !== 'command' && r.to !== 'bot' && s.notes) out.push('Each run reads and adds to its notes.');
   if (r.to === 'new') out.push(s.overlap === 'allow' ? 'Starts another while the last run still works.' : 'Skips a run while the last one still works or waits on you.');
   out.push(s.catchUp === 'once' ? 'A time missed while the machine slept or Codealong was closed runs once when it’s back.' : 'A time missed while the machine slept or Codealong was closed is skipped.');
   if (s.perDay) out.push(`At most ${s.perDay} run${s.perDay === 1 ? '' : 's'} a day.`);
@@ -119,7 +125,34 @@ export function HarnessSchedulePanel({ item: h, now, sessionOf, onShowSession, o
   );
 }
 
-export function SchedulePanel({ item, now, sessionOf, onShowSession, onRun, onPause, onEdit, onMenu }: SchedulePanelProps) {
+/** What a schedule that starts its own sessions does with them, in a sentence; a bot's are its bot's
+ *  (`WakesBot`). */
+function startsWords(to: ScheduleItem['run']['to']) {
+  if (to === 'bot') return null;
+  const words = to === 'thread' ? 'Keeps one session going: the first run starts it, and the rest are sent to it. Once it’s archived (Mark as done), the next run starts a new one.' : 'Starts a new session each time.';
+  return <p className="ca-schedinsp-line">{words}</p>;
+}
+
+/** The bot a schedule wakes (`To::Bot`), a click from its session: how it stands now. */
+function WakesBot({ bot, sessionOf, onShowSession }: { bot: BotItem | undefined; sessionOf: SchedulePanelProps['sessionOf']; onShowSession: SchedulePanelProps['onShowSession'] }) {
+  if (!bot) return <p className="ca-schedinsp-line">Wakes a bot that’s gone.</p>;
+  const home = bot.session ? sessionOf(bot.session) : null;
+  const stands = bot.paused ? 'paused' : bot.session ? `session ${bot.n}` : 'no session';
+  return (
+    <>
+      <p className="ca-schedinsp-line">Wakes a bot, with this:</p>
+      <button type="button" className="ca-sessinsp-kin is-parent" title={`The bot ${bot.name}${home ? ': show its session' : ''}`} disabled={!home} onClick={() => home && onShowSession(home.lane, home.session)}>
+        <span className="ca-sessinsp-kin-phrase">Bot</span>
+        <Icon name="robot" size={11} />
+        {bot.emoji && <SessionEmblem emblem={{ emoji: bot.emoji, name: bot.name }} of={bot.id} size={12} />}
+        <span className="ca-sessinsp-kin-title">{bot.name}</span>
+        <span className="ca-sessinsp-kin-age">{stands}</span>
+      </button>
+    </>
+  );
+}
+
+export function SchedulePanel({ item, now, sessionOf, onShowSession, botOf, onRun, onPause, onEdit, onMenu }: SchedulePanelProps) {
   if (!item) {
     return (
       <aside className="ca-insp ca-insp--empty" aria-label="Schedule details">
@@ -226,8 +259,9 @@ export function SchedulePanel({ item, now, sessionOf, onShowSession, onRun, onPa
         ) : s.run.to === 'session' ? (
           target ? sessionButton(target, 'Sends to') : thread ? null : <p className="ca-schedinsp-line">Sends to a session that’s no longer on the board, so its next run starts a new one in its place.</p>
         ) : (
-          <p className="ca-schedinsp-line">{s.run.to === 'thread' ? 'Keeps one session going: the first run starts it, and the rest are sent to it. Once it’s archived (Mark as done), the next run starts a new one.' : 'Starts a new session each time.'}</p>
+          startsWords(s.run.to)
         )}
+        {s.run.to === 'bot' && <WakesBot bot={botOf?.(s.run.bot ?? '')} sessionOf={sessionOf} onShowSession={onShowSession} />}
         {thread && sessionButton(thread, 'Its session')}
         <ul className="ca-schedinsp-settings">
           {settingsWords(s).map((w) => (

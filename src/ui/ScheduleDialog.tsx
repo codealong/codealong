@@ -14,7 +14,7 @@ import { tildePath } from '../format';
 import { laneBranch, laneGroups } from '../quick';
 import { asksRunsOn, fireCommand, preferOptions, scheduleLanes, scheduleSessions, sessionFolder } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { Board, DevicesView, Schedule, ScheduleEvent, ScheduleRunsOn, ScheduleTimes, ScheduleWhen, StartPlace } from '../types';
+import type { Board, BotItem, DevicesView, Schedule, ScheduleEvent, ScheduleRunsOn, ScheduleTimes, ScheduleWhen, StartPlace } from '../types';
 import { AgentPromptBox } from './AgentPromptBox';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
@@ -42,6 +42,7 @@ const TOS: { id: Schedule['run']['to']; label: string; title: string }[] = [
   { id: 'new', label: 'New session', title: 'A new session each time' },
   { id: 'thread', label: 'One session', title: 'The first run starts a session, and each later run is sent to it' },
   { id: 'session', label: 'A session', title: 'Each run is sent to a session that’s already there' },
+  { id: 'bot', label: 'Wakes a bot', title: 'Each run goes to a bot’s session, as what this schedule wants of it now, or starts one' },
   { id: 'command', label: 'Run command', title: 'Runs a shell command through your login shell, with no agent session' },
 ];
 
@@ -93,6 +94,30 @@ function Select<T extends string>({ label, value, options, onPick }: { label: st
       </select>
       <Icon name="chevron-down" size={12} />
     </div>
+  );
+}
+
+/** Whether a schedule's runs start or keep sessions of its own (quiet, with notes): not one that
+ *  runs a command, nor one that wakes a bot, whose sessions are the bot's. */
+function startsOwn(to: Schedule['run']['to']): boolean {
+  return to !== 'command' && to !== 'bot';
+}
+
+/** Whether a schedule can run on another of your machines: not an orchestrator, nor one that wakes
+ *  a bot, which runs on this machine alone. */
+function runsAnywhere(s: Schedule): boolean {
+  return !s.orchestrates && s.run.to !== 'bot';
+}
+
+/** What a schedule that wakes a bot says (`To::Bot`): which bot, and what it wants of it now. */
+function BotFields({ bots, run, onRun }: { bots: BotItem[]; run: Schedule['run']; onRun: (r: Partial<Schedule['run']>) => void }) {
+  const options = [{ id: '', label: 'Pick a bot' }, ...bots.map((b) => ({ id: b.id, label: `${b.emoji ?? ''} ${b.name}`.trim() }))];
+  return (
+    <>
+      <Select label="The bot it wakes" value={run.bot ?? ''} options={options} onPick={(bot) => onRun({ bot })} />
+      <BoxText aria-label="What it asks of the bot" lines={6} hint="What this schedule wants of the bot now: the bot’s standing prompt says who it is" value={run.prompt} onChange={(e) => onRun({ prompt: e.target.value })} />
+      <small>{bots.length === 0 ? 'There are no bots yet: Sessions › New bot makes one.' : 'The bot’s session gets it once it can, or a session starts for it, from the bot’s standing prompt and notes.'}</small>
+    </>
   );
 }
 
@@ -314,6 +339,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
             <Seg label="Does" options={TOS} value={run.to} onPick={(to) => setRun({ to })} />
           </div>
         )}
+        {run.to === 'bot' && <BotFields bots={board.bots ?? []} run={run} onRun={setRun} />}
         {run.to === 'command' ? (
           <div className="ca-field">
             {worktreeField}
@@ -338,7 +364,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
             <BoxText aria-label="What it sends" lines={6} hint="What it sends each time" value={run.prompt} onChange={(e) => setRun({ prompt: e.target.value })} />
           </>
         ) : (
-          <>
+          startsOwn(run.to) && <>
             <div className="ca-scheddlg-row">
               {!draft.orchestrates && worktreeField}
               <Select label="Where it runs" value={(run.place ?? '') as StartPlace | ''} options={PLACES} onPick={(p) => setRun({ place: p || null })} />
@@ -377,7 +403,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         )}
 
         {/* An orchestrator runs on this machine alone, for now (orchestrate.rs `check`). */}
-        {asksRunsOn(devices, schedule.runsOn) && !draft.orchestrates && (
+        {asksRunsOn(devices, schedule.runsOn) && runsAnywhere(draft) && (
           <div className="ca-field">
             <span>Runs on</span>
             <Seg label="Runs on" options={RUNS_ON} value={runsOn.kind} onPick={(kind) => setRunsOn(kind)} />
@@ -389,7 +415,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         <div className="ca-field">
           <span>Options</span>
           <div className="ca-scheddlg-checks">
-            {run.to !== 'command' && (
+            {startsOwn(run.to) && (
               <>
                 <label className="ca-check" title="Its sessions don’t wait on you when they end their turn: only when they need you">
                   <CheckBox checked={draft.quiet} onChange={(quiet) => setDraft({ ...draft, quiet })} />

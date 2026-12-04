@@ -63,7 +63,7 @@ export function visibleSessionRows(parts: SessionSectionParts, folded: (id: stri
     ? groups.groups.flatMap((g) => (groupCollapsed?.(g) ? (g.lane ? [headItem(g.lane)] : []) : groupHeadRows(g)))
     : sections.flatMap((s) => (folded(s.id) ? [] : s.rows));
   return [
-    ...(folded('orchestrators') ? [] : orchestrators),
+    ...(folded('orchestrators') ? [] : withTopHelpers(orchestrators, topHelpers)),
     ...(folded('listening') ? [] : withTopHelpers(listening, topHelpers)),
     ...(folded('pinned') ? [] : withTopHelpers(pinned, topHelpers)),
     ...body,
@@ -76,7 +76,7 @@ export function visibleSessionRows(parts: SessionSectionParts, folded: (id: stri
 export function activeSessionRows(parts: SessionSectionParts): SessionItem[] {
   const { orchestrators, listening, pinned, topHelpers, sections, groups } = parts;
   const body = groups ? groupsOf(groups).flatMap((g) => g.all) : sections.flatMap((s) => s.rows);
-  return [...orchestrators, ...withTopHelpers(listening, topHelpers), ...withTopHelpers(pinned, topHelpers), ...body];
+  return [...withTopHelpers(orchestrators, topHelpers), ...withTopHelpers(listening, topHelpers), ...withTopHelpers(pinned, topHelpers), ...body];
 }
 
 /** Whether the Sessions view has any section or group to show (even if every one is folded), so the
@@ -92,7 +92,7 @@ export function hasSessionSections(parts: SessionSectionParts, showArchived: boo
  *  the unified grouped list, whose own group handles collapsing). */
 export function sectionOfRow(key: string, parts: SessionSectionParts): string | null {
   const { orchestrators, listening, pinned, topHelpers, sections, groups, archived } = parts;
-  if (orchestrators.some((r) => r.key === key)) return 'orchestrators';
+  if (withTopHelpers(orchestrators, topHelpers).some((r) => r.key === key)) return 'orchestrators';
   if (withTopHelpers(listening, topHelpers).some((r) => r.key === key)) return 'listening';
   if (withTopHelpers(pinned, topHelpers).some((r) => r.key === key)) return 'pinned';
   if (!groups) {

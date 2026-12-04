@@ -505,12 +505,81 @@ function withExperiments(board) {
       runs: latest && !orch.off ? [{ at: Date.now() - 4 * 60e3, why: 'A session waits on you', outcome: 'sent', said: 'Sent.', session: latest.key }] : [],
     }]);
   }
+  // Bots (bots/mod.rs), when a check or an init script set `window.__BOTS__`: Security
+  // obligations, whose session is the made-up Mac's `claude:claude:api-openapi` (else the most
+  // recently active session), working, session 14 of it, with two earlier ones and three helpers
+  // (one an earlier session of its started); Release captain, with no session, in another
+  // worktree; and the schedules that wake them. `{ paused: true }` pauses the first.
+  if (window.__BOTS__) out = withBots(out, window.__BOTS__);
   // The meeting on offer (meetings.rs `Offer`), and the one counted down to before its offer
   // (`counting_down`), when a check or an init script set them.
   if (voice && window.__MEETING__) out.meeting = window.__MEETING__;
   if (voice && window.__MEETING_SOON__) out.meetingSoon = window.__MEETING_SOON__;
   return out;
 }
+// The bots `window.__BOTS__` asks for (`withBoard`), as the engine lists them (bots.rs `items`) and
+// marks their sessions (`sessions`).
+function withBots(out, opts) {
+  var all = [];
+  (out.lanes || []).forEach(function (l) { l.sessions.forEach(function (s) { if (!s.archived && !s.visitor) all.push({ lane: l, session: s }); }); });
+  if (all.length === 0) return out;
+  var byKey = function (k) { return all.filter(function (x) { return x.session.key === k; })[0]; };
+  var latest = all.slice().sort(function (a, b) { return b.session.lastActivity - a.session.lastActivity; })[0];
+  var home = byKey('claude:claude:api-openapi') || latest;
+  var now = Date.now();
+  var min = 60e3;
+  var hour = 60 * min;
+  var day = 24 * hour;
+  var key = home.session.key;
+  var sec = { id: 'b-sec', slug: 'security', name: 'Security obligations', emoji: '🛡️', n: 14, current: true, paused: !!opts.paused };
+  Object.assign(home.session, { title: sec.name, status: 'working', live: true, statusSince: now - 3 * min, lastActivity: now - 30e3, excerpt: 'Bash · `gh api repos/northwind/api/dependabot/alerts`', quiet: true, asks: false, bot: sec, emblem: { emoji: sec.emoji, name: 'Shield' } });
+  window.__BOT_KEY__ = key;
+  // Its helpers: the next sessions after it, not its own.
+  var others = all.filter(function (x) { return x.session.key !== key; }).sort(function (a, b) { return b.session.lastActivity - a.session.lastActivity; });
+  var kids = [
+    { at: byKey('claude:claude:search-filters') || others[0], title: 'Rotate the staging API keys', status: 'working', ago: 2, origin: 'claude:claude:sec-13' },
+    { at: byKey('codex:codex:api-pagination') || others[1], title: 'Check branch protection on every repo', status: 'working', ago: 4 },
+  ];
+  kids.forEach(function (k) {
+    if (!k.at || k.at.session.key === key) return;
+    Object.assign(k.at.session, { title: k.title, status: k.status, live: true, statusSince: now - k.ago * min, lastActivity: now - k.ago * min, helper: { parent: key, report: true }, origin: { key: k.origin || key, how: 'started' }, snoozedUntil: null, asks: false });
+  });
+  // Release captain starts in another worktree, Kestrel's where there's one.
+  var kestrel = (out.lanes || []).filter(function (l) { return l.project === 'Kestrel' && !l.device; })[0] || (out.lanes || []).filter(function (l) { return l.id !== home.lane.id && !l.device; })[0] || home.lane;
+  var schedule = function (id, name, when, whenWords, bot, prompt, nextIn, runs) {
+    return {
+      id: id, name: name, paused: false, when: when, onlyIf: '', run: { to: 'bot', bot: bot, session: '', folder: '', worktree: false, account: '', prompt: prompt, freshAfter: '' },
+      quiet: false, overlap: 'skip', catchUp: 'once', notes: false, createdAt: now - 21 * day, updatedAt: now - day, whenWords: whenWords, nextAt: nextIn == null ? undefined : now + nextIn, runs: runs || [], asked: 0,
+    };
+  };
+  var past = function (n, fromAgo, toAgo, ended) { return { key: 'claude:claude:sec-' + n, n: n, from: now - fromAgo, to: now - toAgo, ended: ended }; };
+  var notes = '/Users/me/Library/Application Support/Codealong/bots/';
+  out.bots = [
+    {
+      id: 'b-rel', slug: 'release', name: 'Release captain', emoji: '🚀', prompt: 'You’re Kestrel’s release captain. When a release is tagged, draft its notes from the PRs merged since the last one, and open them as a PR. Never merge or tag a release yourself.',
+      folder: kestrel.path, account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true }, createdAt: now - 30 * day, updatedAt: now - 3 * day,
+      n: 6, waiting: 0, triggers: ['s-bot-rel'], nextAt: now + 4 * day, past: [{ key: 'claude:claude:rel-6', n: 6, from: now - 3 * day - 8 * hour, to: now - 3 * day, ended: 'done' }], runs: [],
+      project: kestrel.project, worktree: kestrel.id, notes: notes + 'b-rel/notes.md', notesAt: now - 3 * day,
+    },
+    {
+      id: sec.id, slug: sec.slug, name: sec.name, emoji: sec.emoji, prompt: 'You keep Northwind’s security obligations: triage new advisories, keep the main checkouts current, and post the monthly alert counts. Start a helper for each item that needs work, and keep your notes current.',
+      folder: home.lane.path, account: '', freshAfter: '1d', quiet: true, paused: !!opts.paused, may: { send: true, start: true }, createdAt: now - 21 * day, updatedAt: now - day,
+      session: key, n: 14, since: now - 6 * hour, waiting: 0, triggers: ['s-bot-sweep', 's-bot-scan'], nextAt: now + 17 * hour,
+      past: [past(13, 30 * hour, 6 * hour, 'stale'), past(12, 50 * hour, 30 * hour, 'fresh')],
+      runs: [{ at: now - 14 * min, why: 'Vulnerability scan: Its watch found: GHSA-8m2c', outcome: 'sent', said: 'Sent.', session: key }, { at: now - 6 * hour, why: 'Weekday sweep: 9:00', outcome: 'started', said: 'On claude, opus', session: key }],
+      project: home.lane.project, worktree: home.lane.id, notes: notes + 'b-sec/notes.md', notesAt: now - 12 * min,
+    },
+  ];
+  out.schedules = (out.schedules || []).concat([
+    schedule('s-bot-sweep', 'Weekday sweep', { kind: 'time', rule: 'weekdays 9:00' }, 'Weekdays at 9:00', 'b-sec', 'Go through what’s due this week, and start a helper for anything due in two days.', 17 * hour, [{ at: now - 6 * hour, why: '9:00', outcome: 'sent', said: 'To the bot “Security obligations”, which starts a session for it.', session: key }]),
+    schedule('s-bot-scan', 'Vulnerability scan', { kind: 'watch', command: "osv-scanner --format json -r . | jq -c '.results[].packages[].vulnerabilities[].id'", every: '2h', mode: 'lines' }, 'When `osv-scanner --format json -r . | jq -c …` prints new lines, every 2h', 'b-sec', 'A new advisory showed up: triage it.', 106 * min, [{ at: now - 14 * min, why: 'Its watch found: GHSA-8m2c', outcome: 'sent', said: 'To the bot “Security obligations”, which is busy: its session gets this once its turn ends.', session: key }]),
+    schedule('s-bot-rel', 'Monday release prep', { kind: 'time', rule: 'mon 10:00' }, 'Mondays at 10:00', 'b-rel', 'List what’s merged but not released, and ask about anything risky.', 4 * day, []),
+  ]);
+  return out;
+}
+// A bot's notes (`read_markdown` of its notes.md), as `window.__BOTS__` has them.
+var BOT_NOTES = '## Open\n- Staging API keys: rotate by Friday (a helper is on it)\n- Image library advisory GHSA-4x9q: fix released upstream\n\n## Done this week\n- Monthly alert counts posted';
+
 // An orchestrator's conversation (`session_page`): Codealong's message for each run, what it ran,
 // and its reply.
 function orchestratorPage(last) {
@@ -903,8 +972,10 @@ window.__TAURI_INTERNALS__ = {
         return fetch('./files/' + encodeURIComponent(p), { method: 'HEAD' }).then(function (r) { return r.ok ? 'here' : 'gone'; }, function () { return 'gone'; });
       }));
     }
+    if (cmd === 'bot_op') return Promise.resolve(((args || {}).op || {}).bot || null);
     if (cmd === 'read_markdown') {
       var mdPath = String((args || {}).path || '');
+      if (window.__BOTS__ && /\/bots\/b-[^/]+\/notes\.md$/.test(mdPath)) return Promise.resolve({ kind: 'text', text: BOT_NOTES });
       if (/^\/Users\/[^/]+\/(Desktop|Documents|Downloads)\//.test(mdPath) && !(args || {}).asked) {
         return Promise.resolve({ kind: 'asksFirst' });
       }

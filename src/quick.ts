@@ -55,10 +55,10 @@ export function projectShownIn(project: string): string {
   return project === CHATS ? 'Elsewhere' : project;
 }
 
-export type RowGroup = 'suggested' | 'skills' | 'top' | 'firstReviews' | 'needs' | 'reviews' | 'merges' | 'unread' | 'working' | 'found' | 'sendto' | 'todos' | 'prs' | 'ready' | 'recent';
+export type RowGroup = 'suggested' | 'skills' | 'top' | 'firstReviews' | 'needs' | 'reviews' | 'merges' | 'unread' | 'working' | 'bots' | 'found' | 'sendto' | 'todos' | 'prs' | 'ready' | 'recent';
 
 /** What the panel's list calls each group of rows, over them. */
-export const GROUP_WORD: Record<RowGroup, string> = { suggested: 'Suggested', skills: 'Skills', top: 'Moved to top', firstReviews: 'Review requested', needs: 'Needs you', reviews: 'Review requested', merges: 'Ready to merge', unread: 'Your turn', working: 'Working', found: 'Sessions', sendto: 'Send to', todos: 'Todos', prs: 'PRs', ready: 'Ready todos', recent: 'Last 24 hours' };
+export const GROUP_WORD: Record<RowGroup, string> = { suggested: 'Suggested', skills: 'Skills', top: 'Moved to top', firstReviews: 'Review requested', needs: 'Needs you', reviews: 'Review requested', merges: 'Ready to merge', unread: 'Your turn', working: 'Working', bots: 'Bots', found: 'Sessions', sendto: 'Send to', todos: 'Todos', prs: 'PRs', ready: 'Ready todos', recent: 'Last 24 hours' };
 
 /** Where a session goes in the empty panel's list by its status, as on the floating bar: errors
  *  wait on you like questions do. A helper or a headless run waits there only while it needs
@@ -411,14 +411,15 @@ export function findSessions(board: Board, project: string, query: string, now: 
     const cost = (closeness: number) => away + searchCost(closeness, s, now);
     // Marks only for a session that matches: a long prompt has hundreds of words, and looking for
     // each in every session's title was most of what a key cost.
-    const row = (): SessionRow => ({ kind: 'session', key: s.key, group: 'found', lane, session: s, marks: titleMarks(s.title, words) });
+    // A bot's session is found as its bot, by its name or `bot:<slug>`, and leads under Bots.
+    const row = (): SessionRow => ({ kind: 'session', key: s.key, group: s.bot?.current ? 'bots' : 'found', lane, session: s, marks: titleMarks(s.title, words) });
     // Each name on its own: words split between a title and a name don't name the session.
     const names = s.name ? [s.title, s.name] : [s.title];
     const named = names.filter((n) => hasWords(n.toLowerCase(), words));
     if (named.length > 0) return [{ row: row(), cost: cost(named.some((n) => queryWords(n).join(' ') === asked) ? CLOSENESS.exact : CLOSENESS.named) }];
     const pr = lane.pr ? `#${lane.pr.number} ${lane.pr.title}` : '';
     // An orchestrator, in Codealong's chats and called Orchestrator, by the project it keeps watch over.
-    const watches = s.orchestrator ? `${s.orchestrator.project ?? ALL_PROJECTS} orchestrator` : '';
+    const watches = s.orchestrator ? `${s.orchestrator.project ?? ALL_PROJECTS} orchestrator` : s.bot ? `${s.bot.name} bot:${s.bot.slug}` : '';
     const hay = [...names, s.account, lane.callsign, lane.repo, lane.branch ?? '', s.branch ?? '', lane.project, pr, watches, ...(s.labels ?? []).map((l) => l.name)].join('\n').toLowerCase();
     if (hasWords(hay, words)) return [{ row: row(), cost: cost(CLOSENESS.described) }];
     const hit = said.get(s.key);
@@ -426,7 +427,7 @@ export function findSessions(board: Board, project: string, query: string, now: 
     return [{ row: { ...row(), said: saidLine(hit, words) }, cost: cost(CLOSENESS.said + (SAID_BEST - Math.min(hit.score ?? 0, SAID_BEST)) / 4) }];
   });
   return found
-    .sort((a, b) => a.cost - b.cost || b.row.session.lastActivity - a.row.session.lastActivity || a.row.key.localeCompare(b.row.key))
+    .sort((a, b) => Number(b.row.group === 'bots') - Number(a.row.group === 'bots') || a.cost - b.cost || b.row.session.lastActivity - a.row.session.lastActivity || a.row.key.localeCompare(b.row.key))
     .slice(0, limit)
     .map((f) => f.row);
 }

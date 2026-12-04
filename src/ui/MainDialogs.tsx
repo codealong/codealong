@@ -18,6 +18,8 @@ import { MeetingsDialog } from './Meetings';
 import { PreviewDialog } from './PreviewBits';
 import { RenameDialog } from './RenameDialog';
 import { ScheduleDialog } from './ScheduleDialog';
+import { BotDialog } from './BotDialog';
+import { useBotDialog } from '../botDialog';
 import { SettingsDialog } from './SettingsDialog';
 import { SetupDialog } from './SetupDialog';
 import { SnoozeDialog } from './SnoozeDialog';
@@ -42,6 +44,12 @@ export interface MainDialogsProps {
   helpersDialog: ReactNode;
   reveal: { current: (r: Reveal) => void };
   setToast: (message: string) => void;
+}
+
+/** The Bot dialog, where something asked for it (botDialog.ts `openBotDialog`). */
+function BotDialogHost({ board, now }: { board: Board | null; now: number }) {
+  const on = useBotDialog();
+  return on && board ? <BotDialog key={on === 'new' ? 'new' : on.id} bot={on === 'new' ? null : on} board={board} now={now} /> : null;
 }
 
 export function MainDialogs(p: MainDialogsProps) {
@@ -109,6 +117,7 @@ export function MainDialogs(p: MainDialogsProps) {
       {snoozing && <SnoozeDialog ask={snoozing} what={askWords(snoozing, (key) => homeOf([...(board?.lanes ?? []), ...deviceLanes], key)?.session.title)} onClose={() => setSnoozing(null)} onFailed={setToast} />}
       {mergingDialog}
       {helpersDialog}
+      <BotDialogHost board={board} now={now} />
       {scheduleEdit && board && <ScheduleDialog schedule={scheduleEdit} board={board} devices={devices} now={now} onClose={() => setScheduleEdit(null)} onSaved={setScheduleId} />}
       {boardEdit && <BoardDialog board={boardEdit.board} project={current} onSave={saveBoard} onClose={() => setBoardEdit(null)} {...ruleChoices} />}
       {columnEdit && <ColumnDialog column={columnEdit.column} onSave={saveColumn} onClose={() => setColumnEdit(null)} {...ruleChoices} />}

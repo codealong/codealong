@@ -24,6 +24,8 @@ import { reorderKey } from './mainKeys';
 import type { useMainPrefs } from './mainPrefs';
 import type { View } from './mainViews';
 import * as menus from './menus';
+import { botMenu, botOfStandIn, isStandIn } from './bots';
+import { openBotDialog } from './botDialog';
 import { openWhere, where } from './open';
 import type { usePins } from './pins';
 import { bare } from './platform';
@@ -377,7 +379,11 @@ export function useMainActions(deps: MainActionsDeps) {
    * panels and the `usePrLinks` link host used by `SessionLink`/`PrLink`) to pin its worktree.
    */
   const sessionCan = (lane: Lane, s: Session, pin: 'session' | 'worktree') => sessionCanOf(mainHas, lane, s, pin);
-  const sessionMenuSpec = (lane: Lane, s: Session, pin: 'session' | 'worktree'): MenuSpec => menus.sessionMenu(lane, s, sessionCan(lane, s, pin));
+  // A bot's stand-in (bots.ts) is no session: its menu is its bot's.
+  const sessionMenuSpec = (lane: Lane, s: Session, pin: 'session' | 'worktree'): MenuSpec => {
+    const bot = isStandIn(s) ? botOfStandIn(board?.bots, s.key) : undefined;
+    return bot ? botMenu(bot, report, () => openBotDialog(bot)) : menus.sessionMenu(lane, s, sessionCan(lane, s, pin));
+  };
   const sessionMenu = (lane: Lane, s: Session, pin: 'session' | 'worktree') => void showContextMenu(sessionMenuSpec(lane, s, pin)).catch((e: unknown) => setToast(String(e)));
 
   // A helpers chip's card (HelpersCard.tsx, mainHelpers.ts): a helper shown in Sessions, under its

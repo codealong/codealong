@@ -45,7 +45,7 @@ import { ALL_PROJECTS } from './ProjectSwitcher';
 import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
 import { Button, cx, Icon, Tabs } from './primitives';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
-import { OrchestratorButton, SessionsBar, SessionsView } from './SessionsView';
+import { NewBotButton, OrchestratorButton, SessionsBar, SessionsView } from './SessionsView';
 import { startingMenu } from './StartingPanel';
 import { Reading } from './Tip';
 import type { useToasts } from './Toasts';
@@ -413,6 +413,7 @@ export function MainBoardList(p: MainBoardListProps) {
           {/* Offered while `freeScopes` returns at least one eligible scope without a running
               orchestrator (under All projects, stays visible while any eligible project can still start one). */}
           {view === 'sessions' && freeOrchestrators.length > 0 && <OrchestratorButton title={compassTitle(freeOrchestrators)} run={() => setOrchestratorAsk({ scopes: freeOrchestrators })} />}
+          {view === 'sessions' && <NewBotButton />}
           {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
         </ListBar>
       )}
