@@ -2143,11 +2143,16 @@ mod tests {
             from: "claude:c:src".into(),
             to: "claude:bypass:dst".into(),
             message: "moved".into(),
+            escalates: Some(true),
         });
-        let moved_outcome = classify_post_escape_send(Err(moved_err), "Declined.", |_, _| true).unwrap();
+        let moved_outcome = classify_post_escape_send(Err(moved_err), "Declined.", |_, _| crate::engine::Escalation::Unknown).unwrap();
         assert_eq!(
             moved_outcome,
-            QuestionDelivery::Moved { from: "claude:c:src".into(), copy: "claude:bypass:dst".into(), escalates: true }
+            QuestionDelivery::Moved {
+                from: "claude:c:src".into(),
+                copy: "claude:bypass:dst".into(),
+                escalation: crate::engine::Escalation::Escalates,
+            }
         );
         let mut out = Outbox::default();
         assert_eq!(
@@ -2157,6 +2162,7 @@ mod tests {
                 title: "Src".into(),
                 by: By::Agent,
                 from: Some("claude:c:helper".into()),
+                notify_to: None,
                 text: "run it".into(),
                 now: false,
                 fyi: false,
@@ -2164,13 +2170,14 @@ mod tests {
                 failures: 0,
                 next_at: 0,
                 attempted: false,
+                deferred_to: None,
             }),
             Holding::Held
         );
         assert!(out.claim("claude:c:src", "h-1").is_some());
         let mut saw_end = None;
         let (resp, answered) = finalize_use_held(Ok(moved_outcome), |end| {
-            let ended_esc = matches!(&end, ClaimEnd::Moved { escalates: true, .. });
+            let ended_esc = matches!(&end, ClaimEnd::Moved { escalation: crate::engine::Escalation::Escalates, .. });
             saw_end = Some(ended_esc);
             out.finish_claim_as("h-1", end, 2000);
             Ok(())
@@ -2190,6 +2197,7 @@ mod tests {
                 title: "Src".into(),
                 by: By::Side,
                 from: Some("s-1".into()),
+                notify_to: None,
                 text: "canary".into(),
                 now: false,
                 fyi: false,
@@ -2197,6 +2205,7 @@ mod tests {
                 failures: 0,
                 next_at: 0,
                 attempted: false,
+                deferred_to: None,
             }),
             Holding::Held
         );

@@ -1049,4 +1049,68 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn send_live_uses_idle_stale_capability_adapter_without_retiring_it_first() {
+        crate::acp::init(|_| {});
+        let acct = "test-send-live-stale-cap";
+        let key = "codex:test-send-live-stale-cap:s1";
+        let script = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"session/prompt"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+  esac
+done
+"#;
+        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", script]);
+        let log = std::fs::File::create(store::test_dir(&format!("acp-send-live-stale-{acct}")).join("log")).unwrap();
+        let client = rpc::Client::spawn(cmd, rpc::Stderr::Log(log), rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+        // `told: None` marks this adapter capability-stale so `retire_if_stale` WOULD retire it if
+        // called before acquiring the live lease.
+        let stale_ag = Arc::new(Agent {
+            account: acct.into(),
+            who: None,
+            packages: None,
+            told: None,
+            client,
+            caps: Mutex::new(json!({})),
+            leases: std::sync::atomic::AtomicUsize::new(0),
+        });
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), stale_ag.clone());
+            st.sessions.insert(
+                key.into(),
+                Hosted { account: acct.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() },
+            );
+        }
+        let a = crate::config::AccountCfg {
+            name: acct.into(),
+            harness: "codex".into(),
+            home: "/tmp".into(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        };
+        let sent = send_live(&a, key, "Aside reply for stale-cap adapter", Some(QueueAuthor::Agent)).unwrap();
+        assert!(sent.is_some(), "send_live must lease and use an idle stale-capability adapter instead of retiring it first");
+
+        // Wait for the turn loop to finish and clean up.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while state().sessions.get(key).is_some_and(|h| h.running) && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let mut st = state();
+        st.sessions.remove(key);
+        st.agents.remove(acct);
+    }
 }

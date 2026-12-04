@@ -349,13 +349,16 @@ fn reply_to_instance_with(
         // retired before the agent processes the reply and the harness reports it idle.
         // Finalize strictly by the claimed `asked_at` instance so a replacement request reusing
         // the same connection-local JSON-RPC id (`rpc`) is never removed or cleared.
+        let same_agent = current(&st, &account, &ag.client);
         if let Some(h) = st.sessions.get_mut(key) {
             match &written {
                 Ok(()) => {
-                    if !h.running {
-                        mark_autonomous(h);
+                    if h.permissions.iter().any(|p| p.asked_at == asked_at) {
+                        if same_agent && !h.running {
+                            mark_autonomous(h);
+                        }
+                        h.permissions.retain(|p| p.asked_at != asked_at);
                     }
-                    h.permissions.retain(|p| p.asked_at != asked_at);
                 }
                 Err(_) => h.permissions.iter_mut().filter(|p| p.asked_at == asked_at).for_each(|p| p.answering = false),
             }
@@ -475,11 +478,39 @@ mod tests {
         );
         assert!(err.is_err());
         {
-            let mut st = state();
+            let st = state();
             let perms = &st.sessions.get(key).unwrap().permissions;
             assert_eq!(perms.len(), 2);
             assert_eq!((perms[0].asked_at, perms[0].answering), (3003, false));
             assert_eq!((perms[1].asked_at, perms[1].answering), (4004, true), "replacement request's answering flag must stay untouched");
+        }
+
+        // Case 3: Adapter is replaced between write and cleanup -> old response must NOT mark the
+        // replacement adapter's session `autonomous_busy`.
+        let replacement_ag = test_agent("test-perm-instance-cleanup-replacement");
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(key).unwrap();
+            h.autonomous_busy = false;
+            h.permissions = vec![perm(1, "form-1", 5005, false)];
+        }
+        reply_to_instance_with(
+            key,
+            "form-1",
+            Some(5005),
+            |_| Ok(json!({ "action": "cancel" })),
+            |_, _, _| {
+                let mut st = state();
+                st.agents.insert(acct.into(), replacement_ag.clone());
+                Ok(())
+            },
+        )
+        .unwrap();
+        {
+            let mut st = state();
+            let h = st.sessions.get(key).unwrap();
+            assert!(!h.autonomous_busy, "response to replaced adapter must not mark replacement session autonomously busy");
+            assert!(h.permissions.is_empty());
             st.sessions.remove(key);
             st.agents.remove(acct);
         }
