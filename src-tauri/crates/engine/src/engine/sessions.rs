@@ -872,11 +872,15 @@ mod tests {
         use crate::schedules::{orchestrate, Outcome, RunRecord, Schedule, Track};
         let (tx, _rx) = channel();
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
-        let sched = |id: &str, project: Option<&str>| Schedule { id: id.into(), ..orchestrate::schedule(orchestrate::Orchestrates::of(project), "", None) };
+        let sched = |id: &str, project: Option<&str>| Schedule { id: id.into(), ..orchestrate::schedule(orchestrate::Orchestrates::of(project), &format!("b-{id}")) };
         e.schedules.schedules = vec![sched("s-nw", Some("Northwind")), sched("s-at", Some("Atlas"))];
-        let track = |thread: &str| Track { thread: Some(thread.into()), runs: vec![RunRecord { at: 10, outcome: Outcome::Started, ..RunRecord::default() }], ..Track::default() };
-        e.schedule_runs.of.insert("s-nw".into(), track("claude:claude:nw"));
-        e.schedule_runs.of.insert("s-at".into(), track("claude:claude:at"));
+        // Its session is its bot's, and when it looked its own runs say.
+        let track = |thread: &str| Track { thread: Some(thread.into()), ..Track::default() };
+        let looked = Track { runs: vec![RunRecord { at: 10, outcome: Outcome::Sent, ..RunRecord::default() }], ..Track::default() };
+        e.schedule_runs.of.insert("b-s-nw".into(), track("claude:claude:nw"));
+        e.schedule_runs.of.insert("b-s-at".into(), track("claude:claude:at"));
+        e.schedule_runs.of.insert("s-nw".into(), looked.clone());
+        e.schedule_runs.of.insert("s-at".into(), looked);
 
         let nw = Session { title: "Northwind orchestrator".into(), ..Session::new(Harness::Claude, "claude", "nw") };
         // Explicitly renamed to bare "Orchestrator" in the harness: local refreshes must keep it.

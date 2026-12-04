@@ -5882,9 +5882,14 @@ projects or any project of yours has none; it asks first (under All projects, wh
 keeps watch over), then starts it. `codealong orchestrator start [project]` does the same from a
 terminal or an agent.
 
-Codealong runs each as a schedule of its own (it's listed in Schedules, with its runs): it keeps
-one session going, out of sight on an account with room, among Codealong's chats, and starts it
-afresh each day, the new session going on from the notes the last one kept. It runs only when
+Each is a bot (*Bots*) and the schedule that wakes it (listed in Schedules, with its runs, as Wakes
+the bot): the bot, Orchestrator (`bot:orchestrator`) or Northwind orchestrator
+(`bot:northwind-orchestrator`), with a compass for its face, keeps one session going, out of sight
+on an account with room, among Codealong's chats, and starts it afresh each day, the new session
+going on from the notes the last one kept in the bot's folder; other sessions and your schedules can
+write to it by its name, as to any bot. An orchestrator from before they were bots, which kept a
+session of its own, became one as Codealong started: its bot took over its session, its earlier
+ones and its notes, and its account and what it may do. Its schedule wakes it only when
 something it keeps watch over needs a look: a session that starts to wait on you (a call to allow,
 a question, an error), a PR its sessions worked on, or of yours, approved, sent back or failing its
 checks while no session of its own is told of it (its nudge), and two agents working in one linked
@@ -5918,15 +5923,17 @@ each other's way, a decision across sessions, what a stream of work comes to); a
 to tell you answers with a dash, its row says Nothing new, and its conversation folds the run into a
 line (Looked: nothing new; several in a row, one line). Its header says so over its title (Orchestrator for, and when it last looked,
 or off), a click away from its schedule. Its menu has Look now, Start afresh (its session is marked
-done, and a new one takes over now from its notes) and, in Mark as done's place and with its key
-(⇧⌘E), Turn off orchestrator, which pauses its schedule and marks its session done, so it leaves
-Sessions; its notes are kept for when it's started again, and what it kept watch over goes to All
-projects' orchestrator meanwhile. It has no Pin, Snooze or Archive: it leads the list and is quiet
-already, and an archived session would only have its next look start another. `codealong
-orchestrator list|stop|look|fresh` do the same.
+done, and a new one takes over now from its notes) and Turn off orchestrator, which pauses its
+schedule, so nothing wakes its bot to look; what it kept watch over goes to All projects'
+orchestrator meanwhile, and its bot keeps its session and its notes for when it's started again,
+quiet, as any bot's. It's marked done or archived as a bot's session is, its next look starting
+another from its notes. It has no Pin or Snooze: it leads the list and is quiet already.
+`codealong orchestrator list|stop|look|fresh` do the same. (One of another Mac's build from
+before, which keeps its session itself, has Turn off orchestrator in Mark as done's place, with
+its key, ⇧⌘E, which marks its session done too.)
 
 It never messages or starts a session for you unless you let it (`--may-send`, `--may-start`, or
-May message sessions and May start sessions in its schedule): Codealong turns down what it asks for
+May message sessions and May start sessions in its bot's settings): Codealong turns down what it asks for
 until then, and a merge, a PR review or approval, or removing a worktree always, whoever told it to.
 Where Codealong itself gets in its way (a command that misleads, output it has to filter, a session
 shown in the wrong state), it notes it and suggests the fix once; with your go-ahead and leave to

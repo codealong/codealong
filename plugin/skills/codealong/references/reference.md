@@ -2889,12 +2889,13 @@ Commands:
   list   Every orchestrator: what it keeps watch over, whether it's on, its session, and
          how its last run went
   start  Start an orchestrator for a project, or for All projects without one: the one
-         there is goes on (resumed, if it was turned off), else one's made. It takes its
-         first look at once. Spends usage only when something it keeps watch over needs
-         a look
-  stop   Turn an orchestrator off: nothing runs it, and its session is marked done, so
-         it leaves Sessions. Its notes are kept for when it's started again; what it
-         kept watch over goes to All projects' orchestrator, if that one's on
+         there is goes on (resumed, if it was turned off), else one's made: a bot
+         (`bot:orchestrator`, `bot:<project>-orchestrator`) and the schedule that wakes
+         it. It takes its first look at once. Spends usage only when something it keeps
+         watch over needs a look
+  stop   Turn an orchestrator off: nothing wakes its bot to look. Its bot keeps its
+         session and its notes for when it's started again; what it kept watch over goes
+         to All projects' orchestrator, if that one's on
   look   Have an orchestrator look now, as something needing a look would
   fresh  Start an orchestrator's session afresh: the one it has is marked done, and a
          new one takes its first look now, going on from its notes. Its session is
@@ -2941,7 +2942,8 @@ Options:
 
 ```
 Start an orchestrator for a project, or for All projects without one: the one there is
-goes on (resumed, if it was turned off), else one's made. It takes its first look at
+goes on (resumed, if it was turned off), else one's made: a bot (`bot:orchestrator`,
+`bot:<project>-orchestrator`) and the schedule that wakes it. It takes its first look at
 once. Spends usage only when something it keeps watch over needs a look
 
 Usage: codealong orchestrator start [OPTIONS] [PROJECT]
@@ -2984,9 +2986,9 @@ Options:
 ## codealong orchestrator stop
 
 ```
-Turn an orchestrator off: nothing runs it, and its session is marked done, so it leaves
-Sessions. Its notes are kept for when it's started again; what it kept watch over goes
-to All projects' orchestrator, if that one's on
+Turn an orchestrator off: nothing wakes its bot to look. Its bot keeps its session and
+its notes for when it's started again; what it kept watch over goes to All projects'
+orchestrator, if that one's on
 
 Usage: codealong orchestrator stop [OPTIONS] [PROJECT]
 

@@ -1,8 +1,10 @@
-//! Orchestrators: a schedule that keeps watch over your sessions for you (`Schedule::orchestrates`),
-//! one for a project, and one for All projects that takes every project without one of its own and
-//! the sessions in none (Elsewhere). It keeps one session going (`To::Thread`), started afresh each
-//! day with its notes carried over, quiet unless it asks you something, and it runs only when
-//! something it keeps watch over needs a look (`Event::Changes`): a session newly waiting on you, a
+//! Orchestrators: a bot that keeps watch over your sessions for you, and the schedule that wakes it
+//! to look (`Schedule::orchestrates`), one for a project, and one for All projects that takes every
+//! project without one of its own and the sessions in none (Elsewhere). Its bot (bots/mod.rs,
+//! `bot`) keeps one session going, started afresh each day with its notes carried over, quiet
+//! unless it asks you something, named as any bot is (`bot:orchestrator`) and doing only what a bot
+//! may. Its schedule (`To::Bot`, `schedule`) wakes it only when something it keeps watch over needs
+//! a look (`Event::Changes`): a session newly waiting on you, a
 //! PR of yours that waits on you with no session told of it, two agents in one worktree. It runs
 //! at most once every `GAP_MS`, what comes meanwhile waiting for that run. Nothing runs while
 //! nothing changes, so an orchestrator costs no usage in a quiet hour, and one per project costs no
@@ -84,6 +86,112 @@ pub fn on(s: &Schedule) -> bool {
     s.orchestrates.is_some() && !s.paused && s.finished_at.is_none()
 }
 
+/// The id of the bot an orchestrator from before they were bots becomes (`adopt_in`): the same
+/// each time, so an adoption taken over partway goes on with the bot it made.
+fn adopted_id(schedule: &str) -> String {
+    format!("b-{}", schedule.trim_start_matches("s-"))
+}
+
+/// The bot an orchestrator wakes to look (`To::Bot`): who keeps watch, with its session, its notes
+/// and what it may do, its schedule being when it looks. Named as its schedule is, Orchestrator
+/// (`bot:orchestrator`) for All projects' and "Northwind orchestrator" for a project's, or with a
+/// number where a bot of yours has that name; its sessions start among Codealong's chats, in no
+/// project, quiet, afresh each day.
+pub fn bot(scope: &Orchestrates, account: &str, model: Option<String>, bots: &crate::bots::File) -> crate::bots::Bot {
+    let base = name(scope);
+    let taken = |n: &str| bots.bots.iter().any(|b| b.name.eq_ignore_ascii_case(n) || b.slug == crate::bots::slug_of(n));
+    let name = std::iter::once(base.clone()).chain((2..).map(|n| format!("{base} {n}"))).find(|n| !taken(n)).unwrap_or(base);
+    crate::bots::Bot {
+        slug: crate::bots::slug_of(&name),
+        name,
+        emoji: EMOJI.to_string(),
+        prompt: standing(scope),
+        account: account.trim().to_string(),
+        model: model.filter(|m| !m.trim().is_empty()),
+        fresh_after: FRESH_AFTER.to_string(),
+        quiet: true,
+        may: crate::bots::May { send: scope.send, start: scope.start },
+        ..crate::bots::Bot::default()
+    }
+}
+
+/// An orchestrator's bot's emoji, a compass, as on Sessions' bar.
+pub const EMOJI: &str = "🧭";
+
+/// What its bot's sessions start from: who it is. Each look tells it to run a tick (`prompt`).
+pub fn standing(scope: &Orchestrates) -> String {
+    format!("{PROMPT_OPENS} {}: you keep watch over {} for your user. Each time you're woken, run a tick as the codealong skill's references/orchestrate.md says, from *Each tick*.", scope.words(), over(scope))
+}
+
+/// What an orchestrator keeps watch over, in words.
+fn over(scope: &Orchestrates) -> String {
+    match &scope.project {
+        Some(p) => format!("the {p} project's sessions"),
+        None => "every project's sessions that hasn't an orchestrator of its own, and the sessions in no project".to_string(),
+    }
+}
+
+/// Orchestrators from before they woke a bot, each keeping a session of its own (`To::Thread`),
+/// made what one is now: a bot (`bot`) with the session it kept going, its earlier ones and its
+/// notes, and its schedule waking it (`schedule`), the account, model and what it may do going with
+/// the bot. Once, as the server starts; one taken over partway goes on from there. What it came to:
+/// the orchestrators made so.
+pub fn adopt() {
+    // Not against settings that don't read, which would have its account seem gone: the next start does it.
+    let cfg = match crate::config::current() {
+        Ok(cfg) => cfg,
+        Err(e) => return eprintln!("codealong: left the orchestrators as they were for now: {e:#}"),
+    };
+    match adopt_in(&crate::config::support_dir(), &cfg, crate::util::now_ms()) {
+        Ok(0) => {}
+        Ok(n) => eprintln!("codealong: {n} orchestrator(s) now wake a bot"),
+        Err(e) => eprintln!("codealong: couldn't make the orchestrators bots: {e:#}"),
+    }
+}
+
+pub(crate) fn adopt_in(support: &std::path::Path, cfg: &Config, now: i64) -> anyhow::Result<usize> {
+    let old: Vec<Schedule> = load_in(support)?.schedules.into_iter().filter(|s| s.orchestrates.is_some() && s.run.to == To::Thread).collect();
+    for s in &old {
+        let scope = s.orchestrates.clone().unwrap_or_default();
+        let id = adopted_id(&s.id);
+        let bots = crate::bots::load_in(support)?;
+        if !bots.bots.iter().any(|b| b.id == id) {
+            let mut b = crate::bots::Bot { id: id.clone(), effort: s.run.effort.clone(), place: s.run.place, quiet: s.quiet, fresh_after: s.run.fresh_after.clone(), ..bot(&scope, &s.run.account, s.run.model.clone(), &bots) };
+            // An account it ran on that's gone since: Auto picks one at each start.
+            if crate::bots::check(&b, cfg).is_err() {
+                (b.account, b.model, b.effort) = (String::new(), None, None);
+            }
+            crate::bots::save_in(support, b, None, cfg, now)?;
+        }
+        // The session it kept going and those before go with it, for the bot to keep going.
+        crate::schedules::change_runs_in(support, |runs| {
+            let mut had = runs.of.get_mut(&s.id).map(std::mem::take).unwrap_or_default();
+            let kept = Track { thread: had.thread.take(), thread_since: had.thread_since.take(), queued: had.queued.take(), n: std::mem::take(&mut had.n), was: std::mem::take(&mut had.was), ..Track::default() };
+            // What it ran stays the schedule's: when it last looked, and what it has seen.
+            runs.of.insert(s.id.clone(), had);
+            let to = runs.of.entry(id.clone()).or_default();
+            // One from before sessions were counted has its first.
+            if to.thread.is_none() && kept.thread.is_some() {
+                (to.thread, to.thread_since, to.queued, to.n) = (kept.thread, kept.thread_since, kept.queued, to.n.max(kept.n).max(1));
+            }
+            to.was.extend(kept.was);
+        })?;
+        let (from, to) = (support.join("schedules").join(&s.id).join("notes.md"), crate::bots::folder_in(support, &id).join("notes.md"));
+        if from.is_file() && !to.exists() {
+            std::fs::create_dir_all(crate::bots::folder_in(support, &id))?;
+            std::fs::rename(&from, &to)?;
+        }
+        crate::schedules::change_in(support, |file| {
+            if let Some(x) = file.schedules.iter_mut().find(|x| x.id == s.id) {
+                let fresh = schedule(scope.clone(), &id);
+                (x.run, x.quiet, x.notes) = (fresh.run, fresh.quiet, fresh.notes);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(old.len())
+}
+
 /// The orchestrator for a scope, on or not.
 pub fn find<'a>(file: &'a File, scope: &Orchestrates) -> Option<&'a Schedule> {
     file.schedules.iter().find(|s| s.orchestrates.as_ref().is_some_and(|o| o.same(scope)))
@@ -120,16 +228,9 @@ pub fn keeps(file: &File, s: &Schedule, project: &str) -> bool {
 /// schedule moved on to another (decisions.rs `projects_of`).
 pub const PROMPT_OPENS: &str = "You're Codealong's orchestrator for";
 
-/// What its session is told each run, before what it found and its notes.
+/// What its bot's session is told each look, before what it found and its notes.
 pub fn prompt(scope: &Orchestrates) -> String {
-    let over = match &scope.project {
-        Some(p) => format!("the {p} project's sessions"),
-        None => "every project's sessions that hasn't an orchestrator of its own, and the sessions in no project".to_string(),
-    };
-    format!(
-        "{PROMPT_OPENS} {}: you keep watch over {over} for your user. Run a tick as the codealong skill's references/orchestrate.md says, from *Each tick*.",
-        scope.words()
-    )
+    format!("{PROMPT_OPENS} {}: you keep watch over {} for your user. Run a tick as the codealong skill's references/orchestrate.md says, from *Each tick*.", scope.words(), over(scope))
 }
 
 /// Its schedule's and session's name: "Orchestrator" for All projects, "Northwind orchestrator"
@@ -152,22 +253,15 @@ pub fn when_words(scope: &Orchestrates) -> String {
     }
 }
 
-/// A new orchestrator, as `orchestrator start` and the Sessions view's Start orchestrator make
-/// one: one session kept going out of sight among Codealong's chats, started afresh each day with
-/// its notes, quiet, on the account given (empty for Auto, picked at each start), on this machine.
-pub fn schedule(scope: Orchestrates, account: &str, model: Option<String>) -> Schedule {
+/// A new orchestrator's schedule, as `orchestrator start` and the Sessions view's Start
+/// orchestrator make one, with its bot (`bot`): it wakes the bot, by its id, when something it
+/// keeps watch over needs a look, telling it what it found and where its notes are, on this
+/// machine.
+pub fn schedule(scope: Orchestrates, bot: &str) -> Schedule {
     Schedule {
         name: name(&scope),
         when: When::Event { event: Event::Changes, repo: String::new(), label: String::new(), mine: false },
-        run: Run {
-            to: To::Thread,
-            account: account.trim().to_string(),
-            model: model.filter(|m| !m.trim().is_empty()),
-            prompt: prompt(&scope),
-            fresh_after: FRESH_AFTER.to_string(),
-            ..Run::default()
-        },
-        quiet: true,
+        run: Run { to: To::Bot, bot: bot.to_string(), prompt: prompt(&scope), ..Run::default() },
         notes: true,
         catch_up: CatchUp::Skip,
         orchestrates: Some(scope),
@@ -186,8 +280,8 @@ pub fn check(s: &Schedule, cfg: &Config) -> std::result::Result<(), String> {
     if !matches!(s.when, When::Event { event: Event::Changes, .. }) {
         return Err("An orchestrator runs when something it keeps watch over needs a look.".into());
     }
-    if s.run.to != To::Thread {
-        return Err("An orchestrator keeps one session going.".into());
+    if s.run.to != To::Bot {
+        return Err("An orchestrator wakes the bot that keeps watch.".into());
     }
     // Your other machines would keep a copy, and one of a build from before orchestrators
     // couldn't read its event, nor the schedules beside it; and what it keeps watch over is read
@@ -399,16 +493,26 @@ fn shared(lane: &Lane, now: i64) -> Option<Found> {
     Some(Found { id: format!("{SHARED}{}:{}", lane.id, keys.join(",")), title: format!("{} work in {} at once", titles.join(" and "), lane.callsign), text: lane.path.clone(), ..Found::default() })
 }
 
-/// Each orchestrator's session by its key, as its runs have it (`Track::thread`), with when it last
-/// looked: for the engine to mark its session before reading and composing it (engine/sessions.rs
-/// `with_orchestrators`), so what Jev reads and the board works out from it go by it. `mark` puts
-/// it on again once the schedules' items have it as their next runs find it.
+/// Whose runs keep an orchestrator's session (`Track::thread`): its bot's, or its own, one from
+/// before they were bots.
+fn keeper(s: &Schedule) -> &str {
+    if s.run.to == To::Bot {
+        &s.run.bot
+    } else {
+        &s.id
+    }
+}
+
+/// Each orchestrator's session by its key, as its bot's runs have it (`Track::thread`), with when
+/// it last looked: for the engine to mark its session before reading and composing it
+/// (engine/sessions.rs `with_orchestrators`), so what Jev reads and the board works out from it go
+/// by it. `mark` puts it on again once the bots' items have it as their next messages find it.
 pub fn sessions(file: &File, runs: &Runs) -> std::collections::HashMap<String, crate::model::Orchestrator> {
     let mut out = std::collections::HashMap::new();
     for s in &file.schedules {
-        let (Some(scope), Some(t)) = (&s.orchestrates, runs.of.get(&s.id)) else { continue };
-        let Some(key) = t.thread.clone() else { continue };
-        let looked_at = looked_at(t.runs.iter());
+        let Some(scope) = &s.orchestrates else { continue };
+        let Some(key) = runs.of.get(keeper(s)).and_then(|t| t.thread.clone()) else { continue };
+        let looked_at = runs.of.get(&s.id).and_then(|t| looked_at(t.runs.iter()));
         out.insert(key, crate::model::Orchestrator { schedule: s.id.clone(), project: scope.project.clone(), paused: s.paused, looked_at });
     }
     out
@@ -419,12 +523,17 @@ fn looked_at<'a>(runs: impl Iterator<Item = &'a RunRecord>) -> Option<i64> {
     runs.filter(|r| matches!(r.outcome, Outcome::Started | Outcome::Sent | Outcome::Resumed | Outcome::Queued)).map(|r| r.at).max()
 }
 
-/// Marks each orchestrator's session as its own (`Session::orchestrator`): the one it keeps going,
-/// as its next run finds it, with when it last looked (its latest run that went to a session), which
-/// every window and device then says without the schedules.
-pub fn mark(lanes: &mut [Lane], items: &[Item]) {
+/// Marks each orchestrator's session as its own (`Session::orchestrator`): the one its bot keeps
+/// going, as its next message finds it, with when it last looked (its latest run that went to a
+/// session), which every window and device then says without the schedules.
+pub fn mark(lanes: &mut [Lane], items: &[Item], bots: &[crate::bots::Item]) {
     for i in items {
-        let (Some(scope), Some(key)) = (&i.schedule.orchestrates, &i.thread) else { continue };
+        let Some(scope) = &i.schedule.orchestrates else { continue };
+        let key = match i.schedule.run.to {
+            To::Bot => bots.iter().find(|b| b.bot.id == i.schedule.run.bot).and_then(|b| b.session.as_ref()),
+            _ => i.thread.as_ref(),
+        };
+        let Some(key) = key else { continue };
         let looked_at = looked_at(i.runs.iter());
         for s in lanes.iter_mut().flat_map(|l| l.sessions.iter_mut()).filter(|s| &s.key == key) {
             s.orchestrator = Some(crate::model::Orchestrator { schedule: i.schedule.id.clone(), project: scope.project.clone(), paused: i.schedule.paused, looked_at });
@@ -448,7 +557,7 @@ mod tests {
     const NOW: i64 = 1_800_000_000_000;
 
     fn orch(id: &str, project: Option<&str>) -> Schedule {
-        Schedule { id: id.into(), ..schedule(Orchestrates::of(project), "", None) }
+        Schedule { id: id.into(), ..schedule(Orchestrates::of(project), &format!("b-{id}")) }
     }
 
     fn lane(project: &str, path: &str, sessions: Vec<Session>) -> Lane {
@@ -616,7 +725,11 @@ mod tests {
     fn its_session_is_known_from_its_runs_before_the_board_is() {
         let file = File { schedules: vec![orch("web", Some("Web")), orch("plain", None)], ..File::default() };
         let ran = |at: i64, outcome: Outcome| RunRecord { at, outcome, ..RunRecord::default() };
-        let runs = Runs { of: [("web".to_string(), Track { thread: Some("claude:claude:t".into()), runs: vec![ran(10, Outcome::Started), ran(20, Outcome::Skipped)], ..Track::default() })].into(), ..Runs::default() };
+        // Its session is its bot's (`keeper`), and when it looked its own runs say.
+        let runs = Runs {
+            of: [("b-web".to_string(), Track { thread: Some("claude:claude:t".into()), ..Track::default() }), ("web".to_string(), Track { runs: vec![ran(10, Outcome::Sent), ran(20, Outcome::Skipped)], ..Track::default() })].into(),
+            ..Runs::default()
+        };
         let by = sessions(&file, &runs);
         assert_eq!(by.len(), 1, "one with no session yet has none");
         let o = &by["claude:claude:t"];
@@ -627,9 +740,11 @@ mod tests {
     fn its_session_is_marked_as_its_own() {
         let s = orch("web", Some("Web"));
         let ran = |at: i64, outcome: Outcome| RunRecord { at, outcome, ..RunRecord::default() };
-        let item = Item { schedule: s, thread: Some("claude:claude:t".into()), runs: vec![ran(30, Outcome::Skipped), ran(20, Outcome::Sent), ran(10, Outcome::Started)], ..Item::default() };
+        let item = Item { schedule: s, runs: vec![ran(30, Outcome::Skipped), ran(20, Outcome::Sent), ran(10, Outcome::Started)], ..Item::default() };
+        // The session its bot keeps going, as its next message finds it.
+        let bot = crate::bots::Item { bot: crate::bots::Bot { id: "b-web".into(), ..Default::default() }, session: Some("claude:claude:t".into()), ..Default::default() };
         let mut lanes = vec![lane("Web", "/w", vec![session("t", Status::Idle, 0), session("u", Status::Idle, 0)])];
-        mark(&mut lanes, &[item]);
+        mark(&mut lanes, &[item], &[bot]);
         assert_eq!(lanes[0].sessions[0].orchestrator.as_ref().map(|o| o.schedule.as_str()), Some("web"));
         // When it last looked: a run that went to its session, not one skipped since.
         assert_eq!(lanes[0].sessions[0].orchestrator.as_ref().and_then(|o| o.looked_at), Some(20));
@@ -663,8 +778,90 @@ mod tests {
         let mut new_each = orch("all", None);
         new_each.run.to = To::New;
         assert!(check(&new_each, &cfg).is_err());
+        // One keeping a session of its own is from before orchestrators woke a bot (`adopt`).
+        let mut kept = orch("all", None);
+        kept.run.to = To::Thread;
+        assert!(check(&kept, &cfg).is_err());
         let mut shared = orch("all", None);
         shared.runs_on = RunsOn::One { prefer: String::new() };
         assert!(check(&shared, &cfg).is_err());
+    }
+
+    /// A new orchestrator's bot is named as its schedule is, or with a number where a bot of yours
+    /// has that name, wears a compass, is quiet, starts afresh each day, and may do what was asked.
+    #[test]
+    fn an_orchestrators_bot_is_named_as_it_is_and_may_do_what_was_asked() {
+        let scope = Orchestrates { project: Some("Web".into()), send: true, start: false };
+        let none = crate::bots::File::default();
+        let b = bot(&scope, "codex", Some("gpt-6".into()), &none);
+        assert_eq!((b.name.as_str(), b.slug.as_str(), b.emoji.as_str(), b.account.as_str(), b.model.as_deref()), ("Web orchestrator", "web-orchestrator", EMOJI, "codex", Some("gpt-6")));
+        assert!(b.quiet && b.fresh_after == FRESH_AFTER && b.may.send && !b.may.start && b.folder.is_empty());
+        assert!(b.prompt.starts_with(PROMPT_OPENS) && b.prompt.contains("orchestrate.md"));
+        let mine = crate::bots::File { bots: vec![crate::bots::Bot { name: "Web Orchestrator".into(), slug: "mine".into(), ..Default::default() }] };
+        assert_eq!(bot(&scope, "", None, &mine).name, "Web orchestrator 2");
+        let s = schedule(scope.clone(), "b-1");
+        assert_eq!((s.run.to, s.run.bot.as_str(), s.run.prompt.as_str()), (To::Bot, "b-1", prompt(&scope).as_str()));
+        assert!(s.notes && s.orchestrates == Some(scope));
+    }
+
+    /// An orchestrator from before they woke a bot becomes one that does: its bot has the session
+    /// it kept going, its earlier ones, its notes, its model and what it may do; its schedule wakes
+    /// the bot and keeps its own runs; and once done, or done partway, it's done once.
+    #[test]
+    fn an_orchestrator_from_before_bots_is_adopted_by_a_bot_once() {
+        let dir = crate::fixtures::scratch("orchestrate-adopt");
+        let cfg = Config::default();
+        let scope = Orchestrates { project: Some("Web".into()), send: true, start: false };
+        let old = Schedule {
+            id: "s-web1".into(),
+            name: name(&scope),
+            when: When::Event { event: Event::Changes, repo: String::new(), label: String::new(), mine: false },
+            run: Run { to: To::Thread, model: Some("opus".into()), prompt: prompt(&scope), fresh_after: FRESH_AFTER.into(), ..Run::default() },
+            quiet: true,
+            notes: true,
+            orchestrates: Some(scope.clone()),
+            ..Schedule::default()
+        };
+        crate::schedules::change_in(&dir, |f| {
+            f.schedules.push(old.clone());
+            Ok(())
+        })
+        .unwrap();
+        let past = crate::schedules::PastSession { key: "claude:claude:t0".into(), n: 1, ..Default::default() };
+        let ran = RunRecord { at: 10, outcome: Outcome::Sent, ..RunRecord::default() };
+        crate::schedules::change_runs_in(&dir, |r| {
+            r.of.insert("s-web1".into(), Track { thread: Some("claude:claude:t1".into()), thread_since: Some(5), n: 2, was: vec![past.clone()], runs: vec![ran.clone()], ..Track::default() });
+        })
+        .unwrap();
+        std::fs::create_dir_all(dir.join("schedules/s-web1")).unwrap();
+        std::fs::write(dir.join("schedules/s-web1/notes.md"), "What I know.").unwrap();
+        // A bot of yours has the name its bot would have.
+        crate::bots::save_in(&dir, crate::bots::Bot { name: "Web orchestrator".into(), prompt: "Mine.".into(), ..Default::default() }, None, &cfg, 1).unwrap();
+
+        assert_eq!(adopt_in(&dir, &cfg, 100).unwrap(), 1);
+        let b = crate::bots::load_in(&dir).unwrap().bots.into_iter().find(|b| b.id == "b-web1").expect("its bot");
+        assert_eq!((b.name.as_str(), b.model.as_deref(), b.may.send, b.may.start, b.quiet), ("Web orchestrator 2", Some("opus"), true, false, true));
+        let runs = crate::schedules::load_runs_in(&dir).unwrap();
+        let kept = &runs.of["b-web1"];
+        assert_eq!((kept.thread.as_deref(), kept.thread_since, kept.n, kept.was.len()), (Some("claude:claude:t1"), Some(5), 2, 1));
+        assert!(runs.of["s-web1"].thread.is_none() && runs.of["s-web1"].runs == vec![ran], "what it ran stays its own");
+        assert_eq!(std::fs::read_to_string(dir.join("bots/b-web1/notes.md")).unwrap(), "What I know.");
+        let file = load_in(&dir).unwrap();
+        let s = file.schedules.iter().find(|s| s.id == "s-web1").unwrap();
+        assert_eq!((s.run.to, s.run.bot.as_str(), s.notes, s.orchestrates.clone()), (To::Bot, "b-web1", true, Some(scope)));
+        assert_eq!(sessions(&file, &runs)["claude:claude:t1"].schedule, "s-web1", "its session is still known as the orchestrator's");
+        // Done: nothing more to do.
+        assert_eq!(adopt_in(&dir, &cfg, 200).unwrap(), 0);
+        // Taken over partway, its schedule not woken yet: it goes on with the bot it made.
+        crate::schedules::change_in(&dir, |f| {
+            f.schedules[0].run.to = To::Thread;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(adopt_in(&dir, &cfg, 300).unwrap(), 1);
+        assert_eq!(crate::bots::load_in(&dir).unwrap().bots.len(), 2);
+        let runs = crate::schedules::load_runs_in(&dir).unwrap();
+        assert_eq!((runs.of["b-web1"].thread.as_deref(), runs.of["b-web1"].was.len()), (Some("claude:claude:t1"), 1));
+        assert_eq!(load_in(&dir).unwrap().schedules[0].run.to, To::Bot);
     }
 }

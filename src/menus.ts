@@ -30,7 +30,7 @@ import type { MergeForm } from './merge';
 import { prReady } from './prStatus';
 import { errorText, type Report } from './report';
 import { askToListen, voiceNow } from './listening';
-import { orchestratorActions } from './orchestrators';
+import { keptByOrchestrator, orchestratorActions } from './orchestrators';
 import { copyItem, desktopItem, type Editors, item, laidOut, type Left, newSessionItem, prItem, sections } from './menus/shared';
 import { CHORDS } from './menus/chords';
 import { labelsMenu } from './menus/entities';
@@ -285,9 +285,11 @@ export function mergesWith(prs: readonly PrItem[], s: Pick<Session, 'key' | 'arc
  *  when each applies is here and nowhere else. */
 export interface SessionActions {
   /** For an orchestrator's session (orchestrators.ts `orchestratorActions`): it looks now, or its
-   *  session starts afresh from its notes. Turning it off is its `done`. */
+   *  session starts afresh from its notes, or it's turned off, which for a session it keeps going
+   *  itself is its `done`. */
   look?: MenuAction;
   fresh?: MenuAction;
+  turnOff?: MenuAction;
   /** Where it lives: missing for one on another device, which opens on its own Mac. */
   open?: MenuAction;
   /** A session on this Mac that isn't running: each place its account's sessions go on in, on
@@ -683,22 +685,24 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // On any Mac: one that won't close it (it has remote control off, or an older Codealong)
     // still marks it seen and archives it (actions.rs `done_anyway`). An archived one is done
     // with already.
-    // An orchestrator's is turned off instead (orchestrators.ts `orchestratorActions`), and isn't
-    // archived by hand: either would only have its next look start another.
-    done: s.archived || (s.orchestrator && lane.device) ? undefined : (turnOff ?? { label: 'Mark as done', run: done }),
+    // One an orchestrator keeps going itself is turned off instead (orchestrators.ts
+    // `keptByOrchestrator`), and isn't archived by hand: either would only have its next look start
+    // another. Its bot's is marked done as any bot's is.
+    done: s.archived || (s.orchestrator && lane.device) ? undefined : ((keptByOrchestrator(s) && turnOff) || { label: 'Mark as done', run: done }),
     mergeDone: merges ? { label: `Merge #${merges.number} and done…`, run: () => void askMerge(merges) } : undefined,
-    archive: s.orchestrator && !s.archived ? undefined : { label: s.archived ? 'Unarchive' : s.harness === 'codex' ? 'Archive in Codex' : 'Archive', run: () => archive(!s.archived) },
+    archive: keptByOrchestrator(s) && !s.archived ? undefined : { label: s.archived ? 'Unarchive' : s.harness === 'codex' ? 'Archive in Codex' : 'Archive', run: () => archive(!s.archived) },
     copyId: copyItem('Copy session ID', s.id, 'session ID', report) as MenuAction,
     copyResume: copyItem('Copy resume command', s.resumeCommand, 'resume command', report),
     look: orchestrating.look,
     fresh: orchestrating.fresh ?? botFresh,
+    turnOff: keptByOrchestrator(s) ? undefined : orchestrating.turnOff,
   };
 }
 
 /** What Mark as done does to `s`, for the tooltip of a button that runs it: for an orchestrator's
  *  session, turning the orchestrator off. */
 export function doneTitle(s: Session): string {
-  if (s.orchestrator) return 'Turn off the orchestrator: it stops keeping watch, and its session is marked done. Its notes are kept for when it’s started again.';
+  if (keptByOrchestrator(s)) return 'Turn off the orchestrator: it stops keeping watch, and its session is marked done. Its notes are kept for when it’s started again.';
   return `Mark as done: ${whatDoneDoes(s)}`;
 }
 
@@ -814,9 +818,9 @@ export function folderMoves(from: Lane, worktrees: Lane[], run: (to: Lane) => vo
  *  copying it. */
 const SESSION_MENU = [
   ['heading'],
-  // An orchestrator's own (orchestrators.ts): first, since they're what its session is for. Its
-  // Turn off is in Mark as done's place, with its key.
-  ['look', 'fresh'],
+  // An orchestrator's own (orchestrators.ts): first, since they're what its session is for. For
+  // a session it keeps going itself, Turn off is in Mark as done's place, with its key.
+  ['look', 'fresh', 'turnOff'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
   ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'close', 'done', 'mergeDone', 'archive'],
@@ -930,16 +934,16 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
   const keysOf = (list: Session[]) => list.map((s) => s.key);
   const all = own.map((x) => x.s);
   const [stop, seen, unread, raise, snooze, quiet, close, doneOrOff] = (['stop', 'seen', 'unread', 'raise', 'snooze', 'quiet', 'close', 'done'] as const).map(those);
-  // An orchestrator's session picked with others is turned off from its own menu alone, never
-  // marked done with them.
-  const done = doneOrOff.filter((s) => !s.orchestrator);
+  // An orchestrator's session it keeps going itself, picked with others, is turned off from its
+  // own menu alone, never marked done with them.
+  const done = doneOrOff.filter((s) => !keptByOrchestrator(s));
   const allQuiet = quiet.length > 0 && quiet.every((s) => s.quiet);
   const allRaised = raise.length > 0 && raise.every((s) => s.raised);
   const carryOn = all.flatMap((s) => {
     const how = carriesOn(s);
     return how ? [{ s, how }] : [];
   });
-  const toArchive = all.filter((s) => !s.archived && !s.orchestrator);
+  const toArchive = all.filter((s) => !s.archived && !keptByOrchestrator(s));
   const archive = can.archive ?? ((keys: string[], archived: boolean) => void Promise.all(keys.map((k) => archiveAhead(k, archived))).catch((e: unknown) => report.error(errorText(e))));
   const say = (said: { words: string; wrong: boolean }) => said.words && (said.wrong ? report.error(said.words) : report.info(said.words));
   // Work under way holds those it's in, as it holds one: the rest are done, and Mark as done

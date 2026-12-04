@@ -21,9 +21,9 @@ use super::*;
 pub(super) enum OrchestratorCmd {
     /// Every orchestrator: what it keeps watch over, whether it's on, its session, and how its last run went.
     List,
-    /// Start an orchestrator for a project, or for All projects without one: the one there is goes on (resumed, if it was turned off), else one's made. It takes its first look at once. Spends usage only when something it keeps watch over needs a look.
+    /// Start an orchestrator for a project, or for All projects without one: the one there is goes on (resumed, if it was turned off), else one's made: a bot (`bot:orchestrator`, `bot:<project>-orchestrator`) and the schedule that wakes it. It takes its first look at once. Spends usage only when something it keeps watch over needs a look.
     Start(OrchestratorStartArgs),
-    /// Turn an orchestrator off: nothing runs it, and its session is marked done, so it leaves Sessions. Its notes are kept for when it's started again; what it kept watch over goes to All projects' orchestrator, if that one's on.
+    /// Turn an orchestrator off: nothing wakes its bot to look. Its bot keeps its session and its notes for when it's started again; what it kept watch over goes to All projects' orchestrator, if that one's on.
     Stop(OrchestratorScope),
     /// Have an orchestrator look now, as something needing a look would.
     Look(OrchestratorScope),
@@ -443,7 +443,11 @@ struct OrchestratorRow {
     on: bool,
     /// Its schedule, by id, which `schedule show` takes.
     schedule: String,
-    /// The session it keeps going; none before its first run, or once it's turned off.
+    /// The bot it wakes, `bot:<slug>`, which `bot show` takes; none for one from before
+    /// orchestrators woke a bot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot: Option<String>,
+    /// The session it (its bot) keeps going; none before its first run.
     session: Option<String>,
     account: String,
     last_run: Option<crate::schedules::RunRecord>,
@@ -466,12 +470,17 @@ pub(super) fn orchestrator(cmd: OrchestratorCmd, c: &mut Client, json: bool) -> 
     let cfg = c.cfg()?.clone();
     match cmd {
         OrchestratorCmd::List => {
+            let bots = super::bot::bot_items(c)?;
             let rows: Vec<OrchestratorRow> = schedule_items(c)?
                 .into_iter()
                 .filter_map(|i| {
                     let scope = i.schedule.orchestrates.clone()?;
-                    let account = Some(i.schedule.run.account.clone()).filter(|a| !a.is_empty()).unwrap_or_else(|| "auto".into());
-                    Some(OrchestratorRow { project: scope.project, on: orchestrate::on(&i.schedule), schedule: i.schedule.id.clone(), session: i.thread.clone(), account, last_run: i.runs.first().cloned(), problem: i.problem.clone() })
+                    // Who keeps watch: its bot, with the session and the account; or itself, from before.
+                    let bot = bots.iter().find(|b| i.schedule.run.to == crate::schedules::To::Bot && b.bot.id == i.schedule.run.bot);
+                    let account = bot.map_or(&i.schedule.run.account, |b| &b.bot.account);
+                    let account = Some(account.clone()).filter(|a| !a.is_empty()).unwrap_or_else(|| "auto".into());
+                    let session = bot.map_or_else(|| i.thread.clone(), |b| b.session.clone());
+                    Some(OrchestratorRow { project: scope.project, on: orchestrate::on(&i.schedule), schedule: i.schedule.id.clone(), bot: bot.map(|b| format!("{}{}", crate::bots::PREFIX, b.bot.slug)), session, account, last_run: i.runs.first().cloned(), problem: i.problem.clone() })
                 })
                 .collect();
             if json {
@@ -485,10 +494,10 @@ pub(super) fn orchestrator(cmd: OrchestratorCmd, c: &mut Client, json: bool) -> 
                 .iter()
                 .map(|r| {
                     let last = r.last_run.as_ref().map(|x| format!("{} {}", word(&x.outcome), ago(now - x.at))).unwrap_or_default();
-                    vec![r.project.clone().unwrap_or_else(|| orchestrate::ALL.into()), if r.on { "on".into() } else { "off".into() }, r.session.clone().unwrap_or_default(), r.account.clone(), r.problem.clone().unwrap_or(last)]
+                    vec![r.project.clone().unwrap_or_else(|| orchestrate::ALL.into()), if r.on { "on".into() } else { "off".into() }, r.bot.clone().unwrap_or_default(), r.session.clone().unwrap_or_default(), r.account.clone(), r.problem.clone().unwrap_or(last)]
                 })
                 .collect();
-            print!("{}", table_text(&["KEEPS WATCH OVER", "", "SESSION", "ACCOUNT", "LAST RUN"], table));
+            print!("{}", table_text(&["KEEPS WATCH OVER", "", "BOT", "SESSION", "ACCOUNT", "LAST RUN"], table));
             Ok(())
         }
         OrchestratorCmd::Start(a) => {

@@ -52,7 +52,7 @@ import type { GroupOrders } from './groupPrefs';
 import { groupRows, type ListGroup, type ListGroupBy } from './groups';
 import { filterByAge, inboxCounts, sessionHomes, type Filter, type Placed } from './lanes';
 import { botRows, botsIn } from './bots';
-import { orchestratorsIn } from './orchestrators';
+import { leadRows } from './orchestrators';
 import type { Pins } from './pins';
 import { ALL_PROJECTS, inProject } from './quick';
 import { hasSessionSections, visibleSessionRows, type SessionSectionParts } from './sectionFolds';
@@ -168,7 +168,7 @@ export function useBoardLists(input: ListsInput) {
   // under Bots, from whatever worktree each is in.
   const sessionItems = useMemo(() => sessionItemsOf(projectLanes).filter((r) => !r.session.orchestrator && !r.session.bot?.current), [projectLanes]);
   const botList = useMemo(() => botsIn(board?.bots, current), [board?.bots, current]);
-  const orchestratorRows = useMemo(() => [...botRows(botList, sessionItemsOf(lanes), lanes, now), ...orchestratorsIn(sessionItemsOf(lanes), current)], [botList, lanes, current, now]);
+  const orchestratorRows = useMemo(() => leadRows(botRows(botList, sessionItemsOf(lanes), lanes, now), sessionItemsOf(lanes), botList, current), [botList, lanes, current, now]);
   // Helpers under the sessions that started them, or out of sight while they don't need you.
   // The agents a session runs on narrow it after the rest, so each agent's count is of what it
   // would show.

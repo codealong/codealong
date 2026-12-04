@@ -32,6 +32,14 @@ export function orchestratorsIn<T extends { lane: Lane; session: Session }>(rows
     .sort((a, b) => (a.session.orchestrator?.project ?? '').localeCompare(b.session.orchestrator?.project ?? ''));
 }
 
+/** The rows that lead a view's Sessions, under Bots: the bots it lists (`botRows`), then the
+ *  orchestrators' sessions (`orchestratorsIn`) but those whose bot is listed already, each session
+ *  once. An orchestrator's bot keeps its session among Codealong's chats, in no project, so under a
+ *  project its session is listed for the project it keeps watch over. */
+export function leadRows<T extends { lane: Lane; session: Session }>(bots: readonly T[], rows: T[], listed: readonly { id: string }[], current: string): T[] {
+  return [...bots, ...orchestratorsIn(rows, current).filter((r) => !listed.some((b) => b.id === r.session.bot?.id))];
+}
+
 /** Whether a view can have an orchestrator of its own: All projects, or a project of yours (the
  *  board's `projects`). Elsewhere, the sessions in none, is All projects' to keep watch over. */
 export function orchestrates(current: string, projects: readonly { name: string }[] | undefined): boolean {
@@ -74,10 +82,18 @@ export function startOrchestrator(project: string | null, account = ''): Promise
   return scheduleOp({ op: 'orchestrate', project, account });
 }
 
+/** Whether a session is one an orchestrator keeps going itself, from before orchestrators woke a
+ *  bot (another Mac's, of a build from then): marking it done or archiving it would only have its
+ *  next look start another, so its orchestrator is turned off in their place. Its bot's session is
+ *  marked done as any bot's is, its next look starting another from its notes. */
+export function keptByOrchestrator(s: Session): boolean {
+  return !!s.orchestrator && !s.bot;
+}
+
 /** What a session's menu offers for the orchestrator it's the session of: look now, start its
- *  session afresh, and turn it off, which stands for Mark as done on it (menus.ts `done`, ⇧⌘E):
- *  marking its session done or archiving it would only have its next look start another, and an
- *  orchestrator is turned off on purpose. None for any other session. */
+ *  session afresh, and turn it off: the orchestrator stops waking its bot, whose session and notes
+ *  are kept, or for one it keeps going itself (`keptByOrchestrator`), in Mark as done's place
+ *  (menus.ts `done`, ⇧⌘E), its session marked done. None for any other session. */
 export function orchestratorActions(s: Session, report: Report): { look?: MenuAction; fresh?: MenuAction; turnOff?: MenuAction } {
   const o = s.orchestrator;
   if (!o || s.archived) return {};
@@ -88,7 +104,11 @@ export function orchestratorActions(s: Session, report: Report): { look?: MenuAc
     fresh: o.paused ? undefined : { label: 'Start afresh', run: () => void scheduleOp({ op: 'fresh', id: o.schedule }).then(() => report.info(`A new session takes over for ${words}, going on from its notes.`), fail) },
     turnOff: {
       label: 'Turn off orchestrator',
-      run: () => void scheduleOp({ op: 'pause', id: o.schedule, paused: true }).then(() => report.info(`The orchestrator for ${words} is off: its session is marked done, and its notes are kept for when it's started again.`), fail),
+      run: () =>
+        void scheduleOp({ op: 'pause', id: o.schedule, paused: true }).then(
+          () => report.info(s.bot ? `The orchestrator for ${words} is off: nothing wakes its bot to look, and its session and notes are kept.` : `The orchestrator for ${words} is off: its session is marked done, and its notes are kept for when it's started again.`),
+          fail,
+        ),
     },
   };
 }

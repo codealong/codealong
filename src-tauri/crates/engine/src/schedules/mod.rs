@@ -1459,10 +1459,20 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
             OpResult::Fired(asked)
         }
         Op::Fresh { id } => {
-            let id = found(&load()?, &id)?;
-            let asked = Fired { id: fired_id(), schedule: id, at: now, by_hand: true, fresh: true, ..Fired::default() };
-            change_runs(|r| r.fired.push(asked.clone()))?;
-            OpResult::Fired(asked)
+            let file = load()?;
+            let id = found(&file, &id)?;
+            // One that wakes a bot (an orchestrator's) starts the bot's afresh: the session is the bot's.
+            match file.schedules.iter().find(|s| s.id == id && s.run.to == To::Bot) {
+                Some(s) => match crate::bots::apply_op(crate::bots::Op::Fresh { id: s.run.bot.clone() }, None, board, cfg, now)? {
+                    crate::bots::OpResult::Sent(asked) => OpResult::Fired(asked),
+                    _ => unreachable!("Op::Fresh always yields OpResult::Sent"),
+                },
+                None => {
+                    let asked = Fired { id: fired_id(), schedule: id, at: now, by_hand: true, fresh: true, ..Fired::default() };
+                    change_runs(|r| r.fired.push(asked.clone()))?;
+                    OpResult::Fired(asked)
+                }
+            }
         }
         Op::Fire { id, key, title, text } => {
             let id = found(&load()?, &id)?;
@@ -1483,36 +1493,40 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
         Op::Orchestrate { project, account, model, send, start } => {
             // As Settings › Projects spells it, so it's listed under that project.
             let scope = orchestrate::Orchestrates::of(orchestrate::spelled(cfg, project.as_deref()).as_deref());
-            let may = |o: &mut orchestrate::Orchestrates| {
-                o.send = send.unwrap_or(o.send);
-                o.start = start.unwrap_or(o.start);
-            };
             let file = load()?;
+            let bots = crate::bots::load()?;
             let (schedule, added) = match orchestrate::find(&file, &scope).cloned() {
                 Some(mut s) => {
                     let was = s.clone();
                     s.paused = false;
-                    if !account.trim().is_empty() {
-                        s.run.account = account.trim().to_string();
-                    }
-                    if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
-                        s.run.model = Some(m);
-                    }
-                    if let Some(o) = s.orchestrates.as_mut() {
-                        may(o);
-                    }
                     if s != was {
                         apply_op(Op::Save { schedule: s.clone() }, None, board, cfg, now, zone)?;
                     }
+                    // What's asked of who keeps watch, its bot: the account it starts on, and what it may do.
+                    if let Some(had) = bots.bots.iter().find(|b| s.run.to == To::Bot && b.id == s.run.bot) {
+                        let mut b = had.clone();
+                        if !account.trim().is_empty() {
+                            b.account = account.trim().to_string();
+                        }
+                        if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
+                            b.model = Some(m);
+                        }
+                        b.may.send = send.unwrap_or(b.may.send);
+                        b.may.start = start.unwrap_or(b.may.start);
+                        if &b != had {
+                            crate::bots::apply_op(crate::bots::Op::Save { bot: b }, None, board, cfg, now)?;
+                        }
+                    }
                     (s, false)
                 }
-                // Never an agent's own, though an agent may ask for it: its session is yours.
+                // Never an agent's own, though an agent may ask for it: its sessions are yours.
                 None => {
-                    let mut fresh = orchestrate::schedule(scope, &account, model);
-                    if let Some(o) = fresh.orchestrates.as_mut() {
-                        may(o);
-                    }
-                    let saved = match apply_op(Op::Save { schedule: fresh }, None, board, cfg, now, zone)? {
+                    let scope = orchestrate::Orchestrates { send: send.unwrap_or(false), start: start.unwrap_or(false), ..scope };
+                    let bot = match crate::bots::apply_op(crate::bots::Op::Save { bot: orchestrate::bot(&scope, &account, model, &bots) }, None, board, cfg, now)? {
+                        crate::bots::OpResult::Bot(b) => b,
+                        _ => unreachable!("Op::Save always yields OpResult::Bot"),
+                    };
+                    let saved = match apply_op(Op::Save { schedule: orchestrate::schedule(scope, &bot.id) }, None, board, cfg, now, zone)? {
                         OpResult::Schedule(s) => s,
                         _ => unreachable!("Op::Save always yields OpResult::Schedule"),
                     };
