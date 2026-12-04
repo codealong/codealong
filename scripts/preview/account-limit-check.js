@@ -62,14 +62,15 @@
     return got.then(function (b) { return shape(b); });
   };
 
-  var banner = function () { return q('.ca-sessinsp-head .ca-sessinsp-limit.is-warn'); };
+  var banner = function () { return q('.ca-blocker.is-warn'); };
 
   (async function () {
     try {
-      var line = await until(banner, 20000, 'the account-level limit banner');
-      var words = q('.ca-sessinsp-limit-words', line);
-      check('the banner names the account, limit and reset time', words && words.textContent.indexOf(acct + ' at weekly limit · lifts in 9h') === 0, words ? words.textContent : 'no words');
-      check('its tooltip explains that starting a new turn will hit the limit', words && words.title.indexOf('Starting a new turn will hit it') >= 0, words ? words.title : 'no title');
+      var line = await until(banner, 20000, 'the account-level limit card');
+      var head = q('.ca-blocker-head', line);
+      var title = q('.ca-blocker-title', line);
+      check('the card names the account, limit and reset time', title && title.textContent.indexOf(acct + ' at weekly limit · lifts in 9h') === 0, title ? title.textContent : 'no title');
+      check('its tooltip explains that starting a new turn will hit the limit', head && head.title.indexOf('Starting a new turn will hit it') >= 0, head ? head.title : 'no title');
       var snooze = all('button', line).filter(function (b) { return b.textContent === 'Snooze until it lifts'; })[0];
       var move = all('button', line).filter(function (b) { return b.textContent === 'Move…'; })[0];
       check('it offers Snooze until it lifts and Move…', !!snooze && !!move, all('button', line).map(function (b) { return b.textContent; }).join(' | '));

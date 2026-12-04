@@ -1,0 +1,319 @@
+// Turn-blocker cards docked directly above a session's reply box (SessionPanel.tsx): why a
+// session's last turn stopped badly (usage limit, cut off partway, signed out, API error, or a
+// transient network error Codealong carries on itself) or why a new turn would hit its account's
+// usage limit. Laid out like SessionApproval.tsx (header with icon and time, raw harness text in a
+// copyable code well, and a footer with a plain-English note beside right-aligned buttons, primary
+// last). When an account-level usage limit applies alongside a session blocker, it folds into that
+// card as one decision with Move… promoted to primary so there's never a duplicate Move… button.
+
+import type { ReactNode } from 'react';
+import { accountLimitPhrase, accountLimitSnoozeable, accountLimitSnoozeTitle, accountLimitWords, type AccountLimit } from '../accountLimit';
+import { agoPhrase, duration } from '../format';
+import { apiErrorWords, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, limitPhrase, limitWords, signedOutWords } from '../lanes';
+import { chordSigns, type SessionActions } from '../menus';
+import { AUTO_SNOOZE_CHORD, limitSnoozeTitle, suggestedIn, suggestedSnooze } from '../snooze';
+import type { Session } from '../types';
+import { CodeBlock } from './CopyButton';
+import { Button, cx, Icon } from './primitives';
+
+export interface SessionBlockerProps {
+  session: Session;
+  now: number;
+  actions?: SessionActions;
+  /** Asks which account or agent to move or hand off to (MoveAccount.tsx), where it can move. */
+  onMove?: () => void;
+  /** Active account-level usage limit that a new turn on this session would hit, when this
+   *  session's own last turn didn't stop at a limit (accountLimit.ts `accountLimitFor`). */
+  accountLimit?: AccountLimit | null;
+}
+
+/** Move… in a turn-blocker card: asks which account or agent to move or hand off to. */
+function MoveButton({ onMove, primary = false }: { onMove: () => void; primary?: boolean }) {
+  return (
+    <Button variant={primary ? 'primary' : 'secondary'} size="sm" title="Move or hand off to another account or agent" onClick={onMove}>
+      Move…
+    </Button>
+  );
+}
+
+interface FoldedAccountLimit {
+  limit: AccountLimit & { phrase: string };
+  tooltip: string;
+  snooze?: { title: string; run: () => void };
+}
+
+interface BlockerCardProps {
+  warn?: boolean;
+  icon: string;
+  spin?: boolean;
+  title: string;
+  when?: string;
+  detail?: string;
+  note: string;
+  tooltip: string;
+  also?: FoldedAccountLimit;
+  actions?: ReactNode;
+}
+
+function BlockerCard({ warn = false, icon, spin = false, title, when, detail, note, tooltip, also, actions }: BlockerCardProps) {
+  return (
+    <div className={cx('ca-blocker', warn && 'is-warn')} role="note">
+      <div className="ca-blocker-head" title={tooltip}>
+        <Icon name={icon} size={14} className={spin ? 'ca-blocker-spin' : undefined} />
+        <span className="ca-blocker-title">{title}</span>
+        {when && <span className="ca-blocker-when">{when}</span>}
+      </div>
+      {detail && <CodeBlock text={detail} className="ca-blocker-detail" />}
+      {also && (
+        <div className="ca-blocker-also" title={also.tooltip}>
+          <Icon name="gauge" size={14} />
+          <span className="ca-blocker-also-title">{also.limit.phrase}</span>
+          {also.snooze && (
+            <button type="button" className="ca-blocker-link" title={also.snooze.title} onClick={also.snooze.run}>
+              Snooze until it lifts
+            </button>
+          )}
+        </div>
+      )}
+      <div className="ca-blocker-foot">
+        <span className="ca-blocker-note">{note}</span>
+        {actions && <div className="ca-blocker-actions">{actions}</div>}
+      </div>
+    </div>
+  );
+}
+
+function buildFoldedLimit(accountLimit: AccountLimit | null | undefined, s: Session, now: number, actions: SessionActions | undefined, onMove: (() => void) | undefined): FoldedAccountLimit | undefined {
+  if (!accountLimit || s.limit || s.status === 'working' || s.archived) return undefined;
+  const canSnooze = !!(actions?.snoozeUntil && accountLimitSnoozeable(accountLimit, now) && accountLimit.resetsAt != null);
+  return {
+    limit: { ...accountLimit, phrase: accountLimitPhrase(accountLimit, now) },
+    tooltip: accountLimitWords(accountLimit, now, !!onMove),
+    snooze: canSnooze
+      ? {
+          title: accountLimitSnoozeTitle(accountLimit.resetsAt!, now),
+          run: () => actions?.snoozeUntil?.(accountLimit.resetsAt!),
+        }
+      : undefined,
+  };
+}
+
+/** Places Move… last as primary when an account limit makes retrying locally wait, else first. */
+function pairActions(action: ReactNode, onMove: (() => void) | undefined, movePrimary: boolean): ReactNode {
+  if (!action && !onMove) return undefined;
+  return movePrimary && onMove ? (
+    <>
+      {action}
+      <MoveButton onMove={onMove} primary />
+    </>
+  ) : (
+    <>
+      {onMove && <MoveButton onMove={onMove} />}
+      {action}
+    </>
+  );
+}
+
+function limitBlockerNote(limit: NonNullable<Session['limit']>, hasMoveOn: boolean, hasMove: boolean): string {
+  if (hasMoveOn && limit.moveTo) return `${limit.moveTo} has room: it goes on there now, where it stopped.`;
+  if (limit.spendCapped) return hasMove ? 'Out of extra usage: add credits, or move to another account.' : 'Out of extra usage: add credits or wait for the limit to lift.';
+  if (limit.continues) return hasMove ? 'Codealong carries it on when it lifts, or move now.' : 'Codealong tells it to carry on once it lifts.';
+  return hasMove ? 'Wait for it to lift, or move to another account.' : 'Wait for it to lift before sending another turn.';
+}
+
+function LimitBlocker({ session: s, now, actions, onMove }: { session: Session; now: number; actions?: SessionActions; onMove?: () => void }) {
+  const limit = s.limit!;
+  const liftsAt = suggestedSnooze(s, now);
+  const snoozeTillLifted = liftsAt && liftsAt.why !== 'reply' ? suggestedIn(actions?.snooze) : null;
+  const hasMoveOn = !!actions?.moveOn;
+  const hasActions = !!(snoozeTillLifted && liftsAt) || hasMoveOn || !!onMove;
+  return (
+    <BlockerCard
+      icon="gauge"
+      title={limitPhrase(limit, now)}
+      note={limitBlockerNote(limit, hasMoveOn, !!onMove)}
+      tooltip={limitWords(s.account, limit, now, hasMoveOn, true)}
+      actions={
+        hasActions ? (
+          <>
+            {snoozeTillLifted && liftsAt && (
+              <Button size="sm" title={`${limitSnoozeTitle(liftsAt, limit, now)} (${chordSigns(AUTO_SNOOZE_CHORD)})`} onClick={() => snoozeTillLifted.run()}>
+                {liftsAt.why === 'room' ? 'Snooze until it has room' : 'Snooze until it lifts'}
+              </Button>
+            )}
+            {actions?.moveOn ? (
+              <Button variant="primary" size="sm" title="Its conversation goes on under that account, told to carry on where it stopped; this one is closed and archived" onClick={() => actions.moveOn?.run()}>
+                {actions.moveOn.label}
+              </Button>
+            ) : (
+              onMove && <MoveButton onMove={onMove} />
+            )}
+          </>
+        ) : undefined
+      }
+    />
+  );
+}
+
+function cutOffBlockerNote(s: Session, hasCarryOn: boolean, folded: FoldedAccountLimit | undefined, hasMove: boolean): string {
+  if (folded) {
+    return hasMove
+      ? `Carrying on here waits on ${folded.limit.account}’s limit; moving goes on now.`
+      : `Carrying on here waits on ${folded.limit.account}’s limit.`;
+  }
+  if (!hasCarryOn) return 'What ran it ended: its terminal closed, or the Mac restarted.';
+  return s.hosted ? 'Carry on sends it a message to pick up where it left off.' : 'What ran it ended: Carry on resumes where it left off.';
+}
+
+function CutOffBlocker({ session: s, now, actions, onMove, folded }: { session: Session; now: number; actions?: SessionActions; onMove?: () => void; folded?: FoldedAccountLimit }) {
+  const movePrimary = !!(folded && onMove);
+  const carryOnBtn = actions?.carryOn && (
+    <Button
+      variant={movePrimary ? 'secondary' : 'primary'}
+      size="sm"
+      title={
+        s.hosted
+          ? 'It’s sent a message saying its last turn was cut off, to carry on where it left off'
+          : 'It goes on where its account’s last session did, told to carry on the turn that was cut off'
+      }
+      onClick={() => actions.carryOn?.run()}
+    >
+      {actions.carryOn.label}
+    </Button>
+  );
+  return (
+    <BlockerCard
+      icon="alert"
+      title={endedPhrase(s, 'cut-off')}
+      when={agoPhrase(s.cutOff!, now)}
+      note={cutOffBlockerNote(s, !!actions?.carryOn, folded, !!onMove)}
+      tooltip={cutOffWords(!!actions?.carryOn)}
+      also={folded}
+      actions={pairActions(carryOnBtn, onMove, movePrimary)}
+    />
+  );
+}
+
+function SignedOutBlocker({ session: s, now, actions, folded }: { session: Session; now: number; actions?: SessionActions; folded?: FoldedAccountLimit }) {
+  const signedOut = s.signedOut!;
+  const said = signedOut.said.trim().replace(/[\s.]+$/, '') || undefined;
+  const note = signedOut.continues ? `Codealong carries it on once ${s.account} is signed in again.` : 'Once you’ve signed in, send it something to go on.';
+  return (
+    <BlockerCard
+      icon="key"
+      title={endedPhrase(s, 'signed-out')}
+      when={agoPhrase(signedOut.at, now)}
+      detail={said}
+      note={note}
+      tooltip={signedOutWords(s, !!actions?.signIn)}
+      also={folded}
+      actions={
+        actions?.signIn ? (
+          <Button variant="primary" size="sm" icon="terminal" title={`Opens a terminal that signs ${s.account} in`} onClick={() => actions.signIn?.run()}>
+            {actions.signIn.label}
+          </Button>
+        ) : undefined
+      }
+    />
+  );
+}
+
+function apiBlockerNote(network: boolean, hasTryAgain: boolean, folded: FoldedAccountLimit | undefined, hasMove: boolean): string {
+  if (network) {
+    if (folded) {
+      return hasMove
+        ? `Codealong carries it on once the API returns and ${folded.limit.account}’s limit lifts; moving goes on now.`
+        : `Codealong carries it on once the API returns and ${folded.limit.account}’s limit lifts.`;
+    }
+    return 'Codealong carries it on once the API can be reached.';
+  }
+  if (folded) {
+    return hasMove
+      ? `Trying again here waits on ${folded.limit.account}’s limit; moving goes on now.`
+      : `Trying again here waits on ${folded.limit.account}’s limit.`;
+  }
+  return hasTryAgain ? 'Try again sends it a message to carry on where it left off.' : 'Send it something to try again.';
+}
+
+function ApiErrorBlocker({ session: s, now, actions, onMove, folded }: { session: Session; now: number; actions?: SessionActions; onMove?: () => void; folded?: FoldedAccountLimit }) {
+  const network = !!s.connectionLost?.continues;
+  const movePrimary = !!(folded && onMove);
+  const said = s.apiError?.said.trim().replace(/[\s.]+$/, '') || undefined;
+  const at = s.apiError?.at ?? s.connectionLost?.at;
+  const when = at != null ? (network ? `for ${duration(at, now)}` : agoPhrase(at, now)) : undefined;
+  const title = network ? 'Couldn’t reach its API' : said ? 'API error' : endedPhrase(s, 'api');
+  const tryBtn = actions?.tryAgain && (
+    <Button
+      variant={!network && !movePrimary ? 'primary' : 'secondary'}
+      size="sm"
+      title="It’s sent a message saying its last turn ended on an API error, to try again where it left off"
+      onClick={() => actions.tryAgain?.run()}
+    >
+      {actions.tryAgain.label}
+    </Button>
+  );
+  return (
+    <BlockerCard
+      warn={network}
+      icon={network ? 'refresh' : 'alert'}
+      spin={network}
+      title={title}
+      when={when}
+      detail={said}
+      note={apiBlockerNote(network, !!actions?.tryAgain, folded, !!onMove)}
+      tooltip={apiErrorWords(s, !!actions?.tryAgain)}
+      also={folded}
+      actions={pairActions(tryBtn, onMove, movePrimary)}
+    />
+  );
+}
+
+function AccountLimitBlocker({ active, onMove }: { active: FoldedAccountLimit; onMove?: () => void }) {
+  const hasActions = !!active.snooze || !!onMove;
+  const note = onMove
+    ? 'A new turn here waits on it, unless you move to another account.'
+    : `A new turn here will hit ${active.limit.account}’s limit.`;
+  return (
+    <BlockerCard
+      warn
+      icon="gauge"
+      title={active.limit.phrase}
+      note={note}
+      tooltip={active.tooltip}
+      actions={
+        hasActions ? (
+          <>
+            {active.snooze && (
+              <Button size="sm" title={active.snooze.title} onClick={active.snooze.run}>
+                Snooze until it lifts
+              </Button>
+            )}
+            {onMove && <MoveButton onMove={onMove} />}
+          </>
+        ) : undefined
+      }
+    />
+  );
+}
+
+export function SessionBlocker({ session: s, now, actions, onMove, accountLimit }: SessionBlockerProps) {
+  const activeAccountLimit = buildFoldedLimit(accountLimit, s, now, actions, onMove);
+  const hasLimit = !!(s.limit && s.status !== 'working');
+  const hasCutOff = s.cutOff != null && s.status !== 'working';
+  const hasSignedOut = endedSignedOut(s);
+  const hasApiError = endedOnApiError(s);
+  // When an account-level limit applies alongside a session blocker, fold it into the last
+  // session blocker card so there is one decision and one Move… button.
+  const foldInto = hasApiError ? 'api' : hasSignedOut ? 'signed-out' : hasCutOff ? 'cut-off' : null;
+  if (!hasLimit && !hasCutOff && !hasSignedOut && !hasApiError && !activeAccountLimit) return null;
+
+  return (
+    <div className="ca-blocker-stack">
+      {hasLimit && <LimitBlocker session={s} now={now} actions={actions} onMove={onMove} />}
+      {hasCutOff && <CutOffBlocker session={s} now={now} actions={actions} onMove={onMove} folded={foldInto === 'cut-off' ? activeAccountLimit : undefined} />}
+      {hasSignedOut && <SignedOutBlocker session={s} now={now} actions={actions} folded={foldInto === 'signed-out' ? activeAccountLimit : undefined} />}
+      {hasApiError && <ApiErrorBlocker session={s} now={now} actions={actions} onMove={onMove} folded={foldInto === 'api' ? activeAccountLimit : undefined} />}
+      {activeAccountLimit && !foldInto && <AccountLimitBlocker active={activeAccountLimit} onMove={onMove} />}
+    </div>
+  );
+}

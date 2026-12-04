@@ -40,19 +40,18 @@
 // (the PRs, the todos, the sessions around it) it leaves out, and that line isn't there.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { accountLimitPhrase, accountLimitSnoozeable, accountLimitSnoozeTitle, accountLimitWords, type AccountLimit } from '../accountLimit';
 import { below } from '../contextMenu';
 import { folderTargets, opensInEditor, useEditorIcons } from '../editors';
 import { absolute, ago, agoPhrase, duration, middleTruncate, tildePath } from '../format';
 import { sessionName, sessionPlace } from '../harness';
-import { apiErrorWords, archivedShows, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, limitPhrase, limitWords, raisedBy, seenable, setAside, sideTitle, signedOutWords } from '../lanes';
+import { archivedShows, raisedBy, seenable, setAside, sideTitle } from '../lanes';
 import { hearingShows } from '../listening';
 import { cameLines, cameLineWords, cameWord, originWord, startingState, startingTitle, type CameLine, type Kin, type Lineage } from '../lineage';
-import { CHORDS, chordKeys, chordSigns, type SessionActions } from '../menus';
+import { CHORDS, chordKeys, type SessionActions } from '../menus';
 import { scopeWords } from '../orchestrators';
 import { BotChips, BotLine, type BotFaceShown } from './BotFace';
 import { showSide } from '../side';
-import { AUTO_SNOOZE_CHORD, limitSnoozeTitle, snoozedWords, suggestedIn, suggestedSnooze } from '../snooze';
+import { snoozedWords } from '../snooze';
 import { sessionTokens } from '../api';
 import { cacheShare, money, tokenCount, totalTokens } from '../spend';
 import type { Board, BotItem, DeviceView, Label, Lane, Pr, Session, SessionSpent, SideGlance, Starting, Target, Todo } from '../types';
@@ -168,22 +167,6 @@ export interface SessionHeaderProps {
   accountBelow?: boolean;
   /** In the main window's panel, which is where a session Codealong runs lives. */
   inMain?: boolean;
-  /** Asks which account to move it to (MoveAccount.tsx), from the box a usage limit or a cut-off
-   *  turn puts under the header, where it can move. */
-  onMove?: () => void;
-  /** Active account-level usage limit that a new turn on this session would hit, when this
-   *  session's own last turn didn't stop at a limit (accountLimit.ts `accountLimitFor`). */
-  accountLimit?: AccountLimit | null;
-}
-
-/** Move… in the box a usage limit, cut-off turn or API error puts under the header: it asks which
- *  account or agent to move or hand off to. */
-function MoveButton({ onMove }: { onMove: () => void }) {
-  return (
-    <Button size="sm" title="Move or hand off to another account or agent" onClick={onMove}>
-      Move…
-    </Button>
-  );
 }
 
 /** A session's name as a field: ⏎ keeps what's typed, Escape leaves the name as it was, and so
@@ -475,7 +458,7 @@ function SessionLabels({ session: s, relabel, adds }: { session: Session; relabe
   );
 }
 
-export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, botFace, onBotFace, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain, onMove, accountLimit }: SessionHeaderProps) {
+export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, bot, botFace, onBotFace, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain }: SessionHeaderProps) {
   const [details, setDetails] = useState(false);
   const [allPrs, setAllPrs] = useState(false);
   const [allTodos, setAllTodos] = useState(false);
@@ -515,12 +498,6 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   // Its glyph beside the title says how it stands, so the line under it says only since when.
   const since = s.statusSince ? (s.status === 'working' ? `For ${duration(s.statusSince, now)}` : agoPhrase(s.statusSince, now)) : agoPhrase(s.lastActivity, now);
   const snoozed = s.snoozedUntil ? ` · snoozed until ${snoozedWords(s, now)}` : '';
-  // A snooze until its usage limit lifts, or until its account has room again (out of credits, or
-  // a limit that doesn't say when it lifts), beside what the banner says of the limit: the first
-  // line of its Snooze menu, run from there (snooze.ts `suggestedIn`), so a window working through
-  // what waits on you goes on to the next, as ⌃⌘8 does.
-  const liftsAt = suggestedSnooze(s, now);
-  const snoozeTillLifted = liftsAt && liftsAt.why !== 'reply' ? suggestedIn(actions?.snooze) : null;
   const quiet = s.quiet ? ' · quiet' : '';
   const agentSeen = s.agentSeen ? ' · seen by its agent' : '';
   const raised = s.raised ? ` · moved to the top${raisedBy(s.raised)}` : '';
@@ -668,89 +645,6 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
           </>
         )}
       </div>
-      {s.limit && s.status !== 'working' && (
-        <div className="ca-sessinsp-limit" role="note">
-          <Icon name="alert" size={12} />
-          <span className="ca-sessinsp-limit-words" title={limitWords(s.account, s.limit, now, !!actions?.moveOn, true)}>
-            {limitPhrase(s.limit, now)}
-          </span>
-          {snoozeTillLifted && liftsAt && (
-            <Button size="sm" title={`${limitSnoozeTitle(liftsAt, s.limit, now)} (${chordSigns(AUTO_SNOOZE_CHORD)})`} onClick={() => snoozeTillLifted.run()}>
-              {liftsAt.why === 'room' ? 'Snooze until it has room' : 'Snooze until it lifts'}
-            </Button>
-          )}
-          {actions?.moveOn ? (
-            <Button size="sm" title="Its conversation goes on under that account, told to carry on where it stopped; this one is closed and archived" onClick={() => actions.moveOn?.run()}>
-              {actions.moveOn.label}
-            </Button>
-          ) : (
-            onMove && <MoveButton onMove={onMove} />
-          )}
-        </div>
-      )}
-      {s.cutOff != null && s.status !== 'working' && (
-        <div className="ca-sessinsp-limit" role="note">
-          <Icon name="alert" size={12} />
-          <span className="ca-sessinsp-limit-words" title={cutOffWords(!!actions?.carryOn)}>
-            {endedPhrase(s, 'cut-off')}
-          </span>
-          {actions?.carryOn && (
-            <Button
-              size="sm"
-              title={
-                s.hosted
-                  ? 'It’s sent a message saying its last turn was cut off, to carry on where it left off'
-                  : 'It goes on where its account’s last session did, told to carry on the turn that was cut off'
-              }
-              onClick={() => actions.carryOn?.run()}
-            >
-              {actions.carryOn.label}
-            </Button>
-          )}
-          {onMove && <MoveButton onMove={onMove} />}
-        </div>
-      )}
-      {endedSignedOut(s) && (
-        <div className="ca-sessinsp-limit" role="note">
-          <Icon name="alert" size={12} />
-          <span className="ca-sessinsp-limit-words" title={signedOutWords(s, !!actions?.signIn)}>
-            {endedPhrase(s, 'signed-out')}
-          </span>
-          {actions?.signIn && (
-            <Button size="sm" icon="terminal" title={`Opens a terminal that signs ${s.account} in`} onClick={() => actions.signIn?.run()}>
-              {actions.signIn.label}
-            </Button>
-          )}
-        </div>
-      )}
-      {endedOnApiError(s) && (
-        <div className="ca-sessinsp-limit" role="note">
-          <Icon name="alert" size={12} />
-          <span className="ca-sessinsp-limit-words" title={apiErrorWords(s, !!actions?.tryAgain)}>
-            {endedPhrase(s, 'api')}
-          </span>
-          {actions?.tryAgain && (
-            <Button size="sm" title="It’s sent a message saying its last turn ended on an API error, to try again where it left off" onClick={() => actions.tryAgain?.run()}>
-              {actions.tryAgain.label}
-            </Button>
-          )}
-          {onMove && <MoveButton onMove={onMove} />}
-        </div>
-      )}
-      {accountLimit && !s.limit && s.status !== 'working' && !s.archived && (
-        <div className="ca-sessinsp-limit is-warn" role="note">
-          <Icon name="alert" size={12} />
-          <span className="ca-sessinsp-limit-words" title={accountLimitWords(accountLimit, now, !!onMove)}>
-            {accountLimitPhrase(accountLimit, now)}
-          </span>
-          {actions?.snoozeUntil && accountLimitSnoozeable(accountLimit, now) && accountLimit.resetsAt != null && (
-            <Button size="sm" title={accountLimitSnoozeTitle(accountLimit.resetsAt, now)} onClick={() => actions.snoozeUntil?.(accountLimit.resetsAt!)}>
-              Snooze until it lifts
-            </Button>
-          )}
-          {onMove && <MoveButton onMove={onMove} />}
-        </div>
-      )}
       {bot && s.bot?.current && onBotFace && <BotChips bot={bot} n={s.bot.n} now={now} face={botFace ?? 'conversation'} onFace={onBotFace} />}
       {/* Hidden when it has nothing to show (SessionHeader.css), Jev's chip included. */}
       <div className="ca-sessinsp-links">
