@@ -190,13 +190,112 @@ fn run_after_cold_idle_dequeue_hook(key: &str) {
     }
 }
 
+/// Accounts whose unreattached adapter cleanup in `take_over` did not verify termination (`ok == false`),
+/// so separately carried idle queues do not spawn a replacement adapter while the old worker may
+/// still be alive.
+static CLEANUP_BLOCKED_ACCOUNTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn cleanup_blocked_accounts() -> &'static Mutex<HashSet<String>> {
+    CLEANUP_BLOCKED_ACCOUNTS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub(super) fn set_cleanup_blocked(account: &str, ok: bool) {
+    let mut set = cleanup_blocked_accounts().lock().unwrap_or_else(|e| e.into_inner());
+    if ok {
+        set.remove(account);
+    } else {
+        set.insert(account.to_string());
+    }
+}
+
+pub(super) fn is_cleanup_blocked(account: &str) -> bool {
+    crate::procs::has_pending_orphan_for(account) || cleanup_blocked_accounts().lock().unwrap_or_else(|e| e.into_inner()).contains(account)
+}
+
+/// Captures idle queued work / switches on unwritable skipped accounts BEFORE detaching them so
+/// `let_go` does not discard queued non-user prompts or pending switches prior to handover.
+pub(super) fn snapshot_unwritable_idle(sync: &remember::SyncGuard, unwritable: &HashSet<String>, handed_live: &HashSet<String>) -> Vec<HandedRecoveredQueue> {
+    if unwritable.is_empty() {
+        return Vec::new();
+    }
+    let idle_keys: Vec<String> = {
+        let st = state();
+        st.sessions
+            .iter()
+            .filter(|(k, h)| {
+                unwritable.contains(&h.account)
+                    && !handed_live.contains(*k)
+                    && !h.autonomous_busy
+                    && ((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h)) || super::has_uncommitted_pickup(h))
+            })
+            .map(|(k, _)| k.clone())
+            .collect()
+    };
+    idle_keys.into_iter().filter_map(|key| remember::snapshot_live_idle_dispatch_locked(sync, &key)).collect()
+}
+
+/// Builds `recovered` from the final post-detach `UNFLUSHED_QUEUES` state and remaining idle
+/// dispatches, then overlays `pre_detach_idle` for idle sessions whose work was captured before
+/// `let_go` (skipping any session that received a recovery-block pause during detach).
+pub(super) fn collect_final_recovered(
+    sync: &remember::SyncGuard,
+    pick: &impl Fn(&str) -> bool,
+    handed_live: &HashSet<String>,
+    skipped_accounts: &HashSet<String>,
+    pre_detach_idle: Vec<HandedRecoveredQueue>,
+) -> Vec<HandedRecoveredQueue> {
+    let mut recovered: Vec<HandedRecoveredQueue> = remember::snapshot_unflushed_queues(pick).into_iter().filter(|q| !handed_live.contains(&q.key)).collect();
+    let active_idle: HashMap<String, u64> = mark_active_idle_for_handover(pick, handed_live).into_iter().collect();
+    let idle_keys: Vec<String> = {
+        let st = state();
+        st.sessions
+            .iter()
+            .filter(|(k, h)| {
+                pick(&h.account)
+                    && !handed_live.contains(*k)
+                    && !h.autonomous_busy
+                    && (((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h))
+                        && (h.dispatch_idle || skipped_accounts.contains(&h.account) || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg)))
+                        || (super::has_uncommitted_pickup(h) && (skipped_accounts.contains(&h.account) || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg))))
+            })
+            .map(|(k, _)| k.clone())
+            .collect()
+    };
+    let upsert = |list: &mut Vec<HandedRecoveredQueue>, snap: HandedRecoveredQueue| {
+        if let Some(existing) = list.iter_mut().find(|q| q.key == snap.key) {
+            *existing = snap;
+        } else {
+            list.push(snap);
+        }
+    };
+    for key in idle_keys {
+        if let Some(snap) = remember::snapshot_live_idle_dispatch_locked(sync, &key) {
+            upsert(&mut recovered, snap);
+        }
+    }
+    let blocked_keys: HashSet<String> = {
+        let st = state();
+        pre_detach_idle
+            .iter()
+            .filter(|snap| st.sessions.get(&snap.key).is_some_and(|h| h.unflushed_pause.is_some() || (h.cut_off.is_none() && h.not_cut_off.is_some())))
+            .map(|snap| snap.key.clone())
+            .collect()
+    };
+    for snap in pre_detach_idle {
+        if !blocked_keys.contains(&snap.key) {
+            upsert(&mut recovered, snap);
+        }
+    }
+    recovered
+}
+
 /// Runs any idle priority/follow-up dispatches deferred during `serve::start` until `acp::init`
 /// installed `NOTIFY`, keeping each entry active until its worker claims the prompt.
 pub(in crate::acp) fn flush_deferred_idle_dispatches() {
     let ready: Vec<(String, String, u64, u64)> = {
         let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
         map.iter_mut()
-            .filter(|(_, d)| d.pending_init && !d.carried_by_handover)
+            .filter(|(_, d)| d.pending_init && !d.carried_by_handover && !is_cleanup_blocked(&d.account))
             .map(|(k, d)| {
                 d.pending_init = false;
                 (k.clone(), d.account.clone(), d.cancel_gen, d.queue_gen)
@@ -217,7 +316,7 @@ pub(in crate::acp) fn flush_deferred_idle_dispatches_with(
     let ready: Vec<(String, String, u64, u64)> = {
         let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
         map.iter_mut()
-            .filter(|(_, d)| d.pending_init && !d.carried_by_handover && pick(&d.account))
+            .filter(|(_, d)| d.pending_init && !d.carried_by_handover && pick(&d.account) && !is_cleanup_blocked(&d.account))
             .map(|(k, d)| {
                 d.pending_init = false;
                 (k.clone(), d.account.clone(), d.cancel_gen, d.queue_gen)
@@ -369,7 +468,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                     entry.returned = r.returned.clone();
                 }
                 entry.queue_gen = entry.queue_gen.wrapping_add(1);
-                if r.dispatch_idle_priority && !blocked && entry.cut_off.is_none() && has_idle_work(entry) {
+                if r.dispatch_idle_priority && !blocked && !is_cleanup_blocked(&account) && entry.cut_off.is_none() && has_idle_work(entry) {
                     entry.dispatch_idle = true;
                     dispatch_gens = Some((entry.cancel_gen, entry.queue_gen));
                 } else {
