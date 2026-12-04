@@ -109,6 +109,20 @@
           "written": { "by": { "kind": "you" }, "at": -9000 },
           "history": [],
           "trends": {}
+        },
+        {
+          "id": "activity",
+          "title": "Activity",
+          "width": "third",
+          "content": {
+            "kind": "feed",
+            "entries": [
+              { "at": -45, "text": "Bumped the query-string parser across the apps", "tone": "good", "links": ["pr:northwind/northwind-app#405", "pr:northwind/northwind-api#57", "pr:atlas/atlas-core#88", "pr:northwind/northwind-admin#212", "https://github.com/northwind/northwind-app/actions/runs/7"], "by": { "kind": "schedule", "id": "s-collect", "name": "Collect security data" } }
+            ]
+          },
+          "written": { "by": { "kind": "schedule", "id": "s-collect", "name": "Collect security data" }, "at": -45 },
+          "history": [],
+          "trends": {}
         }
       ]
     },

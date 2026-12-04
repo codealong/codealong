@@ -2740,8 +2740,9 @@ The sections of a row are as tall as each other. A section's foot says where wha
 from and when it was written, and who wrote it (a session, a bot, a schedule or you) on hover. One
 that says how often it's written (`staleAfter`) and went longer is dashed and dimmed, its foot
 saying since when, the bar counts it, and a notice says which sections are out of date. A
-section's menu (⋯, which shows when you hover the section, or a right-click on it) has Undo, back
-to the version before, saying whose it was; its earlier versions (it keeps five); and Remove.
+section's menu (⋯, which shows when you hover the section or reach it with the keyboard, or a
+right-click on it) has Undo, back to the version before, saying whose it was; its earlier versions
+(it keeps five); and Remove.
 
 Click an item for its panel: its detail, its links, its history and where its words came from.
 Start a session on this opens the quick panel with the item quoted in the prompt, saying it's what

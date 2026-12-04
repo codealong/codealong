@@ -35,6 +35,8 @@
       check('a bad one in its tone, with the line of its history', tiles[0].classList.contains('is-bad') && !!tiles[0].querySelector('.ca-dash-spark polyline') && /^7/.test(tiles[0].querySelector('.ca-dash-stat-value').textContent), tiles[0].outerHTML.slice(0, 200));
       check('the writer’s own points drawn where it gave them', !!tiles[3].querySelector('.ca-dash-spark'), tiles[3].outerHTML.slice(0, 200));
       check('headline numbers across the dashboard have no head: the tiles say what they are', !head.querySelector('.ca-dash-sec-head'), head.innerHTML.slice(0, 200));
+      var floating = head.querySelector('.ca-dash-sec-menu.is-floating');
+      check('but keep their menu, a button the keyboard reaches, out of sight until hovered', !!floating && floating.tagName === 'BUTTON' && getComputedStyle(floating).opacity === '0', floating ? floating.outerHTML.slice(0, 200) : 'no menu');
       var from = head.querySelector('.ca-dash-sec-foot .ca-dash-sec-by');
       check('its foot says where it’s from and when, and who wrote it on hover', !!from && /GitHub alerts and obligations\.yaml · 3h ago/.test(from.textContent) && /Written by Collect security data/.test(from.title), from ? from.textContent + ' | ' + from.title : 'no foot');
 
@@ -64,6 +66,11 @@
       var frame = section('findings').querySelector('iframe');
       check('a custom section is its writer’s page, in a frame sandboxed to its scripts', !!frame && frame.getAttribute('sandbox') === 'allow-scripts', frame ? frame.outerHTML.slice(0, 200) : 'no frame');
       window.__frame = frame;
+
+      var feedLinks = section('activity').querySelector('.ca-dash-entry .ca-dash-links');
+      var linkBoxes = feedLinks ? Array.prototype.map.call(feedLinks.children, function (l) { return l.getBoundingClientRect(); }) : [];
+      var card = section('activity').getBoundingClientRect();
+      check('a feed entry’s links wrap inside its card, none cut off', linkBoxes.length === 5 && linkBoxes.every(function (b) { return b.right <= card.right + 0.5; }) && getComputedStyle(feedLinks).flexWrap === 'wrap', linkBoxes.map(function (b) { return Math.round(b.right); }).join(' ') + ' / ' + Math.round(card.right));
 
       var live = section('recent');
       var rows = all('.ca-dash-live-row', live);
