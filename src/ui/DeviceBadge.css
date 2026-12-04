@@ -37,11 +37,21 @@
 }
 /* On a row it stands apart from the chips, which fold away when the row is short of room, and
    from a worktree heading's branch, which shortens first (LaneRow.tsx): it never gives way. */
-.ca-grouphead-line > .ca-devbadge,
 .ca-agentrow-line1 > .ca-devbadge,
 .ca-lane-line2 > .ca-devbadge {
   align-self: center;
   vertical-align: 0;
+}
+/* A group heading aligns its text on one baseline (LaneRow.css `.ca-grouphead-line`): have the
+   badge export its label's baseline rather than its dot's, centered inside its 16px box by 1px
+   block padding around the 14px line height, so it sits on that baseline whether or not the
+   heading has chips (grouphead-baseline-check.js). */
+.ca-grouphead-line > .ca-devbadge {
+  padding-block: 1px;
+  vertical-align: 0;
+}
+.ca-grouphead-line > .ca-devbadge > .ca-devbadge-name {
+  align-self: baseline;
 }
 /* Right after a worktree's name in a PR's or a todo's tree (PanelSession.tsx `PanelPlace`), what
    the panel says of the worktree still at the row's end. */
