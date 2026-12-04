@@ -72,42 +72,51 @@ pub(super) enum AsideAnswer {
 
 /// Combined pre-validation snapshot of `origins.json` (in-process `moves_revision` + on-disk
 /// metadata/inode/tail) and the session's rollout file identity. Captured BEFORE `revalidate_aside`,
-/// verified unchanged AFTER `revalidate_aside`, and re-checked inside the RPC writer / `TURN_SYNC`
-/// lock: any rollout change (replacement `AgentMessage`, `user_message`, truncation, same-length
-/// rewrite) or external `origins.json` replacement aborts cleanly so outer revalidation runs with
-/// Codex's real rollout parser instead of heuristic string checks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// re-resolved and verified unchanged AFTER `revalidate_aside`, and re-checked inside the RPC
+/// writer / `TURN_SYNC` lock against the exact validated `record_path` (no directory walk under
+/// lock): any rollout change (replacement `AgentMessage`, `user_message`, truncation, same-length
+/// rewrite), newly appearing rollout, or external `origins.json` replacement aborts cleanly so
+/// outer revalidation runs with Codex's real rollout parser instead of heuristic string checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct AsideGuardSnapshot {
     origins: crate::origins::SnapshotStamp,
+    record_path: Option<std::path::PathBuf>,
     record: Option<(u64, u128, Option<(u64, u64)>, u64)>,
-    has_record_path: bool,
 }
 
-fn capture_aside_guard(origins_path: &std::path::Path, record_path: Option<&std::path::Path>) -> AsideGuardSnapshot {
+fn capture_aside_guard(origins_path: &std::path::Path, record_path: Option<std::path::PathBuf>) -> AsideGuardSnapshot {
+    let record = record_path.as_deref().and_then(crate::util::file_stamp);
     AsideGuardSnapshot {
         origins: crate::origins::snapshot_stamp_at(origins_path),
-        record: record_path.and_then(crate::util::file_stamp),
-        has_record_path: record_path.is_some(),
+        record_path,
+        record,
     }
 }
 
-fn aside_guard_still_valid(
-    expected: AsideGuardSnapshot,
+fn aside_guard_post_validation_valid(
+    expected: &AsideGuardSnapshot,
     origins_path: &std::path::Path,
-    record_path: Option<&std::path::Path>,
+    resolve_record_path: &dyn Fn() -> Option<std::path::PathBuf>,
 ) -> bool {
-    if expected.has_record_path && expected.record.is_none() {
+    if expected.record.is_none() {
         return false;
     }
-    capture_aside_guard(origins_path, record_path) == expected
+    capture_aside_guard(origins_path, resolve_record_path()) == *expected
+}
+
+fn aside_guard_pre_write_valid(expected: &AsideGuardSnapshot, origins_path: &std::path::Path) -> bool {
+    let (Some(path), Some(stamp)) = (expected.record_path.as_deref(), expected.record) else {
+        return false;
+    };
+    crate::origins::snapshot_stamp_at(origins_path) == expected.origins && crate::util::file_stamp(path) == Some(stamp)
 }
 
 /// Answers an async aside question (`id`) with a message from a side conversation or held outbox
 /// entry (`formatted` carries its sender byline for both `acp::steer_aside_if` and the live-only
 /// `acp::send_live_if` fallback when the live turn has already settled), capturing a combined
-/// `origins` + rollout snapshot BEFORE revalidation inside `send::at_the_box(key)`, confirming it
-/// stayed unchanged AFTER revalidation, and verifying that exact snapshot at the RPC writer and
-/// `TURN_SYNC` commit boundaries.
+/// `origins` + dynamically resolved rollout snapshot BEFORE revalidation inside
+/// `send::at_the_box(key)`, confirming it stayed unchanged (and present) AFTER revalidation, and
+/// verifying that exact snapshot at the RPC writer and `TURN_SYNC` commit boundaries.
 pub(super) fn answer_saying(
     engine: &Handle,
     key: &str,
@@ -118,9 +127,13 @@ pub(super) fn answer_saying(
 ) -> Result<AsideAnswer, String> {
     let cfg = cfg()?;
     let board = engine.board();
-    let (session, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    let record_path = harness::adapter(session.harness).aside_record_path(&harness::Ctx { account: &account }, session);
+    let (_, account) = harness::find(&board, &cfg, key).map_err(words)?;
     let origins_path = crate::origins::path();
+    let resolve_record_path = || {
+        let b = engine.board();
+        let Ok((s, acct)) = harness::find(&b, &cfg, key) else { return None };
+        harness::adapter(s.harness).aside_record_path(&harness::Ctx { account: &acct }, s)
+    };
     let check_aside = || {
         let b = engine.board();
         let Ok((s, acct)) = harness::find(&b, &cfg, key) else { return Some(Err(anyhow::anyhow!("That session isn't on the board any more."))) };
@@ -132,8 +145,8 @@ pub(super) fn answer_saying(
         let (b, archived) = engine.snapshot();
         crate::engine::escalates_permissions(&cfg, &b, &archived, from, copy)
     };
-    let capture = || capture_aside_guard(&origins_path, record_path.as_deref());
-    let still_valid = |snap: AsideGuardSnapshot| aside_guard_still_valid(snap, &origins_path, record_path.as_deref());
+    let capture = || capture_aside_guard(&origins_path, resolve_record_path());
+    let post_valid = |snap: &AsideGuardSnapshot| aside_guard_post_validation_valid(snap, &origins_path, &resolve_record_path);
     answer_saying_with(
         &has_blocking,
         &check_aside,
@@ -142,14 +155,14 @@ pub(super) fn answer_saying(
         check_exact,
         &escalates,
         &capture,
-        &still_valid,
+        &post_valid,
         |f| send::at_the_box(key, f),
         |text, snap| {
-            let pre_write = || still_valid(snap);
+            let pre_write = || aside_guard_pre_write_valid(snap, &origins_path);
             acp::steer_aside_if(key, text, &pre_write)
         },
         |text, snap| {
-            let pre_write = || still_valid(snap);
+            let pre_write = || aside_guard_pre_write_valid(snap, &origins_path);
             acp::send_live_if(&account, key, text, acp::QueueAuthor::from_sender(sender), &pre_write)
         },
     )
@@ -196,21 +209,21 @@ fn revalidate_aside(
 /// AFTER `revalidate_aside` returns: if a rollout update or move raced with validation, retries
 /// once so we never adopt a post-validation state as the accepted baseline, returning `Retry` if
 /// the record is still moving.
-fn validate_with_snapshot<S: Copy>(
+fn validate_with_snapshot<S>(
     has_blocking_pending: &dyn Fn() -> bool,
     check_aside: &dyn Fn() -> Option<anyhow::Result<String>>,
     is_live: &dyn Fn() -> bool,
     check_exact: &dyn Fn() -> anyhow::Result<()>,
     escalates: &dyn Fn(&str, &str) -> crate::engine::Escalation,
     capture_snap: &dyn Fn() -> S,
-    snap_valid: &dyn Fn(S) -> bool,
+    snap_valid: &dyn Fn(&S) -> bool,
 ) -> Result<Result<S, AsideAnswer>, String> {
     for _ in 0..2 {
         let snap = capture_snap();
         if let Some(early) = revalidate_aside(has_blocking_pending, check_aside, is_live, check_exact, escalates)? {
             return Ok(Err(early));
         }
-        if snap_valid(snap) {
+        if snap_valid(&snap) {
             return Ok(Ok(snap));
         }
     }
@@ -221,7 +234,7 @@ fn validate_with_snapshot<S: Copy>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn answer_saying_with<S: Copy>(
+fn answer_saying_with<S>(
     has_blocking_pending: &dyn Fn() -> bool,
     check_aside: &dyn Fn() -> Option<anyhow::Result<String>>,
     is_live: &dyn Fn() -> bool,
@@ -229,10 +242,10 @@ fn answer_saying_with<S: Copy>(
     check_exact: &dyn Fn() -> anyhow::Result<()>,
     escalates: &dyn Fn(&str, &str) -> crate::engine::Escalation,
     capture_snap: &dyn Fn() -> S,
-    snap_valid: &dyn Fn(S) -> bool,
+    snap_valid: &dyn Fn(&S) -> bool,
     with_box: impl Fn(&mut dyn FnMut() -> Result<AsideAnswer, String>) -> Result<AsideAnswer, String>,
-    mut steer: impl FnMut(&str, S) -> anyhow::Result<Option<send::Sent>>,
-    mut send_live: impl FnMut(&str, S) -> anyhow::Result<Option<send::Sent>>,
+    mut steer: impl FnMut(&str, &S) -> anyhow::Result<Option<send::Sent>>,
+    mut send_live: impl FnMut(&str, &S) -> anyhow::Result<Option<send::Sent>>,
 ) -> Result<AsideAnswer, String> {
     // Fast pre-check before contending on the session's input box.
     if let Some(early) = revalidate_aside(has_blocking_pending, check_aside, is_live, check_exact, escalates)? {
@@ -246,14 +259,14 @@ fn answer_saying_with<S: Copy>(
             Ok(s) => s,
             Err(early) => return Ok(early),
         };
-        if let Some(outcome) = classify_aside_delivery(steer(&expanded, snap), escalates)? {
+        if let Some(outcome) = classify_aside_delivery(steer(&expanded, &snap), escalates)? {
             return Ok(outcome);
         }
         let snap = match validate_with_snapshot(has_blocking_pending, check_aside, is_live, check_exact, escalates, capture_snap, snap_valid)? {
             Ok(s) => s,
             Err(early) => return Ok(early),
         };
-        match classify_aside_delivery(send_live(&expanded, snap), escalates)? {
+        match classify_aside_delivery(send_live(&expanded, &snap), escalates)? {
             Some(outcome) => Ok(outcome),
             None => {
                 // `send_live_if` aborted under `TURN_SYNC` because a newer question/move arrived,
@@ -670,7 +683,7 @@ mod tests {
             &|| Ok(()),
             &|_, _| crate::engine::Escalation::Unknown,
             &|| gen.load(std::sync::atomic::Ordering::SeqCst),
-            &|expected| gen.load(std::sync::atomic::Ordering::SeqCst) == expected,
+            &|expected| gen.load(std::sync::atomic::Ordering::SeqCst) == *expected,
             |f| f(),
             |_, _| {
                 mid_steered = true;
@@ -713,47 +726,90 @@ mod tests {
         .unwrap();
         assert_eq!(live_wait_outcome, AsideAnswer::Stale, "question replacement during send_live TURN_SYNC wait must return Stale");
 
-        // Findings 2, 3, 11 (PR #512): `aside_guard_still_valid` rejects BOTH real Codex rollout
-        // fixtures (`item_completed` async `AgentMessage` replacement AND `user_message` answer),
-        // same-length in-place rewrites, missing rollout stamps, AND external `origins.json` writes!
+        // Findings 2, 3, 11 (PR #512) & Finding 10 (PR #513): `aside_guard_post_validation_valid`
+        // and `aside_guard_pre_write_valid` reject real Codex rollout fixtures (`item_completed`
+        // async `AgentMessage` replacement AND `user_message` answer), same-length in-place
+        // rewrites, missing/None rollout stamps, rollout appearing mid-validation, AND external
+        // `origins.json` replacements!
         let dir = crate::store::test_dir("aside-write-guard");
         let origins_file = dir.join("origins.json");
         std::fs::write(&origins_file, "{}").unwrap();
         let rollout = dir.join("rollout.jsonl");
         let q1_line = r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","delivery":"async","id":"item-1","questions":[{"title":"Ship?"}]}}}"#;
         std::fs::write(&rollout, format!("{q1_line}\n")).unwrap();
-        let snap = capture_aside_guard(&origins_file, Some(&rollout));
-        assert!(aside_guard_still_valid(snap, &origins_file, Some(&rollout)), "unchanged origins + rollout must pass");
+        let resolve_some = || Some(rollout.clone());
+        let snap = capture_aside_guard(&origins_file, resolve_some());
+        assert!(aside_guard_post_validation_valid(&snap, &origins_file, &resolve_some), "unchanged origins + rollout must pass post-validation");
+        assert!(aside_guard_pre_write_valid(&snap, &origins_file), "unchanged origins + rollout must pass pre-write");
 
-        // Missing rollout path stamp MUST invalidate the guard.
+        // Missing rollout path stamp OR `None` rollout path MUST invalidate both guards.
         let missing = dir.join("missing.jsonl");
-        let missing_snap = capture_aside_guard(&origins_file, Some(&missing));
-        assert!(!aside_guard_still_valid(missing_snap, &origins_file, Some(&missing)), "missing rollout stamp must invalidate guard");
+        let resolve_missing = || Some(missing.clone());
+        let missing_snap = capture_aside_guard(&origins_file, resolve_missing());
+        assert!(!aside_guard_post_validation_valid(&missing_snap, &origins_file, &resolve_missing), "missing rollout stamp must invalidate post-validation guard");
+        assert!(!aside_guard_pre_write_valid(&missing_snap, &origins_file), "missing rollout stamp must invalidate pre-write guard");
+        let none_snap = capture_aside_guard(&origins_file, None);
+        assert!(!aside_guard_post_validation_valid(&none_snap, &origins_file, &|| None), "None rollout path must never pass guard");
+        assert!(!aside_guard_pre_write_valid(&none_snap, &origins_file), "None rollout path must never pass pre-write guard");
+
+        // Finding 10 (PR #513): If rollout path was `None` before validation and appeared DURING
+        // validation, attempt 1 rejects the `None` snapshot and attempt 2 re-captures the real
+        // rollout path & stamp so `steer` receives a valid rollout-bound snapshot!
+        let appeared = std::sync::atomic::AtomicBool::new(false);
+        let dyn_resolve = || appeared.load(std::sync::atomic::Ordering::SeqCst).then(|| rollout.clone());
+        let dyn_capture = || capture_aside_guard(&origins_file, dyn_resolve());
+        let dyn_post_valid = |s: &AsideGuardSnapshot| aside_guard_post_validation_valid(s, &origins_file, &dyn_resolve);
+        let check_appear = || {
+            appeared.store(true, std::sync::atomic::Ordering::SeqCst);
+            Some(Ok("decline".into()))
+        };
+        let mut captured_for_steer: Option<AsideGuardSnapshot> = None;
+        let dyn_out = answer_saying_with(
+            &|| false,
+            &check_appear,
+            &|| true,
+            "Answer",
+            &|| Ok(()),
+            &|_, _| crate::engine::Escalation::Unknown,
+            &dyn_capture,
+            &dyn_post_valid,
+            |f| f(),
+            |_, s| {
+                captured_for_steer = Some(s.clone());
+                Ok(Some(send::sent("Steered.".into())))
+            },
+            |_, _| Ok(None),
+        )
+        .unwrap();
+        assert_eq!(dyn_out, AsideAnswer::Delivered("Steered.".into()));
+        let bound_snap = captured_for_steer.expect("steer must receive newly resolved rollout snapshot");
+        assert_eq!(bound_snap.record_path.as_deref(), Some(rollout.as_path()));
+        assert!(bound_snap.record.is_some());
 
         // External process replacing `origins.json` (without bumping `MOVES_REVISION`) MUST invalidate.
         crate::store::save(&origins_file, &crate::origins::Store::default()).unwrap();
-        assert!(!aside_guard_still_valid(snap, &origins_file, Some(&rollout)), "external origins.json replacement must invalidate guard");
+        assert!(!aside_guard_pre_write_valid(&snap, &origins_file), "external origins.json replacement must invalidate guard");
 
         // Re-baseline, then append real Codex replacement question (`item_completed` async `AgentMessage`).
-        let snap2 = capture_aside_guard(&origins_file, Some(&rollout));
+        let snap2 = capture_aside_guard(&origins_file, Some(rollout.clone()));
         {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new().append(true).open(&rollout).unwrap();
             writeln!(f, r#"{{"type":"event_msg","payload":{{"type":"item_completed","item":{{"type":"AgentMessage","delivery":"async","id":"item-2","questions":[{{"title":"Which env?"}}]}}}}}}"#).unwrap();
         }
-        assert!(!aside_guard_still_valid(snap2, &origins_file, Some(&rollout)), "Codex item_completed async AgentMessage replacement must abort pre-write");
+        assert!(!aside_guard_pre_write_valid(&snap2, &origins_file), "Codex item_completed async AgentMessage replacement must abort pre-write");
 
         // Re-baseline, then append ordinary `user_message` clearing the open question.
-        let snap3 = capture_aside_guard(&origins_file, Some(&rollout));
+        let snap3 = capture_aside_guard(&origins_file, Some(rollout.clone()));
         {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new().append(true).open(&rollout).unwrap();
             writeln!(f, r#"{{"type":"event_msg","payload":{{"type":"user_message","message":"Use staging"}}}}"#).unwrap();
         }
-        assert!(!aside_guard_still_valid(snap3, &origins_file, Some(&rollout)), "ordinary user_message clearing question must abort pre-write");
+        assert!(!aside_guard_pre_write_valid(&snap3, &origins_file), "ordinary user_message clearing question must abort pre-write");
 
         // Re-baseline, then overwrite in place with the EXACT SAME byte length (different content).
-        let snap4 = capture_aside_guard(&origins_file, Some(&rollout));
+        let snap4 = capture_aside_guard(&origins_file, Some(rollout.clone()));
         let cur_bytes = std::fs::read(&rollout).unwrap();
         let mut same_len = cur_bytes.clone();
         if let Some(pos) = same_len.windows(7).position(|w| w == b"staging") {
@@ -761,7 +817,7 @@ mod tests {
         }
         assert_eq!(same_len.len(), cur_bytes.len());
         std::fs::write(&rollout, &same_len).unwrap();
-        assert!(!aside_guard_still_valid(snap4, &origins_file, Some(&rollout)), "same-length in-place rewrite must invalidate guard");
+        assert!(!aside_guard_pre_write_valid(&snap4, &origins_file), "same-length in-place rewrite must invalidate guard");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

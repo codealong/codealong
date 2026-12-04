@@ -148,7 +148,7 @@ impl Handle {
                         }
                         let _ = reply.send(0);
                     }
-                    Msg::HandOver { from, reply, .. } => {
+                    Msg::BeginHandOver { from, reply, .. } => {
                         if let Ok(mut guard) = p.write() {
                             let board = Arc::make_mut(&mut guard.board);
                             for lane in &mut board.lanes {
@@ -168,7 +168,7 @@ impl Handle {
                         if let Ok(mut guard) = log.lock() {
                             guard.push((from, true));
                         }
-                        let _ = reply.send(0);
+                        let _ = reply.send(handover::HandOverStart::Done(0));
                     }
                     _ => {}
                 }
@@ -597,19 +597,21 @@ impl Handle {
         let _ = self.tx.send(Msg::TodoStarted { ids, lane, session, pending });
     }
 
-    /// Hands a moved session over to `copy`: archives `from` in its harness where that has an
-    /// archive (`Adapter::archive`), then transfers todos, `SeenState`, side conversations,
-    /// Kanban/Canvas cards, held outbox messages, terminals, and schedules to `copy`, records
-    /// the move leg, and archives `from` on one board publish (`engine/handover.rs`).
+    /// Hands a moved session over to `copy`: begins or updates the durable leg under the Engine's
+    /// single leg owner, archives `from` in its harness when this caller owns archiving, and
+    /// finishes the leg (`engine/handover.rs`).
     pub fn hand_over(&self, from: &str, copy: &str) -> Result<Option<i64>> {
         let (ctx, crx) = channel();
-        if self.tx.send(Msg::ClaimHandoverArchive { from: from.to_string(), copy: copy.to_string(), reply: ctx }).is_err() {
+        if self.tx.send(Msg::BeginHandOver { from: from.to_string(), copy: copy.to_string(), was_pinned: false, reply: ctx }).is_err() {
             bail!("Codealong's engine stopped.");
         }
-        let claim = crx.recv_timeout(SHOWN_WAIT).unwrap_or(handover::ArchiveClaim::Run(None));
-        let (claimed_leg, archive) = match claim {
-            handover::ArchiveClaim::Run(leg_id) => {
-                let archive = match self.archive_in_harness(from, true) {
+        let Ok(start) = crx.recv_timeout(SHOWN_WAIT) else {
+            return Ok(None);
+        };
+        match start {
+            handover::HandOverStart::Done(at) => Ok(Some(at)),
+            handover::HandOverStart::Archive { leg_id, from } => {
+                let result = match self.archive_in_harness(&from, true) {
                     Ok(None) => crate::origins::ArchiveState::ArchivedInHarness,
                     Ok(Some(_)) => crate::origins::ArchiveState::OnlyHere,
                     Err(e) => {
@@ -617,16 +619,13 @@ impl Handle {
                         crate::origins::ArchiveState::Pending
                     }
                 };
-                (leg_id, archive)
+                let (tx, rx) = channel();
+                if self.tx.send(Msg::FinishHandoverArchive { leg_id, from, result, reply: Some(tx) }).is_err() {
+                    bail!("Codealong's engine stopped.");
+                }
+                Ok(rx.recv_timeout(SHOWN_WAIT).ok())
             }
-            handover::ArchiveClaim::AlreadyOwned => (None, crate::origins::ArchiveState::Pending),
-            handover::ArchiveClaim::AlreadyArchived(state) => (None, state),
-        };
-        let (tx, rx) = channel();
-        if self.tx.send(Msg::HandOver { from: from.to_string(), copy: copy.to_string(), claimed_leg, was_pinned: false, archive, reply: tx }).is_err() {
-            bail!("Codealong's engine stopped.");
         }
-        Ok(rx.recv_timeout(SHOWN_WAIT).ok())
     }
 
     /// Archives or unarchives a session: in its harness where that has an archive another

@@ -2110,6 +2110,25 @@ mod tests {
         )
         .unwrap();
         assert!(waits_aside.is_none(), "Waits must fall through to outbox for side replies");
+
+        // Finding 11 (PR #513): When aside delivery aborts with `QuestionDelivery::Retry` (live
+        // session still asking the open question, busy turn or pre-write guard invalidated), a
+        // side reply MUST return `Err(...)` (NOT `Ok(None)`) so `send_prompt` does not fall
+        // through to `outbox::send_or_hold` and send the answer as an ordinary prompt!
+        let retry_err = prompts::answer_question_from_side_with(
+            &board,
+            &cfg,
+            &origins,
+            &s.key,
+            "Use canary rollout first for the release.",
+            &side,
+            Some("ask-q1"),
+            |_, _| Ok(Some((open_q.clone(), open_q.id.clone()))),
+            |_, _| true,
+            |_, _, _, _, _, _| Ok(QuestionDelivery::Retry),
+        )
+        .unwrap_err();
+        assert!(retry_err.contains("nothing was sent"), "Retry must abort side send cleanly without falling through: {retry_err}");
     }
 
     #[test]
@@ -2231,5 +2250,15 @@ mod tests {
         });
         assert!(!answered3 && released);
         assert!(resp3.unwrap_err().contains("waiting on another prompt"));
+
+        // Finding 11 (PR #513): `QuestionDelivery::Retry` through `use_held` also releases the
+        // claim cleanly with a busy/retry message so the held message stays queued.
+        let mut retry_released = false;
+        let (resp4, answered4) = finalize_use_held(Ok(QuestionDelivery::Retry), |end| {
+            retry_released = end == ClaimEnd::Release;
+            Ok(())
+        });
+        assert!(!answered4 && retry_released);
+        assert!(resp4.unwrap_err().contains("stayed queued"));
     }
 }

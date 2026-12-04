@@ -55,13 +55,13 @@ pub enum MovePhase {
         was_pinned: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         only_here: bool,
-        /// Explicit native-archive outcome (`None` only when deserialized from pre-PR JSON that
-        /// lacked `archive`; upgraded in `ensure_move_ids` to `Some(ArchiveState::Pending)`).
+        /// Explicit native-archive outcome (`None` only when deserialized from pre-v0.42 dev
+        /// builds that lacked `archive`; upgraded in `ensure_move_ids`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         archive: Option<ArchiveState>,
-        /// Legacy `needsArchive` boolean from earlier builds; upgraded into `archive` in
-        /// `ensure_move_ids` and never serialized back.
-        #[serde(default, rename = "needsArchive", skip_serializing)]
+        /// Dev-build interim migration field for PR #512 (`needs_archive` in snake_case, which
+        /// Serde omitted when false); remove after v0.42.0 ships.
+        #[serde(default, alias = "needs_archive", alias = "needsArchive", skip_serializing)]
         legacy_needs_archive: Option<bool>,
         /// True until `begin_handover_commit` evaluates permission escalation and commits the leg
         /// for outbox routing (`MoveResolution::Provisional`); false once only ownership writes
@@ -97,13 +97,19 @@ impl MovePhase {
         }
     }
 
-    fn normalized_archive(archive: Option<ArchiveState>, legacy: Option<bool>, only_here: bool) -> ArchiveState {
+    /// Resolves the effective `ArchiveState` for a `Transferring` variant, preserving settled
+    /// dev-build records (`awaiting_commit == false` with omitted `needs_archive: false`) while
+    /// treating pre-commit recovery (`awaiting_commit == true` or `needs_archive: true`) as
+    /// `ArchiveState::Pending`.
+    fn normalized_archive(archive: Option<ArchiveState>, legacy: Option<bool>, only_here: bool, awaiting_commit: bool) -> ArchiveState {
         if let Some(a) = archive {
             return a;
         }
         match legacy {
+            Some(true) => ArchiveState::Pending,
             Some(false) => if only_here { ArchiveState::OnlyHere } else { ArchiveState::ArchivedInHarness },
-            Some(true) | None => ArchiveState::Pending,
+            None if awaiting_commit => ArchiveState::Pending,
+            None => if only_here { ArchiveState::OnlyHere } else { ArchiveState::ArchivedInHarness },
         }
     }
 
@@ -117,8 +123,8 @@ impl MovePhase {
         ) = (&mut *self, next)
         {
             let before = (*was_pinned, *only_here, *archive, *legacy_needs_archive, *awaiting_commit);
-            let cur_a = Self::normalized_archive(*archive, *legacy_needs_archive, *only_here);
-            let next_a = Self::normalized_archive(narch, nleg, no);
+            let cur_a = Self::normalized_archive(*archive, *legacy_needs_archive, *only_here, *awaiting_commit);
+            let next_a = Self::normalized_archive(narch, nleg, no, na);
             let merged_a = match (cur_a, next_a) {
                 (ArchiveState::Pending, other) => other,
                 (settled, _) => settled,
@@ -294,10 +300,41 @@ pub struct ResolvedHandover {
     pub only_here: bool,
     #[serde(default = "default_pending_archive")]
     pub archive: ArchiveState,
+    /// True only when `from` does NOT appear as a later confirmed leg in this chain (so retiring
+    /// and archiving `from` cannot archive a currently active session on a round trip `A -> B -> A`).
+    #[serde(default = "default_true")]
+    pub retire_source: bool,
 }
 
 fn default_pending_archive() -> ArchiveState {
     ArchiveState::Pending
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Lookup result for the latest persisted leg matching `(from -> to)` when claiming handover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegArchiveLookup {
+    /// Active `Transferring` or `Launching` leg with its durable ID, archive state, and whether
+    /// retiring/archiving `from` is still safe (`retire_source`).
+    Active { leg_id: u64, archive: ArchiveState, retire_source: bool },
+    /// Leg already reached `MovePhase::Committed`; caller must treat it as finished without
+    /// re-running ownership writes or rewriting `SeenState::only_here`.
+    AlreadyCommitted(u64),
+}
+
+/// Outcome of merging one `UnpersistedMove` overlay against `Store::chains`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MergeOutcome {
+    /// Mutated the store and should be persisted + retired once `origins.json` saves.
+    Applied,
+    /// Already reflected on disk (or permanently pruned); retire without re-writing.
+    AlreadyReflected,
+    /// Targeted an exact `existing_leg_id > pruned_through` absent from this older valid snapshot;
+    /// keep retained in `UNPERSISTED_MOVES` for a later flush.
+    Deferred,
 }
 
 impl ResolvedHandover {
@@ -306,7 +343,7 @@ impl ResolvedHandover {
     }
 
     pub fn needs_archive(&self) -> bool {
-        self.archive.is_pending()
+        self.retire_source && self.archive.is_pending()
     }
 
     pub fn effective_only_here(&self) -> bool {
@@ -353,9 +390,9 @@ impl Store {
                         leg.phase = MovePhase::Launching;
                     }
                 }
-                if let MovePhase::Transferring { only_here, archive, legacy_needs_archive, .. } = &mut leg.phase {
+                if let MovePhase::Transferring { only_here, archive, legacy_needs_archive, awaiting_commit, .. } = &mut leg.phase {
                     if archive.is_none() {
-                        let resolved = MovePhase::normalized_archive(*archive, *legacy_needs_archive, *only_here);
+                        let resolved = MovePhase::normalized_archive(*archive, *legacy_needs_archive, *only_here, *awaiting_commit);
                         *archive = Some(resolved);
                         *legacy_needs_archive = None;
                         *only_here = resolved.effective_only_here(*only_here);
@@ -381,26 +418,38 @@ impl Store {
 
     /// All persisted move legs whose launch is confirmed and whose ownership handover has not yet
     /// completed (`MovePhase::Transferring`), grouped by chain in chronological chain order.
+    /// Ownership targets the chain's latest CONFIRMED (non-`Launching`) leg so an unconfirmed
+    /// terminal launch (`B -> C (Launching)`) can never receive A's cards/pins/todos and strand
+    /// them if C fails to open; `retire_source` is false if `from` was revisited later in the chain.
     pub fn pending_handovers(&self) -> Vec<ResolvedHandover> {
         let mut out = Vec::new();
         for (ci, c) in self.chains.iter().enumerate() {
-            let head = c.legs.last().map(|l| l.key.clone()).unwrap_or_default();
+            let head = c
+                .legs
+                .iter()
+                .rev()
+                .find(|l| l.phase != MovePhase::Launching)
+                .map(|l| l.key.clone())
+                .unwrap_or_default();
             for i in 1..c.legs.len() {
                 let dst = &c.legs[i];
                 if dst.unpersisted {
                     continue;
                 }
-                if let MovePhase::Transferring { was_pinned, only_here, archive, legacy_needs_archive, .. } = dst.phase {
-                    let resolved = MovePhase::normalized_archive(archive, legacy_needs_archive, only_here);
+                if let MovePhase::Transferring { was_pinned, only_here, archive, legacy_needs_archive, awaiting_commit } = dst.phase {
+                    let resolved = MovePhase::normalized_archive(archive, legacy_needs_archive, only_here, awaiting_commit);
+                    let src_key = &c.legs[i - 1].key;
+                    let retire_source = !c.legs[i..].iter().any(|l| l.phase != MovePhase::Launching && &l.key == src_key);
                     out.push(ResolvedHandover {
                         leg_id: dst.id,
                         chain_idx: ci,
-                        from: c.legs[i - 1].key.clone(),
+                        from: src_key.clone(),
                         copy: dst.key.clone(),
                         head: head.clone(),
                         was_pinned,
                         only_here: resolved.effective_only_here(only_here),
                         archive: resolved,
+                        retire_source,
                     });
                 }
             }
@@ -408,29 +457,57 @@ impl Store {
         out
     }
 
-    /// Whether `key`'s latest leg in `Store::chains` is still an unconfirmed `MovePhase::Launching`
-    /// pre-launch note (used to avoid synthesizing stopped closed copies before a terminal opens).
-    pub fn is_launching_key(&self, key: &str) -> bool {
-        self.latest_chain_for(key)
-            .and_then(|c| c.legs.iter().rev().find(|l| l.key == key))
-            .is_some_and(|l| l.phase == MovePhase::Launching)
+    /// Indexes every session key whose latest chain occurrence is still an unconfirmed
+    /// `MovePhase::Launching` leg in one linear pass (for O(1) lookup in `claude::Reader::closed_copies`).
+    pub fn launching_keys(&self) -> HashSet<&str> {
+        let mut latest: HashMap<&str, (i64, bool)> = HashMap::new();
+        for c in &self.chains {
+            let head_at = c.legs.last().map_or(0, |l| l.at);
+            for l in &c.legs {
+                let is_launching = l.phase == MovePhase::Launching;
+                let replace = latest.get(l.key.as_str()).is_none_or(|&(at, _)| head_at >= at);
+                if replace {
+                    latest.insert(l.key.as_str(), (head_at, is_launching));
+                }
+            }
+        }
+        latest.into_iter().filter_map(|(k, (_, is_l))| is_l.then_some(k)).collect()
     }
 
-    /// Latest durable leg ID and its normalized `ArchiveState` matching `(from -> to)` in
-    /// `Store::chains` (returns `None` when not persisted yet or already `Committed`).
-    pub fn latest_leg_archive_state(&self, from: &str, to: &str) -> Option<(u64, ArchiveState)> {
+    /// Whether retiring/archiving the departing source of `leg_id` is still safe (i.e. `from` does
+    /// NOT appear as a later confirmed leg in the chain, preventing round-trip `A -> B -> A` from
+    /// archiving the currently active `A`).
+    pub fn leg_retires_source(&self, leg_id: u64) -> bool {
+        for c in self.chains.iter().rev() {
+            if let Some(idx) = c.legs.iter().position(|l| l.id == leg_id) {
+                if idx < 1 {
+                    return false;
+                }
+                let src_key = &c.legs[idx - 1].key;
+                return !c.legs[idx..].iter().any(|l| l.phase != MovePhase::Launching && &l.key == src_key);
+            }
+        }
+        false
+    }
+
+    /// Latest durable leg matching `(from -> to)` in `Store::chains`, distinguishing an active
+    /// `Launching`/`Transferring` leg from an already-`Committed` leg so a synchronous caller
+    /// arriving after recovery finished never invents `ArchivedInHarness` or rewrites `only_here`.
+    pub fn latest_leg_lookup(&self, from: &str, to: &str) -> Option<LegArchiveLookup> {
         for c in self.chains.iter().rev() {
             for i in (1..c.legs.len()).rev() {
                 let dst = &c.legs[i];
                 if !dst.unpersisted && dst.id > 0 && c.legs[i - 1].key == from && dst.key == to {
-                    let state = match dst.phase {
-                        MovePhase::Transferring { only_here, archive, legacy_needs_archive, .. } => {
-                            MovePhase::normalized_archive(archive, legacy_needs_archive, only_here)
+                    let retire_source = !c.legs[i..].iter().any(|l| l.phase != MovePhase::Launching && l.key == from);
+                    return Some(match dst.phase {
+                        MovePhase::Committed if retire_source => LegArchiveLookup::AlreadyCommitted(dst.id),
+                        MovePhase::Committed => continue,
+                        MovePhase::Launching => LegArchiveLookup::Active { leg_id: dst.id, archive: ArchiveState::Pending, retire_source },
+                        MovePhase::Transferring { only_here, archive, legacy_needs_archive, awaiting_commit, .. } => {
+                            let state = MovePhase::normalized_archive(archive, legacy_needs_archive, only_here, awaiting_commit);
+                            LegArchiveLookup::Active { leg_id: dst.id, archive: state, retire_source }
                         }
-                        MovePhase::Launching => ArchiveState::Pending,
-                        MovePhase::Committed => ArchiveState::ArchivedInHarness,
-                    };
-                    return Some((dst.id, state));
+                    });
                 }
             }
         }
@@ -540,6 +617,46 @@ impl Store {
         self.record_move_inner(from, to, at, seen_through, escalates, None, MovePhase::Committed, true).0
     }
 
+    /// Updates exact leg `id` (`from -> to`) in place while rechecking revisit eligibility under
+    /// the origins write lock so a concurrent revisit to `from` or `to` can never let a stale
+    /// replay backfill `Safe` or overwrite missing departure `from_skips` with today's board mode.
+    /// Returns `Some(updated)` if the exact leg exists, or `None` if absent.
+    #[allow(clippy::too_many_arguments)]
+    fn update_exact_leg_revisit_safe(
+        &mut self,
+        id: u64,
+        from: &str,
+        to: &str,
+        seen_through: Option<i64>,
+        escalates: Option<bool>,
+        from_skips: Option<bool>,
+        phase: MovePhase,
+    ) -> Option<bool> {
+        for chain in self.chains.iter_mut().rev() {
+            let Some(idx) = chain.legs.iter().position(|l| l.id == id && l.key == to) else {
+                continue;
+            };
+            if idx < 1 || chain.legs[idx - 1].key != from {
+                continue;
+            }
+            let after = &chain.legs[idx + 1..];
+            let from_revisited = after.iter().any(|l| l.key == from);
+            let to_revisited = after.iter().any(|l| l.key == to);
+            let existing_from_skips = chain.legs[idx].from_skips;
+            let safe_from_skips = (!from_revisited).then_some(from_skips).flatten();
+            let effective_from_skips = existing_from_skips.or(safe_from_skips);
+            let safe_escalates = match escalates {
+                Some(true) => Some(true),
+                Some(false) if to_revisited && effective_from_skips != Some(true) => None,
+                Some(false) if from_revisited && existing_from_skips.is_none() => None,
+                other => other,
+            };
+            let (left, right) = chain.legs.split_at_mut(idx);
+            return Some(backfill_leg_pair(&mut left[idx - 1], &mut right[0], seen_through, safe_escalates, safe_from_skips, phase));
+        }
+        None
+    }
+
     /// Like `record_move_with`, also capturing whether `from` skipped permission prompts at
     /// departure time (`from_skips`) and advancing the leg to `phase` (e.g.
     /// `MovePhase::Transferring { awaiting_commit: false, .. }` during `hand_over_session`).
@@ -559,18 +676,12 @@ impl Store {
     ) -> (bool, Option<u64>) {
         if let Some(id) = existing_leg_id {
             self.ensure_move_ids();
-            for chain in self.chains.iter_mut().rev() {
-                if let Some(idx) = chain.legs.iter().position(|l| l.id == id && l.key == to) {
-                    if idx >= 1 && chain.legs[idx - 1].key == from {
-                        let (left, right) = chain.legs.split_at_mut(idx);
-                        let updated = backfill_leg_pair(&mut left[idx - 1], &mut right[0], seen_through, escalates, from_skips, phase);
-                        return (updated, Some(id));
-                    }
-                }
-            }
-            // Exact leg ID was requested but is absent from this snapshot: defer instead of
-            // falling through to endpoint-based insertion and duplicating a chain.
-            return (false, None);
+            return match self.update_exact_leg_revisit_safe(id, from, to, seen_through, escalates, from_skips, phase) {
+                Some(updated) => (updated, Some(id)),
+                // Exact leg ID was requested but is absent from this snapshot: defer instead of
+                // falling through to endpoint-based insertion and duplicating a chain.
+                None => (false, None),
+            };
         }
         self.record_move_inner(from, to, at, seen_through, escalates, from_skips, phase, true)
     }
@@ -595,8 +706,8 @@ impl Store {
         self.ensure_move_ids();
         for chain in self.chains.iter_mut().rev() {
             if let Some(leg) = chain.legs.iter_mut().find(|l| l.id == leg_id) {
-                if let MovePhase::Transferring { only_here, archive, legacy_needs_archive, .. } = &mut leg.phase {
-                    let cur = MovePhase::normalized_archive(*archive, *legacy_needs_archive, *only_here);
+                if let MovePhase::Transferring { only_here, archive, legacy_needs_archive, awaiting_commit, .. } = &mut leg.phase {
+                    let cur = MovePhase::normalized_archive(*archive, *legacy_needs_archive, *only_here, *awaiting_commit);
                     if cur.is_pending() && !state.is_pending() {
                         *archive = Some(state);
                         *legacy_needs_archive = None;
@@ -739,23 +850,20 @@ impl Store {
     /// subsequent move (`B -> A`) already persisted on disk. When `allocate_durable` is false
     /// (read-only memory overlay), newly added legs keep `id = 0, unpersisted = true` so the
     /// outbox never persists an ephemeral ID that could collide with another process's disk write.
-    pub(super) fn merge_unpersisted_move(&mut self, m: &UnpersistedMove, allocate_durable: bool) -> bool {
+    pub(super) fn merge_unpersisted_move(&mut self, m: &UnpersistedMove, allocate_durable: bool) -> MergeOutcome {
         if allocate_durable {
             self.ensure_move_ids();
         }
         // 0. Exact durable leg ID (from replaying an existing leg whose disk write failed):
-        // update ONLY that exact leg in place; if absent from this snapshot, defer instead of
-        // falling through to endpoint insertion and fabricating a second chain.
+        // update ONLY that exact leg in place; if absent and above `pruned_through`, return
+        // `Deferred` so `change_in_with_pending` retains it for retry instead of dropping it.
         if let Some(id) = m.existing_leg_id {
-            for chain in self.chains.iter_mut().rev() {
-                if let Some(idx) = chain.legs.iter().position(|l| l.id == id && l.key == m.to) {
-                    if idx >= 1 && chain.legs[idx - 1].key == m.from {
-                        let (left, right) = chain.legs.split_at_mut(idx);
-                        return backfill_leg_pair(&mut left[idx - 1], &mut right[0], m.seen_through, m.escalates, m.from_skips, m.phase);
-                    }
-                }
-            }
-            return false;
+            return match self.update_exact_leg_revisit_safe(id, &m.from, &m.to, m.seen_through, m.escalates, m.from_skips, m.phase) {
+                Some(true) => MergeOutcome::Applied,
+                Some(false) => MergeOutcome::AlreadyReflected,
+                None if id <= self.pruned_through => MergeOutcome::AlreadyReflected,
+                None => MergeOutcome::Deferred,
+            };
         }
         // 1. Exact occurrence match: either the chain's TAIL is `(from -> to)` and provisional/same
         // timestamp, or an interior occurrence has the exact same `(from, to, at)`. Never match an
@@ -769,7 +877,11 @@ impl Store {
             });
             if let Some(i) = hit {
                 let (left, right) = chain.legs.split_at_mut(i + 1);
-                return backfill_leg_pair(&mut left[i], &mut right[0], m.seen_through, m.escalates, m.from_skips, m.phase);
+                return if backfill_leg_pair(&mut left[i], &mut right[0], m.seen_through, m.escalates, m.from_skips, m.phase) {
+                    MergeOutcome::Applied
+                } else {
+                    MergeOutcome::AlreadyReflected
+                };
             }
         }
         // 2. A later move starting from `m.to` (e.g. `B -> A` at `t2 >= m.at`) already persisted
@@ -803,14 +915,18 @@ impl Store {
                 first.phase = m.phase;
             }
             chain.legs.insert(0, from_leg);
-            return true;
+            return MergeOutcome::Applied;
         }
         // 3. `m.from` is already the active head of a newer chain (`last.at > m.at`): never
         // fabricate a newer move back to `m.to`.
         if self.chains.iter().any(|c| c.legs.last().is_some_and(|l| l.key == m.from && l.at > m.at)) {
-            return false;
+            return MergeOutcome::AlreadyReflected;
         }
-        self.record_move_inner(&m.from, &m.to, m.at, m.seen_through, m.escalates, m.from_skips, m.phase, allocate_durable).0
+        if self.record_move_inner(&m.from, &m.to, m.at, m.seen_through, m.escalates, m.from_skips, m.phase, allocate_durable).0 {
+            MergeOutcome::Applied
+        } else {
+            MergeOutcome::AlreadyReflected
+        }
     }
 
     /// The latest explicit move chain containing `key` (by its active head's timestamp).

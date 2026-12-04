@@ -1,5 +1,7 @@
 //! Unified session handover when a session moves to another account, harness, or worktree
-//! (`Msg::HandOver` for synchronous moves and `finish_pending_handover` for async-ID handoffs).
+//! (`Msg::BeginHandOver` / `Msg::FinishHandoverArchive` for synchronous moves and
+//! `drain_pending_handovers` for async-ID handoffs and recovery — one Engine owner per durable
+//! move leg).
 //!
 //! Every session-keyed store is transferred in one place so a move never strands state on the
 //! archived source: todos (links + primary), `SeenState` (pin slot order, labels, quiet, own,
@@ -66,6 +68,18 @@ pub(crate) fn source_effective_skips(
         .and_then(|(_, s)| session_effective_skips(cfg, s))
 }
 
+/// How `escalates_permissions_checked` resolves the departing source's bypass state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SourceBypass {
+    /// Durably recorded departure bypass classification (`from_skips = Some(v)`).
+    Known(bool),
+    /// Not recorded yet and `from` has not been revisited: look up `from` on the board/archive.
+    LookupBoard,
+    /// Not recorded at departure AND `from` was revisited later in the chain (`A -> B -> A`):
+    /// today's board mode on `from` belongs to the later visit, so NEVER consult the board.
+    RevisitUnknown,
+}
+
 /// Evaluates whether moving `from -> copy` escalates permissions using each harness's effective
 /// permission classification (`Adapter::effective_skips_permissions`) from the published `board`,
 /// `archived` sessions, and `cfg`.
@@ -76,7 +90,7 @@ pub(crate) fn escalates_permissions(
     from: &str,
     copy: &str,
 ) -> Escalation {
-    escalates_permissions_with_source(cfg, board, archived, from, None, copy)
+    escalates_permissions_checked(cfg, board, archived, from, SourceBypass::LookupBoard, copy)
 }
 
 /// Like `escalates_permissions`, preferring a durably captured departure `from_skips_override`
@@ -90,7 +104,29 @@ pub(crate) fn escalates_permissions_with_source(
     from_skips_override: Option<bool>,
     copy: &str,
 ) -> Escalation {
-    let from_skips = from_skips_override.or_else(|| source_effective_skips(cfg, board, archived, from));
+    let source = match from_skips_override {
+        Some(v) => SourceBypass::Known(v),
+        None => SourceBypass::LookupBoard,
+    };
+    escalates_permissions_checked(cfg, board, archived, from, source, copy)
+}
+
+/// Evaluates whether moving `from -> copy` escalates permissions using explicit `SourceBypass`
+/// provenance so an unrecorded departure whose `from` was later revisited (`RevisitUnknown`) never
+/// reads today's revisited `from` mode from the board.
+pub(crate) fn escalates_permissions_checked(
+    cfg: &Config,
+    board: &Board,
+    archived: &crate::archived::ArchivedIndex,
+    from: &str,
+    source: SourceBypass,
+    copy: &str,
+) -> Escalation {
+    let from_skips = match source {
+        SourceBypass::Known(v) => Some(v),
+        SourceBypass::LookupBoard => source_effective_skips(cfg, board, archived, from),
+        SourceBypass::RevisitUnknown => None,
+    };
     if from_skips == Some(true) {
         return Escalation::Safe;
     }
@@ -201,6 +237,10 @@ impl HandoverTracker {
         }
     }
 
+    pub(super) fn clear_retry(&mut self, leg_id: u64) {
+        self.retry_after.remove(&leg_id);
+    }
+
     pub(super) fn should_flush_unpersisted(&self, now: Instant) -> bool {
         self.next_unpersisted_flush.is_none_or(|at| now >= at)
     }
@@ -210,105 +250,333 @@ impl HandoverTracker {
     }
 }
 
-/// Result of claiming native-archive ownership for a synchronous `Handle::hand_over` call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArchiveClaim {
-    /// Caller owns running `archive_in_harness` (with optional durable `leg_id` to release).
-    Run(Option<u64>),
-    /// Another worker already owns native archiving for this durable leg; skip duplicate archive.
-    AlreadyOwned,
-    /// Native archiving already completed for this durable leg with the recorded outcome.
-    AlreadyArchived(crate::origins::ArchiveState),
+/// Reply to `Msg::BeginHandOver` telling synchronous `Handle::hand_over` whether it owns running
+/// `archive_in_harness` for a persisted durable `leg_id` or whether the handover is already done
+/// (or owned by another worker).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandOverStart {
+    /// Caller owns running `archive_in_harness(&from, true)` for exact `leg_id` and must finish by
+    /// sending `Msg::FinishHandoverArchive { leg_id, from, result, reply: Some(tx) }`.
+    Archive { leg_id: u64, from: String },
+    /// Everything runnable now has completed and published at timestamp `i64` (leg already
+    /// committed, already archived, owned by a background worker, source revisited, or `origins`
+    /// unwritable).
+    Done(i64),
+}
+
+/// Side-effect boundary for handover execution so the real production `on_begin_hand_over_with`,
+/// `on_finish_handover_archive_with`, and `drain_pending_handovers_with` state machine can be
+/// exercised end-to-end against temporary disk stores and an injectable archiver in unit tests.
+pub(super) trait HandoverIo {
+    fn origins_current(&self) -> Arc<crate::origins::Store>;
+    #[allow(clippy::too_many_arguments)]
+    fn begin_commit(
+        &mut self,
+        existing_leg_id: Option<u64>,
+        from: &str,
+        copy: &str,
+        seen_through: Option<i64>,
+        escalates: Option<bool>,
+        from_skips: Option<bool>,
+        was_pinned: bool,
+        only_here: bool,
+        archive: crate::origins::ArchiveState,
+    ) -> Option<u64>;
+    fn mark_archived(&mut self, leg_id: u64, state: crate::origins::ArchiveState) -> bool;
+    fn complete_handover(&mut self, from: &str, copy: &str, leg_id: Option<u64>) -> bool;
+    fn hand_over_todos(&mut self, engine: &mut Engine, lanes: &todos::LaneIndex, from: &str, target: &str, now: i64) -> bool;
+    fn save_state(&mut self, engine: &mut Engine) -> bool;
+    fn close_acp_when_idle(&mut self, from: &str);
+    fn follow_terminals(&mut self, from: &str, target: &str);
+    fn follow_side(&mut self, from: &str, target: &str) -> bool;
+    fn follow_boards(&mut self, from: &str, target: &str) -> bool;
+    fn reconcile_outbox(&mut self);
+    fn follow_schedules(&mut self, board: &Board, from: &str, target: &str) -> bool;
+    fn refresh_archive_caches(&mut self, engine: &mut Engine, from: &str);
+    fn can_spawn_archive(&self) -> bool;
+    fn spawn_archive_worker(&mut self, tx: Sender<Msg>, leg_id: u64, from: String);
+}
+
+struct LiveHandoverIo;
+
+impl HandoverIo for LiveHandoverIo {
+    fn origins_current(&self) -> Arc<crate::origins::Store> {
+        crate::origins::current()
+    }
+
+    fn begin_commit(
+        &mut self,
+        existing_leg_id: Option<u64>,
+        from: &str,
+        copy: &str,
+        seen_through: Option<i64>,
+        escalates: Option<bool>,
+        from_skips: Option<bool>,
+        was_pinned: bool,
+        only_here: bool,
+        archive: crate::origins::ArchiveState,
+    ) -> Option<u64> {
+        crate::origins::begin_handover_commit(
+            existing_leg_id,
+            from,
+            copy,
+            seen_through,
+            escalates,
+            from_skips,
+            was_pinned,
+            only_here,
+            archive,
+        )
+    }
+
+    fn mark_archived(&mut self, leg_id: u64, state: crate::origins::ArchiveState) -> bool {
+        crate::origins::mark_handover_archived(leg_id, state)
+    }
+
+    fn complete_handover(&mut self, from: &str, copy: &str, leg_id: Option<u64>) -> bool {
+        crate::origins::complete_handover(from, copy, leg_id)
+    }
+
+    fn hand_over_todos(&mut self, engine: &mut Engine, lanes: &todos::LaneIndex, from: &str, target: &str, now: i64) -> bool {
+        engine.hand_over_todos(lanes, from, target, now)
+    }
+
+    fn save_state(&mut self, engine: &mut Engine) -> bool {
+        engine.save_state();
+        !engine.state_unreadable && engine.trouble(Trouble::State).is_none()
+    }
+
+    fn close_acp_when_idle(&mut self, from: &str) {
+        crate::acp::close_when_idle(from);
+    }
+
+    fn follow_terminals(&mut self, from: &str, target: &str) {
+        crate::terminals::follow(from, target);
+    }
+
+    fn follow_side(&mut self, from: &str, target: &str) -> bool {
+        crate::side::follow(from, target).is_ok()
+    }
+
+    fn follow_boards(&mut self, from: &str, target: &str) -> bool {
+        crate::boards::follow(from, target).is_ok()
+    }
+
+    fn reconcile_outbox(&mut self) {
+        crate::outbox::reconcile_moves();
+    }
+
+    fn follow_schedules(&mut self, board: &Board, from: &str, target: &str) -> bool {
+        match crate::schedules::runner::copy_takes_place(board, from, target) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("Moved {from}, but couldn't send its schedules' runs to {target}: {e:#}");
+                false
+            }
+        }
+    }
+
+    fn refresh_archive_caches(&mut self, engine: &mut Engine, from: &str) {
+        let look = Engine::look(&engine.seen, &engine.processes);
+        if let Some(h) = from.split(':').next().and_then(harness::named).map(|a| a.harness()) {
+            for r in engine.readers.iter_mut().filter(|r| r.harness() == h) {
+                r.archives_changed(&harness::accounts_of(&engine.cfg, r.harness()), &look);
+            }
+        }
+    }
+
+    fn can_spawn_archive(&self) -> bool {
+        !crate::os::in_tests()
+    }
+
+    fn spawn_archive_worker(&mut self, tx: Sender<Msg>, leg_id: u64, from: String) {
+        std::thread::spawn(move || {
+            let result = match handle::archive_in_harness(&from, true) {
+                Ok(None) => crate::origins::ArchiveState::ArchivedInHarness,
+                Ok(Some(_)) => crate::origins::ArchiveState::OnlyHere,
+                Err(e) => {
+                    eprintln!("Moved {from}, but couldn't archive it in its harness: {e:#}");
+                    crate::origins::ArchiveState::Pending
+                }
+            };
+            let _ = tx.send(Msg::FinishHandoverArchive { leg_id, from, result, reply: None });
+        });
+    }
 }
 
 impl Engine {
-    /// Claims native-archive ownership for `(from -> copy)` under `self.handovers` so a publish
-    /// between `write_handoff` and `Handle::hand_over` never races with synchronous archiving.
-    pub(super) fn on_claim_handover_archive(&mut self, from: &str, copy: &str) -> ArchiveClaim {
-        let store = crate::origins::current();
-        if let Some((leg_id, state)) = store.latest_leg_archive_state(from, copy) {
-            if !state.is_pending() {
-                ArchiveClaim::AlreadyArchived(state)
-            } else if self.handovers.try_start_archive(leg_id) {
-                ArchiveClaim::Run(Some(leg_id))
-            } else {
-                ArchiveClaim::AlreadyOwned
+    /// Handles `Msg::BeginHandOver`: persists or updates the exact durable leg FIRST (before
+    /// claiming native archiving), drains the chain in order, publishes, and replies with
+    /// `HandOverStart::Archive { leg_id, from }` if this caller owns archiving or `Done(at)`.
+    /// If the caller timed out and dropped `reply`, releases the archive claim immediately.
+    pub(super) fn on_begin_hand_over(&mut self, from: &str, copy: &str, was_pinned: bool, reply: Sender<HandOverStart>) {
+        let now_inst = Instant::now();
+        let (start, should_publish) = self.on_begin_hand_over_with(&mut LiveHandoverIo, from, copy, was_pinned, now_inst);
+        if should_publish {
+            self.publish_for("handover");
+        }
+        let msg = match start {
+            HandOverStart::Archive { leg_id, from } => HandOverStart::Archive { leg_id, from },
+            HandOverStart::Done(_) => HandOverStart::Done(self.published_at()),
+        };
+        let claimed_leg = match &msg {
+            HandOverStart::Archive { leg_id, .. } => Some(*leg_id),
+            HandOverStart::Done(_) => None,
+        };
+        if reply.send(msg).is_err() {
+            if let Some(leg_id) = claimed_leg {
+                self.handovers.finish_archive(leg_id, false, now_inst);
             }
-        } else {
-            ArchiveClaim::Run(None)
         }
     }
 
-    /// Handles `Msg::HandoverArchiveDone`: releases the archive claim, retains backoff on failure,
-    /// and marks the board dirty only when the archive outcome persisted cleanly.
-    pub(super) fn on_handover_archive_done(&mut self, leg_id: u64, persisted_ok: bool) {
-        self.handovers.finish_archive(leg_id, persisted_ok, Instant::now());
-        if persisted_ok {
-            self.mark_dirty("handover archived");
-        }
-    }
-
-    /// Handles synchronous `Msg::HandOver`: releases any synchronous archive claim, records the
-    /// new leg in `origins`, drains all outstanding `Transferring` legs on that chain in order so
-    /// an earlier failed leg (`A -> B`) never replays after `B -> C` and strands ownership on `B`,
-    /// and publishes once.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn on_hand_over(
+    pub(super) fn on_begin_hand_over_with(
         &mut self,
+        io: &mut dyn HandoverIo,
         from: &str,
         copy: &str,
-        claimed_leg: Option<u64>,
         was_pinned: bool,
-        archive: crate::origins::ArchiveState,
-    ) {
-        let now_inst = Instant::now();
-        if let Some(id) = claimed_leg {
-            self.handovers.finish_archive(id, !archive.is_pending(), now_inst);
+        now_inst: Instant,
+    ) -> (HandOverStart, bool) {
+        if from.is_empty() || copy.is_empty() || from == copy {
+            return (HandOverStart::Done(self.published_at()), false);
         }
-        let board = self.published.read().map(|p| Arc::clone(&p.board)).unwrap_or_default();
+        let store = io.origins_current();
+        let existing_leg_id = match store.latest_leg_lookup(from, copy) {
+            Some(crate::origins::LegArchiveLookup::AlreadyCommitted(_)) => {
+                return (HandOverStart::Done(self.published_at()), false);
+            }
+            Some(crate::origins::LegArchiveLookup::Active { leg_id, .. }) => Some(leg_id),
+            None => None,
+        };
+        let (board, archived) = self
+            .published
+            .read()
+            .map(|p| (Arc::clone(&p.board), Arc::clone(&p.archived)))
+            .unwrap_or_default();
         let lanes = todos::LaneIndex::of(&board.lanes);
-        // Record the new move leg FIRST (commits escalation verdict and makes the chain head `copy`
-        // visible in `origins.json`), then drain the chain's `Transferring` legs strictly in order.
-        let archived = self.published.read().unwrap_or_else(|e| e.into_inner()).archived.clone();
         let seen_through = board.session(from).map(|(_, s)| s.last_activity);
-        let from_skips = source_effective_skips(&self.cfg, &board, &archived, from);
-        let escalation = escalates_permissions_with_source(&self.cfg, &board, &archived, from, from_skips, copy);
-        let only_here = archive.effective_only_here(false);
-        let new_leg_id = crate::origins::begin_handover_commit(
-            None,
+        let effective_was_pinned = was_pinned || self.seen.pinned.iter().any(|k| k == from);
+        let (from_skips, escalation) = self.leg_permission_verdict(io, &board, &archived, existing_leg_id, from, copy);
+        let new_leg_id = io.begin_commit(
+            existing_leg_id,
             from,
             copy,
             seen_through,
             escalation.to_option(),
             from_skips,
-            was_pinned,
-            only_here,
-            archive,
+            effective_was_pinned,
+            true,
+            crate::origins::ArchiveState::Pending,
         );
-        let store = crate::origins::current();
+        let Some(leg_id) = new_leg_id else {
+            // `origins.json` write failed so the move sits in `UNPERSISTED_MOVES`: transfer live
+            // state immediately so ownership follows `copy` while flush retries in background.
+            let (_, completed) = self.hand_over_leg_with(
+                io,
+                &board,
+                &lanes,
+                None,
+                from,
+                copy,
+                copy,
+                effective_was_pinned,
+                true,
+                crate::origins::ArchiveState::Pending,
+                false,
+                true,
+            );
+            self.handovers.record_outcome(0, completed, now_inst);
+            return (HandOverStart::Done(0), true);
+        };
+        let store = io.origins_current();
         let pending = store.pending_handovers();
-        let chain_idx = new_leg_id
-            .and_then(|id| pending.iter().find(|h| h.leg_id == id).map(|h| h.chain_idx))
-            .or_else(|| pending.iter().rev().find(|h| h.from == from && h.copy == copy).map(|h| h.chain_idx));
-        if let Some(ci) = chain_idx {
-            let chain_legs: Vec<crate::origins::ResolvedHandover> = pending.into_iter().filter(|h| h.chain_idx == ci).collect();
-            self.drain_pending_handovers(&board, &lanes, &chain_legs, now_inst);
+        let Some(entry) = pending.iter().find(|h| h.leg_id == leg_id).cloned() else {
+            return (HandOverStart::Done(0), true);
+        };
+        // Claim synchronous native-archive ownership BEFORE draining so `drain_pending_handovers_with`
+        // won't spawn a competing background worker for this leg.
+        let claimed = entry.needs_archive() && self.handovers.try_start_archive(leg_id);
+        self.handovers.clear_retry(leg_id);
+        let chain_legs: Vec<crate::origins::ResolvedHandover> = pending.into_iter().filter(|h| h.chain_idx == entry.chain_idx).collect();
+        self.drain_pending_handovers_with(io, &board, &lanes, &chain_legs, now_inst);
+        if claimed {
+            (HandOverStart::Archive { leg_id, from: from.to_string() }, true)
         } else {
-            // `origins.json` write failed so the move sits in `UNPERSISTED_MOVES`: still transfer
-            // ownership immediately so live state follows `copy` while flush retries in background.
-            let (leg_id, completed) = self.hand_over_leg(&board, &lanes, None, from, copy, copy, was_pinned, only_here, archive, false);
-            self.handovers.record_outcome(leg_id.unwrap_or(0), completed, now_inst);
+            (HandOverStart::Done(0), true)
         }
-        self.publish_for("handover");
+    }
+
+    /// Handles `Msg::FinishHandoverArchive` from BOTH synchronous `Handle::hand_over` and
+    /// background recovery workers under one owner: persists `result` on exact `leg_id`, updates
+    /// `SeenState` only if `leg_retires_source(leg_id)` is still true, drains the chain in order,
+    /// and publishes or marks dirty.
+    pub(super) fn on_finish_handover_archive(
+        &mut self,
+        leg_id: u64,
+        from: &str,
+        result: crate::origins::ArchiveState,
+        reply: Option<Sender<i64>>,
+    ) {
+        let persisted = self.on_finish_handover_archive_with(&mut LiveHandoverIo, leg_id, from, result, Instant::now());
+        if let Some(tx) = reply {
+            self.publish_for("handover");
+            let _ = tx.send(self.published_at());
+        } else if persisted {
+            self.mark_dirty("handover archived");
+        }
+    }
+
+    pub(super) fn on_finish_handover_archive_with(
+        &mut self,
+        io: &mut dyn HandoverIo,
+        leg_id: u64,
+        from: &str,
+        result: crate::origins::ArchiveState,
+        now_inst: Instant,
+    ) -> bool {
+        let persisted = if result.is_pending() {
+            false
+        } else {
+            io.mark_archived(leg_id, result)
+        };
+        self.handovers.finish_archive(leg_id, persisted, now_inst);
+        if persisted {
+            let store = io.origins_current();
+            let pending = store.pending_handovers();
+            if let Some(ci) = pending.iter().find(|h| h.leg_id == leg_id).map(|h| h.chain_idx) {
+                let board = self.published.read().map(|p| Arc::clone(&p.board)).unwrap_or_default();
+                let lanes = todos::LaneIndex::of(&board.lanes);
+                let chain_legs: Vec<crate::origins::ResolvedHandover> = pending.into_iter().filter(|h| h.chain_idx == ci).collect();
+                self.drain_pending_handovers_with(io, &board, &lanes, &chain_legs, now_inst);
+            } else if store.leg_retires_source(leg_id) {
+                // Leg already committed before the archive reply arrived; still align `SeenState`
+                // visibility when retiring `from` remains safe.
+                self.seen.set_archived(from, true, now_ms(), result == crate::origins::ArchiveState::OnlyHere);
+                let _ = io.save_state(self);
+                io.refresh_archive_caches(self, from);
+            }
+        }
+        persisted
     }
 
     /// Drains pending `MovePhase::Transferring` legs grouped by chain in strict chronological
     /// chain order: stops advancing a chain on the first incomplete or backed-off leg so a later
     /// hop (`B -> C`) never commits ahead of an earlier failed hop (`A -> B`), and transfers every
-    /// leg's ownership to the chain's active head (`h.effective_target()`) so nothing ever strands
-    /// on an intermediate key.
+    /// leg's ownership to the chain's active confirmed head (`h.effective_target()`).
     pub(super) fn drain_pending_handovers(
         &mut self,
+        board: &Board,
+        lanes: &todos::LaneIndex,
+        handovers: &[crate::origins::ResolvedHandover],
+        now_inst: Instant,
+    ) {
+        self.drain_pending_handovers_with(&mut LiveHandoverIo, board, lanes, handovers, now_inst);
+    }
+
+    pub(super) fn drain_pending_handovers_with(
+        &mut self,
+        io: &mut dyn HandoverIo,
         board: &Board,
         lanes: &todos::LaneIndex,
         handovers: &[crate::origins::ResolvedHandover],
@@ -325,7 +593,8 @@ impl Engine {
             }
             let existing = (h.leg_id != 0).then_some(h.leg_id);
             let target = h.effective_target();
-            let (leg_id, completed) = self.hand_over_leg(
+            let (leg_id, completed) = self.hand_over_leg_with(
+                io,
                 board,
                 lanes,
                 existing,
@@ -336,30 +605,12 @@ impl Engine {
                 h.effective_only_here(),
                 h.archive,
                 true,
+                h.retire_source,
             );
             let track_id = leg_id.unwrap_or(h.leg_id);
             self.handovers.record_outcome(track_id, completed, now_inst);
-            if !crate::os::in_tests() && h.needs_archive() && self.handovers.try_start_archive(track_id) {
-                let tx = self.tx.clone();
-                let from = h.from.clone();
-                std::thread::spawn(move || {
-                    let persisted_ok = match handle::archive_in_harness(&from, true) {
-                        Ok(None) => {
-                            let ok = crate::origins::mark_handover_archived(track_id, crate::origins::ArchiveState::ArchivedInHarness);
-                            if ok {
-                                let (rtx, _rrx) = channel();
-                                let _ = tx.send(Msg::SetArchived(vec![from], true, HashSet::new(), rtx));
-                            }
-                            ok
-                        }
-                        Ok(Some(_)) => crate::origins::mark_handover_archived(track_id, crate::origins::ArchiveState::OnlyHere),
-                        Err(e) => {
-                            eprintln!("Moved {from}, but couldn't archive it in its harness: {e:#}");
-                            false
-                        }
-                    };
-                    let _ = tx.send(Msg::HandoverArchiveDone { leg_id: track_id, persisted_ok });
-                });
+            if io.can_spawn_archive() && h.needs_archive() && self.handovers.try_start_archive(track_id) {
+                io.spawn_archive_worker(self.tx.clone(), track_id, h.from.clone());
             }
             if !completed {
                 blocked_chains.insert(h.chain_idx);
@@ -419,11 +670,12 @@ impl Engine {
     }
 
     /// Evaluates `(from_skips, escalation)` for a leg handover: when replaying an existing
-    /// `leg_id`, preserves the leg's recorded departure `from_skips` and respects `hop_eligible`
-    /// revisit guards so a later revisit to `from` or `copy` with different permissions can never
-    /// retroactively clear an earlier hop.
+    /// `leg_id`, preserves the leg's recorded departure `from_skips` and passes
+    /// `SourceBypass::RevisitUnknown` when `from` was revisited with no recorded departure mode so
+    /// today's board mode on `from` can never retroactively clear an earlier hop.
     fn leg_permission_verdict(
         &self,
+        io: &dyn HandoverIo,
         board: &Board,
         archived: &crate::archived::ArchivedIndex,
         existing_leg_id: Option<u64>,
@@ -431,35 +683,43 @@ impl Engine {
         copy: &str,
     ) -> (Option<bool>, Escalation) {
         if let Some(id) = existing_leg_id {
-            let store = crate::origins::current();
+            let store = io.origins_current();
             if let Some((recorded_from_skips, from_revisited, to_revisited)) = store.leg_escalation_context(id) {
-                let from_skips = recorded_from_skips.or_else(|| {
-                    (!from_revisited).then(|| source_effective_skips(&self.cfg, board, archived, from)).flatten()
-                });
+                let source = match (recorded_from_skips, from_revisited) {
+                    (Some(v), _) => SourceBypass::Known(v),
+                    (None, true) => SourceBypass::RevisitUnknown,
+                    (None, false) => SourceBypass::LookupBoard,
+                };
+                let from_skips = match source {
+                    SourceBypass::Known(v) => Some(v),
+                    SourceBypass::LookupBoard => source_effective_skips(&self.cfg, board, archived, from),
+                    SourceBypass::RevisitUnknown => None,
+                };
                 let escalation = if from_skips == Some(true) {
                     Escalation::Safe
                 } else if to_revisited {
                     Escalation::Unknown
                 } else {
-                    escalates_permissions_with_source(&self.cfg, board, archived, from, from_skips, copy)
+                    escalates_permissions_checked(&self.cfg, board, archived, from, source, copy)
                 };
                 return (from_skips, escalation);
             }
         }
         let from_skips = source_effective_skips(&self.cfg, board, archived, from);
-        let escalation = escalates_permissions_with_source(&self.cfg, board, archived, from, from_skips, copy);
+        let source = from_skips.map_or(SourceBypass::LookupBoard, SourceBypass::Known);
+        let escalation = escalates_permissions_checked(&self.cfg, board, archived, from, source, copy);
         (from_skips, escalation)
     }
 
     /// Single authoritative handover for one move leg `(from -> copy)` whose ownership targets the
-    /// chain's active head `target` (`target == copy` in normal order, or the chain's latest head
-    /// if a subsequent leg already landed): moves every session-keyed store, updates `existing_leg_id`
-    /// in place when replaying, and transitions the leg to `MovePhase::Committed` only once EVERY
-    /// ownership store (`todos`, `state`, `side`, `boards`, `schedules`) persisted cleanly and
-    /// `archive` is settled. Returns `(leg_id, completed)`.
+    /// chain's active confirmed head `target`: moves every session-keyed store, updates
+    /// `existing_leg_id` in place when replaying, retires/archives `from` ONLY when `retire_source`
+    /// is true (never archiving an active revisited source on `A -> B -> A`), and marks completion
+    /// only once EVERY ownership store, archive requirement, AND `complete_handover` succeeded.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn hand_over_leg(
+    pub(super) fn hand_over_leg_with(
         &mut self,
+        io: &mut dyn HandoverIo,
         board: &Board,
         lanes: &todos::LaneIndex,
         existing_leg_id: Option<u64>,
@@ -470,6 +730,7 @@ impl Engine {
         only_here: bool,
         archive: crate::origins::ArchiveState,
         commit_leg: bool,
+        retire_source: bool,
     ) -> (Option<u64>, bool) {
         if from.is_empty() || copy.is_empty() || from == copy {
             return (existing_leg_id, true);
@@ -479,8 +740,8 @@ impl Engine {
         let leg_id = if commit_leg {
             let seen_through = board.session(from).map(|(_, s)| s.last_activity);
             let archived = self.published.read().unwrap_or_else(|e| e.into_inner()).archived.clone();
-            let (from_skips, escalation) = self.leg_permission_verdict(board, &archived, existing_leg_id, from, copy);
-            crate::origins::begin_handover_commit(
+            let (from_skips, escalation) = self.leg_permission_verdict(io, board, &archived, existing_leg_id, from, copy);
+            io.begin_commit(
                 existing_leg_id,
                 from,
                 copy,
@@ -494,35 +755,31 @@ impl Engine {
         } else {
             existing_leg_id
         };
-        let todos_ok = self.hand_over_todos(lanes, from, target, now);
-        let _ = self.seen.hand_over(from, target, was_pinned, now);
-        self.seen.set_archived(from, true, now, effective_only_here);
-        crate::acp::close_when_idle(from);
-        self.save_state();
-        // Terminals must follow before any close of `from`.
-        crate::terminals::follow(from, target);
-        let side_ok = crate::side::follow(from, target).is_ok();
-        let boards_ok = crate::boards::follow(from, target).is_ok();
-        crate::outbox::reconcile_moves();
-        let schedules_ok = match crate::schedules::runner::copy_takes_place(board, from, target) {
-            Ok(()) => true,
-            Err(e) => {
-                eprintln!("Moved {from}, but couldn't send its schedules' runs to {target}: {e:#}");
-                false
-            }
+        let (todos_ok, side_ok, boards_ok, schedules_ok) = if from != target {
+            let todos_ok = io.hand_over_todos(self, lanes, from, target, now);
+            let _ = self.seen.hand_over(from, target, was_pinned, now);
+            // Terminals must follow before any close of `from`.
+            io.follow_terminals(from, target);
+            let side_ok = io.follow_side(from, target);
+            let boards_ok = io.follow_boards(from, target);
+            let schedules_ok = io.follow_schedules(board, from, target);
+            (todos_ok, side_ok, boards_ok, schedules_ok)
+        } else {
+            (true, true, true, true)
         };
-        let state_ok = !self.state_unreadable && self.trouble(Trouble::State).is_none();
-        let completed = todos_ok && state_ok && side_ok && boards_ok && schedules_ok && !archive.is_pending();
-        if completed {
-            crate::origins::complete_handover(from, copy, leg_id);
+        if retire_source {
+            self.seen.set_archived(from, true, now, effective_only_here);
+            io.close_acp_when_idle(from);
         }
+        let state_ok = io.save_state(self);
+        io.reconcile_outbox();
+        let archive_ok = !retire_source || !archive.is_pending();
+        let ready = todos_ok && state_ok && side_ok && boards_ok && schedules_ok && archive_ok;
+        let completed = ready && io.complete_handover(from, copy, leg_id);
 
-        // Refresh archive cache on the source harness if it tracks archives natively.
-        let look = Self::look(&self.seen, &self.processes);
-        if let Some(h) = from.split(':').next().and_then(harness::named).map(|a| a.harness()) {
-            for r in self.readers.iter_mut().filter(|r| r.harness() == h) {
-                r.archives_changed(&harness::accounts_of(&self.cfg, r.harness()), &look);
-            }
+        // Refresh archive cache on the source harness when retiring `from`.
+        if retire_source {
+            io.refresh_archive_caches(self, from);
         }
         (leg_id, completed)
     }
@@ -735,6 +992,297 @@ mod tests {
         assert!(final_todos.todos.iter().any(|t| t.id == "t-cli"), "intervening CLI edit must survive todo handover retry");
         assert_eq!(final_todos.todos.iter().find(|t| t.id == "t-1").unwrap().primary.as_ref().map(|p| p.session.as_str()), Some(c));
         let _ = std::fs::remove_dir_all(&tdir);
+    }
+
+    #[test]
+    fn production_handover_owner_enforces_order_revisit_safety_backoff_and_single_archive_claim() {
+        // Real production-path test exercising `on_begin_hand_over_with`,
+        // `on_finish_handover_archive_with`, and `drain_pending_handovers_with` against temporary
+        // disk stores (`origins.json`, `boards.json`, `todos.json`) and an injectable archiver!
+        struct TestHandoverIo {
+            origins_path: PathBuf,
+            boards_path: PathBuf,
+            todos_path: PathBuf,
+            fail_complete: bool,
+            spawned_archives: Vec<(u64, String)>,
+            closed_acp: Vec<String>,
+        }
+
+        impl TestHandoverIo {
+            fn load_origins(&self) -> crate::origins::Store {
+                crate::store::read::<crate::origins::Store>(&self.origins_path, "origins")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
+            }
+            fn save_origins(&self, s: &crate::origins::Store) -> bool {
+                crate::store::save(&self.origins_path, s).is_ok()
+            }
+        }
+
+        impl HandoverIo for TestHandoverIo {
+            fn origins_current(&self) -> Arc<crate::origins::Store> {
+                Arc::new(self.load_origins())
+            }
+            fn begin_commit(
+                &mut self,
+                existing_leg_id: Option<u64>,
+                from: &str,
+                copy: &str,
+                seen_through: Option<i64>,
+                escalates: Option<bool>,
+                from_skips: Option<bool>,
+                was_pinned: bool,
+                only_here: bool,
+                archive: crate::origins::ArchiveState,
+            ) -> Option<u64> {
+                let mut s = self.load_origins();
+                let (_, leg_id) = s.record_move_with_source_phase(
+                    existing_leg_id,
+                    from,
+                    copy,
+                    now_ms(),
+                    seen_through,
+                    escalates,
+                    from_skips,
+                    crate::origins::MovePhase::transferring(was_pinned, only_here, archive, false),
+                );
+                self.save_origins(&s).then_some(leg_id).flatten()
+            }
+            fn mark_archived(&mut self, leg_id: u64, state: crate::origins::ArchiveState) -> bool {
+                let mut s = self.load_origins();
+                let _ = s.mark_handover_archived_leg(leg_id, state);
+                self.save_origins(&s)
+            }
+            fn complete_handover(&mut self, from: &str, copy: &str, leg_id: Option<u64>) -> bool {
+                if self.fail_complete {
+                    return false;
+                }
+                let mut s = self.load_origins();
+                let _ = s.complete_handover_leg(from, copy, leg_id);
+                self.save_origins(&s)
+            }
+            fn hand_over_todos(&mut self, engine: &mut Engine, lanes: &todos::LaneIndex, from: &str, target: &str, now: i64) -> bool {
+                let Ok(reloaded) = crate::store::read::<TodoStore>(&self.todos_path, "todos") else { return false };
+                engine.todos = reloaded.unwrap_or_default();
+                let changed = engine.apply_todo_handover(lanes, from, target, now);
+                if changed {
+                    crate::store::save(&self.todos_path, &engine.todos).is_ok()
+                } else {
+                    true
+                }
+            }
+            fn save_state(&mut self, _engine: &mut Engine) -> bool {
+                true
+            }
+            fn close_acp_when_idle(&mut self, from: &str) {
+                self.closed_acp.push(from.to_string());
+            }
+            fn follow_terminals(&mut self, _from: &str, _target: &str) {}
+            fn follow_side(&mut self, _from: &str, _target: &str) -> bool {
+                true
+            }
+            fn follow_boards(&mut self, from: &str, target: &str) -> bool {
+                crate::boards::follow_in(&self.boards_path, from, target).is_ok()
+            }
+            fn reconcile_outbox(&mut self) {}
+            fn follow_schedules(&mut self, _board: &Board, _from: &str, _target: &str) -> bool {
+                true
+            }
+            fn refresh_archive_caches(&mut self, _engine: &mut Engine, _from: &str) {}
+            fn can_spawn_archive(&self) -> bool {
+                true
+            }
+            fn spawn_archive_worker(&mut self, _tx: Sender<Msg>, leg_id: u64, from: String) {
+                self.spawned_archives.push((leg_id, from));
+            }
+        }
+
+        let dir = crate::store::test_dir("prod-handover-owner");
+        let origins_path = dir.join("origins.json");
+        let boards_path = dir.join("boards.json");
+        let todos_path = dir.join("todos.json");
+        let a = "claude:one:prod-a";
+        let b = "codex:two:prod-b";
+        let c = "claude:three:prod-c";
+        let now = 1_800_000_000_000;
+
+        // Seed todos.json and a CORRUPT boards.json so leg 1 (`A -> B`) fails its boards write!
+        std::fs::write(
+            &todos_path,
+            serde_json::to_string(&serde_json::json!({
+                "todos": [{ "id": "t-1", "project": "Northwind", "title": "Chain", "sessions": [a], "primary": { "session": a, "since": now } }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(&boards_path, "{corrupt boards").unwrap();
+
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.seen.set_pinned(vec![a.into()]);
+        let mut io = TestHandoverIo {
+            origins_path: origins_path.clone(),
+            boards_path: boards_path.clone(),
+            todos_path: todos_path.clone(),
+            fail_complete: false,
+            spawned_archives: Vec::new(),
+            closed_acp: Vec::new(),
+        };
+        let t0 = Instant::now();
+
+        // 1. Finding 6: Synchronous `on_begin_hand_over_with(A, B)` with NO prior `write_handoff`
+        //    persists durable `ab_leg` FIRST and claims archiving so a concurrent publish cannot
+        //    spawn a competing background archive worker!
+        let (start_ab, should_pub) = engine.on_begin_hand_over_with(&mut io, a, b, false, t0);
+        assert!(should_pub);
+        let ab_leg = match start_ab {
+            HandOverStart::Archive { leg_id, from } => {
+                assert_eq!(from, a);
+                assert!(leg_id > 0);
+                leg_id
+            }
+            other => panic!("expected Archive claim for persisted leg, got {other:?}"),
+        };
+        assert!(io.spawned_archives.is_empty(), "drain inside BeginHandOver must NOT spawn a competing archive worker");
+        // Concurrent publish recovery while sync archive runs must NOT spawn a second worker!
+        let board = Board::default();
+        let lanes = todos::LaneIndex::of(&[]);
+        let pending = io.load_origins().pending_handovers();
+        engine.drain_pending_handovers_with(&mut io, &board, &lanes, &pending, t0 + HANDOVER_RETRY_BACKOFF);
+        assert!(io.spawned_archives.is_empty(), "concurrent publish must respect sync archive claim");
+
+        // 2. Finding 4: While `A -> B` is still archiving (`boards.json` still corrupt!), `B -> C`
+        //    begins on the same chain (`head = C`), gets its own `bc_leg`, and is blocked behind
+        //    failed `A -> B` in chain order!
+        let (start_bc, _) = engine.on_begin_hand_over_with(&mut io, b, c, false, t0 + Duration::from_millis(50));
+        let bc_leg = match start_bc {
+            HandOverStart::Archive { leg_id, from } => {
+                assert_eq!(from, b);
+                assert_ne!(leg_id, ab_leg);
+                leg_id
+            }
+            other => panic!("expected Archive claim for B -> C, got {other:?}"),
+        };
+        // Delayed sync archive finishes for `A -> B` AFTER `B -> C` already landed!
+        // Must update exact `ab_leg` (NEVER regress head from `C` to `B` or create a 2nd chain!),
+        // and leave `ab_leg` incomplete because `boards.json` is still corrupt.
+        assert!(engine.on_finish_handover_archive_with(&mut io, ab_leg, a, crate::origins::ArchiveState::ArchivedInHarness, t0 + Duration::from_millis(60)));
+        assert!(engine.on_finish_handover_archive_with(&mut io, bc_leg, b, crate::origins::ArchiveState::OnlyHere, t0 + Duration::from_millis(70)));
+        assert_eq!(io.load_origins().chains.len(), 1, "delayed A -> B archive reply must NOT create duplicate chain");
+        assert_eq!(io.load_origins().chains[0].legs.last().unwrap().key, c, "C must remain chain head");
+        assert_eq!(io.load_origins().pending_handovers().len(), 2, "corrupt boards.json keeps both legs pending in order");
+
+        // 3. Finding 8: Repair `boards.json` (with `A`'s card), but inject `complete_handover`
+        //    failure -> leg 1 stays `Transferring` with backoff and blocks leg 2 until it succeeds!
+        std::fs::write(
+            &boards_path,
+            serde_json::to_string(&serde_json::json!({
+                "boards": [{ "id": "b1", "name": "Sprint", "project": "Northwind", "added": [format!("session:{a}")], "order": [format!("session:{a}")] }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        io.fail_complete = true;
+        let t1 = t0 + HANDOVER_RETRY_BACKOFF + Duration::from_secs(1);
+        let pending = io.load_origins().pending_handovers();
+        engine.drain_pending_handovers_with(&mut io, &board, &lanes, &pending, t1);
+        assert_eq!(io.load_origins().pending_handovers().len(), 2, "failed complete_handover must keep leg Transferring");
+        assert!(!engine.handovers.should_retry(ab_leg, t1 + Duration::from_secs(1)), "failed complete_handover must retain backoff");
+
+        // Allow `complete_handover` and advance clock past backoff -> BOTH legs commit in order!
+        io.fail_complete = false;
+        let t2 = t1 + HANDOVER_RETRY_BACKOFF;
+        let pending = io.load_origins().pending_handovers();
+        engine.drain_pending_handovers_with(&mut io, &board, &lanes, &pending, t2);
+        assert!(io.load_origins().pending_handovers().is_empty(), "both legs should commit once stores & complete_handover succeed");
+        assert_eq!(engine.seen.pinned, vec![c], "pin landed on chain head C");
+        assert_eq!(engine.seen.archived.iter().find(|x| x.key == a).map(|x| x.only_here), Some(false), "A archived in harness");
+        assert_eq!(engine.seen.archived.iter().find(|x| x.key == b).map(|x| x.only_here), Some(true), "B archived only_here");
+        let boards_final: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&boards_path).unwrap()).unwrap();
+        assert_eq!(boards_final["boards"][0]["added"], serde_json::json!([format!("session:{c}")]), "card landed directly on C");
+        let todos_final: TodoStore = crate::store::read(&todos_path, "todos").unwrap().unwrap();
+        assert_eq!(todos_final.todos[0].primary.as_ref().map(|p| p.session.as_str()), Some(c), "todo landed on C");
+
+        // 4. Finding 7: A late synchronous `on_begin_hand_over_with(B, C)` after `B -> C` already
+        //    committed with `OnlyHere` returns `HandOverStart::Done` without re-archiving or
+        //    rewriting `only_here`!
+        let (late_bc, pub_late) = engine.on_begin_hand_over_with(&mut io, b, c, false, t2 + Duration::from_secs(1));
+        assert!(matches!(late_bc, HandOverStart::Done(_)));
+        assert!(!pub_late);
+        assert_eq!(engine.seen.archived.iter().find(|x| x.key == b).map(|x| x.only_here), Some(true), "AlreadyCommitted must preserve only_here");
+
+        // 5. Finding 5: Dropping the reply receiver releases any claimed archive immediately.
+        let (drop_tx, drop_rx) = channel::<HandOverStart>();
+        drop(drop_rx);
+        assert!(engine.handovers.try_start_archive(999));
+        if drop_tx.send(HandOverStart::Archive { leg_id: 999, from: a.into() }).is_err() {
+            engine.handovers.finish_archive(999, false, t2);
+        }
+        assert!(engine.handovers.try_start_archive(999), "abandoned reply must release archive claim");
+        engine.handovers.note_completed(999);
+
+        // 6. Findings 1 & 2: Round trip `A -> B (Transferring, from_skips = None) -> A` where `A`
+        //    is NOW active with `ModeKind::Skips` on the board:
+        //    - Finding 1: `leg_permission_verdict` passes `SourceBypass::RevisitUnknown` (NEVER
+        //      reading today's bypass mode on `A`!), so `A -> B` (`B` = Skips) stays `Escalates`
+        //      and `from_skips` stays `None` (and under `origins` lock `Safe` is never persisted).
+        //    - Finding 2: Draining `A -> B` AND receiving a delayed `FinishHandoverArchive` for
+        //      `A -> B` do NOT archive, close ACP on, or unpin currently active `A`!
+        let mut rt_store = crate::origins::Store::default();
+        let (_, rt_ab) = rt_store.record_move_with_source_phase(
+            None,
+            a,
+            b,
+            now,
+            None,
+            None,
+            None,
+            crate::origins::MovePhase::transferring(true, true, crate::origins::ArchiveState::Pending, true),
+        );
+        let rt_ab = rt_ab.unwrap();
+        rt_store.record_move_with(b, a, now + 100, None, Some(false));
+        io.save_origins(&rt_store);
+        let a_bypass = Session {
+            mode: Some(SessionMode { kind: ModeKind::Skips, label: "Bypass".into(), detail: String::new(), id: "bypass".into(), expected: false }),
+            ..Session::new(Harness::Claude, "one", "prod-a")
+        };
+        let b_bypass = Session {
+            mode: Some(SessionMode { kind: ModeKind::Skips, label: "Bypass".into(), detail: String::new(), id: "bypass".into(), expected: false }),
+            ..Session::new(Harness::Codex, "two", "prod-b")
+        };
+        let rt_board = Board { lanes: vec![crate::fixtures::lane("/r", vec![a_bypass, b_bypass])], ..Board::default() };
+        engine.published.write().unwrap().board = Arc::new(rt_board.clone());
+        let (rt_from_skips, rt_esc) = engine.leg_permission_verdict(&io, &rt_board, &crate::archived::ArchivedIndex::default(), Some(rt_ab), a, b);
+        assert_eq!(rt_from_skips, None, "revisited A with absent departure from_skips must NOT read today's bypass mode");
+        assert_eq!(rt_esc, Escalation::Escalates, "A (unknown departure) -> B (bypass) must escalate even though revisited A skips today");
+
+        engine.seen.set_archived(a, false, now + 200, false);
+        engine.seen.set_pinned(vec![a.into()]);
+        io.closed_acp.clear();
+        io.spawned_archives.clear();
+        let rt_pending = io.load_origins().pending_handovers();
+        assert_eq!(rt_pending.len(), 1);
+        assert!(!rt_pending[0].retire_source, "A returned as active head so A -> B must NOT retire A");
+        assert!(!rt_pending[0].needs_archive(), "revisited A must NOT spawn native archive");
+        // Delayed archive reply arriving after `B -> A` must NOT archive active `A`!
+        assert!(engine.on_finish_handover_archive_with(&mut io, rt_ab, a, crate::origins::ArchiveState::ArchivedInHarness, t2 + Duration::from_secs(2)));
+        assert!(engine.seen.archived_at(a).is_none(), "delayed archive reply for A -> B must NOT archive currently active A");
+        // Draining `A -> B` completes cleanly without archiving or closing active `A`!
+        let rt_pending_after = io.load_origins().pending_handovers();
+        engine.drain_pending_handovers_with(&mut io, &rt_board, &lanes, &rt_pending_after, t2 + Duration::from_secs(10));
+        assert!(io.load_origins().pending_handovers().is_empty());
+        assert!(engine.seen.archived_at(a).is_none(), "replaying A -> B after B -> A must NOT archive active A");
+        assert_eq!(engine.seen.pinned, vec![a], "active A stays pinned");
+        assert!(!io.closed_acp.iter().any(|k| k == a), "must NOT close ACP on currently active A");
+        assert!(io.spawned_archives.is_empty(), "must NOT spawn native archive for active A");
+        // And `origins.json` recorded `escalates = Some(true)` (never `Safe`) and `from_skips = None`!
+        let rt_final = io.load_origins();
+        let leg_b = rt_final.chains[0].legs.iter().find(|l| l.id == rt_ab).unwrap();
+        assert_eq!(leg_b.from_skips, None);
+        assert_eq!(leg_b.escalates, Some(true));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
