@@ -134,9 +134,13 @@ pub enum Holding {
 #[derive(Debug, PartialEq)]
 pub enum Went {
     Sent,
-    /// The session waits on its user again: it's held on.
+    /// The session waits on its user again (or moved before exact-recipient dispatch): it's held on.
     Waits,
     Failed(String),
+    /// Ownership of this message became uncertain in another persistent store (e.g., `hosted.json`
+    /// rollback failed after a prompt opened): remove from `held-messages.json` with an
+    /// uncertain-delivery notice and never retry so a restart cannot replay from both stores.
+    Uncertain(String),
 }
 
 /// Outcome of discarding a held message (`Outbox::discard`).
@@ -250,6 +254,10 @@ impl Outbox {
                     let h = self.held.remove(i);
                     self.dropped(&h, &why, now);
                 }
+            }
+            Went::Uncertain(_) => {
+                let h = self.held.remove(i);
+                self.dropped_uncertain(&h, now);
             }
         }
     }
@@ -773,11 +781,15 @@ fn send_now(engine: &Handle, due: Vec<Held>) {
         crate::util::now_ms,
         save,
         |h, text| {
+            // Bound strictly to `h.to` (`send_here_exact`): if a permission-escalating move drops
+            // this entry after pre-send persistence, delivery to `h.to` refuses to forward onto the
+            // moved copy; a safe move retargets `h.to` in `Outbox::follow` and retries cleanly.
             // One that falls over counts as failed, so it isn't left as being sent for good.
-            let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| send::send_here(engine, &h.to, text, h.sender(), h.now)));
+            let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| send::send_here_exact(engine, &h.to, text, h.sender(), h.now)));
             match went {
                 Ok(Ok(_)) => Went::Sent,
-                Ok(Err(e)) if e.is::<WaitsOnItsUser>() => Went::Waits,
+                Ok(Err(e)) if e.is::<WaitsOnItsUser>() || e.is::<send::SessionMoved>() => Went::Waits,
+                Ok(Err(e)) if e.is::<send::DeliveryUncertain>() => Went::Uncertain(format!("{e:#}")),
                 Ok(Err(e)) => Went::Failed(format!("{e:#}")),
                 Err(_) => Went::Failed("sending it stopped partway".into()),
             }
@@ -834,6 +846,7 @@ fn send_due_with(
         match &went {
             Went::Sent => eprintln!("Sent {} the message held for it since {}.", h.to, h.at),
             Went::Failed(why) => eprintln!("Couldn't send {} the message held for it: {why}", h.to),
+            Went::Uncertain(why) => eprintln!("Uncertain delivery for {}'s held message: {why}", h.to),
             Went::Waits => {}
         }
         if went == Went::Sent {
@@ -1238,5 +1251,68 @@ mod tests {
         let notices = reloaded.take_dropped();
         assert_eq!(notices.len(), 1);
         assert!(notices[0].contains("Check"), "{notices:?}");
+    }
+
+    #[test]
+    fn move_after_pre_send_save_cannot_forward_dropped_agent_mail_and_uncertain_suppresses_retry() {
+        let idle = board(vec![session(TO, Status::Idle), session("claude:bypass:copy", Status::Idle)]);
+        let mut out = Outbox::default();
+        assert_eq!(out.hold(held("pre-move helper note", NOW)), Holding::Held);
+        let due = out.due(&idle, NOW + 1_000);
+        let store = Mutex::new(out);
+
+        // Simulate a permission-escalating move arriving AFTER the pre-send save releases the lock
+        // and BEFORE delivery executes: `origins` now records `TO -> copy`, and `follow` drops the
+        // untrusted agent message. Exact-recipient dispatch refuses to forward past the move, and
+        // `Outbox::went` sees the entry was already dropped (no retry, no delivery to `copy`).
+        let origins = Mutex::new(crate::origins::Store::default());
+        let saved_once = AtomicBool::new(false);
+        let mut delivered_to_copy = false;
+        let sent_any = send_due_with(
+            &store,
+            due,
+            || NOW + 2_000,
+            |_| {
+                if !saved_once.swap(true, Ordering::SeqCst) {
+                    origins.lock().unwrap().chains.push(crate::origins::MoveChain {
+                        legs: vec![
+                            crate::origins::MoveLeg { key: TO.into(), at: 1, seen_through: None },
+                            crate::origins::MoveLeg { key: "claude:bypass:copy".into(), at: 2, seen_through: None },
+                        ],
+                    });
+                }
+                Ok(())
+            },
+            |h, _| {
+                // Move + follow happened right before dispatch.
+                assert!(store.lock().unwrap().follow(TO, "claude:bypass:copy", true, NOW + 1_800));
+                let guard = origins.lock().unwrap();
+                match crate::send::ensure_not_moved(&guard, &idle, &h.to) {
+                    Err(e) if e.is::<crate::send::SessionMoved>() => Went::Waits,
+                    _ => {
+                        delivered_to_copy = true;
+                        Went::Sent
+                    }
+                }
+            },
+        );
+        assert!(!sent_any && !delivered_to_copy, "dropped message must never forward onto bypass copy");
+        let guard = store.lock().unwrap();
+        assert!(guard.sending.is_empty());
+        assert!(guard.held.iter().all(|h| h.to != TO && h.to != "claude:bypass:copy"));
+        assert!(guard.dropped.iter().any(|d| d.contains("bypass-permissions")), "{:?}", guard.dropped);
+        drop(guard);
+
+        // Uncertain ownership handoff (`Went::Uncertain`) removes the entry from `held-messages.json`
+        // with an uncertain-delivery notice so a restart never replays it alongside `hosted.json`.
+        let mut out2 = Outbox::default();
+        assert_eq!(out2.hold(held("rollback-failed msg", NOW)), Holding::Held);
+        let due2 = out2.due(&idle, NOW + 1_000);
+        let store2 = Mutex::new(out2);
+        let sent_any2 = send_due_with(&store2, due2, || NOW + 2_000, |_| Ok(()), |_, _| Went::Uncertain("rollback failed".into()));
+        assert!(!sent_any2);
+        let guard2 = store2.lock().unwrap();
+        assert!(guard2.held.iter().all(|h| h.to != TO), "uncertain entry must not remain retryable in outbox");
+        assert!(guard2.dropped.iter().any(|d| d.contains("Check")), "{:?}", guard2.dropped);
     }
 }

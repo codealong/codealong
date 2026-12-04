@@ -501,13 +501,14 @@ export function answerAhead(s: Session, id: string, answer: 'allow' | 'deny' | '
   );
 }
 
-/** Answers an open question (`pendingId`) using a message held in Codealong's outbox (`heldId`),
- *  showing the session working at once across windows as `answerAhead` does. */
-export function answerHeldAhead(s: Session, pendingId: string, heldId: string): Promise<string> {
-  if (s.status !== 'needs' || s.asks) return sessionUseHeld(s.key, pendingId, heldId);
+/** Answers an open question (`pendingId`, bound to `pendingInstance` when present) using a message
+ *  held in Codealong's outbox (`heldId`), showing the session working at once across windows as
+ *  `answerAhead` does. */
+export function answerHeldAhead(s: Session, pendingId: string, heldId: string, pendingInstance?: number | null): Promise<string> {
+  if (s.status !== 'needs' || s.asks) return sessionUseHeld(s.key, pendingId, heldId, pendingInstance);
   const a = made({ kind: 'answer', key: s.key, since: s.statusSince ?? null });
   put(a, true);
-  return sessionUseHeld(s.key, pendingId, heldId).then(
+  return sessionUseHeld(s.key, pendingId, heldId, pendingInstance).then(
     (said) => {
       answered(a.id, null);
       return said;

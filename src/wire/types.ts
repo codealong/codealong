@@ -3663,6 +3663,12 @@ dialog?: boolean,
  */
 moveTo?: MoveAsk | null, 
 /**
+ * Monotonic instance stamp for hosted ACP permissions/forms (`Permission::asked_at`), so
+ * answering a question card or side reply rejects a replacement form that reused the same
+ * connection-local JSON-RPC id (`form-1`).
+ */
+instance?: number | null, 
+/**
  * True when this prompt's questions cannot be answered by a free-text message (for example, a
  * choices-only consent prompt or a structured MCP form with no companion free-text field):
  * the UI omits "Use as answer" on held messages while keeping Discard.

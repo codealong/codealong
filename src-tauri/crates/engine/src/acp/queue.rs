@@ -407,7 +407,10 @@ fn enqueue_running_with(
         if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
             drop(st);
             if let Err(e) = rollback_fn(sync, key) {
-                bail!("A prompt opened while queueing the message and Codealong couldn't roll back hosted.json ({e:#}); check the session before resending.");
+                return Err(crate::send::DeliveryUncertain(format!(
+                    "A prompt opened while queueing the message and Codealong couldn't roll back hosted.json ({e:#}); check the session before resending."
+                ))
+                .into());
             }
             return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
         }
@@ -1963,24 +1966,55 @@ done
         .unwrap_err();
         assert!(err_ok.is::<crate::send::WaitsOnItsUser>(), "checked rollback ok must transfer to outbox: {err_ok:#}");
 
-        // Case 2: permission arrives during the tentative write and rollback fails ->
-        // must NOT return `WaitsOnItsUser` (otherwise outbox would persist a second copy).
+        // Case 2: permission arrives during the tentative write to real `hosted.json` and the real
+        // `try_note_queue_locked` rollback fails (via `set_write_queue_hook`) -> returns
+        // `DeliveryUncertain` (not `WaitsOnItsUser` or an ordinary retryable error), leaving the
+        // tentative entry in `hosted.json` while `Outbox` drops its copy so only one store owns it.
         state().sessions.insert(key.into(), make_hosted());
+        let hosted_path_for_hook = hosted_path.clone();
         let err_fail = enqueue_running_with(
             &sync,
             key,
             "agent update".into(),
             Some(QueueAuthor::Agent),
             None,
-            |_, k, _| {
+            |s, k, w| {
+                write_queue(s, k, w)?;
                 state().sessions.get_mut(k).unwrap().permissions.push(perm());
+                super::super::remember::set_write_queue_hook(hosted_path_for_hook.clone(), Some(Box::new(|| Some(Err(anyhow!("disk full"))))));
                 Ok(())
             },
-            |_, _| anyhow::bail!("disk full"),
+            try_note_queue_locked,
         )
         .unwrap_err();
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), None);
         assert!(!err_fail.is::<crate::send::WaitsOnItsUser>(), "failed rollback must not transfer ownership to outbox: {err_fail:#}");
+        assert!(err_fail.is::<crate::send::DeliveryUncertain>(), "failed rollback must return DeliveryUncertain: {err_fail:#}");
         assert!(err_fail.to_string().contains("roll back") && err_fail.to_string().contains("disk full"), "{err_fail:#}");
+        // Verify `hosted.json` holds the tentative copy while `Outbox` suppresses replay on `Uncertain`.
+        let on_disk_hosted = std::fs::read_to_string(&hosted_path).unwrap();
+        assert!(on_disk_hosted.contains("agent update"), "hosted.json must still contain tentative entry: {on_disk_hosted}");
+        let mut out = crate::outbox::Outbox::default();
+        let held_path = dir.join("held-messages.json");
+        let h = crate::outbox::Held {
+            id: "h-uncertain".into(),
+            to: key.into(),
+            title: "Hosted".into(),
+            by: crate::outbox::By::Agent,
+            from: Some("claude:other:sender".into()),
+            text: "agent update".into(),
+            now: false,
+            fyi: false,
+            at: 1_000,
+            failures: 0,
+            next_at: 0,
+            attempted: true,
+        };
+        assert_eq!(out.hold(h), crate::outbox::Holding::Held);
+        out.went("h-uncertain", crate::outbox::Went::Uncertain(format!("{err_fail:#}")), 2_000);
+        let held_json = serde_json::to_string(&out.for_session(&crate::model::Board::default(), key)).unwrap();
+        std::fs::write(&held_path, &held_json).unwrap();
+        assert_eq!(std::fs::read_to_string(&held_path).unwrap(), "[]", "held-messages.json must not retain a duplicate copy for {key}");
 
         state().sessions.remove(key);
         let _ = std::fs::remove_dir_all(&dir);

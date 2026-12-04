@@ -476,8 +476,8 @@ calls! {
     }
 
     /// Answers an open question (`pending_id`) with a message held in Codealong's outbox (`held_id`).
-    fn session_use_held(c, key: String, pending_id: String, held_id: String) -> Result<String, String> {
-        let said = actions::run(&c.engine, &c.peers, api::SESSION_USE_HELD, &key, actions::params::UseHeld { pending_id, held_id, ..Default::default() })?;
+    fn session_use_held(c, key: String, pending_id: String, held_id: String, pending_instance: Option<i64>) -> Result<String, String> {
+        let said = actions::run(&c.engine, &c.peers, api::SESSION_USE_HELD, &key, actions::params::UseHeld { pending_id, pending_instance, held_id, ..Default::default() })?;
         Ok(said.as_str().unwrap_or_default().to_string())
     }
 

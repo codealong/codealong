@@ -61,10 +61,10 @@ pub(crate) fn is_answerable_question(p: &api::Pending) -> bool {
 }
 
 /// Instance-bound token for a pending question: combines `p.id` with the monotonic ACP form
-/// instance stamp when `key` is hosted and `p.id` is a live ACP form, so a replacement adapter
+/// instance stamp when `p.instance` (or `acp::form_instance`) is present, so a replacement adapter
 /// connection that reuses JSON-RPC id `1` (`form-1`) produces a distinct token.
 pub(super) fn pending_token(key: &str, p: &api::Pending) -> String {
-    if let Some(inst) = acp::form_instance(key, &p.id) {
+    if let Some(inst) = p.instance.or_else(|| acp::form_instance(key, &p.id)) {
         format!("{}#{inst}", p.id)
     } else {
         p.id.clone()
@@ -89,6 +89,9 @@ fn hosted_accepts_message(key: &str, pending_id: &str) -> bool {
 pub(crate) enum QuestionDelivery {
     /// Resolved and delivered immediately.
     Delivered(String),
+    /// Delivered with uncertain confirmation (e.g. terminal write wasn't confirmed): preserve the
+    /// original `Sent` flag and warning message instead of reporting confirmed delivery.
+    Uncertain(send::Sent),
     /// The question was declined, but the harness hadn't cleared its waiting state before the
     /// timeout, so the message stays held in Codealong's outbox to be delivered once it clears.
     StillHeld,
@@ -97,23 +100,43 @@ pub(crate) enum QuestionDelivery {
     Stale,
 }
 
+fn delivery_from_sent(sent: send::Sent) -> QuestionDelivery {
+    if sent.uncertain {
+        QuestionDelivery::Uncertain(sent)
+    } else {
+        QuestionDelivery::Delivered(sent.message)
+    }
+}
+
 /// Maps the final `outbox::send_or_hold_outcome` fallback after a post-Escape wait timeout into
-/// `QuestionDelivery`, preserving immediate delivery when the prompt cleared right after the last
-/// poll.
+/// `QuestionDelivery`, preserving immediate delivery (and any `uncertain` flag/warning) when the
+/// prompt cleared right after the last poll.
 pub(crate) fn delivery_from_fallback(outcome: crate::outbox::SendOutcome) -> QuestionDelivery {
     match outcome {
-        crate::outbox::SendOutcome::Sent(sent) => QuestionDelivery::Delivered(sent.message),
+        crate::outbox::SendOutcome::Sent(sent) => delivery_from_sent(sent),
         crate::outbox::SendOutcome::Held(_) => QuestionDelivery::StillHeld,
     }
 }
 
-/// Resolves the open question `pending_id` on session `key` using a message (`formatted` carries
-/// its sender byline for `deny_saying` / `answer_saying` / `aside::answer_saying`; `raw` is the
-/// un-bylined text for `send_here` when the harness has to decline first and receive a follow-up
-/// send). When `already_held` is true (called from `use_held`), a post-Escape timeout returns
+/// Resolves the open question `pending_id` (bound to `expected_instance` under the ACP reply lock
+/// when present) on session `key` using a message (`formatted` carries its sender byline for
+/// `deny_saying` / `answer_saying_instance` / `aside::answer_saying`; `raw` is the un-bylined text
+/// for `send_here` when the harness has to decline first and receive a follow-up send). When
+/// `already_held` is true (called from `use_held`), a post-Escape timeout returns
 /// `QuestionDelivery::StillHeld` without calling `send_or_hold` so the caller releases its claim
 /// and preserves the original outbox entry.
-fn answer_question_with_message(engine: &Handle, c: &Call, key: &str, pending_id: &str, raw: &str, formatted: &str, sender: send::Sender, already_held: bool) -> Result<QuestionDelivery, String> {
+#[allow(clippy::too_many_arguments)]
+fn answer_question_with_message(
+    engine: &Handle,
+    c: &Call,
+    key: &str,
+    pending_id: &str,
+    expected_instance: Option<i64>,
+    raw: &str,
+    formatted: &str,
+    sender: send::Sender,
+    already_held: bool,
+) -> Result<QuestionDelivery, String> {
     if acp::hosts(key) {
         match aside::answer_saying(engine, key, pending_id, formatted, &sender)? {
             aside::AsideAnswer::Delivered(said) => return Ok(QuestionDelivery::Delivered(said)),
@@ -121,12 +144,10 @@ fn answer_question_with_message(engine: &Handle, c: &Call, key: &str, pending_id
             aside::AsideAnswer::Stopped => return Err("That session isn't running any more; nothing was sent.".into()),
             aside::AsideAnswer::NotAside => {}
         }
-        if !acp::accepts_saying(key, pending_id) {
-            return Err("That form doesn't take a free-text message as its answer.".into());
-        }
-        return match acp::answer_saying(key, pending_id, formatted).map_err(words)? {
-            Some(said) => Ok(QuestionDelivery::Delivered(said)),
-            None => Err("That form doesn't take a free-text message as its answer.".into()),
+        return match acp::answer_saying_instance(key, pending_id, expected_instance, formatted).map_err(words)? {
+            acp::SayingOutcome::Answered(said) => Ok(QuestionDelivery::Delivered(said)),
+            acp::SayingOutcome::Stale => Ok(QuestionDelivery::Stale),
+            acp::SayingOutcome::NotFreeText => Err("That form doesn't take a free-text message as its answer.".into()),
         };
     }
     let (cfg, board) = (cfg()?, engine.board());
@@ -145,7 +166,7 @@ fn answer_question_with_message(engine: &Handle, c: &Call, key: &str, pending_id
         let (s, _) = harness::find(&board, &current_cfg, key).map_err(words)?;
         if !send::waits_on_you(s) {
             match send::send_here(engine, key, raw, sender.clone(), false) {
-                Ok(sent) => return Ok(QuestionDelivery::Delivered(sent.message)),
+                Ok(sent) => return Ok(delivery_from_sent(sent)),
                 Err(e) if e.is::<send::WaitsOnItsUser>() => break,
                 Err(e) => return Err(format!("{said} What was sent wasn't delivered: {}", words(e))),
             }
@@ -190,7 +211,9 @@ fn try_answer_question_from_side(engine: &Handle, c: &Call, key: &str, text: &st
             }
         },
         hosted_accepts_message,
-        |target, pending_id, raw, formatted, sender| answer_question_with_message(engine, c, target, pending_id, raw, formatted, sender, false),
+        |target, pending_id, expected_instance, raw, formatted, sender| {
+            answer_question_with_message(engine, c, target, pending_id, expected_instance, raw, formatted, sender, false)
+        },
     )
 }
 
@@ -205,7 +228,7 @@ pub(crate) fn answer_question_from_side_with(
     intended_pending: Option<&str>,
     read_pending: impl FnOnce(&str, &crate::model::Session) -> Result<Option<(api::Pending, String)>, String>,
     accepts_message: impl FnOnce(&str, &str) -> bool,
-    deliver: impl FnOnce(&str, &str, &str, &str, send::Sender) -> Result<QuestionDelivery, String>,
+    deliver: impl FnOnce(&str, &str, Option<i64>, &str, &str, send::Sender) -> Result<QuestionDelivery, String>,
 ) -> Result<Option<send::Sent>, String> {
     if !matches!(sender, send::Sender::Side(_)) {
         return Ok(None);
@@ -228,16 +251,17 @@ pub(crate) fn answer_question_from_side_with(
         return Ok(None);
     }
     let formatted = send::format_for_question(board, text, sender);
-    let outcome = deliver(&target, &p.id, text, &formatted, sender.clone())?;
-    let mut msg = match outcome {
-        QuestionDelivery::Delivered(_) => format!("Sent to {}, answering its open question.", send::quoted(&s.title)),
-        QuestionDelivery::StillHeld => format!("Declined the open question on {}; your message is held and will be sent once it clears.", send::quoted(&s.title)),
+    let outcome = deliver(&target, &p.id, p.instance, text, &formatted, sender.clone())?;
+    let mut sent = match outcome {
+        QuestionDelivery::Delivered(_) => send::sent(format!("Sent to {}, answering its open question.", send::quoted(&s.title))),
+        QuestionDelivery::Uncertain(s) => s,
+        QuestionDelivery::StillHeld => send::sent(format!("Declined the open question on {}; your message is held and will be sent once it clears.", send::quoted(&s.title))),
         QuestionDelivery::Stale => return Ok(None),
     };
     if let Some(note) = move_note {
-        msg.push_str(&note);
+        sent.message.push_str(&note);
     }
-    Ok(Some(send::sent(msg)))
+    Ok(Some(sent))
 }
 
 /// Discards a message held in Codealong's outbox for `key` (`api::SESSION_DISCARD_HELD`).
@@ -251,30 +275,38 @@ pub(super) fn discard_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     }
 }
 
-/// Answers an open question (`pending_id`) on `key` with a message held in Codealong's outbox
-/// (`held_id`), atomically removing it from the outbox on immediate delivery or releasing the
-/// claim if the harness hasn't cleared yet (`api::SESSION_USE_HELD`).
+/// Answers an open question (`pending_id`, bound to `pending_instance` when present) on `key` with
+/// a message held in Codealong's outbox (`held_id`), atomically removing it from the outbox on
+/// immediate delivery or releasing the claim if the harness hasn't cleared yet
+/// (`api::SESSION_USE_HELD`).
 pub(super) fn use_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
     let p: params::UseHeld = c.read()?;
     let pending = pending_of(engine, key)?;
-    let Some(pending) = pending.filter(|q| q.id == p.pending_id) else {
+    let Some(pending) = pending.filter(|q| q.id == p.pending_id && p.pending_instance.is_none_or(|inst| q.instance == Some(inst))) else {
         return Err("It isn't waiting on that question any more.".into());
     };
     if !is_answerable_question(&pending) || !hosted_accepts_message(key, &p.pending_id) {
         return Err("That prompt isn't a question that can be answered with a held message.".into());
     }
+    let expected_instance = p.pending_instance.or(pending.instance);
     let Some(held) = crate::outbox::claim(key, &p.held_id).map_err(words)? else {
         return Err("That held message was already sent or discarded.".into());
     };
     let sender = held.sender();
     let formatted = send::format_for_question(&engine.board(), &held.text, &sender);
-    match answer_question_with_message(engine, c, key, &p.pending_id, &held.text, &formatted, sender, true) {
+    match answer_question_with_message(engine, c, key, &p.pending_id, expected_instance, &held.text, &formatted, sender, true) {
         Ok(QuestionDelivery::Delivered(_)) => {
             let _ = crate::outbox::finish_claim(engine, &p.held_id, true);
             forget_suggested(engine, c.from, key);
             note_talking(engine, c, key);
             Ok(json!("Answered with the held message."))
+        }
+        Ok(QuestionDelivery::Uncertain(sent)) => {
+            let _ = crate::outbox::finish_claim(engine, &p.held_id, true);
+            forget_suggested(engine, c.from, key);
+            note_talking(engine, c, key);
+            Ok(json!(sent.message))
         }
         Ok(QuestionDelivery::StillHeld) => {
             let release = crate::outbox::finish_claim(engine, &p.held_id, false);

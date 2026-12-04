@@ -67,6 +67,7 @@ describe('held outbox messages on pending cards', () => {
       label: 'Asks you · Rollout plan',
       input: null,
       cannot: null,
+      instance: 9001,
       questions: [question],
       held: [heldMsg()],
     };
@@ -88,7 +89,7 @@ describe('held outbox messages on pending cards', () => {
     await settle();
 
     const call = engine.calls.filter((c) => c.cmd === 'session_use_held').at(-1);
-    expect(call?.args).toEqual({ key: 'claude:claude:northwind', pendingId: 'ask-42', heldId: 'h-1' });
+    expect(call?.args).toEqual({ key: 'claude:claude:northwind', pendingId: 'ask-42', heldId: 'h-1', pendingInstance: 9001 });
     expect(host.querySelector('.ca-composer.is-questions')).toBeNull();
     unmount();
   });

@@ -108,7 +108,7 @@ export interface ServerCommands {
   session_task_stop: { args: { key: string; id: string }; result: string };
   session_tokens: { args: { key: string }; result: SessionSpent };
   session_unqueue: { args: { key: string; id: string }; result: Unqueued };
-  session_use_held: { args: { key: string; pendingId: string; heldId: string }; result: string };
+  session_use_held: { args: { key: string; pendingId: string; heldId: string; pendingInstance?: number | null }; result: string };
   session_way: { args: { key: string }; result: Way | null };
   set_decision_key: { args: { provider: string; key: string }; result: void };
   set_device_color: { args: { key: string; color?: string | null }; result: void };

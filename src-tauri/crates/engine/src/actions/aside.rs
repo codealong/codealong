@@ -57,19 +57,18 @@ pub(super) enum AsideAnswer {
 }
 
 /// Answers an async aside question (`id`) with a message from a side conversation or held outbox
-/// entry (`formatted` carries its sender byline for both `acp::steer` and the `acp::send_as`
-/// fallback when the live turn has already settled).
+/// entry (`formatted` carries its sender byline for both `acp::steer` and the live-only
+/// `acp::send_live` fallback when the live turn has already settled).
 pub(super) fn answer_saying(engine: &Handle, key: &str, id: &str, formatted: &str, sender: &send::Sender) -> Result<AsideAnswer, String> {
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    let cwd = board.session(key).map(|(l, _)| std::path::PathBuf::from(&l.path));
     answer_saying_with(
         acp::pending(key).is_some(),
         || harness::adapter(s.harness).aside_reply(&harness::Ctx { account: &account }, s, id, None),
         || acp::is_live(key),
         formatted,
         |text| acp::steer(key, text).map_err(words),
-        |text| acp::send_as(&account, key, text, cwd.as_deref(), acp::QueueAuthor::from_sender(sender)).map(|sent| sent.message).map_err(words),
+        |text| acp::send_live(key, text, acp::QueueAuthor::from_sender(sender)).map(|opt| opt.map(|sent| sent.message)).map_err(words),
     )
 }
 
@@ -79,25 +78,25 @@ fn answer_saying_with(
     is_live: impl FnOnce() -> bool,
     formatted: &str,
     steer: impl FnOnce(&str) -> Result<Option<String>, String>,
-    send_live: impl FnOnce(&str) -> Result<String, String>,
+    send_live: impl FnOnce(&str) -> Result<Option<String>, String>,
 ) -> Result<AsideAnswer, String> {
-    if has_blocking_pending {
-        return Ok(AsideAnswer::NotAside);
-    }
     match check_aside() {
         None => return Ok(AsideAnswer::NotAside),
         Some(Err(_)) => return Ok(AsideAnswer::Stale),
+        Some(Ok(_)) if has_blocking_pending => return Ok(AsideAnswer::Stale),
         Some(Ok(_)) => {}
     }
     if !is_live() {
         return Ok(AsideAnswer::Stopped);
     }
     let expanded = crate::attachments::expand(formatted, crate::attachments::Style::Path);
-    let said = match steer(&expanded)? {
-        Some(said) => said,
-        None => send_live(&expanded)?,
-    };
-    Ok(AsideAnswer::Delivered(said))
+    if let Some(said) = steer(&expanded)? {
+        return Ok(AsideAnswer::Delivered(said));
+    }
+    match send_live(&expanded)? {
+        Some(said) => Ok(AsideAnswer::Delivered(said)),
+        None => Ok(AsideAnswer::Stopped),
+    }
 }
 
 #[cfg(test)]
@@ -105,10 +104,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stale_aside_question_does_not_steer_or_send() {
+    fn stale_or_displaced_aside_question_does_not_steer_or_send() {
         let mut steered = false;
         let mut sent = false;
-        // Question A was replaced by question B between initial lookup and delivery:
+        // Case 1: question A was replaced by question B between initial lookup and delivery:
         // `Codex::aside_reply` returns `Some(Err("It isn't asking that any more."))`.
         let out = answer_saying_with(
             false,
@@ -121,17 +120,38 @@ mod tests {
             },
             |_| {
                 sent = true;
-                Ok("Sent.".into())
+                Ok(Some("Sent.".into()))
             },
         )
         .unwrap();
         assert_eq!(out, AsideAnswer::Stale);
         assert!(!steered && !sent, "stale aside question must neither steer nor send");
+
+        // Case 2: a blocking ACP permission arrived after the side reply matched an async
+        // question -> must return `Stale` (not `NotAside`), so the permission stays open and the
+        // side message falls through to the outbox instead of failing on the ACP form path.
+        let displaced = answer_saying_with(
+            true,
+            || Some(Ok("decline".into())),
+            || true,
+            "Answer for A",
+            |_| {
+                steered = true;
+                Ok(Some("Steered.".into()))
+            },
+            |_| {
+                sent = true;
+                Ok(Some("Sent.".into()))
+            },
+        )
+        .unwrap();
+        assert_eq!(displaced, AsideAnswer::Stale);
+        assert!(!steered && !sent, "displaced aside must neither steer nor send");
     }
 
     #[test]
     fn stopped_hosted_adapter_is_not_reloaded_while_live_settled_turn_sends() {
-        // Case 1: hosted adapter exited while side copy answered -> must stay stopped.
+        // Case 1: hosted adapter already exited before check -> must stay stopped.
         let mut steered = false;
         let mut sent = false;
         let stopped = answer_saying_with(
@@ -145,14 +165,27 @@ mod tests {
             },
             |_| {
                 sent = true;
-                Ok("Reloaded!".into())
+                Ok(Some("Reloaded!".into()))
             },
         )
         .unwrap();
         assert_eq!(stopped, AsideAnswer::Stopped);
         assert!(!steered && !sent, "exited hosted adapter must not be reloaded or sent to");
 
-        // Case 2: hosted adapter is still live, turn just settled (`steer` returns `None`) -> sends.
+        // Case 2: hosted adapter exits BETWEEN initial `is_live` check and `send_live` fallback
+        // (`steer` returns `None`, `send_live` sees no writable loaded adapter and returns `None`).
+        let exited_mid_fallback = answer_saying_with(
+            false,
+            || Some(Ok("decline".into())),
+            || true,
+            "Answer for A",
+            |_| Ok(None),
+            |_| Ok(None),
+        )
+        .unwrap();
+        assert_eq!(exited_mid_fallback, AsideAnswer::Stopped);
+
+        // Case 3: hosted adapter is still live, turn just settled (`steer` returns `None`) -> sends.
         let mut sent_text = None;
         let settled = answer_saying_with(
             false,
@@ -162,7 +195,7 @@ mod tests {
             |_| Ok(None),
             |text| {
                 sent_text = Some(text.to_string());
-                Ok("Delivered on settled turn.".into())
+                Ok(Some("Delivered on settled turn.".into()))
             },
         )
         .unwrap();

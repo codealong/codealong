@@ -41,7 +41,7 @@ mod release;
 mod remember;
 mod start_mode;
 mod steer;
-pub use forms::{accepts_saying, answer_saying};
+pub use forms::{accepts_saying, answer_saying, answer_saying_instance, SayingOutcome};
 pub use handover::{any_running, hand_over, hand_over_pauses, take_over, take_over_pauses, take_over_recovered_queues, Handed, HandedPause, HandedRecoveredQueue};
 use handover::{retire_all_stale, retire_if_stale, AgentLease};
 pub(crate) use install::package_program;
@@ -57,12 +57,12 @@ use options::{apply_queued_switch, current_option, offered_option, set_config, s
 #[cfg(test)]
 use options::can_set_model;
 pub use permissions::{answer, answer_form, form_instance, pending};
-use permissions::{on_form, on_permission, on_withdrawn, reply_to, Permission};
+use permissions::{on_form, on_permission, on_withdrawn, reply_to_instance, Permission};
 #[cfg(test)]
 use permissions::{offered, pending_of, pick, Offered, PLAN};
 pub use queue::{ack_returned, glance as glance_batched, unqueue, QueueAuthor};
 use queue::{flush_queued, HeldPrompt};
-pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, is_live, release};
+pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, is_live, release, send_live};
 pub(crate) use release::KeepWorktree;
 #[cfg(test)]
 pub(crate) use release::with_held_running_for_test;
@@ -8240,8 +8240,18 @@ done"#,
         let inst2 = form_instance(&key, "form-1").expect("second form instance");
         assert_ne!(inst1, inst2, "reused JSON-RPC id across connections must yield a distinct instance");
 
+        // Answering with the stale instance `inst1` under the reply lock must return `Stale` and
+        // leave the second `form-1` (`inst2`) untouched.
+        assert_eq!(answer_saying_instance(&key, "form-1", Some(inst1), "Old answer for Q1").unwrap(), SayingOutcome::Stale);
+        assert_eq!(form_instance(&key, "form-1"), Some(inst2), "second form-1 must remain open after stale reply");
+        // Answering with the matching instance `inst2` succeeds.
+        assert!(matches!(answer_saying_instance(&key, "form-1", Some(inst2), "Answer for Q2").unwrap(), SayingOutcome::Answered(_)));
+
         cancel(&key).unwrap();
         wait_until("second adapter exit", 10, || !state().agents.contains_key(account));
+        // After the adapter exits, `send_live` returns `Ok(None)` without spawning/reloading.
+        assert!(send_live(&key, "Late aside reply", Some(QueueAuthor::Agent)).unwrap().is_none());
+        assert!(!state().agents.contains_key(account));
         state().sessions.remove(&key);
         let _ = std::fs::remove_dir_all(&dir1);
         let _ = std::fs::remove_dir_all(&dir2);
