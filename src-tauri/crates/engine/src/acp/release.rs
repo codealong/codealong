@@ -40,6 +40,13 @@ pub(super) fn harness_of(key: &str) -> Option<Harness> {
     key.split(':').next().and_then(crate::harness::named).map(|a| a.harness())
 }
 
+/// Whether the hosted session `key` currently has a live, loaded adapter process (rather than
+/// being stopped/unloaded after an adapter exit or server restart).
+pub fn is_live(key: &str) -> bool {
+    let st = state();
+    st.sessions.get(key).is_some_and(|h| h.loaded && !h.deleting && st.agents.contains_key(&h.account))
+}
+
 /// Whether `key` is held by an alive ACP adapter whose `session/close` frees its per-session
 /// worker without keeping an on-disk lock (`agy acp --process-per-session`, `claude-agent-acp`).
 pub fn can_close(key: &str, harness: Harness) -> bool {

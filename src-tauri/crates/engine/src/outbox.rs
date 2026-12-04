@@ -171,7 +171,7 @@ impl Outbox {
         let (attempted, kept): (Vec<Held>, Vec<Held>) = held.into_iter().partition(|h| h.attempted);
         let mut out = Outbox { held: kept, ..Outbox::default() };
         for h in &attempted {
-            out.dropped(h, "it was already being sent when the previous server stopped or couldn't save, so Codealong didn't send it a second time", now);
+            out.dropped_uncertain(h, now);
         }
         out
     }
@@ -270,6 +270,25 @@ impl Outbox {
         let (By::Agent, Some(from)) = (&h.by, &h.from) else { return };
         let said = crate::util::clip(&h.text, 300);
         let text = format!("Your message to {to} ({}), sent {ago} while it waited on its user to answer a prompt, wasn't sent: {why}. It began: “{said}”", h.to);
+        self.held.push(Held { id: next_id(now), to: from.clone(), title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false });
+    }
+
+    /// Like `dropped`, for a message already marked `attempted` when a previous server stopped or
+    /// couldn't save: delivery is uncertain (it may already have reached the recipient), so both
+    /// the notice and the sending agent are told to check the recipient before resending.
+    fn dropped_uncertain(&mut self, h: &Held, now: i64) {
+        let to = if h.title.trim().is_empty() { format!("the session {}", h.to) } else { quoted(&h.title) };
+        let ago = crate::util::ago_words(h.at, now);
+        eprintln!("Codealong didn't resend an already-attempted message held for {} since {}.", h.to, h.at);
+        self.dropped.push(format!(
+            "A message for {to}, held from {ago}, was already being sent when the previous server stopped or couldn't save; Codealong didn't resend it. Check {to} before resending."
+        ));
+        let (By::Agent, Some(from)) = (&h.by, &h.from) else { return };
+        let said = crate::util::clip(&h.text, 300);
+        let text = format!(
+            "Your message to {to} ({}), sent {ago}, was already being sent when Codealong stopped or couldn't save, so delivery is uncertain and Codealong didn't send it a second time. Check {to} before resending. It began: “{said}”",
+            h.to
+        );
         self.held.push(Held { id: next_id(now), to: from.clone(), title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0, attempted: false });
     }
 
@@ -560,22 +579,40 @@ pub fn claim(key: &str, id: &str) -> Result<Option<Held>> {
 }
 
 /// Completes a claimed held-message delivery, persisting the removal or restored state and
-/// surfacing cleanup persistence failure as a `Trouble::HeldMessages` notice.
-pub fn finish_claim(engine: &Handle, id: &str, remove: bool) {
+/// surfacing cleanup persistence failure as both a `Trouble::HeldMessages` notice and an `Err`.
+pub fn finish_claim(engine: &Handle, id: &str, remove: bool) -> std::result::Result<(), String> {
     if !RUNS.load(Ordering::SeqCst) {
-        return;
+        return Ok(());
     }
-    let (removed, save_err) = {
+    let result = {
         let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
-        let removed = out.finish_claim(id, remove);
-        let save_err = save(&out).err().map(|e| format!("Couldn't update held-messages.json after delivering a held message: {e:#}"));
-        (removed, save_err)
+        finish_claim_with(&mut out, id, remove, save)
     };
-    if let Some(why) = save_err {
-        engine.went(Trouble::HeldMessages, Err(why));
+    match result {
+        Ok(removed) => {
+            if removed {
+                engine.hosted_changed();
+            }
+            Ok(())
+        }
+        Err((removed, why)) => {
+            engine.went(Trouble::HeldMessages, Err(why.clone()));
+            if removed {
+                engine.hosted_changed();
+            }
+            Err(why)
+        }
     }
-    if removed {
-        engine.hosted_changed();
+}
+
+fn finish_claim_with(out: &mut Outbox, id: &str, remove: bool, save_fn: impl FnOnce(&Outbox) -> Result<()>) -> std::result::Result<bool, (bool, String)> {
+    let removed = out.finish_claim(id, remove);
+    match save_fn(out) {
+        Ok(()) => Ok(removed),
+        Err(e) => {
+            let action = if remove { "delivering" } else { "requeueing" };
+            Err((removed, format!("Couldn't update held-messages.json after {action} a held message: {e:#}")))
+        }
     }
 }
 
@@ -598,10 +635,25 @@ fn report(engine: &Handle, out: &mut Outbox, sent: bool) {
     }
 }
 
+/// Whether `send_or_hold_outcome` delivered the message immediately or held it in the outbox.
+#[derive(Debug)]
+pub enum SendOutcome {
+    Sent(Sent),
+    Held(Sent),
+}
+
 /// Sends `text` to the session `key` as send.rs `send_here` does, and where it waits on its user
 /// to answer a prompt, holds a message from an agent or a side conversation to send once it
 /// doesn't (`Outbox`), in a server that sends it then. The answer says it's held.
 pub fn send_or_hold(engine: &Handle, key: &str, text: &str, sender: Sender, now: bool) -> Result<Sent> {
+    match send_or_hold_outcome(engine, key, text, sender, now)? {
+        SendOutcome::Sent(s) | SendOutcome::Held(s) => Ok(s),
+    }
+}
+
+/// Like `send_or_hold`, preserving whether the message went immediately (`SendOutcome::Sent`) or
+/// was held in the outbox (`SendOutcome::Held`).
+pub fn send_or_hold_outcome(engine: &Handle, key: &str, text: &str, sender: Sender, now: bool) -> Result<SendOutcome> {
     let fyi = sender.is_fyi();
     let (by, from) = match &sender {
         Sender::Agent(from) | Sender::AgentFyi(from) => (Some(By::Agent), from.clone()),
@@ -609,8 +661,12 @@ pub fn send_or_hold(engine: &Handle, key: &str, text: &str, sender: Sender, now:
         _ => (None, None),
     };
     let sent = send::send_here(engine, key, text, sender, now);
-    let (Some(by), true, Err(e)) = (by, RUNS.load(Ordering::SeqCst), &sent) else { return sent };
-    let Some(waits) = e.downcast_ref::<WaitsOnItsUser>() else { return sent };
+    let (Some(by), true, Err(e)) = (by, RUNS.load(Ordering::SeqCst), &sent) else {
+        return sent.map(SendOutcome::Sent);
+    };
+    let Some(waits) = e.downcast_ref::<WaitsOnItsUser>() else {
+        return sent.map(SendOutcome::Sent);
+    };
     let title = waits.title.clone();
     let to = if waits.to.is_empty() { key.to_string() } else { waits.to.clone() };
     let at = crate::util::now_ms();
@@ -632,7 +688,7 @@ pub fn send_or_hold(engine: &Handle, key: &str, text: &str, sender: Sender, now:
     if holding == Holding::Held {
         engine.hosted_changed();
     }
-    Ok(send::sent(held_words(&title, holding, told)?))
+    Ok(SendOutcome::Held(send::sent(held_words(&title, holding, told)?)))
 }
 
 /// Whether the sender is a session that Codealong can tell if a held message is dropped (`By::Agent`
@@ -711,29 +767,70 @@ pub(crate) fn send_due_on(outbox_lock: &Mutex<Outbox>, engine: &Handle, board: &
 /// Sends each held message as it would have gone, and notes how it went. Once one for a session
 /// doesn't go, the ones after it are held on as they were, so none goes ahead of it.
 fn send_now(engine: &Handle, due: Vec<Held>) {
+    let sent_any = send_due_with(
+        outbox(),
+        due,
+        crate::util::now_ms,
+        save,
+        |h, text| {
+            // One that falls over counts as failed, so it isn't left as being sent for good.
+            let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| send::send_here(engine, &h.to, text, h.sender(), h.now)));
+            match went {
+                Ok(Ok(_)) => Went::Sent,
+                Ok(Err(e)) if e.is::<WaitsOnItsUser>() => Went::Waits,
+                Ok(Err(e)) => Went::Failed(format!("{e:#}")),
+                Err(_) => Went::Failed("sending it stopped partway".into()),
+            }
+        },
+    );
+    let changed = {
+        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
+        let had_dropped = !out.dropped.is_empty();
+        report(engine, &mut out, sent_any);
+        sent_any || had_dropped
+    };
+    if changed {
+        engine.hosted_changed();
+    }
+}
+
+/// Core batch sender for `send_now`: requires each entry to still be present in `store` (skipping
+/// any dropped concurrently, e.g. by a permission-escalating move) and requires persisting
+/// `attempted: true` to succeed before calling `deliver`.
+fn send_due_with(
+    store: &Mutex<Outbox>,
+    due: Vec<Held>,
+    now_fn: impl Fn() -> i64,
+    save_fn: impl Fn(&Outbox) -> Result<()>,
+    mut deliver: impl FnMut(&Held, &str) -> Went,
+) -> bool {
     let mut stopped: HashSet<String> = HashSet::new();
     let mut sent_any = false;
     for h in due {
         if stopped.contains(&h.to) {
-            outbox().lock().unwrap_or_else(|e| e.into_inner()).went(&h.id, Went::Waits, crate::util::now_ms());
+            store.lock().unwrap_or_else(|e| e.into_inner()).went(&h.id, Went::Waits, now_fn());
             continue;
         }
-        {
-            let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
-            if out.mark_attempted(&h.id) {
-                let _ = save(&out);
+        let prepared = {
+            let mut out = store.lock().unwrap_or_else(|e| e.into_inner());
+            if !out.mark_attempted(&h.id) {
+                out.sending.remove(&h.id);
+                false
+            } else if let Err(e) = save_fn(&out) {
+                out.went(&h.id, Went::Waits, now_fn());
+                out.dropped.push(format!("Couldn't save held-messages.json before sending a held message: {e:#}."));
+                stopped.insert(h.to.clone());
+                false
+            } else {
+                true
             }
-        }
-        let now = crate::util::now_ms();
-        let text = h.text_at(now);
-        // One that falls over counts as failed, so it isn't left as being sent for good.
-        let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| send::send_here(engine, &h.to, &text, h.sender(), h.now)));
-        let went = match went {
-            Ok(Ok(_)) => Went::Sent,
-            Ok(Err(e)) if e.is::<WaitsOnItsUser>() => Went::Waits,
-            Ok(Err(e)) => Went::Failed(format!("{e:#}")),
-            Err(_) => Went::Failed("sending it stopped partway".into()),
         };
+        if !prepared {
+            continue;
+        }
+        let now = now_fn();
+        let text = h.text_at(now);
+        let went = deliver(&h, &text);
         match &went {
             Went::Sent => eprintln!("Sent {} the message held for it since {}.", h.to, h.at),
             Went::Failed(why) => eprintln!("Couldn't send {} the message held for it: {why}", h.to),
@@ -744,21 +841,13 @@ fn send_now(engine: &Handle, due: Vec<Held>) {
         } else {
             stopped.insert(h.to.clone());
         }
-        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
-        out.went(&h.id, went, crate::util::now_ms());
-        if let Err(e) = save(&out) {
+        let mut out = store.lock().unwrap_or_else(|e| e.into_inner());
+        out.went(&h.id, went, now_fn());
+        if let Err(e) = save_fn(&out) {
             out.dropped.push(format!("Couldn't update held-messages.json after handling a held message: {e:#}."));
         }
     }
-    let changed = {
-        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
-        let had_dropped = !out.dropped.is_empty();
-        report(engine, &mut out, sent_any);
-        sent_any || had_dropped
-    };
-    if changed {
-        engine.hosted_changed();
-    }
+    sent_any
 }
 
 #[cfg(test)]
@@ -1070,11 +1159,84 @@ mod tests {
         let mut recovered = Outbox::new_at(persisted, NOW + 10_000);
         let dropped = recovered.take_dropped();
         assert_eq!(dropped.len(), 1);
-        assert!(dropped[0].contains("already being sent"), "{dropped:?}");
-        // Only the unattempted queued entry remains deliverable for `TO` (plus the Codealong notice
-        // to `FROM`).
+        assert!(dropped[0].contains("already being sent") && dropped[0].contains("Check"), "{dropped:?}");
+        assert!(!dropped[0].contains("wasn't sent"), "uncertain recovery must not claim it wasn't sent: {dropped:?}");
+        // Notice queued to the sending agent tells it delivery is uncertain and to check before resending.
+        let notice = recovered.held.iter().find(|h| h.to == FROM && h.by == By::Codealong).expect("expected notice to sender");
+        assert!(notice.text.contains("delivery is uncertain") && notice.text.contains("Check"), "{}", notice.text);
+        assert!(!notice.text.contains("wasn't sent"), "{}", notice.text);
+        // Only the unattempted queued entry remains deliverable for `TO`.
         let idle = board(vec![session(TO, Status::Idle), session(FROM, Status::Idle)]);
         let to_due: Vec<String> = recovered.due(&idle, NOW + 10_000).into_iter().filter(|h| h.to == TO).map(|h| h.text).collect();
         assert_eq!(to_due, vec!["still queued"]);
+    }
+
+    #[test]
+    fn send_due_skips_dropped_entries_and_aborts_on_failed_pre_send_save() {
+        let idle = board(vec![session(TO, Status::Idle)]);
+
+        // Case 1: entry is dropped concurrently (e.g. by permission-escalating `follow`) before
+        // `send_due_with` starts delivering it -> sender must never be called.
+        let mut out = Outbox::default();
+        assert_eq!(out.hold(held("untrusted pre-move", NOW)), Holding::Held);
+        let due = out.due(&idle, NOW + 1_000);
+        assert_eq!(due.len(), 1);
+        assert!(out.follow(TO, "claude:bypass:copy", true, NOW + 1_500));
+        let store = Mutex::new(out);
+        let mut called = 0usize;
+        let sent_any = send_due_with(&store, due, || NOW + 2_000, |_| Ok(()), |_, _| {
+            called += 1;
+            Went::Sent
+        });
+        assert!(!sent_any);
+        assert_eq!(called, 0, "dropped entry must never be sent");
+        assert!(store.lock().unwrap().sending.is_empty());
+
+        // Case 2: pre-send save of `attempted: true` fails -> sender must never be called,
+        // `attempted` and `sending` roll back, and a notice is recorded.
+        let mut out2 = Outbox::default();
+        assert_eq!(out2.hold(held("needs durable attempt", NOW)), Holding::Held);
+        let due2 = out2.due(&idle, NOW + 1_000);
+        let store2 = Mutex::new(out2);
+        let mut called2 = 0usize;
+        let sent_any2 = send_due_with(
+            &store2,
+            due2,
+            || NOW + 2_000,
+            |_| anyhow::bail!("disk full"),
+            |_, _| {
+                called2 += 1;
+                Went::Sent
+            },
+        );
+        assert!(!sent_any2);
+        assert_eq!(called2, 0, "failed pre-send save must block delivery");
+        let guard2 = store2.lock().unwrap();
+        assert!(guard2.sending.is_empty());
+        assert!(!guard2.held[0].attempted, "attempted must roll back when pre-send save fails");
+        assert!(guard2.dropped.iter().any(|d| d.contains("disk full")), "{:?}", guard2.dropped);
+    }
+
+    #[test]
+    fn failed_release_save_returns_error_and_disk_reload_treats_it_as_uncertain() {
+        let mut out = Outbox::default();
+        assert_eq!(out.hold(held("timed out claim", NOW)), Holding::Held);
+        let claimed = out.claim(TO, "timed out claim@1800000000000").unwrap();
+        // Disk snapshot taken when claim succeeded (`attempted: true`).
+        let on_disk: Vec<Held> = serde_json::from_str(&serde_json::to_string(&out.held).unwrap()).unwrap();
+        assert!(claimed.attempted && on_disk[0].attempted);
+
+        // Releasing the claim fails to persist to disk.
+        let err = finish_claim_with(&mut out, &claimed.id, false, |_| anyhow::bail!("read-only fs")).unwrap_err();
+        assert!(!err.0);
+        assert!(err.1.contains("requeueing") && err.1.contains("read-only fs"), "{}", err.1);
+
+        // A restart reading the stale disk snapshot sees `attempted: true` and drops it with an
+        // uncertain-delivery notice instead of silently replaying.
+        let mut reloaded = Outbox::new_at(on_disk, NOW + 5_000);
+        assert!(reloaded.held.iter().all(|h| h.to != TO));
+        let notices = reloaded.take_dropped();
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("Check"), "{notices:?}");
     }
 }

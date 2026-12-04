@@ -155,14 +155,17 @@
           check('Use as answer calls session_use_held with both ids', used.pendingId === 'ask-held-1' && used.heldId === 'h-1', JSON.stringify(used));
           // Switch to the approval card with 12 held messages and verify the strip scrolls
           // without pushing the Allow/Deny footer out of the viewport.
-          if (!dense || !rowOf(dense)) return;
-          var r2 = rowOf(dense);
-          r2.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-          r2.click();
-          return until(function () {
-            var ab = approvalBox();
-            return ab && ab.querySelectorAll('.ca-held-item').length === 12;
-          }, 5000).then(function () {
+          check('fixture found a second session for dense held-messages layout check', !!dense);
+          if (!dense) return;
+          return until(function () { return rowOf(dense); }, 5000).then(function () {
+            var r2 = rowOf(dense);
+            r2.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            r2.click();
+            return until(function () {
+              var ab = approvalBox();
+              return ab && ab.querySelectorAll('.ca-held-item').length === 12;
+            }, 5000);
+          }).then(function () {
             var ab = approvalBox();
             var strip = ab.querySelector('.ca-held');
             var foot = ab.querySelector('.ca-composer-foot');

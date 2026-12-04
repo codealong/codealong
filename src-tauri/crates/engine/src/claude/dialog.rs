@@ -371,6 +371,7 @@ pub fn pending(ctx: &Ctx, s: &Session) -> Option<Pending> {
         exiting: false,
         dialog: true,
         move_to: None,
+        no_message_answer: false,
         held: Vec::new(),
     })
 }

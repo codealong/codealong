@@ -314,7 +314,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
         call={pending.id}
         questions={pending.questions}
         held={heldList}
-        onUseHeld={pending.exiting || pending.dialog || pending.questions.some((q) => q.form?.choicesOnly || q.form?.secret || q.form?.hint) ? undefined : answerWithHeld}
+        onUseHeld={pending.exiting || pending.dialog || pending.noMessageAnswer || pending.questions.some((q) => q.form?.choicesOnly || q.form?.secret || q.form?.hint) ? undefined : answerWithHeld}
         onDiscardHeld={discardHeld}
         keys={keys}
         busy={busy}

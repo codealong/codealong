@@ -331,7 +331,11 @@ pub(super) fn side_ask(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Side = c.read()?;
     let key = c.session()?;
     let asked_at = now_ms();
-    let pending_id = super::prompts::pending_of(engine, key).ok().flatten().filter(super::prompts::is_answerable_question).map(|p| p.id);
+    let pending_id = super::prompts::pending_of(engine, key)
+        .ok()
+        .flatten()
+        .filter(super::prompts::is_answerable_question)
+        .map(|p| super::prompts::pending_token(key, &p));
     let side = crate::side::ask(&engine.board(), &*cfg()?, key, &p.text, p.from.as_deref(), pending_id).map_err(words)?;
     // Seen as of the question, once its copy has it: its answer comes after that, however late
     // the engine takes the mark, and brings the session back (board.rs `apply_side_answer`). One

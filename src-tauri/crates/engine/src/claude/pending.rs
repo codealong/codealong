@@ -146,6 +146,7 @@ pub(super) fn app_pending(ctx: &crate::harness::Ctx, s: &crate::model::Session) 
         exiting: false,
         dialog: false,
         move_to: None,
+        no_message_answer: false,
         held: Vec::new(),
     })
 }
@@ -202,6 +203,7 @@ pub(super) fn held_pending(ctx: &crate::harness::Ctx, s: &crate::model::Session,
         exiting: false,
         dialog: false,
         move_to: None,
+        no_message_answer: false,
         held: Vec::new(),
     }
 }
@@ -331,6 +333,7 @@ pub(super) fn job_pending(a: &ClaudeCode, ctx: &crate::harness::Ctx, s: &crate::
         exiting: false,
         dialog: false,
         move_to: None,
+        no_message_answer: false,
         held: Vec::new(),
     })
 }

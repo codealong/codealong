@@ -56,13 +56,13 @@ pub use options::{switch, switch_mode, Switched};
 use options::{apply_queued_switch, current_option, offered_option, set_config, set_model, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
-pub use permissions::{answer, answer_form, pending};
+pub use permissions::{answer, answer_form, form_instance, pending};
 use permissions::{on_form, on_permission, on_withdrawn, reply_to, Permission};
 #[cfg(test)]
 use permissions::{offered, pending_of, pick, Offered, PLAN};
 pub use queue::{ack_returned, glance as glance_batched, unqueue, QueueAuthor};
 use queue::{flush_queued, HeldPrompt};
-pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, release};
+pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, is_live, release};
 pub(crate) use release::KeepWorktree;
 #[cfg(test)]
 pub(crate) use release::with_held_running_for_test;
@@ -8204,5 +8204,46 @@ done"#,
         // Human and Codealong sends still queue behind the running turn.
         assert!(matches!(send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::User), false, &mut None, None).unwrap(), Begin::Queue));
         assert!(matches!(send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::Codealong), false, &mut None, None).unwrap(), Begin::Queue));
+    }
+
+    #[test]
+    fn successive_acp_connections_reusing_form_rpc_id_get_distinct_instances() {
+        let dir1 = store::test_dir("acp-form-reuse-1");
+        let dir2 = store::test_dir("acp-form-reuse-2");
+        let script = |question: &str| {
+            let fields = format!(
+                r#""q1":{{"type":"string","title":"{question}","oneOf":[{{"const":"1","title":"Yes"}}]}},"q1_other":{{"type":"string","title":"Other"}}"#
+            );
+            format!(
+                r#"while IFS= read -r line; do case "$line" in *'"method":"initialize"'*) echo '{{"jsonrpc":"2.0","id":1,"result":{{}}}}'; echo '{{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":{{"sessionId":"s-reuse","toolCallId":"call-1","mode":"form","message":"The agent has 1 question.","requestedSchema":{{"type":"object","properties":{{{fields}}}}}}}}}';; *'"method":"session/cancel"'*) exit 0;; esac; done"#
+            )
+        };
+        let account = "test-form-instance-reuse";
+        let key = key_of(Harness::Codex, account, "s-reuse");
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-reuse".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
+
+        // Connection 1 sends JSON-RPC id 1 -> `form-1`.
+        let ag1 = stand_in(account, &script("First rollout question?"), &dir1);
+        ag1.initialize().unwrap();
+        wait_until("first form-1", 10, || pending(&key).is_some_and(|p| p.id == "form-1"));
+        let inst1 = form_instance(&key, "form-1").expect("first form instance");
+        assert!(is_live(&key));
+        cancel(&key).unwrap();
+        wait_until("first adapter exit", 10, || !state().agents.contains_key(account));
+        assert!(!is_live(&key));
+
+        // Connection 2 replaces connection 1 and also sends JSON-RPC id 1 -> `form-1`.
+        state().sessions.get_mut(&key).unwrap().loaded = true;
+        let ag2 = stand_in(account, &script("Second rollout question?"), &dir2);
+        ag2.initialize().unwrap();
+        wait_until("second form-1", 10, || pending(&key).is_some_and(|p| p.id == "form-1"));
+        let inst2 = form_instance(&key, "form-1").expect("second form instance");
+        assert_ne!(inst1, inst2, "reused JSON-RPC id across connections must yield a distinct instance");
+
+        cancel(&key).unwrap();
+        wait_until("second adapter exit", 10, || !state().agents.contains_key(account));
+        state().sessions.remove(&key);
+        let _ = std::fs::remove_dir_all(&dir1);
+        let _ = std::fs::remove_dir_all(&dir2);
     }
 }

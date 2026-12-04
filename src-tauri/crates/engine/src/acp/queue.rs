@@ -27,7 +27,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
-use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, queue_write_for_opts, queue_write_with_starting, write_queue, QueueWrite, SyncGuard, TurnMark};
+use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, queue_write_for_opts, queue_write_with_starting, try_note_queue_locked, write_queue, QueueWrite, SyncGuard, TurnMark};
 use super::{notify, release, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
@@ -348,6 +348,21 @@ pub(super) fn prepare_enqueue(
 /// overwritten with stale queued items. Returns `Ok(None)` if the session is no longer running
 /// or its queue changed underneath the write (caller retries against live state).
 pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>, held: Option<&HeldPrompt>) -> Result<Option<String>> {
+    enqueue_running_with(sync, key, text, author, held, write_queue, try_note_queue_locked)
+}
+
+/// Core implementation of `enqueue_running`, parameterized over the tentative `hosted.json` write
+/// and rollback hooks so ownership transfer to the outbox (`WaitsOnItsUser`) happens only after a
+/// checked rollback removes the tentative copy from `hosted.json`.
+fn enqueue_running_with(
+    sync: &SyncGuard,
+    key: &str,
+    text: String,
+    author: Option<QueueAuthor>,
+    held: Option<&HeldPrompt>,
+    write_fn: impl FnOnce(&SyncGuard, &str, &QueueWrite) -> Result<()>,
+    rollback_fn: impl FnOnce(&SyncGuard, &str) -> Result<()>,
+) -> Result<Option<String>> {
     let entry = held.cloned().unwrap_or_else(|| make_as(text, author));
     let new_pr_key = review_pr_key(&entry);
     let clear_steering = held.is_some();
@@ -370,7 +385,7 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
         prepare_enqueue_entry(&st, key, entry, HANDING_OVER.load(Ordering::SeqCst), clear_steering)?
     };
     if let Some(w) = write.as_ref() {
-        write_queue(sync, key, w)?;
+        write_fn(sync, key, w)?;
     }
     let committed = {
         let mut st = state();
@@ -391,7 +406,9 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
         }
         if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
             drop(st);
-            note_queue_locked(sync, key);
+            if let Err(e) = rollback_fn(sync, key) {
+                bail!("A prompt opened while queueing the message and Codealong couldn't roll back hosted.json ({e:#}); check the session before resending.");
+            }
             return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
         }
         if h.running && h.since == turn_id && h.queue_gen == expected_gen && !h.deleting && !h.adopting {
@@ -1897,5 +1914,75 @@ done
         assert!(lines[2].starts_with("PROMPT:") && lines[2].contains("Queued prompt after close"));
         drop(ag);
         q_cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn enqueue_running_transfers_to_outbox_only_after_checked_rollback_succeeds() {
+        let key = "claude:test-enqueue-rollback:s1";
+        let perm = || super::super::Permission {
+            rpc: serde_json::json!(1),
+            tool_call: "form-1".into(),
+            label: "Asks you".into(),
+            input: None,
+            options: Vec::new(),
+            plan: false,
+            answering: false,
+            asked_at: 2_000,
+            form: None,
+        };
+        let dir = crate::store::test_dir("acp-enqueue-rollback");
+        let hosted_path = dir.join("hosted.json");
+        let make_hosted = || Hosted {
+            account: "test-enqueue-rollback".into(),
+            id: "s1".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            running: true,
+            since: 1_000,
+            remembered: true,
+            remembered_file: Some(hosted_path.clone()),
+            ..Default::default()
+        };
+        let sync = lock_turn_sync();
+
+        // Case 1: permission arrives during the tentative write and rollback succeeds ->
+        // returns `WaitsOnItsUser` so ownership transfers cleanly to the outbox.
+        state().sessions.insert(key.into(), make_hosted());
+        let err_ok = enqueue_running_with(
+            &sync,
+            key,
+            "agent update".into(),
+            Some(QueueAuthor::Agent),
+            None,
+            |_, k, _| {
+                state().sessions.get_mut(k).unwrap().permissions.push(perm());
+                Ok(())
+            },
+            |_, _| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err_ok.is::<crate::send::WaitsOnItsUser>(), "checked rollback ok must transfer to outbox: {err_ok:#}");
+
+        // Case 2: permission arrives during the tentative write and rollback fails ->
+        // must NOT return `WaitsOnItsUser` (otherwise outbox would persist a second copy).
+        state().sessions.insert(key.into(), make_hosted());
+        let err_fail = enqueue_running_with(
+            &sync,
+            key,
+            "agent update".into(),
+            Some(QueueAuthor::Agent),
+            None,
+            |_, k, _| {
+                state().sessions.get_mut(k).unwrap().permissions.push(perm());
+                Ok(())
+            },
+            |_, _| anyhow::bail!("disk full"),
+        )
+        .unwrap_err();
+        assert!(!err_fail.is::<crate::send::WaitsOnItsUser>(), "failed rollback must not transfer ownership to outbox: {err_fail:#}");
+        assert!(err_fail.to_string().contains("roll back") && err_fail.to_string().contains("disk full"), "{err_fail:#}");
+
+        state().sessions.remove(key);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
