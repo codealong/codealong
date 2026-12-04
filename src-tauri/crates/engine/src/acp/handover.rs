@@ -7774,18 +7774,7 @@ done
         )
         .unwrap();
 
-        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sleep"));
-        crate::os::procs::own_group(&mut cmd);
-        cmd.arg("30");
-        let child = cmd.spawn().unwrap();
-        let pid = child.id();
-        std::mem::forget(child);
-
-        let hold = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let trace = Arc::new(Mutex::new(Vec::new()));
-        let ct = crate::procs::ChildTree::snapshot(pid, true).with_label(acct).with_reap_gate(hold, trace);
-        crate::procs::set_hold_orphan_reaper_for(acct, true);
-        assert_eq!(crate::procs::ChildTree::terminate_all_within(vec![ct], Duration::from_millis(40)), vec![crate::procs::CleanupOutcome::Pending]);
+        crate::procs::record_unverifiable_cleanup(acct);
         assert!(recovered::is_cleanup_blocked(acct));
 
         let cold = super::super::remember::load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
@@ -7805,10 +7794,10 @@ done
         assert!(pending_idle_dispatch_keys(|a| a == acct).is_empty(), "WaitingCleanup is not yet WaitingInit");
         assert!(has_active_idle_dispatch(&key), "WaitingCleanup entry stays registered and discoverable");
 
-        // Cleanup settles BEFORE `flush_deferred_idle_dispatches` runs (simulating settlement before
-        // `acp::init` installs `set_on_cleanup_settled`).
-        crate::procs::set_hold_orphan_reaper_for(acct, false);
-        super::super::tests::wait_until("cleanup settles before init", 5, || !recovered::is_cleanup_blocked(acct));
+        // Cleanup clears BEFORE `flush_deferred_idle_dispatches` runs without firing any global
+        // callback (simulating settlement before `acp::init` installs `set_on_cleanup_settled`).
+        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        assert!(!recovered::is_cleanup_blocked(acct));
 
         // Now `flush_deferred_idle_dispatches_with` runs (as `acp::init` does) and reconciles the
         // unblocked WaitingCleanup entry!
