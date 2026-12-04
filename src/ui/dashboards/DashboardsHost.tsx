@@ -50,8 +50,8 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
     menu: (s) =>
       void showContextMenu(
         sectionMenu(s, now, {
-          restore: (x, index) => d && void v.apply({ op: 'restore', id: d.id, section: x.id, index }),
-          remove: (x) => v.setAsking({ kind: 'remove', s: x }),
+          restore: (x, version) => d && void v.apply({ op: 'restore', id: d.id, section: x.id, version }),
+          remove: (x) => d && v.setAsking({ kind: 'remove', dashboard: d.id, s: x }),
         }),
       ).catch((e: unknown) => v.toast(errorText(e))),
     showRef: v.showRef,
@@ -135,7 +135,7 @@ function DashBar({ v, listed, d, keeperWords, keeperIsBot }: { v: DashboardsView
           {stale > 0 ? ` · ${count(stale, 'section')} out of date` : ''}
         </span>
         {listed.keeper && (
-          <Button variant="secondary" size="sm" icon="refresh" title={keeperIsBot ? `Asks ${keeperWords} to write it again` : 'Runs its schedule now'} onClick={() => v.refresh(listed, d)}>
+          <Button variant="secondary" size="sm" icon="refresh" title={keeperIsBot ? `Asks ${keeperWords} to write it again` : 'Runs its schedule now'} onClick={() => v.refresh(listed)}>
             Refresh
           </Button>
         )}
@@ -177,7 +177,7 @@ function Body({ v, listed, children }: { v: DashboardsView; listed: DashListed |
       <div className="ca-dash-empty">
         <h3>Nothing on {d.name} yet</h3>
         <p>
-          Its writers fill it in: an agent with <code className="ca-ic">codealong dashboard put {JSON.stringify(d.name)} &lt;section&gt;</code>, a script a schedule runs, or a bot. <code className="ca-ic">codealong dashboard schema</code> says what each kind of section holds.
+          Its writers fill it in: an agent with <code className="ca-ic">codealong dashboard put {d.id} &lt;section&gt;</code>, a script a schedule runs, or a bot. <code className="ca-ic">codealong dashboard schema</code> says what each kind of section holds.
         </p>
       </div>
     );
@@ -209,7 +209,8 @@ function Asked({ v, d, onClose }: { v: DashboardsView; d: Dashboard | null; onCl
     case 'delete':
       return <ConfirmDialog title={`Delete ${a.d.name}?`} lede={`Its ${count(a.d.sections, 'section')} and their earlier versions go with it, and its writers can't write to it any more.`} done="Delete" onClose={onClose} onDo={() => void v.apply({ op: 'delete', id: a.d.id }, `Deleted ${a.d.name}.`)} />;
     case 'remove':
-      return d ? <ConfirmDialog title={`Remove ${a.s.title}?`} lede={`It comes off ${d.name} with its earlier versions, until its writer writes it again.`} done="Remove" onClose={onClose} onDo={() => void v.apply({ op: 'remove', id: d.id, section: a.s.id })} /> : null;
+      // The dashboard it was asked on, whichever shows when it's done.
+      return <ConfirmDialog title={`Remove ${a.s.title}?`} lede={`It comes off ${d?.id === a.dashboard ? d.name : 'its dashboard'} with its earlier versions, until its writer writes it again.`} done="Remove" onClose={onClose} onDo={() => void v.apply({ op: 'remove', id: a.dashboard, section: a.s.id })} />;
     default:
       return null;
   }
@@ -281,7 +282,7 @@ function SectionView({ s, ctx }: { s: DashSection; ctx: SectionCtx }) {
           <span>Custom</span>
         </span>
       );
-      return card(ctx.d && <CustomBody dashboard={ctx.d.id} s={s} data={c.data} now={now} asks={ctx.asks} />, { kind });
+      return card(ctx.d && <CustomBody dashboard={ctx.d.id} s={s} html={c.html} data={c.data} now={now} asks={ctx.asks} />, { kind });
     }
   }
 }

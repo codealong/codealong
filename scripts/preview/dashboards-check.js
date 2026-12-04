@@ -14,7 +14,8 @@
   var nav = function (label) { return navs().filter(function (n) { var l = n.querySelector('.ca-nav-label'); return l && l.textContent === label; }); };
 
   say('dashboards check: waiting for the dashboard');
-  until(function () { return section('vulnerabilities'); }, 20000, 'the Security dashboard’s sections')
+  // The first page after a build is slow to start on a busy Mac: its own budget is a minute.
+  until(function () { return section('vulnerabilities'); }, 45000, 'the Security dashboard’s sections')
     .then(function () {
       var dashNav = nav('Dashboards')[0];
       check('the sidebar has Dashboards, counting the project’s', !!dashNav && /2$/.test(dashNav.textContent.trim()), dashNav ? dashNav.textContent : navs().map(function (n) { return n.textContent; }).join(' | '));

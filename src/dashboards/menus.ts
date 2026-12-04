@@ -43,8 +43,9 @@ export function dashboardMenu(d: DashListed | null, can: DashCan): MenuSpec {
 }
 
 export interface SectionCan {
-  /** Puts back an earlier version, by its place in the section's history. */
-  restore: (s: DashSection, index: number) => void;
+  /** Puts back an earlier version, named by when it was written: one rolled out of the history
+   *  meanwhile is turned down rather than another put back. */
+  restore: (s: DashSection, version: number) => void;
   remove: (s: DashSection) => void;
 }
 
@@ -52,13 +53,13 @@ export interface SectionCan {
 export function sectionMenu(s: DashSection, now: number, can: SectionCan): MenuSpec {
   const last = s.history.length - 1;
   return [
-    ...(last >= 0 ? [{ label: `Undo: back to ${writerWords(s.history[last].written.by)}'s, ${agoPhrase(s.history[last].written.at, now)}`, run: () => can.restore(s, last) }] : []),
+    ...(last >= 0 ? [{ label: `Undo: back to ${writerWords(s.history[last].written.by)}'s, ${agoPhrase(s.history[last].written.at, now)}`, run: () => can.restore(s, s.history[last].written.at) }] : []),
     ...(last > 0
       ? [
           {
             label: 'Earlier versions',
             items: s.history
-              .map((v, i) => ({ label: `${writerWords(v.written.by)}, ${agoPhrase(v.written.at, now)} · ${heldWords(v.content)}`, run: () => can.restore(s, i) }))
+              .map((v) => ({ label: `${writerWords(v.written.by)}, ${agoPhrase(v.written.at, now)} · ${heldWords(v.content)}`, run: () => can.restore(s, v.written.at) }))
               .reverse(),
           },
         ]

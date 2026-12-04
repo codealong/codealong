@@ -128,6 +128,12 @@ describe('the session whose conversation the panel shows', () => {
 describe('the panel on the right', () => {
   const on = (over: Partial<PanelOn> = {}): PanelOn => ({ boardless: false, scheduleSession: false, canvasKind: null, selectedKind: undefined, ...over });
 
+  it('selects nothing in Dashboards, which lists no rows, whatever was selected in another view', () => {
+    // The session selected in Sessions is still among the active ones: Dashboards' keys don't act on it.
+    expect(selected('sessions', row.kestrel.key, [], { activeSessions: [row.kestrel] })).toBe(row.kestrel.key);
+    expect(selected('dashboards', row.kestrel.key, [], { activeSessions: [row.kestrel] })).toBeNull();
+  });
+
   it('is each view’s own with nothing selected', () => {
     expect(VIEWS.map((v) => [v.id, panelKindOf(v.id, on())])).toEqual([
       ['sessions', 'lane'],

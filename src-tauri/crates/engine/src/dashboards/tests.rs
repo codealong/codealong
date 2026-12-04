@@ -78,16 +78,20 @@ fn restoring_puts_an_earlier_version_back_and_keeps_the_one_it_replaced() {
     let id = made(&d, "Security");
     put(&d, &id, "summary", note("by the script"), session("script"), T0).unwrap();
     put(&d, &id, "summary", note("by hand"), session("other"), T0 + HOUR).unwrap();
-    apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), index: None }, T0 + 2 * HOUR).unwrap();
+    apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), version: None }, T0 + 2 * HOUR).unwrap();
     assert_eq!(content_of(&d, &id, "summary"), Content::Note { text: "by the script".into() });
     let s = get_in(&d, &id).unwrap().sections[0].clone();
     assert_eq!(s.written.by, session("script"), "it's the earlier writer's again");
     assert_eq!(s.history.last().map(|v| v.written.by.clone()), Some(session("other")));
     // Undo again goes back to what was undone.
-    apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), index: None }, T0 + 3 * HOUR).unwrap();
+    apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), version: None }, T0 + 3 * HOUR).unwrap();
     assert_eq!(content_of(&d, &id, "summary"), Content::Note { text: "by hand".into() });
-    let none = apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), index: Some(9) }, T0).unwrap_err();
-    assert!(none.to_string().contains("there's no version 9"));
+    // A version is named by when it was written: one rolled out of the history meanwhile is turned
+    // down rather than another put back in its place.
+    let gone = apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), version: Some(T0 - 1) }, T0).unwrap_err();
+    assert!(gone.to_string().contains("isn't kept any more"), "{gone}");
+    apply_in(&d, Op::Restore { id: id.clone(), section: "summary".into(), version: Some(T0) }, T0 + 4 * HOUR).unwrap();
+    assert_eq!(content_of(&d, &id, "summary"), Content::Note { text: "by the script".into() });
 }
 
 #[test]
@@ -140,6 +144,8 @@ fn what_doesnt_fit_is_turned_down_saying_what_to_change() {
     assert!(bad_link.contains("A link is https://"), "{bad_link}");
     let bad_day = put(&d, &id, "vulns", items(vec![], Some("Dec 15")), Writer::You, T0).unwrap_err().to_string();
     assert!(bad_day.contains("YYYY-MM-DD"), "{bad_day}");
+    assert!(put(&d, &id, "vulns", items(vec![], Some("2026-02-31")), Writer::You, T0).is_err(), "a day the calendar doesn't have");
+    put(&d, &id, "vulns", items(vec![], Some("2028-02-29")), Writer::You, T0).expect("a leap day");
     let bad_id = put(&d, &id, "Vulns!", items(vec![], None), Writer::You, T0).unwrap_err().to_string();
     assert!(bad_id.contains("`vulns` would be"), "{bad_id}");
     let mut stale = note("x");
@@ -202,4 +208,48 @@ fn reads_what_agents_write_and_writes_what_the_windows_read() {
     assert_eq!(number_in("1,204"), Some(1204.0));
     assert_eq!(number_in("98%"), Some(98.0));
     assert_eq!(number_in("Dec 15"), None);
+}
+
+#[test]
+fn a_headline_numbers_history_is_kept_only_while_a_version_holds_it() {
+    let d = dir("trends");
+    let id = made(&d, "Security");
+    // A writer that names its number anew each time: only the ones a kept version holds keep
+    // their history.
+    for n in 0..20 {
+        let stat = Stat { id: format!("run-{n}"), label: format!("Run {n}"), value: n.to_string(), tone: None, detail: None, link: None, trend: vec![] };
+        let body = Body { title: String::new(), width: Width::Auto, source: None, stale_after: None, content: Content::Stats { stats: vec![stat] } };
+        put(&d, &id, "headline", body, session("bot"), T0 + n * HOUR).unwrap();
+    }
+    let s = get_in(&d, &id).unwrap().sections[0].clone();
+    assert_eq!(s.trends.len(), KEEP_VERSIONS + 1, "{:?}", s.trends.keys().collect::<Vec<_>>());
+    assert!(s.trends.contains_key("run-19") && !s.trends.contains_key("run-0"));
+}
+
+#[test]
+fn a_file_that_doesnt_read_is_never_written_over_and_stops_names_being_given_out() {
+    let d = dir("unread");
+    made(&d, "Security");
+    std::fs::write(d.join("d-broken.json"), "{ not json").unwrap();
+    let scan = scan_in(&d);
+    assert_eq!((scan.dashboards.len(), scan.unread.len()), (1, 1));
+    let refused = apply_in(&d, Op::Create { name: "Release".into(), project: "Northwind".into(), keeper: None }, T0).unwrap_err().to_string();
+    assert!(refused.contains("dashboards/d-broken.json doesn't read"), "{refused}");
+    assert_eq!(std::fs::read_to_string(d.join("d-broken.json")).unwrap(), "{ not json");
+    let notices = notices_of(&seen_in(scan_in(&d), T0), T0);
+    assert!(notices[0].text.contains("d-broken.json doesn't read"), "{:?}", notices);
+}
+
+#[test]
+fn the_notice_names_each_section_written_less_often_than_it_says() {
+    let d = dir("notices");
+    let id = made(&d, "Security");
+    let mut late = note("x");
+    late.stale_after = Some("26h".into());
+    put(&d, &id, "scan", late.clone(), Writer::Schedule { id: "s-1".into(), name: "Scan for secrets".into() }, T0).unwrap();
+    put(&d, &id, "summary", note("y"), Writer::You, T0).unwrap();
+    assert!(notices_of(&seen_in(scan_in(&d), T0), T0 + HOUR).is_empty());
+    let notices = notices_of(&seen_in(scan_in(&d), T0), T0 + 27 * HOUR);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].text.contains("Scan in Security (Northwind), last written by the schedule Scan for secrets yesterday"), "{}", notices[0].text);
 }

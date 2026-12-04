@@ -403,6 +403,18 @@ impl Section {
         self.history.drain(..extra);
     }
 
+    /// Keeps the histories of the headline numbers it holds now or in a version it keeps, and no
+    /// others: a writer that names its numbers anew each time leaves nothing to pile up.
+    fn prune_trends(&mut self) {
+        let ids = |c: &Content| match c {
+            Content::Stats { stats } => stats.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+            _ => vec![],
+        };
+        let mut kept: std::collections::HashSet<String> = ids(&self.body.content).into_iter().collect();
+        kept.extend(self.history.iter().flat_map(|v| ids(&v.body.content)));
+        self.trends.retain(|id, _| kept.contains(id));
+    }
+
     /// Adds its headline numbers' values to their histories: all of them, or only the one set.
     fn note_points(&mut self, now: i64, only: Option<&str>) {
         let Content::Stats { stats } = &self.body.content else { return };
@@ -522,9 +534,11 @@ pub enum Op {
     Log { id: String, section: String, title: Option<String>, entry: Entry, by: Writer },
     /// Takes a section off.
     Remove { id: String, section: String },
-    /// Puts back one of a section's earlier versions (`index` into its history; none for the
-    /// latest), keeping what it holds now as a version in its place.
-    Restore { id: String, section: String, index: Option<usize> },
+    /// Puts back one of a section's earlier versions, named by when it was written (`version`,
+    /// its `written.at`; none for the latest), keeping what it holds now as a version in its
+    /// place. A version no longer kept is turned down, so a pick made before another write rolled
+    /// the history can't put back another.
+    Restore { id: String, section: String, version: Option<i64> },
     /// The order of its sections; the ones it leaves out go after, as they were.
     Order { id: String, sections: Vec<String> },
 }
@@ -555,22 +569,41 @@ pub struct Applied {
     pub replaced: Option<Written>,
 }
 
-/// Every dashboard the folder has, each with its file's name; one that doesn't read is left out.
-fn all_in(dir: &Path) -> Vec<Dashboard> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
-    let mut out: Vec<Dashboard> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .filter_map(|p| store::read::<Dashboard>(&p, "a dashboard").ok().flatten())
-        .collect();
-    out.sort_by(|a, b| a.project.cmp(&b.project).then(a.created_at.cmp(&b.created_at)).then_with(|| a.id.cmp(&b.id)));
+/// What the folder holds: the dashboards that read, as they were made, and the files that don't,
+/// each with why. One that doesn't read is never written over (store.rs), and while there is one
+/// no name is given out, since it could be that one's.
+#[derive(Default)]
+pub struct Scan {
+    pub dashboards: Vec<Dashboard>,
+    pub unread: Vec<(String, String)>,
+}
+
+fn scan_in(dir: &Path) -> Scan {
+    let mut out = Scan::default();
+    let Ok(entries) = std::fs::read_dir(dir) else { return out };
+    for p in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")) {
+        match store::read::<Dashboard>(&p, "a dashboard") {
+            Ok(Some(d)) => out.dashboards.push(d),
+            Ok(None) => {}
+            Err(e) => out.unread.push((p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), format!("{e:#}"))),
+        }
+    }
+    out.dashboards.sort_by(|a, b| a.project.cmp(&b.project).then(a.created_at.cmp(&b.created_at)).then_with(|| a.id.cmp(&b.id)));
     out
 }
 
-/// Every dashboard, as they were made.
+fn all_in(dir: &Path) -> Vec<Dashboard> {
+    scan_in(dir).dashboards
+}
+
+/// Every dashboard that reads, as they were made.
 pub fn all() -> Vec<Dashboard> {
     all_in(&folder())
+}
+
+/// The folder whole: the dashboards, and the files that don't read.
+pub fn scan() -> Scan {
+    scan_in(&folder())
 }
 
 /// A project's dashboards as the sidebar lists them. All projects lists every project's after its
@@ -609,7 +642,8 @@ pub fn template(id: &str, section: &str) -> Result<String> {
 /// Makes a change.
 pub fn apply(op: Op, now: i64) -> Result<Applied> {
     let applied = apply_in(&folder(), op, now)?;
-    noted(&applied);
+    // The notices read the folder again: a change can't leave them as the file isn't.
+    forget();
     Ok(applied)
 }
 
@@ -619,6 +653,9 @@ pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
     }
     let id = op.dashboard().to_string();
     check::id(&id)?;
+    // A change of name or project holds the names' lock first, as Create does, so two can't
+    // both take a name; then the dashboard's own.
+    let _names = matches!(op, Op::Rename { .. } | Op::Project { .. }).then(|| names_lock(dir)).transpose()?;
     let path = file_in(dir, &id);
     let _lock = store::lock(&path)?;
     let mut d = store::read::<Dashboard>(&path, "a dashboard")?.ok_or_else(|| anyhow!("There's no dashboard {id}. `codealong dashboard list` lists a project's, and `codealong dashboard new` makes one."))?;
@@ -645,8 +682,10 @@ fn create_in(dir: &Path, name: &str, project: &str, keeper: Option<Keeper>, now:
         bail!("A dashboard is in a project, or in All projects.");
     }
     std::fs::create_dir_all(dir)?;
+    let _names = names_lock(dir)?;
     name_free(dir, &name, project, "")?;
-    let id = new_id();
+    // An id another dashboard has would write over it.
+    let id = std::iter::repeat_with(new_id).find(|id| !file_in(dir, id).exists()).unwrap_or_default();
     let d = Dashboard { id: id.clone(), name, project: project.to_string(), keeper, sections: vec![], created_at: now, updated_at: now, extra: Map::new() };
     let path = file_in(dir, &id);
     let _lock = store::lock(&path)?;
@@ -654,9 +693,18 @@ fn create_in(dir: &Path, name: &str, project: &str, keeper: Option<Keeper>, now:
     Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left: None, replaced: None })
 }
 
-/// Turns down a name another dashboard of the project has.
+/// The lock that names are given out under, across every dashboard's file.
+fn names_lock(dir: &Path) -> Result<store::Lock> {
+    store::lock(&dir.join("names"))
+}
+
+/// Turns down a name another dashboard of the project has, or any name while a file doesn't read.
 fn name_free(dir: &Path, name: &str, project: &str, id: &str) -> Result<()> {
-    if all_in(dir).iter().any(|d| d.id != id && d.project == project && d.name.eq_ignore_ascii_case(name.trim())) {
+    let scan = scan_in(dir);
+    if let Some((file, why)) = scan.unread.first() {
+        bail!("dashboards/{file} doesn't read ({why}): put it right or move it away first, so no name is given out twice.");
+    }
+    if scan.dashboards.iter().any(|d| d.id != id && d.project == project && d.name.eq_ignore_ascii_case(name.trim())) {
         bail!("{project} has a dashboard called {} already.", name.trim());
     }
     Ok(())
@@ -690,7 +738,7 @@ fn change(d: &mut Dashboard, op: Op, now: i64) -> Result<Option<Written>> {
                 bail!("{} has no section {section}.", d.name);
             }
         }
-        Op::Restore { section, index, .. } => restore(d, &section, index, now)?,
+        Op::Restore { section, version, .. } => restore(d, &section, version, now)?,
         Op::Order { sections, .. } => order(d, &sections),
     }
     d.updated_at = now;
@@ -706,6 +754,7 @@ fn write(d: &mut Dashboard, id: &str, body: Body, by: Writer, now: i64, only: Op
         s.body = body;
         s.written = Written { by, at: now };
         s.note_points(now, only);
+        s.prune_trends();
         return Ok(replaced);
     }
     if d.sections.len() >= check::MOST_SECTIONS {
@@ -766,21 +815,22 @@ fn log(d: &mut Dashboard, id: &str, title: Option<String>, entry: Entry, by: Wri
     write(d, id, body, by, now, None)
 }
 
-fn restore(d: &mut Dashboard, id: &str, index: Option<usize>, now: i64) -> Result<()> {
+fn restore(d: &mut Dashboard, id: &str, version: Option<i64>, now: i64) -> Result<()> {
     let name = d.name.clone();
     let s = d.sections.iter_mut().find(|s| s.id == id).ok_or_else(|| anyhow!("{name} has no section {id}."))?;
     if s.history.is_empty() {
         bail!("{id} has no earlier version to go back to.");
     }
-    let at = index.unwrap_or(s.history.len() - 1);
-    if at >= s.history.len() {
-        bail!("{id} has {} earlier versions; there's no version {at}.", s.history.len());
-    }
+    let at = match version {
+        None => s.history.len() - 1,
+        Some(v) => s.history.iter().position(|h| h.written.at == v).ok_or_else(|| anyhow!("That version of {id} isn't kept any more: `codealong dashboard history` lists the ones that are."))?,
+    };
     let back = s.history.remove(at);
     s.history.push(s.version());
     s.body = back.body;
     s.written = back.written;
     s.note_points(now, None);
+    s.prune_trends();
     Ok(())
 }
 
@@ -789,8 +839,8 @@ fn order(d: &mut Dashboard, ids: &[String]) {
     d.sections.sort_by_key(rank);
 }
 
-/// The stale sections of every dashboard, kept as each change is made here so the board's
-/// notices don't read the folder each time it's published.
+/// What the notices go by: each section that says how often it's written, and the files that
+/// don't read, as the folder held them when it was last read.
 struct StaleSection {
     dashboard: String,
     project: String,
@@ -799,47 +849,62 @@ struct StaleSection {
     within: i64,
 }
 
-static STALE: Mutex<Option<BTreeMap<String, Vec<StaleSection>>>> = Mutex::new(None);
-
-fn stale_of(d: &Dashboard) -> Vec<StaleSection> {
-    d.sections
-        .iter()
-        .filter_map(|s| {
-            let within = s.body.stale_after.as_deref().and_then(crate::schedules::duration_ms)?;
-            Some(StaleSection { dashboard: d.name.clone(), project: d.project.clone(), section: s.body.title.clone(), written: s.written.clone(), within })
-        })
-        .collect()
+struct Seen {
+    at: i64,
+    sections: Vec<StaleSection>,
+    unread: Vec<String>,
 }
 
-/// Notes a change for the board's notices.
-fn noted(applied: &Applied) {
-    let Ok(mut held) = STALE.lock() else { return };
-    let Some(map) = held.as_mut() else { return };
-    match &applied.dashboard {
-        Some(d) => {
-            map.insert(applied.id.clone(), stale_of(d));
-        }
-        None => {
-            map.remove(&applied.id);
-        }
+/// How long the notices go by one read of the folder, which a change here starts again at once.
+const READ_EVERY_MS: i64 = 60_000;
+
+static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+
+fn seen_in(scan: Scan, at: i64) -> Seen {
+    let sections = scan
+        .dashboards
+        .iter()
+        .flat_map(|d| {
+            d.sections.iter().filter_map(move |s| {
+                let within = s.body.stale_after.as_deref().and_then(crate::schedules::duration_ms)?;
+                Some(StaleSection { dashboard: d.name.clone(), project: d.project.clone(), section: s.body.title.clone(), written: s.written.clone(), within })
+            })
+        })
+        .collect();
+    Seen { at, sections, unread: scan.unread.into_iter().map(|(f, _)| f).collect() }
+}
+
+/// Has the next notices read the folder again.
+fn forget() {
+    if let Ok(mut seen) = SEEN.lock() {
+        *seen = None;
     }
 }
 
-/// One notice for the sections that went unwritten longer than they say they may, naming each.
+/// One notice for the sections that went unwritten longer than they say they may, naming each,
+/// and for the files that don't read. The folder is read again a minute on, or after a change
+/// here, so a write by any writer, the command's straight to the file too, is seen.
 pub fn stale_notices(now: i64) -> Vec<Notice> {
-    let Ok(mut held) = STALE.lock() else { return vec![] };
-    let map = held.get_or_insert_with(|| all().iter().map(|d| (d.id.clone(), stale_of(d))).collect());
-    let late: Vec<String> = map
-        .values()
-        .flatten()
+    let Ok(mut held) = SEEN.lock() else { return vec![] };
+    if held.as_ref().is_none_or(|s| now - s.at > READ_EVERY_MS) {
+        *held = Some(seen_in(scan(), now));
+    }
+    held.as_ref().map(|s| notices_of(s, now)).unwrap_or_default()
+}
+
+fn notices_of(seen: &Seen, now: i64) -> Vec<Notice> {
+    let mut late: Vec<String> = seen
+        .sections
+        .iter()
         .filter(|s| now - s.written.at > s.within)
         .map(|s| format!("{} in {} ({}), last written by {} {}", s.section, s.dashboard, s.project, s.written.by.words(), crate::util::ago_words(s.written.at, now)))
         .collect();
+    late.extend(seen.unread.iter().map(|f| format!("dashboards/{f} doesn't read, so it isn't shown")));
     if late.is_empty() {
         return vec![];
     }
-    let title = if late.len() == 1 { "A dashboard section is out of date".to_string() } else { format!("{} dashboard sections are out of date", late.len()) };
-    vec![Notice { key: "dashboards".into(), title, text: format!("Not written as often as they say they are: {}.", late.join("; ")), ..Default::default() }]
+    let title = if late.len() == 1 { "A dashboard needs a look".to_string() } else { format!("{} things on dashboards need a look", late.len()) };
+    vec![Notice { key: "dashboards".into(), title, text: format!("Not as they should be: {}.", late.join("; ")), ..Default::default() }]
 }
 
 /// Tells the windows of a dashboard's project, and of the project it left, that it changed.

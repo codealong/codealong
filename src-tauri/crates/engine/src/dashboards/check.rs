@@ -105,14 +105,10 @@ fn some(text: &Option<String>, n: usize, what: &str) -> Result<()> {
     text.as_deref().map_or(Ok(()), |t| most(t, n, what))
 }
 
-/// A day as `YYYY-MM-DD`.
+/// A day as `YYYY-MM-DD`, one the calendar has (todos.rs `clean_due`, whose spelling it must
+/// have already): `2026-02-31` is no day.
 pub fn day(text: &str) -> Result<()> {
-    let parts: Vec<&str> = text.split('-').collect();
-    let ok = parts.len() == 3 && parts[0].len() == 4 && parts[1].len() == 2 && parts[2].len() == 2 && {
-        let n: Vec<u32> = parts.iter().filter_map(|p| p.parse().ok()).collect();
-        n.len() == 3 && (1..=12).contains(&n[1]) && (1..=31).contains(&n[2])
-    };
-    if !ok {
+    if crate::todos::clean_due(text).as_deref() != Some(text) {
         bail!("{text:?} isn't a day written YYYY-MM-DD.");
     }
     Ok(())

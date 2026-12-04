@@ -4,23 +4,25 @@
 // delete one, and what a section or an item asks for (a link followed, the quick panel opened on
 // an item). The view itself is ui/dashboards/DashboardsHost.tsx.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { openUrl, scheduleOp, showQuick, windowLabel, type Reveal } from '../api';
 import type { BoardDoc } from '../boards/model';
 import type { Subject } from '../boards/rules';
 import { sendToBot } from '../bots';
 import { showContextMenu } from '../contextMenu';
 import type { Placed } from '../lanes';
+import { prRefOf } from '../prLinks';
 import type { View } from '../mainViews';
 import { ALL_PROJECTS } from '../quick';
 import { errorText } from '../report';
 import type { Board, BotItem, Dashboard, DashListed, DashOp, DashSection, ProjectSummary, ScheduleItem } from '../types';
 import { dashboardMenu } from './menus';
 import { linkOf, refreshMessage } from './model';
+import { followPrLink } from '../ui/PrLink';
 import { useDashboards, type DashboardsHandle } from './useDashboards';
 
 /** A dialog the view asked for. */
-export type DashAsking = { kind: 'new' } | { kind: 'rename'; d: DashListed } | { kind: 'delete'; d: DashListed } | { kind: 'remove'; s: DashSection };
+export type DashAsking = { kind: 'new' } | { kind: 'rename'; d: DashListed } | { kind: 'delete'; d: DashListed } | { kind: 'remove'; dashboard: string; s: DashSection };
 
 /** The dashboards under the Dashboards view in the sidebar. */
 export interface SideDashboards {
@@ -63,7 +65,7 @@ export interface DashboardsView {
   asking: DashAsking | null;
   setAsking: (a: DashAsking | null) => void;
   menu: (d: DashListed | null) => void;
-  refresh: (d: { keeper?: Dashboard['keeper']; name: string }, whole: Dashboard | null) => void;
+  refresh: (d: { id: string; keeper?: Dashboard['keeper']; name: string }) => void;
   /** Follows a link a dashboard wrote: a web page in the browser, a PR, session or todo here. */
   showRef: (ref: string) => void;
   /** The quick panel, with a prompt, in the dashboard's project. */
@@ -84,19 +86,28 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
   const apply = (op: DashOp, said?: string) => dash.apply(op).then(() => said && i.setToast(said), failed);
   const projects = i.projects.map((p) => p.name);
 
-  const refresh = (of: { keeper?: Dashboard['keeper']; name: string }, whole: Dashboard | null) => {
+  const refresh = (of: { id: string; keeper?: Dashboard['keeper']; name: string }) => {
     const k = of.keeper;
     if (!k) return;
     if (k.kind === 'bot') {
       const bot = bots.find((b) => b.id === k.id);
       if (!bot) return i.setToast("The bot that keeps this dashboard isn't there any more.");
-      void sendToBot(bot, whole ? refreshMessage(whole) : `Refresh the dashboard “${of.name}”.`).then(() => i.setToast(`Asked bot:${bot.slug} to refresh ${of.name}.`), failed);
+      void sendToBot(bot, refreshMessage(of)).then(() => i.setToast(`Asked bot:${bot.slug} to refresh ${of.name}.`), failed);
       return;
     }
     const s = schedules.find((x) => x.id === k.id);
     void scheduleOp({ op: 'run', id: k.id }).then(() => i.setToast(`“${s?.name ?? 'Its schedule'}” runs in a few seconds.`), failed);
   };
   const showView = () => i.view !== 'dashboards' && i.setView('dashboards');
+  // A dialog shows in the Dashboards view, which a menu in the sidebar may be asked from
+  // elsewhere: it goes there with it, and one left open goes when the view does.
+  const ask = (a: DashAsking) => {
+    showView();
+    setAsking(a);
+  };
+  useEffect(() => {
+    if (i.view !== 'dashboards') setAsking(null);
+  }, [i.view]);
   const menu = (d: DashListed | null) =>
     void showContextMenu(
       dashboardMenu(d, {
@@ -107,11 +118,11 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
           dash.pick(id);
           showView();
         },
-        create: () => setAsking({ kind: 'new' }),
-        rename: (x) => setAsking({ kind: 'rename', d: x }),
+        create: () => ask({ kind: 'new' }),
+        rename: (x) => ask({ kind: 'rename', d: x }),
         move: (x, project) => void apply({ op: 'project', id: x.id, project }, `Moved ${x.name} to ${project}.`),
-        refresh: (x) => refresh(x, x.id === dash.dashboard?.id ? dash.dashboard : null),
-        remove: (x) => setAsking({ kind: 'delete', d: x }),
+        refresh: (x) => refresh(x),
+        remove: (x) => ask({ kind: 'delete', d: x }),
       }),
     ).catch(failed);
   const reveal = (r: Reveal) => i.reveal.current(r);
@@ -119,7 +130,12 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
     const l = linkOf(ref);
     if (!l) return;
     if (l.kind === 'url') void openUrl(l.url).catch(failed);
-    else if (l.kind === 'pr') reveal({ kind: 'pr', key: `${l.repo}#${l.number}` });
+    else if (l.kind === 'pr') {
+      // As a PR's link does anywhere: shown here when the window lists it, else on GitHub.
+      const ref = prRefOf(l.url);
+      if (ref) followPrLink(l.url, ref, false);
+      else void openUrl(l.url).catch(failed);
+    }
     else if (l.kind === 'todo') reveal({ kind: 'todo', id: l.id });
     else {
       const home = i.homes.get(l.key);
@@ -137,7 +153,7 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
       showView();
     },
     onMenu: (id) => menu(dash.listed.find((d) => d.id === id) ?? null),
-    onNew: () => setAsking({ kind: 'new' }),
+    onNew: () => ask({ kind: 'new' }),
   };
 
   return {

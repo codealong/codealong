@@ -309,7 +309,7 @@ fn say_done(json: bool, b: &BoardDoc, line: String) -> Result<()> {
 
 /// The project a board command is about: --project as the app names it (`all` for All projects),
 /// else the project of the worktree the current folder is in.
-fn board_project(c: &mut Client, at: &BoardAt) -> Result<Option<String>> {
+pub(super) fn board_project(c: &mut Client, at: &BoardAt) -> Result<Option<String>> {
     let Some(asked) = at.project.as_deref().map(str::trim) else {
         return Ok(std::env::current_dir().ok().and_then(|d| lane_for_path(c.board().ok()?, &d).map(|l| l.project.clone())).filter(|p| !p.is_empty()));
     };
