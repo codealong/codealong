@@ -629,11 +629,7 @@ fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<(i64, TurnMark)>
 }
 fn let_go_with_verified(st: &mut State, account: &str, verified: bool, preserve_cut_queue: bool) -> Vec<(String, Option<(i64, TurnMark)>, bool)> {
     st.agents.remove(account);
-    st.sessions
-        .iter_mut()
-        .filter(|(_, h)| h.account == account && (h.loaded || h.held))
-        .map(|(key, h)| let_go_session(key, h, verified, preserve_cut_queue))
-        .collect()
+    st.sessions.iter_mut().filter(|(_, h)| h.account == account && (h.loaded || h.held)).map(|(key, h)| let_go_session(key, h, verified, preserve_cut_queue)).collect()
 }
 fn let_go_session(key: &str, h: &mut Hosted, verified: bool, preserve_cut_queue: bool) -> (String, Option<(i64, TurnMark)>, bool) {
     let was_autonomous = h.autonomous_busy;
