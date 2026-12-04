@@ -1403,7 +1403,9 @@ fn round_holds_place(r: &Round, board: &Board, now: i64, include_cut_off: bool) 
                 && match &p.session {
                     Some(k) => board.session(k).is_none_or(|(_, s)| {
                         (s.status == Status::Working && !p.silent(s, now))
-                            || (!board.automation_blocked(k) && !p.cleanup_waiting_in(s) && (p.starting(now) || (include_cut_off && p.cut_off_in(s))))
+                            || (!board.automation_blocked(k)
+                                && !p.cleanup_waiting_in(s)
+                                && if p.cut_off_in(s) { include_cut_off } else { p.starting(now) })
                     }),
                     None => p.pending.is_some(),
                 }
@@ -1516,7 +1518,7 @@ impl Reviewer {
         // A round holds a place while one of its sessions works and has written something lately
         // (`SILENT_MS`), is starting, or was cut off partway, to be told to carry on or just told.
         let mut running = self.busy.len() + self.store.prs.iter().filter(|(k, t)| !self.busy.contains(*k) && t.rounds.last().is_some_and(|r| round_holds_place(r, board, now, true))).count();
-        let mut active = self.busy.len() + self.store.prs.iter().filter(|(k, t)| !self.busy.contains(*k) && t.rounds.last().is_some_and(|r| round_holds_place(r, board, now, false))).count();
+        let mut active: HashSet<String> = self.busy.iter().cloned().chain(self.store.prs.iter().filter(|(k, t)| !self.busy.contains(*k) && t.rounds.last().is_some_and(|r| round_holds_place(r, board, now, false))).map(|(k, _)| k.clone())).collect();
         let mut jobs = Vec::new();
         let mut prs: Vec<&PrItem> = board.prs.iter().collect();
         // The longest waiting first.
@@ -1551,9 +1553,11 @@ impl Reviewer {
                     continue;
                 }
                 match next(r, board, pr, &head, want, cfg.verify, now) {
-                    Next::Job(Job::CarryOn { .. }) if !r.by_hand && active >= AT_ONCE => {}
+                    Next::Job(Job::CarryOn { .. }) if !r.by_hand && !active.contains(&key) && active.len() >= AT_ONCE => {}
                     Next::Job(job) => {
-                        active += usize::from(matches!(job, Job::CarryOn { .. }));
+                        if matches!(job, Job::CarryOn { .. }) {
+                            active.insert(key.clone());
+                        }
                         self.busy.insert(key);
                         jobs.push(job);
                     }
@@ -1600,7 +1604,7 @@ impl Reviewer {
                 continue;
             }
             running += 1;
-            active += 1;
+            active.insert(key.clone());
             self.busy.insert(key);
             jobs.push(Job::Review { pr: pr.clone(), since: since_done(t, &head), head, seat, by_hand: false });
         }
@@ -2232,6 +2236,68 @@ mod tests {
             "exhausted reviewer must fail instead of waiting forever on unverifiable cleanup"
         );
         crate::procs::clear_unverifiable_cleanup_for_test(acct);
+    }
+
+    #[test]
+    fn two_fresh_cut_off_reviews_within_show_ms_both_resume_immediately() {
+        let mut r = Reviewer::default();
+        let mut b = board(vec![pr(7, HEAD), pr(8, HEAD)], vec![]);
+        let jobs = r.due(&b, &on(), NOW);
+        assert_eq!(jobs.len(), AT_ONCE);
+        let s1 = "claude:a:fresh-7";
+        let s2 = "claude:a:fresh-8";
+        r.told(&jobs[0], Went::Started(vec![started(AUTO, s1, NOW)]), NOW).unwrap();
+        r.told(&jobs[1], Went::Started(vec![started(AUTO, s2, NOW)]), NOW).unwrap();
+        // Cut both off immediately before either is ever observed Working (so both are still inside SHOW_MS).
+        for key in [s1, s2] {
+            b.lanes[0].sessions.push(Session {
+                key: key.into(),
+                account: "a".into(),
+                hosted: true,
+                live: false,
+                cut_off: Some(NOW + 1),
+                ..session(Status::Error, NOW + 1)
+            });
+        }
+        let resumed = r.due(&b, &on(), NOW + 60_000);
+        assert_eq!(resumed.len(), 2, "both fresh cuts inside SHOW_MS must emit CarryOn immediately: {resumed:?}");
+        assert!(resumed.iter().all(|j| matches!(j, Job::CarryOn { .. })));
+
+        // Also verify within-SHOW_MS replacement PR still caps returning cleanup-blocked CarryOns at AT_ONCE.
+        let acct = "test-500-within-show-ms-cap";
+        let mut r2 = Reviewer::default();
+        let mut b2 = board(vec![pr(7, HEAD), pr(8, HEAD)], vec![]);
+        let jobs2 = r2.due(&b2, &on(), NOW);
+        r2.told(&jobs2[0], Went::Started(vec![started(AUTO, s1, NOW)]), NOW).unwrap();
+        r2.told(&jobs2[1], Went::Started(vec![started(AUTO, s2, NOW)]), NOW).unwrap();
+        for key in [s1, s2] {
+            b2.lanes[0].sessions.push(Session {
+                key: key.into(),
+                account: acct.into(),
+                hosted: true,
+                live: false,
+                cut_off: Some(NOW + 1),
+                ..session(Status::Error, NOW + 1)
+            });
+        }
+        crate::procs::record_unverifiable_cleanup(acct);
+        b2.prs.push(pr(9, HEAD));
+        let due_third = r2.due(&b2, &on(), NOW + 60_000);
+        assert!(matches!(due_third.as_slice(), [Job::Review { pr, .. }] if pr.number == 9));
+        let s9 = "claude:healthy:fresh-9";
+        r2.told(&due_third[0], Went::Started(vec![started(AUTO, s9, NOW + 60_000)]), NOW + 60_000).unwrap();
+        b2.lanes[0].sessions.push(Session {
+            key: s9.into(),
+            account: "healthy".into(),
+            hosted: true,
+            live: true,
+            ..session(Status::Working, NOW + 60_000)
+        });
+        // Clear cleanup while STILL inside SHOW_MS: #9 is Working, so only 1 of #7/#8 may CarryOn.
+        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        let capped = r2.due(&b2, &on(), NOW + 61_000);
+        assert_eq!(capped.len(), 1, "returning CarryOns inside SHOW_MS must still respect AT_ONCE while #9 works: {capped:?}");
+        assert!(matches!(capped[0], Job::CarryOn { .. }));
     }
 
     /// Each PR goes as its repo's settings say: your table for the repo turns reviews on there
