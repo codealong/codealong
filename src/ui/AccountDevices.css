@@ -1,0 +1,30 @@
+/* Settings › Accounts' view of your other Macs (AccountDevices.tsx). */
+
+/* An account card's Devices line: each Mac's badge and how the account stands there, wrapping
+   rather than cut to a line as the card's other values are. */
+.ca-kv dd.ca-acct-macs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  overflow: visible;
+  white-space: normal;
+}
+.ca-acct-mac {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ca-acct-mac-state.is-attn {
+  color: var(--attn);
+}
+.ca-acct-mac-state.is-none {
+  color: var(--ink-3);
+}
+
+/* The Macs an account only they have is on, after its name. */
+.ca-acct-elsewhere-macs {
+  display: inline-flex;
+  gap: var(--space-1);
+  flex: none;
+}

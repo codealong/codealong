@@ -180,6 +180,7 @@ impl Engine {
         board.training = self.training.list(&self.cfg.accounts);
         board.resets = self.resets.list(&self.cfg.accounts);
         board.sign_ins = self.sign_ins.list(&self.cfg);
+        usage::with_sign_ins(&mut board.usage, &board.sign_ins);
         board.mcp = self.mcp.list(&self.cfg.accounts);
         board.sides = sides;
         adopt_terminals(&board.lanes, |pid| crate::procs::tty(pid).map(|t| t.to_string_lossy().into_owned()));
@@ -576,7 +577,7 @@ mod tests {
     #[test]
     fn detects_accounts_that_just_signed_in() {
         use super::*;
-        let u = |account: &str, needs_sign_in: bool, loading: bool| Usage { account: account.into(), harness: Harness::Codex, plan: None, meters: Vec::new(), as_of: None, error: None, needs_sign_in, loading, no_limits: false, preferred: false, rate_limited: false, extra_usable: None };
+        let u = |account: &str, needs_sign_in: bool, loading: bool| Usage { account: account.into(), harness: Harness::Codex, plan: None, meters: Vec::new(), as_of: None, error: None, needs_sign_in, loading, no_limits: false, preferred: false, rate_limited: false, extra_usable: None, signed_in_as: None };
         let prev = vec![u("codex", false, false), u("codex2", true, false), u("claude2", true, false)];
         let next = vec![u("codex", false, false), u("codex2", false, false), u("claude2", false, true)];
         assert_eq!(newly_signed_in(&prev, &next), ["codex2"]);

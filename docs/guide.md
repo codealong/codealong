@@ -3076,6 +3076,24 @@ background or in Codealong. With several accounts, Auto and routing groups start
 with room (see *Usage*), and a session that hits its usage limit can move to another. Follow each
 provider's terms for how you use your accounts.
 
+#### The same accounts on your other Macs
+
+*Settings › Accounts, with [your other devices](#your-other-devices) linked*
+
+Each Mac signs in to an account for itself: a sign-in copied to another Mac would renew itself
+there and leave this one's turned down, and the providers have you sign in through their own
+pages. What your Macs tell each other is which accounts each has and who each is signed in as,
+never the sign-in. So each account's card has a **Devices** line: each linked Mac's badge and
+how the same subscription stands there, *Signed in* (with what that Mac calls it, when that's
+another name), *Not signed in*, or *Not added*. An account on two Macs is the same subscription
+when both say who they're signed in as and it's the same person in the same organization (a
+personal plan and a team's under one email are two), whatever each Mac calls it; Claude Code and
+Codex say, from the account's own files, and an account of another agent, or on a Mac of an
+earlier build, is the same one when it has the same name. A Mac that's away says what it said
+when last seen. Under the cards, *On your other devices* lists the accounts your other Macs have
+and this one doesn't, each once with the Macs that have it; **Add here** opens the new account's
+form by its name, and you sign it in on this Mac. `codealong accounts --devices` lists them too.
+
 ## Finding and starting work
 
 ### Quick panel

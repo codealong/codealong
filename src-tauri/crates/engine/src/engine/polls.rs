@@ -91,8 +91,8 @@ impl Engine {
         });
     }
 
-    /// Reads the boundary groups' members' sign-ins when they're due (`SignInPoll::due`), on a
-    /// background thread: the provider is asked only of one whose answer is getting old.
+    /// Reads the accounts' sign-ins when they're due (`SignInPoll::due`), on a background thread:
+    /// a provider is asked only of a boundary group's member whose answer is getting old.
     pub(super) fn read_sign_ins(&mut self) {
         let asks = self.sign_ins.due(&self.cfg, Instant::now());
         if asks.is_empty() {
@@ -100,7 +100,7 @@ impl Engine {
         }
         let tx = self.tx.clone();
         // `on_read` hears that the read is over however it ends, so the next one can go.
-        throttle::background("codealong-sign-ins", move || asks.iter().map(|a| crate::signin::current(a, now_ms(), crate::signin::Ask::Warm)).collect(), move |list| {
+        throttle::background("codealong-sign-ins", move || asks.iter().map(|(a, ask)| crate::signin::current(a, now_ms(), *ask)).collect(), move |list| {
             let _ = tx.send(Msg::SignInsRead(list));
         });
     }
@@ -277,6 +277,7 @@ mod tests {
             preferred: false,
             rate_limited: false,
             extra_usable: None,
+            signed_in_as: None,
         }
     }
 

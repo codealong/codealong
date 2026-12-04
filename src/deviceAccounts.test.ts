@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { accountMacs, onlyElsewhere, onMacs, sameAccount, signedInWords, thereWords } from './deviceAccounts';
+import { deviceView, devicesView, usage } from './testing/fixtures';
+
+const ada = { email: 'ada@example.com', organization: 'org-personal' };
+
+describe('the same account on two Macs', () => {
+  it('is the same sign-in, whatever each Mac calls it', () => {
+    expect(sameAccount(usage({ account: 'claude', signedInAs: ada }), usage({ account: 'claude-home', signedInAs: { ...ada, email: 'Ada@Example.com' } }))).toBe(true);
+  });
+
+  it('is another under the same name when it says another person or organization', () => {
+    expect(sameAccount(usage({ account: 'claude', signedInAs: ada }), usage({ account: 'claude', signedInAs: { email: 'bo@example.com' } }))).toBe(false);
+    expect(sameAccount(usage({ account: 'claude', signedInAs: ada }), usage({ account: 'claude', signedInAs: { ...ada, organization: 'org-team' } }))).toBe(false);
+  });
+
+  it('goes by its name where either can’t say who it is', () => {
+    expect(sameAccount(usage({ account: 'agy', harness: 'antigravity' }), usage({ account: 'agy', harness: 'antigravity' }))).toBe(true);
+    expect(sameAccount(usage({ account: 'claude', signedInAs: ada }), usage({ account: 'claude' }))).toBe(true);
+    expect(sameAccount(usage({ account: 'claude', signedInAs: ada }), usage({ account: 'work' }))).toBe(false);
+  });
+
+  it('is never one of another harness', () => {
+    expect(sameAccount(usage({ account: 'work', harness: 'claude' }), usage({ account: 'work', harness: 'codex' }))).toBe(false);
+  });
+});
+
+describe('an account here on your other Macs', () => {
+  const studio = deviceView({ key: 'aa', short: 'aa', name: 'Studio', usage: [usage({ account: 'claude-home', signedInAs: ada }), usage({ account: 'work', needsSignIn: true })] });
+  const laptop = deviceView({ key: 'bb', short: 'bb', name: 'Laptop', usage: [] });
+
+  it('finds the account with the same subscription on each, or none', () => {
+    const there = onMacs(usage({ account: 'claude', signedInAs: ada }), [studio, laptop]);
+    expect(there.map((t) => [t.device.name, t.account?.account ?? null])).toEqual([
+      ['Studio', 'claude-home'],
+      ['Laptop', null],
+    ]);
+  });
+
+  it('says how it stands there, and what it’s called there when that differs', () => {
+    expect(thereWords('claude', usage({ account: 'claude-home' }))).toEqual({ words: 'Signed in, as claude-home', ok: true });
+    expect(thereWords('work', usage({ account: 'work', needsSignIn: true }))).toEqual({ words: 'Not signed in', ok: false });
+    expect(thereWords('work', null)).toEqual({ words: 'Not added', ok: null });
+  });
+
+  it('lists only linked Macs, and none while Devices is off', () => {
+    const view = devicesView({ enabled: true, devices: [studio], phones: [deviceView({ kind: 'phone' })] });
+    expect(accountMacs(view)).toEqual([studio]);
+    expect(accountMacs({ ...view, enabled: false })).toEqual([]);
+    expect(accountMacs(null)).toEqual([]);
+  });
+});
+
+describe('accounts only your other Macs have', () => {
+  it('lists each subscription once, with every Mac that has it', () => {
+    const team = { email: 'ada@corp.com', organization: 'org-corp' };
+    const studio = deviceView({ key: 'aa', name: 'Studio', usage: [usage({ account: 'claude', signedInAs: ada }), usage({ account: 'corp', signedInAs: team })] });
+    const laptop = deviceView({ key: 'bb', name: 'Laptop', usage: [usage({ account: 'claude-corp', signedInAs: team }), usage({ account: 'codex', harness: 'codex' })] });
+    const elsewhere = onlyElsewhere([usage({ account: 'claude', signedInAs: ada })], [studio, laptop]);
+    expect(elsewhere.map((e) => [e.account.account, e.macs.map((m) => m.name)])).toEqual([
+      ['corp', ['Studio', 'Laptop']],
+      ['codex', ['Laptop']],
+    ]);
+  });
+});
+
+it('says who an account is signed in as by its email, else its organization', () => {
+  expect(signedInWords(usage({ signedInAs: { ...ada, organizationName: 'ada@example.com’s Organization' } }))).toBe('ada@example.com');
+  expect(signedInWords(usage({ signedInAs: { organizationName: 'Corp' } }))).toBe('Corp');
+  expect(signedInWords(usage({}))).toBeNull();
+});

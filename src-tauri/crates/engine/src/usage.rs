@@ -64,6 +64,7 @@ pub fn loading(account: &AccountCfg) -> Usage {
         preferred: false,
         rate_limited: false,
         extra_usable: None,
+        signed_in_as: None,
     }
 }
 
@@ -143,6 +144,15 @@ pub(crate) fn describe_with(a: &AccountCfg, home: &Path, chrome_env: Option<&cra
     }
 }
 
+/// Puts who each account is signed in as, as the engine last read it (`signin::SignInPoll`), on
+/// its usage, which goes to your other devices: there it tells the same subscription from another,
+/// whatever each machine calls it.
+pub fn with_sign_ins(usage: &mut [Usage], sign_ins: &[crate::signin::SignIn]) {
+    for u in usage {
+        u.signed_in_as = sign_ins.iter().find(|s| s.account == u.account).and_then(crate::signin::SignIn::signed_in_as);
+    }
+}
+
 /// The command that signs an account in, typed into a new terminal window.
 pub fn sign_in_command(a: &AccountCfg) -> String {
     crate::harness::of(a).map_or_else(|| a.command().to_string(), |h| h.sign_in_command(a))
@@ -165,11 +175,22 @@ mod tests {
 
     fn read(account: &str, as_of: i64, percent: f64) -> Usage {
         let meter = Meter { key: "week".into(), label: "Week".into(), window: "Weekly, all models".into(), percent, resets_at: None, severity: Severity::Normal, model: None };
-        Usage { account: account.into(), harness: Harness::Claude, plan: None, meters: vec![meter], as_of: Some(as_of), error: None, needs_sign_in: false, loading: false, no_limits: false, preferred: false, rate_limited: false, extra_usable: None }
+        Usage { account: account.into(), harness: Harness::Claude, plan: None, meters: vec![meter], as_of: Some(as_of), error: None, needs_sign_in: false, loading: false, no_limits: false, preferred: false, rate_limited: false, extra_usable: None, signed_in_as: None }
     }
 
     fn account(name: &str) -> AccountCfg {
         AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+    }
+
+    #[test]
+    fn each_account_says_who_it_is_signed_in_as_where_its_files_say() {
+        let signed = |account: &str, email: Option<&str>| crate::signin::SignIn { account: account.into(), email: email.map(String::from), organization: email.map(|_| "org-1".into()), ..Default::default() };
+        let mut usage = vec![read("work", NOW, 10.0), read("unknown", NOW, 10.0), read("unread", NOW, 10.0)];
+        with_sign_ins(&mut usage, &[signed("work", Some("ada@example.com")), signed("unknown", None)]);
+        let who = usage[0].signed_in_as.as_ref().expect("its files say");
+        assert_eq!((who.email.as_deref(), who.organization.as_deref()), (Some("ada@example.com"), Some("org-1")));
+        assert_eq!(usage[1].signed_in_as, None, "a sign-in that says no one is no one");
+        assert_eq!(usage[2].signed_in_as, None, "one not read yet");
     }
 
     #[test]

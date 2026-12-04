@@ -1,0 +1,83 @@
+// Your accounts on your other Macs, for Settings › Accounts: for each account here, the account on
+// each of them with the same subscription and how it stands there, and the accounts only they
+// have. Each Mac signs in for itself (a copied sign-in renews itself out from under the other
+// copy), so what goes between them is who each account is signed in as (`Usage.signedInAs`, from
+// their usage feeds) and never the sign-in. Two accounts are the same subscription when both say
+// who they're signed in as and it's the same person in the same organization, whatever each Mac
+// calls them; where either can't say (a harness that doesn't record it, a Mac of an older build),
+// when they have the same name.
+
+import type { DevicesView, DeviceView, Usage } from './types';
+
+/** An account as matched: its name, its harness and who it's signed in as. */
+export type AccountKey = Pick<Usage, 'account' | 'harness' | 'signedInAs'>;
+
+/** Whether `a` and `b` are the same subscription (the file's header says when they are). */
+export function sameAccount(a: AccountKey, b: AccountKey): boolean {
+  if (a.harness !== b.harness) return false;
+  const x = a.signedInAs;
+  const y = b.signedInAs;
+  if (x?.email && y?.email) {
+    const sameOrg = !x.organization || !y.organization || x.organization === y.organization;
+    return x.email.toLowerCase() === y.email.toLowerCase() && sameOrg;
+  }
+  return a.account === b.account;
+}
+
+/** Your other Macs whose accounts Settings shows: the linked ones with boards of their own, while
+ *  Devices is on. Phones keep no accounts. */
+export function accountMacs(view: DevicesView | null | undefined): DeviceView[] {
+  return view?.enabled ? view.devices : [];
+}
+
+/** An account here on one of your other Macs: the one with the same subscription there, or null
+ *  where it has none. */
+export interface There {
+  device: DeviceView;
+  account: Usage | null;
+}
+
+/** `mine` on each of `macs`, in their order. */
+export function onMacs(mine: AccountKey, macs: DeviceView[]): There[] {
+  return macs.map((device) => ({ device, account: device.usage.find((u) => sameAccount(mine, u)) ?? null }));
+}
+
+/** How an account stands on another Mac, in a few words, and whether that's as it should be:
+ *  `ok` false says it wants you there. */
+export function thereWords(mine: string, there: Usage | null): { words: string; ok: boolean | null } {
+  if (!there) return { words: 'Not added', ok: null };
+  const called = there.account === mine ? '' : `, as ${there.account}`;
+  if (there.needsSignIn) return { words: `Not signed in${called}`, ok: false };
+  return { words: `Signed in${called}`, ok: true };
+}
+
+/** An account your other Macs have and no account here is, with the Macs that have it. */
+export interface Elsewhere {
+  account: Usage;
+  macs: DeviceView[];
+}
+
+/** The accounts `macs` have that none of `here` is: each subscription once, as the first Mac that
+ *  has it has it, in the Macs' order. */
+export function onlyElsewhere(here: AccountKey[], macs: DeviceView[]): Elsewhere[] {
+  const out: Elsewhere[] = [];
+  for (const device of macs) {
+    for (const u of device.usage) {
+      if (here.some((h) => sameAccount(h, u))) continue;
+      const seen = out.find((e) => sameAccount(e.account, u));
+      if (seen) {
+        if (!seen.macs.includes(device)) seen.macs.push(device);
+      } else {
+        out.push({ account: u, macs: [device] });
+      }
+    }
+  }
+  return out;
+}
+
+/** Who an account is signed in as, as its card says: the email, else the organization's name
+ *  (the plan beside it tells a team's from a personal one, whose name Claude makes of the email);
+ *  null when it doesn't say. */
+export function signedInWords(u: Pick<Usage, 'signedInAs'>): string | null {
+  return u.signedInAs?.email ?? u.signedInAs?.organizationName ?? null;
+}

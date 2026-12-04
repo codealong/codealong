@@ -813,6 +813,7 @@ mod tests {
             preferred: false,
             rate_limited: false,
             extra_usable: None,
+            signed_in_as: None,
         }
     }
 

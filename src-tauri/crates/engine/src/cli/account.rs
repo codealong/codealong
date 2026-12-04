@@ -179,6 +179,71 @@ pub(super) fn accounts(c: &mut Client, with_usage: bool, groups: bool, json: boo
     Ok(())
 }
 
+/// An account on one of your other Macs, as `accounts --devices` lists it.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct DeviceAccountRow {
+    device: String,
+    /// The Mac isn't connected now: this is as it last said.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    away: bool,
+    account: String,
+    harness: crate::model::Harness,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan: Option<String>,
+    signed_in: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    organization: Option<String>,
+}
+
+/// Each linked Mac's accounts, as their usage came from it (`DeviceView::usage`), in the order the
+/// Macs were linked.
+fn device_account_rows(view: &server::DevicesSummary) -> Vec<DeviceAccountRow> {
+    view.devices
+        .iter()
+        .flat_map(|d| {
+            d.device.usage.iter().map(|u| DeviceAccountRow {
+                device: d.device.name.clone(),
+                away: !d.device.online,
+                account: u.account.clone(),
+                harness: u.harness,
+                plan: u.plan.clone(),
+                signed_in: !u.needs_sign_in,
+                email: u.signed_in_as.as_ref().and_then(|w| w.email.clone()),
+                organization: u.signed_in_as.as_ref().and_then(|w| w.organization_name.clone().or_else(|| w.organization.clone())),
+            })
+        })
+        .collect()
+}
+
+/// `codealong accounts --devices`.
+pub(super) fn accounts_on_devices(json: bool) -> Result<()> {
+    let view = super::devices::ask_devices_summary()?;
+    if !view.enabled {
+        bail!("Devices are off on this Mac (Settings › Devices).");
+    }
+    let rows = device_account_rows(&view);
+    if json {
+        return print_json(&rows);
+    }
+    if rows.is_empty() {
+        println!("{}", if view.devices.is_empty() { "No other Mac is linked." } else { "Your other Macs haven't said what accounts they have." });
+        return Ok(());
+    }
+    let table = rows
+        .iter()
+        .map(|r| {
+            let device = if r.away { format!("{} (away)", r.device) } else { r.device.clone() };
+            let sign_in = if r.signed_in { "signed in" } else { "not signed in" };
+            vec![device, r.account.clone(), r.harness.word().to_string(), r.plan.clone().unwrap_or_default(), sign_in.to_string(), r.email.clone().unwrap_or_default()]
+        })
+        .collect();
+    print!("{}", table_text(&["DEVICE", "ACCOUNT", "HARNESS", "PLAN", "SIGN-IN", "EMAIL"], table));
+    Ok(())
+}
+
 /// Configured routing groups (`codealong accounts --groups`), with each group's strategy,
 /// members, boundary flag, projects that default to it, and current pick/exhaustion when `board`
 /// is available.
@@ -597,6 +662,19 @@ mod tests {
 
     fn reached(name: &str, accounts: &[&str], tools: &[&str]) -> crate::route::Service {
         crate::route::Service { name: name.into(), tools: tools.iter().map(|t| t.to_string()).collect(), accounts: accounts.iter().map(|a| a.to_string()).collect(), model: None }
+    }
+
+    #[test]
+    fn accounts_on_devices_lists_each_macs_accounts_as_their_usage_came() {
+        use crate::model::{Harness, SignedInAs, Usage};
+        let used = |account: &str, needs_sign_in: bool, who: Option<SignedInAs>| Usage { plan: Some("Max 20x".into()), needs_sign_in, signed_in_as: who, ..crate::usage::none(&AccountCfg { name: account.into(), harness: "claude".into(), home: String::new(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }, "") };
+        let ada = SignedInAs { email: Some("ada@example.com".into()), organization: Some("org-1".into()), organization_name: None };
+        let mac = |name: &str, online: bool, usage: Vec<Usage>| server::DeviceSummary { device: crate::peers::DeviceView { name: name.into(), online, usage, ..Default::default() }, ..Default::default() };
+        let view = server::DevicesSummary { enabled: true, devices: vec![mac("Mac mini", true, vec![used("claude-home", false, Some(ada)), used("work", true, None)]), mac("Studio", false, vec![])], ..Default::default() };
+        let rows = device_account_rows(&view);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(serde_json::to_value(&rows[0]).unwrap(), json!({ "device": "Mac mini", "account": "claude-home", "harness": "claude", "plan": "Max 20x", "signedIn": true, "email": "ada@example.com", "organization": "org-1" }));
+        assert_eq!((rows[1].account.as_str(), rows[1].signed_in, rows[1].email.as_deref(), rows[1].harness), ("work", false, None, Harness::Claude));
     }
 
     #[test]

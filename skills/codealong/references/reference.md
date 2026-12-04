@@ -38,8 +38,9 @@ Commands:
                 serve`, with its output in Codealong's logs folder as server.log); a
                 command starts it when it isn't running, and so does the app as it opens
   accounts      The configured accounts: harness, sign-in, with --usage how much of each
-                plan limit is used, and with --groups the configured routing groups
-                (`--account <group>`)
+                plan limit is used, with --groups the configured routing groups
+                (`--account <group>`), and with --devices the accounts on your other
+                Macs
   account       One account: which subscription the session running this command is
                 signed in to (`check`), for a repository's guard hook or a script
                 deciding what the agent may reach
@@ -378,7 +379,8 @@ Options:
 
 ```
 The configured accounts: harness, sign-in, with --usage how much of each plan limit is
-used, and with --groups the configured routing groups (`--account <group>`)
+used, with --groups the configured routing groups (`--account <group>`), and with
+--devices the accounts on your other Macs
 
 Usage: codealong accounts [OPTIONS]
 
@@ -397,6 +399,13 @@ Options:
 
       --table
           Tables, even when piped
+
+      --devices
+          List the accounts on your other Macs (Settings › Devices) instead, as they
+          last said: each Mac's name for it, its harness and plan, whether it's signed
+          in there, and who as where its harness says. Each Mac signs in for itself; an
+          account is the same subscription as one here when it's signed in as the same
+          person in the same organization
 
       --verbose
           Say on stderr whether Codealong's server or the files answered

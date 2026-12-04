@@ -1877,6 +1877,30 @@ pub struct Usage {
     /// read doesn't say. Absent from machines of older builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_usable: Option<bool>,
+    /// Who it's signed in as, as its files say (the engine's signin.rs): what tells the same
+    /// subscription on two machines from another, whatever each calls the account. None where its
+    /// harness doesn't say, and from machines of older builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub signed_in_as: Option<SignedInAs>,
+}
+
+/// Who an account is signed in as: the person, and the provider's organization or workspace,
+/// which tells a personal plan from a team's under the same email.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SignedInAs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub email: Option<String>,
+    /// The provider's id for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub organization: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub organization_name: Option<String>,
 }
 
 /// How busy a machine is, as it reads itself every half a minute (the engine's load.rs): what a
