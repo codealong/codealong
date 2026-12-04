@@ -3738,6 +3738,7 @@ done"#
     #[ignore]
     fn acp_resumes_a_session() {
         let Ok(key) = std::env::var("CODEALONG_TEST_ACP_RESUME") else { return };
+        super::install::REAL_ADAPTERS.store(true, Ordering::SeqCst);
         let cfg = config::current().unwrap();
         init(|_| {});
         let dir = store::test_dir("acp-resume-opt-in");
@@ -3759,6 +3760,7 @@ done"#
     #[ignore]
     fn acp_forks_a_session() {
         let (Ok(key), Ok(dir)) = (std::env::var("CODEALONG_TEST_ACP_FORK"), std::env::var("CODEALONG_TEST_ACP_DIR")) else { return };
+        super::install::REAL_ADAPTERS.store(true, Ordering::SeqCst);
         let mut parts = key.splitn(3, ':').skip(1);
         let (account, id) = (parts.next().unwrap(), parts.next().unwrap());
         let cfg = config::current().unwrap();
@@ -3781,6 +3783,7 @@ done"#
     #[ignore]
     fn forks_from_a_prompt() {
         let (Ok(key), Ok(cursor), Ok(dir)) = (std::env::var("CODEALONG_TEST_EDIT"), std::env::var("CODEALONG_TEST_EDIT_CURSOR"), std::env::var("CODEALONG_TEST_ACP_DIR")) else { return };
+        super::install::REAL_ADAPTERS.store(true, Ordering::SeqCst);
         let mut parts = key.splitn(3, ':');
         let (harness, account, id) = (Harness::from_config(parts.next().unwrap()), parts.next().unwrap(), parts.next().unwrap());
         let cfg = config::current().unwrap();
@@ -3806,6 +3809,7 @@ done"#
     #[ignore]
     fn acp_takes_on_a_session() {
         let (Ok(key), Ok(dir)) = (std::env::var("CODEALONG_TEST_ACP_ADOPT"), std::env::var("CODEALONG_TEST_ACP_DIR")) else { return };
+        super::install::REAL_ADAPTERS.store(true, Ordering::SeqCst);
         let mut parts = key.splitn(3, ':').skip(1);
         let (account, id) = (parts.next().unwrap(), parts.next().unwrap());
         let cfg = config::current().unwrap();
@@ -3832,6 +3836,7 @@ done"#
     #[ignore]
     fn acp_runs_a_session() {
         let (Ok(name), Ok(dir)) = (std::env::var("CODEALONG_TEST_ACP"), std::env::var("CODEALONG_TEST_ACP_DIR")) else { return };
+        super::install::REAL_ADAPTERS.store(true, Ordering::SeqCst);
         let cfg = config::current().unwrap();
         let a = cfg.accounts.iter().find(|x| x.name == name).expect("an account by that name").clone();
         let streamed = Arc::new(Mutex::new(String::new()));
@@ -4712,6 +4717,10 @@ done"#
         own.acp = Some("my-agent --acp".into());
         assert!(!runs_a_harness_cli_in_tests(&own, false), "an account's own adapter command is the test's to give");
         assert!(!runs_a_harness_cli_in_tests(&ag, true), "managed packages are gated by TEST_INSTALLED");
+        // The opt-in tests that run a real account (`acp_runs_a_session`…) let it start; checked
+        // without setting `REAL_ADAPTERS`, which would let every test running alongside through.
+        assert!(super::install::refuses_a_harness_cli(&ag, false, false));
+        assert!(!super::install::refuses_a_harness_cli(&ag, false, true));
     }
 
     #[test]
