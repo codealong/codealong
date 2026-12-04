@@ -77,7 +77,12 @@
         });
     })
     .then(function () {
-      var tags = function (account) { return all('#ca-acct-' + account + ' .ca-acct-tags .ca-tag').map(function (t) { return t.textContent; }).slice(1).join(','); };
+      var tags = function (account) {
+        return all('#ca-acct-' + account + ' .ca-acct-tags .ca-tag')
+          .map(function (t) { return t.textContent; })
+          .filter(function (w) { return /train/i.test(w); })
+          .join(',');
+      };
       check('Settings tags each account it can tell about', tags('claude') === 'Training on' && tags('codex') === 'Not trained on' && tags('opencode') === '', [tags('claude'), tags('codex'), tags('opencode')].join(' / '));
       var actions = all('#ca-acct-claude .ca-acct-actions button').map(function (b) { return b.textContent; });
       check('and offers to turn it off there', actions.indexOf('Turn off training') >= 0 && actions.indexOf('Open settings') >= 0, actions.join(' | '));
