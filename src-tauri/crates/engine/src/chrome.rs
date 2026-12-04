@@ -257,8 +257,10 @@ pub fn open(url: &str, profile: &Profile) -> Result<()> {
     opened.map_err(|e| anyhow!("Couldn't open {url} in {}'s {} profile: {e}", profile.browser.word(), profile.name))
 }
 
-/// Opens a browser window for `profile` without navigating to a URL, keeping it in the background
-/// on macOS (`open -g -n`) so an automated wake-up doesn't steal focus from the user.
+/// Opens a browser window for `profile` without navigating to a URL, using `open -g -n` on macOS
+/// so a cold browser launch stays in the background. When Chrome is already running, its singleton
+/// handoff can still activate Chrome as it creates the new window, so callers that want focus to
+/// stay on the user's current app restore the previous frontmost app (`chrometabs.rs`).
 pub fn open_profile_background(profile: &Profile) -> Result<()> {
     let dir = format!("--profile-directory={}", profile.dir);
     let opened = match os::current() {

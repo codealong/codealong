@@ -29,9 +29,24 @@ mod imp {
         }
     }
 
+    /// Brings the running app with this bundle ID back to the front even when called from a
+    /// non-active CLI process (e.g. restoring focus after an already-running Chrome steals it).
+    pub fn activate_force(bundle_id: &str) {
+        let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle_id));
+        if apps.count() > 0 {
+            #[allow(deprecated)]
+            let _ = apps.objectAtIndex(0).activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+        }
+    }
+
+    /// The app currently in front, by its bundle ID.
+    pub fn frontmost() -> Option<String> {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?.bundleIdentifier().map(|i| i.to_string())
+    }
+
     /// The app in front, by its bundle ID, when it isn't Codealong and has one.
     pub fn frontmost_other() -> Option<String> {
-        let id = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?.bundleIdentifier()?.to_string();
+        let id = frontmost()?;
         let own = NSRunningApplication::currentApplication().bundleIdentifier().map(|i| i.to_string());
         (own.as_deref() != Some(id.as_str())).then_some(id)
     }
@@ -85,6 +100,12 @@ mod imp {
 
     pub fn activate(_bundle_id: &str) {}
 
+    pub fn activate_force(_bundle_id: &str) {}
+
+    pub fn frontmost() -> Option<String> {
+        None
+    }
+
     pub fn frontmost_other() -> Option<String> {
         None
     }
@@ -106,6 +127,14 @@ pub fn is_active(bundle_id: &str) -> bool {
 
 pub fn activate(bundle_id: &str) {
     imp::activate(bundle_id)
+}
+
+pub fn activate_force(bundle_id: &str) {
+    imp::activate_force(bundle_id)
+}
+
+pub fn frontmost() -> Option<String> {
+    imp::frontmost()
 }
 
 pub fn frontmost_other() -> Option<String> {

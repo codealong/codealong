@@ -225,8 +225,8 @@ pub fn write_fifo(path: &Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 /// Read-only probe for whether another process currently holds a POSIX write lock (or Windows
-/// exclusive handle, as Chromium's LevelDB `LOCK` files take) on `path`. Returns `None` when
-/// `path` doesn't exist or cannot be probed; never acquires or modifies any lock.
+/// exclusive byte-range / share-mode lock, as Chromium's LevelDB `LOCK` files take) on `path`.
+/// Returns `None` when `path` doesn't exist or cannot be probed; never leaves a lock held.
 pub fn write_locked(path: &Path) -> Option<bool> {
     #[cfg(unix)]
     {
@@ -244,8 +244,19 @@ pub fn write_locked(path: &Path) -> Option<bool> {
     }
     #[cfg(windows)]
     {
+        // Chromium's LevelDB `LockFileLocal` opens `LOCK` with read-sharing allowed and takes an
+        // exclusive byte-range lock (`LockFileEx` with `LOCKFILE_EXCLUSIVE_LOCK`). A non-blocking
+        // shared lock (`try_lock_shared` -> `LockFileEx` with `LOCKFILE_FAIL_IMMEDIATELY`) works
+        // on a read-only handle and immediately returns `WouldBlock` when an exclusive lock is held.
         match OpenOptions::new().read(true).open(path) {
-            Ok(_) => Some(false),
+            Ok(f) => match f.try_lock_shared() {
+                Ok(()) => {
+                    let _ = f.unlock();
+                    Some(false)
+                }
+                Err(std::fs::TryLockError::WouldBlock) => Some(true),
+                Err(std::fs::TryLockError::Error(_)) => None,
+            },
             Err(e) if e.raw_os_error() == Some(32) => Some(true), // ERROR_SHARING_VIOLATION
             Err(_) => None,
         }
@@ -257,7 +268,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn write_locked_distinguishes_missing_and_unlocked_files() {
+    fn write_locked_distinguishes_missing_unlocked_and_held_locks() {
         let dir = std::env::temp_dir().join(format!("codealong-os-files-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let missing = dir.join("missing.lock");
@@ -267,6 +278,18 @@ mod tests {
         let unlocked = dir.join("unlocked.lock");
         std::fs::write(&unlocked, b"").unwrap();
         assert_eq!(write_locked(&unlocked), Some(false));
+
+        // On Windows, byte-range locks are per-handle, so a second handle in this process models
+        // Chromium's `LockFileLocal` holding an exclusive lock on `LOCK`.
+        #[cfg(windows)]
+        {
+            let holder = OpenOptions::new().read(true).write(true).open(&unlocked).unwrap();
+            holder.try_lock().unwrap();
+            assert_eq!(write_locked(&unlocked), Some(true));
+            let _ = holder.unlock();
+            drop(holder);
+            assert_eq!(write_locked(&unlocked), Some(false));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
