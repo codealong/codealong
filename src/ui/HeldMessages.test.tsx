@@ -8,26 +8,26 @@ import type { HeldMessage, Pending, Question, Session } from '../types';
 import { Reply } from './SessionReply';
 
 const question: Question = {
-  question: 'Do we commit to an upgrade, or give the rationale?',
-  header: 'Phones, DLP',
+  question: 'Should we run the Northwind rollout in canary first, or ship all regions together?',
+  header: 'Rollout plan',
   options: [
-    { label: 'Rationale only (Recommended)', description: 'State the controls and say it is by design for now.' },
-    { label: 'Commit to the upgrade', description: 'Check pricing and commit by a date.' },
+    { label: 'Canary first (Recommended)', description: 'Deploy to staging and 10% of traffic before full rollout.' },
+    { label: 'All regions now', description: 'Skip the canary window and deploy everywhere at once.' },
   ],
 };
 
 const heldMsg = (over: Partial<HeldMessage> = {}): HeldMessage => ({
   id: 'h-1',
-  from: 'Security review',
+  from: 'Release helper',
   fromKey: 'claude:claude:rev',
-  text: 'Use the by-design rationale for items 11 and 12; keep the upgrade as a fallback.',
+  text: 'Use the canary rollout first and hold full cutover until error rates stay flat.',
   at: Date.now() - 120_000,
   ...over,
 });
 
 const waitingSession = (over: Partial<Session> = {}): Session =>
   fx.session({
-    key: 'claude:claude:mortenson',
+    key: 'claude:claude:northwind',
     harness: 'claude',
     account: 'claude',
     status: 'needs',
@@ -36,7 +36,7 @@ const waitingSession = (over: Partial<Session> = {}): Session =>
     surface: 'cli',
     asks: false,
     hosted: false,
-    heldMessages: 1,
+    heldStamp: '1:aaaa',
     ...over,
   });
 
@@ -64,7 +64,7 @@ describe('held outbox messages on pending cards', () => {
   it('shows held messages on a question card and uses one as the answer', async () => {
     const pending: Pending = {
       id: 'ask-42',
-      label: 'Asks you · Phones, DLP',
+      label: 'Asks you · Rollout plan',
       input: null,
       cannot: null,
       questions: [question],
@@ -79,8 +79,8 @@ describe('held outbox messages on pending cards', () => {
 
     const strip = host.querySelector('.ca-held');
     expect(strip).not.toBeNull();
-    expect(strip?.textContent).toContain('Held from Security review');
-    expect(strip?.textContent).toContain('Use the by-design rationale');
+    expect(strip?.textContent).toContain('Held from Release helper');
+    expect(strip?.textContent).toContain('Use the canary rollout first');
 
     const useBtn = [...(strip?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.includes('Use as answer'));
     expect(useBtn).toBeDefined();
@@ -88,15 +88,15 @@ describe('held outbox messages on pending cards', () => {
     await settle();
 
     const call = engine.calls.filter((c) => c.cmd === 'session_use_held').at(-1);
-    expect(call?.args).toEqual({ key: 'claude:claude:mortenson', pendingId: 'ask-42', heldId: 'h-1' });
+    expect(call?.args).toEqual({ key: 'claude:claude:northwind', pendingId: 'ask-42', heldId: 'h-1' });
     expect(host.querySelector('.ca-composer.is-questions')).toBeNull();
     unmount();
   });
 
-  it('discards a held message without dismissing the open question', async () => {
+  it('discards a held message without dismissing the open question and restores on error', async () => {
     const pending: Pending = {
       id: 'ask-43',
-      label: 'Asks you · Phones, DLP',
+      label: 'Asks you · Rollout plan',
       input: null,
       cannot: null,
       questions: [question],
@@ -105,7 +105,7 @@ describe('held outbox messages on pending cards', () => {
     engine.answer('session_pending', () => pending);
     engine.answer('session_discard_held', () => 'Discarded the held message.');
 
-    const { host, unmount } = mount(waitingSession({ heldMessages: 2 }));
+    const { host, unmount } = mount(waitingSession({ heldStamp: '2:aaaa' }));
     await settle();
     await settle();
 
@@ -114,14 +114,21 @@ describe('held outbox messages on pending cards', () => {
     await settle();
 
     const call = engine.calls.filter((c) => c.cmd === 'session_discard_held').at(-1);
-    expect(call?.args).toEqual({ key: 'claude:claude:mortenson', id: 'h-1' });
+    expect(call?.args).toEqual({ key: 'claude:claude:northwind', id: 'h-1' });
     expect(host.querySelectorAll('.ca-held-item')).toHaveLength(1);
     expect(host.querySelector('.ca-held')?.textContent).toContain('Second note');
     expect(host.querySelector('.ca-composer.is-questions')).not.toBeNull();
+
+    // If discarding an in-flight message fails, the item comes back and the error is shown.
+    engine.answer('session_discard_held', () => Promise.reject(new Error('That message is being sent right now and couldn’t be discarded.')));
+    click(host.querySelector('.ca-held-discard'));
+    await settle();
+    expect(host.querySelectorAll('.ca-held-item')).toHaveLength(1);
+    expect(host.querySelector('.ca-composer-note.is-error')?.textContent).toContain('being sent right now');
     unmount();
   });
 
-  it('omits Use as answer on tool approvals and harness dialogs, keeping Discard', async () => {
+  it('omits Use as answer on tool approvals, harness dialogs, and choices-only forms, keeping Discard', async () => {
     const approval: Pending = {
       id: 'ask-99',
       label: 'Bash · `npm test`',
@@ -159,26 +166,53 @@ describe('held outbox messages on pending cards', () => {
     expect(secondStrip).not.toBeNull();
     expect([...(secondStrip?.querySelectorAll('button') ?? [])].some((b) => b.textContent?.includes('Use as answer'))).toBe(false);
     second.unmount();
+
+    // Choices-only ACP form (`form.choicesOnly: true`, e.g. fallback-model consent) also omits Use as answer.
+    const consentPending: Pending = {
+      id: 'form-9',
+      label: 'Retry on fallback model?',
+      input: null,
+      cannot: null,
+      questions: [{ question: 'Retry on Sonnet?', options: [{ label: 'Yes' }, { label: 'No' }], form: { choicesOnly: true, required: true, secret: false } }],
+      held: [heldMsg()],
+    };
+    engine.answer('session_pending', () => consentPending);
+    const third = mount(waitingSession({ key: 'claude:claude:consent-test', hosted: true }));
+    await settle();
+    await settle();
+    const thirdStrip = third.host.querySelector('.ca-held');
+    expect(thirdStrip).not.toBeNull();
+    expect([...(thirdStrip?.querySelectorAll('button') ?? [])].some((b) => b.textContent?.includes('Use as answer'))).toBe(false);
+    expect(thirdStrip?.querySelector('.ca-held-discard')).not.toBeNull();
+    third.unmount();
   });
 
-  it('refreshes session_pending when session.heldMessages changes', async () => {
+  it('refreshes session_pending when session.heldStamp changes, including same-count replacements', async () => {
     let calls = 0;
     const base: Pending = { id: 'ask-55', label: 'Asks you', input: null, cannot: null, questions: [question], held: [] };
     engine.answer('session_pending', () => {
       calls += 1;
-      return calls === 1 ? base : { ...base, held: [heldMsg()] };
+      if (calls === 1) return base;
+      if (calls === 2) return { ...base, held: [heldMsg({ id: 'h-a', from: 'First helper', text: 'First held text' })] };
+      return { ...base, held: [heldMsg({ id: 'h-b', from: 'Second helper', text: 'Replacement held text' })] };
     });
 
-    const s = waitingSession({ key: 'claude:claude:refresh', heldMessages: 0 });
+    const s = waitingSession({ key: 'claude:claude:refresh', heldStamp: undefined });
     const { host, rerender, unmount } = mount(s);
     await settle();
     await settle();
     expect(host.querySelector('.ca-held')).toBeNull();
 
-    rerender({ ...s, heldMessages: 1 });
+    rerender({ ...s, heldStamp: '1:aaaa' });
     await settle();
     await settle();
-    expect(host.querySelector('.ca-held')?.textContent).toContain('Held from Security review');
+    expect(host.querySelector('.ca-held')?.textContent).toContain('First held text');
+
+    // Same count (1), different stamp when one held message is replaced by another.
+    rerender({ ...s, heldStamp: '1:bbbb' });
+    await settle();
+    await settle();
+    expect(host.querySelector('.ca-held')?.textContent).toContain('Replacement held text');
     unmount();
   });
 });

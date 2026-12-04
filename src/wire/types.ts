@@ -5181,11 +5181,11 @@ queued?: Array<QueuedMessage>,
  */
 returnedQueued?: Array<QueuedMessage>, 
 /**
- * How many messages Codealong's outbox holds while this session waits on you to answer a
- * prompt (outbox.rs): a window refreshes `session_pending` when this changes so held messages
- * appear on the pending card without sending their text on every board.
+ * Fingerprint of the messages Codealong's outbox holds while this session waits on you to
+ * answer a prompt (outbox.rs): changes on any add, discard, reorder, or same-count
+ * replacement so windows refresh `session_pending` without putting held text on every board.
  */
-heldMessages?: number, 
+heldStamp?: string | null, 
 /**
  * How its turn ended, as Jev read it (insights.rs, when `[decisions] sessions` is on) or as an
  * agent tagged it (`codealong session tag`, tags.rs): `by` names the agent's session.

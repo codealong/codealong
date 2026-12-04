@@ -41,7 +41,7 @@ mod release;
 mod remember;
 mod start_mode;
 mod steer;
-pub use forms::answer_saying;
+pub use forms::{accepts_saying, answer_saying};
 pub use handover::{any_running, hand_over, hand_over_pauses, take_over, take_over_pauses, take_over_recovered_queues, Handed, HandedPause, HandedRecoveredQueue};
 use handover::{retire_all_stale, retire_if_stale, AgentLease};
 pub(crate) use install::package_program;
@@ -1177,6 +1177,7 @@ fn send_begin_under_lock(
     st: &mut State,
     a: &AccountCfg,
     key: &str,
+    author: Option<QueueAuthor>,
     handing_over: bool,
     held: &mut Option<(HeldPrompt, u64)>,
     cut_at: Option<i64>,
@@ -1214,6 +1215,9 @@ fn send_begin_under_lock(
     // account turned off; a running one still takes what's sent.
     if !(h.loaded && alive) {
         a.ensure_on()?;
+    }
+    if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
+        return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
     }
     if h.running {
         return Ok(Begin::Queue);
@@ -1264,7 +1268,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
         let sync = lock_turn_sync();
         let begun = {
             let mut guard = state();
-            send_begin_under_lock(&mut guard, a, key, HANDING_OVER.load(Ordering::SeqCst), &mut held, cut_at)?
+            send_begin_under_lock(&mut guard, a, key, author, HANDING_OVER.load(Ordering::SeqCst), &mut held, cut_at)?
         };
         match begun {
             Begin::Start(id, cwd, loaded, was, was_claimed, was_shown, turn) => {
@@ -6252,7 +6256,7 @@ done
         {
             let mut st = State::default();
             st.sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
-            let err = send_begin_under_lock(&mut st, &a, &key, true, &mut None, None).unwrap_err().to_string();
+            let err = send_begin_under_lock(&mut st, &a, &key, None, true, &mut None, None).unwrap_err().to_string();
             assert!(err.contains("updating its server"), "{err}");
             assert!(!st.sessions[&key].running);
             assert!(st.sessions[&key].turn.is_none());
@@ -7318,7 +7322,7 @@ done
         let (was, was_claimed, was_shown, turn) = {
             let mut st = state();
             let mut held = None;
-            match send_begin_under_lock(&mut st, &a, &key, false, &mut held, Some(5000)).unwrap() {
+            match send_begin_under_lock(&mut st, &a, &key, None, false, &mut held, Some(5000)).unwrap() {
                 Begin::Start(_, _, _, was, was_claimed, was_shown, turn) => (was, was_claimed, was_shown, turn),
                 other => panic!("expected Begin::Start, got {other:?}"),
             }
@@ -7345,7 +7349,7 @@ done
             h.claimed_cut = None;
             h.claimed_cut_turn = None;
             let mut held = None;
-            match send_begin_under_lock(&mut st, &a, &key, false, &mut held, Some(6000)).unwrap() {
+            match send_begin_under_lock(&mut st, &a, &key, None, false, &mut held, Some(6000)).unwrap() {
                 Begin::Start(_, _, _, was, was_claimed, was_shown, turn) => (was, was_claimed, was_shown, turn),
                 other => panic!("expected Begin::Start, got {other:?}"),
             }
@@ -8042,7 +8046,7 @@ done"#,
             Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: false, held: true, ..Default::default() },
         );
         let mut none_held = None;
-        let begun = send_begin_under_lock(&mut state(), &a, &key, false, &mut none_held, None).unwrap();
+        let begun = send_begin_under_lock(&mut state(), &a, &key, None, false, &mut none_held, None).unwrap();
         assert!(matches!(begun, Begin::Start(_, _, false, ..)));
         assert!(state().sessions[&key].held && !state().sessions[&key].loaded, "must keep held: true while adapter is alive");
 
@@ -8052,7 +8056,7 @@ done"#,
             key.clone(),
             Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() },
         );
-        let begun2 = send_begin_under_lock(&mut state(), &a, &key, false, &mut none_held, None).unwrap();
+        let begun2 = send_begin_under_lock(&mut state(), &a, &key, None, false, &mut none_held, None).unwrap();
         assert!(matches!(begun2, Begin::Start(_, _, false, ..)));
         assert!(!state().sessions[&key].held && !state().sessions[&key].loaded, "must clear held and loaded when adapter is dead");
 
@@ -8194,5 +8198,35 @@ done"#,
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Even before the published board reflects a newly-arrived ACP permission/form, live state
+    /// under `state()` must reject agent/side sends with `WaitsOnItsUser` instead of enqueueing
+    /// them behind the blocked turn, while human/Codealong sends still queue as before.
+    #[test]
+    fn send_begin_rejects_agent_messages_when_live_permission_is_open() {
+        let account = "test-live-perm-agent-wait";
+        let key = key_of(Harness::Claude, account, "s-perm");
+        let a = AccountCfg { name: account.into(), harness: "claude".into(), home: "/tmp".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let perm = Permission {
+            rpc: json!(1),
+            tool_call: "form-1".into(),
+            label: "Asks you · Deploy window?".into(),
+            input: None,
+            options: Vec::new(),
+            plan: false,
+            form: None,
+            answering: false,
+            asked_at: 5_000,
+        };
+        let mut st = State::default();
+        st.sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-perm".into(), cwd: "/w".into(), loaded: true, running: true, since: 1_000, permissions: vec![perm], ..Default::default() });
+        let err = send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::Agent), false, &mut None, None).unwrap_err();
+        let waits = err.downcast_ref::<crate::send::WaitsOnItsUser>().expect("agent send must get WaitsOnItsUser while live permission is open");
+        assert_eq!(waits.to, key);
+        assert!(waits.agent);
+        // Human and Codealong sends still queue behind the running turn.
+        assert!(matches!(send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::User), false, &mut None, None).unwrap(), Begin::Queue));
+        assert!(matches!(send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::Codealong), false, &mut None, None).unwrap(), Begin::Queue));
     }
 }

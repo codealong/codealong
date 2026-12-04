@@ -3,10 +3,8 @@
 // it, or (on an open question) use one as the answer and clear it from the outbox in one step.
 
 import { useState, type Dispatch, type SetStateAction } from 'react';
-import { answerHeldAhead } from '../ahead';
 import { sessionDiscardHeld } from '../api';
 import { shortOf } from '../devices';
-import { answersDraft, writeDraft } from '../drafts';
 import { agoPhrase } from '../format';
 import { errorText } from '../report';
 import type { HeldMessage, Pending, Session } from '../types';
@@ -15,20 +13,9 @@ import { Markdown } from './Markdown';
 import { Button, Icon } from './primitives';
 import { SessionLink } from './SessionLink';
 
-export interface HeldStateOptions {
-  session: Session;
-  pending: Pending | null | undefined;
-  setPending: Dispatch<SetStateAction<Pending | null | undefined>>;
-  busy: boolean;
-  setBusy: (on: boolean) => void;
-  setNote: (note: { text: string; error: boolean } | null) => void;
-  onUnanswered: (why: string | null) => void;
-  onAnswered?: (said: string) => void;
-}
-
-/** Manages the held outbox messages shown on a pending card: optimistic discard, using one as the
- *  answer to an open question, and resetting local discard state whenever a fresh `Pending` loads. */
-export function useHeldMessages({ session, pending, setPending, busy, setBusy, setNote, onUnanswered, onAnswered }: HeldStateOptions) {
+/** Manages the held outbox messages shown on a pending card: optimistic discard and resetting
+ *  local discard state whenever a fresh `Pending` loads. */
+export function useHeldMessages(sessionKey: string, pending: Pending | null | undefined, setPending: Dispatch<SetStateAction<Pending | null | undefined>>, busy: boolean, onError: (why: string) => void) {
   const [discarded, setDiscarded] = useState<string[]>([]);
   const list = (pending?.held ?? []).filter((m) => !discarded.includes(m.id));
   const reset = () => setDiscarded([]);
@@ -36,37 +23,17 @@ export function useHeldMessages({ session, pending, setPending, busy, setBusy, s
   const discard = (heldId: string) => {
     if (busy) return;
     setDiscarded((prev) => (prev.includes(heldId) ? prev : [...prev, heldId]));
-    sessionDiscardHeld(session.key, heldId)
+    sessionDiscardHeld(sessionKey, heldId)
       .then(() => {
         setPending((cur) => (cur ? { ...cur, held: (cur.held ?? []).filter((m) => m.id !== heldId) } : cur));
       })
       .catch((e: unknown) => {
         setDiscarded((prev) => prev.filter((id) => id !== heldId));
-        setNote({ text: errorText(e), error: true });
+        onError(errorText(e));
       });
   };
 
-  const useAsAnswer = (heldId: string) => {
-    if (!pending || busy) return;
-    setBusy(true);
-    setNote(null);
-    onUnanswered(null);
-    void answerHeldAhead(session, pending.id, heldId)
-      .then((said) => {
-        writeDraft(answersDraft(session.key), '');
-        setNote({ text: said, error: false });
-        setPending(null);
-        onAnswered?.(said);
-      })
-      .catch((e: unknown) => {
-        const why = errorText(e);
-        setNote({ text: why, error: true });
-        onUnanswered(why);
-      })
-      .finally(() => setBusy(false));
-  };
-
-  return { list, reset, discard, useAsAnswer };
+  return { list, reset, discard };
 }
 
 export interface HeldMessagesProps {

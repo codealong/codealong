@@ -1,7 +1,7 @@
 // Approval prompts, plan reviews, and interactive question flows shown above SessionReply's composer.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { answerAhead } from '../ahead';
+import { answerAhead, answerHeldAhead } from '../ahead';
 import { dismissSuggestions, sessionPending } from '../api';
 import { shortOf } from '../devices';
 import { answersDraft, onDraftChange, readAnswers, readDraft, writeDraft, writtenAnswers } from '../drafts';
@@ -109,24 +109,15 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
   const [told, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const failed = useUnanswered(s);
   const note = told ?? (failed ? { text: failed.why, error: true } : null);
-  const heldMessages = useHeldMessages({
-    session: s,
-    pending,
-    setPending,
-    busy,
-    setBusy,
-    setNote,
-    onUnanswered: (why) => sayUnanswered(s.key, why ? { since: s.statusSince ?? null, why } : null),
-    onAnswered,
-  });
+  const heldMessages = useHeldMessages(s.key, pending, setPending, busy, (text) => setNote({ text, error: true }));
   const resetHeldRef = useRef(heldMessages.reset);
   resetHeldRef.current = heldMessages.reset;
   // Asked again when its line changes too: what it asks can reach Codealong a moment after the
   // session says it waits (the plugin's hook, a background job's record), and the line says so.
   // And when it does something while it waits, which can leave its line as it was: a background
   // job's report lets out the question its transcript held back, and with it the questions can be
-  // answered here. `s.heldMessages` also triggers a refresh when Codealong's outbox holds or
-  // clears a message for this session.
+  // answered here. `s.heldStamp` also triggers a refresh whenever Codealong's outbox adds,
+  // discards, or replaces a held message for this session.
   useEffect(() => {
     let live = true;
     sessionPending(s.key)
@@ -139,22 +130,19 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
     return () => {
       live = false;
     };
-  }, [s.key, s.statusSince, s.excerpt, s.lastActivity, s.heldMessages]);
+  }, [s.key, s.statusSince, s.excerpt, s.lastActivity, s.heldStamp]);
 
-  const heldList = heldMessages.list;
-  const discardHeld = heldMessages.discard;
-  const answerWithHeld = heldMessages.useAsAnswer;
+  const { list: heldList, discard: discardHeld } = heldMessages;
 
-  /** Answers the call; resolves with why that didn't go, or null once it did. A deny with
-   *  `message` tells it what to do instead. One that lets it go on shows it working at once, so
-   *  this box may be gone before it's in; the window goes on once it is. */
-  const answer = (a: 'allow' | 'deny' | 'always', then?: (said: string) => void, answers?: Answers, message?: string): Promise<string | null> => {
+  /** Shared delivery wrapper for answering a pending request (with choices, Allow/Deny, or a held
+   *  message): clears the saved question draft, marks the call answered, or records why it failed. */
+  const runAnswer = (deliver: (pendingId: string) => Promise<string>, then?: (said: string) => void, answers?: Answers): Promise<string | null> => {
     if (!pending || busy) return Promise.resolve(busy ? 'It’s still answering the last one.' : 'It isn’t waiting on anything Codealong can answer.');
     setBusy(true);
     setNote(null);
     sayUnanswered(s.key, null);
     const since = s.statusSince ?? null;
-    return answerAhead(s, pending.id, a, answers, message)
+    return deliver(pending.id)
       .then((said) => {
         // The call is answered, so the answers kept for its questions go (`Questions`).
         writeDraft(answersDraft(s.key), '');
@@ -171,6 +159,15 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
         return why;
       })
       .finally(() => setBusy(false));
+  };
+
+  /** Answers the call; resolves with why that didn't go, or null once it did. A deny with
+   *  `message` tells it what to do instead. One that lets it go on shows it working at once, so
+   *  this box may be gone before it's in; the window goes on once it is. */
+  const answer = (a: 'allow' | 'deny' | 'always', then?: (said: string) => void, answers?: Answers, message?: string): Promise<string | null> => runAnswer((id) => answerAhead(s, id, a, answers, message), then, answers);
+
+  const answerWithHeld = (heldId: string) => {
+    void runAnswer((id) => answerHeldAhead(s, id, heldId));
   };
 
   const asks = !!pending?.questions?.length;
@@ -317,7 +314,7 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
         call={pending.id}
         questions={pending.questions}
         held={heldList}
-        onUseHeld={pending.exiting || pending.dialog ? undefined : answerWithHeld}
+        onUseHeld={pending.exiting || pending.dialog || pending.questions.some((q) => q.form?.choicesOnly || q.form?.secret || q.form?.hint) ? undefined : answerWithHeld}
         onDiscardHeld={discardHeld}
         keys={keys}
         busy={busy}

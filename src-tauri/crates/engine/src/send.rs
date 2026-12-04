@@ -427,30 +427,43 @@ struct Message<'a> {
     bypasses: bool,
 }
 
+/// Formats `text` with the byline `sender` gets (agent, FYI, side conversation, or Codealong),
+/// returning both the attributed text and its `Byline` metadata. Shared by `Message::new` and
+/// `format_for_question` so attribution stays in one place.
+fn attributed_text<'a>(board: &Board, text: &'a str, sender: &Sender) -> (Cow<'a, str>, Option<Byline>) {
+    match sender {
+        Sender::Agent(from) | Sender::AgentFyi(from) => {
+            let b = byline(board, from.as_deref(), sender.is_fyi());
+            (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
+        }
+        Sender::Side(side) => {
+            let intro = match side.as_deref().filter(|id| !id.is_empty()) {
+                Some(id) => format!("{FROM_ITS_SIDE} (side {id})"),
+                None => FROM_ITS_SIDE.into(),
+            };
+            let b = Byline { intro, name: SIDE_NAME.into() };
+            (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
+        }
+        Sender::Codealong => {
+            let b = Byline { intro: FROM_CODEALONG_ITSELF.into(), name: "Codealong".into() };
+            (Cow::Owned(by_codealong(text)), Some(b))
+        }
+        _ => (Cow::Borrowed(text), None),
+    }
+}
+
 impl<'a> Message<'a> {
     fn new(board: &Board, cfg: &Config, text: &'a str, sender: &'a Sender, now: bool) -> Message<'a> {
-        match sender {
-            Sender::Agent(from) | Sender::AgentFyi(from) => {
-                let b = byline(board, from.as_deref(), sender.is_fyi());
-                let bypasses = from.as_deref().and_then(|k| crate::harness::find(board, cfg, k).ok()).is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx { account: &account }, s));
-                Message { text: Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), sender, now, byline: Some(b), bypasses }
-            }
-            // Asked for there, by a copy in the session's own mode: it claims the session's class.
-            Sender::Side(side) => {
-                let intro = match side.as_deref().filter(|id| !id.is_empty()) {
-                    Some(id) => format!("{FROM_ITS_SIDE} (side {id})"),
-                    None => FROM_ITS_SIDE.into(),
-                };
-                let b = Byline { intro, name: SIDE_NAME.into() };
-                Message { text: Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), sender, now, byline: Some(b), bypasses: true }
-            }
-            // Your setting sends it, so it claims the session's class as what you send does.
-            Sender::Codealong => {
-                let b = Byline { intro: FROM_CODEALONG_ITSELF.into(), name: "Codealong".into() };
-                Message { text: Cow::Owned(by_codealong(text)), sender, now, byline: Some(b), bypasses: true }
-            }
-            _ => Message { text: Cow::Borrowed(text), sender, now, byline: None, bypasses: *sender == Sender::You },
-        }
+        let (text, byline) = attributed_text(board, text, sender);
+        let bypasses = match sender {
+            Sender::Agent(from) | Sender::AgentFyi(from) => from
+                .as_deref()
+                .and_then(|k| crate::harness::find(board, cfg, k).ok())
+                .is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx { account: &account }, s)),
+            Sender::Side(_) | Sender::Codealong | Sender::You => true,
+            Sender::Elsewhere => false,
+        };
+        Message { text, sender, now, byline, bypasses }
     }
 
     fn from_agent(&self) -> bool {
@@ -472,21 +485,7 @@ impl<'a> Message<'a> {
 /// Formats `text` with the byline `sender` gets (side conversation, agent, or Codealong) and
 /// expands any attachments, for delivering it as the answer to an open question prompt.
 pub(crate) fn format_for_question(board: &Board, text: &str, sender: &Sender) -> String {
-    let raw = match sender {
-        Sender::Agent(from) | Sender::AgentFyi(from) => {
-            let b = byline(board, from.as_deref(), sender.is_fyi());
-            format!("{}\n\n{}", b.intro, text.trim())
-        }
-        Sender::Side(side) => {
-            let intro = match side.as_deref().filter(|id| !id.is_empty()) {
-                Some(id) => format!("{FROM_ITS_SIDE} (side {id})"),
-                None => FROM_ITS_SIDE.into(),
-            };
-            format!("{intro}\n\n{}", text.trim())
-        }
-        Sender::Codealong => by_codealong(text),
-        _ => text.trim().to_string(),
-    };
+    let (raw, _) = attributed_text(board, text.trim(), sender);
     attachments::expand(&raw, Style::Path)
 }
 
@@ -996,12 +995,26 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
         // asked with Send now and the adapter supports steering, otherwise after the running turn
         // if there is one. A question it waits on is answered from its panel.
         let expanded = attachments::expand(&msg.text, Style::Path);
+        let fill_title = |e: anyhow::Error| -> anyhow::Error {
+            match e.downcast::<WaitsOnItsUser>() {
+                Ok(mut w) => {
+                    if w.title.is_empty() {
+                        w.title = session.title.clone();
+                    }
+                    if w.to.is_empty() {
+                        w.to = session.key.clone();
+                    }
+                    w.into()
+                }
+                Err(e) => e,
+            }
+        };
         if msg.now {
-            if let Some(sent_now) = crate::acp::steer_now(session_key, &expanded, crate::acp::QueueAuthor::from_sender(sender))? {
+            if let Some(sent_now) = crate::acp::steer_now(session_key, &expanded, crate::acp::QueueAuthor::from_sender(sender)).map_err(fill_title)? {
                 return Ok(sent_now);
             }
         }
-        return crate::acp::send_as(&account, session_key, &expanded, Some(Path::new(&lane.path)), crate::acp::QueueAuthor::from_sender(sender));
+        return crate::acp::send_as(&account, session_key, &expanded, Some(Path::new(&lane.path)), crate::acp::QueueAuthor::from_sender(sender)).map_err(fill_title);
     }
     // One that isn't running goes on when it's sent something, whichever way it goes (a resume,
     // OpenCode's service, the Codex app), which nothing does on an account turned off; one at
@@ -1108,16 +1121,19 @@ pub(crate) fn waits_on_you(session: &Session) -> bool {
 /// it doesn't wait any more (outbox.rs).
 pub(crate) fn ensure_not_waiting(session: &Session, sender: &Sender) -> Result<()> {
     if waits_on_you(session) {
-        return Err(WaitsOnItsUser { title: session.title.clone(), agent: sender.agent() }.into());
+        return Err(WaitsOnItsUser { to: session.key.clone(), title: session.title.clone(), agent: sender.agent() }.into());
     }
     Ok(())
 }
 
 /// Why nothing was sent to a session: it waits on its user to answer a prompt (`waits_on_you`).
-/// `agent` says the message was an agent's or a side conversation's, which is told it's the
-/// session's user who answers; you're told to answer it yourself.
+/// `to` is the resolved recipient session key (after any move forwarding) so the outbox stores
+/// the message under the live copy's key; `agent` says the message was an agent's or a side
+/// conversation's, which is told it's the session's user who answers; you're told to answer it
+/// yourself.
 #[derive(Debug, Clone)]
 pub(crate) struct WaitsOnItsUser {
+    pub(crate) to: String,
     pub(crate) title: String,
     pub(crate) agent: bool,
 }
@@ -2581,7 +2597,7 @@ mod tests {
             join("k-waits", "hello", || {
                 started.send(()).unwrap();
                 wait.recv().unwrap();
-                Err(WaitsOnItsUser { title: "Fix it".into(), agent: true }.into())
+                Err(WaitsOnItsUser { to: "claude:claude:a".into(), title: "Fix it".into(), agent: true }.into())
             })
         });
         on_way.recv().unwrap();
@@ -2741,17 +2757,17 @@ mod tests {
 
     #[test]
     fn format_for_question_preserves_side_agent_and_codealong_bylines() {
-        let sender_session = Session { title: "Security review".into(), ..Session::new(Harness::Claude, "claude", "rev") };
+        let sender_session = Session { title: "Release helper".into(), ..Session::new(Harness::Claude, "claude", "rev") };
         let board = board_with(sender_session.clone());
 
-        let side = format_for_question(&board, "Use rationale only.", &Sender::Side(Some("1790-1".into())));
-        assert_eq!(from_an_agent(&side), Some("Use rationale only."));
+        let side = format_for_question(&board, "Use canary rollout first.", &Sender::Side(Some("1790-1".into())));
+        assert_eq!(from_an_agent(&side), Some("Use canary rollout first."));
         assert_eq!(sender_of(&side), Some("Side conversation"));
         assert_eq!(sender_side_of(&side), Some("1790-1"));
 
-        let agent = format_for_question(&board, "Check DLP notes.", &Sender::Agent(Some(sender_session.key.clone())));
-        assert_eq!(from_an_agent(&agent), Some("Check DLP notes."));
-        assert_eq!(sender_of(&agent), Some("Security review"));
+        let agent = format_for_question(&board, "Check staging metrics.", &Sender::Agent(Some(sender_session.key.clone())));
+        assert_eq!(from_an_agent(&agent), Some("Check staging metrics."));
+        assert_eq!(sender_of(&agent), Some("Release helper"));
         assert_eq!(sender_key_of(&agent), Some(sender_session.key.as_str()));
 
         let ca = format_for_question(&board, "PR merged.", &Sender::Codealong);
@@ -2760,14 +2776,15 @@ mod tests {
 
     #[test]
     fn agent_and_side_sends_wait_on_hosted_sessions_blocked_at_a_prompt() {
-        let mut s = Session { title: "Mortenson email".into(), live: true, hosted: true, status: Status::Needs, need: Some(crate::model::Need::Question), ..Session::new(Harness::Claude, "claude", "h1") };
+        let mut s = Session { title: "Northwind deploy plan".into(), live: true, hosted: true, status: Status::Needs, need: Some(crate::model::Need::Question), ..Session::new(Harness::Claude, "claude", "h1") };
         let board = board_with(s.clone());
         let mut cfg = Config::default();
         cfg.accounts.push(AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
 
         for sender in [Sender::Agent(None), Sender::Side(Some("side-1".into()))] {
-            let err = send_from(None, || board.clone(), &cfg, &s.key, "Rationale only", sender, false).unwrap_err();
-            assert!(err.is::<WaitsOnItsUser>(), "expected WaitsOnItsUser for hosted waiting session, got: {err:#}");
+            let err = send_from(None, || board.clone(), &cfg, &s.key, "Canary first", sender, false).unwrap_err();
+            let w = err.downcast_ref::<WaitsOnItsUser>().expect("expected WaitsOnItsUser for hosted waiting session");
+            assert_eq!(w.to, s.key);
         }
 
         // Also holds on hosted tool approvals (`Need::Approval`).
@@ -2775,5 +2792,28 @@ mod tests {
         let board_approval = board_with(s.clone());
         let err = send_from(None, || board_approval.clone(), &cfg, &s.key, "FYI", Sender::Side(Some("side-1".into())), false).unwrap_err();
         assert!(err.is::<WaitsOnItsUser>(), "expected WaitsOnItsUser for hosted approval, got: {err:#}");
+    }
+
+    #[test]
+    fn waits_on_its_user_carries_the_moved_target_key() {
+        let old = Session { title: "Northwind deploy plan".into(), live: false, status: Status::Stopped, ..Session::new(Harness::Claude, "claude", "old-1") };
+        let copy = Session { title: "Northwind deploy plan".into(), live: true, hosted: true, status: Status::Needs, need: Some(crate::model::Need::Question), ..Session::new(Harness::Claude, "claude2", "copy-1") };
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![old.clone(), copy.clone()])], ..Board::default() };
+        let mut cfg = Config::default();
+        cfg.accounts.push(AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+        let mut origins = crate::origins::Store::default();
+        origins.chains.push(crate::origins::MoveChain {
+            legs: vec![
+                crate::origins::MoveLeg { key: old.key.clone(), at: 1, seen_through: None },
+                crate::origins::MoveLeg { key: copy.key.clone(), at: 2, seen_through: None },
+            ],
+        });
+
+        let sender = Sender::Side(Some("side-1".into()));
+        let (target, _) = resolve_moved_target(&origins, &board, &old.key, &sender).unwrap();
+        assert_eq!(target, copy.key);
+        let err = deliver(None, &board, &cfg, &target, "Canary first", &sender, false).unwrap_err();
+        let w = err.downcast_ref::<WaitsOnItsUser>().expect("expected WaitsOnItsUser for moved waiting copy");
+        assert_eq!(w.to, copy.key);
     }
 }

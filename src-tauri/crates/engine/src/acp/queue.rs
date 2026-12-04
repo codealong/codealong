@@ -345,6 +345,9 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
             note_queue_locked(sync, key);
             bail!("A newer review for that pull request already replaced it.");
         }
+        if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
+            return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
+        }
         if !h.running {
             return Ok(None);
         }
@@ -369,6 +372,11 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
             drop(st);
             note_queue_locked(sync, key);
             bail!("A newer review for that pull request already replaced it.");
+        }
+        if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
+            drop(st);
+            note_queue_locked(sync, key);
+            return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
         }
         if h.running && h.since == turn_id && h.queue_gen == expected_gen && !h.deleting && !h.adopting {
             h.close_after_turn = false;

@@ -52,6 +52,17 @@ const FORM_ID: &str = "form-";
 /// since the box is there, and picked when words alone answer the field.
 const OTHER_CHOICES: [&str; 2] = ["none of the above", "other"];
 
+/// Whether the pending form `id` on `key` accepts free-text words (`Form::accepts_saying`),
+/// as harness question tools do, rather than a choices-only consent prompt or structured MCP form.
+pub fn accepts_saying(key: &str, id: &str) -> bool {
+    let st = super::state();
+    st.sessions
+        .get(key)
+        .and_then(|h| h.permissions.iter().find(|p| p.tool_call == id))
+        .and_then(|p| p.form.as_ref())
+        .is_some_and(Form::accepts_saying)
+}
+
 /// Answers the questions `id` asks with `words`, what you wrote in the box instead of answering
 /// them, as your own answer to each (`Form::saying`), so the turn goes on with them. None where
 /// the request takes no words that way (a call, an MCP server's form), for the caller to decline
@@ -364,12 +375,18 @@ impl Form {
         }
     }
 
+    /// Whether every field in this form has a box for free-text words of your own (as harness
+    /// question tools do), rather than a choices-only consent prompt or structured MCP form.
+    pub(super) fn accepts_saying(&self) -> bool {
+        !self.fields.is_empty() && self.fields.iter().all(|f| f.words.is_some())
+    }
+
     /// The reply that gives `words`, what you wrote in the session's box instead of answering, as
     /// your own answer to each question, so the agent reads them in the turn it waits in. None
     /// unless every field has a box for words of yours, as the harnesses' question tools give each
     /// question: an MCP server's field, or a key to paste, would take them for its value.
     pub(super) fn saying(&self, words: &str) -> Option<Value> {
-        if self.fields.is_empty() || self.fields.iter().any(|f| f.words.is_none()) {
+        if !self.accepts_saying() {
             return None;
         }
         let answers: Map<String, Value> = self.fields.iter().map(|f| (f.question.question.clone(), json!(words))).collect();
@@ -725,6 +742,7 @@ mod tests {
         let p = form.pending("form-4");
         assert_eq!((p.questions[0].question.as_str(), p.input.as_deref()), ("Fable declined this request. Retry with Opus?", None));
         assert!(p.questions[0].form.as_ref().unwrap().choices_only);
+        assert!(!form.accepts_saying(), "choices-only consent form must not accept free-text saying");
         let mut answers = Map::new();
         answers.insert(p.questions[0].question.clone(), json!("Retry with Opus"));
         assert_eq!(form.answered(&Value::Object(answers)).unwrap()["content"], json!({ "choice": "retry_fallback" }));
