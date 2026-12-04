@@ -148,6 +148,11 @@ impl<T: Reading> AccountPoll<T> {
         self.rereads.retain(|name| accounts.iter().any(|a| &a.name == name));
     }
 
+    /// The last reading for `account`, if any.
+    pub fn get(&self, account: &str) -> Option<&T> {
+        self.by_account.get(account)
+    }
+
     /// The readings, in config order; an account not read yet, or turned off, has none.
     pub fn list(&self, accounts: &[AccountCfg]) -> Vec<T> {
         accounts.iter().filter(|a| !a.disabled).filter_map(|a| self.by_account.get(&a.name).cloned()).collect()

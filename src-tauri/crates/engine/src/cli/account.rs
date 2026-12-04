@@ -716,7 +716,7 @@ mod tests {
     #[test]
     fn mcp_notes_what_it_couldnt_read() {
         let account = |name: &str, disabled: bool| AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled, chrome_profile: None };
-        let reading = |name: &str, note: Option<&str>, stale: Option<&str>| crate::mcp::Mcp { account: name.into(), servers: Vec::new(), note: note.map(String::from), as_of: Some(1_000), stale: stale.map(String::from) };
+        let reading = |name: &str, note: Option<&str>, stale: Option<&str>| crate::mcp::Mcp { account: name.into(), servers: Vec::new(), note: note.map(String::from), as_of: Some(1_000), stale: stale.map(String::from), playwright_non_chrome: false };
         let accounts = [account("claude", false), account("atlas", false), account("kestrel", false), account("northwind", false), account("off", true)];
         let readings = [reading("claude", None, None), reading("atlas", Some("The connectors couldn't be read: sign in again."), None), reading("kestrel", None, Some("mcp.json doesn't parse."))];
         let notes = mcp_notes(&accounts, &readings, 1_000 + 2 * 3_600_000);

@@ -355,7 +355,7 @@ impl Engine {
                     .and_then(|w| chrome::find(&self.chrome_profiles, w))
                     .filter(|p| p.browser == chrome::Browser::Chrome)
                     .map(|p| p.dir.as_str());
-                let allow_playwright = !self.playwright_non_chrome.contains(&s.account);
+                let allow_playwright = !self.mcp.get(&s.account).is_some_and(|m| m.playwright_non_chrome);
                 s.chrome = u.for_board_with(&self.chrome_profiles, fallback_dir, allow_playwright);
                 s.browser_tabs = u.browser_tabs_with(&self.chrome_profiles, fallback_dir, allow_playwright);
             }
@@ -576,7 +576,7 @@ mod tests {
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let page = |url: &str| crate::devtools::Page { id: Some(2), url: url.into(), title: "App".into(), open: true, at: now_ms() };
         let codex = crate::fixtures::session("a");
-        let tab = |url: &str| chrometabs::Tab { id: None, title: String::new(), url: url.into() };
+        let tab = |url: &str| chrometabs::Tab { id: None, title: String::new(), url: url.into(), playwright: false };
         let mut listed = chrometabs::Use::default();
         (listed.tabs, listed.at) = (vec![tab("https://mail.example.com/"), tab("http://localhost:5173/")], now_ms());
         e.chrome_use.insert(codex.key.clone(), listed);
@@ -585,8 +585,8 @@ mod tests {
         let used = "Tab Context:\n- Executed on tabId: 7\n- Available tabs:\n  • tabId 7: \"Docs\" (\"https://docs.example.com/\")";
         let mut u = chrometabs::Use::default();
         let id = "toolu_1";
-        chrometabs::fold(&mut u, &serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"mcp__claude-in-chrome__navigate","input":{}}]}}).to_string());
-        chrometabs::fold(&mut u, &serde_json::json!({"type":"user","timestamp":"2026-09-30T17:00:00.000Z","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":[{"type":"text","text":used}]}]}}).to_string());
+        chrometabs::fold_line_for(&mut u, crate::model::Harness::Claude, "", &serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"mcp__claude-in-chrome__navigate","input":{}}]}}).to_string());
+        chrometabs::fold_line_for(&mut u, crate::model::Harness::Claude, "", &serde_json::json!({"type":"user","timestamp":"2026-09-30T17:00:00.000Z","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":[{"type":"text","text":used}]}]}}).to_string());
         e.chrome_use.insert(claude.key.clone(), u);
         e.take_browser_pages(&claude.key, "2-2", vec![page("https://admin.example.com/")]);
         let shown = e.with_chrome(vec![codex, claude, crate::fixtures::session("c")]);
@@ -594,6 +594,23 @@ mod tests {
         assert_eq!(urls(&shown[0]), ["http://localhost:5173/"]);
         assert_eq!(urls(&shown[1]), ["https://docs.example.com/", "https://admin.example.com/"]);
         assert!(shown[2].browser_tabs.is_empty());
+
+        // An account whose cached background MCP reading reports Playwright targeting a
+        // non-Chrome browser (e.g. Firefox) suppresses Playwright Chrome chips without engine-thread I/O.
+        let mut pw_sess = crate::fixtures::session("d");
+        pw_sess.account = "firefox-acct".into();
+        let mut pw_use = chrometabs::Use::default();
+        pw_use.tabs = vec![chrometabs::Tab { id: None, title: "Local".into(), url: "http://localhost:3000/".into(), playwright: true }];
+        pw_use.at = now_ms();
+        e.chrome_use.insert(pw_sess.key.clone(), pw_use);
+        let mut mcp_reading = crate::mcp::Mcp { account: "firefox-acct".into(), servers: Vec::new(), note: None, as_of: Some(now_ms()), stale: None, playwright_non_chrome: true };
+        assert!(e.mcp.take(mcp_reading.clone()));
+        let suppressed = e.with_chrome(vec![pw_sess.clone()]);
+        assert!(suppressed[0].browser_tabs.is_empty() && suppressed[0].chrome.is_none());
+        mcp_reading.playwright_non_chrome = false;
+        assert!(e.mcp.take(mcp_reading));
+        let allowed = e.with_chrome(vec![pw_sess]);
+        assert_eq!(urls(&allowed[0]), ["http://localhost:3000/"]);
     }
 
     /// A session its sign-in stopped is carried on only where reconnect.rs will: with the setting

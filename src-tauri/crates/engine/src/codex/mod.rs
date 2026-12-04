@@ -145,10 +145,6 @@ impl crate::harness::Adapter for Codex {
         mcp::setup_chrome(account, kind)
     }
 
-    fn playwright_targets_non_chrome(&self, account: &crate::config::AccountCfg) -> bool {
-        mcp::playwright_targets_non_chrome(account)
-    }
-
     fn browser_events(&self, line: &str, _scope: &str) -> Vec<crate::chrometabs::Event> {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
         let Some(p) = v.get("payload") else { return Vec::new() };
@@ -181,7 +177,7 @@ impl crate::harness::Adapter for Codex {
             }
             (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
                 let Some(call_id) = p.get("call_id").and_then(Value::as_str) else { return Vec::new() };
-                let Some(text) = p.get("output").and_then(crate::chrometabs::text_from_content) else { return Vec::new() };
+                let text = p.get("output").and_then(crate::chrometabs::text_from_content).unwrap_or_default();
                 // `function_call_output` carries no structured `isError` boolean; `chrometabs`
                 // checks error patterns and requires positive confirmation before fallback URLs.
                 vec![crate::chrometabs::Event::Result { id: call_id.to_string(), text, is_error: false, succeeded: false, at }]

@@ -1163,12 +1163,6 @@ pub trait Adapter: Sync {
         bail!("{} has no Chrome setup action.", self.harness().word())
     }
 
-    /// Whether `account`'s MCP config runs Playwright against a non-Chrome browser (`firefox`,
-    /// `webkit`, etc.) so Playwright transcripts don't emit `TabBrowser::Chrome` chips.
-    fn playwright_targets_non_chrome(&self, _account: &AccountCfg) -> bool {
-        false
-    }
-
     /// Decodes one transcript line from this harness into harness-neutral browser events for
     /// `chrometabs`. `scope` uniquely identifies the transcript file so step indices in nested
     /// subagents never collide with their parent.

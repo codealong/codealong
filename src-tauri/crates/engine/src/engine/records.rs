@@ -489,6 +489,11 @@ fn harness_of_key(key: &str) -> Option<crate::model::Harness> {
     crate::harness::named(prefix).map(|ad| ad.harness())
 }
 
+/// Maximum non-matching lines passed through after the newest pending browser call during
+/// full-file replay, so an unanswered/aborted browser call never forces full decoding of every
+/// remaining line in a multi-hundred-MB transcript.
+const PENDING_PASS_LINES: usize = 16;
+
 /// A log's PR marks and pushes, the pages on the web it made (in the order its lines name them),
 /// the Chrome tabs it drove, and any Aside session IDs it started, from one read of it.
 fn file_marks(path: &Path, harness: Option<crate::model::Harness>) -> (Vec<(String, i64)>, Vec<(String, i64)>, Vec<crate::model::Artifact>, chrometabs::Use, Vec<String>) {
@@ -504,6 +509,8 @@ fn file_marks(path: &Path, harness: Option<crate::model::Harness>) -> (Vec<(Stri
     let mut aside_ids: Vec<String> = Vec::new();
     let source = prlinks::Source::File(path);
     let scope = path.to_string_lossy();
+    let mut pending_gen = 0u64;
+    let mut pending_budget = 0usize;
     crate::util::each_line_with_while(path, &needles, |line| {
         for m in prlinks::line_marks(line, &source) {
             if !marks.iter().any(|(k, _)| k == &m.0) {
@@ -520,7 +527,18 @@ fn file_marks(path: &Path, harness: Option<crate::model::Harness>) -> (Vec<(Stri
                 aside_ids.push(id);
             }
         }
-        chrome.has_pending_calls()
+        if !chrome.has_pending_calls() {
+            pending_budget = 0;
+        } else {
+            let gen = chrome.pending_generation();
+            if gen != pending_gen {
+                pending_gen = gen;
+                pending_budget = PENDING_PASS_LINES;
+            } else {
+                pending_budget = pending_budget.saturating_sub(1);
+            }
+        }
+        pending_budget > 0
     });
     (marks, pushes, made, chrome, aside_ids)
 }
@@ -629,5 +647,19 @@ mod tests {
         let (_, _, _, chrome, _) = super::file_marks(&log, Some(crate::model::Harness::Antigravity));
         assert_eq!(chrome.tabs.len(), 1, "replay through file_marks must match live ingestion: {chrome:?}");
         assert_eq!(chrome.tabs[0].url, "http://localhost:5173/checkout");
+
+        // An unanswered browser call must stop full-line pass-through after PENDING_PASS_LINES so
+        // hundreds of MB of unrelated later lines are not JSON-decoded.
+        let orphan = dir.join("orphan.jsonl");
+        let mut lines = vec![plan.to_string()];
+        for i in 0..super::PENDING_PASS_LINES + 5 {
+            lines.push(serde_json::json!({ "step_index": 100 + i, "type": "GENERIC", "status": "DONE", "content": "unrelated" }).to_string());
+        }
+        // A keywordless DONE result sitting well past PENDING_PASS_LINES is skipped because
+        // pass-through stopped after the bounded window.
+        lines.push(res.to_string());
+        std::fs::write(&orphan, lines.join("\n") + "\n").unwrap();
+        let (_, _, _, bounded, _) = super::file_marks(&orphan, Some(crate::model::Harness::Antigravity));
+        assert!(bounded.tabs.is_empty(), "pass-through must stop after PENDING_PASS_LINES: {bounded:?}");
     }
 }

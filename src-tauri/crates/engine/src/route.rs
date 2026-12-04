@@ -1089,7 +1089,7 @@ mod tests {
 
     fn reading(account: &str, servers: &[(&str, &[&str])]) -> crate::mcp::Mcp {
         let servers = servers.iter().map(|(name, tools)| crate::mcp::Server { tools: tools.iter().map(|t| t.to_string()).collect(), ..crate::mcp::Server::new(*name, "claude.ai connector") }).collect();
-        crate::mcp::Mcp { account: account.into(), servers, note: None, as_of: Some(1), stale: None }
+        crate::mcp::Mcp { account: account.into(), servers, note: None, as_of: Some(1), stale: None, playwright_non_chrome: false }
     }
 
     #[test]
