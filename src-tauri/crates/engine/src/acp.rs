@@ -7759,8 +7759,11 @@ done
         assert!(continuer.due(&b1, base + 1, true).is_empty(), "repeated scan of Cut 1 after Sent must be suppressed");
         wait_until("first recovery reached adapter", 10, || saw_prompt.exists());
 
-        // Adapter exits mid-turn without updating the transcript (`last_activity` stays `shown`).
-        let _ = crate::os::procs::signal(ag1.client.pid(), crate::os::procs::Signal::Kill);
+        // Adapter exits mid-turn without updating the transcript (`last_activity` stays `shown`):
+        // its whole group, as an adapter that crashes goes with what it started. Its shell alone
+        // would leave the turn's `sleep 10` holding its output open for the ten seconds this
+        // waits, and the test passing only when the rest took no longer than a fraction of one.
+        let _ = crate::os::procs::signal_group(ag1.client.pid(), crate::os::procs::Signal::Kill);
         wait_until("let_go records second cut", 10, || !state().sessions[&key].running && state().sessions[&key].cut_off.is_some());
         assert_ne!(cut_off_turn(&key), Some(cut1_turn), "Cut 2 must have a distinct interrupted turn identity");
         drop(ag1);
