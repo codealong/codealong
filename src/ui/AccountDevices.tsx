@@ -3,7 +3,7 @@
 // with Add here, which opens the new-account form for it. Each Mac signs in for itself.
 
 import { HARNESS_WORD } from '../harness';
-import { type AccountKey, type Elsewhere, onlyElsewhere, onMacs, signedInWords, thereWords } from '../deviceAccounts';
+import { type AccountKey, type Elsewhere, elsewhereNote, onlyElsewhere, onMacs, signedInWords, thereWords } from '../deviceAccounts';
 import type { DeviceView, Usage } from '../types';
 import { DeviceBadge } from './DeviceBadge';
 import { Button, cx } from './primitives';
@@ -50,7 +50,6 @@ export function OnOtherMacs({ here, macs, now, busy, onAdd }: { here: AccountKey
 
 function ElsewhereRow({ e, now, busy, onAdd }: { e: Elsewhere; now: number; busy: boolean; onAdd: (account: Usage) => void }) {
   const { account } = e;
-  const who = signedInWords(account);
   return (
     <div className="ca-found-row">
       <div className="ca-found-main">
@@ -63,7 +62,7 @@ function ElsewhereRow({ e, now, busy, onAdd }: { e: Elsewhere; now: number; busy
             ))}
           </span>
         </div>
-        <p className="ca-found-note">{who ? `Signed in as ${who}. This Mac signs in to it separately.` : 'This Mac signs in to it separately.'}</p>
+        <p className="ca-found-note">{elsewhereNote(account)}</p>
       </div>
       <Button size="sm" icon="plus" disabled={busy} title="Opens the form for a new account by its name; then sign it in on this Mac" onClick={() => onAdd(account)}>
         Add here

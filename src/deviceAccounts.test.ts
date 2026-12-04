@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountMacs, onlyElsewhere, onMacs, sameAccount, signedIn, signedInWords, thereWords } from './deviceAccounts';
+import { accountMacs, elsewhereNote, onlyElsewhere, onMacs, sameAccount, signedIn, signedInWords, thereWords } from './deviceAccounts';
 import { deviceView, devicesView, meter, usage } from './testing/fixtures';
 
 const ada = { email: 'ada@example.com', organization: 'org-personal' };
@@ -76,6 +76,22 @@ describe('whether an account is signed in, as its usage says', () => {
 });
 
 describe('accounts only your other Macs have', () => {
+  it('are the same rows whatever order the Macs come in, one that can’t say who it is joining only a row it’s sure of', () => {
+    const older = deviceView({ key: 'a', name: 'Older', usage: [usage({ account: 'work' })] });
+    const adas = deviceView({ key: 'b', name: 'Ada’s', usage: [usage({ account: 'work', signedInAs: ada })] });
+    const bos = deviceView({ key: 'c', name: 'Bo’s', usage: [usage({ account: 'work', signedInAs: { email: 'bo@example.com' } })] });
+    const rows = (macs: typeof older[]) => onlyElsewhere([], macs).map((e) => `${e.account.signedInAs?.email ?? 'unknown'}: ${e.macs.map((m) => m.name).sort().join(', ')}`).sort();
+    expect(rows([older, adas, bos])).toEqual(['ada@example.com: Ada’s', 'bo@example.com: Bo’s', 'unknown: Older']);
+    expect(rows([adas, bos, older])).toEqual(rows([older, adas, bos]));
+    expect(rows([older, adas])).toEqual(['ada@example.com: Ada’s, Older']);
+  });
+
+  it('say an account that wants signing in there isn’t signed in', () => {
+    expect(elsewhereNote(usage({ signedInAs: ada }))).toBe('Signed in as ada@example.com. This Mac signs in to it separately.');
+    expect(elsewhereNote(usage({ needsSignIn: true, signedInAs: ada }))).toBe('Not signed in there, last as ada@example.com. This Mac signs in to it separately.');
+    expect(elsewhereNote(usage({ loading: true }))).toBe('This Mac signs in to it separately.');
+  });
+
   it('lists each subscription once, with every Mac that has it', () => {
     const team = { email: 'ada@corp.com', organization: 'org-corp' };
     const studio = deviceView({ key: 'aa', name: 'Studio', usage: [usage({ account: 'claude', signedInAs: ada }), usage({ account: 'corp', signedInAs: team })] });

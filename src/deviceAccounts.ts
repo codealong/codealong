@@ -83,21 +83,36 @@ export interface Elsewhere {
 }
 
 /** The accounts `macs` have that none of `here` is: each subscription once, as the first Mac that
- *  has it has it, in the Macs' order. */
+ *  has it has it. Those that say who they're signed in as come first, a row for each person and
+ *  organization; then each that can't say joins the one row with its name, or is a row of its own
+ *  where none or several have it (two people's `work`), so the rows are the same whatever order
+ *  the Macs come in. */
 export function onlyElsewhere(here: AccountKey[], macs: DeviceView[]): Elsewhere[] {
+  const theirs = macs.flatMap((device) => device.usage.filter((u) => !here.some((h) => sameAccount(h, u))).map((u) => ({ device, u })));
+  const says = (u: AccountKey) => !!u.signedInAs?.email;
   const out: Elsewhere[] = [];
-  for (const device of macs) {
-    for (const u of device.usage) {
-      if (here.some((h) => sameAccount(h, u))) continue;
-      const seen = out.find((e) => sameAccount(e.account, u));
-      if (seen) {
-        if (!seen.macs.includes(device)) seen.macs.push(device);
-      } else {
-        out.push({ account: u, macs: [device] });
-      }
-    }
+  const join = (row: Elsewhere | undefined, device: DeviceView, u: Usage) => {
+    if (!row) out.push({ account: u, macs: [device] });
+    else if (!row.macs.includes(device)) row.macs.push(device);
+  };
+  for (const { device, u } of theirs.filter((t) => says(t.u))) join(out.find((e) => matchOf(e.account, u) === 'sign-in'), device, u);
+  for (const { device, u } of theirs.filter((t) => !says(t.u))) {
+    const named = out.filter((e) => matchOf(e.account, u) === 'name');
+    const nameOnly = named.filter((e) => !says(e.account));
+    join(named.length === 1 ? named[0] : nameOnly.length === 1 ? nameOnly[0] : undefined, device, u);
   }
   return out;
+}
+
+/** What the list of accounts only your other Macs have says of one: how it stands there, then
+ *  that this Mac signs in to it separately. */
+export function elsewhereNote(u: Pick<Usage, 'needsSignIn' | 'signedInAs' | 'meters' | 'error' | 'loading'>): string {
+  const who = signedInWords(u);
+  const signed = signedIn(u);
+  let stands = '';
+  if (signed === true) stands = who ? `Signed in as ${who}. ` : 'Signed in there. ';
+  if (signed === false) stands = `Not signed in there${who ? `, last as ${who}` : ''}. `;
+  return `${stands}This Mac signs in to it separately.`;
 }
 
 /** Who an account is signed in as, as its card says: the email, else the organization's name
