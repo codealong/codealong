@@ -259,21 +259,40 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
     let st = state();
     st.sessions.get(key).map(|h| {
         let has_pickup_prompt = h.running && !h.switch_worker && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
-        let (model, effort, after_id, after_model, after_effort) = if has_pickup_prompt {
-            let after_m = h.pending_model.clone().or_else(|| h.after_prompt_switch.as_ref().and_then(|a| a.model.clone()));
-            let after_e = h.pending_effort.clone().or_else(|| h.after_prompt_switch.as_ref().and_then(|a| a.effort.clone()));
-            let after_id = (after_m.is_some() || after_e.is_some())
-                .then(|| h.after_prompt_switch.as_ref().map(|a| a.prompt_id.clone()).or_else(|| h.starting_prompt.as_ref().map(|s| s.msg.id.clone())))
-                .flatten();
-            (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), after_id, after_m, after_e)
+        let (model, effort, after_model_id, after_model, after_effort_id, after_effort) = if has_pickup_prompt {
+            let pickup_id = h.starting_prompt.as_ref().map(|s| s.msg.id.clone());
+            let (after_m_id, after_m) = match h.pending_model.clone() {
+                Some(m) => (pickup_id.clone(), Some(m)),
+                None => match h.after_prompt_switch.as_ref().and_then(|a| a.model_target()) {
+                    Some((pid, m)) => (Some(pid.to_string()), Some(m.to_string())),
+                    None => (None, None),
+                },
+            };
+            let (after_e_id, after_e) = match h.pending_effort.clone() {
+                Some(e) => (pickup_id, Some(e)),
+                None => match h.after_prompt_switch.as_ref().and_then(|a| a.effort_target()) {
+                    Some((pid, e)) => (Some(pid.to_string()), Some(e.to_string())),
+                    None => (None, None),
+                },
+            };
+            (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), after_m_id, after_m, after_e_id, after_e)
         } else {
             let after = (!h.running || h.switch_worker).then(|| h.after_prompt_switch.as_ref()).flatten();
+            let (after_m_id, after_m) = match after.and_then(|a| a.model_target()) {
+                Some((pid, m)) => (Some(pid.to_string()), Some(m.to_string())),
+                None => (None, None),
+            };
+            let (after_e_id, after_e) = match after.and_then(|a| a.effort_target()) {
+                Some((pid, e)) => (Some(pid.to_string()), Some(e.to_string())),
+                None => (None, None),
+            };
             (
                 h.pending_model.clone().or_else(|| h.inherited_switch.0.clone()),
                 h.pending_effort.clone().or_else(|| h.inherited_switch.1.clone()),
-                after.map(|a| a.prompt_id.clone()),
-                after.and_then(|a| a.model.clone()),
-                after.and_then(|a| a.effort.clone()),
+                after_m_id,
+                after_m,
+                after_e_id,
+                after_e,
             )
         };
         let mut q = match queue_write_for(key, h, None, None) {
@@ -335,13 +354,17 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                     pending_model: model,
                     pending_effort: effort,
                     after_prompt_id: None,
+                    after_prompt_model_id: None,
+                    after_prompt_effort_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
                     turn_switch_err: None,
                 }
             }
         };
-        q.after_prompt_id = after_id;
+        q.after_prompt_id = None;
+        q.after_prompt_model_id = after_model_id;
+        q.after_prompt_effort_id = after_effort_id;
         q.after_prompt_model = after_model;
         q.after_prompt_effort = after_effort;
         q.turn_switch_err = h.turn_switch_err.clone();

@@ -61,7 +61,7 @@ use permissions::{on_form, on_permission, on_withdrawn, reply_to_instance, Permi
 #[cfg(test)]
 use permissions::{offered, pending_of, pick, Offered, PLAN};
 pub use queue::{ack_returned, glance as glance_batched, unqueue, QueueAuthor};
-use queue::{flush_queued, HeldPrompt};
+use queue::HeldPrompt;
 pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, is_live, release, send_live};
 pub(crate) use release::KeepWorktree;
 #[cfg(test)]
@@ -129,12 +129,10 @@ struct Hosted {
     /// there even once it isn't `loaded`: after a delete that failed part way, its next goes
     /// there too (`delete_held`).
     held: bool,
-    /// Being deleted or closed there (`delete_held`, `release`, `close`): nothing goes to it until
-    /// that's over.
+    /// Being deleted or closed (`delete_held`, `release`, `close`); `teardown` distinguishes which.
     deleting: bool,
-    /// Close the session in its ACP adapter once the running turn ends (`close_when_idle`),
-    /// freeing its per-session worker while keeping it in `hosted.json`. Cleared on send or
-    /// unarchive.
+    teardown: release::TearDown,
+    /// Close the session in its ACP adapter once the running turn ends (`close_when_idle`).
     close_after_turn: bool,
     /// In-flight `session/resume` / `session/load` pickup (`Loading` guard; defers `close_when_idle`).
     loading: usize,
@@ -189,10 +187,11 @@ struct Hosted {
     starting_prompt: Option<queue::StartingPrompt>,
     /// Unsent user prompts returned to the reply box when a turn stopped or failed (`acp/queue.rs`).
     returned: Vec<QueuedMessage>,
-    /// Model and effort switches requested while a turn ran, applied once it ends (before any
-    /// queued prompt starts its turn). Always None while `running` is false.
+    /// Model and effort switches requested while a turn ran, applied once it ends, and a
+    /// monotonic counter (`switch_gen`) so an older idle switch reply never clears a newer selection.
     pending_model: Option<String>,
     pending_effort: Option<String>,
+    switch_gen: u64,
     /// Idle switches claimed by `Begin::Start` (before prompt), queued after-prompt switches from
     /// handover recovery, whether a switch RPC is active, and whether this turn is a switch worker.
     inherited_switch: (Option<String>, Option<String>),
@@ -364,8 +363,8 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 
 /// Tells the app how to show changes. Called once, at launch.
 pub fn init(notify: impl Fn(Change) + Send + Sync + 'static) {
-    let _ = NOTIFY.set(Box::new(notify));
-    handover::flush_deferred_idle_dispatches();
+    crate::procs::set_on_cleanup_settled(handover::on_cleanup_settled);
+    if NOTIFY.set(Box::new(notify)).is_ok() { handover::flush_deferred_idle_dispatches(); }
 }
 
 fn check_not_handing_over() -> Result<()> {
@@ -713,7 +712,7 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
             notify(Change::Board);
             return;
         }
-        if !h.running && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update") {
+        if (!h.running || h.switch_worker) && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update") {
             mark_autonomous(h);
         }
         match kind {
@@ -1217,7 +1216,7 @@ fn send_begin_under_lock(
     if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
         return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
     }
-    if h.running {
+    if h.running || h.cancelling > 0 {
         return Ok(Begin::Queue);
     }
     let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
@@ -1695,7 +1694,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     if !e.ends_with(note) { e.push_str(note); }
                 }
                 let next_claim = Claim::default();
-                let (next, deferred_close) = if let Some(text) = queue::take_next_for(h, Some(next_claim.clone())) {
+                let (next, deferred_close) = if let Some(text) = (h.cancelling == 0).then(|| queue::take_next_for(h, Some(next_claim.clone()))).flatten() {
                     let next_since = next_note_id(h, now);
                     h.since = next_since;
                     (h.cut_off, h.not_cut_off) = (None, None);
@@ -1703,7 +1702,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     (Some((text, None, next_claim, next_since)), None)
                 } else {
                     (h.running, h.turn, h.since) = (false, None, now);
-                    let should_close = std::mem::take(&mut h.close_after_turn);
+                    let should_close = h.cancelling == 0 && std::mem::take(&mut h.close_after_turn);
                     let close = if should_close { release::claim_close(&mut st, &key) } else { None };
                     (None, close)
                 };
@@ -1751,14 +1750,15 @@ struct CancelAsked { ag: Arc<Agent>, id: String, permissions: Vec<Permission>, c
 /// answered as cancelled first, as the protocol asks. A turn whose prompt hasn't been written
 /// yet, its session still being picked up in the process, ends here, and its prompt never goes.
 pub fn cancel(key: &str) -> Result<()> {
-    let (asked, deferred_close) = {
+    let (asked, deferred_close, pause_err) = {
         let sync = lock_turn_sync();
         let (asked, queue_changed, stopped_turn, deferred_close) = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
+        let mut pause_err = None;
         if let Some((cancel_id, mark, checked)) = stopped_turn {
             if checked {
-                remember::try_note_queue_and_turn_locked(&sync, key, Some((cancel_id, mark)))?;
-                if let TurnMark::Paused(at) = mark {
-                    set(key, |h| if h.unflushed_pause == Some((cancel_id, at)) { h.unflushed_pause = None; });
+                match remember::try_note_queue_and_turn_locked(&sync, key, Some((cancel_id, mark))) {
+                    Ok(()) => { if let TurnMark::Paused(at) = mark { set(key, |h| if h.unflushed_pause == Some((cancel_id, at)) { h.unflushed_pause = None; }); } }
+                    Err(e) => pause_err = Some(e),
                 }
             } else {
                 remember::note_queue_and_turn_locked(&sync, key, Some((cancel_id, mark)));
@@ -1766,18 +1766,17 @@ pub fn cancel(key: &str) -> Result<()> {
         } else if queue_changed {
             note_queue_locked(&sync, key);
         }
-        (asked, deferred_close)
+        (asked, deferred_close, pause_err)
     };
-    cancel_finish(key, asked, deferred_close)
+    let finish = cancel_finish(key, asked, deferred_close);
+    match pause_err { Some(e) => Err(e), None => finish }
 }
 
 fn cancel_finish(key: &str, asked: Option<CancelAsked>, deferred_close: Option<(Arc<Agent>, String)>) -> Result<()> {
     let Some(asked) = asked else {
         notify(Change::Board);
         if let Some((ag, id)) = deferred_close {
-            if let Err(e) = release::finish_close(&ag, key, &id) {
-                eprintln!("codealong: couldn't close {key} after stop: {e:#}");
-            }
+            if let Err(e) = release::finish_close(&ag, key, &id) { eprintln!("codealong: couldn't close {key} after stop: {e:#}"); }
         } else if let Some(account) = { let a = state().sessions.get(key).map(|h| h.account.clone()); a } {
             retire_if_stale(&account);
         }
@@ -1790,18 +1789,20 @@ fn cancel_finish(key: &str, asked: Option<CancelAsked>, deferred_close: Option<(
     let account = asked.ag.account.clone();
     let rpc = asked.permissions.into_iter().try_for_each(|p| asked.ag.client.respond(&p.rpc, p.called_off()))
         .and_then(|()| asked.ag.client.notify("session/cancel", json!({ "sessionId": asked.id })));
-    drop(asked.ag);
     drop(_cancelling);
-    let close = deferred_close.or_else(|| {
+    let (close, flush_ag) = {
         let mut st = state();
-        let should = st.sessions.get_mut(key).is_some_and(|h| !h.running && h.loading == 0 && h.permissions.is_empty() && h.cancelling == 0 && std::mem::take(&mut h.close_after_turn));
-        if should { release::claim_close(&mut st, key) } else { None }
-    });
+        let ready = st.sessions.get(key).is_some_and(|h| !h.running && h.loading == 0 && h.permissions.is_empty() && h.cancelling == 0 && !h.deleting);
+        let close = deferred_close.or_else(|| if ready && st.sessions.get_mut(key).is_some_and(|h| std::mem::take(&mut h.close_after_turn)) { release::claim_close(&mut st, key) } else { None });
+        let flush_ag = (close.is_none() && ready && st.sessions.get(key).is_some_and(handover::has_idle_work)).then(|| asked.ag.clone());
+        (close, flush_ag)
+    };
+    drop(asked.ag);
     notify(Change::Board);
     if let Some((ag, id)) = close {
-        if let Err(e) = release::finish_close(&ag, key, &id) {
-            eprintln!("codealong: couldn't close {key} after stop: {e:#}");
-        }
+        if let Err(e) = release::finish_close(&ag, key, &id) { eprintln!("codealong: couldn't close {key} after stop: {e:#}"); }
+    } else if let Some(ag) = flush_ag {
+        queue::flush_queued(ag, key.to_string());
     } else {
         retire_if_stale(&account);
     }
@@ -1933,10 +1934,10 @@ pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
         let is_alive = st.sessions.get(&s.key).is_some_and(|h| h.loaded && h.cut_off.is_none()) && alive(&st, &account);
         let h = st.sessions.get_mut(&s.key).unwrap();
         let mut became_idle = false;
-        if is_alive && !h.running && h.permissions.is_empty() {
+        if is_alive && (!h.running || h.switch_worker) && h.permissions.is_empty() {
             if harness_busy {
                 h.autonomous_busy = true;
-            } else if h.autonomous_busy && scan_started >= h.autonomous_at {
+            } else if !h.running && h.autonomous_busy && scan_started >= h.autonomous_at {
                 h.autonomous_busy = false;
                 became_idle = true;
             }

@@ -3,13 +3,14 @@
 //! couldn't flush or run in the previous build.
 
 use std::collections::{HashMap, HashSet};
-#[cfg(test)]
-use std::sync::Arc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
 use super::merge_returned;
+use crate::acp::options::{AfterPromptSwitch, BoundSwitch};
+use crate::acp::release::TearDown;
 use crate::acp::{notify, queue, remember, state, Change, Claim, HeldPrompt, Hosted, TurnMark};
 use crate::model::QueuedMessage;
 
@@ -41,8 +42,13 @@ pub struct HandedRecoveredQueue {
     pub(in crate::acp) pending_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::acp) pending_effort: Option<String>,
+    /// Legacy single prompt ID written by PR #481; new snapshots write per-slot IDs below.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::acp) after_prompt_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::acp) after_prompt_model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::acp) after_prompt_effort_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::acp) after_prompt_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,6 +88,8 @@ impl HandedRecoveredQueue {
             pending_model,
             pending_effort,
             after_prompt_id: None,
+            after_prompt_model_id: None,
+            after_prompt_effort_id: None,
             after_prompt_model: None,
             after_prompt_effort: None,
             turn_switch_err: None,
@@ -90,40 +98,60 @@ impl HandedRecoveredQueue {
 }
 
 #[derive(Clone, Debug)]
-struct ActiveIdleDispatch {
+enum DispatchPhase {
+    /// Waiting for `acp::init` to install `NOTIFY`.
+    WaitingInit,
+    /// Waiting for an in-flight `session/close` (`TearDown::Closing`) to finish.
+    WaitingClose,
+    /// Waiting for a pending/unverified `ChildTree` cleanup on `account` to settle.
+    WaitingCleanup,
+    /// Active worker performing account lookup or claiming/running the recovered turn.
+    Running { worker_id: u64, in_flight: bool, turn: Option<Claim> },
+}
+
+/// Single per-session dispatch record owning the phase, generation, handover carry flag, and
+/// optional account lookup for any deferred or in-flight idle recovery dispatch.
+struct IdleDispatch {
     account: String,
     cancel_gen: u64,
     queue_gen: u64,
-    pending_init: bool,
-    pending_close: bool,
+    phase: DispatchPhase,
     carried_by_handover: bool,
-    in_flight: bool,
-    turn: Option<Claim>,
+    lookup: Option<queue::AccountLookup>,
 }
 
-/// Optional account lookup stashed while an idle dispatch waits behind an in-flight `session/close`.
-static PENDING_CLOSE_LOOKUPS: OnceLock<Mutex<HashMap<String, queue::AccountLookup>>> = OnceLock::new();
-
-fn pending_close_lookups() -> &'static Mutex<HashMap<String, queue::AccountLookup>> {
-    PENDING_CLOSE_LOOKUPS.get_or_init(|| Mutex::new(HashMap::new()))
+pub(in crate::acp) struct LaunchSpec {
+    key: String,
+    account: String,
+    cancel_gen: u64,
+    queue_gen: u64,
+    worker_id: u64,
+    lookup: Option<queue::AccountLookup>,
+    skip_loaded_check: bool,
 }
 
-/// Idle priority/follow-up/switch dispatches tracked from `take_over_recovered_queues` through
-/// `acp::init`, account lookup, and `send_held` / switch-only load UNTIL the turn actually starts
-/// (or switch finishes) under `TURN_SYNC`, so a second handover at any point sees
-/// `any_running() == true` and carries the live state across `exec`.
-static ACTIVE_IDLE_DISPATCH: OnceLock<Mutex<HashMap<String, ActiveIdleDispatch>>> = OnceLock::new();
+static NEXT_WORKER_ID: AtomicU64 = AtomicU64::new(1);
 
-fn active_idle_dispatches() -> &'static Mutex<HashMap<String, ActiveIdleDispatch>> {
-    ACTIVE_IDLE_DISPATCH.get_or_init(|| Mutex::new(HashMap::new()))
+fn next_worker_id() -> u64 {
+    NEXT_WORKER_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Idle priority/follow-up/switch dispatches tracked from scheduling through `acp::init`,
+/// `session/close`, cleanup settlement, account lookup, and `send_held` / switch-only load UNTIL
+/// the turn actually starts (or switch finishes) under `TURN_SYNC`, so a second handover at any
+/// point sees `any_running() == true` and carries the live state across `exec`.
+static IDLE_DISPATCHES: OnceLock<Mutex<HashMap<String, IdleDispatch>>> = OnceLock::new();
+
+fn idle_dispatches() -> &'static Mutex<HashMap<String, IdleDispatch>> {
+    IDLE_DISPATCHES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub(super) fn has_any_active_idle_dispatch() -> bool {
-    !active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    !idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).is_empty()
 }
 
 pub(super) fn mark_active_idle_for_handover(pick: &impl Fn(&str) -> bool, handed_live: &HashSet<String>) -> Vec<(String, u64)> {
-    let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
     map.iter_mut()
         .filter(|(k, d)| pick(&d.account) && !handed_live.contains(*k))
         .map(|(k, d)| {
@@ -134,42 +162,79 @@ pub(super) fn mark_active_idle_for_handover(pick: &impl Fn(&str) -> bool, handed
 }
 
 pub(in crate::acp) fn clear_active_idle_dispatch(key: &str) {
-    active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
-    pending_close_lookups().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+    idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
 }
 
 pub(in crate::acp) fn attach_idle_dispatch_turn(key: &str, turn: &Claim) {
-    if let Some(d) = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).get_mut(key) {
-        d.turn = Some(turn.clone());
+    if let Some(d) = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).get_mut(key) {
+        match &mut d.phase {
+            DispatchPhase::Running { turn: slot, .. } => *slot = Some(turn.clone()),
+            _ => {
+                d.phase = DispatchPhase::Running { worker_id: next_worker_id(), in_flight: true, turn: Some(turn.clone()) };
+            }
+        }
     }
 }
 
 pub(in crate::acp) fn clear_active_idle_dispatch_for_turn(key: &str, turn: &Claim) {
-    let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-    if map.get(key).is_some_and(|d| d.turn.as_ref().is_some_and(|t| t.is(turn))) {
+    let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+    let matches = map.get(key).is_some_and(|d| matches!(&d.phase, DispatchPhase::Running { turn: Some(t), .. } if t.is(turn)));
+    if matches {
         map.remove(key);
     }
 }
 
 pub(in crate::acp) fn clear_active_idle_dispatch_if(key: &str, cancel_gen: u64, queue_gen: u64) {
-    let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
     if map.get(key).is_some_and(|d| d.cancel_gen == cancel_gen && d.queue_gen == queue_gen) {
         map.remove(key);
     }
 }
 
-pub(super) fn schedule_idle_dispatch(key: String, account: String, cancel_gen: u64, queue_gen: u64, notify_ready: bool) {
-    active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).insert(
+/// Registers (or replaces) the single `IdleDispatch` record for `key` and evaluates all three
+/// preconditions (`closing`, `is_cleanup_blocked`, `notify_ready`) in one canonical place.
+/// Returns `Some(LaunchSpec)` when ready to spawn immediately (call `launch_idle_dispatch` after
+/// dropping locks), or `None` when parked in `WaitingClose`, `WaitingCleanup`, or `WaitingInit`.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::acp) fn register_idle_dispatch(
+    key: String,
+    account: String,
+    cancel_gen: u64,
+    queue_gen: u64,
+    closing: bool,
+    notify_ready: bool,
+    lookup: Option<queue::AccountLookup>,
+    skip_loaded_check: bool,
+) -> Option<LaunchSpec> {
+    let (phase, stashed, launch_lookup) = if closing {
+        (DispatchPhase::WaitingClose, lookup, None)
+    } else if is_cleanup_blocked(&account) {
+        (DispatchPhase::WaitingCleanup, lookup, None)
+    } else if !notify_ready {
+        (DispatchPhase::WaitingInit, lookup, None)
+    } else {
+        (DispatchPhase::Running { worker_id: next_worker_id(), in_flight: false, turn: None }, None, lookup)
+    };
+    let worker_id = match phase {
+        DispatchPhase::Running { worker_id, .. } => Some(worker_id),
+        _ => None,
+    };
+    idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).insert(
         key.clone(),
-        ActiveIdleDispatch { account: account.clone(), cancel_gen, queue_gen, pending_init: !notify_ready, pending_close: false, carried_by_handover: false, in_flight: false, turn: None },
+        IdleDispatch { account: account.clone(), cancel_gen, queue_gen, phase, carried_by_handover: false, lookup: stashed },
     );
-    if notify_ready {
-        dispatch_recovered_idle_priority(key, account, cancel_gen, queue_gen);
+    worker_id.map(|worker_id| LaunchSpec { key, account, cancel_gen, queue_gen, worker_id, lookup: launch_lookup, skip_loaded_check })
+}
+
+pub(super) fn schedule_idle_dispatch(key: String, account: String, cancel_gen: u64, queue_gen: u64, notify_ready: bool) {
+    let closing = state().sessions.get(&key).is_some_and(|h| h.teardown == TearDown::Closing);
+    if let Some(spec) = register_idle_dispatch(key, account, cancel_gen, queue_gen, closing, notify_ready, None, false) {
+        launch_idle_dispatch(spec);
     }
 }
 
 pub(in crate::acp) fn is_idle_dispatch_carried(key: &str) -> bool {
-    active_idle_dispatches()
+    idle_dispatches()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(key)
@@ -255,46 +320,6 @@ pub(in crate::acp) fn check_send_allowed(account: &str, key: &str, handing_over:
     Ok(())
 }
 
-fn claim_unblocked_idle_sessions(pick: impl Fn(&str) -> bool, notify_ready: bool) -> Vec<(String, String, u64, u64)> {
-    let already_active: HashSet<String> = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
-    let ready: Vec<(String, String, u64, u64)> = {
-        let st = state();
-        st.sessions
-            .iter()
-            .filter(|(k, h)| {
-                pick(&h.account)
-                    && !already_active.contains(*k)
-                    && !is_cleanup_blocked(&h.account)
-                    && !super::is_handing_over_account(&h.account)
-                    && !h.running
-                    && !h.deleting
-                    && !h.autonomous_busy
-                    && h.dispatch_idle
-                    && h.cut_off.is_none()
-                    && h.unflushed_pause.is_none()
-                    && has_idle_work(h)
-            })
-            .map(|(k, h)| (k.clone(), h.account.clone(), h.cancel_gen, h.queue_gen))
-            .collect()
-    };
-    if ready.is_empty() {
-        return ready;
-    }
-    let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-    let mut claimed = Vec::with_capacity(ready.len());
-    for (key, account, cancel_gen, queue_gen) in ready {
-        if map.contains_key(&key) {
-            continue;
-        }
-        map.insert(
-            key.clone(),
-            ActiveIdleDispatch { account: account.clone(), cancel_gen, queue_gen, pending_init: !notify_ready, pending_close: false, carried_by_handover: false, in_flight: false, turn: None },
-        );
-        claimed.push((key, account, cancel_gen, queue_gen));
-    }
-    claimed
-}
-
 /// Resumes any idle sessions on `account` whose queued prompts or model/effort switches were held
 /// back with `dispatch_idle == true` while a verifiable `ChildTree` cleanup was pending in the
 /// background orphan reaper, once that cleanup finishes verified and no other obligation remains.
@@ -306,14 +331,60 @@ pub(super) fn resume_unblocked_idle_dispatches_with(account: &str, notify_ready:
     if is_cleanup_blocked(account) || super::is_handing_over_account(account) {
         return 0;
     }
-    let claimed = claim_unblocked_idle_sessions(|a| a == account, notify_ready);
-    let n = claimed.len();
-    if notify_ready {
-        for (key, account, cancel_gen, queue_gen) in claimed {
-            dispatch_recovered_idle_priority(key, account, cancel_gen, queue_gen);
+    let mut to_launch: Vec<LaunchSpec> = Vec::new();
+    let (mut resumed, already_active) = {
+        let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+        let mut count = 0usize;
+        for (k, d) in map.iter_mut() {
+            if d.account == account && !d.carried_by_handover && matches!(d.phase, DispatchPhase::WaitingCleanup) {
+                count += 1;
+                if notify_ready {
+                    let worker_id = next_worker_id();
+                    d.phase = DispatchPhase::Running { worker_id, in_flight: false, turn: None };
+                    to_launch.push(LaunchSpec {
+                        key: k.clone(),
+                        account: d.account.clone(),
+                        cancel_gen: d.cancel_gen,
+                        queue_gen: d.queue_gen,
+                        worker_id,
+                        lookup: d.lookup.take(),
+                        skip_loaded_check: false,
+                    });
+                } else {
+                    d.phase = DispatchPhase::WaitingInit;
+                }
+            }
+        }
+        let keys: HashSet<String> = map.keys().cloned().collect();
+        (count, keys)
+    };
+    let ready: Vec<(String, u64, u64, bool)> = {
+        let st = state();
+        st.sessions
+            .iter()
+            .filter(|(k, h)| {
+                h.account == account
+                    && !already_active.contains(*k)
+                    && !h.running
+                    && !h.autonomous_busy
+                    && h.dispatch_idle
+                    && h.cut_off.is_none()
+                    && h.unflushed_pause.is_none()
+                    && has_idle_work(h)
+            })
+            .map(|(k, h)| (k.clone(), h.cancel_gen, h.queue_gen, h.teardown == TearDown::Closing))
+            .collect()
+    };
+    for (key, cancel_gen, queue_gen, closing) in ready {
+        resumed += 1;
+        if let Some(spec) = register_idle_dispatch(key, account.to_string(), cancel_gen, queue_gen, closing, notify_ready, None, false) {
+            to_launch.push(spec);
         }
     }
-    n
+    for spec in to_launch {
+        launch_idle_dispatch(spec);
+    }
+    resumed
 }
 
 /// Captures idle queued work / switches on every skipped account BEFORE draining unwritable
@@ -396,24 +467,82 @@ pub(super) fn collect_final_recovered(
 
 /// Runs any idle priority/follow-up dispatches deferred during `serve::start` until `acp::init`
 /// installed `NOTIFY`, keeping each entry active until its worker claims the prompt. Registers
-/// the background orphan-reaper settlement hook FIRST and then reconciles any held `dispatch_idle`
-/// sessions whose pending cleanup already settled before `acp::init` ran.
+/// the background orphan-reaper settlement hook FIRST and then reconciles any `WaitingCleanup`
+/// or held `dispatch_idle` sessions whose pending cleanup already settled before `acp::init` ran.
 pub(in crate::acp) fn flush_deferred_idle_dispatches() {
     crate::procs::set_on_cleanup_settled(on_cleanup_settled);
-    let mut ready: Vec<(String, String, u64, u64)> = {
-        let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-        map.iter_mut()
-            .filter(|(_, d)| d.pending_init && !d.carried_by_handover && !is_cleanup_blocked(&d.account))
-            .map(|(k, d)| {
-                d.pending_init = false;
-                (k.clone(), d.account.clone(), d.cancel_gen, d.queue_gen)
+    let to_launch = take_ready_deferred(|_| true, None);
+    for spec in to_launch {
+        launch_idle_dispatch(spec);
+    }
+}
+
+type SharedLookup = Arc<dyn Fn(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + Sync>;
+
+fn take_ready_deferred(pick: impl Fn(&str) -> bool, override_lookup: Option<SharedLookup>) -> Vec<LaunchSpec> {
+    let mut to_launch = Vec::new();
+    let already_active: HashSet<String> = {
+        let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+        for (k, d) in map.iter_mut() {
+            if d.carried_by_handover || !pick(&d.account) || super::is_handing_over_account(&d.account) {
+                continue;
+            }
+            let ready = matches!(d.phase, DispatchPhase::WaitingInit | DispatchPhase::WaitingCleanup) && !is_cleanup_blocked(&d.account);
+            if !ready {
+                continue;
+            }
+            let worker_id = next_worker_id();
+            d.phase = DispatchPhase::Running { worker_id, in_flight: false, turn: None };
+            let lookup = d.lookup.take().or_else(|| {
+                override_lookup.as_ref().map(|f| {
+                    let f = f.clone();
+                    Box::new(move |key: &str, acct: &str| f(key, acct)) as queue::AccountLookup
+                })
+            });
+            to_launch.push(LaunchSpec {
+                key: k.clone(),
+                account: d.account.clone(),
+                cancel_gen: d.cancel_gen,
+                queue_gen: d.queue_gen,
+                worker_id,
+                lookup,
+                skip_loaded_check: false,
+            });
+        }
+        map.keys().cloned().collect()
+    };
+    // Reconcile any `h.dispatch_idle` sessions whose cleanup settled before `acp::init` installed
+    // `on_cleanup_settled` (e.g. a clean sibling restored while another adapter on the account was
+    // cleanup-blocked).
+    let stragglers: Vec<(String, String, u64, u64, bool)> = {
+        let st = state();
+        st.sessions
+            .iter()
+            .filter(|(k, h)| {
+                pick(&h.account)
+                    && !super::is_handing_over_account(&h.account)
+                    && !already_active.contains(*k)
+                    && !h.running
+                    && !h.autonomous_busy
+                    && h.dispatch_idle
+                    && h.cut_off.is_none()
+                    && h.unflushed_pause.is_none()
+                    && !is_cleanup_blocked(&h.account)
+                    && has_idle_work(h)
             })
+            .map(|(k, h)| (k.clone(), h.account.clone(), h.cancel_gen, h.queue_gen, h.teardown == TearDown::Closing))
             .collect()
     };
-    ready.extend(claim_unblocked_idle_sessions(|_| true, true));
-    for (key, account, cancel_gen, queue_gen) in ready {
-        dispatch_recovered_idle_priority(key, account, cancel_gen, queue_gen);
+    for (key, account, cancel_gen, queue_gen, closing) in stragglers {
+        let lookup = override_lookup.as_ref().map(|f| {
+            let f = f.clone();
+            Box::new(move |k: &str, a: &str| f(k, a)) as queue::AccountLookup
+        });
+        if let Some(spec) = register_idle_dispatch(key, account, cancel_gen, queue_gen, closing, true, lookup, false) {
+            to_launch.push(spec);
+        }
     }
+    to_launch
 }
 
 #[cfg(test)]
@@ -421,39 +550,31 @@ pub(in crate::acp) fn flush_deferred_idle_dispatches_with(
     pick: impl Fn(&str) -> bool,
     lookup: impl Fn(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + Sync + 'static,
 ) -> usize {
-    let lookup = Arc::new(lookup);
-    let mut ready: Vec<(String, String, u64, u64)> = {
-        let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-        map.iter_mut()
-            .filter(|(_, d)| d.pending_init && !d.carried_by_handover && pick(&d.account) && !is_cleanup_blocked(&d.account))
-            .map(|(k, d)| {
-                d.pending_init = false;
-                (k.clone(), d.account.clone(), d.cancel_gen, d.queue_gen)
-            })
-            .collect()
-    };
-    ready.extend(claim_unblocked_idle_sessions(&pick, true));
-    let n = ready.len();
-    for (key, account, cancel_gen, queue_gen) in ready {
-        let lookup = lookup.clone();
-        dispatch_recovered_idle_with_lookup(key, account, cancel_gen, queue_gen, move |k, a| lookup(k, a));
+    let to_launch = take_ready_deferred(pick, Some(Arc::new(lookup)));
+    let n = to_launch.len();
+    for spec in to_launch {
+        launch_idle_dispatch(spec);
     }
     n
 }
 
 #[cfg(test)]
 pub(in crate::acp) fn pending_idle_dispatch_keys(pick: impl Fn(&str) -> bool) -> Vec<String> {
-    active_idle_dispatches()
+    idle_dispatches()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .filter(|(_, d)| d.pending_init && !d.carried_by_handover && pick(&d.account))
+        .filter(|(_, d)| matches!(d.phase, DispatchPhase::WaitingInit) && !d.carried_by_handover && pick(&d.account))
         .map(|(k, _)| k.clone())
         .collect()
 }
 
 pub(in crate::acp) fn has_active_idle_dispatch(key: &str) -> bool {
-    active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).contains_key(key)
+    idle_dispatches()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .is_some_and(|d| !d.carried_by_handover)
 }
 
 /// Applies `HandedRecoveredQueue` snapshots carried across `exec` when a steering rollback,
@@ -466,6 +587,27 @@ pub fn take_over_recovered_queues(recovered: Vec<HandedRecoveredQueue>) -> usize
     take_over_recovered_queues_with(recovered, crate::acp::NOTIFY.get().is_some())
 }
 
+/// Resolves one recovered after-prompt switch slot (`model` or `effort`):
+/// - When the snapshot explicitly named a prompt ID (`explicit_id.is_some()`), keep the binding
+///   ONLY if that prompt still exists in `priority_next` or `queue`; if the prompt was removed or
+///   superseded before handover, promote the switch into `pending_*` so it is never silently
+///   rebound to an unrelated queue head.
+/// - Legacy head inference (`priority_next.first().or_else(|| queue.first())`) applies ONLY when
+///   the snapshot omitted all prompt IDs (pre-PR-#481 builds); retire that fallback once upgrades
+///   from pre-PR-#481 servers are no longer supported.
+fn resolve_after_slot(entry: &Hosted, explicit_id: Option<&str>, value: Option<&str>) -> (Option<BoundSwitch>, Option<String>) {
+    let Some(val) = value else { return (None, None) };
+    let exists = |id: &str| entry.priority_next.iter().any(|m| m.id == id) || entry.queue.iter().any(|m| m.id == id);
+    let bound = match explicit_id {
+        Some(id) => exists(id).then(|| id.to_string()),
+        None => entry.priority_next.first().or_else(|| entry.queue.first()).map(|m| m.id.clone()),
+    };
+    match bound {
+        Some(prompt_id) => (Some(BoundSwitch { prompt_id, value: val.to_string() }), None),
+        None => (None, Some(val.to_string())),
+    }
+}
+
 fn apply_recovered_switches(entry: &mut Hosted, r: &HandedRecoveredQueue) {
     if r.pending_model.is_some() {
         entry.pending_model = r.pending_model.clone();
@@ -473,27 +615,17 @@ fn apply_recovered_switches(entry: &mut Hosted, r: &HandedRecoveredQueue) {
     if r.pending_effort.is_some() {
         entry.pending_effort = r.pending_effort.clone();
     }
-    if r.after_prompt_model.is_some() || r.after_prompt_effort.is_some() {
-        let bound_id = r
-            .after_prompt_id
-            .clone()
-            .filter(|id| entry.priority_next.iter().any(|m| &m.id == id) || entry.queue.iter().any(|m| &m.id == id))
-            .or_else(|| entry.priority_next.first().or_else(|| entry.queue.first()).map(|m| m.id.clone()));
-        if let Some(pid) = bound_id {
-            entry.after_prompt_switch = Some(crate::acp::options::AfterPromptSwitch {
-                prompt_id: pid,
-                model: r.after_prompt_model.clone(),
-                effort: r.after_prompt_effort.clone(),
-            });
-        } else {
-            if r.after_prompt_model.is_some() {
-                entry.pending_model = r.after_prompt_model.clone();
-            }
-            if r.after_prompt_effort.is_some() {
-                entry.pending_effort = r.after_prompt_effort.clone();
-            }
-        }
+    let model_id = r.after_prompt_model_id.as_deref().or(r.after_prompt_id.as_deref());
+    let effort_id = r.after_prompt_effort_id.as_deref().or(r.after_prompt_id.as_deref());
+    let (model_bound, promote_model) = resolve_after_slot(entry, model_id, r.after_prompt_model.as_deref());
+    let (effort_bound, promote_effort) = resolve_after_slot(entry, effort_id, r.after_prompt_effort.as_deref());
+    if let Some(m) = promote_model {
+        entry.pending_model = Some(m);
     }
+    if let Some(e) = promote_effort {
+        entry.pending_effort = Some(e);
+    }
+    entry.after_prompt_switch = AfterPromptSwitch::from_slots(model_bound, effort_bound);
     if let Some(err) = r.turn_switch_err.clone() {
         if has_idle_work(entry) {
             entry.turn_switch_err = Some(err);
@@ -510,7 +642,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
     }
     let sync = remember::lock_turn_sync();
     let mut restored = 0;
-    let mut to_dispatch_idle: Vec<(String, String, u64, u64)> = Vec::new();
+    let mut to_launch: Vec<LaunchSpec> = Vec::new();
     for r in recovered {
         let mut applied = false;
         let turn_mark = r.pending_turn_mark.or_else(|| r.clear_turn_began.map(|b| (b, TurnMark::Done)));
@@ -520,7 +652,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
         let cwd = r.cwd.clone();
         let mut queue = r.queue.clone();
         let priority_next = queue::split_priority_next(r.priority_next.clone(), &r.priority_next_ids, &mut queue);
-        let mut dispatch_gens = None;
+        let mut dispatch_spec: Option<(u64, u64, bool)> = None;
         let mut disk_turn_mark = turn_mark;
         let mut flush_unflushed_pause: Option<(i64, i64)> = None;
         {
@@ -604,9 +736,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                 entry.queue_gen = entry.queue_gen.wrapping_add(1);
                 if r.dispatch_idle_priority && !blocked && entry.cut_off.is_none() && has_idle_work(entry) {
                     entry.dispatch_idle = true;
-                    if !is_cleanup_blocked(&account) {
-                        dispatch_gens = Some((entry.cancel_gen, entry.queue_gen));
-                    }
+                    dispatch_spec = Some((entry.cancel_gen, entry.queue_gen, entry.teardown == TearDown::Closing));
                 } else {
                     entry.dispatch_idle = false;
                 }
@@ -634,19 +764,15 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                 // (without re-arming `dispatch_idle_priority` once handed off for dispatch).
                 if !remember::snapshot_unflushed_queues(|a| a == account).iter().any(|q| q.key == key) {
                     let mut kept = r;
-                    if dispatch_gens.is_some() {
+                    if dispatch_spec.is_some() {
                         kept.dispatch_idle_priority = false;
                     }
                     remember::record_unflushed_queue(kept);
                 }
             }
-            if let Some((cancel_gen, queue_gen)) = dispatch_gens {
-                active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).insert(
-                    key.clone(),
-                    ActiveIdleDispatch { account: account.clone(), cancel_gen, queue_gen, pending_init: !notify_ready, pending_close: false, carried_by_handover: false, in_flight: false, turn: None },
-                );
-                if notify_ready {
-                    to_dispatch_idle.push((key, account, cancel_gen, queue_gen));
+            if let Some((cancel_gen, queue_gen, closing)) = dispatch_spec {
+                if let Some(spec) = register_idle_dispatch(key, account, cancel_gen, queue_gen, closing, notify_ready, None, false) {
+                    to_launch.push(spec);
                 }
             }
         }
@@ -655,245 +781,271 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
     if restored > 0 {
         notify(Change::Board);
     }
-    for (key, account, cancel_gen, queue_gen) in to_dispatch_idle {
-        dispatch_recovered_idle_priority(key, account, cancel_gen, queue_gen);
+    for spec in to_launch {
+        launch_idle_dispatch(spec);
     }
     restored
 }
 
-pub(in crate::acp) fn register_active_idle_dispatch(key: &str, account: &str, cancel_gen: u64, queue_gen: u64) {
-    active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).insert(
-        key.to_string(),
-        ActiveIdleDispatch {
-            account: account.to_string(),
-            cancel_gen,
-            queue_gen,
-            pending_init: false,
-            pending_close: false,
-            carried_by_handover: false,
-            in_flight: false,
-            turn: None,
-        },
-    );
+/// Resumes (or advances phase of) any idle dispatch parked in `WaitingClose` once `finish_close`
+/// clears `deleting`/`TearDown::Closing`.
+pub(in crate::acp) fn on_close_finished(key: &str) {
+    let notify_ready = crate::acp::NOTIFY.get().is_some();
+    let spec = {
+        let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+        map.get_mut(key).and_then(|d| {
+            if d.carried_by_handover || !matches!(d.phase, DispatchPhase::WaitingClose) {
+                return None;
+            }
+            if is_cleanup_blocked(&d.account) {
+                d.phase = DispatchPhase::WaitingCleanup;
+                return None;
+            }
+            if !notify_ready {
+                d.phase = DispatchPhase::WaitingInit;
+                return None;
+            }
+            let worker_id = next_worker_id();
+            d.phase = DispatchPhase::Running { worker_id, in_flight: false, turn: None };
+            Some(LaunchSpec {
+                key: key.to_string(),
+                account: d.account.clone(),
+                cancel_gen: d.cancel_gen,
+                queue_gen: d.queue_gen,
+                worker_id,
+                lookup: d.lookup.take(),
+                skip_loaded_check: false,
+            })
+        })
+    };
+    if let Some(spec) = spec {
+        launch_idle_dispatch(spec);
+    }
 }
 
-/// Defers an idle dispatch while `session/close` (`h.deleting == true`) is awaiting its reply so
-/// `release::finish_close` resumes it on completion instead of stranding queued work.
-pub(in crate::acp) fn defer_idle_dispatch_behind_close(
+fn default_account_lookup(key: &str, acct: &str) -> anyhow::Result<crate::config::AccountCfg> {
+    let harness = crate::acp::release::harness_of(key).ok_or_else(|| anyhow::anyhow!("unknown harness for `{key}`"))?;
+    let cfg = crate::config::current()?;
+    crate::harness::accounts_of(&cfg, harness)
+        .into_iter()
+        .find(|a| a.name == acct)
+        .ok_or_else(|| anyhow::anyhow!("account `{acct}` is not configured"))
+}
+
+/// Launches a registered `Running` idle dispatch: flushes directly when the session is already
+/// loaded in a writable adapter (unless called from `flush_queued`'s fallback); otherwise runs
+/// the cold account-lookup + claim worker on a background thread.
+pub(in crate::acp) fn launch_idle_dispatch(spec: LaunchSpec) {
+    if !spec.skip_loaded_check {
+        let loaded_agent = {
+            let st = state();
+            let loaded = st.sessions.get(&spec.key).is_some_and(|h| h.loaded && !h.deleting);
+            if loaded {
+                st.agents.get(&spec.account).filter(|a| a.client.is_writable()).cloned()
+            } else {
+                None
+            }
+        };
+        if let Some(ag) = loaded_agent {
+            queue::flush_queued_with_lookup(ag, spec.key, spec.lookup);
+            return;
+        }
+    }
+    spawn_cold_worker(spec);
+}
+
+enum ClaimedWork {
+    Prompt(HeldPrompt),
+    SwitchOnly { id: String, cwd: String, already_loaded: bool, turn: Claim },
+}
+
+fn handle_lookup_error(key: &str, account: &str, expected_cancel_gen: u64, expected_queue_gen: u64, worker_id: u64, e: anyhow::Error) {
+    eprintln!("codealong: couldn't look up account `{account}` to dispatch recovered work for {key}: {e:#}");
+    let sync = remember::lock_turn_sync();
+    let still_ours = {
+        let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+        let matches = map.get(key).is_some_and(|d| {
+            d.cancel_gen == expected_cancel_gen
+                && d.queue_gen == expected_queue_gen
+                && !d.carried_by_handover
+                && matches!(d.phase, DispatchPhase::Running { worker_id: w, .. } if w == worker_id)
+        });
+        if matches {
+            map.remove(key);
+        }
+        matches
+    };
+    if still_ours {
+        let has_work = {
+            let mut st = state();
+            st.sessions.get_mut(key).is_some_and(|h| {
+                let valid = !h.running && h.cancel_gen == expected_cancel_gen && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h);
+                if valid {
+                    h.dispatch_idle = true;
+                    let what = if !h.priority_next.is_empty() || !h.queue.is_empty() { "resume queued prompt" } else { "apply queued switch" };
+                    h.error = Some(format!("Couldn't {what} after restart: {e:#}"));
+                } else {
+                    h.dispatch_idle = false;
+                }
+                valid
+            })
+        };
+        if has_work {
+            remember::mark_idle_priority_dispatch_locked(&sync, key);
+        }
+    }
+    drop(sync);
+    notify(Change::Board);
+}
+
+fn claim_cold_work(
     key: &str,
     account: &str,
-    cancel_gen: u64,
-    queue_gen: u64,
-    lookup: Option<queue::AccountLookup>,
-) {
-    active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).insert(
-        key.to_string(),
-        ActiveIdleDispatch {
-            account: account.to_string(),
-            cancel_gen,
-            queue_gen,
-            pending_init: false,
-            pending_close: true,
-            carried_by_handover: false,
-            in_flight: false,
-            turn: None,
-        },
-    );
-    let mut lookups = pending_close_lookups().lock().unwrap_or_else(|e| e.into_inner());
-    match lookup {
-        Some(f) => {
-            lookups.insert(key.to_string(), f);
-        }
-        None => {
-            lookups.remove(key);
-        }
+    expected_cancel_gen: u64,
+    expected_queue_gen: u64,
+    worker_id: u64,
+    acct_cfg: &crate::config::AccountCfg,
+) -> (Option<ClaimedWork>, bool) {
+    let mut notify_disabled = false;
+    let _sync = remember::lock_turn_sync();
+    let mut st = state();
+    let is_alive = crate::acp::alive(&st, account);
+    let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+    let still_ours = map.get(key).is_some_and(|d| {
+        !super::is_handing_over_account(account)
+            && d.cancel_gen == expected_cancel_gen
+            && d.queue_gen == expected_queue_gen
+            && !d.carried_by_handover
+            && matches!(d.phase, DispatchPhase::Running { worker_id: w, in_flight: false, .. } if w == worker_id)
+    });
+    if !still_ours {
+        return (None, false);
     }
-}
-
-/// Resumes any idle dispatch deferred behind `session/close` once `finish_close` clears `deleting`.
-pub(in crate::acp) fn resume_idle_dispatch_after_close(key: &str) {
-    let ready = {
-        let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-        let blocked_account = map.get(key).filter(|d| d.pending_close && !d.carried_by_handover && is_cleanup_blocked(&d.account)).is_some();
-        if blocked_account {
-            // Drop the pending-close entry while `h.dispatch_idle` remains true so
-            // `resume_unblocked_idle_dispatches` can pick it up once cleanup settles.
-            map.remove(key);
-            None
-        } else {
-            map.get_mut(key).and_then(|d| {
-                if !d.pending_close || d.carried_by_handover {
+    // Re-check preconditions under `state()` so a close, cleanup block, or missing `NOTIFY`
+    // parks this record cleanly with the already-resolved `AccountCfg` instead of dropping it.
+    let park_phase = if st.sessions.get(key).is_some_and(|h| h.teardown == TearDown::Closing && h.cut_off.is_none() && h.unflushed_pause.is_none()) {
+        Some(DispatchPhase::WaitingClose)
+    } else if is_cleanup_blocked(account) {
+        Some(DispatchPhase::WaitingCleanup)
+    } else if crate::acp::NOTIFY.get().is_none() {
+        Some(DispatchPhase::WaitingInit)
+    } else {
+        None
+    };
+    if let Some(phase) = park_phase {
+        if let Some(d) = map.get_mut(key) {
+            let resolved = acct_cfg.clone();
+            d.phase = phase;
+            d.lookup = Some(Box::new(move |_, _| Ok(resolved)));
+        }
+        return (None, false);
+    }
+    let work = st.sessions.get_mut(key).and_then(|h| {
+        if h.running || h.cancelling > 0 || h.deleting || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen {
+            return None;
+        }
+        if let Some((msg, priority)) = queue::take_next_prompt(h) {
+            h.steering = Some(crate::acp::steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()).with_priority(priority));
+            Some(ClaimedWork::Prompt(msg))
+        } else if h.pending_model.is_some() || h.pending_effort.is_some() {
+            let already_loaded = h.loaded && is_alive;
+            if !already_loaded {
+                if let Err(e) = acct_cfg.ensure_on() {
+                    (h.pending_model, h.pending_effort, h.dispatch_idle) = (None, None, false);
+                    crate::acp::options::append_err(&mut h.error, format!("Couldn't apply queued switch after restart: {e:#}"));
+                    notify_disabled = true;
                     return None;
                 }
-                d.pending_close = false;
-                Some((d.account.clone(), d.cancel_gen, d.queue_gen))
-            })
-        }
-    };
-    let lookup = pending_close_lookups().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
-    let Some((account, cancel_gen, queue_gen)) = ready else { return };
-    dispatch_unloaded_idle(key.to_string(), account, cancel_gen, queue_gen, lookup);
-}
-
-pub(in crate::acp) fn dispatch_unloaded_idle(
-    key: String,
-    account: String,
-    expected_cancel_gen: u64,
-    expected_queue_gen: u64,
-    lookup: Option<queue::AccountLookup>,
-) {
-    match lookup {
-        Some(f) => dispatch_recovered_idle_with_lookup(key, account, expected_cancel_gen, expected_queue_gen, f),
-        None => dispatch_recovered_idle_priority(key, account, expected_cancel_gen, expected_queue_gen),
-    }
-}
-
-/// Runs a one-shot idle priority or follow-up prompt carried across `exec` for a skipped adapter
-/// whose original turn had already ended cleanly (`turn: None` on disk): flushes directly only when
-/// this session is already loaded in an alive adapter; otherwise goes through the load-aware
-/// `send_held` path using `config::current()`, preserving the pending dispatch under `TURN_SYNC`
-/// and surfacing an error if account lookup fails.
-fn dispatch_recovered_idle_priority(key: String, account: String, expected_cancel_gen: u64, expected_queue_gen: u64) {
-    dispatch_recovered_idle_with_lookup(key, account, expected_cancel_gen, expected_queue_gen, |k, acct| {
-        let harness = crate::acp::release::harness_of(k).ok_or_else(|| anyhow::anyhow!("unknown harness for `{k}`"))?;
-        let cfg = crate::config::current()?;
-        crate::harness::accounts_of(&cfg, harness)
-            .into_iter()
-            .find(|a| a.name == acct)
-            .ok_or_else(|| anyhow::anyhow!("account `{acct}` is not configured"))
-    });
-}
-
-fn dispatch_recovered_idle_with_lookup(
-    key: String,
-    account: String,
-    expected_cancel_gen: u64,
-    expected_queue_gen: u64,
-    lookup: impl FnOnce(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + 'static,
-) {
-    let loaded_agent = {
-        let st = state();
-        let loaded = st.sessions.get(&key).is_some_and(|h| h.loaded);
-        if loaded {
-            st.agents.get(&account).filter(|a| a.client.is_writable()).cloned()
+            }
+            let turn = crate::acp::options::begin_switch_worker(h);
+            if !already_loaded {
+                if !is_alive {
+                    (h.loaded, h.held) = (false, false);
+                }
+                h.loading += 1;
+            }
+            Some(ClaimedWork::SwitchOnly { id: h.id.clone(), cwd: h.cwd.clone(), already_loaded, turn })
         } else {
+            h.dispatch_idle = false;
             None
         }
+    });
+    if let Some(ref w) = work {
+        if let Some(d) = map.get_mut(key) {
+            let turn = match w {
+                ClaimedWork::SwitchOnly { turn, .. } => Some(turn.clone()),
+                ClaimedWork::Prompt(_) => None,
+            };
+            d.phase = DispatchPhase::Running { worker_id, in_flight: true, turn };
+        }
+    } else {
+        map.remove(key);
+    }
+    (work, notify_disabled)
+}
+
+fn handle_cold_prompt_error(key: &str, account: &str, expected_cancel_gen: u64, expected_queue_gen: u64, msg: HeldPrompt, e: anyhow::Error) {
+    let sync = remember::lock_turn_sync();
+    let (captured, in_progress) = {
+        let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+        let captured = map.get(key).is_some_and(|d| d.carried_by_handover);
+        let in_progress = !captured && super::is_handing_over_account(account);
+        if !in_progress && map.get(key).is_some_and(|d| d.cancel_gen == expected_cancel_gen && d.queue_gen == expected_queue_gen) {
+            map.remove(key);
+        }
+        (captured, in_progress)
     };
-    if let Some(ag) = loaded_agent {
-        queue::flush_queued_with_lookup(ag, key, Some(Box::new(lookup)));
+    if in_progress {
+        crate::acp::set(key, |h| {
+            if h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id) {
+                h.dispatch_idle = true;
+            }
+        });
         return;
     }
+    if captured {
+        crate::acp::set(key, |h| {
+            if h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id) {
+                h.steering = None;
+            }
+        });
+        return;
+    }
+    eprintln!("codealong: couldn't dispatch recovered priority prompt for {key}: {e:#}");
+    crate::acp::set(key, |h| {
+        if !h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id) {
+            return;
+        }
+        let deferred = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
+        if queue::is_user(&msg) && !h.returned.iter().any(|m| m.id == msg.id) {
+            h.returned.push(msg.into_wire());
+        }
+        merge_returned(&mut h.returned, deferred);
+        h.error = Some(format!("Couldn't resume queued prompt after restart: {e:#}"));
+        h.queue_gen = h.queue_gen.wrapping_add(1);
+        if !has_idle_work(h) {
+            h.dispatch_idle = false;
+        }
+    });
+    remember::note_queue_locked(&sync, key);
+    drop(sync);
+    notify(Change::Board);
+}
+
+fn spawn_cold_worker(spec: LaunchSpec) {
+    let LaunchSpec { key, account, cancel_gen: expected_cancel_gen, queue_gen: expected_queue_gen, worker_id, lookup, .. } = spec;
     let _ = std::thread::Builder::new().name("codealong-acp-idle-priority".into()).spawn(move || {
-        let acct_cfg = match lookup(&key, &account) {
+        let acct_cfg = match match lookup {
+            Some(f) => f(&key, &account),
+            None => default_account_lookup(&key, &account),
+        } {
             Ok(cfg) => cfg,
             Err(e) => {
-                eprintln!("codealong: couldn't look up account `{account}` to dispatch recovered work for {key}: {e:#}");
-                let sync = remember::lock_turn_sync();
-                let still_ours = {
-                    let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-                    match map.get(&key) {
-                        Some(d) if d.cancel_gen == expected_cancel_gen && d.queue_gen == expected_queue_gen && !d.carried_by_handover => {
-                            map.remove(&key);
-                            true
-                        }
-                        _ => false,
-                    }
-                };
-                if still_ours {
-                    let has_work = {
-                        let mut st = state();
-                        st.sessions.get_mut(&key).is_some_and(|h| {
-                            let valid = !h.running && h.cancel_gen == expected_cancel_gen && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h);
-                            if valid {
-                                h.dispatch_idle = true;
-                                let what = if !h.priority_next.is_empty() || !h.queue.is_empty() { "resume queued prompt" } else { "apply queued switch" };
-                                h.error = Some(format!("Couldn't {what} after restart: {e:#}"));
-                            } else {
-                                h.dispatch_idle = false;
-                            }
-                            valid
-                        })
-                    };
-                    if has_work {
-                        remember::mark_idle_priority_dispatch_locked(&sync, &key);
-                    }
-                }
-                drop(sync);
-                notify(Change::Board);
+                handle_lookup_error(&key, &account, expected_cancel_gen, expected_queue_gen, worker_id, e);
                 return;
             }
         };
-        enum ClaimedWork {
-            Prompt(HeldPrompt),
-            SwitchOnly { id: String, cwd: String, already_loaded: bool, turn: Claim },
-        }
-        let mut notify_disabled = false;
-        let claimed = {
-            let _sync = remember::lock_turn_sync();
-            let mut st = state();
-            let is_alive = crate::acp::alive(&st, &account);
-            let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-            let still_ours = map.get(&key).is_some_and(|d| {
-                !super::is_handing_over_account(&account)
-                    && d.cancel_gen == expected_cancel_gen
-                    && d.queue_gen == expected_queue_gen
-                    && !d.carried_by_handover
-                    && !d.in_flight
-            });
-            if !still_ours {
-                None
-            } else {
-                let work = st.sessions.get_mut(&key).and_then(|h| {
-                    if h.running || h.deleting || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen {
-                        return None;
-                    }
-                    if let Some((msg, priority)) = queue::take_next_prompt(h) {
-                        h.steering = Some(crate::acp::steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()).with_priority(priority));
-                        Some(ClaimedWork::Prompt(msg))
-                    } else if h.pending_model.is_some() || h.pending_effort.is_some() {
-                        let already_loaded = h.loaded && is_alive;
-                        if !already_loaded {
-                            if let Err(e) = acct_cfg.ensure_on() {
-                                (h.pending_model, h.pending_effort, h.dispatch_idle) = (None, None, false);
-                                let msg = format!("Couldn't apply queued switch after restart: {e:#}");
-                                match h.error.as_mut() {
-                                    Some(ex) => {
-                                        ex.push(' ');
-                                        ex.push_str(&msg);
-                                    }
-                                    None => h.error = Some(msg),
-                                }
-                                notify_disabled = true;
-                                return None;
-                            }
-                        }
-                        let turn = crate::acp::options::begin_switch_worker(h);
-                        if !already_loaded {
-                            if !is_alive {
-                                (h.loaded, h.held) = (false, false);
-                            }
-                            h.loading += 1;
-                        }
-                        Some(ClaimedWork::SwitchOnly { id: h.id.clone(), cwd: h.cwd.clone(), already_loaded, turn })
-                    } else {
-                        h.dispatch_idle = false;
-                        None
-                    }
-                });
-                if let Some(ref w) = work {
-                    if let Some(d) = map.get_mut(&key) {
-                        d.in_flight = true;
-                        if let ClaimedWork::SwitchOnly { turn, .. } = w {
-                            d.turn = Some(turn.clone());
-                        }
-                    }
-                } else {
-                    map.remove(&key);
-                }
-                work
-            }
-        };
+        let (claimed, notify_disabled) = claim_cold_work(&key, &account, expected_cancel_gen, expected_queue_gen, worker_id, &acct_cfg);
         if notify_disabled {
             notify(Change::Board);
         }
@@ -906,56 +1058,7 @@ fn dispatch_recovered_idle_with_lookup(
             }
             ClaimedWork::Prompt(msg) => {
                 if let Err(e) = crate::acp::send_held(&acct_cfg, &key, msg.clone(), expected_cancel_gen, None) {
-                    let sync = remember::lock_turn_sync();
-                    let (captured, in_progress) = {
-                        let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-                        let captured = map.get(&key).is_some_and(|d| d.carried_by_handover);
-                        let in_progress = !captured && super::is_handing_over_account(&account);
-                        if !in_progress && map.get(&key).is_some_and(|d| d.cancel_gen == expected_cancel_gen && d.queue_gen == expected_queue_gen) {
-                            map.remove(&key);
-                        }
-                        (captured, in_progress)
-                    };
-                    if in_progress {
-                        let mut st = state();
-                        if let Some(h) = st.sessions.get_mut(&key) {
-                            if h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id) {
-                                h.dispatch_idle = true;
-                            }
-                        }
-                        return;
-                    }
-                    if captured {
-                        let mut st = state();
-                        if let Some(h) = st.sessions.get_mut(&key) {
-                            if h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id) {
-                                h.steering = None;
-                            }
-                        }
-                        return;
-                    }
-                    eprintln!("codealong: couldn't dispatch recovered priority prompt for {key}: {e:#}");
-                    {
-                        let mut st = state();
-                        if let Some(h) = st.sessions.get_mut(&key) {
-                            let was_ours = h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id);
-                            if was_ours {
-                                let deferred = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
-                                if queue::is_user(&msg) && !h.returned.iter().any(|m| m.id == msg.id) {
-                                    h.returned.push(msg.into_wire());
-                                }
-                                merge_returned(&mut h.returned, deferred);
-                                h.error = Some(format!("Couldn't resume queued prompt after restart: {e:#}"));
-                                h.queue_gen = h.queue_gen.wrapping_add(1);
-                                if !has_idle_work(h) {
-                                    h.dispatch_idle = false;
-                                }
-                            }
-                        }
-                    }
-                    remember::note_queue_locked(&sync, &key);
-                    drop(sync);
-                    notify(Change::Board);
+                    handle_cold_prompt_error(&key, &account, expected_cancel_gen, expected_queue_gen, msg, e);
                 }
             }
         }
