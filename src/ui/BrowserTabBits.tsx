@@ -16,6 +16,10 @@ const BROWSER_NAME: Record<TabBrowser, string> = {
   chrome: 'Chrome',
 };
 
+const BROWSER_ICON: Record<TabBrowser, string> = {
+  chrome: 'brand-chrome',
+};
+
 const isWeb = (url: string) => url.startsWith('https://') || url.startsWith('http://');
 
 /** Short readable host/path fallback when a tab has no title (or only "New Tab"). */
@@ -31,14 +35,24 @@ export function tabLabel(t: BrowserTab): string {
   return shortAddress(t.url) || title || 'Browser tab';
 }
 
-/** What a tab chip's tooltip says: title, URL (when different), browser/profile, and when last used. */
+/** What a tab chip's tooltip says on hover: title, full URL on its own line, browser/profile,
+ *  and when last used. */
 export function tabWords(t: BrowserTab, now: number): string {
   const browser = BROWSER_NAME[t.browser] ?? 'Browser';
   const where = t.profile ? `${browser} (${t.profile})` : browser;
   const label = tabLabel(t);
-  const url = t.url && t.url !== label ? t.url : null;
+  const url = t.url.trim();
   const state = t.open ? `Open in ${where}` : `Closed · ${where}`;
-  return [label, url, state, t.at ? agoPhrase(t.at, now) : null].filter(Boolean).join(' · ');
+  const meta = [state, t.at ? agoPhrase(t.at, now) : null].filter(Boolean).join(' · ');
+  const lines = [url && label !== url ? label : null, url || label, meta].filter(Boolean);
+  return lines.join('\n');
+}
+
+/** One-line label + URL for the "+N" overflow button's hover tooltip. */
+export function tabOverflowLine(t: BrowserTab): string {
+  const label = tabLabel(t);
+  const url = t.url.trim();
+  return url && label !== url ? `${label} — ${url}` : label;
 }
 
 /** What clicking a tab chip does, for `Chip`'s tooltip suffix. */
@@ -77,7 +91,7 @@ export function BrowserTabChip({ tab: t, now, remote, onOpen }: { tab: BrowserTa
         act={remote && !web ? undefined : act}
         onMenu={menu}
       >
-        <Icon name="world" size={12} />
+        <Icon name={BROWSER_ICON[t.browser] ?? 'world'} size={12} />
         <span className="ca-tabchip-title">{tabLabel(t)}</span>
         {t.profile && <span className="ca-tabchip-profile">{t.profile}</span>}
       </Chip>

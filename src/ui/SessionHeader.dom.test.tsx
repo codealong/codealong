@@ -222,17 +222,21 @@ describe('the session header’s browser tab chips', () => {
     expect(chips().map((c) => c.querySelector('.ca-tabchip-title')?.textContent)).toEqual(['Welcome to Northwind', 'Users', 'docs.northwind.test/api']);
     expect(chips()[0].classList.contains('is-open')).toBe(true);
     expect(chips()[0].querySelector('.ca-tabchip-profile')?.textContent).toBe('Work');
+    expect(chips()[0].title).toContain('http://localhost:5173/welcome');
     expect(chips()[0].title).toContain('Click to show this tab in Chrome (Work).');
+    expect(chips()[2].title).toContain('https://docs.northwind.test/api');
 
     act(() => chips()[1].click());
     expect(opened).toEqual(['s|claude:claude:tab-sess|tab|1']);
 
     const more = el.querySelector<HTMLButtonElement>('.ca-sessinsp-links .ca-sessinsp-more')!;
     expect(more.textContent).toBe('+1');
+    expect(more.title).toContain('https://status.northwind.test');
     act(() => more.click());
 
     expect(chips().length).toBe(4);
     expect(chips()[3].classList.contains('is-closed')).toBe(true);
+    expect(chips()[3].title).toContain('https://status.northwind.test');
     expect(chips()[3].title).toContain('Click to reopen it in Chrome (Work).');
     act(() => chips()[3].click());
     expect(opened).toEqual(['s|claude:claude:tab-sess|tab|1', 's|claude:claude:tab-sess|tab|3']);
