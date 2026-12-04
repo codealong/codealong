@@ -1902,7 +1902,7 @@ pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
     let retire_account = {
         let mut st = state();
         let Some(account) = st.sessions.get(&s.key).map(|h| h.account.clone()) else { return };
-        let handing_over = handover::is_handing_over_account(&account);
+        let adapter_handed_out = st.agents.get(&account).is_some_and(|a| a.client.is_handed_out());
         let is_alive = st.sessions.get(&s.key).is_some_and(|h| h.loaded && h.cut_off.is_none()) && alive(&st, &account);
         let held_by_adapter = st.sessions.get(&s.key).is_some_and(|h| h.held && h.cut_off.is_none()) && st.agents.get(&account).is_some_and(|a| a.client.is_writable() || a.client.is_handed_out());
         let h = st.sessions.get_mut(&s.key).unwrap();
@@ -1911,11 +1911,11 @@ pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
             if harness_busy {
                 h.autonomous_busy = true;
                 h.autonomous_at = h.autonomous_at.max(scan_started);
-            } else if !h.running && h.autonomous_busy && h.teardown != release::TearDown::Closing && !handing_over && scan_started >= h.autonomous_at {
+            } else if !h.running && h.autonomous_busy && h.teardown != release::TearDown::Closing && !adapter_handed_out && scan_started >= h.autonomous_at {
                 h.autonomous_busy = false;
                 became_idle = true;
             }
-        } else if !is_alive && !held_by_adapter && h.autonomous_busy && h.teardown != release::TearDown::Closing && !handing_over {
+        } else if !is_alive && !held_by_adapter && h.autonomous_busy && h.teardown != release::TearDown::Closing {
             h.autonomous_busy = false;
             became_idle = true;
         }

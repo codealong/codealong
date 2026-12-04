@@ -1024,7 +1024,7 @@ fn apply_fallback_slots(
                 last_seq = last_seq.max(seq);
             }
             Ok(ModelApply::Stale) => return None,
-            Ok(ModelApply::NotOffered) | Err(_) => {}
+            Ok(ModelApply::NotOffered(_)) | Err(_) => {}
         }
     }
     if let Some(fb) = fallback_effort.filter(|fb| failed_effort.is_some_and(|e| e != *fb) && current_option(&options, "thought_level").as_deref() != Some(*fb)) {
