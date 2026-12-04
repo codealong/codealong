@@ -3,7 +3,7 @@ import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead } 
 import { getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
-import { carryOnIn, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneTitle, fileMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
+import { carryOnIn, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
 import type { MergeForm } from './merge';
 import { openLabel } from './open';
 import { setPlatform } from './platform';
@@ -226,6 +226,10 @@ describe('sessionMenu', () => {
     expect(acts.archive?.label).toBe('Archive');
     expect(acts.pin).toBeUndefined();
     expect(doneTitle(o)).toMatch(/^Mark as done/);
+    // The session strip's button says what it does: Done, not Turn off.
+    expect(doneLabel(o)).toBe('Done');
+    expect(doneLabel(session({ orchestrator: { schedule: 'orch-web', project: 'Web' } }))).toBe('Turn off');
+    expect(doneLabel(session())).toBe('Done');
     // In its menu's first group, with Look now and Start afresh, once.
     const items = labels(sessionMenu(lane(), o, base));
     expect(items.filter((l) => l === 'Start afresh')).toHaveLength(1);

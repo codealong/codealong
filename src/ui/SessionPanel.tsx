@@ -37,7 +37,7 @@ import { below, showContextMenu, type MenuAction, type MenuGroup, type MenuSpec 
 import { shortOf } from '../devices';
 import { useKeptSessions } from '../kept';
 import { asideable, seenable } from '../lanes';
-import { CHORDS, chordSigns, doneTitle, type SessionActions } from '../menus';
+import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '../menus';
 import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
 import type { Question, ScheduleItem, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
@@ -430,7 +430,7 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
             : 'Mark as seen: it goes idle and leaves what waits on you',
       run: seen && (() => seen()),
     },
-    { label: session?.orchestrator ? 'Turn off' : 'Done', chord: CHORDS.done, title: done && session ? doneTitle(session) : 'It’s archived already', run: done && (() => done.run()) },
+    { label: session ? doneLabel(session) : 'Done', chord: CHORDS.done, title: done && session ? doneTitle(session) : 'It’s archived already', run: done && (() => done.run()) },
     {
       label: 'Snooze',
       hint: autoSnoozeInfo?.short,

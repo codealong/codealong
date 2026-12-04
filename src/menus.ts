@@ -699,6 +699,13 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   };
 }
 
+/** What a button that runs Mark as done on `s` is called: Turn off for a session an orchestrator
+ *  keeps going itself (orchestrators.ts `keptByOrchestrator`), which it turns off; else Done, its
+ *  bot's session among them. */
+export function doneLabel(s: Session): string {
+  return keptByOrchestrator(s) ? 'Turn off' : 'Done';
+}
+
 /** What Mark as done does to `s`, for the tooltip of a button that runs it: for an orchestrator's
  *  session, turning the orchestrator off. */
 export function doneTitle(s: Session): string {
