@@ -945,7 +945,14 @@ fn steer_direct(key: &str, text: &str, author: Option<QueueAuthor>, require_prom
 /// it as its next prompt instead. Used for Codex aside answers (`actions/aside.rs`), which accept
 /// `startedNewTurn` too.
 pub fn steer(key: &str, text: &str) -> Result<Option<String>> {
-    Ok(steer_direct(key, text, None, false, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir())?.map(|s| s.message))
+    Ok(steer_aside(key, text)?.map(|s| s.message))
+}
+
+/// Like `steer`, returning the full `Sent` so callers (hosted Codex async aside answers) preserve
+/// `Sent::uncertain` and its original warning message on post-write timeouts instead of reporting
+/// confirmed delivery.
+pub fn steer_aside(key: &str, text: &str) -> Result<Option<crate::send::Sent>> {
+    steer_direct(key, text, None, false, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir())
 }
 
 /// Puts `text` into the turn a hosted session is taking (Send now from the reply box, `send.rs`),

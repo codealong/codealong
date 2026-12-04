@@ -707,17 +707,31 @@ fn send_from<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: im
 }
 
 fn send_from_opts<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: impl Fn() -> B, cfg: &Config, session_key: &str, text: &str, sender: Sender, now: bool, forward_moves: bool) -> Result<Sent> {
+    send_from_opts_with(engine, board, crate::origins::current, cfg, session_key, text, sender, now, forward_moves)
+}
+
+fn send_from_opts_with<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
+    engine: Option<&crate::engine::Handle>,
+    board: impl Fn() -> B,
+    origins: impl Fn() -> O,
+    cfg: &Config,
+    session_key: &str,
+    text: &str,
+    sender: Sender,
+    now: bool,
+    forward_moves: bool,
+) -> Result<Sent> {
     let b = board();
     let (target, note) = if forward_moves {
-        resolve_moved_target(&crate::origins::current(), b.borrow(), session_key, &sender)?
+        resolve_moved_target(origins().borrow(), b.borrow(), session_key, &sender)?
     } else {
-        ensure_not_moved(&crate::origins::current(), b.borrow(), session_key)?;
+        ensure_not_moved(origins().borrow(), b.borrow(), session_key)?;
         (session_key.to_string(), None)
     };
     if let Some((_, s)) = b.borrow().session(&target) {
         ensure_not_flagged(cfg, s, &sender)?;
     }
-    send_resolved(engine, board, cfg, &target, note, text, sender, now)
+    send_resolved_opts(engine, board, origins, cfg, &target, note, text, sender, now, !forward_moves)
 }
 
 /// After the automation check, or a deliberate Send review click. The click changes only
@@ -728,7 +742,34 @@ fn send_allowed<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board:
 }
 
 fn send_resolved<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: impl Fn() -> B, cfg: &Config, key: &str, note: Option<String>, text: &str, sender: Sender, now: bool) -> Result<Sent> {
-    let mut sent = join(key, text.trim(), || at_the_box(key, || deliver(engine, board().borrow(), cfg, key, text, &sender, now)))?;
+    send_resolved_opts(engine, board, crate::origins::current, cfg, key, note, text, sender, now, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_resolved_opts<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
+    engine: Option<&crate::engine::Handle>,
+    board: impl Fn() -> B,
+    origins: impl Fn() -> O,
+    cfg: &Config,
+    key: &str,
+    note: Option<String>,
+    text: &str,
+    sender: Sender,
+    now: bool,
+    exact_recipient: bool,
+) -> Result<Sent> {
+    let mut sent = join(key, text.trim(), || {
+        at_the_box(key, || {
+            let b = board();
+            // Revalidate exact-recipient dispatch AFTER acquiring the session's input box so a
+            // move that completed while waiting on `join` or `at_the_box` never delivers to the
+            // archived source or forwards past a permission-escalating handover.
+            if exact_recipient {
+                ensure_not_moved(origins().borrow(), b.borrow(), key)?;
+            }
+            deliver(engine, b.borrow(), cfg, key, text, &sender, now)
+        })
+    })?;
     if let Some(note) = note {
         sent.message.push_str(&note);
     }
@@ -805,7 +846,7 @@ pub(crate) fn resolve_moved_target(origins: &crate::origins::Store, board: &Boar
 /// came from (`origins::current`), and a copy counts while the board has it.
 pub fn ensure_not_moved(origins: &crate::origins::Store, board: &Board, key: &str) -> Result<()> {
     if let Some(copy) = origins.moved_to(key, |k| board.session(k).is_some()) {
-        return Err(SessionMoved(moved_words(board, key, &copy)).into());
+        return Err(SessionMoved { from: key.to_string(), to: copy.clone(), message: moved_words(board, key, &copy) }.into());
     }
     Ok(())
 }
@@ -1197,11 +1238,15 @@ impl std::error::Error for DeliveryUncertain {}
 /// `outbox::send_now` (bound strictly to its claimed recipient) treats a mid-dispatch move as
 /// non-delivery rather than forwarding past a permission-escalating move.
 #[derive(Debug, Clone)]
-pub(crate) struct SessionMoved(pub(crate) String);
+pub(crate) struct SessionMoved {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) message: String,
+}
 
 impl std::fmt::Display for SessionMoved {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -2873,5 +2918,60 @@ mod tests {
         let err = deliver(None, &board, &cfg, &target, "Canary first", &sender, false).unwrap_err();
         let w = err.downcast_ref::<WaitsOnItsUser>().expect("expected WaitsOnItsUser for moved waiting copy");
         assert_eq!(w.to, copy.key);
+    }
+
+    #[test]
+    fn exact_send_revalidates_move_after_waiting_on_input_box() {
+        let old = Session { title: "Northwind deploy plan".into(), live: true, status: Status::Idle, ..Session::new(Harness::Claude, "claude", "box-move-old") };
+        let copy = Session { title: "Northwind deploy plan".into(), live: true, hosted: true, status: Status::Idle, ..Session::new(Harness::Claude, "claude2", "box-move-copy") };
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![old.clone(), copy.clone()])], ..Board::default() };
+        let cfg = Config::default();
+        let origins = Arc::new(Mutex::new(crate::origins::Store::default()));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        // Hold `at_the_box(old.key)` on a worker thread so the exact send passes its initial check
+        // (before the move) and blocks waiting for the input box.
+        let held_key = old.key.clone();
+        let holder = std::thread::spawn(move || {
+            at_the_box(&held_key, || {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            });
+        });
+        entered_rx.recv().unwrap();
+
+        let origins_send = origins.clone();
+        let board_send = board.clone();
+        let old_key = old.key.clone();
+        let sender_thread = std::thread::spawn(move || {
+            send_from_opts_with(
+                None,
+                || board_send.clone(),
+                || origins_send.lock().unwrap().clone(),
+                &cfg,
+                &old_key,
+                "Helper note",
+                Sender::Agent(Some("claude:claude:helper".into())),
+                false,
+                false,
+            )
+        });
+
+        // Give the sender thread time to pass the pre-box check and wait on `at_the_box`.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Complete the move while the input box is held, then release the box.
+        origins.lock().unwrap().chains.push(crate::origins::MoveChain {
+            legs: vec![
+                crate::origins::MoveLeg { key: old.key.clone(), at: 1, seen_through: None },
+                crate::origins::MoveLeg { key: copy.key.clone(), at: 2, seen_through: None },
+            ],
+        });
+        release_tx.send(()).unwrap();
+        holder.join().unwrap();
+
+        let err = sender_thread.join().unwrap().unwrap_err();
+        let moved = err.downcast_ref::<SessionMoved>().expect("exact send must recheck move inside at_the_box");
+        assert_eq!((moved.from.as_str(), moved.to.as_str()), (old.key.as_str(), copy.key.as_str()));
     }
 }

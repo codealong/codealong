@@ -810,19 +810,30 @@ fn keep(kept: Option<Kept>) {
     }
 }
 
-/// The side conversations forgotten since Codealong started, by `(key, id)`, under the lock that
-/// keeping and forgetting take in turn: a turn that ends as its conversation is forgotten is kept
-/// before the forgetting, or not at all, never after it, and a mismatched session key can neither
-/// delete nor suppress another session's conversation.
-fn forgotten() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<(String, String)>> {
-    static FORGOTTEN: Mutex<std::collections::BTreeSet<(String, String)>> = Mutex::new(std::collections::BTreeSet::new());
-    FORGOTTEN.lock().unwrap_or_else(|e| e.into_inner())
+/// Persistence state shared by `keep_at`, `forget_at`, and `follow_with_path` under one lock so
+/// a `heard` or `stopped` callback that cloned `Kept` before `follow` cannot write the completed
+/// conversation back under the archived source key, and a forgotten `(key, id)` is never resurrected.
+#[derive(Default)]
+struct Persist {
+    forgotten: std::collections::BTreeSet<(String, String)>,
+    /// Completed session moves (`from -> copy`, chain-compressed) used to reconcile in-flight
+    /// `keep_at` writes under the persistence lock.
+    moved_to: HashMap<String, String>,
 }
 
-/// Keeps it at `path`, unless it's been forgotten for its session.
-fn keep_at(path: &Path, kept: Kept) -> Result<()> {
-    let forgotten = forgotten();
-    if forgotten.contains(&(kept.key.clone(), kept.id.clone())) {
+fn persist() -> std::sync::MutexGuard<'static, Persist> {
+    static PERSIST: OnceLock<Mutex<Persist>> = OnceLock::new();
+    PERSIST.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Keeps it at `path`, resolving any move recorded by `follow` under the persistence lock, unless
+/// it's been forgotten for its session.
+fn keep_at(path: &Path, mut kept: Kept) -> Result<()> {
+    let p = persist();
+    if let Some(moved) = p.moved_to.get(&kept.key) {
+        kept.key = moved.clone();
+    }
+    if p.forgotten.contains(&(kept.key.clone(), kept.id.clone())) {
         return Ok(());
     }
     keep_in(path, kept)
@@ -830,9 +841,11 @@ fn keep_at(path: &Path, kept: Kept) -> Result<()> {
 
 /// Forgets `id` belonging to `key` at `path`, and keeps `(key, id)` forgotten.
 fn forget_at(path: &Path, key: &str, id: &str) -> Result<()> {
-    let mut forgotten = forgotten();
-    forgotten.insert((key.to_string(), id.to_string()));
-    forget_in(path, key, id)
+    let mut p = persist();
+    let effective = p.moved_to.get(key).cloned().unwrap_or_else(|| key.to_string());
+    p.forgotten.insert((key.to_string(), id.to_string()));
+    p.forgotten.insert((effective.clone(), id.to_string()));
+    forget_in(path, &effective, id)
 }
 
 /// Writes a side conversation in place of what was kept of it, the latest last, and lets the
@@ -891,6 +904,11 @@ fn follow_in(path: &Path, from: &str, copy: &str) -> Result<bool> {
 /// Moves every side conversation of session `from` (kept on disk, open, or closing) over to
 /// `copy`, so side Q&As travel with a moved session instead of staying on its archived stub.
 pub fn follow(from: &str, copy: &str) {
+    let path = KEEPS.load(Ordering::Relaxed).then(store_path);
+    follow_with_path(from, copy, path.as_deref());
+}
+
+fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) {
     if from.is_empty() || copy.is_empty() || from == copy {
         return;
     }
@@ -932,15 +950,27 @@ pub fn follow(from: &str, copy: &str) {
             }
         }
     }
-    if KEEPS.load(Ordering::Relaxed) {
-        let path = store_path();
-        match follow_in(&path, from, copy) {
-            Ok(true) => {
-                *kept_cache() = None;
-                any = true;
+    {
+        let mut p = persist();
+        for dst in p.moved_to.values_mut() {
+            if dst == from {
+                *dst = copy.to_string();
             }
-            Ok(false) => {}
-            Err(e) => eprintln!("Couldn't move side conversations from {from} to {copy}: {e:#}"),
+        }
+        p.moved_to.insert(from.to_string(), copy.to_string());
+        let moved_forgotten: Vec<String> = p.forgotten.iter().filter(|(k, _)| k == from).map(|(_, id)| id.clone()).collect();
+        for id in moved_forgotten {
+            p.forgotten.insert((copy.to_string(), id));
+        }
+        if let Some(path) = path {
+            match follow_in(path, from, copy) {
+                Ok(true) => {
+                    *kept_cache() = None;
+                    any = true;
+                }
+                Ok(false) => {}
+                Err(e) => eprintln!("Couldn't move side conversations from {from} to {copy}: {e:#}"),
+            }
         }
     }
     if any {
@@ -1104,6 +1134,10 @@ fn write(p: &mut Proc, lines: &[Value]) {
 
 /// A line from copy `id` of the session's conversation.
 fn heard(id: u64, line: &Value) {
+    heard_with_keep(id, line, keep);
+}
+
+fn heard_with_keep(id: u64, line: &Value, write_kept: impl FnOnce(Option<Kept>)) {
     let (side, kept) = {
         let mut st = state();
         let Some(o) = st.of_copy(id) else { return };
@@ -1123,7 +1157,7 @@ fn heard(id: u64, line: &Value) {
         (o.side.clone(), if ended { kept_of(o) } else { None })
     };
     let ended = kept.is_some();
-    keep(kept);
+    write_kept(kept);
     // One closed while it answered has answered all it was asked: its copy's done. It leaves the
     // closing ones only once what it said is kept, so a question asked as it's read finds it in
     // one or the other (`ask_with`). Asked meanwhile, it's open again or answering again, its
@@ -1197,6 +1231,10 @@ fn finished(o: &mut Open) {
 
 /// Copy `id`'s process ended: what it hadn't answered never will be.
 fn stopped(id: u64, complaint: &str) {
+    stopped_with_keep(id, complaint, keep);
+}
+
+fn stopped_with_keep(id: u64, complaint: &str, write_kept: impl FnOnce(Option<Kept>)) {
     let (side, kept) = {
         let mut st = state();
         let Some(o) = st.of_copy(id) else { return };
@@ -1213,7 +1251,7 @@ fn stopped(id: u64, complaint: &str) {
         o.side.ended = true;
         (o.side.clone(), kept_of(o))
     };
-    keep(kept);
+    write_kept(kept);
     // Out of the closing ones once it's kept, as `heard` takes one.
     if side.closed {
         state().take_closing(&side.id);
@@ -2280,6 +2318,67 @@ mod tests {
         assert_eq!(done.turns.iter().map(|t| t.answer.as_str()).collect::<Vec<_>>(), ["You asked: first turn", "You asked: second turn"]);
 
         close(new_key);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gated_heard_and_stopped_writes_after_follow_persist_under_moved_key() {
+        let dir = crate::store::test_dir("side-follow-persist-race");
+        let path = dir.join("sides.json");
+        let old_key = "claude:one:persist-race-old";
+        let mid_key = "claude:two:persist-race-mid";
+        let new_key = "claude:three:persist-race-new";
+        // Silent child process so we drive `heard_with_keep` and `stopped_with_keep` deterministically.
+        let silent = || {
+            Ok((
+                Recipe {
+                    program: crate::procs::posix_tool("sh").into(),
+                    args: vec!["-c".into(), "sleep 30".into()],
+                    env: Vec::new(),
+                    unset: Vec::new(),
+                    dialect: Box::new(Echo),
+                },
+                PathBuf::from("/"),
+                "Persist race".into(),
+            ))
+        };
+
+        // Case 1: `heard` finishes a turn and clones `Kept` with `old_key`, unlocks `state()`,
+        // then `follow_with_path` moves `old_key -> mid_key -> new_key` on disk BEFORE `keep_at`
+        // runs. `keep_at` must resolve the moved key under the persistence lock and write under
+        // `new_key`, never under `old_key`.
+        let side = ask_with_pending(old_key, "what happened?", None, None, None, silent).unwrap();
+        let proc_id = state().open.get(old_key).unwrap().proc.as_ref().unwrap().id;
+        heard_with_keep(proc_id, &json!({ "say": "All set." }), |_| {});
+        heard_with_keep(proc_id, &json!({ "done": true }), |kept| {
+            let k = kept.expect("finished turn produces Kept");
+            assert_eq!(k.key, old_key, "callback cloned Kept before follow ran");
+            // Simulate `follow` + `follow_in` finishing in the gap between unlocking `state()` and writing `sides.json`.
+            follow_with_path(old_key, mid_key, Some(&path));
+            follow_with_path(mid_key, new_key, Some(&path));
+            keep_at(&path, k).unwrap();
+        });
+        assert!(past_in(&path, old_key).is_empty(), "moved conversation must not be written under archived source");
+        assert!(past_in(&path, mid_key).is_empty(), "chained move must resolve to latest target");
+        let persisted = past_in(&path, new_key);
+        assert_eq!(persisted.len(), 1);
+        assert_eq!(persisted[0].id, side.id);
+        assert_eq!(persisted[0].turns[0].answer, "All set.");
+
+        // Case 2: `stopped` clones `Kept` with the old key right before another move completes on disk.
+        let final_key = "claude:four:persist-race-final";
+        stopped_with_keep(proc_id, "eof", |kept| {
+            let k = kept.expect("stopped produces Kept");
+            assert_eq!(k.key, new_key);
+            follow_with_path(new_key, final_key, Some(&path));
+            keep_at(&path, k).unwrap();
+        });
+        assert!(past_in(&path, new_key).is_empty(), "exit callback must not write back under pre-move key");
+        let after_stop = past_in(&path, final_key);
+        assert_eq!(after_stop.len(), 1);
+        assert_eq!(after_stop[0].id, side.id);
+
+        close(final_key);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

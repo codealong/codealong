@@ -44,21 +44,27 @@ pub(super) fn answer(engine: &Handle, c: &Call, key: &str, id: &str, answer: api
 }
 
 /// Outcome of attempting to resolve a hosted async aside question with a message.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub(super) enum AsideAnswer {
     /// Either a live blocking ACP permission/form is open or `id` does not name an aside question.
     NotAside,
     /// `id` named an aside question, but the rollout's active question has since changed or cleared.
     Stale,
+    /// A blocking prompt or permission arrived during delivery; nothing was sent.
+    Waits,
     /// The hosted adapter exited before delivery; do not reload or start a turn on a stopped session.
     Stopped,
     /// Delivered into the live session via steering or a follow-up send on its settled turn.
     Delivered(String),
+    /// Delivery may already have occurred (unconfirmed steer or failed `hosted.json` rollback):
+    /// preserve the original warning and never retry or release a held claim.
+    Uncertain(send::Sent),
 }
 
 /// Answers an async aside question (`id`) with a message from a side conversation or held outbox
-/// entry (`formatted` carries its sender byline for both `acp::steer` and the live-only
-/// `acp::send_live` fallback when the live turn has already settled).
+/// entry (`formatted` carries its sender byline for both `acp::steer_aside` and the live-only
+/// `acp::send_live` fallback when the live turn has already settled), preserving `WaitsOnItsUser`,
+/// `DeliveryUncertain`, and `Sent::uncertain` for the caller.
 pub(super) fn answer_saying(engine: &Handle, key: &str, id: &str, formatted: &str, sender: &send::Sender) -> Result<AsideAnswer, String> {
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
@@ -67,9 +73,20 @@ pub(super) fn answer_saying(engine: &Handle, key: &str, id: &str, formatted: &st
         || harness::adapter(s.harness).aside_reply(&harness::Ctx { account: &account }, s, id, None),
         || acp::is_live(key),
         formatted,
-        |text| acp::steer(key, text).map_err(words),
-        |text| acp::send_live(key, text, acp::QueueAuthor::from_sender(sender)).map(|opt| opt.map(|sent| sent.message)).map_err(words),
+        |text| acp::steer_aside(key, text),
+        |text| acp::send_live(&account, key, text, acp::QueueAuthor::from_sender(sender)),
     )
+}
+
+fn classify_aside_delivery(res: anyhow::Result<Option<send::Sent>>) -> Result<Option<AsideAnswer>, String> {
+    match res {
+        Ok(None) => Ok(None),
+        Ok(Some(sent)) if sent.uncertain => Ok(Some(AsideAnswer::Uncertain(sent))),
+        Ok(Some(sent)) => Ok(Some(AsideAnswer::Delivered(sent.message))),
+        Err(e) if e.is::<send::WaitsOnItsUser>() => Ok(Some(AsideAnswer::Waits)),
+        Err(e) if e.is::<send::DeliveryUncertain>() => Ok(Some(AsideAnswer::Uncertain(send::Sent { uncertain: true, ..send::sent(format!("{e:#}")) }))),
+        Err(e) => Err(words(e)),
+    }
 }
 
 fn answer_saying_with(
@@ -77,8 +94,8 @@ fn answer_saying_with(
     check_aside: impl FnOnce() -> Option<anyhow::Result<String>>,
     is_live: impl FnOnce() -> bool,
     formatted: &str,
-    steer: impl FnOnce(&str) -> Result<Option<String>, String>,
-    send_live: impl FnOnce(&str) -> Result<Option<String>, String>,
+    steer: impl FnOnce(&str) -> anyhow::Result<Option<send::Sent>>,
+    send_live: impl FnOnce(&str) -> anyhow::Result<Option<send::Sent>>,
 ) -> Result<AsideAnswer, String> {
     match check_aside() {
         None => return Ok(AsideAnswer::NotAside),
@@ -90,11 +107,11 @@ fn answer_saying_with(
         return Ok(AsideAnswer::Stopped);
     }
     let expanded = crate::attachments::expand(formatted, crate::attachments::Style::Path);
-    if let Some(said) = steer(&expanded)? {
-        return Ok(AsideAnswer::Delivered(said));
+    if let Some(outcome) = classify_aside_delivery(steer(&expanded))? {
+        return Ok(outcome);
     }
-    match send_live(&expanded)? {
-        Some(said) => Ok(AsideAnswer::Delivered(said)),
+    match classify_aside_delivery(send_live(&expanded))? {
+        Some(outcome) => Ok(outcome),
         None => Ok(AsideAnswer::Stopped),
     }
 }
@@ -116,11 +133,11 @@ mod tests {
             "Answer for A",
             |_| {
                 steered = true;
-                Ok(Some("Steered.".into()))
+                Ok(Some(send::sent("Steered.".into())))
             },
             |_| {
                 sent = true;
-                Ok(Some("Sent.".into()))
+                Ok(Some(send::sent("Sent.".into())))
             },
         )
         .unwrap();
@@ -137,11 +154,11 @@ mod tests {
             "Answer for A",
             |_| {
                 steered = true;
-                Ok(Some("Steered.".into()))
+                Ok(Some(send::sent("Steered.".into())))
             },
             |_| {
                 sent = true;
-                Ok(Some("Sent.".into()))
+                Ok(Some(send::sent("Sent.".into())))
             },
         )
         .unwrap();
@@ -165,7 +182,7 @@ mod tests {
             },
             |_| {
                 sent = true;
-                Ok(Some("Reloaded!".into()))
+                Ok(Some(send::sent("Reloaded!".into())))
             },
         )
         .unwrap();
@@ -195,11 +212,64 @@ mod tests {
             |_| Ok(None),
             |text| {
                 sent_text = Some(text.to_string());
-                Ok(Some("Delivered on settled turn.".into()))
+                Ok(Some(send::sent("Delivered on settled turn.".into())))
             },
         )
         .unwrap();
         assert_eq!(settled, AsideAnswer::Delivered("Delivered on settled turn.".into()));
         assert_eq!(sent_text.as_deref(), Some("Answer for A"));
+    }
+
+    #[test]
+    fn aside_delivery_preserves_waits_delivery_uncertain_and_uncertain_steer() {
+        // Case 1: `steer_aside` returns `Sent { uncertain: true }` -> preserves uncertain flag and
+        // original warning without falling back to `send_live`.
+        let mut fallback_called = false;
+        let uncertain_steer = answer_saying_with(
+            false,
+            || Some(Ok("decline".into())),
+            || true,
+            "Answer",
+            |_| Ok(Some(send::Sent { uncertain: true, ..send::sent("Steer timed out after write; check the session.".into()) })),
+            |_| {
+                fallback_called = true;
+                Ok(Some(send::sent("Fallback".into())))
+            },
+        )
+        .unwrap();
+        assert!(!fallback_called, "uncertain steer must not fall back to send_live");
+        assert_eq!(
+            uncertain_steer,
+            AsideAnswer::Uncertain(send::Sent { uncertain: true, ..send::sent("Steer timed out after write; check the session.".into()) }),
+        );
+
+        // Case 2: blocking permission arrives during `send_live` -> `WaitsOnItsUser` maps to `AsideAnswer::Waits`
+        // (not an opaque error string) so side replies fall through to the outbox and `use_held` releases cleanly.
+        let waits = answer_saying_with(
+            false,
+            || Some(Ok("decline".into())),
+            || true,
+            "Answer",
+            |_| Ok(None),
+            |_| Err(anyhow::Error::new(send::WaitsOnItsUser { to: "codex:c:1".into(), title: "Fix".into(), agent: true })),
+        )
+        .unwrap();
+        assert_eq!(waits, AsideAnswer::Waits);
+
+        // Case 3: tentative ACP enqueue fails to roll back -> `DeliveryUncertain` maps to `AsideAnswer::Uncertain`
+        // so `use_held` finalizes with `ClaimEnd::Uncertain` instead of making the held copy retryable.
+        let rollback_err = answer_saying_with(
+            false,
+            || Some(Ok("decline".into())),
+            || true,
+            "Answer",
+            |_| Ok(None),
+            |_| Err(anyhow::Error::new(send::DeliveryUncertain("hosted.json rollback failed".into()))),
+        )
+        .unwrap();
+        assert_eq!(
+            rollback_err,
+            AsideAnswer::Uncertain(send::Sent { uncertain: true, ..send::sent("hosted.json rollback failed".into()) }),
+        );
     }
 }

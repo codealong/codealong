@@ -11,7 +11,7 @@ use super::*;
 
 /// Whether moving from `from` to `copy` escalates permissions from non-bypass to bypass
 /// (`ModeKind::Skips`), used to fence pre-move untrusted agent messages in the outbox.
-pub(super) fn escalates_permissions(board: &Board, from: &str, copy: &str) -> bool {
+pub(crate) fn escalates_permissions(board: &Board, from: &str, copy: &str) -> bool {
     let skips = |key: &str| board.session(key).and_then(|(_, s)| s.mode.as_ref()).is_some_and(|m| m.kind == ModeKind::Skips);
     !skips(from) && skips(copy)
 }

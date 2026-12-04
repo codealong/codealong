@@ -89,12 +89,23 @@ fn hosted_accepts_message(key: &str, pending_id: &str) -> bool {
 pub(crate) enum QuestionDelivery {
     /// Resolved and delivered immediately.
     Delivered(String),
-    /// Delivered with uncertain confirmation (e.g. terminal write wasn't confirmed): preserve the
-    /// original `Sent` flag and warning message instead of reporting confirmed delivery.
+    /// Delivered with uncertain confirmation (unconfirmed terminal write, unconfirmed ACP steer,
+    /// or failed `hosted.json` rollback): preserve the original `Sent` flag and warning message
+    /// instead of reporting confirmed delivery, and never retry.
     Uncertain(send::Sent),
     /// The question was declined, but the harness hadn't cleared its waiting state before the
     /// timeout, so the message stays held in Codealong's outbox to be delivered once it clears.
     StillHeld,
+    /// The recipient moved before exact-recipient follow-up dispatch (for a claimed held message):
+    /// reconcile under the outbox lock using the same permission-escalation rule as `Outbox::follow`
+    /// instead of forwarding onto the moved copy.
+    Moved {
+        from: String,
+        copy: String,
+        escalates: bool,
+    },
+    /// A blocking prompt or permission arrived during delivery; nothing was sent.
+    Waits,
     /// The targeted question changed or cleared before delivery, so nothing was sent and the
     /// caller should keep the message held (for side sends) or report it stale (for `use_held`).
     Stale,
@@ -118,13 +129,115 @@ pub(crate) fn delivery_from_fallback(outcome: crate::outbox::SendOutcome) -> Que
     }
 }
 
+/// Maps a post-Escape follow-up send through the shared `outbox::classify_send` classifier so the
+/// outbox worker, "Use as answer", and side replies apply identical rules for uncertain delivery,
+/// waiting prompts, and moved recipients.
+pub(crate) fn classify_post_escape_send(
+    result: anyhow::Result<send::Sent>,
+    said: &str,
+    escalates_fn: impl FnOnce(&str, &str) -> bool,
+) -> Result<QuestionDelivery, String> {
+    let err = match result {
+        Ok(sent) => return Ok(delivery_from_sent(sent)),
+        Err(e) => e,
+    };
+    match crate::outbox::classify_send(Err(err), escalates_fn) {
+        crate::outbox::Went::Sent => unreachable!(),
+        crate::outbox::Went::Waits => Ok(QuestionDelivery::StillHeld),
+        crate::outbox::Went::Moved { from, copy, escalates } => Ok(QuestionDelivery::Moved { from, copy, escalates }),
+        crate::outbox::Went::Uncertain(why) => Ok(QuestionDelivery::Uncertain(send::Sent { uncertain: true, ..send::sent(why) })),
+        crate::outbox::Went::Failed(why) => Err(format!("{said} What was sent wasn't delivered: {why}")),
+    }
+}
+
+/// Validates the caller's `pending_id` and `pending_instance` against the live pending prompt
+/// before claiming a held message: stamped hosted forms require a matching `pending_instance`
+/// (rejecting older callers that omit it with a refresh error), while unstamped prompts still
+/// accept ID-only requests.
+pub(crate) fn validate_use_held_pending(
+    pending: Option<api::Pending>,
+    pending_id: &str,
+    pending_instance: Option<i64>,
+) -> Result<(api::Pending, Option<i64>), String> {
+    let Some(pending) = pending.filter(|q| q.id == pending_id) else {
+        return Err("It isn't waiting on that question any more.".into());
+    };
+    match (pending.instance, pending_instance) {
+        (Some(live), Some(req)) if live == req => Ok((pending, Some(live))),
+        (Some(_), Some(_)) => Err("It isn't waiting on that question any more.".into()),
+        (Some(_), None) => Err("That prompt was updated; refresh and try again.".into()),
+        (None, Some(_)) => Err("It isn't waiting on that question any more.".into()),
+        (None, None) => Ok((pending, None)),
+    }
+}
+
+/// Finalizes a claimed held-message delivery using the single canonical `outbox::ClaimEnd` rule
+/// (`Remove`, `Uncertain`, `Moved`, or `Release`). Returns `(response, answered)` where `answered`
+/// indicates whether suggested replies / talking state should advance.
+pub(crate) fn finalize_use_held(
+    outcome: Result<QuestionDelivery, String>,
+    finish: impl FnOnce(crate::outbox::ClaimEnd) -> Result<(), String>,
+) -> (Result<Value, String>, bool) {
+    match outcome {
+        Ok(QuestionDelivery::Delivered(_)) => {
+            let _ = finish(crate::outbox::ClaimEnd::Remove);
+            (Ok(json!("Answered with the held message.")), true)
+        }
+        Ok(QuestionDelivery::Uncertain(sent)) => {
+            let _ = finish(crate::outbox::ClaimEnd::Uncertain(sent.message.clone()));
+            (Ok(json!(sent.message)), true)
+        }
+        Ok(QuestionDelivery::StillHeld) => {
+            let resp = match finish(crate::outbox::ClaimEnd::Release) {
+                Ok(()) => Ok(json!("Declined the question; the held message will be sent once the session clears.")),
+                Err(why) => Err(format!("Declined the question, but the held message couldn't be durably requeued ({why}); check the session if Codealong restarts before it clears.")),
+            };
+            (resp, true)
+        }
+        Ok(QuestionDelivery::Moved { from, copy, escalates }) => {
+            let msg = if escalates {
+                "That session moved to a bypass-permissions copy before the held message was delivered; Codealong did not forward it automatically."
+            } else {
+                "That session moved to another copy before the held message was delivered; Codealong did not forward it to the old copy."
+            };
+            let resp = match finish(crate::outbox::ClaimEnd::Moved { from, copy, escalates }) {
+                Ok(()) => Err(msg.into()),
+                Err(why) => Err(format!("{msg} (Also couldn't update held-messages.json: {why}.)")),
+            };
+            (resp, false)
+        }
+        Ok(QuestionDelivery::Waits) => {
+            let resp = match finish(crate::outbox::ClaimEnd::Release) {
+                Ok(()) => Err("That session is waiting on another prompt now; the held message stayed queued.".into()),
+                Err(why) => Err(format!("That session is waiting on another prompt now, and the held message couldn't be durably requeued ({why}).")),
+            };
+            (resp, false)
+        }
+        Ok(QuestionDelivery::Stale) => {
+            let resp = match finish(crate::outbox::ClaimEnd::Release) {
+                Ok(()) => Err("It isn't waiting on that question any more.".into()),
+                Err(why) => Err(format!("It isn't waiting on that question any more, and the held message couldn't be durably requeued ({why}).")),
+            };
+            (resp, false)
+        }
+        Err(e) => {
+            let resp = match finish(crate::outbox::ClaimEnd::Release) {
+                Ok(()) => Err(e),
+                Err(why) => Err(format!("{e} (Also couldn't durably requeue the held message: {why}.)")),
+            };
+            (resp, false)
+        }
+    }
+}
+
 /// Resolves the open question `pending_id` (bound to `expected_instance` under the ACP reply lock
 /// when present) on session `key` using a message (`formatted` carries its sender byline for
 /// `deny_saying` / `answer_saying_instance` / `aside::answer_saying`; `raw` is the un-bylined text
-/// for `send_here` when the harness has to decline first and receive a follow-up send). When
-/// `already_held` is true (called from `use_held`), a post-Escape timeout returns
-/// `QuestionDelivery::StillHeld` without calling `send_or_hold` so the caller releases its claim
-/// and preserves the original outbox entry.
+/// for the follow-up send when the harness has to decline first). When `already_held` is true
+/// (called from `use_held`), the follow-up send is strictly bound to `key` (`send_here_exact`) so
+/// a mid-wait move cannot forward a claimed held message onto a bypass-permissions copy, and a
+/// post-Escape timeout returns `QuestionDelivery::StillHeld` so the caller releases its claim and
+/// preserves the original outbox entry.
 #[allow(clippy::too_many_arguments)]
 fn answer_question_with_message(
     engine: &Handle,
@@ -140,6 +253,8 @@ fn answer_question_with_message(
     if acp::hosts(key) {
         match aside::answer_saying(engine, key, pending_id, formatted, &sender)? {
             aside::AsideAnswer::Delivered(said) => return Ok(QuestionDelivery::Delivered(said)),
+            aside::AsideAnswer::Uncertain(sent) => return Ok(QuestionDelivery::Uncertain(sent)),
+            aside::AsideAnswer::Waits => return Ok(QuestionDelivery::Waits),
             aside::AsideAnswer::Stale => return Ok(QuestionDelivery::Stale),
             aside::AsideAnswer::Stopped => return Err("That session isn't running any more; nothing was sent.".into()),
             aside::AsideAnswer::NotAside => {}
@@ -165,11 +280,16 @@ fn answer_question_with_message(
         let board = engine.board();
         let (s, _) = harness::find(&board, &current_cfg, key).map_err(words)?;
         if !send::waits_on_you(s) {
-            match send::send_here(engine, key, raw, sender.clone(), false) {
-                Ok(sent) => return Ok(delivery_from_sent(sent)),
-                Err(e) if e.is::<send::WaitsOnItsUser>() => break,
-                Err(e) => return Err(format!("{said} What was sent wasn't delivered: {}", words(e))),
+            let res = if already_held {
+                send::send_here_exact(engine, key, raw, sender.clone(), false)
+            } else {
+                send::send_here(engine, key, raw, sender.clone(), false)
+            };
+            let outcome = classify_post_escape_send(res, &said, |from, copy| crate::engine::escalates_permissions(&engine.board(), from, copy))?;
+            if matches!(outcome, QuestionDelivery::StillHeld) {
+                break;
             }
+            return Ok(outcome);
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -256,7 +376,7 @@ pub(crate) fn answer_question_from_side_with(
         QuestionDelivery::Delivered(_) => send::sent(format!("Sent to {}, answering its open question.", send::quoted(&s.title))),
         QuestionDelivery::Uncertain(s) => s,
         QuestionDelivery::StillHeld => send::sent(format!("Declined the open question on {}; your message is held and will be sent once it clears.", send::quoted(&s.title))),
-        QuestionDelivery::Stale => return Ok(None),
+        QuestionDelivery::Waits | QuestionDelivery::Stale | QuestionDelivery::Moved { .. } => return Ok(None),
     };
     if let Some(note) = move_note {
         sent.message.push_str(&note);
@@ -275,62 +395,28 @@ pub(super) fn discard_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     }
 }
 
-/// Answers an open question (`pending_id`, bound to `pending_instance` when present) on `key` with
-/// a message held in Codealong's outbox (`held_id`), atomically removing it from the outbox on
-/// immediate delivery or releasing the claim if the harness hasn't cleared yet
-/// (`api::SESSION_USE_HELD`).
+/// Answers an open question (`pending_id`, bound to `pending_instance` when stamped) on `key` with
+/// a message held in Codealong's outbox (`held_id`), finalizing the claim through the single
+/// canonical `outbox::ClaimEnd` rule (`api::SESSION_USE_HELD`).
 pub(super) fn use_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
     let p: params::UseHeld = c.read()?;
-    let pending = pending_of(engine, key)?;
-    let Some(pending) = pending.filter(|q| q.id == p.pending_id && p.pending_instance.is_none_or(|inst| q.instance == Some(inst))) else {
-        return Err("It isn't waiting on that question any more.".into());
-    };
+    let (pending, expected_instance) = validate_use_held_pending(pending_of(engine, key)?, &p.pending_id, p.pending_instance)?;
     if !is_answerable_question(&pending) || !hosted_accepts_message(key, &p.pending_id) {
         return Err("That prompt isn't a question that can be answered with a held message.".into());
     }
-    let expected_instance = p.pending_instance.or(pending.instance);
     let Some(held) = crate::outbox::claim(key, &p.held_id).map_err(words)? else {
         return Err("That held message was already sent or discarded.".into());
     };
     let sender = held.sender();
     let formatted = send::format_for_question(&engine.board(), &held.text, &sender);
-    match answer_question_with_message(engine, c, key, &p.pending_id, expected_instance, &held.text, &formatted, sender, true) {
-        Ok(QuestionDelivery::Delivered(_)) => {
-            let _ = crate::outbox::finish_claim(engine, &p.held_id, true);
-            forget_suggested(engine, c.from, key);
-            note_talking(engine, c, key);
-            Ok(json!("Answered with the held message."))
-        }
-        Ok(QuestionDelivery::Uncertain(sent)) => {
-            let _ = crate::outbox::finish_claim(engine, &p.held_id, true);
-            forget_suggested(engine, c.from, key);
-            note_talking(engine, c, key);
-            Ok(json!(sent.message))
-        }
-        Ok(QuestionDelivery::StillHeld) => {
-            let release = crate::outbox::finish_claim(engine, &p.held_id, false);
-            forget_suggested(engine, c.from, key);
-            note_talking(engine, c, key);
-            match release {
-                Ok(()) => Ok(json!("Declined the question; the held message will be sent once the session clears.")),
-                Err(why) => Err(format!("Declined the question, but the held message couldn't be durably requeued ({why}); check the session if Codealong restarts before it clears.")),
-            }
-        }
-        Ok(QuestionDelivery::Stale) => {
-            let release = crate::outbox::finish_claim(engine, &p.held_id, false);
-            match release {
-                Ok(()) => Err("It isn't waiting on that question any more.".into()),
-                Err(why) => Err(format!("It isn't waiting on that question any more, and the held message couldn't be durably requeued ({why}).")),
-            }
-        }
-        Err(e) => {
-            match crate::outbox::finish_claim(engine, &p.held_id, false) {
-                Ok(()) => Err(e),
-                Err(why) => Err(format!("{e} (Also couldn't durably requeue the held message: {why}.)")),
-            }
-        }
+    let outcome = answer_question_with_message(engine, c, key, &p.pending_id, expected_instance, &held.text, &formatted, sender, true);
+    let (resp, answered) = finalize_use_held(outcome, |end| crate::outbox::finish_claim_as(engine, &p.held_id, end));
+    if answered {
+        forget_suggested(engine, c.from, key);
+        note_talking(engine, c, key);
     }
+    resp
 }
 
 /// How a message sent to it would reach it (send.rs `way_in`).

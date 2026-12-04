@@ -70,7 +70,7 @@ pub(crate) use release::with_held_running_for_test;
 use remember::{load_remembered_in, note_turn_in, remembered_path};
 use remember::{hosted_file_of, load_remembered, lock_turn_sync, note_cwd, note_queue, note_queue_locked, note_turn, note_turn_locked, remember, remember_for, remember_in, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
-pub use steer::{can_steer, steer, steer_now, steer_queued};
+pub use steer::{can_steer, steer, steer_aside, steer_now, steer_queued};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -1135,12 +1135,13 @@ pub enum CarriedOn {
     AlreadyGoing,
 }
 
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 enum Begin {
-    Start(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), (Option<i64>, Option<i64>), Option<i64>, Claim),
+    Start(String, String, Option<AgentLease>, (i64, Option<String>, Option<i64>, Option<i64>), (Option<i64>, Option<i64>), Option<i64>, Claim),
     Queue,
     AlreadyGoing,
     Superseded,
+    Stopped,
 }
 
 /// Sends a prompt to a session Codealong runs. Says what happened, and when queued behind a
@@ -1166,30 +1167,21 @@ fn send_held(a: &AccountCfg, key: &str, msg: HeldPrompt, expected_cancel_gen: u6
 /// Atomically claims a cut-off turn (`cut_at`) on a hosted session and starts carrying it on,
 /// without ever queueing behind an already-running turn.
 pub fn carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, cut_at: i64) -> Result<CarriedOn> {
-    send_or_carry_on(a, key, text, fallback, Some(QueueAuthor::Codealong), None, Some(cut_at))
+    Ok(send_or_carry_on(a, key, text, fallback, Some(QueueAuthor::Codealong), None, Some(cut_at), false)?.expect("non-live_only carry_on never returns Stopped"))
 }
 
 /// Checks `handing_over` and live state under `state()` before starting an idle turn, signaling
 /// that the caller should enqueue behind the running turn (`Begin::Queue`), or declining a
 /// stale/concurrent Carry on (`Begin::AlreadyGoing`).
-fn send_begin_under_lock(
-    st: &mut State,
-    a: &AccountCfg,
-    key: &str,
-    author: Option<QueueAuthor>,
-    handing_over: bool,
-    held: &mut Option<(HeldPrompt, u64)>,
-    cut_at: Option<i64>,
-) -> Result<Begin> {
+#[allow(clippy::too_many_arguments)]
+fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Option<QueueAuthor>, handing_over: bool, held: &mut Option<(HeldPrompt, u64)>, cut_at: Option<i64>, live_only: bool) -> Result<Begin> {
     handover::check_send_allowed(&a.name, key, handing_over, held.is_some(), cut_at.is_some())?;
     let alive = alive(st, &a.name);
-    let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-    if h.deleting {
-        bail!("It's being archived.");
-    }
-    if held.as_ref().is_some_and(|(_, cancel_gen)| h.cancel_gen != *cancel_gen) {
-        bail!("Its turn was stopped, so nothing was sent.");
-    }
+    let leased = alive.then(|| st.agents.get(&a.name).filter(|ag| ag.client.is_writable()).map(Agent::lease)).flatten();
+    let Some(h) = st.sessions.get_mut(key) else { return if live_only { Ok(Begin::Stopped) } else { Err(anyhow!("Codealong doesn't run that session.")) }; };
+    if h.deleting { return if live_only { Ok(Begin::Stopped) } else { Err(anyhow!("It's being archived.")) }; }
+    if live_only && !(h.loaded && leased.is_some()) { return Ok(Begin::Stopped); }
+    if held.as_ref().is_some_and(|(_, cancel_gen)| h.cancel_gen != *cancel_gen) { bail!("Its turn was stopped, so nothing was sent."); }
     if held.is_some() && steer::take_superseded_held(h) { return Ok(Begin::Superseded); }
     if let Some(at) = cut_at {
         // Match the current unrecovered cut by exact identity: either `h.cut_off` (turn start),
@@ -1237,42 +1229,38 @@ fn send_begin_under_lock(
         h.claimed_cut_turn = prior_cut;
         h.recovering_cut = prior_cut.or(Some(at));
     }
-    let already_loaded = h.loaded && alive;
-    if !already_loaded {
+    let leased = if h.loaded && alive { leased } else { None };
+    if leased.is_none() {
         if !alive { (h.loaded, h.held) = (false, false); }
         h.loading += 1;
     }
-    Ok(Begin::Start(h.id.clone(), h.cwd.clone(), already_loaded, was, was_claimed, was_shown, turn))
+    Ok(Begin::Start(h.id.clone(), h.cwd.clone(), leased, was, was_claimed, was_shown, turn))
 }
 
 fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, held: Option<(HeldPrompt, u64)>) -> Result<crate::send::Sent> {
-    match send_or_carry_on(a, key, text, fallback, author, held, None)? {
-        CarriedOn::Sent(s) => Ok(s),
-        CarriedOn::AlreadyGoing => unreachable!("normal sends queue instead of returning AlreadyGoing"),
+    match send_or_carry_on(a, key, text, fallback, author, held, None, false)? {
+        Some(CarriedOn::Sent(s)) => Ok(s),
+        _ => unreachable!("normal sends queue instead of returning AlreadyGoing or Stopped"),
     }
 }
 
-fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<(HeldPrompt, u64)>, cut_at: Option<i64>) -> Result<CarriedOn> {
+fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<(HeldPrompt, u64)>, cut_at: Option<i64>, live_only: bool) -> Result<Option<CarriedOn>> {
     in_app()?;
     retire_if_stale(&a.name);
-    // Whether a turn is running or this one begins is decided under one lock, before the session
-    // is picked up in the process: two sends at once start one turn, the other queued behind it
-    // (or declined for `carry_on`, which never queues a duplicate recovery prompt).
-    // Queued sends persist to `hosted.json` under `TURN_SYNC` before committing into `h.queue`,
-    // so turn completion cannot pop an unpersisted prompt and write failures leave live state intact.
-    let (id, cwd, loaded, was, was_claimed, was_shown, turn) = loop {
+    let (id, cwd, leased, was, was_claimed, was_shown, turn) = loop {
         let sync = lock_turn_sync();
         let begun = {
             let mut guard = state();
-            send_begin_under_lock(&mut guard, a, key, author, HANDING_OVER.load(Ordering::SeqCst), &mut held, cut_at)?
+            send_begin_under_lock(&mut guard, a, key, author, HANDING_OVER.load(Ordering::SeqCst), &mut held, cut_at, live_only)?
         };
         match begun {
-            Begin::Start(id, cwd, loaded, was, was_claimed, was_shown, turn) => {
+            Begin::Start(id, cwd, leased, was, was_claimed, was_shown, turn) => {
                 handover::attach_idle_dispatch_turn(key, &turn);
                 note_queue_locked(&sync, key);
-                break (id, cwd, loaded, was, was_claimed, was_shown, turn);
+                break (id, cwd, leased, was, was_claimed, was_shown, turn);
             }
-            Begin::AlreadyGoing => return Ok(CarriedOn::AlreadyGoing),
+            Begin::AlreadyGoing => return Ok(Some(CarriedOn::AlreadyGoing)),
+            Begin::Stopped => return Ok(None),
             Begin::Superseded => { note_queue_locked(&sync, key); drop(sync); notify(Change::Board); bail!("A newer review for that pull request already replaced it."); }
             Begin::Queue => {}
         }
@@ -1280,12 +1268,15 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             if held.is_some() { handover::clear_active_idle_dispatch(key); }
             drop(sync);
             notify(Change::Board);
-            return Ok(CarriedOn::Sent(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) }));
+            return Ok(Some(CarriedOn::Sent(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) })));
         }
     };
     notify(Change::Board);
-    let _loading = (!loaded).then(|| Loading(key));
-    let ag = match if loaded { agent(a) } else { resume_cwd(&cwd, fallback).and_then(|c| agent(a).and_then(|ag| load(&ag, key, &id, &c).map(|_| ag))) } {
+    let _loading = leased.is_none().then(|| Loading(key));
+    let ag = match match leased {
+        Some(ag) => Ok(ag),
+        None => resume_cwd(&cwd, fallback).and_then(|c| agent(a).and_then(|ag| load(&ag, key, &id, &c).map(|_| ag))),
+    } {
         Ok(ag) => ag,
         Err(e) => {
             if !handover::abort_pickup_for_handover(key, &a.name, &turn) {
@@ -1294,10 +1285,6 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             return Err(e);
         }
     };
-    // Stopped while it was being picked up: the turn has ended, and this never goes. Dropping
-    // `_loading` closes the worker if archiving deferred `close_after_turn` while `load` ran.
-    // Otherwise seed `h.starting_prompt` before launching `run_turn_as` (preserving any existing
-    // `HeldPrompt` from `send_held`) so follow-ups queued during `ready_model` persist `[A, B]`.
     match queue::seed_starting_prompt(key, &turn, text, author, cut_at.is_none()) {
         Ok(true) => {}
         Ok(false) => { handover::clear_active_idle_dispatch_for_turn(key, &turn); drop((ag, _loading)); retire_if_stale(&a.name); bail!("Stopped before it was sent."); }
@@ -1310,7 +1297,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
     options::apply_inherited_before_prompt(&ag, key, &id, &turn);
     drop(_loading);
     run_turn_loop(ag.into_arc(), key.to_string(), Some(TurnStart::Prompt(text.to_string(), author, turn)));
-    Ok(CarriedOn::Sent(crate::send::sent("Sent.".into())))
+    Ok(Some(CarriedOn::Sent(crate::send::sent("Sent.".into()))))
 }
 
 /// Folder to resume a hosted session in: its own while on disk, else its lane's (`fallback`).
@@ -1998,6 +1985,12 @@ fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl std::fmt::Debug for AgentLease {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "AgentLease({})", self.0.account)
+        }
+    }
 
     pub(super) fn wait_until(what: &str, secs: u64, f: impl Fn() -> bool) {
         let end = std::time::Instant::now() + Duration::from_secs(secs);
@@ -6278,7 +6271,7 @@ done
         {
             let mut st = State::default();
             st.sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
-            let err = send_begin_under_lock(&mut st, &a, &key, None, true, &mut None, None).unwrap_err().to_string();
+            let err = send_begin_under_lock(&mut st, &a, &key, None, true, &mut None, None, false).unwrap_err().to_string();
             assert!(err.contains("updating its server"), "{err}");
             assert!(!st.sessions[&key].running);
             assert!(st.sessions[&key].turn.is_none());
@@ -7344,7 +7337,7 @@ done
         let (was, was_claimed, was_shown, turn) = {
             let mut st = state();
             let mut held = None;
-            match send_begin_under_lock(&mut st, &a, &key, None, false, &mut held, Some(5000)).unwrap() {
+            match send_begin_under_lock(&mut st, &a, &key, None, false, &mut held, Some(5000), false).unwrap() {
                 Begin::Start(_, _, _, was, was_claimed, was_shown, turn) => (was, was_claimed, was_shown, turn),
                 other => panic!("expected Begin::Start, got {other:?}"),
             }
@@ -7371,7 +7364,7 @@ done
             h.claimed_cut = None;
             h.claimed_cut_turn = None;
             let mut held = None;
-            match send_begin_under_lock(&mut st, &a, &key, None, false, &mut held, Some(6000)).unwrap() {
+            match send_begin_under_lock(&mut st, &a, &key, None, false, &mut held, Some(6000), false).unwrap() {
                 Begin::Start(_, _, _, was, was_claimed, was_shown, turn) => (was, was_claimed, was_shown, turn),
                 other => panic!("expected Begin::Start, got {other:?}"),
             }
@@ -8068,8 +8061,8 @@ done"#,
             Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: false, held: true, ..Default::default() },
         );
         let mut none_held = None;
-        let begun = send_begin_under_lock(&mut state(), &a, &key, None, false, &mut none_held, None).unwrap();
-        assert!(matches!(begun, Begin::Start(_, _, false, ..)));
+        let begun = send_begin_under_lock(&mut state(), &a, &key, None, false, &mut none_held, None, false).unwrap();
+        assert!(matches!(begun, Begin::Start(_, _, None, ..)));
         assert!(state().sessions[&key].held && !state().sessions[&key].loaded, "must keep held: true while adapter is alive");
 
         // Dead/unwritable adapter (`!alive`): retry pickup must clear `(loaded, held)`.
@@ -8078,8 +8071,8 @@ done"#,
             key.clone(),
             Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() },
         );
-        let begun2 = send_begin_under_lock(&mut state(), &a, &key, None, false, &mut none_held, None).unwrap();
-        assert!(matches!(begun2, Begin::Start(_, _, false, ..)));
+        let begun2 = send_begin_under_lock(&mut state(), &a, &key, None, false, &mut none_held, None, false).unwrap();
+        assert!(matches!(begun2, Begin::Start(_, _, None, ..)));
         assert!(!state().sessions[&key].held && !state().sessions[&key].loaded, "must clear held and loaded when adapter is dead");
 
         drop(ag);
@@ -8243,17 +8236,18 @@ done"#,
         };
         let mut st = State::default();
         st.sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-perm".into(), cwd: "/w".into(), loaded: true, running: true, since: 1_000, permissions: vec![perm], ..Default::default() });
-        let err = send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::Agent), false, &mut None, None).unwrap_err();
+        let err = send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::Agent), false, &mut None, None, false).unwrap_err();
         let waits = err.downcast_ref::<crate::send::WaitsOnItsUser>().expect("agent send must get WaitsOnItsUser while live permission is open");
         assert_eq!(waits.to, key);
         assert!(waits.agent);
         // Human and Codealong sends still queue behind the running turn.
-        assert!(matches!(send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::User), false, &mut None, None).unwrap(), Begin::Queue));
-        assert!(matches!(send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::Codealong), false, &mut None, None).unwrap(), Begin::Queue));
+        assert!(matches!(send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::User), false, &mut None, None, false).unwrap(), Begin::Queue));
+        assert!(matches!(send_begin_under_lock(&mut st, &a, &key, Some(QueueAuthor::Codealong), false, &mut None, None, false).unwrap(), Begin::Queue));
     }
 
     #[test]
     fn successive_acp_connections_reusing_form_rpc_id_get_distinct_instances() {
+        init(|_| {});
         let dir1 = store::test_dir("acp-form-reuse-1");
         let dir2 = store::test_dir("acp-form-reuse-2");
         let script = |question: &str| {
@@ -8296,7 +8290,8 @@ done"#,
         cancel(&key).unwrap();
         wait_until("second adapter exit", 10, || !state().agents.contains_key(account));
         // After the adapter exits, `send_live` returns `Ok(None)` without spawning/reloading.
-        assert!(send_live(&key, "Late aside reply", Some(QueueAuthor::Agent)).unwrap().is_none());
+        let a = AccountCfg { name: account.into(), harness: "codex".into(), home: "/tmp".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        assert!(send_live(&a, &key, "Late aside reply", Some(QueueAuthor::Agent)).unwrap().is_none());
         assert!(!state().agents.contains_key(account));
         state().sessions.remove(&key);
         let _ = std::fs::remove_dir_all(&dir1);
