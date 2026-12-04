@@ -142,6 +142,16 @@ pub(super) fn runs_a_package(a: &AccountCfg) -> bool {
     a.acp.is_none() && offers && adapter_command(a).map_or(true, |(command, _)| command.contains(&dir))
 }
 
+/// Whether starting `a`'s adapter (`managed`: one of the packages) would run its harness's own
+/// command line (`agy acp`, `opencode acp`) from a test. CI has none, and on a Mac that has one
+/// it ran for a made-up account whose stand-in had gone, its log in the real logs folder
+/// (2026-12-03 and 12-04): one answered a test's prompt as a real Antigravity conversation. A
+/// test's adapter is a stand-in, its account's own `acp` command, or the packages it installed
+/// (`TEST_INSTALLED`).
+pub(super) fn runs_a_harness_cli_in_tests(a: &AccountCfg, managed: bool) -> bool {
+    crate::os::in_tests() && a.acp.is_none() && !managed
+}
+
 /// At launch: the adapter packages are installed, or brought to the versions this build
 /// expects, when an account runs its sessions in Codealong on one of them. Without that, In
 /// Codealong isn't offered (`start::places_of`), and a phone's starts, which go there first,

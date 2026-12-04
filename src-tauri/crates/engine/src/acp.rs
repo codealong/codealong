@@ -50,7 +50,7 @@ pub(crate) use install::package_program;
 #[cfg(test)]
 pub(crate) use install::TEST_INSTALLED;
 pub use install::{adapter_command, install_adapters, refresh_adapters};
-use install::{install_adapters_if_due, install_dir, installed_package_stamp, package_stamp, packages_current, runs_a_package, try_background_upgrade, INSTALLING};
+use install::{install_adapters_if_due, install_dir, installed_package_stamp, package_stamp, packages_current, runs_a_harness_cli_in_tests, runs_a_package, try_background_upgrade, INSTALLING};
 use modelless::{no_model, ready_model, NoModel};
 #[cfg(test)]
 use modelless::lists_no_model;
@@ -522,6 +522,7 @@ fn agent(a: &AccountCfg) -> Result<AgentLease> {
         if crate::os::in_tests() { package_stamp() } else { installed_package_stamp(&install_dir()) }
     });
     let (command, env) = adapter_command(a).map_err(|e| anyhow!(e))?;
+    if runs_a_harness_cli_in_tests(a, managed) { bail!("A test doesn't start {}'s own command line ({command}): give its account a stand-in.", a.name); }
     // Through a shell, so an account's command may set variables the way it does in a terminal.
     let mut cmd = Command::new(crate::procs::sh()?);
     cmd.args(["-c", &format!("exec {command}")]).envs(env).env("PATH", adapter_path()).current_dir(crate::util::home());
@@ -4698,6 +4699,19 @@ done"#
         assert!(adapter_command(&ag).unwrap().0.starts_with("agy acp --process-per-session --log-file "));
         let cursor: AccountCfg = serde_json::from_value(json!({ "name": "cursor", "harness": "cursor", "home": "~/.cursor" })).unwrap();
         assert!(adapter_command(&cursor).is_err());
+    }
+
+    #[test]
+    fn a_test_never_starts_a_harness_command_line() {
+        // A made-up account with no stand-in: on this Mac `agy acp` ran for two (2026-12-03, 12-04).
+        let ag: AccountCfg = serde_json::from_value(json!({ "name": "test-no-real-agy", "harness": "antigravity", "home": "/nonexistent-codealong-test/.gemini/antigravity" })).unwrap();
+        let e = agent(&ag).err().expect("a test started test-no-real-agy's own agy").to_string();
+        assert!(e.contains("A test doesn't start test-no-real-agy's own command line"), "{e}");
+        assert!(!state().agents.contains_key("test-no-real-agy"));
+        let mut own = ag.clone();
+        own.acp = Some("my-agent --acp".into());
+        assert!(!runs_a_harness_cli_in_tests(&own, false), "an account's own adapter command is the test's to give");
+        assert!(!runs_a_harness_cli_in_tests(&ag, true), "managed packages are gated by TEST_INSTALLED");
     }
 
     #[test]
