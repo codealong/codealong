@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 
 use super::merge_returned;
-use crate::acp::options::{AfterPromptSwitch, BoundSwitch};
+use crate::acp::options::{is_zero_pair, AfterPromptSwitch, BoundSwitch, OrderedSwitch};
 use crate::acp::release::TearDown;
 use crate::acp::{current, notify, queue, remember, state, steer, Agent, Change, Claim, HeldPrompt, Hosted, Phase, State, TurnMark};
 use crate::model::QueuedMessage;
@@ -44,6 +44,8 @@ pub struct HandedRecoveredQueue {
     pub(in crate::acp) pending_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::acp) pending_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_pair")]
+    pub(in crate::acp) pending_switch_order: (u64, u64),
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::acp) after_prompt_model_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -54,6 +56,8 @@ pub struct HandedRecoveredQueue {
     pub(in crate::acp) after_prompt_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::acp) after_prompt_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_pair")]
+    pub(in crate::acp) after_prompt_order: (u64, u64),
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::acp) fallback_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -76,13 +80,14 @@ impl HandedRecoveredQueue {
         cwd: String,
         w: &remember::QueueWrite,
         pending_turn_mark: Option<(i64, TurnMark)>,
-        pending_model: Option<String>,
-        pending_effort: Option<String>,
+        pending_model: Option<OrderedSwitch>,
+        pending_effort: Option<OrderedSwitch>,
     ) -> Self {
         let clear_turn_began = match pending_turn_mark {
             Some((began, TurnMark::Done)) => Some(began),
             _ => None,
         };
+        let pending_switch_order = (OrderedSwitch::seq_of(&pending_model), OrderedSwitch::seq_of(&pending_effort));
         Self {
             key: key.to_string(),
             account,
@@ -95,16 +100,10 @@ impl HandedRecoveredQueue {
             clear_turn_began,
             pending_turn_mark,
             dispatch_idle_priority: false,
-            pending_model,
-            pending_effort,
-            after_prompt_model_id: None,
-            after_prompt_effort_id: None,
-            after_prompt_model: None,
-            after_prompt_effort: None,
-            fallback_model: None,
-            fallback_effort: None,
-            turn_switch_err: None,
-            queue_dirty: false,
+            pending_model: OrderedSwitch::wire_value(&pending_model),
+            pending_effort: OrderedSwitch::wire_value(&pending_effort),
+            pending_switch_order,
+            ..Default::default()
         }
     }
 }
@@ -721,32 +720,16 @@ pub(in crate::acp) fn abort_pickup_for_handover(key: &str, account: &str, turn: 
         h.set_phase(Phase::Idle);
         (h.turn, h.prompt_id, h.inherited_applying) = (None, None, false);
         if in_progress {
-            let starting_id = h.starting_prompt.as_ref().filter(|s| !s.in_flight).map(|s| s.msg.id.clone());
-            if let Some(sp) = h.starting_prompt.take().filter(|s| !s.in_flight) {
-                if sp.priority {
-                    h.priority_next.insert(0, sp.msg);
-                } else {
-                    h.queue.insert(0, sp.msg);
-                }
-            }
-            if let Some(sp_id) = starting_id {
-                let mut after = h.after_prompt_switch.take().unwrap_or_default();
-                if let Some(m) = h.pending_model.take() {
-                    after.set_model(sp_id.clone(), m);
-                }
-                if let Some(e) = h.pending_effort.take() {
-                    after.set_effort(sp_id, e);
-                }
-                h.pending_model = h.inherited_switch.0.take();
-                h.pending_effort = h.inherited_switch.1.take();
-                h.after_prompt_switch = (!after.is_empty()).then_some(after);
-            } else {
+            if h.starting_prompt.as_ref().is_some_and(|s| s.in_flight) {
                 if h.pending_model.is_none() {
                     h.pending_model = h.inherited_switch.0.take();
                 }
                 if h.pending_effort.is_none() {
                     h.pending_effort = h.inherited_switch.1.take();
                 }
+                h.inherited_switch = (None, None);
+            } else {
+                queue::dispose_unwritten_prompt_locked(key, h, queue::UnwrittenDisposition::RestoreOnly);
             }
             h.dispatch_idle = true;
         } else {
@@ -873,7 +856,7 @@ fn detach_running_turn(h: &mut Hosted, turn: Claim, waiting: bool, verified: boo
 
 fn detach_queue_disposition(key: &str, h: &mut Hosted, stopped_before_send: bool, keep_work: bool) -> bool {
     if stopped_before_send {
-        let disp = if keep_work { queue::UnwrittenDisposition::Repark } else { queue::UnwrittenDisposition::ReturnAll };
+        let disp = if keep_work { queue::UnwrittenDisposition::RestoreOnly } else { queue::UnwrittenDisposition::ReturnAll };
         return queue::dispose_unwritten_prompt_locked(key, h, disp).0;
     }
     if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.is_none()) {
@@ -1014,8 +997,8 @@ fn scrub_suppressed(q: &mut HandedRecoveredQueue) -> bool {
     queue::return_from(&mut q.returned, drained);
     q.priority_next_ids.clear();
     q.dispatch_idle_priority = false;
-    (q.pending_model, q.pending_effort, q.after_prompt_model_id, q.after_prompt_effort_id) = (None, None, None, None);
-    (q.after_prompt_model, q.after_prompt_effort, q.fallback_model, q.fallback_effort, q.turn_switch_err) = (None, None, None, None, None);
+    (q.pending_model, q.pending_effort, q.pending_switch_order, q.after_prompt_model_id, q.after_prompt_effort_id) = (None, None, (0, 0), None, None);
+    (q.after_prompt_model, q.after_prompt_effort, q.after_prompt_order, q.fallback_model, q.fallback_effort, q.turn_switch_err) = (None, None, (0, 0), None, None, None);
     q.queue_dirty || !q.returned.is_empty() || q.pending_turn_mark.is_some() || q.clear_turn_began.is_some()
 }
 
@@ -1228,8 +1211,8 @@ pub(super) fn resolve_after_prompt_switch(
     pnext: &[HeldPrompt],
     queue: &[HeldPrompt],
     after: Option<AfterPromptSwitch>,
-    pending_model: &mut Option<String>,
-    pending_effort: &mut Option<String>,
+    pending_model: &mut Option<OrderedSwitch>,
+    pending_effort: &mut Option<OrderedSwitch>,
 ) -> Option<AfterPromptSwitch> {
     crate::acp::options::resolve_after_prompt_slots(
         after,
@@ -1247,7 +1230,7 @@ pub(super) fn resolve_after_prompt_switch(
 ///   rebound to an unrelated queue head.
 /// - Released v0.41.0 snapshots omitted prompt IDs (`explicit_id.is_none()`), so bind to the
 ///   surviving queue head (`priority_next.first().or_else(|| queue.first())`) when present.
-fn resolve_after_slot(entry: &Hosted, explicit_id: Option<&str>, value: Option<&str>) -> (Option<BoundSwitch>, Option<String>) {
+fn resolve_after_slot(entry: &Hosted, explicit_id: Option<&str>, value: Option<&str>, seq: u64) -> (Option<BoundSwitch>, Option<OrderedSwitch>) {
     let Some(val) = value else { return (None, None) };
     let exists = |id: &str| entry.priority_next.iter().any(|m| m.id == id) || entry.queue.iter().any(|m| m.id == id);
     let bound = match explicit_id {
@@ -1255,17 +1238,17 @@ fn resolve_after_slot(entry: &Hosted, explicit_id: Option<&str>, value: Option<&
         None => entry.priority_next.first().or_else(|| entry.queue.first()).map(|m| m.id.clone()),
     };
     match bound {
-        Some(prompt_id) => (Some(BoundSwitch { prompt_id, value: val.to_string() }), None),
-        None => (None, Some(val.to_string())),
+        Some(prompt_id) => (Some(BoundSwitch { prompt_id, value: val.to_string(), seq }), None),
+        None => (None, Some(OrderedSwitch::new(val, seq))),
     }
 }
 
 fn apply_recovered_switches(entry: &mut Hosted, r: &HandedRecoveredQueue) {
     if r.pending_model.is_some() {
-        entry.pending_model = r.pending_model.clone();
+        entry.pending_model = OrderedSwitch::from_wire(r.pending_model.clone(), r.pending_switch_order.0);
     }
     if r.pending_effort.is_some() {
-        entry.pending_effort = r.pending_effort.clone();
+        entry.pending_effort = OrderedSwitch::from_wire(r.pending_effort.clone(), r.pending_switch_order.1);
     }
     if r.fallback_model.is_some() {
         entry.succeeded_switch.0 = r.fallback_model.clone();
@@ -1273,8 +1256,8 @@ fn apply_recovered_switches(entry: &mut Hosted, r: &HandedRecoveredQueue) {
     if r.fallback_effort.is_some() {
         entry.succeeded_switch.1 = r.fallback_effort.clone();
     }
-    let (model_bound, promote_model) = resolve_after_slot(entry, r.after_prompt_model_id.as_deref(), r.after_prompt_model.as_deref());
-    let (effort_bound, promote_effort) = resolve_after_slot(entry, r.after_prompt_effort_id.as_deref(), r.after_prompt_effort.as_deref());
+    let (model_bound, promote_model) = resolve_after_slot(entry, r.after_prompt_model_id.as_deref(), r.after_prompt_model.as_deref(), r.after_prompt_order.0);
+    let (effort_bound, promote_effort) = resolve_after_slot(entry, r.after_prompt_effort_id.as_deref(), r.after_prompt_effort.as_deref(), r.after_prompt_order.1);
     if let Some(m) = promote_model {
         entry.pending_model = Some(m);
     }
@@ -1282,6 +1265,7 @@ fn apply_recovered_switches(entry: &mut Hosted, r: &HandedRecoveredQueue) {
         entry.pending_effort = Some(e);
     }
     entry.after_prompt_switch = AfterPromptSwitch::from_slots(model_bound, effort_bound);
+    crate::acp::options::ConfigOwner::sync_from_hosted(entry);
     if let Some(err) = r.turn_switch_err.clone() {
         if has_idle_work(entry) {
             entry.turn_switch_err = Some(err);

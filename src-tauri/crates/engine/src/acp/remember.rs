@@ -264,39 +264,25 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
     let st = state();
     st.sessions.get(key).map(|h| {
         let has_pickup_prompt = h.phase() == super::Phase::PromptTurn && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
-        let (model, effort, after_model_id, after_model, after_effort_id, after_effort) = if has_pickup_prompt {
+        let (model, effort, after_model, after_effort) = if has_pickup_prompt {
             let pickup_id = h.starting_prompt.as_ref().map(|s| s.msg.id.clone());
-            let (after_m_id, after_m) = match h.pending_model.clone() {
-                Some(m) => (pickup_id.clone(), Some(m)),
-                None => match h.after_prompt_switch.as_ref().and_then(|a| a.model_target()) {
-                    Some((pid, m)) => (Some(pid.to_string()), Some(m.to_string())),
-                    None => (None, None),
-                },
+            let after_m = match h.pending_model.clone() {
+                Some(m) => pickup_id.clone().map(|pid| (pid, m.value, m.seq)),
+                None => h.after_prompt_switch.as_ref().and_then(|a| a.model_bound.as_ref()).map(|b| (b.prompt_id.clone(), b.value.clone(), b.seq)),
             };
-            let (after_e_id, after_e) = match h.pending_effort.clone() {
-                Some(e) => (pickup_id, Some(e)),
-                None => match h.after_prompt_switch.as_ref().and_then(|a| a.effort_target()) {
-                    Some((pid, e)) => (Some(pid.to_string()), Some(e.to_string())),
-                    None => (None, None),
-                },
+            let after_e = match h.pending_effort.clone() {
+                Some(e) => pickup_id.map(|pid| (pid, e.value, e.seq)),
+                None => h.after_prompt_switch.as_ref().and_then(|a| a.effort_bound.as_ref()).map(|b| (b.prompt_id.clone(), b.value.clone(), b.seq)),
             };
-            (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), after_m_id, after_m, after_e_id, after_e)
+            (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), after_m, after_e)
         } else {
             let after = (h.phase() != super::Phase::PromptTurn).then(|| h.after_prompt_switch.as_ref()).flatten();
-            let (after_m_id, after_m) = match after.and_then(|a| a.model_target()) {
-                Some((pid, m)) => (Some(pid.to_string()), Some(m.to_string())),
-                None => (None, None),
-            };
-            let (after_e_id, after_e) = match after.and_then(|a| a.effort_target()) {
-                Some((pid, e)) => (Some(pid.to_string()), Some(e.to_string())),
-                None => (None, None),
-            };
+            let after_m = after.and_then(|a| a.model_bound.as_ref()).map(|b| (b.prompt_id.clone(), b.value.clone(), b.seq));
+            let after_e = after.and_then(|a| a.effort_bound.as_ref()).map(|b| (b.prompt_id.clone(), b.value.clone(), b.seq));
             (
                 h.pending_model.clone().or_else(|| h.inherited_switch.0.clone()),
                 h.pending_effort.clone().or_else(|| h.inherited_switch.1.clone()),
-                after_m_id,
                 after_m,
-                after_e_id,
                 after_e,
             )
         };
@@ -341,6 +327,7 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                         all_q.push(m.clone());
                     }
                 }
+                let pending_switch_order = (super::options::OrderedSwitch::seq_of(&model), super::options::OrderedSwitch::seq_of(&effort));
                 super::handover::HandedRecoveredQueue {
                     key: key.to_string(),
                     account: h.account.clone(),
@@ -356,24 +343,27 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                     },
                     pending_turn_mark: existing_mark,
                     dispatch_idle_priority: true,
-                    pending_model: model,
-                    pending_effort: effort,
-                    after_prompt_model_id: None,
-                    after_prompt_effort_id: None,
-                    after_prompt_model: None,
-                    after_prompt_effort: None,
-                    fallback_model: None,
-                    fallback_effort: None,
-                    turn_switch_err: None,
-                    queue_dirty: false,
+                    pending_model: super::options::OrderedSwitch::wire_value(&model),
+                    pending_effort: super::options::OrderedSwitch::wire_value(&effort),
+                    pending_switch_order,
+                    ..Default::default()
                 }
             }
         };
         q.queue_dirty = queue_dirty | h.unflushed_queue;
-        q.after_prompt_model_id = after_model_id;
-        q.after_prompt_effort_id = after_effort_id;
-        q.after_prompt_model = after_model;
-        q.after_prompt_effort = after_effort;
+        let (after_m_id, after_m_val, after_m_seq) = match after_model {
+            Some((id, val, seq)) => (Some(id), Some(val), seq),
+            None => (None, None, 0),
+        };
+        let (after_e_id, after_e_val, after_e_seq) = match after_effort {
+            Some((id, val, seq)) => (Some(id), Some(val), seq),
+            None => (None, None, 0),
+        };
+        q.after_prompt_model_id = after_m_id;
+        q.after_prompt_effort_id = after_e_id;
+        q.after_prompt_model = after_m_val;
+        q.after_prompt_effort = after_e_val;
+        q.after_prompt_order = (after_m_seq, after_e_seq);
         q.fallback_model = h.succeeded_switch.0.clone().filter(|m| q.pending_model.as_deref() != Some(m.as_str()));
         q.fallback_effort = h.succeeded_switch.1.clone().filter(|e| q.pending_effort.as_deref() != Some(e.as_str()));
         q.turn_switch_err = h.turn_switch_err.clone();
@@ -395,8 +385,8 @@ pub(super) fn reconcile_unflushed_switches_locked(_sync: &SyncGuard, key: &str) 
             (
                 h.pending_model.clone(),
                 h.pending_effort.clone(),
-                after.and_then(|a| a.model_target()).map(|(id, v)| (id.to_string(), v.to_string())),
-                after.and_then(|a| a.effort_target()).map(|(id, v)| (id.to_string(), v.to_string())),
+                after.and_then(|a| a.model_bound.as_ref()).map(|b| (b.prompt_id.clone(), b.value.clone(), b.seq)),
+                after.and_then(|a| a.effort_bound.as_ref()).map(|b| (b.prompt_id.clone(), b.value.clone(), b.seq)),
                 h.turn_switch_err.clone(),
                 h.dispatch_idle,
                 h.unflushed_queue,
@@ -408,16 +398,20 @@ pub(super) fn reconcile_unflushed_switches_locked(_sync: &SyncGuard, key: &str) 
     };
     let mut map = unflushed_queues().lock().unwrap_or_else(|e| e.into_inner());
     let Some(q) = map.get_mut(key) else { return };
-    q.pending_model = pending_model;
-    q.pending_effort = pending_effort;
-    (q.after_prompt_model_id, q.after_prompt_model) = match after_model {
-        Some((id, v)) => (Some(id), Some(v)),
-        None => (None, None),
+    q.pending_switch_order = (super::options::OrderedSwitch::seq_of(&pending_model), super::options::OrderedSwitch::seq_of(&pending_effort));
+    q.pending_model = super::options::OrderedSwitch::wire_value(&pending_model);
+    q.pending_effort = super::options::OrderedSwitch::wire_value(&pending_effort);
+    let (am_id, am_val, am_seq) = match after_model {
+        Some((id, v, seq)) => (Some(id), Some(v), seq),
+        None => (None, None, 0),
     };
-    (q.after_prompt_effort_id, q.after_prompt_effort) = match after_effort {
-        Some((id, v)) => (Some(id), Some(v)),
-        None => (None, None),
+    let (ae_id, ae_val, ae_seq) = match after_effort {
+        Some((id, v, seq)) => (Some(id), Some(v), seq),
+        None => (None, None, 0),
     };
+    (q.after_prompt_model_id, q.after_prompt_model) = (am_id, am_val);
+    (q.after_prompt_effort_id, q.after_prompt_effort) = (ae_id, ae_val);
+    q.after_prompt_order = (am_seq, ae_seq);
     q.turn_switch_err = turn_switch_err;
     q.dispatch_idle_priority = dispatch_idle;
     let empty = !unflushed_queue

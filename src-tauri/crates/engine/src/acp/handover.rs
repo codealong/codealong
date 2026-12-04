@@ -96,6 +96,8 @@ struct HandedSession {
     returned: Vec<QueuedMessage>,
     pending_model: Option<String>,
     pending_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "super::options::is_zero_pair")]
+    pending_switch_order: (u64, u64),
     text: String,
     tool: Option<String>,
     error: Option<String>,
@@ -708,8 +710,9 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     priority_next_ids: h.priority_next.iter().map(|m| m.id.clone()).collect(),
                     starting_prompt: h.starting_prompt.as_ref().map(|sp| sp.msg.clone()),
                     returned,
-                    pending_model: h.pending_model.clone(),
-                    pending_effort: h.pending_effort.clone(),
+                    pending_model: super::options::OrderedSwitch::wire_value(&h.pending_model),
+                    pending_effort: super::options::OrderedSwitch::wire_value(&h.pending_effort),
+                    pending_switch_order: (super::options::OrderedSwitch::seq_of(&h.pending_model), super::options::OrderedSwitch::seq_of(&h.pending_effort)),
                     text: h.text.clone(),
                     tool: h.tool.clone(),
                     error: h.error.clone(),
@@ -1328,8 +1331,8 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
                     // drop any IDs kept runnable here so the prompt isn't both sent and duplicated
                     // in the reply box, while preserving unrelated returned drafts.
                     returned.retain(|r| !priority_next.iter().any(|m| m.id == r.id) && !handed_queue.iter().any(|m| m.id == r.id));
-                    restored_model = s.pending_model;
-                    restored_effort = s.pending_effort;
+                    restored_model = super::options::OrderedSwitch::from_wire(s.pending_model, s.pending_switch_order.0);
+                    restored_effort = super::options::OrderedSwitch::from_wire(s.pending_effort, s.pending_switch_order.1);
                     restored_dispatch_idle = true;
                 } else if turn.cut_off.is_none() {
                     let mut all_q = Vec::new();
@@ -1364,39 +1367,18 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
             if restored_dispatch_idle {
                 to_dispatch_idle.push(s.key.clone());
             }
-            st.sessions.insert(
-                s.key,
-                Hosted {
-                    account: account.to_string(),
-                    id: s.id,
-                    cwd: s.cwd,
-                    loaded: false,
-                    held: false,
-                    close_after_turn: false,
-                    running: false,
-                    turn: None,
-                    prompt_id: None,
-                    since: s.since,
-                    note_seq,
-                    queue,
-                    priority_next: pnext,
-                    returned,
-                    pending_model: restored_model,
-                    pending_effort: restored_effort,
-                    after_prompt_switch: restored_after_prompt,
-                    dispatch_idle: restored_dispatch_idle,
-                    error,
-                    options: s.options,
-                    no_model: s.no_model,
-                    remembered,
-                    #[cfg(test)]
-                    remembered_file,
-                    cut_off,
-                    not_cut_off,
-                    unflushed_pause,
-                    ..Default::default()
-                },
-            );
+            let hosted = Hosted {
+                account: account.to_string(), id: s.id, cwd: s.cwd, loaded: false, held: false, close_after_turn: false,
+                running: false, turn: None, prompt_id: None, since: s.since, note_seq, queue, priority_next: pnext,
+                returned, pending_model: restored_model, pending_effort: restored_effort,
+                after_prompt_switch: restored_after_prompt, dispatch_idle: restored_dispatch_idle, error,
+                options: s.options, no_model: s.no_model, remembered,
+                #[cfg(test)]
+                remembered_file,
+                cut_off, not_cut_off, unflushed_pause, ..Default::default()
+            };
+            super::options::ConfigOwner::sync_from_hosted(&hosted);
+            st.sessions.insert(s.key, hosted);
             if let Some(item) = sync_item {
                 pending.push(item);
             }
@@ -1705,8 +1687,8 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             priority_next,
                             starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt::new(msg, Some(turn.clone()))),
                             returned: live_returned,
-                            pending_model: s.pending_model,
-                            pending_effort: s.pending_effort,
+                            pending_model: super::options::OrderedSwitch::from_wire(s.pending_model, s.pending_switch_order.0),
+                            pending_effort: super::options::OrderedSwitch::from_wire(s.pending_effort, s.pending_switch_order.1),
                             after_prompt_switch: s.after_prompt_switch,
                             turn_switch_err: s.turn_switch_err,
                             replaying: false,
@@ -1821,8 +1803,8 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                         queue: handed_queue,
                         priority_next,
                         returned: s.returned,
-                        pending_model: s.pending_model,
-                        pending_effort: s.pending_effort,
+                        pending_model: super::options::OrderedSwitch::from_wire(s.pending_model, s.pending_switch_order.0),
+                        pending_effort: super::options::OrderedSwitch::from_wire(s.pending_effort, s.pending_switch_order.1),
                         after_prompt_switch: if pause.is_some() { None } else { s.after_prompt_switch },
                         dispatch_idle: false,
                         replaying: false,
@@ -2958,6 +2940,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -3289,6 +3272,7 @@ done
             returned: vec![QueuedMessage { id: "q-1".into(), text: "Saved draft".into(), at: 2000 }],
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -3584,6 +3568,7 @@ done
                 returned: vec![handed_draft.clone()],
                 pending_model: None,
                 pending_effort: None,
+                pending_switch_order: (0, 0),
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -3669,6 +3654,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -3758,6 +3744,7 @@ done
             returned: vec![draft_a.clone()],
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -3818,6 +3805,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -3898,6 +3886,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -3952,6 +3941,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -4038,6 +4028,7 @@ done
                 returned: drafts.clone(),
                 pending_model: None,
                 pending_effort: None,
+                pending_switch_order: (0, 0),
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -4090,6 +4081,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -4145,6 +4137,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -4201,6 +4194,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -4326,6 +4320,7 @@ done
                     returned: Vec::new(),
                     pending_model: None,
                     pending_effort: None,
+                pending_switch_order: (0, 0),
                     text: String::new(),
                     tool: None,
                     error: None,
@@ -4391,6 +4386,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -4476,6 +4472,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -4539,6 +4536,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -4603,6 +4601,7 @@ done
             returned: vec![deferred_b.clone()],
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -4718,6 +4717,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -4840,6 +4840,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -4918,6 +4919,7 @@ done
                 returned: vec![QueuedMessage { id: "draft-1".into(), text: "Existing draft".into(), at: 1050 }],
                 pending_model: None,
                 pending_effort: None,
+                pending_switch_order: (0, 0),
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -5065,6 +5067,7 @@ done
                         returned: Vec::new(),
                         pending_model: None,
                         pending_effort: None,
+                pending_switch_order: (0, 0),
                         text: String::new(),
                         tool: None,
                         error: None,
@@ -5190,6 +5193,7 @@ done
                         returned: Vec::new(),
                         pending_model: None,
                         pending_effort: None,
+                pending_switch_order: (0, 0),
                         text: String::new(),
                         tool: None,
                         error: None,
@@ -5821,6 +5825,7 @@ done
                     pending_turn_mark: None,
                     dispatch_idle_priority: false,
                     queue_dirty: false,
+                    ..Default::default()
                 });
 
                 let (_handed, recovered) = hand_over_with(|a| a == acct);
@@ -5896,6 +5901,7 @@ done
                     pending_turn_mark: None,
                     dispatch_idle_priority: false,
                     queue_dirty: false,
+                    ..Default::default()
                 });
 
                 let (_handed, recovered) = hand_over_with(|a| a == acct);
@@ -6536,6 +6542,7 @@ done
                         returned: Vec::new(),
                         pending_model: Some("claude-opus-4-6".into()),
                         pending_effort: None,
+                pending_switch_order: (0, 0),
                         text: String::new(),
                         tool: None,
                         error: None,
@@ -6615,6 +6622,7 @@ done
                     fallback_effort: None,
                     turn_switch_err: None,
                     queue_dirty: false,
+                    ..Default::default()
                 };
                 assert_eq!(take_over_recovered_queues_with(vec![rec], false), 1);
                 assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty(), "dispatch must be withheld while verifiable tree is pending");
@@ -6704,6 +6712,7 @@ done
                     fallback_effort: None,
                     turn_switch_err: None,
                     queue_dirty: false,
+                    ..Default::default()
                 };
                 assert_eq!(take_over_recovered_queues_with(vec![rec], true), 1);
                 assert!(!prompt_log.exists(), "prompt must NOT dispatch while verifiable cleanup is still pending");
@@ -6976,6 +6985,7 @@ done
                         returned: Vec::new(),
                         pending_model: None,
                         pending_effort: None,
+                pending_switch_order: (0, 0),
                         after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                         text: String::new(),
                         tool: None,
@@ -7075,6 +7085,7 @@ done
                     returned: Vec::new(),
                     pending_model: Some("claude-opus-4-6".into()),
                     pending_effort: None,
+                pending_switch_order: (0, 0),
                     after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                     text: String::new(),
                     tool: None,
@@ -7157,6 +7168,7 @@ done
                     after_prompt_effort_id: None,
                     turn_switch_err: None,
                     queue_dirty: false,
+                    ..Default::default()
                 };
                 assert_eq!(take_over_recovered_queues_with(vec![rec], false), 1);
                 assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty());
@@ -7274,6 +7286,7 @@ done
                 returned: Vec::new(),
                 pending_model: None,
                 pending_effort: None,
+                pending_switch_order: (0, 0),
                 after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                 text: String::new(),
                 tool: None,
@@ -7499,6 +7512,7 @@ done
                 returned: Vec::new(),
                 pending_model: None,
                 pending_effort: None,
+                pending_switch_order: (0, 0),
                 after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                 text: String::new(),
                 tool: None,
@@ -7682,6 +7696,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -7744,6 +7759,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -7803,6 +7819,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -8284,6 +8301,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -8301,7 +8319,7 @@ done
             dispatch_idle: false,
             turn_switch_err: None,
             after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
-                Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }),
+                Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into(), seq: 0 }),
                 None,
             ),
             out_of_turn_permissions: Vec::new(), close_after_turn: false,
@@ -8342,6 +8360,7 @@ done
             returned: Vec::new(),
             pending_model: None,
             pending_effort: None,
+                pending_switch_order: (0, 0),
             text: String::new(),
             tool: None,
             error: None,
@@ -8359,8 +8378,8 @@ done
             dispatch_idle: false,
             turn_switch_err: None,
             after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
-                Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }),
-                Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "high".into() }),
+                Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into(), seq: 0 }),
+                Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "high".into(), seq: 0 }),
             ),
             out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
@@ -8644,7 +8663,7 @@ done
             h.pending_model = Some("claude-opus-4-6".into());
             h.pending_effort = Some("high".into());
             h.after_prompt_switch = super::super::options::AfterPromptSwitch::from_slots(
-                Some(super::super::options::BoundSwitch { prompt_id: auto_msg.id.clone(), value: "claude-sonnet-4-6".into() }),
+                Some(super::super::options::BoundSwitch { prompt_id: auto_msg.id.clone(), value: "claude-sonnet-4-6".into(), seq: 0 }),
                 None,
             );
         }
@@ -8873,8 +8892,8 @@ done
                     running: true,
                     queue: vec![msg_a.clone(), msg_b.clone()],
                     after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
-                        Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }),
-                        Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "high".into() }),
+                        Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into(), seq: 0 }),
+                        Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "high".into(), seq: 0 }),
                     ),
                     ..Default::default()
                 },
@@ -8934,8 +8953,8 @@ done
             super::super::set(&key, |h| {
                 h.queue = vec![msg_b.clone()];
                 h.after_prompt_switch = super::super::options::AfterPromptSwitch::from_slots(
-                    Some(super::super::options::BoundSwitch { prompt_id: "removed-prompt-a".into(), value: "sonnet".into() }),
-                    Some(super::super::options::BoundSwitch { prompt_id: "removed-prompt-a".into(), value: "high".into() }),
+                    Some(super::super::options::BoundSwitch { prompt_id: "removed-prompt-a".into(), value: "sonnet".into(), seq: 0 }),
+                    Some(super::super::options::BoundSwitch { prompt_id: "removed-prompt-a".into(), value: "high".into(), seq: 0 }),
                 );
             });
 
@@ -9060,6 +9079,7 @@ done
                 returned: Vec::new(),
                 pending_model: None,
                 pending_effort: None,
+                pending_switch_order: (0, 0),
                 after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                 text: String::new(),
                 tool: None,
@@ -9313,7 +9333,7 @@ done
                 priority_next: vec![cut_auto.clone().into()],
                 pending_model: Some("claude-opus-4-6".into()),
                 after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
-                    Some(super::super::options::BoundSwitch { prompt_id: cut_auto.id.clone(), value: "claude-sonnet-4-6".into() }),
+                    Some(super::super::options::BoundSwitch { prompt_id: cut_auto.id.clone(), value: "claude-sonnet-4-6".into(), seq: 0 }),
                     None,
                 ),
                 remembered: true,
@@ -13161,5 +13181,271 @@ done
             assert!(recovered.is_empty(), "handover after completed turn must NOT emit stale recovered queue: {recovered:?}");
             super::super::tests::cleanup_session(acct, &key, &dir);
         }
+    }
+
+    /// PR #529 review #3:
+    /// 1) Detach (`let_go`) with `stopped_before_send && keep_work` restores an unwritten
+    ///    `starting_prompt` (its constituent parts + `deferred_returned`) and switch bindings
+    ///    (with `OrderedSwitch.seq` intact) via `RestoreOnly` without invoking `repark_starting_locked`'s
+    ///    turn/IDLE_DISPATCH transition.
+    /// 2) Across a real server handover, a held `starting_prompt` parked behind an out-of-turn
+    ///    permission stays queued until the permission is answered on the new server and is then
+    ///    delivered exactly once.
+    #[test]
+    fn detach_restores_unwritten_prompt_only_and_handover_delivers_parked_prompt_once() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part 1: `let_go` with `stopped_before_send && keep_work` uses `RestoreOnly` (keeps
+        // multi-part queue items, deferred_returned, and switch seq without clobbering IDLE_DISPATCH).
+        {
+            let acct = "test-529-detach-restore-only";
+            let key = format!("{acct}:s1");
+            let part1 = queue::make_as("Part one".into(), Some(super::super::QueueAuthor::User));
+            let part2 = queue::make_as("Part two".into(), Some(super::super::QueueAuthor::User));
+            let merged = queue::make_as("Part one\n\nPart two".into(), Some(super::super::QueueAuthor::User));
+            let def = QueuedMessage { id: "def-1".into(), at: 100, text: "Deferred draft".into() };
+            let turn = Claim::default();
+            let mut h = Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: "/w".into(),
+                loaded: true,
+                held: true,
+                running: true,
+                phase: super::super::Phase::PromptTurn,
+                turn: Some(turn.clone()),
+                starting_prompt: Some(queue::StartingPrompt {
+                    held: true,
+                    parts: vec![part1.clone(), part2.clone()],
+                    deferred_returned: vec![def.clone()],
+                    ..queue::StartingPrompt::new(merged, Some(turn))
+                }),
+                inherited_switch: (
+                    Some(super::super::options::OrderedSwitch::new("gemini-4-neon-xhigh", 7)),
+                    Some(super::super::options::OrderedSwitch::new("low", 3)),
+                ),
+                ..Default::default()
+            };
+            park_waiting_idle_dispatch_locked(&key, &mut h, None);
+            {
+                let mut st = state();
+                st.sessions.insert(key.clone(), h);
+                let _ = let_go(&mut st, acct);
+            }
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![part1.id.as_str(), part2.id.as_str()]);
+                assert_eq!(h.returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["def-1"]);
+                assert!(h.starting_prompt.is_none());
+                assert_eq!(
+                    h.pending_model,
+                    Some(super::super::options::OrderedSwitch::new("gemini-4-neon-xhigh", 7)),
+                    "detach must preserve model switch seq"
+                );
+                assert_eq!(
+                    h.pending_effort,
+                    Some(super::super::options::OrderedSwitch::new("low", 3)),
+                    "detach must preserve effort switch seq"
+                );
+            }
+            clear_active_idle_dispatch(&key);
+            state().sessions.remove(&key);
+        }
+
+        // Part 2: Handover with a held `starting_prompt` parked behind an out-of-turn permission
+        // delivers the prompt exactly once after the permission is answered on the new server.
+        {
+            let acct = "test-529-handover-parked-starting-prompt";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Claude, acct, "s1");
+            let prompt_log = dir.join("prompts.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                prompt_log.display(),
+            );
+            let ag = fake_adapter(acct, &script);
+            let msg = queue::make_as(crate::send::by_codealong("Deliver once after handover"), Some(super::super::QueueAuthor::Codealong));
+            let perm = Permission {
+                rpc: json!(55),
+                tool_call: "tc-55".into(),
+                label: "Approve".into(),
+                input: None,
+                options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                plan: false,
+                answering: false,
+                asked_at: 1000,
+                form: None,
+            };
+            let turn = Claim::default();
+            turn.set_blocked(true);
+            assert!(!turn.try_send(true), "blocked held turn must park into PARKED");
+            {
+                let mut st = state();
+                st.sessions.insert(
+                    key.clone(),
+                    Hosted {
+                        account: acct.into(),
+                        id: "s1".into(),
+                        cwd: dir.to_string_lossy().into_owned(),
+                        loaded: true,
+                        held: true,
+                        running: true,
+                        phase: super::super::Phase::PromptTurn,
+                        turn: Some(turn.clone()),
+                        starting_prompt: Some(queue::StartingPrompt { held: true, ..queue::StartingPrompt::new(msg, Some(turn.clone())) }),
+                        permissions: vec![perm],
+                        permission_owners: HashMap::from([(1000, None)]),
+                        ..Default::default()
+                    },
+                );
+            }
+            assert!(queue::repark_blocked_starting(&key, &turn, None), "parked held prompt must repark behind out-of-turn permission");
+
+            // Hand over the live adapter + session while the out-of-turn permission is still open.
+            let (handed, recovered) = hand_over_with(|a| a == acct);
+            assert_eq!(handed.len(), 1, "live adapter must hand over cleanly: recovered={recovered:?}");
+            assert_eq!(handed[0].sessions.len(), 1);
+            assert_eq!(handed[0].sessions[0].out_of_turn_permissions, vec![1000]);
+
+            // Simulate the new server: drop old state, clear idle dispatch, take over!
+            drop(ag);
+            clear_active_idle_dispatch(&key);
+            state().sessions.remove(&key);
+            assert_eq!(take_over_with(handed, true), 1);
+            assert!(!prompt_log.exists(), "parked prompt must NOT dispatch before out-of-turn permission is answered");
+
+            // Answer the out-of-turn permission on the new server: this marks `autonomous_busy`
+            // while the agent finishes its autonomous turn, so the prompt must wait until idle.
+            super::super::permissions::answer(&key, "tc-55", codealong_peer::api::Answer::Allow).unwrap();
+            assert!(state().sessions[&key].autonomous_busy, "answering out-of-turn permission must mark autonomous_busy");
+            assert!(!prompt_log.exists(), "parked prompt must wait while autonomous turn finishes");
+
+            // Once the harness scan reports the autonomous turn idle, `overlay_at` clears
+            // `autonomous_busy` and resumes the parked prompt -> delivered exactly once!
+            let mut s = crate::model::Session::new(Harness::Claude, acct, "s1");
+            let scan_ts = state().sessions[&key].autonomous_at.saturating_add(1);
+            super::super::overlay_at(&mut s, scan_ts, scan_ts);
+            super::super::tests::wait_until("parked prompt delivered after takeover", 5, || {
+                !state().sessions[&key].running
+                    && std::fs::read_to_string(&prompt_log).is_ok_and(|s| s.contains("Deliver once after handover"))
+            });
+            let lines: Vec<String> = std::fs::read_to_string(&prompt_log).unwrap().lines().map(str::to_string).collect();
+            assert_eq!(lines.len(), 1, "parked starting prompt must be delivered exactly once after handover: {lines:?}");
+
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+    }
+
+    /// PR #529 review #1 (`HandedSession` variant): `hand_over_with` -> JSON -> `take_over_with`
+    /// preserves `OrderedSwitch.seq` via `HandedSession::pending_switch_order` and advances the
+    /// new server's `ConfigOwner` past the carried sequence so a compound model selected after an
+    /// effort still wins after takeover while any post-takeover selection outranks both.
+    #[test]
+    fn handed_session_preserves_pending_switch_order_across_take_over() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-529-handed-session-switch-order";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("hs-order.log");
+        let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+        let opts_neon = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+        let opts_xhigh = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"xhigh","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+        let opts_low = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"gemini-4-neon"'*) printf 'MODEL:neon\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"xhigh"'*) printf 'EFFORT:xhigh\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"low"'*) printf 'EFFORT:low\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            opts_init.replace('"', r#"\""#),
+            log.display(),
+            opts_neon.replace('"', r#"\""#),
+            log.display(),
+            opts_xhigh.replace('"', r#"\""#),
+            log.display(),
+            opts_low.replace('"', r#"\""#),
+            log.display(),
+        );
+        let ag = fake_adapter(acct, &script);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let perm = Permission {
+            rpc: json!(61),
+            tool_call: "tc-61".into(),
+            label: "Approve".into(),
+            input: None,
+            options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+            plan: false,
+            answering: false,
+            asked_at: 1000,
+            form: None,
+        };
+        let msg = queue::make_as(crate::send::by_codealong("Prompt after handed session takeover"), Some(super::super::QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: true,
+                cancelling: 1,
+                queue: vec![msg],
+                permissions: vec![perm],
+                permission_owners: HashMap::from([(1000, None)]),
+                options: Value::Null,
+                ..Default::default()
+            },
+        );
+
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        assert_eq!(super::super::options::switch(&a_cfg, &key, crate::harness::Switch::Effort("low"), None).unwrap(), super::super::options::Switched::Queued);
+        assert_eq!(super::super::options::switch(&a_cfg, &key, crate::harness::Switch::Model("gemini-4-neon-xhigh"), None).unwrap(), super::super::options::Switched::Queued);
+        state().sessions.get_mut(&key).unwrap().cancelling = 0;
+
+        let (mut handed, recovered) = hand_over_with(|a| a == acct);
+        assert_eq!(handed.len(), 1, "adapter must hand over cleanly: recovered={recovered:?}");
+        assert_eq!(handed[0].sessions.len(), 1);
+        let hs = &handed[0].sessions[0];
+        assert!(hs.pending_switch_order.0 > hs.pending_switch_order.1, "HandedSession must carry order: {hs:?}");
+        // Round-trip the `HandedSession` struct through JSON to verify wire serialization.
+        let hs_wire: HandedSession = serde_json::from_slice(&serde_json::to_vec(hs).unwrap()).unwrap();
+        assert_eq!(hs_wire.pending_switch_order, hs.pending_switch_order);
+        handed[0].sessions[0] = hs_wire;
+
+        drop(ag);
+        clear_active_idle_dispatch(&key);
+        state().sessions.remove(&key);
+        assert_eq!(take_over_with(handed, true), 1);
+        {
+            let h = &state().sessions[&key];
+            assert!(
+                super::super::options::OrderedSwitch::seq_of(&h.pending_model) > super::super::options::OrderedSwitch::seq_of(&h.pending_effort),
+                "take_over must preserve pending_model.seq > pending_effort.seq"
+            );
+        }
+
+        // Answer the out-of-turn permission, attach test account lookup to the waiting entry, and
+        // finish the autonomous turn so `overlay_at` resumes the cold session -> compound `xhigh`
+        // must win over older `low`!
+        super::super::permissions::answer(&key, "tc-61", codealong_peer::api::Answer::Allow).unwrap();
+        let a_d = a_cfg.clone();
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            park_waiting_idle_dispatch_locked(&key, h, Some(Box::new(move |_, _| Ok(a_d.clone()))));
+        }
+        let mut s = crate::model::Session::new(Harness::Antigravity, acct, "s1");
+        let scan_ts = state().sessions[&key].autonomous_at.saturating_add(1);
+        super::super::overlay_at(&mut s, scan_ts, scan_ts);
+        super::super::tests::wait_until("handed session resumed and settled", 5, || {
+            !state().sessions[&key].running
+                && state().sessions[&key].loaded
+                && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("PROMPT"))
+        });
+        let events = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(!events.contains("EFFORT:low"), "stale low effort must NOT overwrite compound model after HandedSession takeover: {events}");
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(super::super::options::current_option(&h.options, "model").as_deref(), Some("gemini-4-neon"));
+            assert_eq!(super::super::options::current_option(&h.options, "thought_level").as_deref(), Some("xhigh"));
+        }
+        super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }

@@ -800,14 +800,18 @@ pub(super) fn set_before_repark_blocked_hook(key: String, hook: Option<Box<dyn F
 }
 
 /// Single transition for disposing of an unwritten `starting_prompt` shared across Stop
-/// (`cancel_begin`), adapter detach (`let_go_session_with_turn`), and blocked-write repark
-/// (`repark_blocked_starting`).
+/// (`cancel_begin`), adapter detach (`let_go_session_with_turn`), handover pickup abort
+/// (`abort_pickup_for_handover`), and blocked-write repark (`repark_blocked_starting`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum UnwrittenDisposition {
     /// Stop / suppress-detach: return user drafts from `starting_prompt`, `priority_next`, and `queue`.
     ReturnAll,
-    /// Blocker-repark / preserve-detach: restore non-superseded constituents of `starting_prompt`
-    /// back to the head of `priority_next`/`queue` and rebind `after_prompt_switch` / `inherited_switch`.
+    /// Preserve-detach / handover pickup abort: restore non-superseded constituents of
+    /// `starting_prompt` back to the head of `priority_next`/`queue` and rebind
+    /// `after_prompt_switch` / `inherited_switch` without touching turn phase or `IDLE_DISPATCH`.
+    RestoreOnly,
+    /// Blocker-repark: `RestoreOnly` plus clearing turn/phase to `Idle` and parking
+    /// `DispatchPhase::Waiting` (returning `should_wake_idle`).
     Repark,
 }
 
@@ -816,20 +820,17 @@ pub(super) enum UnwrittenDisposition {
 pub(super) fn dispose_unwritten_prompt_locked(key: &str, h: &mut Hosted, disposition: UnwrittenDisposition) -> (bool, bool) {
     match disposition {
         UnwrittenDisposition::ReturnAll => (return_all(h).0, false),
-        UnwrittenDisposition::Repark => {
-            let had_sp = h.starting_prompt.is_some();
-            let should_wake = repark_starting_locked(key, h);
-            (had_sp || !h.queue.is_empty() || !h.priority_next.is_empty(), should_wake)
-        }
+        UnwrittenDisposition::RestoreOnly => (restore_unwritten_prompt_locked(h), false),
+        UnwrittenDisposition::Repark => repark_starting_locked(key, h),
     }
 }
 
-/// Reparks a held `starting_prompt` back to the head of `priority_next` or `queue` (preserving
-/// each constituent item's original ID, priority, and before-prompt vs after-prompt switch bindings
-/// without discarding sibling batch items when one review in a batch was superseded) and transitions
-/// the session to `DispatchPhase::Waiting` when an out-of-turn blocker prevented writing `session/prompt`.
-/// Returns whether the blocker has already cleared (so the caller must schedule an immediate wake).
-fn repark_starting_locked(key: &str, h: &mut Hosted) -> bool {
+/// Restores a held `starting_prompt` back to the head of `priority_next` or `queue` (preserving
+/// each constituent item's original ID, priority, and before-prompt vs after-prompt switch
+/// bindings + selection order without discarding sibling batch items when one review in a batch
+/// was superseded). Does not mutate turn phase or `IDLE_DISPATCH`.
+fn restore_unwritten_prompt_locked(h: &mut Hosted) -> bool {
+    let had_sp = h.starting_prompt.is_some();
     let mut reparked_id = None;
     let mut superseded_by_newer = false;
     if let Some(sp) = h.starting_prompt.take() {
@@ -862,8 +863,8 @@ fn repark_starting_locked(key: &str, h: &mut Hosted) -> bool {
     if let Some(pid) = reparked_id {
         // Switches selected while `sp` was starting (or promoted by `commit_prompt_started` before
         // write rejection) belong AFTER `sp`, while `inherited_switch` belongs BEFORE `sp`.
-        let after_m = h.pending_model.take().map(|v| super::options::BoundSwitch { prompt_id: pid.clone(), value: v });
-        let after_e = h.pending_effort.take().map(|v| super::options::BoundSwitch { prompt_id: pid, value: v });
+        let after_m = h.pending_model.take().map(|sw| super::options::BoundSwitch::from_ordered(pid.clone(), sw));
+        let after_e = h.pending_effort.take().map(|sw| super::options::BoundSwitch::from_ordered(pid, sw));
         if after_m.is_some() || after_e.is_some() {
             let mut after = h.after_prompt_switch.take().unwrap_or_default();
             if let Some(m) = after_m {
@@ -884,11 +885,20 @@ fn repark_starting_locked(key: &str, h: &mut Hosted) -> bool {
     if superseded_by_newer {
         super::options::reconcile_after_prompt_switch(h);
     }
-    h.set_phase(super::Phase::Idle);
-    (h.turn, h.prompt_id, h.inherited_switch, h.inherited_applying) = (None, None, (None, None), false);
+    (h.inherited_switch, h.inherited_applying) = ((None, None), false);
     h.queue_gen = h.queue_gen.wrapping_add(1);
+    had_sp || !h.queue.is_empty() || !h.priority_next.is_empty()
+}
+
+/// Restores an unwritten held `starting_prompt` and transitions the session to
+/// `DispatchPhase::Waiting` when an out-of-turn blocker prevented writing `session/prompt`.
+/// Returns `(queue_changed, should_wake)` where `should_wake` is true if the blocker already cleared.
+fn repark_starting_locked(key: &str, h: &mut Hosted) -> (bool, bool) {
+    let changed = restore_unwritten_prompt_locked(h);
+    h.set_phase(super::Phase::Idle);
+    (h.turn, h.prompt_id) = (None, None);
     super::handover::park_waiting_idle_dispatch_locked(key, h, None);
-    !h.autonomous_busy && h.permissions.is_empty()
+    (changed, !h.autonomous_busy && h.permissions.is_empty())
 }
 
 /// Reparks a held `starting_prompt` when `Claim::try_send(true)` atomically declined the write
@@ -953,7 +963,7 @@ pub(super) fn mark_starting_in_flight(
         };
         let is_held = h.starting_prompt.as_ref().is_some_and(|sp| sp.held && sp.claim.as_ref().is_none_or(|c| c.is(turn)));
         if is_held && (h.autonomous_busy || !h.permissions.is_empty()) {
-            let wake = repark_starting_locked(key, h);
+            let wake = repark_starting_locked(key, h).1;
             (None, false, None, true, wake)
         } else {
             let marked = if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
@@ -3232,8 +3242,8 @@ done
                 since: 1000,
                 steering: Some(super::super::steer::SteerClaim::new(review_1, Vec::new(), Vec::new())),
                 after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
-                    Some(super::super::options::BoundSwitch { prompt_id: r1_id, value: "sonnet".into() }),
-                    Some(super::super::options::BoundSwitch { prompt_id: "missing-other".into(), value: "high".into() }),
+                    Some(super::super::options::BoundSwitch { prompt_id: r1_id, value: "sonnet".into(), seq: 0 }),
+                    Some(super::super::options::BoundSwitch { prompt_id: "missing-other".into(), value: "high".into(), seq: 0 }),
                 ),
                 ..Default::default()
             },
@@ -3529,7 +3539,7 @@ done
                 queue: vec![review_b1],
                 steer_recovery: Some((super::super::Claim::default(), Arc::clone(&rec))),
                 after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
-                    Some(super::super::options::BoundSwitch { prompt_id: a_id.clone(), value: "sonnet".into() }),
+                    Some(super::super::options::BoundSwitch { prompt_id: a_id.clone(), value: "sonnet".into(), seq: 0 }),
                     None,
                 ),
                 ..Default::default()
@@ -3788,7 +3798,7 @@ done
                     starting_prompt: Some(StartingPrompt { msg: review_a, claim: Some(turn.clone()), in_flight: true, priority: true, held: true, parts: Vec::new(), deferred_returned: Vec::new() }),
                     queue: vec![review_b],
                     after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
-                        Some(super::super::options::BoundSwitch { prompt_id: a_id, value: "sonnet".into() }),
+                        Some(super::super::options::BoundSwitch { prompt_id: a_id, value: "sonnet".into(), seq: 0 }),
                         None,
                     ),
                     permissions: vec![super::super::Permission {
