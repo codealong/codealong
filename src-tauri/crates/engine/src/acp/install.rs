@@ -147,10 +147,25 @@ pub(super) fn runs_a_package(a: &AccountCfg) -> bool {
 /// it ran for a made-up account whose stand-in had gone, its log in the real logs folder
 /// (2026-12-03 and 12-04): one answered a test's prompt as a real Antigravity conversation. A
 /// test's adapter is a stand-in, its account's own `acp` command, or the packages it installed
-/// (`TEST_INSTALLED`).
+/// (`TEST_INSTALLED`), unless it's one of the opt-in tests that run a real account's adapter on
+/// purpose (`REAL_ADAPTERS`).
 pub(super) fn runs_a_harness_cli_in_tests(a: &AccountCfg, managed: bool) -> bool {
-    crate::os::in_tests() && a.acp.is_none() && !managed
+    #[cfg(test)]
+    let on_purpose = REAL_ADAPTERS.load(Ordering::SeqCst);
+    #[cfg(not(test))]
+    let on_purpose = false;
+    crate::os::in_tests() && refuses_a_harness_cli(a, managed, on_purpose)
 }
+
+/// `runs_a_harness_cli_in_tests` once in a test: whether its start is refused.
+pub(super) fn refuses_a_harness_cli(a: &AccountCfg, managed: bool, on_purpose: bool) -> bool {
+    !on_purpose && a.acp.is_none() && !managed
+}
+
+/// Set by the `#[ignore]` tests that run a real account from config.toml (`acp_runs_a_session`
+/// and its neighbours, each opted into with its `CODEALONG_TEST_…` variable), and only by them.
+#[cfg(test)]
+pub(super) static REAL_ADAPTERS: AtomicBool = AtomicBool::new(false);
 
 /// At launch: the adapter packages are installed, or brought to the versions this build
 /// expects, when an account runs its sessions in Codealong on one of them. Without that, In
