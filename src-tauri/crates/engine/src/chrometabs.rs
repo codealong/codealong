@@ -511,50 +511,38 @@ pub fn profile_bridge_device_in(root: &Path, dir: &str) -> Option<BridgeDevice> 
             // Fail closed on undecodable storage so we never write a stale or deleted pairing.
             return None;
         }
-        let Some((_, id_typ, id_val)) = latest.get(b"bridgeDeviceId".as_slice()) else { continue };
-        // Keep databases whose latest `bridgeDeviceId` is a deletion (or cleared value) in the
-        // mtime comparison so a newer extension clearing its ID never falls back to a stale build.
-        let device = if *id_typ == 1 {
-            uuid_in(id_val).map(|device_id| {
+        // Record every cleanly decoded extension database in the mtime comparison (with `None`
+        // when `bridgeDeviceId` is deleted, cleared, or absent after compaction) so an older
+        // extension build can never override a more recently written one.
+        let device = latest
+            .get(b"bridgeDeviceId".as_slice())
+            .filter(|(_, typ, _)| *typ == 1)
+            .and_then(|(_, _, val)| uuid_in(val))
+            .map(|device_id| {
                 let get_str = |key: &[u8]| latest.get(key).filter(|(_, typ, _)| *typ == 1).and_then(|(_, _, v)| parse_json_str(v));
                 let display_name = get_str(b"bridgeDisplayName").or_else(|| get_str(b"bridgeDefaultDisplayName"));
                 BridgeDevice { device_id, display_name }
-            })
-        } else {
-            None
-        };
+            });
         candidates.push((newest_mtime, device));
     }
     pick_extension_device(candidates)
 }
 
-/// Chooses the winning `BridgeDevice` across separate extension databases in one Chrome profile.
-/// LevelDB sequence numbers are never compared across databases: when multiple builds recorded a
-/// `bridgeDeviceId` (including a deletion tombstone as `None`), every candidate must have a
-/// readable modification time and the newest database(s) must agree on a single live device ID,
-/// otherwise pairing is declined (`None`).
-fn pick_extension_device(mut candidates: Vec<(Option<std::time::SystemTime>, Option<BridgeDevice>)>) -> Option<BridgeDevice> {
-    if candidates.len() <= 1 {
-        return candidates.pop().and_then(|(_, dev)| dev);
+/// Picks the active extension database's `BridgeDevice` among all existing Claude in Chrome
+/// extension databases in one profile. A single database returns its device directly; across
+/// multiple databases, every database must have a readable modification time and the newest
+/// database(s) must agree on a single live device ID (otherwise pairing is declined).
+fn pick_extension_device(mut dbs: Vec<(Option<std::time::SystemTime>, Option<BridgeDevice>)>) -> Option<BridgeDevice> {
+    if dbs.len() <= 1 {
+        return dbs.pop().and_then(|(_, dev)| dev);
     }
-    if let Some(first_id) = candidates[0].1.as_ref().map(|d| d.device_id.as_str()) {
-        if candidates.iter().all(|(_, d)| d.as_ref().is_some_and(|dev| dev.device_id == first_id)) {
-            candidates.sort_by(|a, b| {
-                b.0.cmp(&a.0).then_with(|| {
-                    b.1.as_ref().is_some_and(|d| d.display_name.is_some())
-                        .cmp(&a.1.as_ref().is_some_and(|d| d.display_name.is_some()))
-                })
-            });
-            return candidates.into_iter().next().and_then(|(_, dev)| dev);
-        }
-    }
-    if candidates.iter().all(|(_, d)| d.is_none()) {
-        return None;
-    }
-    let max_mtime = candidates.iter().map(|(t, _)| *t).collect::<Option<Vec<_>>>()?.into_iter().max()?;
-    let winners: Vec<Option<BridgeDevice>> = candidates.into_iter().filter_map(|(t, d)| (t == Some(max_mtime)).then_some(d)).collect();
-    let mut live: Vec<BridgeDevice> = winners.into_iter().collect::<Option<Vec<_>>>()?;
-    if live.iter().all(|d| d.device_id == live[0].device_id) {
+    let max_mtime = dbs.iter().map(|(t, _)| *t).collect::<Option<Vec<_>>>()?.into_iter().max()?;
+    let mut live: Vec<BridgeDevice> = dbs
+        .into_iter()
+        .filter_map(|(t, d)| (t == Some(max_mtime)).then_some(d))
+        .collect::<Option<Vec<_>>>()?;
+    let first_id = live.first()?.device_id.clone();
+    if live.iter().all(|d| d.device_id == first_id) {
         live.sort_by_key(|d| d.display_name.is_none());
         live.into_iter().next()
     } else {
@@ -1308,6 +1296,18 @@ pub(crate) mod tests {
         std::fs::File::options().write(true).open(&stale_path).unwrap().set_modified(newer).unwrap();
         let dev2 = profile_bridge_device_in(&root, "Profile 1").unwrap();
         assert_eq!(dev2.device_id, ID_STALE);
+
+        // Once LevelDB compacts the newer extension database and drops the deletion tombstone
+        // (leaving only other keys like `bridgeDisplayName`), it still beats the older build so
+        // pairing stays declined instead of reviving the stale ID.
+        std::fs::remove_file(&active_path).unwrap();
+        std::fs::remove_file(&del_path).unwrap();
+        let compacted_path = active_dir.join("000012.ldb");
+        std::fs::write(&compacted_path, make_ldb(&[(b"bridgeDisplayName", 42, 1, br#""Active Build""#)])).unwrap();
+        let newest = newer + std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&stale_path).unwrap().set_modified(older).unwrap();
+        std::fs::File::options().write(true).open(&compacted_path).unwrap().set_modified(newest).unwrap();
+        assert_eq!(profile_bridge_device_in(&root, "Profile 1"), None);
     }
 
     #[test]
