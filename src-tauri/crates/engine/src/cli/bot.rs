@@ -1,0 +1,365 @@
+//! `codealong bot`: the bots (bots/mod.rs) listed, shown, added, edited, paused, started afresh and
+//! written to. A change is an `Op` (`bots::apply_op`), made from here; the server's scheduler takes
+//! what's sent to a bot to its session, so with no server what's sent waits for one.
+//! `with_bot_options` reads what `bot add` and `bot edit` were given onto a bot: each option given
+//! changes what it names, and the rest stay.
+
+use anyhow::{anyhow, bail, Result};
+
+use crate::bots::{self, Bot, Op, OpResult};
+use crate::schedules::{self, rule::Local, Ended};
+use crate::util::{expand, now_ms, one_line, tilde};
+
+use super::*;
+
+#[derive(Subcommand, Debug)]
+pub(super) enum BotCmd {
+    /// Every bot: whether it's paused, its session and since when, what waits for it, and the schedules that wake it.
+    List,
+    /// One bot in full: its standing prompt, where its sessions start, the session it keeps going and the ones before it, the schedules that wake it, and what came of what was sent to it lately.
+    Show { bot: String },
+    /// A new bot: an agent Codealong keeps going for your user under a name of its own (`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt or --prompt-file): who it is, what it looks after and how, what each of its sessions starts from. Its sessions start in the worktree you're in (--worktree for another, --chat for none), are quiet, and a new one takes over after a day (--fresh-after), going on from its notes. Wake it with schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an agent, it's that agent's. Prints it.
+    Add(BotAddArgs),
+    /// Change a bot in place: it keeps its id, its sessions and its notes. Only what's given changes; a yes-or-no option is turned off with `=no` (`--quiet=no`). Prints it.
+    Edit(BotEditArgs),
+    /// Remove a bot. Its session goes on as one of your user's, and its notes stay in its folder. The schedules that wake it are removed or changed first.
+    Remove { bot: String },
+    /// Pause a bot: the schedules that wake it are skipped until it's resumed. Your user and other sessions can still write to it.
+    Pause { bot: String },
+    /// Resume a paused bot.
+    Resume { bot: String },
+    /// Start a bot's session afresh: a new one takes over now, going on from its notes, and the one it had is marked done once the new one has shown. The helpers that one started report to the new one.
+    Fresh { bot: String },
+    /// Write to a bot: its session gets it once its turn ends, goes on with it out of sight if it stopped, or a new session starts for it. From another session, it goes as that session's words, not your user's.
+    Send(BotSendArgs),
+    /// Where a bot's notes are, and what they say.
+    Notes { bot: String },
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BotAddArgs {
+    /// Its name, which `bot show`, `edit` and `send` take as well as `bot:<slug>` and its id.
+    pub(super) name: String,
+    #[command(flatten)]
+    pub(super) options: BotOptions,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BotEditArgs {
+    /// The bot: `bot:<slug>`, its slug, its name or its id.
+    pub(super) bot: String,
+    /// A new name for it.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) name: Option<String>,
+    #[command(flatten)]
+    pub(super) options: BotOptions,
+}
+
+/// What `bot add` says of a new bot and `bot edit` changes of one (`with_bot_options`).
+#[derive(Args, Debug, Default, Clone)]
+pub(super) struct BotOptions {
+    /// What it's named by: `security` for bot:security. A new bot's is made from its name.
+    #[arg(long)]
+    pub(super) slug: Option<String>,
+    /// An emoji its sessions show beside their titles; empty for none.
+    #[arg(long)]
+    pub(super) emoji: Option<String>,
+    /// Its standing prompt: who it is, what it looks after, and how it goes about it.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) prompt: Option<String>,
+    /// Its standing prompt from a file, or from stdin with `-`.
+    #[arg(long, conflicts_with = "prompt")]
+    pub(super) prompt_file: Option<String>,
+    /// The worktree its sessions start in: a path, or `.` (a new bot's).
+    #[arg(long)]
+    pub(super) worktree: Option<String>,
+    /// Its sessions start in no project, each in a folder of its own among Codealong's chats.
+    #[arg(long, conflicts_with = "worktree")]
+    pub(super) chat: bool,
+    /// The account or routing group its sessions start on, picked again at each start; `auto` (a new bot's) picks as the quick panel does.
+    #[arg(long)]
+    pub(super) account: Option<String>,
+    /// A model to start on.
+    #[arg(long)]
+    pub(super) model: Option<String>,
+    /// How hard Claude Code thinks; an empty one for the account's own.
+    #[arg(long, value_parser = OrNone(clap::builder::PossibleValuesParser::new(start::effort_levels())))]
+    pub(super) effort: Option<String>,
+    /// Where its sessions run. Without it, or empty, out of sight, as a helper's.
+    #[arg(long = "in", value_parser = OrNone(clap::builder::PossibleValuesParser::new(PlaceArg::value_variants().iter().filter_map(ValueEnum::to_possible_value))))]
+    pub(super) place: Option<String>,
+    /// Once its session started this long ago (`1d`, a new bot's, or `12h`), the next message starts another, from its notes; empty for never.
+    #[arg(long)]
+    pub(super) fresh_after: Option<String>,
+    /// Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so it shows only when it asks your user something.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) quiet: Option<bool>,
+    /// Let it message other sessions (a new bot may) or not (`=no`). Whatever it's let do, a bot never merges, reviews or approves a PR, removes a worktree or archives a session.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) may_send: Option<bool>,
+    /// Let it start sessions, helpers among them (a new bot may), or not (`=no`).
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) may_start: Option<bool>,
+    /// Paused: the schedules that wake it are skipped.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) paused: Option<bool>,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BotSendArgs {
+    /// The bot: `bot:<slug>`, its slug, its name or its id.
+    pub(super) bot: String,
+    /// The message; `-` reads it from stdin.
+    #[arg(allow_hyphen_values = true)]
+    pub(super) message: Option<String>,
+    /// The message from a file.
+    #[arg(long, conflicts_with = "message")]
+    pub(super) message_file: Option<String>,
+}
+
+pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
+    let now = now_ms();
+    let op = match cmd {
+        BotCmd::List => {
+            let items = bot_items(c)?;
+            if json {
+                return print_json(&items);
+            }
+            let rows = items
+                .iter()
+                .map(|i| {
+                    let session = match (&i.session, i.starting) {
+                        (_, true) => "starting".to_string(),
+                        (Some(_), _) => format!("{}{}", i.n, i.since.map(|at| format!(", for {}", ago(now - at))).unwrap_or_default()),
+                        (None, _) => "none".to_string(),
+                    };
+                    let wakes = match (i.triggers.len(), i.next_at) {
+                        (0, _) => String::new(),
+                        (n, Some(at)) => format!("{n}, next {}", schedules::clock_text(at, &Local)),
+                        (n, None) => n.to_string(),
+                    };
+                    vec![i.bot.name.clone(), format!("{}{}", bots::PREFIX, i.bot.slug), if i.bot.paused { "paused".into() } else { session }, i.waiting.to_string(), wakes]
+                })
+                .collect();
+            print!("{}", table_text(&["NAME", "BOT", "SESSION", "WAITING", "WOKEN BY"], rows));
+            return Ok(());
+        }
+        BotCmd::Show { bot } => {
+            let items = bot_items(c)?;
+            let item = find_item(&items, &bot)?;
+            if json {
+                return print_json(item);
+            }
+            show(c, item, now)?;
+            return Ok(());
+        }
+        BotCmd::Notes { bot } => {
+            let found = bots::load()?.find(&bot).cloned().ok_or_else(|| no_bot(&bot))?;
+            let path = bots::notes(&found.id);
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if json {
+                return print_json(&serde_json::json!({ "bot": found.id, "path": path, "notes": text }));
+            }
+            println!("{}", tilde(&path));
+            if text.trim().is_empty() {
+                println!("Nothing written yet.");
+            } else {
+                println!("\n{}", text.trim_end());
+            }
+            return Ok(());
+        }
+        BotCmd::Add(a) => Op::Save { bot: with_bot_options(c, Bot { name: a.name, ..Bot::default() }, a.options, true)? },
+        BotCmd::Edit(e) => {
+            let was = bots::load()?.find(&e.bot).cloned().ok_or_else(|| no_bot(&e.bot))?;
+            let mut b = with_bot_options(c, was.clone(), e.options, false)?;
+            if let Some(name) = e.name {
+                b.name = name;
+            }
+            if b == was {
+                if json {
+                    return print_json(&was);
+                }
+                println!("{} Nothing changed.", saved_line(&was));
+                return Ok(());
+            }
+            Op::Save { bot: b }
+        }
+        BotCmd::Remove { bot } => Op::Remove { id: bot },
+        BotCmd::Pause { bot } => Op::Pause { id: bot, paused: true },
+        BotCmd::Resume { bot } => Op::Pause { id: bot, paused: false },
+        BotCmd::Fresh { bot } => Op::Fresh { id: bot },
+        BotCmd::Send(a) => {
+            // A bot's message to another bot is a message to a session, as `session send` is.
+            orchestrator_guard(c, api::SESSION_SEND)?;
+            let text = match a.message.as_deref() {
+                Some("-") => read_text(None, Some("-".into()))?.unwrap_or_default(),
+                _ => read_text(a.message, a.message_file)?.unwrap_or_default(),
+            };
+            Op::Send { id: a.bot, text }
+        }
+    };
+    let by = match &op {
+        Op::Save { bot } if bot.id.is_empty() => find_me(c)?.0,
+        Op::Send { .. } => find_me(c)?.0,
+        _ => None,
+    };
+    let cfg = c.cfg()?.clone();
+    let board = c.board()?.clone();
+    let done = bots::apply_op(op, by.as_deref(), Some(&board), &cfg, now)?;
+    if json {
+        return print_json(&done);
+    }
+    match done {
+        OpResult::Bot(b) => {
+            println!("{}", saved_line(&b));
+            if c.app.is_none() {
+                println!("Codealong's server isn't running: bots run in it.");
+            }
+        }
+        OpResult::Removed { .. } => println!("Removed. Its notes are still in its folder."),
+        OpResult::Sent(f) if c.app.is_none() => println!("{}. Codealong's server isn't running: it goes once the server starts.", if f.fresh { "Asked" } else { "Sent" }),
+        OpResult::Sent(f) => println!("{}: it goes within a few seconds. `codealong bot show` has how it went.", if f.fresh { "Asked" } else { "Sent" }),
+    }
+    Ok(())
+}
+
+fn no_bot(name: &str) -> anyhow::Error {
+    anyhow!("There's no bot named {}. `codealong bot list` lists them.", name.trim())
+}
+
+/// The bots as the windows have them, worked out here from the files and the board.
+fn bot_items(c: &mut Client) -> Result<Vec<bots::Item>> {
+    let (file, schedules, runs) = (bots::load()?, schedules::load()?, schedules::load_runs()?);
+    let cfg = c.cfg()?.clone();
+    let board = c.board()?;
+    Ok(bots::items(&file, &schedules, &runs, board, &cfg, now_ms(), &Local))
+}
+
+fn find_item<'a>(items: &'a [bots::Item], name: &str) -> Result<&'a bots::Item> {
+    let file = bots::File { bots: items.iter().map(|i| i.bot.clone()).collect() };
+    let id = file.find(name).map(|b| b.id.clone()).ok_or_else(|| no_bot(name))?;
+    items.iter().find(|i| i.bot.id == id).ok_or_else(|| no_bot(name))
+}
+
+/// A bot just saved, in a line.
+fn saved_line(b: &Bot) -> String {
+    format!("{}: {}{}{}.{}", b.name, bots::PREFIX, b.slug, if b.emoji.is_empty() { String::new() } else { format!(" {}", b.emoji) }, if b.paused { " It's paused." } else { "" })
+}
+
+fn show(c: &mut Client, item: &bots::Item, now: i64) -> Result<()> {
+    let b = &item.bot;
+    println!("{} ({}{}, {})", b.name, bots::PREFIX, b.slug, b.id);
+    if b.paused {
+        println!("Paused: the schedules that wake it are skipped.");
+    }
+    match (&item.session, item.starting) {
+        (_, true) => println!("Session: a new one is starting."),
+        (Some(key), _) => println!("Session: {}, {}{key}", item.n, item.since.map(|at| format!("for {}, ", ago(now - at))).unwrap_or_default()),
+        (None, _) => println!("Session: none; what's sent to it next starts one."),
+    }
+    if item.waiting > 0 {
+        println!("Waiting: {} {}", item.waiting, if item.waiting == 1 { "message" } else { "messages" });
+    }
+    let folder = if b.folder.trim().is_empty() { "a chat of its own".to_string() } else { tilde(&expand(b.folder.trim())) };
+    let account = if b.account.trim().is_empty() { "Auto" } else { b.account.trim() };
+    let mut starts = format!("Starts in {folder} on {account}");
+    if let Some(m) = &b.model {
+        starts.push_str(&format!(", {m}"));
+    }
+    if let Some(e) = &b.effort {
+        starts.push_str(&format!(", {e} effort"));
+    }
+    if b.quiet {
+        starts.push_str("; quiet");
+    }
+    match b.fresh_after.trim() {
+        "" => starts.push_str("; one session for good"),
+        after => starts.push_str(&format!("; a new session after {after}")),
+    }
+    println!("{starts}");
+    let may: Vec<&str> = [(b.may.start, "start sessions"), (b.may.send, "message sessions")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
+    println!("May: {}never merge, review, archive or remove worktrees", if may.is_empty() { String::new() } else { format!("{}; ", may.join(", ")) });
+    if let Some(p) = &item.problem {
+        println!("Can't start a session: {p}");
+    }
+    let file = schedules::load()?;
+    for id in &item.triggers {
+        match file.schedules.iter().find(|s| &s.id == id) {
+            Some(s) => println!("Woken by: {} ({}){}", s.name, schedules::when_words(&s.when), if s.paused { ", paused" } else { "" }),
+            None => println!("Woken by: {id}"),
+        }
+    }
+    println!("Notes: {}{}", tilde(std::path::Path::new(&item.notes)), item.notes_at.map(|at| format!(" (written {} ago)", ago(now - at))).unwrap_or_else(|| " (none yet)".into()));
+    println!("Prompt: {}", b.prompt.trim());
+    if !item.past.is_empty() {
+        println!("Earlier sessions:");
+        for p in &item.past {
+            let why = match p.ended {
+                Ended::Stale => "gone on long enough",
+                Ended::Fresh => "started afresh",
+                Ended::Done => "marked done",
+                Ended::Gone => "left the board",
+            };
+            println!("  {} · {} to {} · {why} · {}", p.n, schedules::clock_text(p.from, &Local), schedules::clock_text(p.to, &Local), p.key);
+        }
+    }
+    for r in &item.runs {
+        println!("  {} · {} · {:?}{}", schedules::clock_text(r.at, &Local), r.why, r.outcome, if r.said.is_empty() { String::new() } else { format!(" · {}", one_line(&r.said, 120)) });
+    }
+    Ok(())
+}
+
+/// A bot with what `bot add` or `bot edit` said of it: each option given changes what it names,
+/// and the rest stay as `b` has them (a new bot's, for add, whose sessions start in the worktree
+/// the command runs in unless it's told otherwise).
+fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> Result<Bot> {
+    if let Some(slug) = o.slug {
+        b.slug = slug;
+    }
+    if let Some(emoji) = o.emoji {
+        b.emoji = emoji;
+    }
+    if let Some(prompt) = read_text(o.prompt, o.prompt_file)? {
+        b.prompt = prompt;
+    }
+    if o.chat {
+        b.folder = String::new();
+    } else if let Some(worktree) = o.worktree.or_else(|| adding.then(|| ".".to_string())) {
+        let dir = if worktree == "." { std::env::current_dir()? } else { expand(&worktree) };
+        b.folder = match resolve_worktree_path(c.loaded_board()?, &dir)? {
+            Some((_, path)) => path,
+            None => bail!("{} isn't in a worktree Codealong knows. Give one with --worktree, or --chat for no project.", tilde(&dir)),
+        };
+    }
+    if let Some(account) = o.account {
+        b.account = if account == "auto" { String::new() } else { account };
+    }
+    if let Some(model) = o.model {
+        b.model = Some(model).filter(|m| !m.trim().is_empty());
+    }
+    if let Some(effort) = o.effort {
+        b.effort = Some(effort).filter(|e| !e.is_empty());
+    }
+    if let Some(place) = o.place {
+        b.place = match place.as_str() {
+            "" => None,
+            p => Some(place_of(PlaceArg::from_str(p, false).map_err(|e| anyhow!(e))?)),
+        };
+    }
+    if let Some(after) = o.fresh_after {
+        b.fresh_after = after.trim().to_string();
+    }
+    if let Some(quiet) = o.quiet {
+        b.quiet = quiet;
+    }
+    if let Some(send) = o.may_send {
+        b.may.send = send;
+    }
+    if let Some(start) = o.may_start {
+        b.may.start = start;
+    }
+    if let Some(paused) = o.paused {
+        b.paused = paused;
+    }
+    Ok(b)
+}

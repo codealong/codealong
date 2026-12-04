@@ -77,10 +77,11 @@ export function nextWords(item: Pick<ScheduleItem, 'paused' | 'nextAt' | 'when' 
   return watch ? `Looks ${at}` : `Next ${at}`;
 }
 
-/** What it does, in a few words: `New session in web on Auto`, `Sends to “Fix the header”`. The
- *  folder's own name, as its worktree's row says it: where it runs here, for one whose repo's
- *  checkout is elsewhere on this machine than on the one it came from. */
-export function doesWords(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'thread'>, sessionTitle: (key: string) => string | null): string {
+/** What it does, in a few words: `New session in web on Auto`, `Sends to “Fix the header”`,
+ *  `Wakes the bot “Security obligations”`. The folder's own name, as its worktree's row says it:
+ *  where it runs here, for one whose repo's checkout is elsewhere on this machine than on the one
+ *  it came from. */
+export function doesWords(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'thread'>, sessionTitle: (key: string) => string | null, botName: (id: string) => string | null = () => null): string {
   const r = s.run;
   const folder = (s.runsIn ?? r.folder).trim();
   const name = folder ? (folder.split('/').filter(Boolean).pop() ?? folder) : 'a chat';
@@ -94,6 +95,10 @@ export function doesWords(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'thread'>, se
       // Gone, it went on as a copy, or a new session took its place (runner.rs `in_place_of`).
       const title = sessionTitle(r.session) ?? (s.thread ? sessionTitle(s.thread) : null);
       return title ? `Sends to “${title}”` : `Sends to a session that’s gone, so a new one starts in ${name}`;
+    }
+    case 'bot': {
+      const bot = botName(r.bot ?? '');
+      return bot ? `Wakes the bot “${bot}”` : 'Wakes a bot that’s gone';
     }
     case 'command': {
       const cmd = (r.command ?? '').trim().replace(/\s+/g, ' ');

@@ -165,6 +165,10 @@ pub struct Schedule {
     /// one of its own, and its session is listed first in their Sessions (orchestrate.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orchestrates: Option<orchestrate::Orchestrates>,
+    /// It's a bot's (bots.rs `schedule`), by the bot's slug: never written, made from bots.json
+    /// for the scheduler, which tells a bot's session what a bot's is (bots/prompt.rs).
+    #[serde(skip)]
+    pub bot: Option<String>,
 }
 
 /// A checkout of a repo, as a schedule's folder is one: the repo's main checkout, or a worktree of
@@ -339,6 +343,10 @@ pub struct Run {
     /// starts a new one, so a session kept going for weeks doesn't carry all of them. Empty
     /// for never.
     pub fresh_after: String,
+    /// For `To::Bot`: the bot it wakes, by its id (bots.rs).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub bot: String,
 }
 
 /// Who a run goes to.
@@ -357,6 +365,9 @@ pub enum To {
     Session,
     /// A shell command, with no agent session (`Run::command`).
     Command,
+    /// A bot (`Run::bot`): its prompt goes to the bot's session, as what this schedule wants of it
+    /// now, or starts one (bots.rs).
+    Bot,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -414,6 +425,11 @@ pub struct Fired {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub fresh: bool,
+    /// For a bot: what's sent is Codealong's, not yours (another session's words, a schedule an
+    /// agent made, a helper's report), and goes to its session as such.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub codealong: bool,
 }
 
 /// What happened to a schedule.
@@ -471,6 +487,64 @@ pub struct Track {
     /// Its notes as your machines last had them, for a schedule they share.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<KeptNotes>,
+    /// How many sessions it has started to keep going (`To::Thread`, a bot's): the one it keeps
+    /// going now is the latest, numbered this.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub n: u32,
+    /// The sessions it kept going before the one it has, the latest last, a bot's earlier sessions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub was: Vec<PastSession>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// A session a schedule kept going (a bot's) before another took over from it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "SchedulePastSession"))]
+#[serde(default, rename_all = "camelCase")]
+pub struct PastSession {
+    pub key: String,
+    /// Its number among them, the first being 1.
+    pub n: u32,
+    /// When it took over, and when another took over from it.
+    pub from: i64,
+    pub to: i64,
+    pub ended: Ended,
+}
+
+/// Why a session a schedule kept going was taken over from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleEnded"))]
+#[serde(rename_all = "kebab-case")]
+pub enum Ended {
+    /// It had gone on as long as its schedule lets one (`Run::fresh_after`).
+    Stale,
+    /// It was started afresh (`Op::Fresh`).
+    Fresh,
+    /// It was marked done, or archived.
+    Done,
+    /// It left the board.
+    #[default]
+    Gone,
+}
+
+/// Notes a new session taking over the one a schedule kept going (a start, not a copy that goes
+/// on with it): the one before goes on its list, and the new one is numbered after it.
+pub fn took_over(t: &mut Track, key: &str, ended: Option<Ended>, now: i64) {
+    if t.thread.as_deref() == Some(key) {
+        return;
+    }
+    if let Some(old) = t.thread.clone() {
+        let n = t.n.max(1);
+        t.was.push(PastSession { key: old, n, from: t.thread_since.unwrap_or(now), to: now, ended: ended.unwrap_or_default() });
+        let extra = t.was.len().saturating_sub(crate::bots::KEEP_PAST);
+        t.was.drain(..extra);
+    }
+    t.n = t.n.max(t.was.last().map_or(0, |p| p.n)) + 1;
 }
 
 /// A shared schedule's notes, as they were when this machine last read or wrote them.
@@ -508,6 +582,14 @@ pub struct Queued {
     pub files: Vec<String>,
     /// The todos they're for, which a new session is linked to and told of.
     pub todos: Vec<String>,
+    /// For a bot: what was sent to it, each whole, as its session is told it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub messages: Vec<String>,
+    /// For a bot: some of what waits is Codealong's, not yours (`Fired::codealong`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub codealong: bool,
 }
 
 /// A watch's latest check.
@@ -554,6 +636,10 @@ pub struct RunRecord {
     /// kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// For a session started to take over the one a schedule kept going: why that one was taken
+    /// over from, noted once the new one shows (`took_over`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends: Option<Ended>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -673,6 +759,16 @@ pub(crate) fn load_in(support: &std::path::Path) -> Result<File> {
     Ok(crate::store::read(&support.join("schedules.json"), WHAT)?.unwrap_or_default())
 }
 
+/// The schedules and the bots, which the scheduler runs as schedules of their own (bots.rs
+/// `schedule`): what it plans and runs from.
+pub fn load_all() -> Result<File> {
+    load_all_in(&support_dir())
+}
+
+pub(crate) fn load_all_in(support: &std::path::Path) -> Result<File> {
+    Ok(crate::bots::with_bots(load_in(support)?, &crate::bots::load_in(support)?))
+}
+
 /// What happened to them. A file that doesn't read is none, and the scheduler won't write over it.
 pub fn load_runs() -> Result<Runs> {
     load_runs_in(&support_dir())
@@ -719,7 +815,7 @@ pub fn new_id() -> String {
 }
 
 /// A run asked for's id.
-fn fired_id() -> String {
+pub(crate) fn fired_id() -> String {
     let id = crate::start::new_session_id();
     format!("f-{}", &id[..8])
 }
@@ -826,6 +922,7 @@ pub fn checked(s: &Schedule, cfg: &Config, at: Option<i64>, zone: &dyn Zone) -> 
     let run = &s.run;
     match run.to {
         To::Session if run.session.trim().is_empty() => return Err("Pick the session it sends to.".into()),
+        To::Bot if run.bot.trim().is_empty() => return Err("Pick the bot it wakes.".into()),
         To::Command if run.command.trim().is_empty() => return Err("Say what command it runs.".into()),
         To::Command => {}
         _ if run.prompt.trim().is_empty() => return Err("Say what it's told.".into()),
@@ -842,6 +939,10 @@ pub fn checked(s: &Schedule, cfg: &Config, at: Option<i64>, zone: &dyn Zone) -> 
     }
     if run.to == To::Thread && !run.fresh_after.trim().is_empty() && duration_ms(&run.fresh_after).is_none() {
         return Err(format!("Couldn't read “{}” as how long its session goes on: write “1d” or “12h”.", run.fresh_after));
+    }
+    // A bot runs on the machine it's on, which another machine's copy would have no bot of.
+    if run.to == To::Bot && s.runs_on.shared() {
+        return Err("A schedule that wakes a bot runs on this machine alone, where its bot is.".into());
     }
     if s.per_day == Some(0) {
         return Err("A limit of no runs a day would never run it; pause it instead.".into());
@@ -969,6 +1070,12 @@ pub fn does_words(s: &Schedule, board: &Board) -> String {
         To::Session => match board.session(run.session.trim()) {
             Some((_, s)) => format!("Sends to “{}”", s.title),
             None => format!("Sends to a session that's gone, so a new one starts {}", place()),
+        },
+        // The board's bots, or the file's where the board was read without them (the command with
+        // no server).
+        To::Bot => match board.bots.iter().find(|b| b.bot.id == run.bot).map(|b| b.bot.name.clone()).or_else(|| crate::bots::load().ok()?.bots.into_iter().find(|b| b.id == run.bot).map(|b| b.name)) {
+            Some(name) => format!("Wakes the bot “{name}”"),
+            None => "Wakes a bot that's gone".to_string(),
         },
         To::Command => {
             let cmd = crate::util::one_line(&run.command, 60);
@@ -1347,7 +1454,7 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
         Op::Fire { id, key, title, text } => {
             let id = found(&load()?, &id)?;
             let key = key.trim().to_string();
-            let asked = Fired { id: fired_id(), schedule: id.clone(), at: now, key: key.clone(), title: title.trim().to_string(), text: text.trim().to_string(), by_hand: false, fresh: false };
+            let asked = Fired { id: fired_id(), schedule: id.clone(), at: now, key: key.clone(), title: title.trim().to_string(), text: text.trim().to_string(), by_hand: false, fresh: false, codealong: false };
             let ran = change_runs(|r| {
                 let ran = !key.is_empty() && (r.of.get(&id).is_some_and(|t| t.seen.contains(&key)) || r.fired.iter().any(|f| f.schedule == id && f.key == key));
                 if !ran {
@@ -1414,8 +1521,19 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
 /// failing the already-committed save because the scheduler (`Note::ClearQueue` and
 /// `deliver_queued`) recovers automatically from the committed schedule state.
 #[allow(clippy::too_many_arguments)]
-fn save_in(support: &std::path::Path, mut schedule: Schedule, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<Schedule> {
+pub(crate) fn save_in(support: &std::path::Path, mut schedule: Schedule, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<Schedule> {
     schedule.name = schedule.name.trim().to_string();
+    // The bot it wakes, by its id, however it was named (`bot:security`, its name).
+    if schedule.run.to == To::Bot {
+        let bots = crate::bots::load_in(support)?;
+        match bots.find(&schedule.run.bot) {
+            Some(b) => schedule.run.bot = b.id.clone(),
+            None if schedule.run.bot.trim().is_empty() => bail!("Pick the bot it wakes."),
+            None => bail!("There's no bot named {}. `codealong bot list` lists them.", schedule.run.bot.trim()),
+        }
+    } else {
+        schedule.run.bot.clear();
+    }
     let (saved, was_existing) = change_in(support, |file| {
         let old = file.schedules.iter().position(|s| !schedule.id.is_empty() && s.id == schedule.id);
         if file.schedules.iter().any(|s| s.id != schedule.id && s.name.eq_ignore_ascii_case(&schedule.name)) {

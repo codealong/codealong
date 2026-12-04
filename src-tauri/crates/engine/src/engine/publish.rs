@@ -260,6 +260,8 @@ impl Engine {
             board.todo_hints = self.jev_todos.hints(&board, &self.todos.todos);
         }
         board.machines = self.machines.clone();
+        // Before the schedules, whose words say the bot each wakes by its name.
+        board.bots = crate::bots::items(&self.bots, &self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.schedules = crate::schedules::items(&self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.schedules.iter_mut().for_each(|i| i.emblem = self.emblems.of_schedule(&i.schedule.id, self.cfg.emblems.kind));
         crate::schedules::orchestrate::mark(&mut board.lanes, &board.schedules);

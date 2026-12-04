@@ -239,6 +239,10 @@ pub fn refused_to_in(board: &Board, archived: &crate::archived::ArchivedIndex, c
 }
 
 pub fn refused_for_session(s: &crate::model::Session, request: &str) -> Option<String> {
+    // A bot's session goes by its bot's rules (bots.rs `refused`).
+    if s.bot.is_some() {
+        return crate::bots::refused_for_session(s, request);
+    }
     let theirs = s.orchestrator.as_ref()?;
     let may = load().ok().and_then(|f| f.schedules.into_iter().find(|sc| sc.id == theirs.schedule)).and_then(|sc| sc.orchestrates).unwrap_or_else(|| Orchestrates::of(theirs.project.as_deref()));
     refused(request, &may)

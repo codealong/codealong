@@ -771,6 +771,9 @@ enum Delivered {
 #[derive(Debug, PartialEq)]
 enum DeliveryPlan {
     Send { target: String, live_or_hosted: bool, notes: Vec<Note> },
+    /// The session is an earlier one of a bot's, gone: the bot takes what its helpers say, as what
+    /// another session sends it (bots.rs), and its session gets it, or a new one starts for it.
+    Bot { bot: String, notes: Vec<Note> },
     Defer(String),
     Skip,
 }
@@ -785,10 +788,14 @@ fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Con
     if board.automation_blocked(&target) {
         return DeliveryPlan::Skip;
     }
-    let Some((lane, s)) = board.session(&target) else {
+    let Some((lane, s)) = board.session(&target).filter(|(_, s)| !s.archived) else {
+        if let Some(bot) = crate::bots::had(board, &target) {
+            let notes: Vec<Note> = job.notes.iter().filter(|n| board.session(&n.helper).is_none_or(|(_, h)| !h.archived && !matches!(n.news, News::Unseen { .. }))).cloned().collect();
+            return if notes.is_empty() { DeliveryPlan::Skip } else { DeliveryPlan::Bot { bot: bot.bot.id.clone(), notes } };
+        }
         return DeliveryPlan::Skip;
     };
-    if lane.device.is_some() || s.archived {
+    if lane.device.is_some() {
         return DeliveryPlan::Skip;
     }
     let (live_or_hosted, mut kept_notes) = if s.live || s.hosted {
@@ -832,6 +839,10 @@ fn deliver(engine: &Handle, job: &Job) -> Result<Delivered, String> {
     match plan {
         DeliveryPlan::Skip => Ok(Delivered::Skipped),
         DeliveryPlan::Defer(copy) => Ok(Delivered::Deferred(copy)),
+        DeliveryPlan::Bot { bot, notes } => {
+            let asked = crate::schedules::Fired { id: crate::schedules::fired_id(), schedule: bot, at: now, title: "Its helpers".into(), text: words(&notes), by_hand: true, codealong: true, ..Default::default() };
+            crate::bots::post(asked).map(|_| Delivered::Sent(None)).map_err(|e| format!("{e:#}"))
+        }
         DeliveryPlan::Send { target, live_or_hosted, notes } => {
             let text = words(&notes);
             if live_or_hosted {
@@ -1991,6 +2002,22 @@ mod tests {
         r2.due(&starts(&[]), &board(vec![boss(Status::Needs), rev(Status::Working, 10, 20)]), NOW);
         assert!(r2.due(&starts(&[]), &board(vec![boss(Status::Needs), rev(Status::Idle, 10, 40)]), NOW + 1_000).is_empty());
         assert!(r2.due(&starts(&[]), &board(vec![boss(Status::Idle), yours(rev(Status::Idle, 10, 40))]), NOW + 2_000).is_empty());
+    }
+
+    #[test]
+    fn what_a_helper_says_to_an_earlier_session_of_a_bots_goes_to_the_bot() {
+        let store = Store::default();
+        let job = Job { session: "claude:claude:old".into(), notes: vec![Note { helper: REV.into(), title: "Review".into(), news: News::Ended }], stopped: false };
+        let mut b = board(vec![rev(Status::Idle, 10, 40)]);
+        assert_eq!(plan_delivery(&store, &b, None, &job, NOW), DeliveryPlan::Skip, "a session that's gone and no bot's");
+        let past = crate::schedules::PastSession { key: "claude:claude:old".into(), n: 1, ..Default::default() };
+        b.bots = vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..crate::bots::Bot::default() }, past: vec![past], ..Default::default() }];
+        assert_eq!(plan_delivery(&store, &b, None, &job, NOW), DeliveryPlan::Bot { bot: "b-1".into(), notes: job.notes.clone() });
+        // What it no longer has to say, it doesn't: archived since.
+        let mut archived = rev(Status::Idle, 10, 40);
+        archived.archived = true;
+        let gone = Board { lanes: vec![crate::fixtures::lane("/r/app", vec![archived])], bots: b.bots.clone(), ..Board::default() };
+        assert_eq!(plan_delivery(&store, &gone, None, &job, NOW), DeliveryPlan::Skip);
     }
 
     #[test]

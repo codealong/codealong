@@ -146,9 +146,12 @@ pub(super) struct ScheduleOptions {
     /// With --thread: start a new session once its session started this long ago (`1d`, `12h`), so it doesn't carry weeks of runs.
     #[arg(long)]
     pub(super) fresh_after: Option<String>,
-    /// Send each run to this session instead of starting one: its key, or `me` for the session running this command.
+    /// Send each run to this session instead of starting one: its key, or `me` for the session running this command. From a bot's session, `me` is its bot, so a follow-up reaches whichever session the bot keeps going then.
     #[arg(long)]
     pub(super) to: Option<String>,
+    /// Wake this bot with each run (`codealong bot list`): its prompt goes to the bot's session, as what this schedule wants of it now, or starts one. The bot's own standing prompt, notes, account and folder are the bot's.
+    #[arg(long, conflicts_with_all = ["to", "thread", "command", "fresh_after", "new_worktree", "account", "model", "effort", "place", "quiet", "notes", "allow_overlap"])]
+    pub(super) to_bot: Option<String>,
     /// The worktree its sessions start in: a path, or `.` (a new schedule's).
     #[arg(long)]
     pub(super) worktree: Option<String>,
@@ -205,7 +208,7 @@ pub(super) struct ScheduleOptions {
 /// One of a choice's values, or an empty one for none: how `schedule edit` takes an --effort or an
 /// --in off, with the values listed in its help as they'd be without it.
 #[derive(Clone)]
-pub(super) struct OrNone(clap::builder::PossibleValuesParser);
+pub(super) struct OrNone(pub(super) clap::builder::PossibleValuesParser);
 
 impl clap::builder::TypedValueParser for OrNone {
     type Value = String;
@@ -653,12 +656,26 @@ fn with_options_in(c: &mut Client, mut s: crate::schedules::Schedule, o: Schedul
         s.run.command = cmd;
         s.run.session.clear();
         s.run.worktree = false;
-    } else if was_to == To::Command && had_prompt && o.to.is_none() && o.thread.is_none() {
+    } else if was_to == To::Command && had_prompt && o.to.is_none() && o.thread.is_none() && o.to_bot.is_none() {
         s.run.to = To::New;
+    }
+    if let Some(bot) = o.to_bot {
+        let found = crate::bots::load()?.find(&bot).cloned().ok_or_else(|| anyhow!("There's no bot named {}. `codealong bot list` lists them.", bot.trim()))?;
+        (s.run.to, s.run.bot) = (To::Bot, found.id);
+        s.run.session.clear();
     }
     match (o.to.as_deref().map(str::trim), o.thread) {
         (Some("me"), _) => match find_me(c)?.0 {
-            Some(me) => (s.run.to, s.run.session) = (To::Session, me),
+            // A bot's session's follow-up goes to its bot, so it reaches the session the bot keeps
+            // going then, not this one once another has taken over from it.
+            Some(me) => match crate::bots::of_session(&crate::bots::load()?, &crate::schedules::load_runs()?, &me) {
+                Some((bot, _)) => {
+                    eprintln!("This session is the bot {}{}'s, so the schedule wakes the bot.", crate::bots::PREFIX, bot.slug);
+                    (s.run.to, s.run.bot) = (To::Bot, bot.id.clone());
+                    s.run.session.clear();
+                }
+                None => (s.run.to, s.run.session) = (To::Session, me),
+            },
             None => bail!("No session runs this command, so there's no `me` to send to. Give a session's key."),
         },
         (Some(key), _) => {
@@ -696,7 +713,7 @@ fn with_options_in(c: &mut Client, mut s: crate::schedules::Schedule, o: Schedul
         let dir = cwd()?;
         s.run.folder = match resolve_worktree_path(c.loaded_board()?, &dir)? {
             Some((_, path)) => path,
-            None if matches!(s.run.to, To::Session | To::Command) => String::new(),
+            None if matches!(s.run.to, To::Session | To::Command | To::Bot) => String::new(),
             None => bail!("{} isn't in a worktree Codealong knows. Give one with --worktree, or --chat for no project.", tilde(&dir)),
         };
     } else if matches!(was_to, To::Session | To::Command) && matches!(s.run.to, To::New | To::Thread) && s.run.folder.is_empty() {

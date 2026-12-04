@@ -133,6 +133,8 @@ pub struct Cause {
     /// Asked to start its session afresh (`Op::Fresh`): a new one takes over now, from its notes,
     /// and the one it kept going is marked done.
     pub fresh: bool,
+    /// For a bot: some of what's sent is Codealong's, not yours (`Fired::codealong`).
+    pub codealong: bool,
 }
 
 /// When this machine first saw a shared schedule's time due, as `(due, at)`, from what it noted
@@ -182,22 +184,22 @@ pub enum Note {
 
 /// What a run came to, to note.
 #[derive(Debug, Clone, Default)]
-struct Done {
-    record: Option<RunRecord>,
+pub(crate) struct Done {
+    pub(crate) record: Option<RunRecord>,
     /// The session it keeps going from now on: Some(None) to forget it.
-    thread: Option<Option<String>>,
+    pub(crate) thread: Option<Option<String>>,
     /// The run waiting on its session: Some(None) once it's gone.
-    queued: Option<Option<Queued>>,
-    seen: Vec<String>,
-    fired: Vec<String>,
-    due: Option<i64>,
+    pub(crate) queued: Option<Option<Queued>>,
+    pub(crate) seen: Vec<String>,
+    pub(crate) fired: Vec<String>,
+    pub(crate) due: Option<i64>,
     /// For a schedule that sends to a session: the session that went on as `thread`.
-    follows: Option<String>,
+    pub(crate) follows: Option<String>,
     /// What waited for a session, going now: counted toward the day as it was taken, not again.
-    delivered: bool,
+    pub(crate) delivered: bool,
     /// A run of a schedule that runs once went: the schedule as the run read it, which it finishes
     /// (`Schedule::finished_at`) unless it was told meanwhile to run otherwise (`finishes`).
-    finished: Option<Schedule>,
+    pub(crate) finished: Option<Schedule>,
 }
 
 static POKE: OnceLock<Mutex<Tx<()>>> = OnceLock::new();
@@ -281,7 +283,7 @@ impl Scheduler {
         }
         self.last_tick = now;
         sync(&board.machines, now);
-        let (Ok(file), Ok(runs), Ok(cfg)) = (load(), load_runs(), crate::config::current()) else { return Vec::new() };
+        let (Ok(file), Ok(runs), Ok(cfg)) = (load_all(), load_runs(), crate::config::current()) else { return Vec::new() };
         let cx = Cx { cfg: &cfg, noticed: &self.noticed, woke_at: self.woke_at };
         let (jobs, notes, noticed) = plan_in(&file, &runs, board, &self.busy, &cx, now, zone);
         for (id, due) in noticed {
@@ -353,7 +355,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
                 // An orchestrator's session that took over (started afresh, or a day on) retires
                 // the one it took over from, now that it's here (`retire` does it for one whose
                 // key came with its start).
-                if s.orchestrates.is_some() {
+                if s.orchestrates.is_some() || s.bot.is_some() {
                     if let Some(old) = runs.of.get(&s.id).and_then(|t| target(board, s, Some(t))).filter(|old| *old != key) {
                         jobs.push(Job::Retire { id: s.id.clone(), key: old, off: false });
                     }
@@ -434,6 +436,10 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
         let fresh: Vec<&&Fired> = go.iter().filter(|f| f.key.is_empty() || !track.seen.contains(&f.key)).collect();
         if !go.is_empty() {
             let (why, said) = match fresh.as_slice() {
+                // A bot's: who each message is from (bots.rs `Op::Send`, a schedule's `post`).
+                [f] if s.bot.is_some() && f.fresh && f.text.is_empty() => ("Started afresh".to_string(), "started afresh".to_string()),
+                [f] if s.bot.is_some() => (crate::util::one_line(&f.title, 80), crate::util::one_line(&f.title, 80)),
+                more if s.bot.is_some() => (format!("{} messages", more.len()), format!("{} messages", more.len())),
                 [] => ("Fired again for what it ran for already".to_string(), String::new()),
                 [f] if f.by_hand => ("Run now".to_string(), "run by hand".to_string()),
                 [f] if !f.title.trim().is_empty() => (format!("Fired: {}", crate::util::one_line(&f.title, 80)), format!("fired for “{}”", crate::util::one_line(&f.title, 80))),
@@ -444,7 +450,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
             if fresh.is_empty() {
                 notes.push(Note::Dropped { fired: go.iter().map(|f| f.id.clone()).collect() });
             } else {
-                jobs.push(Job::Fire { id: s.id.clone(), cause: Cause { why, said, due: None, found, fired: go.iter().map(|f| f.id.clone()).collect(), by_hand: go.iter().any(|f| f.by_hand), by_check: false, fresh: go.iter().any(|f| f.fresh) } });
+                jobs.push(Job::Fire { id: s.id.clone(), cause: Cause { why, said, due: None, found, fired: go.iter().map(|f| f.id.clone()).collect(), by_hand: go.iter().any(|f| f.by_hand), by_check: false, fresh: go.iter().any(|f| f.fresh), codealong: go.iter().any(|f| f.codealong) } });
             }
             continue;
         }
@@ -590,11 +596,11 @@ fn sync(others: &crate::shared::Machines, now: i64) {
         // What's noted of one that went goes once the word it went is forgotten too (`outlived`):
         // those found now alone, each looked for again as it's written, since the schedules file
         // has a lock of its own and a schedule may come back or be saved meanwhile.
-        if let (Ok(file), Ok(runs)) = (load(), load_runs()) {
+        if let (Ok(file), Ok(runs)) = (load_all(), load_runs()) {
             let found = outlived(&runs, &file);
             if !found.is_empty() {
                 let noted = change_runs(|r| {
-                    let now = load().unwrap_or(file);
+                    let now = load_all().unwrap_or(file);
                     let still: std::collections::BTreeSet<String> = found.iter().filter(|id| outlived(r, &now).contains(*id)).cloned().collect();
                     drop_runs(r, &still);
                 });
@@ -685,7 +691,7 @@ pub(super) fn shown(board: &Board, p: &Pending, claimed: &HashSet<String>) -> Op
 /// followed to where it moved. A thread whose session (where it moved to) has been archived, by
 /// Mark as done or `session done`, is over as one that left the board is, and its next run
 /// starts a new one; a session the schedule was told to send to still gets its runs.
-pub(super) fn target(board: &Board, s: &Schedule, track: Option<&Track>) -> Option<String> {
+pub(crate) fn target(board: &Board, s: &Schedule, track: Option<&Track>) -> Option<String> {
     target_in(board, s, track, &crate::origins::current())
 }
 
@@ -695,9 +701,9 @@ fn target_in(board: &Board, s: &Schedule, track: Option<&Track>, origins: &crate
 }
 
 /// `target`, reusing a prebuilt move index (`schedules::items`).
-pub(super) fn target_in_index(board: &Board, s: &Schedule, track: Option<&Track>, moves: &crate::origins::MoveIndex<'_>) -> Option<String> {
+pub(crate) fn target_in_index(board: &Board, s: &Schedule, track: Option<&Track>, moves: &crate::origins::MoveIndex<'_>) -> Option<String> {
     let key = match s.run.to {
-        To::New | To::Command => return None,
+        To::New | To::Command | To::Bot => return None,
         To::Thread => track.and_then(|t| t.thread.clone())?,
         // Once a resume has gone on with it as a copy (a Claude Code background job's), the copy.
         To::Session => {
@@ -706,6 +712,12 @@ pub(super) fn target_in_index(board: &Board, s: &Schedule, track: Option<&Track>
         }
     };
     let key = moves.moved_to(&key, |k| board.session(k).is_some()).unwrap_or(key);
+    // One of a bot's sessions that another has taken over from, sent to by name (a `--to me`
+    // follow-up made before it was a bot's): the bot's session now.
+    let key = match (s.run.to, board.session(&key).filter(|(_, x)| !x.archived)) {
+        (To::Session, None) => crate::bots::had(board, &key).and_then(|b| b.session.clone()).unwrap_or(key),
+        _ => key,
+    };
     let (_, session) = board.session(&key)?;
     (s.run.to != To::Thread || !session.archived).then_some(key)
 }
@@ -731,7 +743,7 @@ fn follow_copy(file: &File, runs: &mut Runs, key: &str, copy: &str, moved: impl 
     for s in &file.schedules {
         let Some(t) = runs.of.get_mut(&s.id) else { continue };
         let goes_to = match s.run.to {
-            To::New | To::Command => continue,
+            To::New | To::Command | To::Bot => continue,
             To::Thread => t.thread.clone(),
             To::Session => {
                 let session = s.run.session.trim();
@@ -783,13 +795,16 @@ fn apply_with(runs: &mut Runs, note: &Note, current: Option<&File>) {
         }
         Note::Shown { id, run_at, key, thread } => {
             let t = runs.of.entry(id.clone()).or_default();
+            let mut ends = None;
             if let Some(r) = t.runs.iter_mut().find(|r| r.at == *run_at && r.pending.is_some()) {
                 r.pending = None;
                 r.session = Some(key.clone());
+                ends = r.ends;
             }
             if !*thread {
                 t.started = Some(key.clone());
             } else if t.thread.as_deref() != Some(key.as_str()) {
+                took_over(t, key, ends, now_ms());
                 t.thread = Some(key.clone());
                 t.thread_since = Some(now_ms());
             }
@@ -852,6 +867,10 @@ fn apply_done(runs: &mut Runs, id: &str, done: Done) {
         t.last_due = Some(t.last_due.map_or(due, |d| d.max(due)));
     }
     if let Some(thread) = done.thread {
+        // A session started to take over, not a copy going on with the one it had.
+        if let (Some(key), Some(r)) = (thread.as_deref(), done.record.as_ref().filter(|r| r.outcome == Outcome::Started)) {
+            took_over(t, key, r.ends, now_ms());
+        }
         t.thread_since = thread.as_ref().map(|_| t.thread_since.filter(|_| t.thread == thread).unwrap_or_else(now_ms));
         t.thread = thread;
         t.follows = done.follows;
@@ -973,10 +992,11 @@ fn went(r: &RunRecord) -> bool {
 }
 
 /// Who a schedule's messages are from: you, for one you made; Codealong, for one an agent made,
-/// whose words aren't yours, and for an orchestrator's.
-fn sender(s: &Schedule) -> Sender {
+/// whose words aren't yours, for an orchestrator's, and for a bot's run with words that aren't
+/// yours among it (`Cause::codealong`).
+pub(crate) fn sender_for(s: &Schedule, codealong: bool) -> Sender {
     // An orchestrator's runs are Codealong's own news, never a prompt of yours.
-    if s.created_by.is_some() || s.orchestrates.is_some() {
+    if codealong || s.created_by.is_some() || s.orchestrates.is_some() {
         Sender::Codealong
     } else {
         Sender::You
@@ -1264,12 +1284,12 @@ fn runs_today(track: &Track, now: i64, zone: &dyn Zone) -> usize {
     track.day.filter(|d| d.day == day_of(now, zone)).map_or(0, |d| d.runs as usize)
 }
 
-fn record(cause: &Cause, outcome: Outcome, said: impl Into<String>, session: Option<String>) -> RunRecord {
-    RunRecord { at: now_ms(), due: cause.due, why: cause.why.clone(), outcome, said: said.into(), session, pending: None, name: None, machine: None }
+pub(crate) fn record(cause: &Cause, outcome: Outcome, said: impl Into<String>, session: Option<String>) -> RunRecord {
+    RunRecord { at: now_ms(), due: cause.due, why: cause.why.clone(), outcome, said: said.into(), session, pending: None, name: None, machine: None, ends: None }
 }
 
 /// A run that didn't go, noted as having been handled.
-fn skipped(cause: &Cause, why: impl Into<String>) -> Option<Done> {
+pub(crate) fn skipped(cause: &Cause, why: impl Into<String>) -> Option<Done> {
     Some(Done { record: Some(record(cause, Outcome::Skipped, why, None)), seen: cause.found.iter().map(|f| f.id.clone()).collect(), fired: cause.fired.clone(), due: cause.due, ..Done::default() })
 }
 
@@ -1277,9 +1297,9 @@ fn skipped(cause: &Cause, why: impl Into<String>) -> Option<Done> {
 /// would put its own words on the same prompt each time. A new session each time that's for one
 /// thing has what that is after it, so two at once read apart. None where it starts in place of a
 /// session the schedule sends to, which went by a name of its own.
-fn run_name(s: &Schedule, cause: &Cause) -> Option<String> {
+pub(crate) fn run_name(s: &Schedule, cause: &Cause) -> Option<String> {
     let name = s.name.trim();
-    if matches!(s.run.to, To::Session | To::Command) || name.is_empty() {
+    if matches!(s.run.to, To::Session | To::Command | To::Bot) || name.is_empty() {
         return None;
     }
     Some(match cause.found.as_slice() {
@@ -1302,6 +1322,9 @@ pub enum Step {
     Resume { key: String, place: Place },
     /// A shell command run directly, with no agent session (`To::Command`).
     Command { command: String, cwd: String },
+    /// What it says goes to a bot (`To::Bot`), whose session takes it once it can, or which starts
+    /// one for it (bots.rs).
+    Bot { bot: String },
     /// It can't go, and why.
     Fail { why: String },
 }
@@ -1317,7 +1340,14 @@ pub fn step(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tr
 fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, prompt: &str, todos: &[&crate::todos::Todo], now: i64, home: &std::path::Path) -> Step {
     let key = match s.run.to {
         To::New => None,
-        To::Thread => target(board, s, Some(track)).filter(|_| !stale(s, track, now)),
+        To::Thread => match target(board, s, Some(track)) {
+            // A bot's session that has gone on long enough is taken over from once its turn has
+            // ended: while it's at work or waiting on you, what's sent to it waits, so nothing it
+            // asked you is put away unanswered.
+            Some(k) if s.bot.is_some() && busy(board, &k) => Some(k),
+            k => k.filter(|_| !stale(s, track, now)),
+        },
+        To::Bot => return Step::Bot { bot: s.run.bot.clone() },
         To::Session => match target(board, s, Some(track)) {
             Some(k) => Some(k),
             None => return in_place_of(board, cfg, s, track, prompt, todos, now, home),
@@ -1379,7 +1409,7 @@ fn in_place(cfg: &crate::config::Config, s: &Schedule, track: &Track, prompt: &s
 
 /// A new session's start for a run: in its folder (a chat of its own without one), on its
 /// account, routing group or Auto as picked now, where it says, else out of sight.
-fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedule, prompt: &str, todos: &[&crate::todos::Todo], now: i64, home: &std::path::Path) -> Step {
+pub(crate) fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedule, prompt: &str, todos: &[&crate::todos::Todo], now: i64, home: &std::path::Path) -> Step {
     let lane_id = if s.run.folder.trim().is_empty() {
         crate::config::chats_dir().to_string_lossy().into_owned()
     } else {
@@ -1411,13 +1441,13 @@ fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedule, prompt: 
 }
 
 fn start_author(s: &Schedule, cause: &Cause) -> Option<crate::acp::QueueAuthor> {
-    crate::acp::QueueAuthor::from_sender(&if cause.by_check { Sender::Elsewhere } else { sender(s) })
+    crate::acp::QueueAuthor::from_sender(&if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) })
 }
 
 /// Does a step: what it came to, and the session it went to (a copy, where its harness copied
 /// the session to go on with it), and the run left waiting.
 #[allow(clippy::too_many_arguments)]
-fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, step: Step, prompt: &str, cause: &Cause, file_ref: Option<&str>, file_path: Option<&str>, support: &std::path::Path, shell_override: Option<&str>) -> (RunRecord, Option<String>, Option<Queued>) {
+pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, step: Step, prompt: &str, cause: &Cause, file_ref: Option<&str>, file_path: Option<&str>, support: &std::path::Path, shell_override: Option<&str>) -> (RunRecord, Option<String>, Option<Queued>) {
     let now = now_ms();
     match step {
         Step::Fail { why } => (record(cause, Outcome::Failed, why, None), None, None),
@@ -1443,12 +1473,13 @@ fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule
             let said = format!("{} is {}: it gets this once its turn ends.", title_of(board, &key), if needs_you { "waiting on you" } else { "at work" });
             (record(cause, Outcome::Queued, said, Some(key.clone())), Some(key), Some(q))
         }
-        Step::Send { key } => match crate::send::send_here(engine, &key, prompt, if cause.by_check { Sender::Elsewhere } else { sender(s) }, false) {
+        Step::Bot { bot } => crate::bots::run::post_from(board, s, &bot, prompt, cause, support),
+        Step::Send { key } => match crate::send::send_here(engine, &key, prompt, if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) }, false) {
             Ok(sent) => (record(cause, Outcome::Sent, sent.message, Some(key.clone())), Some(key), None),
             Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
         },
         Step::Resume { key, place } => {
-            let sender = if cause.by_check { Sender::Elsewhere } else { sender(s) };
+            let sender = if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) };
             let text = if sender == Sender::Codealong { crate::send::by_codealong(prompt) } else { prompt.to_string() };
             match crate::start::resume(board, cfg, &key, &ResumeIn { place, model: None, effort: None }, &text, &sender) {
                 Ok(r) => {
@@ -1485,7 +1516,7 @@ fn fire(engine: &Handle, id: &str, cause: Cause) -> Option<Done> {
 }
 
 fn fire_from(engine: &Handle, id: &str, cause: Cause, support: &std::path::Path, cfg: &crate::config::Config, shell_override: Option<&str>) -> Option<Done> {
-    let (Ok(file), Ok(runs)) = (load_in(support), load_runs_in(support)) else { return None };
+    let (Ok(file), Ok(runs)) = (load_all_in(support), load_runs_in(support)) else { return None };
     let Some(s) = file.schedules.iter().find(|s| s.id == id).cloned() else { return None };
     let track = runs.of.get(id).cloned().unwrap_or_default();
     fire_in(engine, &s, &track, cfg, cause, support, shell_override)
@@ -1495,6 +1526,16 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
     let id = &s.id;
     let board = engine.board();
     let now = now_ms();
+    if s.bot.is_some() {
+        return crate::bots::run::fire(engine, &board, cfg, s, track, cause, support);
+    }
+    if s.run.to == To::Bot {
+        match board.bots.iter().find(|b| b.bot.id == s.run.bot) {
+            None => return Some(Done { record: Some(record(&cause, Outcome::Failed, "The bot it wakes is gone.", None)), fired: cause.fired.clone(), due: cause.due, ..Done::default() }),
+            Some(b) if b.bot.paused && !cause.by_hand => return skipped(&cause, format!("The bot “{}” is paused.", b.bot.name)),
+            Some(_) => {}
+        }
+    }
     // One your machines share: a time another took meanwhile is done with, without a run here; and
     // a day's runs are all of theirs together.
     let one = matches!(s.runs_on, RunsOn::One { .. });
@@ -1566,8 +1607,8 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
 /// before, which is archived: its notes carry what that one knew, and nothing else would take the
 /// old one off your lists, where it would show as a session of yours once the new one is its
 /// orchestrator's.
-fn retire(engine: &Handle, s: &Schedule, before: Option<&str>, rec: &mut RunRecord) {
-    let Some(before) = before.filter(|_| s.orchestrates.is_some() && rec.outcome == Outcome::Started) else { return };
+pub(crate) fn retire(engine: &Handle, s: &Schedule, before: Option<&str>, rec: &mut RunRecord) {
+    let Some(before) = before.filter(|_| (s.orchestrates.is_some() || s.bot.is_some()) && rec.outcome == Outcome::Started) else { return };
     if rec.session.as_deref().is_some_and(|k| k != before) {
         if let Err(why) = mark_done(engine, before) {
             rec.said.push_str(&format!(" The session before it couldn't be marked done, so it's left a session of yours: {why}"));
@@ -1578,23 +1619,23 @@ fn retire(engine: &Handle, s: &Schedule, before: Option<&str>, rec: &mut RunReco
 /// Whether a schedule that keeps a session going has one starting that hasn't shown: its first,
 /// one in place of a session that's gone, or an orchestrator's that takes over from the one it
 /// still has (`thread_after`). A run then would start another.
-fn starting(board: &Board, s: &Schedule, track: &Track) -> bool {
-    matches!(s.run.to, To::Thread | To::Session) && (s.orchestrates.is_some() || target(board, s, Some(track)).is_none()) && track.runs.iter().any(|r| r.pending.is_some())
+pub(crate) fn starting(board: &Board, s: &Schedule, track: &Track) -> bool {
+    matches!(s.run.to, To::Thread | To::Session) && (s.orchestrates.is_some() || s.bot.is_some() || target(board, s, Some(track)).is_none()) && track.runs.iter().any(|r| r.pending.is_some())
 }
 
 /// What a run does to the session a schedule keeps going: the one it went to, or for an
 /// orchestrator whose start failed, or whose session its harness names later (`Note::Shown`),
 /// nothing yet, so the one it had stays its own until one has taken over.
-fn thread_after(s: &Schedule, to: &Option<String>) -> Option<Option<String>> {
+pub(crate) fn thread_after(s: &Schedule, to: &Option<String>) -> Option<Option<String>> {
     match s.run.to {
-        To::New | To::Command => None,
-        _ if s.orchestrates.is_some() && to.is_none() => None,
+        To::New | To::Command | To::Bot => None,
+        _ if (s.orchestrates.is_some() || s.bot.is_some()) && to.is_none() => None,
         _ => Some(to.clone()),
     }
 }
 
 /// Whether a schedule's thread has gone on long enough that the next run starts a new one.
-fn stale(s: &Schedule, track: &Track, now: i64) -> bool {
+pub(crate) fn stale(s: &Schedule, track: &Track, now: i64) -> bool {
     let Some(after) = duration_ms(&s.run.fresh_after) else { return false };
     track.thread_since.is_some_and(|since| now - since >= after)
 }
@@ -1692,7 +1733,7 @@ fn prompt_of(s: &Schedule, said: &[String], files: &[String], todos: &[&crate::t
     parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-fn title_of(board: &Board, key: &str) -> String {
+pub(crate) fn title_of(board: &Board, key: &str) -> String {
     board.session(key).map_or_else(|| key.to_string(), |(_, s)| format!("“{}”", s.title))
 }
 
@@ -1702,13 +1743,16 @@ fn title_of(board: &Board, key: &str) -> String {
 /// now gets them back, to wait on.
 fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
     let back = || Some(Done { queued: Some(Some(q.clone())), ..Done::default() });
-    let (Ok(file), Ok(runs)) = (load(), load_runs()) else { return back() };
+    let (Ok(file), Ok(runs)) = (load_all(), load_runs()) else { return back() };
     let Some(s) = file.schedules.iter().find(|s| s.id == id).cloned() else { return None };
     if s.run.to == To::Command {
         return Some(Done { queued: Some(None), ..Done::default() });
     }
     let track = runs.of.get(id).cloned().unwrap_or_default();
     let Ok(cfg) = crate::config::current() else { return back() };
+    if s.bot.is_some() {
+        return crate::bots::run::deliver(engine, &cfg, &s, &track, q);
+    }
     let board = engine.board();
     let now = now_ms();
     let cause = Cause { why: if q.why.len() == 1 { q.why[0].clone() } else { format!("{} runs that waited", q.why.len()) }, found: q.todos.iter().map(|t| Found { todo: Some(t.clone()), ..Found::default() }).collect(), ..Cause::default() };

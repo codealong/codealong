@@ -552,6 +552,8 @@ struct Engine {
     /// last read, for the Schedules view; the scheduler (schedules/runner.rs) keeps the runs.
     schedules: crate::schedules::File,
     schedule_runs: crate::schedules::Runs,
+    /// The bots (`bots.json`), as last read: the scheduler runs them as schedules of their own.
+    bots: crate::bots::File,
     /// Why one of those files doesn't read, while it doesn't.
     schedules_problem: Option<String>,
     /// Worktrees' preview URLs (`previews.json`) and the servers in their folders.
@@ -725,6 +727,7 @@ impl Engine {
             review_warning: None,
             schedules: crate::schedules::File::default(),
             schedule_runs: crate::schedules::Runs::default(),
+            bots: crate::bots::File::default(),
             schedules_problem: None,
             previews: board::Previews::default(),
             reusable: HashMap::new(),
@@ -914,7 +917,7 @@ impl Engine {
     /// orphans are: a line that tied a session to one may be behind the readers now.
     fn pick_up(&mut self) {
         let unread = self.state_unreadable;
-        self.apply_fs(vec![crate::state::path(), todos::path(), prlinks::path(), autoreview::path(), crate::schedules::path(), crate::schedules::runs_path(), previews::path(), reusable::path()]);
+        self.apply_fs(vec![crate::state::path(), todos::path(), prlinks::path(), autoreview::path(), crate::schedules::path(), crate::schedules::runs_path(), crate::bots::path(), previews::path(), reusable::path()]);
         let scanned = unread && !self.state_unreadable;
         if !self.config_settled || config::read_text().ok().flatten() != self.config_text {
             self.load_config();
@@ -1599,12 +1602,13 @@ impl Engine {
         perf::took(|| "engine tick".into(), t.elapsed());
     }
 
-    /// schedules.json and schedule-runs.json as they are now. One that doesn't read leaves what
-    /// was read before, and says why.
+    /// schedules.json, schedule-runs.json and bots.json as they are now. One that doesn't read
+    /// leaves what was read before, and says why.
     fn load_schedules(&mut self) {
         let file = crate::schedules::load().map(|f| self.schedules = f);
         let runs = crate::schedules::load_runs().map(|r| self.schedule_runs = r);
-        self.schedules_problem = file.and(runs).err().map(crate::util::words);
+        let bots = crate::bots::load().map(|b| self.bots = b);
+        self.schedules_problem = file.and(runs).and(bots).err().map(crate::util::words);
     }
 
     /// reviews.json as autoreview.rs last saved it, for the PRs' cards. One that doesn't read

@@ -255,6 +255,11 @@ pub struct Board {
     /// what they held before. Nothing writes over them meanwhile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedules_problem: Option<String>,
+    /// The bots (bots.rs), with their sessions and what came of what was sent to them, for Sessions,
+    /// Schedules and the quick panel. This machine's own: a bot runs on the machine it's on.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub bots: Vec<crate::bots::Item>,
     /// Your machines that share automations, as their feeds said (shared.rs), for the scheduler:
     /// which of them runs a schedule they share (schedules/machines.rs). Not the windows'.
     #[serde(skip)]
@@ -351,6 +356,7 @@ impl Board {
             repo_settings: self.repo_settings.clone(),
             schedules: Vec::new(),
             schedules_problem: self.schedules_problem.clone(),
+            bots: self.bots.clone(),
             machines: std::sync::Arc::clone(&self.machines),
             shared_schedules: self.shared_schedules.clone(),
             archived_counts: self.archived_counts.clone(),

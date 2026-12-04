@@ -106,6 +106,33 @@ impl Engine {
         sessions
     }
 
+    /// Each bot's sessions marked its own (bots.rs `sessions`): the one it keeps going and those it
+    /// had, followed to where they moved, each with the bot's emoji beside its title, which is the
+    /// bot's whatever its harness's emblem would be.
+    fn with_bots(&self, mut sessions: Vec<Session>) -> Vec<Session> {
+        let by = crate::bots::sessions(&self.bots, &self.schedule_runs);
+        if by.is_empty() {
+            return sessions;
+        }
+        let origins = crate::origins::current();
+        let moves = origins.move_index();
+        let by: HashMap<String, crate::model::SessionBot> = if moves.is_empty() {
+            by
+        } else {
+            let keys: HashSet<&str> = sessions.iter().map(|s| s.key.as_str()).collect();
+            by.into_iter().map(|(k, b)| (moves.moved_to(&k, |m| keys.contains(m)).unwrap_or(k), b)).collect()
+        };
+        for s in &mut sessions {
+            if let Some(b) = by.get(&s.key) {
+                if let Some(emoji) = &b.emoji {
+                    s.emblem = Some(crate::model::Emblem { emoji: Some(emoji.clone()), picture: None, name: b.name.clone() });
+                }
+                s.bot = Some(b.clone());
+            }
+        }
+        sessions
+    }
+
     fn with_insights(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
         let tags = tags::current();
         if !self.cfg.decisions.sessions && tags.sessions.is_empty() {
@@ -178,11 +205,16 @@ impl Engine {
             }
             let parent = store.helper_of(&s.key).and_then(|(p, report)| {
                 let resolved = moves.follow(p, |k| keys.contains(k));
+                // A helper an earlier session of a bot's started works for the bot: for the
+                // session it keeps going now, which it's listed under and reports to.
+                let resolved = crate::bots::successor(&self.bots, &self.schedule_runs, &resolved).filter(|k| keys.contains(k)).unwrap_or(resolved);
                 (resolved != s.key).then_some((resolved, report))
             });
+            // While the bot has no session, its earlier one stands for it: what its helpers say
+            // goes to the bot, which starts one (helpers.rs `plan_delivery`).
             let from_store = board::helper_of(
                 parent.as_ref().map(|(p, r)| (p.as_str(), *r)),
-                |k| keys.contains(k),
+                |k| keys.contains(k) || crate::bots::of_session(&self.bots, &self.schedule_runs, k).is_some(),
                 reviewers.get(s.key.as_str()).copied(),
             );
             if from_store.is_some() {
@@ -480,6 +512,7 @@ impl Engine {
         // An orchestrator's session is known as one before Jev reads it, and quieted after
         // (board.rs `quiet_orchestrator`), so its lane and the board go by what it waits on.
         let sessions = self.with_orchestrators(sessions);
+        let sessions = self.with_bots(sessions);
         let mut sessions = self.with_insights(sessions, now);
         sessions.iter_mut().for_each(board::quiet_orchestrator);
         let sessions = with_runs(sessions, now);
@@ -629,6 +662,31 @@ mod tests {
         );
         let h1 = only_kept.iter().find(|s| s.key == "claude:claude:h1").unwrap();
         assert_eq!(h1.helper.as_ref().and_then(|h| h.parent.as_deref()), Some("claude:claude2:boss"));
+    }
+
+    #[test]
+    fn a_helper_an_earlier_session_of_a_bots_started_is_listed_under_the_one_it_has_now() {
+        use super::*;
+        use crate::model::OriginHow;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        e.bots = crate::bots::File { bots: vec![crate::bots::Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), ..crate::bots::Bot::default() }] };
+        let past = crate::schedules::PastSession { key: "claude:claude:old".into(), n: 1, ..Default::default() };
+        e.schedule_runs.of.insert("b-1".into(), crate::schedules::Track { thread: Some("claude:claude:new".into()), n: 2, was: vec![past], ..Default::default() });
+        let mut store = origins::Store::default();
+        store.sessions.insert("claude:claude:h".into(), origins::Entry { from: "claude:claude:old".into(), how: OriginHow::Started, at: 1, helper: true, report: true, known: true });
+        let sess = |id: &str, archived| Session { archived, ..Session::new(Harness::Claude, "claude", id) };
+        let out = e.apply_origins(vec![sess("old", true), sess("new", false), sess("h", false)], &store);
+        let h = out.iter().find(|s| s.key == "claude:claude:h").unwrap();
+        assert_eq!(h.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:new"));
+        assert!(h.helper.as_ref().is_some_and(|x| x.report));
+        // Its start is still the one that made it, which the windows tell it by.
+        assert_eq!(h.origin.as_ref().map(|o| o.key.as_str()), Some("claude:claude:old"));
+        // While the bot has no session, it stays the earlier one's helper, whose bot takes its news.
+        e.schedule_runs.of.get_mut("b-1").unwrap().thread = None;
+        let out = e.apply_origins(vec![sess("h", false)], &store);
+        let h = out.iter().find(|s| s.key == "claude:claude:h").unwrap();
+        assert_eq!(h.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:old"));
     }
 
     /// A session an agent started and you moved to another account stays that agent's start: a

@@ -5883,6 +5883,46 @@ or a check asked for in two days) keeps its process until then, since only that 
 it; `hygiene` lists it as kept, with when it wakes. `--kill` ends them with their child processes, each checked again first and logged, a
 background job stopped the way Close stops it; it judges nothing when the app doesn't answer.
 
+### Bots
+
+A bot is an agent Codealong keeps going for you under a name of its own: `bot:security`, called
+Security obligations, say. You give it a standing prompt (who it is, what it looks after and how),
+where its sessions start, on what account, and what it may do; Codealong keeps one session of it
+going at a time, gives it a folder for notes it keeps between its sessions, and takes to it what's
+sent to it: by the schedules that wake it, by you, by other sessions and by the helpers it starts.
+`codealong bot add <name> --prompt …` makes one in the worktree you're in (`--worktree`, `--chat`),
+`bot edit` changes it, and `bot list|show|notes|pause|resume|fresh|send|remove` do the rest.
+
+The bot is what lasts; its session doesn't. The first message to it starts one, the rest go to it
+(once its turn ends while it's at work or waiting on you, several in one message, or going on with
+it out of sight when it stopped), and once that session has gone on long enough (a day, for a new
+bot; `--fresh-after`, or empty for never), is started afresh (`bot fresh`), or is marked done, the
+next message starts another. A new session starts from the standing prompt, then is told what it is
+(a bot's session that a later one takes over from), where its notes are (`bots/<id>/notes.md`, to
+read first and keep up to date), the session before it and where that one's conversation is, and the
+helpers still at work for it, then what was sent to it. One waiting on you isn't taken over from
+until you've answered it, however long it has gone on; what comes meanwhile waits for it. The one a
+new session takes over from is marked done once the new one has shown, and the bot keeps the list of
+its earlier sessions, numbered, with why each was taken over from (`bot show`).
+
+A schedule wakes a bot with `--to-bot <bot>` (or "Wakes a bot" in its dialog): its prompt goes to the
+bot's session as what that schedule wants of it now, with Codealong's line saying which schedule it's
+from, and the standing prompt, notes, folder and account stay the bot's, so a bot can have any number
+of them (weekdays at 9, a watch for new advisories, the first of each month). Such a schedule runs on
+the machine the bot is on. A session of a bot's that adds a follow-up for itself (`schedule add --to
+me`) has it wake the bot, so it reaches whichever session the bot keeps going then;
+`session send bot:<slug>` (or `bot send`) writes to it from anywhere, and what's sent to one of its
+earlier sessions goes to the bot instead. A helper a session of the bot's started (`codealong start
+--helper --report`) works for the bot: once another session takes over, it's listed under that one
+and reports to it, and while the bot has none, its report goes to the bot, which starts one. Pausing
+a bot (`bot pause`) has the schedules that wake it skipped; you and other sessions can still write to
+it.
+
+What's sent goes as whose it is: what you send as yours, what a schedule you made sends as yours with
+its line, and what another session, a schedule an agent made or a helper sends as Codealong's. A bot's
+session may start sessions and message others (`--may-start`, `--may-send`, on for a new bot); it never
+merges, reviews or approves a PR, removes a worktree or archives a session, whatever it's told.
+
 ### Coordinating work
 
 An agent can split a piece of work across sessions of its own. Hand a session the work and ask it
@@ -6040,7 +6080,9 @@ instead (or where `[voice] meetings_folder` says), and the meetings you took or 
 noted in `meetings.json`, so one isn't offered twice.
 The schedules are in `schedules.json`, watched the same way, and what happened to each (its runs,
 the session it keeps going, what its watch saw, the runs asked for) in `schedule-runs.json`; each
-schedule's watch and notes (including each orchestrator's notes and cursor) have a folder of their own in `schedules/`.
+schedule's watch and notes (including each orchestrator's notes and cursor) have a folder of their own in `schedules/`. The bots are in `bots.json`, each with a folder of its own in `bots/` for its notes; what's
+happened to each (the session it keeps going, its earlier ones, what waits for it) is in
+`schedule-runs.json` under its id, beside the schedules'.
 Cached GitHub PR data and merged worktree heads live under `github/` (`merged-heads.json`), and
 cached GitHub organization avatars under `org-avatars/`, in the cache folder.
 Attachments are kept by their content: images in `images/`, other files in `files/<hash>/<name>`;

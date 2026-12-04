@@ -506,6 +506,7 @@ export function MainBoardList(p: MainBoardListProps) {
             selectedId={selectedHarness?.key ?? selectedSchedule?.id ?? null}
             selectedSession={scheduleSessionShown?.session.key ?? null}
             sessionTitle={sessionTitle}
+            botName={(id) => board.bots?.find((b) => b.id === id)?.name ?? null}
             sessionsOf={(x) => scheduleSessions(x, allHomes, schedulesAll.has(x.id))}
             placed={(key) => allHomes.get(key) ?? null}
             allShown={schedulesAll}

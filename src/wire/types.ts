@@ -1205,6 +1205,11 @@ schedules?: Array<ScheduleItem>,
  */
 schedulesProblem?: string | null, 
 /**
+ * The bots (bots.rs), with their sessions and what came of what was sent to them, for Sessions,
+ * Schedules and the quick panel. This machine's own: a bot runs on the machine it's on.
+ */
+bots?: Array<BotItem>, 
+/**
  * Count of archived own sessions per project, for displaying Archived section totals while
  * archived sessions stay off `lanes` and load on demand via `archived_sessions`.
  */
@@ -1281,6 +1286,173 @@ export type BoardSort = "hand" | "move" | "latest";
 export type BoardStage = "todo" | "progress" | "validating" | "review" | "ready" | "done";
 
 export type BoardStatus = "needs" | "unread" | "working";
+
+export type Bot = { id: string, 
+/**
+ * What it's named by in a command or a message: `security`, written `bot:security`.
+ */
+slug: string, name: string, 
+/**
+ * The emoji its sessions show beside their titles, which tells them apart at a glance.
+ */
+emoji?: string, 
+/**
+ * Who it is and how it goes about things: what each of its sessions starts from, before what
+ * it's sent. What a schedule that wakes it says is only what that schedule wants of it now.
+ */
+prompt: string, 
+/**
+ * Where its sessions start: a worktree, or a repo's checkout; empty for a chat of its own.
+ */
+folder: string, 
+/**
+ * An account, a routing group, or empty for Auto: picked again at each start.
+ */
+account: string, model?: string | null, effort?: string | null, 
+/**
+ * Where its sessions run; none for out of sight, as a helper starts.
+ */
+place?: Place | null, 
+/**
+ * Once its session started this long ago (`1d`, `12h`), the next message starts another, from
+ * its notes; empty for never.
+ */
+freshAfter: string, 
+/**
+ * Its sessions are quiet: a turn they end is idle rather than Your turn, so it shows only
+ * when it asks you something.
+ */
+quiet: boolean, 
+/**
+ * Nothing wakes it: the schedules that would are skipped. You and other sessions can still
+ * write to it.
+ */
+paused: boolean, 
+/**
+ * What its sessions may do past what every agent may.
+ */
+may: BotMay, createdAt: number, updatedAt: number, 
+/**
+ * The session whose agent made it with `codealong bot add`; none when you did.
+ */
+createdBy?: string | null, };
+
+export type BotItem = { 
+/**
+ * Its session, as the next message would find it (`runner::target`): none before its first,
+ * once it's archived, or while one that takes over is starting.
+ */
+session?: string, 
+/**
+ * Its session's number among its sessions, the first being 1; 0 before its first.
+ */
+n: number, 
+/**
+ * When its session took over.
+ */
+since?: number, 
+/**
+ * A session starting for it hasn't shown yet.
+ */
+starting?: boolean, 
+/**
+ * Messages waiting for its session's turn to end, or to go.
+ */
+waiting: number, 
+/**
+ * The schedules that wake it, by their ids.
+ */
+triggers: Array<string>, 
+/**
+ * When the first of them runs next, for one at times or a watch.
+ */
+nextAt?: number, 
+/**
+ * Its earlier sessions, the latest first.
+ */
+past: Array<SchedulePastSession>, 
+/**
+ * What came of what was sent to it, the latest first.
+ */
+runs: Array<ScheduleRunRecord>, 
+/**
+ * The project of the worktree it starts in, which lists it there.
+ */
+project?: string, 
+/**
+ * The worktree it starts in, by its id.
+ */
+worktree?: string, 
+/**
+ * Why it can't start a session as it is.
+ */
+problem?: string, 
+/**
+ * Its notes file, and when it was last written.
+ */
+notes: string, notesAt?: number, id: string, 
+/**
+ * What it's named by in a command or a message: `security`, written `bot:security`.
+ */
+slug: string, name: string, 
+/**
+ * The emoji its sessions show beside their titles, which tells them apart at a glance.
+ */
+emoji?: string, 
+/**
+ * Who it is and how it goes about things: what each of its sessions starts from, before what
+ * it's sent. What a schedule that wakes it says is only what that schedule wants of it now.
+ */
+prompt: string, 
+/**
+ * Where its sessions start: a worktree, or a repo's checkout; empty for a chat of its own.
+ */
+folder: string, 
+/**
+ * An account, a routing group, or empty for Auto: picked again at each start.
+ */
+account: string, model?: string | null, effort?: string | null, 
+/**
+ * Where its sessions run; none for out of sight, as a helper starts.
+ */
+place?: Place | null, 
+/**
+ * Once its session started this long ago (`1d`, `12h`), the next message starts another, from
+ * its notes; empty for never.
+ */
+freshAfter: string, 
+/**
+ * Its sessions are quiet: a turn they end is idle rather than Your turn, so it shows only
+ * when it asks you something.
+ */
+quiet: boolean, 
+/**
+ * Nothing wakes it: the schedules that would are skipped. You and other sessions can still
+ * write to it.
+ */
+paused: boolean, 
+/**
+ * What its sessions may do past what every agent may.
+ */
+may: BotMay, createdAt: number, updatedAt: number, 
+/**
+ * The session whose agent made it with `codealong bot add`; none when you did.
+ */
+createdBy?: string | null, };
+
+export type BotMay = { 
+/**
+ * Message other sessions (`session send`).
+ */
+send: boolean, 
+/**
+ * Start sessions: helpers, forks, `codealong start`.
+ */
+start: boolean, };
+
+export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, };
+
+export type BotOpResult = Bot | { removed: string, } | ScheduleFired;
 
 export type BrowserKind = "chrome" | "aside";
 
@@ -4479,6 +4651,8 @@ repo: string,
  */
 branch?: string | null, };
 
+export type ScheduleEnded = "stale" | "fresh" | "done" | "gone";
+
 export type ScheduleEvent = "pr-merged" | "checks-failed" | "todo-ready" | "changes";
 
 export type ScheduleFired = { 
@@ -4497,7 +4671,12 @@ byHand: boolean,
 /**
  * Its session is started afresh (`Op::Fresh`).
  */
-fresh?: boolean, };
+fresh?: boolean, 
+/**
+ * For a bot: what's sent is Codealong's, not yours (another session's words, a schedule an
+ * agent made, a helper's report), and goes to its session as such.
+ */
+codealong?: boolean, };
 
 export type ScheduleItem = { 
 /**
@@ -4644,6 +4823,16 @@ export type ScheduleOutcome = "started" | "sent" | "resumed" | "ran" | "queued" 
 
 export type ScheduleOverlap = "skip" | "allow";
 
+export type SchedulePastSession = { key: string, 
+/**
+ * Its number among them, the first being 1.
+ */
+n: number, 
+/**
+ * When it took over, and when another took over from it.
+ */
+from: number, to: number, ended: ScheduleEnded, };
+
 export type SchedulePending = { lane: string, account: string, at: number, };
 
 export type ScheduleQueued = { at: number, 
@@ -4658,7 +4847,15 @@ files: Array<string>,
 /**
  * The todos they're for, which a new session is linked to and told of.
  */
-todos: Array<string>, };
+todos: Array<string>, 
+/**
+ * For a bot: what was sent to it, each whole, as its session is told it.
+ */
+messages?: Array<string>, 
+/**
+ * For a bot: some of what waits is Codealong's, not yours (`Fired::codealong`).
+ */
+codealong?: boolean, };
 
 export type ScheduleRun = { to: ScheduleTo, 
 /**
@@ -4693,7 +4890,11 @@ command?: string,
  * starts a new one, so a session kept going for weeks doesn't carry all of them. Empty
  * for never.
  */
-freshAfter: string, };
+freshAfter: string, 
+/**
+ * For `To::Bot`: the bot it wakes, by its id (bots.rs).
+ */
+bot?: string, };
 
 export type ScheduleRunRecord = { at: number, 
 /**
@@ -4725,13 +4926,18 @@ name?: string,
  * The machine it ran on, when that's another of yours: as the Schedules view shows it, never
  * kept.
  */
-machine?: string, };
+machine?: string, 
+/**
+ * For a session started to take over the one a schedule kept going: why that one was taken
+ * over from, noted once the new one shows (`took_over`).
+ */
+ends?: ScheduleEnded, };
 
 export type ScheduleRunsOn = { "kind": "this" } | { "kind": "one", prefer?: string, } | { "kind": "every" };
 
 export type ScheduleTimes = { words: string, next: Array<number>, problem?: string, };
 
-export type ScheduleTo = "new" | "thread" | "session" | "command";
+export type ScheduleTo = "new" | "thread" | "session" | "command" | "bot";
 
 export type ScheduleWatchMode = "lines" | "value";
 
@@ -5187,6 +5393,13 @@ helper?: Helper | null,
  */
 orchestrator?: Orchestrator | null, 
 /**
+ * The bot whose session it is, now or before (the engine's bots.rs): a bot keeps one session
+ * going at a time, which is listed under it first in Sessions, and its earlier ones are
+ * archived, listed only under the bot. None for every other session, and from Macs before
+ * 2026-12-04.
+ */
+bot?: SessionBot | null, 
+/**
  * A run of its harness that nobody is at: a script or an agent ran it on a prompt and reads
  * what comes back itself (`claude -p`, `codex exec`), often hundreds at a time. A turn it
  * ends is idle rather than Your turn, an error and all; while it doesn't need you it's out
@@ -5224,6 +5437,32 @@ emblem?: Emblem,
 peers?: Array<PeerTalk>, };
 
 export type SessionAt = { lane: Lane, session: Session, apps: AppNames, };
+
+export type SessionBot = { 
+/**
+ * Its id, which the windows change it by.
+ */
+id: string, 
+/**
+ * What it's named by: `security`, written `bot:security`.
+ */
+slug: string, name: string, 
+/**
+ * The emoji its sessions show beside their titles.
+ */
+emoji?: string, 
+/**
+ * This session's number among the bot's sessions, the first being 1.
+ */
+n: number, 
+/**
+ * It's the one the bot keeps going now; an earlier one was taken over from.
+ */
+current?: boolean, 
+/**
+ * The bot is paused: the schedules that wake it are skipped.
+ */
+paused?: boolean, };
 
 export type SessionInsight = { 
 /**
