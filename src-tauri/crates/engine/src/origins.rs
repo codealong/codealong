@@ -84,6 +84,11 @@ pub struct MoveLeg {
     /// Source session `last_activity` (ms) at the moment the conversation left this leg.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_through: Option<i64>,
+    /// Authoritative permission-escalation decision recorded at handover for moving into this leg
+    /// (`Some(true)` = escalated to bypass-permissions, `Some(false)` = safe, `None` = unknown or
+    /// legacy entry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalates: Option<bool>,
 }
 
 /// Ordered legs of one logical conversation moved across accounts, harnesses, or worktrees.
@@ -259,6 +264,13 @@ impl Store {
     /// stamping `seen_through` on the outgoing leg. Works for cross-account, cross-provider,
     /// same-account worktree/resume copies, and move-backs (`A -> B -> A`) without creating cycles.
     pub fn record_move(&mut self, from: &str, to: &str, at: i64, seen_through: Option<i64>) -> bool {
+        self.record_move_with(from, to, at, seen_through, None)
+    }
+
+    /// Like `record_move`, attaching handover's authoritative permission-escalation decision
+    /// (`escalates`) onto the destination leg so delivery never has to guess from an incomplete
+    /// board.
+    pub fn record_move_with(&mut self, from: &str, to: &str, at: i64, seen_through: Option<i64>, escalates: Option<bool>) -> bool {
         if from.is_empty() || to.is_empty() || from == to {
             return false;
         }
@@ -266,13 +278,20 @@ impl Store {
         if let Some(chain) = self.chains.iter_mut().rev().find(|c| {
             c.legs.len() >= 2 && c.legs[c.legs.len() - 2].key == from && c.legs[c.legs.len() - 1].key == to
         }) {
+            let mut updated = false;
             let prev_idx = chain.legs.len() - 2;
             let prev = &mut chain.legs[prev_idx];
             if prev.seen_through.is_none() && seen_through.is_some() {
                 prev.seen_through = seen_through;
-                return true;
+                updated = true;
             }
-            return false;
+            if let Some(last) = chain.legs.last_mut() {
+                if last.escalates.is_none() && escalates.is_some() {
+                    last.escalates = escalates;
+                    updated = true;
+                }
+            }
+            return updated;
         }
         if let Some(chain) = self.chains.iter_mut().rev().find(|c| c.legs.last().is_some_and(|l| l.key == from)) {
             if let Some(last) = chain.legs.last_mut() {
@@ -280,12 +299,12 @@ impl Store {
                     last.seen_through = seen_through;
                 }
             }
-            chain.legs.push(MoveLeg { key: to.to_string(), at, seen_through: None });
+            chain.legs.push(MoveLeg { key: to.to_string(), at, seen_through: None, escalates });
         } else {
             self.chains.push(MoveChain {
                 legs: vec![
-                    MoveLeg { key: from.to_string(), at, seen_through },
-                    MoveLeg { key: to.to_string(), at, seen_through: None },
+                    MoveLeg { key: from.to_string(), at, seen_through, escalates: None },
+                    MoveLeg { key: to.to_string(), at, seen_through: None, escalates },
                 ],
             });
         }
@@ -324,6 +343,32 @@ impl Store {
             .find(|l| l.key != key && exists(&l.key))
             .map(|l| l.key.clone());
         Some(dest)
+    }
+
+    /// Authoritative move lookup for exact-recipient dispatch: checks explicit recorded `chains`
+    /// WITHOUT filtering destinations by board membership (so a newly recorded move is enforced
+    /// immediately even before the board publishes the destination copy), returning `(copy,
+    /// escalates)` where `escalates` combines the recorded handover decisions along the hops after
+    /// `key`. Falls back to legacy fork-move entries filtered by `exists`.
+    pub fn moved_to_recorded(&self, key: &str, exists: impl Fn(&str) -> bool) -> Option<(String, Option<bool>)> {
+        if let Some(chain) = self.latest_chain_for(key) {
+            if let Some(idx) = chain.legs.iter().rposition(|l| l.key == key) {
+                if idx + 1 < chain.legs.len() {
+                    let tail = &chain.legs[idx + 1..];
+                    let dest = tail.last()?.key.clone();
+                    let escalates = if tail.iter().any(|l| l.escalates == Some(true)) {
+                        Some(true)
+                    } else if tail.iter().any(|l| l.escalates.is_none()) {
+                        None
+                    } else {
+                        Some(false)
+                    };
+                    return Some((dest, escalates));
+                }
+                return None;
+            }
+        }
+        self.legacy_moved_to(key, &exists).map(|dest| (dest, None))
     }
 
     /// The session `key` moved to (start.rs `move_to`, handoff.rs): checked against explicit
@@ -725,14 +770,15 @@ pub fn write_handoff(key: &str, from: &str, moved: bool, seen_through: Option<i6
     })
 }
 
-/// Notes an explicit destructive move `from -> to` in `chains` (for same-account worktree moves,
-/// resume copies, or any handover not already recorded by `write_handoff`).
-pub fn record_move(from: &str, to: &str, seen_through: Option<i64>) {
+/// Notes an explicit destructive move `from -> to` in `chains`, persisting handover's
+/// authoritative permission-escalation decision onto the new leg so exact dispatch and outbox
+/// reconciliation share one source of truth.
+pub fn record_move_with_escalation(from: &str, to: &str, seen_through: Option<i64>, escalates: Option<bool>) {
     if from.is_empty() || to.is_empty() || from == to {
         return;
     }
     let now = crate::util::now_ms();
-    if let Err(e) = change(|s| s.record_move(from, to, now, seen_through)) {
+    if let Err(e) = change(|s| s.record_move_with(from, to, now, seen_through, escalates)) {
         eprintln!("Couldn't note move from {from} to {to}: {e:#}");
     }
 }

@@ -102,7 +102,7 @@ pub(crate) enum QuestionDelivery {
     Moved {
         from: String,
         copy: String,
-        escalates: bool,
+        escalation: crate::engine::Escalation,
     },
     /// A blocking prompt or permission arrived during delivery; nothing was sent.
     Waits,
@@ -135,7 +135,7 @@ pub(crate) fn delivery_from_fallback(outcome: crate::outbox::SendOutcome) -> Que
 pub(crate) fn classify_post_escape_send(
     result: anyhow::Result<send::Sent>,
     said: &str,
-    escalates_fn: impl FnOnce(&str, &str) -> bool,
+    escalates_fn: impl FnOnce(&str, &str) -> crate::engine::Escalation,
 ) -> Result<QuestionDelivery, String> {
     let err = match result {
         Ok(sent) => return Ok(delivery_from_sent(sent)),
@@ -144,7 +144,7 @@ pub(crate) fn classify_post_escape_send(
     match crate::outbox::classify_send(Err(err), escalates_fn) {
         crate::outbox::Went::Sent => unreachable!(),
         crate::outbox::Went::Waits => Ok(QuestionDelivery::StillHeld),
-        crate::outbox::Went::Moved { from, copy, escalates } => Ok(QuestionDelivery::Moved { from, copy, escalates }),
+        crate::outbox::Went::Moved { from, copy, escalation } => Ok(QuestionDelivery::Moved { from, copy, escalation }),
         crate::outbox::Went::Uncertain(why) => Ok(QuestionDelivery::Uncertain(send::Sent { uncertain: true, ..send::sent(why) })),
         crate::outbox::Went::Failed(why) => Err(format!("{said} What was sent wasn't delivered: {why}")),
     }
@@ -194,13 +194,14 @@ pub(crate) fn finalize_use_held(
             };
             (resp, true)
         }
-        Ok(QuestionDelivery::Moved { from, copy, escalates }) => {
-            let msg = if escalates {
-                "That session moved to a bypass-permissions copy before the held message was delivered; Codealong did not forward it automatically."
-            } else {
-                "That session moved to another copy before the held message was delivered; Codealong did not forward it to the old copy."
+        Ok(QuestionDelivery::Moved { from, copy, escalation }) => {
+            let msg = match escalation {
+                crate::engine::Escalation::Escalates => {
+                    "That session moved to a bypass-permissions copy before the held message was delivered; Codealong did not forward it automatically."
+                }
+                _ => "That session moved to another copy before the held message was delivered; Codealong did not forward it to the old copy.",
             };
-            let resp = match finish(crate::outbox::ClaimEnd::Moved { from, copy, escalates }) {
+            let resp = match finish(crate::outbox::ClaimEnd::Moved { from, copy, escalation }) {
                 Ok(()) => Err(msg.into()),
                 Err(why) => Err(format!("{msg} (Also couldn't update held-messages.json: {why}.)")),
             };
@@ -285,7 +286,10 @@ fn answer_question_with_message(
             } else {
                 send::send_here(engine, key, raw, sender.clone(), false)
             };
-            let outcome = classify_post_escape_send(res, &said, |from, copy| crate::engine::escalates_permissions(&engine.board(), from, copy))?;
+            let outcome = classify_post_escape_send(res, &said, |from, copy| {
+                let (b, archived) = engine.snapshot();
+                crate::engine::escalates_permissions(&current_cfg, &b, &archived, from, copy)
+            })?;
             if matches!(outcome, QuestionDelivery::StillHeld) {
                 break;
             }

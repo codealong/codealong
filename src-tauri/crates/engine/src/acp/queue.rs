@@ -2214,6 +2214,7 @@ done
             title: "Hosted".into(),
             by: crate::outbox::By::Agent,
             from: Some("claude:other:sender".into()),
+            notify_to: None,
             text: "agent update".into(),
             now: false,
             fyi: false,
@@ -2221,6 +2222,7 @@ done
             failures: 0,
             next_at: 0,
             attempted: true,
+            deferred_to: None,
         };
         assert_eq!(out.hold(h), crate::outbox::Holding::Held);
         out.went("h-uncertain", crate::outbox::Went::Uncertain(format!("{err_fail:#}")), 2_000);

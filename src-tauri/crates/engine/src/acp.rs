@@ -1246,7 +1246,7 @@ fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, au
 
 fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<(HeldPrompt, u64)>, cut_at: Option<i64>, live_only: bool) -> Result<Option<CarriedOn>> {
     in_app()?;
-    retire_if_stale(&a.name);
+    if !live_only { retire_if_stale(&a.name); }
     let (id, cwd, leased, was, was_claimed, was_shown, turn) = loop {
         let sync = lock_turn_sync();
         let begun = {
@@ -1274,7 +1274,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
     notify(Change::Board);
     let _loading = leased.is_none().then(|| Loading(key));
     let ag = match match leased {
-        Some(ag) => Ok(ag),
+        Some(ag) => { if ag.packages_stale() { try_background_upgrade(); } Ok(ag) }
         None => resume_cwd(&cwd, fallback).and_then(|c| agent(a).and_then(|ag| load(&ag, key, &id, &c).map(|_| ag))),
     } {
         Ok(ag) => ag,

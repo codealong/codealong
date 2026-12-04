@@ -725,7 +725,7 @@ fn send_from_opts_with<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
     let (target, note) = if forward_moves {
         resolve_moved_target(origins().borrow(), b.borrow(), session_key, &sender)?
     } else {
-        ensure_not_moved(origins().borrow(), b.borrow(), session_key)?;
+        ensure_not_moved_exact(origins().borrow(), b.borrow(), session_key)?;
         (session_key.to_string(), None)
     };
     if let Some((_, s)) = b.borrow().session(&target) {
@@ -758,16 +758,20 @@ fn send_resolved_opts<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
     now: bool,
     exact_recipient: bool,
 ) -> Result<Sent> {
-    let mut sent = join(key, text.trim(), || {
+    let mut sent = join_with_policy(key, text.trim(), exact_recipient, || {
         at_the_box(key, || {
             let b = board();
-            // Revalidate exact-recipient dispatch AFTER acquiring the session's input box so a
-            // move that completed while waiting on `join` or `at_the_box` never delivers to the
-            // archived source or forwards past a permission-escalating handover.
-            if exact_recipient {
-                ensure_not_moved(origins().borrow(), b.borrow(), key)?;
-            }
-            deliver(engine, b.borrow(), cfg, key, text, &sender, now)
+            // Revalidate exact-recipient dispatch AFTER acquiring the session's input box AND
+            // immediately before any route commits to sending, using authoritative `origins`
+            // chains regardless of delayed board publication.
+            let check_exact = || {
+                if exact_recipient {
+                    ensure_not_moved_exact(origins().borrow(), b.borrow(), key)?;
+                }
+                Ok(())
+            };
+            check_exact()?;
+            deliver_with(engine, b.borrow(), cfg, key, text, &sender, now, &check_exact)
         })
     })?;
     if let Some(note) = note {
@@ -846,7 +850,17 @@ pub(crate) fn resolve_moved_target(origins: &crate::origins::Store, board: &Boar
 /// came from (`origins::current`), and a copy counts while the board has it.
 pub fn ensure_not_moved(origins: &crate::origins::Store, board: &Board, key: &str) -> Result<()> {
     if let Some(copy) = origins.moved_to(key, |k| board.session(k).is_some()) {
-        return Err(SessionMoved { from: key.to_string(), to: copy.clone(), message: moved_words(board, key, &copy) }.into());
+        return Err(SessionMoved { from: key.to_string(), to: copy.clone(), message: moved_words(board, key, &copy), escalates: None }.into());
+    }
+    Ok(())
+}
+
+/// Authoritative move check for exact-recipient dispatch (outbox / `use_held`): enforces recorded
+/// move chains in `origins` immediately without waiting for `copy` to appear on the published
+/// board, carrying handover's authoritative `escalates` verdict on `SessionMoved`.
+pub fn ensure_not_moved_exact(origins: &crate::origins::Store, board: &Board, key: &str) -> Result<()> {
+    if let Some((copy, escalates)) = origins.moved_to_recorded(key, |k| board.session(k).is_some()) {
+        return Err(SessionMoved { from: key.to_string(), to: copy.clone(), message: moved_words(board, key, &copy), escalates }.into());
     }
     Ok(())
 }
@@ -928,6 +942,9 @@ fn way_of(route: &Route, terminal: &dyn Fn(u32) -> Option<&'static str>, resume_
 struct Flight {
     key: String,
     text: String,
+    /// Exact-recipient dispatches (`send_here_exact`) never join an ordinary send's flight so a
+    /// held claim cannot skip exact-recipient move validation by inheriting an ordinary leader.
+    exact: bool,
     outcome: Mutex<Option<std::result::Result<Sent, Unsent>>>,
     landed: Condvar,
     /// How many sends joined it.
@@ -972,14 +989,21 @@ impl Unsent {
 
 /// Runs `send` unless the same text is on its way to the same session already, in which case
 /// it waits for that one and says how it went.
+#[cfg(test)]
 fn join(key: &str, text: &str, send: impl FnOnce() -> Result<Sent>) -> Result<Sent> {
+    join_with_policy(key, text, false, send)
+}
+
+/// Like `join`, isolating flights by exact-recipient policy (`exact`) so an exact-recipient send
+/// never joins an ordinary send's flight and skips exact move validation.
+fn join_with_policy(key: &str, text: &str, exact: bool, send: impl FnOnce() -> Result<Sent>) -> Result<Sent> {
     let lock = || FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
     let (flight, joined) = {
         let mut all = lock();
-        match all.iter().find(|f| f.key == key && f.text == text) {
+        match all.iter().find(|f| f.key == key && f.text == text && f.exact == exact) {
             Some(f) => (f.clone(), true),
             None => {
-                let f = Arc::new(Flight { key: key.to_string(), text: text.to_string(), outcome: Mutex::new(None), landed: Condvar::new(), joined: Default::default() });
+                let f = Arc::new(Flight { key: key.to_string(), text: text.to_string(), exact, outcome: Mutex::new(None), landed: Condvar::new(), joined: Default::default() });
                 all.push(f.clone());
                 (f, false)
             }
@@ -1031,7 +1055,13 @@ enum Tried {
     Passed(Option<String>),
 }
 
+#[cfg(test)]
 fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, session_key: &str, text: &str, sender: &Sender, now: bool) -> Result<Sent> {
+    deliver_with(engine, board, cfg, session_key, text, sender, now, &|| Ok(()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, session_key: &str, text: &str, sender: &Sender, now: bool, check_exact: &dyn Fn() -> Result<()>) -> Result<Sent> {
     let (lane, session) = board.session(session_key).ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
     if text.trim().is_empty() {
         bail!("There's nothing to send.");
@@ -1080,10 +1110,12 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
             }
         };
         if msg.now {
+            check_exact()?;
             if let Some(sent_now) = crate::acp::steer_now(session_key, &expanded, crate::acp::QueueAuthor::from_sender(sender)).map_err(fill_title)? {
                 return Ok(sent_now);
             }
         }
+        check_exact()?;
         return crate::acp::send_as(&account, session_key, &expanded, Some(Path::new(&lane.path)), crate::acp::QueueAuthor::from_sender(sender)).map_err(fill_title);
     }
     // One that isn't running goes on when it's sent something, whichever way it goes (a resume,
@@ -1101,6 +1133,7 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
         let holds = || adapter.would_hold_messages(&ctx, session);
         let out_of_sight = || crate::start::resume_out_of_sight(&account, &crate::util::home());
         if let Some(woken) = wakes(cfg, &origins, |k| board.session(k).is_some(), &msg, session, &routes, holds, out_of_sight)? {
+            check_exact()?;
             return wake(engine, board, cfg, session, woken, &msg);
         }
         routes = agent_routes(session, routes)?;
@@ -1117,7 +1150,10 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
             });
         }
     }
-    let mut out = through(&routes, &session.title, |route, untyped, passes| attempt(engine, route, board, session, &account, cfg, &msg, untyped, passes))?;
+    let mut out = through(&routes, &session.title, |route, untyped, passes| {
+        check_exact()?;
+        attempt(engine, route, board, session, &account, cfg, &msg, untyped, passes)
+    })?;
     if let Some(exhausted) = live_out {
         let note = crate::exhausted::live_send_note(&session.account, &exhausted, now_ts);
         out.message = if out.message.is_empty() { note } else { format!("{} {note}", out.message.trim_end()) };
@@ -1242,6 +1278,8 @@ pub(crate) struct SessionMoved {
     pub(crate) from: String,
     pub(crate) to: String,
     pub(crate) message: String,
+    /// Authoritative handover permission-escalation verdict from `origins::MoveLeg`, when recorded.
+    pub(crate) escalates: Option<bool>,
 }
 
 impl std::fmt::Display for SessionMoved {
@@ -2907,8 +2945,8 @@ mod tests {
         let mut origins = crate::origins::Store::default();
         origins.chains.push(crate::origins::MoveChain {
             legs: vec![
-                crate::origins::MoveLeg { key: old.key.clone(), at: 1, seen_through: None },
-                crate::origins::MoveLeg { key: copy.key.clone(), at: 2, seen_through: None },
+                crate::origins::MoveLeg { key: old.key.clone(), at: 1, seen_through: None, escalates: None },
+                crate::origins::MoveLeg { key: copy.key.clone(), at: 2, seen_through: None, escalates: None },
             ],
         });
 
@@ -2921,17 +2959,20 @@ mod tests {
     }
 
     #[test]
-    fn exact_send_revalidates_move_after_waiting_on_input_box() {
+    fn exact_send_revalidates_move_after_waiting_on_input_box_even_before_copy_is_published() {
         let old = Session { title: "Northwind deploy plan".into(), live: true, status: Status::Idle, ..Session::new(Harness::Claude, "claude", "box-move-old") };
-        let copy = Session { title: "Northwind deploy plan".into(), live: true, hosted: true, status: Status::Idle, ..Session::new(Harness::Claude, "claude2", "box-move-copy") };
-        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![old.clone(), copy.clone()])], ..Board::default() };
+        let copy_key = "claude:claude2:box-move-copy";
+        // Board intentionally omits `copy_key` (delayed board publication after handover).
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![old.clone()])], ..Board::default() };
         let cfg = Config::default();
         let origins = Arc::new(Mutex::new(crate::origins::Store::default()));
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (first_check_tx, first_check_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
-        // Hold `at_the_box(old.key)` on a worker thread so the exact send passes its initial check
-        // (before the move) and blocks waiting for the input box.
+        // Hold `at_the_box(old.key)` on a worker thread so the exact send passes its pre-box check
+        // and blocks waiting on the input box.
         let held_key = old.key.clone();
         let holder = std::thread::spawn(move || {
             at_the_box(&held_key, || {
@@ -2944,11 +2985,18 @@ mod tests {
         let origins_send = origins.clone();
         let board_send = board.clone();
         let old_key = old.key.clone();
+        let calls_send = calls.clone();
         let sender_thread = std::thread::spawn(move || {
             send_from_opts_with(
                 None,
                 || board_send.clone(),
-                || origins_send.lock().unwrap().clone(),
+                || {
+                    let snap = origins_send.lock().unwrap().clone();
+                    if calls_send.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                        first_check_tx.send(()).unwrap();
+                    }
+                    snap
+                },
                 &cfg,
                 &old_key,
                 "Helper note",
@@ -2958,20 +3006,67 @@ mod tests {
             )
         });
 
-        // Give the sender thread time to pass the pre-box check and wait on `at_the_box`.
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        // Complete the move while the input box is held, then release the box.
+        // Deterministically wait until the pre-box origins check has captured the pre-move state,
+        // THEN record the move (without publishing `copy_key` to `board`) and release the box.
+        first_check_rx.recv().unwrap();
         origins.lock().unwrap().chains.push(crate::origins::MoveChain {
             legs: vec![
-                crate::origins::MoveLeg { key: old.key.clone(), at: 1, seen_through: None },
-                crate::origins::MoveLeg { key: copy.key.clone(), at: 2, seen_through: None },
+                crate::origins::MoveLeg { key: old.key.clone(), at: 1, seen_through: None, escalates: None },
+                crate::origins::MoveLeg { key: copy_key.into(), at: 2, seen_through: None, escalates: Some(true) },
             ],
         });
         release_tx.send(()).unwrap();
         holder.join().unwrap();
 
         let err = sender_thread.join().unwrap().unwrap_err();
-        let moved = err.downcast_ref::<SessionMoved>().expect("exact send must recheck move inside at_the_box");
-        assert_eq!((moved.from.as_str(), moved.to.as_str()), (old.key.as_str(), copy.key.as_str()));
+        let moved = err.downcast_ref::<SessionMoved>().expect("exact send must recheck authoritative move inside at_the_box");
+        assert!(calls.load(std::sync::atomic::Ordering::SeqCst) >= 2, "must have exercised the second (in-box) origins check");
+        assert_eq!((moved.from.as_str(), moved.to.as_str(), moved.escalates), (old.key.as_str(), copy_key, Some(true)));
+    }
+
+    #[test]
+    fn exact_send_does_not_join_ordinary_flight_on_same_box() {
+        let key = "claude:claude:flight-policy-isolation";
+        let text = "Same payload";
+        let (leader_in_tx, leader_in_rx) = std::sync::mpsc::channel();
+        let (leader_go_tx, leader_go_rx) = std::sync::mpsc::channel();
+
+        // Ordinary leader (`exact: false`) enters `join_with_policy` and holds `at_the_box`.
+        let leader = std::thread::spawn(move || {
+            join_with_policy(key, text, false, || {
+                at_the_box(key, || {
+                    leader_in_tx.send(()).unwrap();
+                    leader_go_rx.recv().unwrap();
+                    Ok(sent("Ordinary leader succeeded.".into()))
+                })
+            })
+        });
+        leader_in_rx.recv().unwrap();
+
+        // Exact joiner (`exact: true`) for the exact same `(key, text)` must NOT join the ordinary
+        // flight or inherit its `Ok(Sent)`; it must enter its own exact flight and run its own
+        // exact move check once the box is released.
+        let exact_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let exact_ran_inner = exact_ran.clone();
+        let exact_joiner = std::thread::spawn(move || {
+            join_with_policy(key, text, true, || {
+                at_the_box(key, || {
+                    exact_ran_inner.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Err(SessionMoved {
+                        from: key.into(),
+                        to: "claude:bypass:copy".into(),
+                        message: "moved".into(),
+                        escalates: Some(true),
+                    }
+                    .into())
+                })
+            })
+        });
+
+        leader_go_tx.send(()).unwrap();
+        assert_eq!(leader.join().unwrap().unwrap().message, "Ordinary leader succeeded.");
+        let err = exact_joiner.join().unwrap().unwrap_err();
+        assert!(exact_ran.load(std::sync::atomic::Ordering::SeqCst), "exact send must run its own validation instead of joining ordinary flight");
+        assert!(err.is::<SessionMoved>());
     }
 }

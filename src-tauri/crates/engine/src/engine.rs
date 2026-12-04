@@ -413,7 +413,7 @@ mod emblems;
 mod gitruns;
 mod handle;
 mod handover;
-pub(crate) use handover::escalates_permissions;
+pub(crate) use handover::{escalates_permissions, Escalation};
 mod jevasks;
 mod open;
 mod pass;

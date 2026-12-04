@@ -748,14 +748,19 @@ fn with_closing(kept: Vec<Kept>, closing: Vec<Kept>) -> Vec<Kept> {
 
 /// Forgets a kept side conversation belonging to `key`, and stops it if it was closed and is still answering.
 pub fn forget(key: &str, id: &str) -> Result<()> {
-    stop_closing(key, id);
+    forget_with_path(&store_path(), key, id)
+}
+
+fn forget_with_path(path: &Path, key: &str, id: &str) -> Result<()> {
+    let owner = verified_forget_owner(key, id);
+    stop_closing(&owner, id);
     {
         let mut st = state();
-        if st.keeping.get(id).is_some_and(|k| k.key == key) {
+        if st.keeping.get(id).is_some_and(|k| k.key == owner) {
             st.keeping.remove(id);
         }
     }
-    let forgot = forget_at(&store_path(), key, id);
+    let forgot = forget_at_owner(path, key, &owner, id);
     *kept_cache() = None;
     changed();
     forgot
@@ -819,6 +824,10 @@ struct Persist {
     /// Completed session moves (`from -> copy`, chain-compressed) used to reconcile in-flight
     /// `keep_at` writes under the persistence lock.
     moved_to: HashMap<String, String>,
+    /// Specific conversation IDs that actually moved (`id -> set of historical session keys`),
+    /// so `forget(old_key, id)` only redirects to the moved target for conversations that genuinely
+    /// belonged to `old_key` — never a conversation created later on the target session.
+    moved_ids: HashMap<String, std::collections::HashSet<String>>,
 }
 
 fn persist() -> std::sync::MutexGuard<'static, Persist> {
@@ -826,12 +835,28 @@ fn persist() -> std::sync::MutexGuard<'static, Persist> {
     PERSIST.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Resolves the verified current owner for `forget(key, id)`: follows `moved_to[key]` ONLY when
+/// conversation `id` is recorded as having moved from `key`, preventing a stale `forget(A, id_b)`
+/// from deleting a conversation created later on `B`.
+fn verified_forget_owner(key: &str, id: &str) -> String {
+    let p = persist();
+    if p.moved_ids.get(id).is_some_and(|owners| owners.contains(key)) {
+        if let Some(moved) = p.moved_to.get(key) {
+            return moved.clone();
+        }
+    }
+    key.to_string()
+}
+
 /// Keeps it at `path`, resolving any move recorded by `follow` under the persistence lock, unless
 /// it's been forgotten for its session.
 fn keep_at(path: &Path, mut kept: Kept) -> Result<()> {
-    let p = persist();
-    if let Some(moved) = p.moved_to.get(&kept.key) {
-        kept.key = moved.clone();
+    let mut p = persist();
+    if let Some(moved) = p.moved_to.get(&kept.key).cloned() {
+        let owners = p.moved_ids.entry(kept.id.clone()).or_default();
+        owners.insert(kept.key.clone());
+        owners.insert(moved.clone());
+        kept.key = moved;
     }
     if p.forgotten.contains(&(kept.key.clone(), kept.id.clone())) {
         return Ok(());
@@ -839,13 +864,18 @@ fn keep_at(path: &Path, mut kept: Kept) -> Result<()> {
     keep_in(path, kept)
 }
 
-/// Forgets `id` belonging to `key` at `path`, and keeps `(key, id)` forgotten.
+/// Forgets `id` belonging to `key` at `path`, verifying ownership when `key` moved.
+#[cfg(test)]
 fn forget_at(path: &Path, key: &str, id: &str) -> Result<()> {
+    let owner = verified_forget_owner(key, id);
+    forget_at_owner(path, key, &owner, id)
+}
+
+fn forget_at_owner(path: &Path, key: &str, owner: &str, id: &str) -> Result<()> {
     let mut p = persist();
-    let effective = p.moved_to.get(key).cloned().unwrap_or_else(|| key.to_string());
     p.forgotten.insert((key.to_string(), id.to_string()));
-    p.forgotten.insert((effective.clone(), id.to_string()));
-    forget_in(path, &effective, id)
+    p.forgotten.insert((owner.to_string(), id.to_string()));
+    forget_in(path, owner, id)
 }
 
 /// Writes a side conversation in place of what was kept of it, the latest last, and lets the
@@ -884,19 +914,25 @@ fn forget_in(path: &Path, key: &str, id: &str) -> Result<()> {
 }
 
 /// Moves side conversations kept for `from` over to `copy` in `path`. True when any changed.
+#[cfg(test)]
 fn follow_in(path: &Path, from: &str, copy: &str) -> Result<bool> {
+    Ok(!follow_in_ids(path, from, copy)?.is_empty())
+}
+
+/// Like `follow_in`, returning the specific conversation IDs whose key moved from `from` to `copy`.
+fn follow_in_ids(path: &Path, from: &str, copy: &str) -> Result<Vec<String>> {
     if from.is_empty() || copy.is_empty() || from == copy || !path.exists() {
-        return Ok(false);
+        return Ok(Vec::new());
     }
-    let mut moved = false;
+    let mut moved = Vec::new();
     store::change(path, WHAT, |all: &mut Vec<Kept>| {
         for k in all.iter_mut() {
             if k.key == from {
                 k.key = copy.to_string();
-                moved = true;
+                moved.push(k.id.clone());
             }
         }
-        moved
+        !moved.is_empty()
     })?;
     Ok(moved)
 }
@@ -913,6 +949,7 @@ fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) {
         return;
     }
     let mut any = false;
+    let mut moved_ids: Vec<String> = Vec::new();
     {
         let mut st = state();
         let rekey = |o: &mut Open| {
@@ -932,6 +969,7 @@ fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) {
         };
         if !st.open.contains_key(copy) {
             if let Some(mut open) = st.open.remove(from) {
+                moved_ids.push(open.side.id.clone());
                 rekey(&mut open);
                 st.open.insert(copy.to_string(), open);
                 any = true;
@@ -939,12 +977,14 @@ fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) {
         }
         for o in &mut st.closing {
             if o.side.key == from {
+                moved_ids.push(o.side.id.clone());
                 rekey(o);
                 any = true;
             }
         }
         for k in st.keeping.values_mut() {
             if k.key == from {
+                moved_ids.push(k.id.clone());
                 k.key = copy.to_string();
                 any = true;
             }
@@ -963,14 +1003,20 @@ fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) {
             p.forgotten.insert((copy.to_string(), id));
         }
         if let Some(path) = path {
-            match follow_in(path, from, copy) {
-                Ok(true) => {
+            match follow_in_ids(path, from, copy) {
+                Ok(disk_ids) if !disk_ids.is_empty() => {
+                    moved_ids.extend(disk_ids);
                     *kept_cache() = None;
                     any = true;
                 }
-                Ok(false) => {}
+                Ok(_) => {}
                 Err(e) => eprintln!("Couldn't move side conversations from {from} to {copy}: {e:#}"),
             }
+        }
+        for id in moved_ids {
+            let owners = p.moved_ids.entry(id).or_default();
+            owners.insert(from.to_string());
+            owners.insert(copy.to_string());
         }
     }
     if any {
@@ -2272,8 +2318,8 @@ mod tests {
         let mut origins = crate::origins::Store::default();
         origins.chains.push(crate::origins::MoveChain {
             legs: vec![
-                crate::origins::MoveLeg { key: old_key.into(), at: 1, seen_through: None },
-                crate::origins::MoveLeg { key: new_key.into(), at: 2, seen_through: None },
+                crate::origins::MoveLeg { key: old_key.into(), at: 1, seen_through: None, escalates: None },
+                crate::origins::MoveLeg { key: new_key.into(), at: 2, seen_through: None, escalates: None },
             ],
         });
         let (target, _) = crate::send::resolve_moved_target(&origins, &board, old_key, &sender).unwrap();
@@ -2379,6 +2425,51 @@ mod tests {
         assert_eq!(after_stop[0].id, side.id);
 
         close(final_key);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn forget_verifies_conversation_id_ownership_across_session_moves() {
+        let dir = crate::store::test_dir("side-forget-ownership");
+        let path = dir.join("sides.json");
+        let old_key = "claude:one:forget-own-a";
+        let new_key = "claude:two:forget-own-b";
+        let silent = || {
+            Ok((
+                Recipe {
+                    program: crate::procs::posix_tool("sh").into(),
+                    args: vec!["-c".into(), "sleep 30".into()],
+                    env: Vec::new(),
+                    unset: Vec::new(),
+                    dialect: Box::new(Echo),
+                },
+                PathBuf::from("/"),
+                "Forget own".into(),
+            ))
+        };
+
+        // 1. Start a side conversation `id_a` on `old_key`, close it while still answering (moves
+        // to `closing`), then move `old_key -> new_key`. `forget(old_key, id_a)` must verify `id_a`
+        // moved from `old_key` -> `new_key`, stop its running closing copy on `new_key`, and delete
+        // its persisted record on `new_key`.
+        let side_a = ask_with_pending(old_key, "from A", None, None, None, silent).unwrap();
+        close(old_key);
+        assert!(state().closing.iter().any(|o| o.side.id == side_a.id && o.side.key == old_key));
+        keep_at(&path, Kept { id: side_a.id.clone(), key: old_key.into(), title: "A".into(), started_at: 1, last_at: 2, turns: vec![Turn { question: "from A".into(), answer: "ok".into(), done: true, error: None, tool: None, tools: vec![], at: 1 }], answering: false, answered_at: None }).unwrap();
+        follow_with_path(old_key, new_key, Some(&path));
+        assert!(state().closing.iter().any(|o| o.side.id == side_a.id && o.side.key == new_key));
+
+        forget_with_path(&path, old_key, &side_a.id).unwrap();
+        assert!(!state().closing.iter().any(|o| o.side.id == side_a.id), "closing copy on B must be stopped");
+        assert!(past_in(&path, new_key).iter().all(|k| k.id != side_a.id), "moved record on B must be deleted");
+
+        // 2. Create a brand-new conversation `id_b` on `new_key` AFTER `old_key -> new_key`:
+        // `forget(old_key, id_b)` must NOT stop or delete `id_b` because it never belonged to `old_key`.
+        let id_b = "conv-created-on-b";
+        keep_at(&path, Kept { id: id_b.into(), key: new_key.into(), title: "B".into(), started_at: 10, last_at: 20, turns: vec![Turn { question: "on B".into(), answer: "yes".into(), done: true, error: None, tool: None, tools: vec![], at: 10 }], answering: false, answered_at: None }).unwrap();
+        forget_with_path(&path, old_key, id_b).unwrap();
+        assert!(past_in(&path, new_key).iter().any(|k| k.id == id_b), "conversation created on B after move must stay untouched");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
