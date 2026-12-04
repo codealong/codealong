@@ -116,8 +116,8 @@ pub struct FeedMsg {
 /// 30: `SessionInsight::waits_by_jev`; 31: `Session::peers`; 32: `Session::backdrop`, since taken out; 33:
 /// `Session::snoozed_for_room`; 34: `Session::moved_to`; 35: `Session::snoozed_wake` and
 /// `SessionInsight::snooze_for`; 36: `FeedMsg::archived_counts` and `FeedMsg::archived_on_demand`;
-/// 37: `Session::returned_queued`; 38: `FeedMsg::archived_rev`.
-pub const READS: u32 = 39;
+/// 37: `Session::returned_queued`; 38: `FeedMsg::archived_rev`; 39: `Session::held_messages`.
+pub const READS: u32 = 40;
 
 /// What this device knows of a linked device's board, kept up to date by its feeds, and kept on disk
 /// so a device that's asleep still shows as it was when last seen.

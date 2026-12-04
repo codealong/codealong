@@ -95,7 +95,7 @@ fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
 
 impl Held {
     /// The sender it goes as.
-    fn sender(&self) -> Sender {
+    pub(crate) fn sender(&self) -> Sender {
         match self.by {
             By::Agent if self.fyi => Sender::AgentFyi(self.from.clone()),
             By::Agent => Sender::Agent(self.from.clone()),
@@ -283,6 +283,75 @@ impl Outbox {
         changed
     }
 
+    /// How many held messages wait for `key`, excluding ones currently mid-send.
+    pub fn count_for(&self, key: &str) -> u32 {
+        self.held.iter().filter(|h| h.to == key && !self.sending.contains(&h.id)).count() as u32
+    }
+
+    /// The held messages waiting for `key`, in the order they'll go, formatted for `Pending::held`.
+    pub fn for_session(&self, board: &Board, key: &str) -> Vec<codealong_peer::api::HeldMessage> {
+        self.held
+            .iter()
+            .filter(|h| h.to == key && !self.sending.contains(&h.id))
+            .map(|h| {
+                let (from, from_key, from_side) = match h.by {
+                    By::Side => ("Side conversation".to_string(), None, h.from.clone()),
+                    By::Codealong => ("Codealong".to_string(), None, None),
+                    By::Agent => {
+                        let name = h
+                            .from
+                            .as_deref()
+                            .and_then(|k| board.session(k).map(|(_, s)| s.title.trim()))
+                            .filter(|t| !t.is_empty())
+                            .map(String::from)
+                            .unwrap_or_else(|| "Another agent".to_string());
+                        (name, h.from.clone(), None)
+                    }
+                };
+                codealong_peer::api::HeldMessage {
+                    id: h.id.clone(),
+                    from,
+                    from_key,
+                    from_side,
+                    text: h.text.clone(),
+                    at: h.at,
+                }
+            })
+            .collect()
+    }
+
+    /// Removes held message `id` for `key` if it isn't currently mid-send.
+    pub fn discard(&mut self, key: &str, id: &str) -> Option<Held> {
+        if self.sending.contains(id) {
+            return None;
+        }
+        let i = self.held.iter().position(|h| h.to == key && h.id == id)?;
+        Some(self.held.remove(i))
+    }
+
+    /// Claims held message `id` for `key` while it's being delivered as a question answer, marking
+    /// it in `sending` so the background outbox loop won't double-deliver it when the question clears.
+    pub fn claim(&mut self, key: &str, id: &str) -> Option<Held> {
+        if self.sending.contains(id) {
+            return None;
+        }
+        let h = self.held.iter().find(|h| h.to == key && h.id == id)?.clone();
+        self.sending.insert(id.to_string());
+        Some(h)
+    }
+
+    /// Finishes a claimed delivery: clears `sending` and removes the message when `remove` is true.
+    pub fn finish_claim(&mut self, id: &str, remove: bool) -> bool {
+        self.sending.remove(id);
+        if remove {
+            if let Some(i) = self.held.iter().position(|h| h.id == id) {
+                self.held.remove(i);
+                return true;
+            }
+        }
+        false
+    }
+
     /// What to tell the engine once a batch is done, `sent` saying whether any of it went: what
     /// was dropped since it last asked, as a notice, whatever else went, so a drop and a send
     /// in one batch still leave the notice up; with none dropped, a message that went clears one;
@@ -358,6 +427,75 @@ pub fn start(engine: Handle) {
     }
 }
 
+/// Lays the held-message count onto `s` so windows refresh `session_pending` when a held message
+/// arrives or clears for `s`.
+pub fn overlay(s: &mut crate::model::Session) {
+    if !RUNS.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Ok(out) = outbox().lock() {
+        s.held_messages = out.count_for(&s.key);
+    }
+}
+
+/// Held messages currently waiting for `key` in the outbox, for `Pending::held`.
+pub fn held_for(board: &Board, key: &str) -> Vec<codealong_peer::api::HeldMessage> {
+    if !RUNS.load(Ordering::SeqCst) {
+        return Vec::new();
+    }
+    outbox().lock().map(|o| o.for_session(board, key)).unwrap_or_default()
+}
+
+/// Discards held message `id` for `key`, persists `held-messages.json`, and notifies the engine.
+pub fn discard(engine: &Handle, key: &str, id: &str) -> Result<Option<Held>> {
+    if !RUNS.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let removed = {
+        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
+        let removed = out.discard(key, id);
+        if removed.is_some() {
+            if let Err(e) = save(&out) {
+                if let Some(h) = removed {
+                    out.held.push(h);
+                }
+                return Err(e);
+            }
+        }
+        removed
+    };
+    if removed.is_some() {
+        engine.hosted_changed();
+    }
+    Ok(removed)
+}
+
+/// Claims held message `id` for `key` while delivering it as the answer to an open question.
+pub fn claim(key: &str, id: &str) -> Option<Held> {
+    if !RUNS.load(Ordering::SeqCst) {
+        return None;
+    }
+    outbox().lock().unwrap_or_else(|e| e.into_inner()).claim(key, id)
+}
+
+/// Completes a claimed held-message delivery, removing it and persisting on success.
+pub fn finish_claim(engine: &Handle, id: &str, remove: bool) {
+    if !RUNS.load(Ordering::SeqCst) {
+        return;
+    }
+    let removed = {
+        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
+        let removed = out.finish_claim(id, remove);
+        if removed {
+            let _ = save(&out);
+        }
+        removed
+    };
+    if removed {
+        engine.hosted_changed();
+    }
+}
+
 /// Moves any held messages for `from` over to `copy` (`Outbox::follow`) and persists the change.
 pub fn follow(from: &str, copy: &str, escalates_permissions: bool) {
     if !RUNS.load(Ordering::SeqCst) || from.is_empty() || copy.is_empty() || from == copy {
@@ -393,15 +531,21 @@ pub fn send_or_hold(engine: &Handle, key: &str, text: &str, sender: Sender, now:
     let at = crate::util::now_ms();
     let told = sender_told(&by, &from);
     let h = Held { id: next_id(at), to: key.to_string(), title: title.clone(), by, from, text: text.to_string(), now, fyi, at, failures: 0, next_at: 0 };
-    let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
-    let holding = out.hold(h);
-    if holding == Holding::Held {
-        // Kept only in memory, it would be gone after a relaunch with nobody told.
-        if let Err(e) = save(&out) {
-            out.held.pop();
-            anyhow::bail!("{} is waiting on its user to answer a prompt, and Codealong couldn't keep your message to send later ({e:#}), so nothing was sent. Try again once they have.", quoted(&title));
+    let holding = {
+        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
+        let holding = out.hold(h);
+        if holding == Holding::Held {
+            // Kept only in memory, it would be gone after a relaunch with nobody told.
+            if let Err(e) = save(&out) {
+                out.held.pop();
+                anyhow::bail!("{} is waiting on its user to answer a prompt, and Codealong couldn't keep your message to send later ({e:#}), so nothing was sent. Try again once they have.", quoted(&title));
+            }
+            eprintln!("Holding a message for {key} until its user answers the prompt it waits on.");
         }
-        eprintln!("Holding a message for {key} until its user answers the prompt it waits on.");
+        holding
+    };
+    if holding == Holding::Held {
+        engine.hosted_changed();
     }
     Ok(send::sent(held_words(&title, holding, told)?))
 }
@@ -448,6 +592,7 @@ pub(crate) fn send_due_on(outbox_lock: &Mutex<Outbox>, engine: &Handle, board: &
         }
         if out.expire(now) {
             let _ = save(&out);
+            engine.hosted_changed();
         }
         let due = out.due(board, now);
         // What expired is said now when nothing goes, else with how the batch went.
@@ -512,7 +657,15 @@ fn send_now(engine: &Handle, due: Vec<Held>) {
         out.went(&h.id, went, crate::util::now_ms());
         let _ = save(&out);
     }
-    report(engine, &mut outbox().lock().unwrap_or_else(|e| e.into_inner()), sent_any);
+    let changed = {
+        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
+        let had_dropped = !out.dropped.is_empty();
+        report(engine, &mut out, sent_any);
+        sent_any || had_dropped
+    };
+    if changed {
+        engine.hosted_changed();
+    }
 }
 
 #[cfg(test)]
@@ -738,5 +891,49 @@ mod tests {
         assert!(out.held.iter().all(|h| !(h.to == copy && h.by == By::Agent)));
         assert_eq!(out.held.iter().filter(|h| h.to == copy).count(), 2);
         assert!(out.held.iter().any(|h| h.to == FROM && h.by == By::Codealong && h.text.contains("bypass-permissions")));
+    }
+
+    #[test]
+    fn held_messages_list_discard_and_claim_prevent_double_delivery() {
+        let mut out = Outbox::default();
+        let helper = Session { title: "Security review".into(), ..session(FROM, Status::Idle) };
+        let b = board(vec![session(TO, Status::Needs), helper]);
+        assert_eq!(out.hold(held("Use rationale only", NOW)), Holding::Held);
+        assert_eq!(out.hold(Held { id: "side-1".into(), by: By::Side, from: Some("s-42".into()), ..held("Side note", NOW + 1) }), Holding::Held);
+        assert_eq!(out.hold(Held { id: "ca-1".into(), by: By::Codealong, from: None, ..held("Notice", NOW + 2) }), Holding::Held);
+
+        assert_eq!(out.count_for(TO), 3);
+        let listed = out.for_session(&b, TO);
+        assert_eq!(listed.len(), 3);
+        assert_eq!((listed[0].from.as_str(), listed[0].from_key.as_deref(), listed[0].from_side.as_deref()), ("Security review", Some(FROM), None));
+        assert_eq!((listed[1].from.as_str(), listed[1].from_key.as_deref(), listed[1].from_side.as_deref()), ("Side conversation", None, Some("s-42")));
+        assert_eq!((listed[2].from.as_str(), listed[2].from_key.as_deref(), listed[2].from_side.as_deref()), ("Codealong", None, None));
+
+        // Claiming marks it in `sending`, hiding it from `count_for`, `for_session`, `due`, and `discard`.
+        let first_id = listed[0].id.clone();
+        let claimed = out.claim(TO, &first_id).unwrap();
+        assert_eq!(claimed.text, "Use rationale only");
+        assert_eq!(out.count_for(TO), 2);
+        assert!(out.for_session(&b, TO).iter().all(|m| m.id != first_id));
+        assert!(out.discard(TO, &first_id).is_none());
+        let idle = board(vec![session(TO, Status::Idle)]);
+        assert!(out.due(&idle, NOW + 60_000).is_empty(), "claimed message blocks later ones from racing ahead");
+
+        // Releasing a failed claim restores it so nothing is lost.
+        assert!(!out.finish_claim(&first_id, false));
+        assert_eq!(out.count_for(TO), 3);
+
+        // Claiming and finishing with `remove: true` removes it cleanly.
+        assert!(out.claim(TO, &first_id).is_some());
+        assert!(out.finish_claim(&first_id, true));
+        assert_eq!(out.count_for(TO), 2);
+        assert!(out.for_session(&b, TO).iter().all(|m| m.id != first_id));
+
+        // Discarding removes an unclaimed message and ignores wrong session/id.
+        assert!(out.discard("other", "side-1").is_none());
+        assert!(out.discard(TO, "missing").is_none());
+        let removed = out.discard(TO, "side-1").unwrap();
+        assert_eq!(removed.text, "Side note");
+        assert_eq!(out.count_for(TO), 1);
     }
 }

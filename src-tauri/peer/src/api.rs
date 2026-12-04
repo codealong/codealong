@@ -77,6 +77,13 @@ pub const SESSION_STEER: &str = "session-steer";
 /// in the Codex app does; answering `Unqueued`. Macs before 2026-10-29 refuse it as a request
 /// they don't know.
 pub const SESSION_UNQUEUE: &str = "session-unqueue";
+/// Discards a message held in Codealong's outbox (`id`, one of `Pending::held`) while a session
+/// waits on its user to answer a prompt, so it isn't sent once the prompt is answered.
+pub const SESSION_DISCARD_HELD: &str = "session-discard-held";
+/// Answers a session's open question (`pending_id`) with a message held in Codealong's outbox
+/// (`held_id`, one of `Pending::held`), atomically clearing it from the outbox so it isn't sent
+/// a second time once the question resolves.
+pub const SESSION_USE_HELD: &str = "session-use-held";
 /// Acknowledges that a window saved the listed `Session::returned_queued` message ids to the
 /// session's reply box draft, so the server may drop those ids from `Hosted::returned` and
 /// `hosted.json`.
@@ -298,6 +305,27 @@ pub mod params {
         #[serde(skip_serializing_if = "String::is_empty")]
         pub key: String,
         pub id: String,
+    }
+
+    /// `session-discard-held`: discards a held outbox message (`id`, one of `Pending::held`).
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    pub struct DiscardHeld {
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub key: String,
+        pub id: String,
+    }
+
+    /// `session-use-held`: answers the pending question (`pending_id`) with the held outbox
+    /// message (`held_id`, one of `Pending::held`).
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    #[serde(rename_all = "camelCase")]
+    pub struct UseHeld {
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub key: String,
+        pub pending_id: String,
+        pub held_id: String,
     }
 
     /// `session-ack-returned`: the returned queued message ids already saved into the reply box.
@@ -747,7 +775,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 56] = [
+pub const REQUESTS: [(&str, Reach); 58] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_PENDING, Reach::Read),
@@ -786,6 +814,8 @@ pub const REQUESTS: [(&str, Reach); 56] = [
     (SESSION_CANCEL, Reach::Control),
     (SESSION_STEER, Reach::Control),
     (SESSION_UNQUEUE, Reach::Control),
+    (SESSION_DISCARD_HELD, Reach::Control),
+    (SESSION_USE_HELD, Reach::Control),
     (SESSION_ACK_RETURNED, Reach::Control),
     // It ends a process an agent started, which the agent is then told of.
     (SESSION_TASK_STOP, Reach::Control),
@@ -1006,6 +1036,33 @@ pub struct Pending {
     /// don't know it show it as a call to allow, which comes to the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_to: Option<MoveAsk>,
+    /// Messages from other sessions or this session's side conversation held by Codealong's outbox
+    /// while this session waits on you to answer a prompt (`outbox.rs`): shown on the pending card
+    /// so you know they're waiting, can discard one, or (on a question) use one as the answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<HeldMessage>,
+}
+
+/// A message held by Codealong's outbox while its target session waits on its user to answer a
+/// prompt (`Pending::held`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct HeldMessage {
+    pub id: String,
+    /// Who sent it: `"Side conversation"`, the sending session's title, `"Codealong"`, or
+    /// `"Another agent"` when no session was named.
+    pub from: String,
+    /// The sending session's key on its Mac, when an agent session sent it (`SessionLink`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_key: Option<String>,
+    /// The side conversation's record id, when the session's side conversation sent it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_side: Option<String>,
+    /// What it says.
+    pub text: String,
+    /// When it was sent (epoch ms).
+    pub at: i64,
 }
 
 /// Where a session's agent asks to move it (`Pending::move_to`).

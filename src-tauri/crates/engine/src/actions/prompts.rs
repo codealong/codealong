@@ -22,19 +22,182 @@ pub(super) fn pending(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(pending_of(engine, c.session()?)?)
 }
 
-/// What the session `key` waits on you for: a terminal run, a move confirmation, or its harness.
+/// What the session `key` waits on you for: a terminal run, a move confirmation, or its harness,
+/// with any messages held by Codealong's outbox (`Pending::held`) attached.
 pub(super) fn pending_of(engine: &Handle, key: &str) -> Result<Option<api::Pending>, String> {
-    if let Some(asked) = crate::terminal::of_session(key) {
+    let mut pending = if let Some(asked) = crate::terminal::of_session(key) {
         let terminal = engine.read(|b| crate::launch::terminal_name(&b.apps.terminal_id));
-        return Ok(Some(crate::terminal::pending(&asked, &terminal)));
+        Some(crate::terminal::pending(&asked, &terminal))
+    } else if let Some(asked) = crate::agentmove::pending_for(key) {
+        Some(asked)
+    } else if acp::hosts(key) {
+        aside::hosted_pending(engine, key)?
+    } else {
+        let (cfg, board) = (cfg()?, engine.board());
+        let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+        harness::adapter(s.harness).pending(&harness::Ctx { account: &account }, s)
+    };
+    if let Some(p) = &mut pending {
+        p.held = crate::outbox::held_for(&engine.board(), key);
     }
-    if let Some(asked) = crate::agentmove::pending_for(key) { return Ok(Some(asked)); }
+    Ok(pending)
+}
+
+/// Whether `p` is an open agent question that a message can resolve in place (an `AskUserQuestion`
+/// or ACP form elicitation) — never a tool permission, plan approval, held peer message, terminal
+/// run ask, move ask, exit worktree prompt, harness dialog, or unanswerable prompt.
+pub(crate) fn is_answerable_question(p: &api::Pending) -> bool {
+    !p.questions.is_empty()
+        && p.cannot.is_none()
+        && !p.exiting
+        && !p.dialog
+        && p.terminal.is_none()
+        && p.move_to.is_none()
+        && !p.plan
+        && !p.message
+}
+
+/// Resolves the open question `pending_id` on session `key` using a message (`formatted` carries
+/// its sender byline for `deny_saying` / `answer_saying`; `raw` is the un-bylined text for
+/// `send_here` when the harness has to decline first and receive a follow-up send).
+fn answer_question_with_message(engine: &Handle, c: &Call, key: &str, pending_id: &str, raw: &str, formatted: &str, sender: send::Sender) -> Result<String, String> {
     if acp::hosts(key) {
-        return aside::hosted_pending(engine, key);
+        if let Some(said) = acp::answer_saying(key, pending_id, formatted).map_err(words)? {
+            return Ok(said);
+        }
+        let said = noting_deny(engine, c, key, false, || acp::answer(key, pending_id, api::Answer::Deny)).map_err(words)?;
+        let (cfg, board) = (cfg()?, engine.board());
+        let (lane, s) = board.session(key).ok_or_else(|| "Codealong doesn't list that session.".to_string())?;
+        let account = harness::account_of(&cfg, s).ok_or_else(|| format!("There's no account named {} in config.toml.", s.account))?;
+        let sent = acp::send_as(&account, key, formatted, Some(std::path::Path::new(&lane.path)), acp::QueueAuthor::from_sender(&sender))
+            .map_err(|e| format!("{said} What you sent wasn't delivered: {}", words(e)))?;
+        return Ok(sent.message);
     }
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    Ok(harness::adapter(s.harness).pending(&harness::Ctx { account: &account }, s))
+    let ctx = harness::Ctx { account: &account };
+    let adapter = harness::adapter(s.harness);
+    if let Some(said) = adapter.deny_saying(&ctx, s, pending_id, formatted).map_err(words)? {
+        return Ok(said);
+    }
+    let stops_it = adapter.deny_stops(pending_id);
+    let said = noting_deny(engine, c, key, stops_it, || adapter.answer(&ctx, s, pending_id, api::Answer::Deny)).map_err(words)?;
+    let until = std::time::Instant::now() + ANSWERED_WAIT;
+    while std::time::Instant::now() <= until {
+        let current_cfg = super::cfg()?;
+        let board = engine.board();
+        let (s, _) = harness::find(&board, &current_cfg, key).map_err(words)?;
+        if !send::waits_on_you(s) {
+            let sent = send::send_here(engine, key, raw, sender, false).map_err(|e| format!("{said} What was sent wasn't delivered: {}", words(e)))?;
+            return Ok(sent.message);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // If the harness still hasn't cleared its waiting flag after Escape, fall back to the outbox
+    // so the message is delivered as soon as the board notices rather than dropped.
+    let sent = crate::outbox::send_or_hold(engine, key, raw, sender, false).map_err(|e| format!("{said} What was sent wasn't delivered: {}", words(e)))?;
+    Ok(sent.message)
+}
+
+/// If `sender` is the session's own side conversation (`Sender::Side`) and the target session is
+/// currently blocked on an answerable question (`is_answerable_question`), resolves that question
+/// directly with the side conversation's message instead of holding it in the outbox (or queueing
+/// it behind a blocked hosted ACP turn). Returns `Ok(None)` for any other state (including tool
+/// approvals, plans, held messages, exit/harness dialogs, or non-waiting sessions) so the caller
+/// falls through to normal `send_or_hold`.
+fn try_answer_question_from_side(engine: &Handle, c: &Call, key: &str, text: &str, sender: &send::Sender) -> Result<Option<send::Sent>, String> {
+    let cfg = cfg()?;
+    let board = engine.board();
+    let origins = crate::origins::current();
+    answer_question_from_side_with(
+        &board,
+        &cfg,
+        &origins,
+        key,
+        text,
+        sender,
+        |target, s| {
+            if acp::hosts(target) {
+                Ok(acp::pending(target))
+            } else if send::waits_on_you(s) {
+                pending_of(engine, target)
+            } else {
+                Ok(None)
+            }
+        },
+        |target, pending_id, raw, formatted, sender| answer_question_with_message(engine, c, target, pending_id, raw, formatted, sender),
+    )
+}
+
+pub(crate) fn answer_question_from_side_with(
+    board: &crate::model::Board,
+    cfg: &config::Config,
+    origins: &crate::origins::Store,
+    key: &str,
+    text: &str,
+    sender: &send::Sender,
+    read_pending: impl FnOnce(&str, &crate::model::Session) -> Result<Option<api::Pending>, String>,
+    deliver: impl FnOnce(&str, &str, &str, &str, send::Sender) -> Result<String, String>,
+) -> Result<Option<send::Sent>, String> {
+    if !matches!(sender, send::Sender::Side(_)) {
+        return Ok(None);
+    }
+    let (target, move_note) = send::resolve_moved_target(origins, board, key, sender).map_err(words)?;
+    let Some((_, s)) = board.session(&target) else {
+        return Ok(None);
+    };
+    send::ensure_not_flagged(cfg, s, sender).map_err(words)?;
+    let Some(p) = read_pending(&target, s)?.filter(is_answerable_question) else {
+        return Ok(None);
+    };
+    let formatted = send::format_for_question(board, text, sender);
+    let _ = deliver(&target, &p.id, text, &formatted, sender.clone())?;
+    let mut msg = format!("Sent to {}, answering its open question.", send::quoted(&s.title));
+    if let Some(note) = move_note {
+        msg.push_str(&note);
+    }
+    Ok(Some(send::sent(msg)))
+}
+
+/// Discards a message held in Codealong's outbox for `key` (`api::SESSION_DISCARD_HELD`).
+pub(super) fn discard_held(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    let p: params::DiscardHeld = c.read()?;
+    match crate::outbox::discard(engine, key, &p.id).map_err(words)? {
+        Some(_) => Ok(json!("Discarded the held message.")),
+        None => Ok(json!("That held message is already gone.")),
+    }
+}
+
+/// Answers an open question (`pending_id`) on `key` with a message held in Codealong's outbox
+/// (`held_id`), atomically removing it from the outbox so it isn't sent twice (`api::SESSION_USE_HELD`).
+pub(super) fn use_held(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    let p: params::UseHeld = c.read()?;
+    let pending = pending_of(engine, key)?;
+    let Some(pending) = pending.filter(|q| q.id == p.pending_id) else {
+        return Err("It isn't waiting on that question any more.".into());
+    };
+    if !is_answerable_question(&pending) {
+        return Err("That prompt isn't a question that can be answered with a held message.".into());
+    }
+    let Some(held) = crate::outbox::claim(key, &p.held_id) else {
+        return Err("That held message was already sent or discarded.".into());
+    };
+    let sender = held.sender();
+    let formatted = send::format_for_question(&engine.board(), &held.text, &sender);
+    match answer_question_with_message(engine, c, key, &p.pending_id, &held.text, &formatted, sender) {
+        Ok(_) => {
+            crate::outbox::finish_claim(engine, &p.held_id, true);
+            forget_suggested(engine, c.from, key);
+            note_talking(engine, c, key);
+            Ok(json!("Answered with the held message."))
+        }
+        Err(e) => {
+            crate::outbox::finish_claim(engine, &p.held_id, false);
+            Err(e)
+        }
+    }
 }
 
 /// How a message sent to it would reach it (send.rs `way_in`).
@@ -305,6 +468,10 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
     let from_agent = sender.agent_key().map(str::to_string);
     // One of the replies suggested for it, sent as it was written.
     let suggested = matches!(c.from, From::Here | From::Phone) && engine.read(|b| b.session(key).and_then(|(_, s)| s.suggestions.as_ref()).is_some_and(|sg| sg.replies.iter().any(|r| r.trim() == p.text.trim())));
+    if let Some(sent) = try_answer_question_from_side(engine, c, key, &p.text, &sender)? {
+        note_talking(engine, c, key);
+        return to_value(sent);
+    }
     let mut sent = crate::outbox::send_or_hold(engine, key, &p.text, sender, p.now).map_err(words)?;
     if let Some(from_key) = from_agent.as_deref() {
         if let Some(warning) = crate::chatter::record_and_warn(&engine.board(), from_key, key) {

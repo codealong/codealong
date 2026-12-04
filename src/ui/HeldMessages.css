@@ -1,0 +1,68 @@
+/* Messages held in Codealong's outbox while a session waits on you (HeldMessages.tsx): shown
+   inside the pending approval or question card so they're visible before you respond, and on a
+   question can be used as the answer in one click. */
+.ca-held {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.ca-held-item {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 6px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.ca-held-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--ink-2);
+  font: var(--type-caption);
+}
+.ca-held-head > .ca-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-held-from {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-held-who {
+  color: var(--ink);
+  font: var(--type-caption-heading);
+}
+.ca-held-at {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-held-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  margin-left: auto;
+}
+.ca-held-discard {
+  padding-inline: var(--space-1);
+}
+.ca-held-body {
+  max-height: 76px;
+  overflow-y: auto;
+  min-width: 0;
+}
+.ca-held-text {
+  color: var(--ink);
+  font: var(--type-meta);
+}
+.ca-held-text > :first-child {
+  margin-top: 0;
+}
+.ca-held-text > :last-child {
+  margin-bottom: 0;
+}

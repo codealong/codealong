@@ -2370,6 +2370,29 @@ script: string,
  */
 heldAt: number, };
 
+export type HeldMessage = { id: string, 
+/**
+ * Who sent it: `"Side conversation"`, the sending session's title, `"Codealong"`, or
+ * `"Another agent"` when no session was named.
+ */
+from: string, 
+/**
+ * The sending session's key on its Mac, when an agent session sent it (`SessionLink`).
+ */
+fromKey?: string | null, 
+/**
+ * The side conversation's record id, when the session's side conversation sent it.
+ */
+fromSide?: string | null, 
+/**
+ * What it says.
+ */
+text: string, 
+/**
+ * When it was sent (epoch ms).
+ */
+at: number, };
+
 export type Helper = { 
 /**
  * The session whose agent started it, by its key: the one its origin names.
@@ -3466,7 +3489,13 @@ dialog?: boolean,
  * account. Only you allow it: at its Mac or from a phone, not from another Mac. Devices that
  * don't know it show it as a call to allow, which comes to the same.
  */
-moveTo?: MoveAsk | null, };
+moveTo?: MoveAsk | null, 
+/**
+ * Messages from other sessions or this session's side conversation held by Codealong's outbox
+ * while this session waits on you to answer a prompt (`outbox.rs`): shown on the pending card
+ * so you know they're waiting, can discard one, or (on a question) use one as the answer.
+ */
+held?: Array<HeldMessage>, };
 
 export type PendingStart = { 
 /**
@@ -4945,6 +4974,12 @@ queued?: Array<QueuedMessage>,
  * nothing the user queued is silently discarded. Empty once the next turn begins.
  */
 returnedQueued?: Array<QueuedMessage>, 
+/**
+ * How many messages Codealong's outbox holds while this session waits on you to answer a
+ * prompt (outbox.rs): a window refreshes `session_pending` when this changes so held messages
+ * appear on the pending card without sending their text on every board.
+ */
+heldMessages?: number, 
 /**
  * How its turn ended, as Jev read it (insights.rs, when `[decisions] sessions` is on) or as an
  * agent tagged it (`codealong session tag`, tags.rs): `by` names the agent's session.

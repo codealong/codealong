@@ -142,7 +142,7 @@ fn others() -> Vec<Pair> {
             RoutingCfg, RoutingGroupCfg, SessionsCfg, SoundsCfg, VoiceCfg
         ),
         of!(
-            codealong_peer::api: FormField, GroupMember, ModeSwitched, MoveAsk, Pending, Question, ResumeIn, Route, RoutingGroup, Sent, Side, SideKept, SideTurn, StartAccount, StartOptions, StartSpec, Started, Unqueued
+            codealong_peer::api: FormField, GroupMember, HeldMessage, ModeSwitched, MoveAsk, Pending, Question, ResumeIn, Route, RoutingGroup, Sent, Side, SideKept, SideTurn, StartAccount, StartOptions, StartSpec, Started, Unqueued
         ),
         of!(codealong_peer::pr: CommitText, MergeBox, Turn),
         of!(codealong_peer::glance: Glance),

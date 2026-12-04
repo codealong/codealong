@@ -336,6 +336,20 @@ export async function sessionAnswer(key: string, id: string, answer: 'allow' | '
   return serverCall('session_answer', { key, id, answer, answers: (answers ?? null) as never, message: message ?? null });
 }
 
+/** Discards a message held in Codealong's outbox (`id`, one of `Pending.held`) while a session
+ *  waits on you to answer a prompt. */
+export async function sessionDiscardHeld(key: string, id: string): Promise<string> {
+  if (!inTauri) throw new Error('Discarding a held message needs the app.');
+  return serverCall('session_discard_held', { key, id });
+}
+
+/** Answers an open question (`pendingId`) with a message held in Codealong's outbox (`heldId`),
+ *  atomically clearing it from the outbox so it isn't sent twice. */
+export async function sessionUseHeld(key: string, pendingId: string, heldId: string): Promise<string> {
+  if (!inTauri) throw new Error('Answering with a held message needs the app.');
+  return serverCall('session_use_held', { key, pendingId, heldId });
+}
+
 /** Replies as sessions write them, ahead of their records: from sessions Codealong runs, and
  *  from Claude Code sessions whose plugin hands their replies over. */
 export function onHostedStream(cb: (s: HostedStream) => void): () => void {

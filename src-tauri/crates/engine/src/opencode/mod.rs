@@ -1409,7 +1409,7 @@ impl crate::harness::Adapter for OpenCode {
     fn pending(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<crate::harness::Pending> {
         let svc = service(&ctx.account.home_path())?;
         // OpenCode takes "always" for any request it asks about.
-        permission_request(&svc, &s.id).map(|r| crate::harness::Pending { id: r.id, label: r.label, input: r.input, cannot: None, always: true, no_once: false, plan: false, message: false, from_key: None, always_rule: None, questions: Vec::new(), terminal: None, exiting: false, dialog: false, move_to: None })
+        permission_request(&svc, &s.id).map(|r| crate::harness::Pending { id: r.id, label: r.label, input: r.input, always: true, ..Default::default() })
     }
 
     fn answer(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answer: crate::harness::Answer) -> anyhow::Result<String> {

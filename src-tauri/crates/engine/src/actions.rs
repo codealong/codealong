@@ -290,6 +290,8 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_CANCEL, here: cancel, ..ANY },
     Request { name: api::SESSION_STEER, here: steer, ..ANY },
     Request { name: api::SESSION_UNQUEUE, here: unqueue, ..ANY },
+    Request { name: api::SESSION_DISCARD_HELD, here: discard_held, command: in_windows, ..ANY },
+    Request { name: api::SESSION_USE_HELD, here: use_held, command: in_windows, ..ANY },
     Request { name: api::SESSION_ACK_RETURNED, here: ack_returned, ..ANY },
     Request { name: api::SESSION_TASK_OUTPUT, here: task_output, ..ANY },
     Request { name: api::SESSION_TASK_STOP, here: task_stop, ..ANY },
@@ -1868,5 +1870,99 @@ mod tests {
         assert_eq!(found.hits.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(), vec!["claude:personal:ok-1"]);
 
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn answerable_question_guard_and_held_actions_are_user_only() {
+        use codealong_peer::api::{MoveAsk, Pending, Question, TerminalRun};
+
+        let q = Question { question: "Pick one".into(), header: None, options: Vec::new(), multi_select: false, form: None };
+        let ok = Pending { id: "ask-1".into(), questions: vec![q.clone()], ..Pending::default() };
+        assert!(prompts::is_answerable_question(&ok));
+
+        // Non-questions, unanswerable questions, harness dialogs, and exit prompts must never be
+        // auto-resolved by a side conversation or "Use as answer".
+        for blocked in [
+            Pending { id: "ask-2".into(), ..Pending::default() },
+            Pending { cannot: Some("Open terminal".into()), ..ok.clone() },
+            Pending { exiting: true, ..ok.clone() },
+            Pending { dialog: true, ..ok.clone() },
+            Pending { plan: true, ..ok.clone() },
+            Pending { message: true, ..ok.clone() },
+            Pending { terminal: Some(TerminalRun { app: "Rex".into(), cwd: "/tmp".into() }), ..ok.clone() },
+            Pending { move_to: Some(MoveAsk { account: "work".into(), harness: "Claude Code".into(), mcp: None, escalates: false, native: true }), ..ok.clone() },
+        ] {
+            assert!(!prompts::is_answerable_question(&blocked), "should reject {blocked:?}");
+        }
+
+        // Held-message discard and use-as-answer are window/phone actions, never CLI agent actions.
+        assert!(command_may_ask(api::SESSION_DISCARD_HELD, &json!({ "id": "h1" })).is_err());
+        assert!(command_may_ask(api::SESSION_USE_HELD, &json!({ "pendingId": "ask-1", "heldId": "h1" })).is_err());
+    }
+
+    #[test]
+    fn side_message_auto_resolves_open_questions_but_leaves_approvals_and_agents_alone() {
+        use codealong_peer::api::{Pending, Question};
+        use crate::model::{Board, Need, Session, Status};
+
+        let s = Session { title: "Mortenson email".into(), live: true, status: Status::Needs, need: Some(Need::Question), ..crate::fixtures::session("claude:work:m1") };
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![s.clone()])], ..Board::default() };
+        let cfg = config::Config::default();
+        let origins = crate::origins::Store::default();
+        let q = Question { question: "Commit to upgrade?".into(), header: Some("DLP".into()), options: Vec::new(), multi_select: false, form: None };
+        let open_q = Pending { id: "ask-q1".into(), questions: vec![q], ..Pending::default() };
+        let approval = Pending { id: "ask-a1".into(), label: "Bash · rm".into(), ..Pending::default() };
+
+        // Regular agent messages never auto-resolve open questions.
+        let agent = prompts::answer_question_from_side_with(
+            &board,
+            &cfg,
+            &origins,
+            &s.key,
+            "Rationale only",
+            &send::Sender::Agent(Some("claude:work:other".into())),
+            |_, _| Ok(Some(open_q.clone())),
+            |_, _, _, _, _| panic!("agent must not auto-answer"),
+        )
+        .unwrap();
+        assert!(agent.is_none());
+
+        // Side messages on a tool approval fall through to outbox instead of answering.
+        let side = send::Sender::Side(Some("side-99".into()));
+        let on_approval = prompts::answer_question_from_side_with(
+            &board,
+            &cfg,
+            &origins,
+            &s.key,
+            "Rationale only",
+            &side,
+            |_, _| Ok(Some(approval)),
+            |_, _, _, _, _| panic!("side must not auto-answer tool approval"),
+        )
+        .unwrap();
+        assert!(on_approval.is_none());
+
+        // Side messages on an open question resolve it directly with the side byline.
+        let mut delivered = None;
+        let sent = prompts::answer_question_from_side_with(
+            &board,
+            &cfg,
+            &origins,
+            &s.key,
+            "Use rationale only for items 11 and 12.",
+            &side,
+            |_, _| Ok(Some(open_q)),
+            |target, pending_id, raw, formatted, sender| {
+                delivered = Some((target.to_string(), pending_id.to_string(), raw.to_string(), formatted.to_string(), sender));
+                Ok("Answered.".into())
+            },
+        )
+        .unwrap()
+        .expect("should resolve open question");
+        assert_eq!(sent.message, "Sent to “Mortenson email”, answering its open question.");
+        let (target, pid, raw, formatted, got_sender) = delivered.unwrap();
+        assert_eq!((target.as_str(), pid.as_str(), raw.as_str(), got_sender), (s.key.as_str(), "ask-q1", "Use rationale only for items 11 and 12.", side));
+        assert_eq!(send::from_an_agent(&formatted), Some("Use rationale only for items 11 and 12."));
+        assert_eq!(send::sender_side_of(&formatted), Some("side-99"));
     }
 }
