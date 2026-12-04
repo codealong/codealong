@@ -149,11 +149,11 @@ pub(crate) fn signal_verified_inner(proc: super::VerifiedProc, sig: super::Signa
     ok
 }
 
-/// Whether any non-zombie process other than `exclude` currently belongs to process group `pgid`.
+/// Whether any non-zombie process but those in `exclude` currently belongs to process group `pgid`.
 /// Uses `getpgid` to rule out unreadable unrelated processes under `hidepid=1`, returning `None`
 /// only when `/proc` cannot be enumerated or an unreadable live process cannot be ruled out of
 /// `pgid`.
-pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
+pub fn other_group_members(pgid: u32, exclude: &[u32]) -> Option<bool> {
     if pgid <= 1 {
         return Some(false);
     }
@@ -161,7 +161,7 @@ pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
     for entry in entries {
         let entry = entry.ok()?;
         let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
-        if pid == exclude {
+        if exclude.contains(&pid) {
             continue;
         }
         match read_stat(pid) {

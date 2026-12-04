@@ -127,13 +127,13 @@ pub fn readable_within(pipe: &std::fs::File, wait: Duration) -> bool {
     unsafe { libc::poll(&mut ready, 1, wait.as_millis().max(1) as libc::c_int) > 0 }
 }
 
-fn dup_cloexec(fd: RawFd) -> Option<super::Fd> {
+pub(super) fn dup_cloexec(fd: RawFd) -> Option<super::Fd> {
     // SAFETY: F_DUPFD_CLOEXEC makes a new close-on-exec descriptor for one we own.
     let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
     (copy >= 0).then_some(copy)
 }
 
-fn set_cloexec(fd: RawFd) {
+pub(super) fn set_cloexec(fd: RawFd) {
     // SAFETY: setting FD_CLOEXEC on a descriptor this process owns.
     unsafe {
         let flags = libc::fcntl(fd, libc::F_GETFD);
@@ -284,10 +284,28 @@ impl Group {
         Ok(Group { tree: super::ProcessTree::new(child.id(), true) })
     }
 
-    /// POSIX keeps adapters across `exec` hand-over, so `attach_kill_on_close` matches `attach`
-    /// here (Windows configures `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` on its Job Object).
+    /// As `attach`, with a watcher in the group that ends it should this process go without
+    /// seeing it out (`Lifeline`): POSIX's `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, which Windows
+    /// sets on its Job Object. A server hand-over passes the watcher on with the child.
     pub fn attach_kill_on_close(child: &mut Child) -> std::io::Result<Self> {
-        Self::attach(child)
+        let mut group = Self::attach(child)?;
+        match super::Lifeline::watch(child.id()) {
+            Ok(lifeline) => group.tree.keep_lifeline(lifeline),
+            // The group goes on unwatched: ended by this process as before, only not should this
+            // process crash. A child that has already ended leaves no group to join.
+            Err(e) => eprintln!("Couldn't start the watcher that ends process group {} should Codealong's server go: {e}", child.id()),
+        }
+        Ok(group)
+    }
+
+    /// The watcher that ends the group should this process go, if it has one.
+    pub fn lifeline(&mut self) -> Option<&mut super::Lifeline> {
+        self.tree.lifeline()
+    }
+
+    /// Takes `lifeline` as the group's watcher (`ProcessTree::keep_lifeline`).
+    pub fn keep_lifeline(&mut self, lifeline: super::Lifeline) {
+        self.tree.keep_lifeline(lifeline);
     }
 
     /// Captures verified live descendants once before stdin EOF or killing.

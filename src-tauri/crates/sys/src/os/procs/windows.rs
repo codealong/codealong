@@ -169,7 +169,7 @@ pub fn peek_child(pid: u32) -> super::ChildState {
 }
 
 /// Windows uses Job Objects (`Group`) rather than POSIX process groups.
-pub fn other_group_members(_pgid: u32, _exclude: u32) -> Option<bool> {
+pub fn other_group_members(_pgid: u32, _exclude: &[u32]) -> Option<bool> {
     Some(false)
 }
 
@@ -657,6 +657,47 @@ pub fn write_within(
 /// ends a process with the one that started it unless a job says so, and none is made here.
 pub fn detach(_cmd: &mut std::process::Command) {}
 
+/// The watcher that ends a process group should this process go (POSIX's `lifeline.rs`), which
+/// Windows never needs: a Job Object made with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` ends every
+/// process in it as this process ends (`Group::attach_kill_on_close`). None is ever made, and
+/// nothing is handed over here (`supports_pipe_handover`).
+pub enum Lifeline {}
+
+impl Lifeline {
+    pub fn watch(_group: u32) -> std::io::Result<Lifeline> {
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Windows ends a group with its Job Object"))
+    }
+
+    pub fn pid(&self) -> u32 {
+        match *self {}
+    }
+
+    pub fn release(&mut self) {
+        match *self {}
+    }
+
+    pub fn try_reap(&mut self) -> bool {
+        match *self {}
+    }
+
+    pub fn copy_for_hand_over(&self) -> Option<(u32, super::Fd)> {
+        match *self {}
+    }
+
+    pub fn let_go(&mut self) {
+        match *self {}
+    }
+
+    /// Nothing is handed over here.
+    ///
+    /// # Safety
+    ///
+    /// None needed: nothing is taken.
+    pub unsafe fn from_handed(_watcher: u32, _fd: super::Fd) -> Option<Lifeline> {
+        None
+    }
+}
+
 /// Starts a grouped child suspended on Windows so `Group::attach` assigns it to a Job Object
 /// before its primary thread runs a single instruction (and before a launcher such as Git Bash
 /// can spawn any descendant outside the job).
@@ -753,6 +794,16 @@ impl Group {
     /// Windows does not hand pipes across `exec`; export matches `Group`'s POSIX signature.
     pub fn export_state(&self) -> super::CleanupState {
         super::CleanupState { pid: 0, own_group: true, escaped_procs: Vec::new(), incomplete: false }
+    }
+
+    /// A Job Object has no watcher: the kernel ends the job as its handle closes.
+    pub fn lifeline(&mut self) -> Option<&mut Lifeline> {
+        None
+    }
+
+    /// None is ever made here.
+    pub fn keep_lifeline(&mut self, lifeline: Lifeline) {
+        match lifeline {}
     }
 
     /// Terminates every process in the job object.
