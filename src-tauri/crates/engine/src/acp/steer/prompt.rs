@@ -307,6 +307,7 @@ pub(in crate::acp) fn take_superseded_held(h: &mut Hosted) -> bool {
         return false;
     }
     flush_steering_returned(h, None);
+    super::super::options::reconcile_after_prompt_switch(h);
     h.queue_gen = h.queue_gen.wrapping_add(1);
     true
 }

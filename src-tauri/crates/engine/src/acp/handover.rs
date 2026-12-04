@@ -27,7 +27,7 @@ use serde_json::Value;
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
 pub(super) use recovered::{
-    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, has_waiting_idle_dispatch, is_idle_dispatch_carried, on_cleanup_settled, on_close_finished, park_waiting_idle_dispatch_locked, resume_unblocked_idle_dispatches, IdleAction,
+    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, clear_idle_if_empty_locked, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, has_waiting_idle_dispatch, is_idle_dispatch_carried, on_cleanup_settled, on_close_finished, park_waiting_idle_dispatch_locked, resume_unblocked_idle_dispatches, schedule_idle_recheck, IdleAction,
 };
 #[cfg(test)]
 pub(super) use recovered::{
@@ -10001,5 +10001,107 @@ done
         assert_eq!(rec.priority_next_ids, vec![auto_msg.id.clone()]);
         drop(ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #501 review #2: A permission opening in the window between `claim_cold_work` dequeue and
+    /// `send_held` turn claim must NOT start a held Codealong prompt and must NOT drop a held
+    /// Agent prompt via `WaitsOnItsUser` — both are re-parked with their original ID and priority
+    /// until the permission withdraws.
+    #[test]
+    fn permission_opening_after_cold_dequeue_reparks_codealong_and_agent_prompts_with_id_and_priority() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        for (tag, author, needle, prompt_text) in [
+            (
+                "codealong",
+                queue::QueueAuthor::Codealong,
+                "Held codealong prompt reparked on permission",
+                crate::send::by_codealong("Held codealong prompt reparked on permission"),
+            ),
+            (
+                "agent",
+                queue::QueueAuthor::Agent,
+                "Held agent prompt reparked on permission",
+                "Held agent prompt reparked on permission".to_string(),
+            ),
+        ] {
+            let acct = format!("test-cold-dequeue-perm-race-{tag}");
+            let dir = crate::store::test_dir(&acct);
+            let key = super::super::key_of(Harness::Antigravity, &acct, "s1");
+            let log = dir.join("perm-race.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                log.display(),
+            );
+            let ag = super::super::tests::stand_in(&acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+
+            let msg = queue::make_as(prompt_text.clone(), Some(author));
+            let orig_id = msg.id.clone();
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.clone(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: false,
+                    held: false,
+                    dispatch_idle: true,
+                    priority_next: vec![msg],
+                    ..Default::default()
+                },
+            );
+
+            // Inject an open permission right after `claim_cold_work` dequeues into `h.steering`
+            // and before `send_held` acquires `state()`.
+            let k_hook = key.clone();
+            set_after_cold_idle_dequeue_hook(
+                key.clone(),
+                Some(Box::new(move || {
+                    super::super::set(&k_hook, |h| {
+                        h.loaded = true;
+                        h.held = true;
+                        h.permissions.push(super::super::Permission {
+                            rpc: json!(91),
+                            tool_call: "tc-91".into(),
+                            label: "Approve tool".into(),
+                            input: None,
+                            options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                            plan: false,
+                            answering: false,
+                            asked_at: 2000,
+                            form: None,
+                        });
+                    });
+                })),
+            );
+
+            let a_cfg = super::super::tests::test_account(&acct, "antigravity");
+            let a_lookup = a_cfg.clone();
+            assert!(dispatch_idle_session(&key, Some(true), Some(Box::new(move |_, _| Ok(a_lookup.clone())))));
+
+            super::super::tests::wait_until("held prompt re-parked with original id and priority", 5, || {
+                let st = state();
+                st.sessions.get(&key).is_some_and(|h| {
+                    !h.running
+                        && h.steering.is_none()
+                        && h.priority_next.iter().any(|m| m.id == orig_id)
+                        && has_waiting_idle_dispatch(&key)
+                })
+            });
+            std::thread::sleep(Duration::from_millis(60));
+            assert!(!log.exists(), "{tag} prompt must NOT send while permission is open");
+
+            // Withdraw the permission -> coalesced `schedule_idle_recheck` sends the prompt once!
+            super::super::permissions::on_withdrawn(&acct, &ag.client, &json!(91));
+            super::super::tests::wait_until("re-parked prompt dispatched after withdrawal", 5, || {
+                !state().sessions[&key].running
+                    && std::fs::read_to_string(&log).is_ok_and(|l| l.contains(needle))
+            });
+            let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+            assert_eq!(lines.len(), 1, "{tag} prompt must send exactly once after withdrawal: {lines:?}");
+            drop(ag);
+            super::super::tests::cleanup_session(&acct, &key, &dir);
+        }
     }
 }

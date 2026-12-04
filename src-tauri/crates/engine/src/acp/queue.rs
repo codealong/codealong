@@ -258,9 +258,11 @@ fn rename_steer_anchor(h: &mut Hosted, old_id: &str, new_id: &str) {
 
 fn mark_steering_superseded(h: &mut Hosted, new_pr_key: Option<&str>) {
     let Some(pr_key) = new_pr_key else { return };
+    let mut changed = false;
     if let Some(sc) = h.steering.as_mut() {
         if review_pr_key(&sc.msg).as_deref() == Some(pr_key) {
             sc.superseded = true;
+            changed = true;
         }
     }
     if let Some((_, rec)) = &h.steer_recovery {
@@ -269,8 +271,12 @@ fn mark_steering_superseded(h: &mut Hosted, new_pr_key: Option<&str>) {
                 || r.direct.as_ref().is_some_and(|msg| review_pr_key(msg).as_deref() == Some(pr_key))
             {
                 r.superseded = true;
+                changed = true;
             }
         });
+    }
+    if changed {
+        super::options::reconcile_after_prompt_switch(h);
     }
 }
 
@@ -354,19 +360,25 @@ pub(super) fn prepare_enqueue(
 /// Verifies `queue_gen` and `turn_id` on commit so a concurrent Stop/exit drain can never be
 /// overwritten with stale queued items. Returns `Ok(None)` if the session is no longer running
 /// or its queue changed underneath the write (caller retries against live state).
-pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>, held: Option<&HeldPrompt>) -> Result<Option<String>> {
-    enqueue_running_with(sync, key, text, author, held, write_queue, try_note_queue_locked)
+pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>, held: Option<(&HeldPrompt, &crate::config::AccountCfg)>) -> Result<Option<String>> {
+    let (held_prompt, acct) = match held {
+        Some((m, a)) => (Some(m), Some(a)),
+        None => (None, None),
+    };
+    enqueue_running_with(sync, key, text, author, held_prompt, acct, write_queue, try_note_queue_locked)
 }
 
 /// Core implementation of `enqueue_running`, parameterized over the tentative `hosted.json` write
 /// and rollback hooks so ownership transfer to the outbox (`WaitsOnItsUser`) happens only after a
 /// checked rollback removes the tentative copy from `hosted.json`.
+#[allow(clippy::too_many_arguments)]
 fn enqueue_running_with(
     sync: &SyncGuard,
     key: &str,
     text: String,
     author: Option<QueueAuthor>,
     held: Option<&HeldPrompt>,
+    acct: Option<&crate::config::AccountCfg>,
     write_fn: impl FnOnce(&SyncGuard, &str, &QueueWrite) -> Result<()>,
     rollback_fn: impl FnOnce(&SyncGuard, &str) -> Result<()>,
 ) -> Result<Option<String>> {
@@ -383,10 +395,11 @@ fn enqueue_running_with(
             note_queue_locked(sync, key);
             bail!("A newer review for that pull request already replaced it.");
         }
-        if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
+        if !clear_steering && author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
             return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
         }
-        if !h.running && h.cancelling == 0 && !(clear_steering && h.autonomous_busy) {
+        let held_blocked = clear_steering && (h.autonomous_busy || !h.permissions.is_empty());
+        if !h.running && h.cancelling == 0 && !held_blocked {
             return Ok(None);
         }
         prepare_enqueue_entry(&st, key, entry, HANDING_OVER.load(Ordering::SeqCst), clear_steering)?
@@ -411,7 +424,7 @@ fn enqueue_running_with(
             note_queue_locked(sync, key);
             bail!("A newer review for that pull request already replaced it.");
         }
-        if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
+        if !clear_steering && author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
             drop(st);
             if let Err(e) = rollback_fn(sync, key) {
                 return Err(crate::send::DeliveryUncertain(format!(
@@ -421,7 +434,8 @@ fn enqueue_running_with(
             }
             return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
         }
-        if (h.running || h.cancelling > 0 || (clear_steering && h.autonomous_busy)) && h.since == turn_id && h.queue_gen == expected_gen && !h.teardown.is_active() && !h.adopting {
+        let held_blocked = clear_steering && (h.autonomous_busy || !h.permissions.is_empty());
+        if (h.running || h.cancelling > 0 || held_blocked) && h.since == turn_id && h.queue_gen == expected_gen && !h.teardown.is_active() && !h.adopting {
             if h.running || h.cancelling > 0 {
                 h.close_after_turn = false;
             }
@@ -432,10 +446,13 @@ fn enqueue_running_with(
             }
             h.queue_gen = h.queue_gen.wrapping_add(1);
             if clear_steering {
-                if h.autonomous_busy {
-                    h.dispatch_idle = true;
-                }
                 super::steer::flush_steering_returned(h, None);
+                if !h.running && (h.autonomous_busy || !h.permissions.is_empty()) {
+                    let lookup = acct.cloned().map(|cfg| -> AccountLookup { Box::new(move |_, _| Ok(cfg.clone())) });
+                    super::handover::park_waiting_idle_dispatch_locked(key, h, lookup);
+                } else {
+                    super::handover::clear_active_idle_dispatch(key);
+                }
             } else {
                 mark_steering_superseded(h, new_pr_key.as_deref());
                 if let Some(old_id) = replaced_id.as_deref() {
@@ -1210,9 +1227,7 @@ pub fn unqueue(key: &str, id: &str) -> Result<Unqueued> {
             h.queue.remove(pos);
             super::options::reconcile_after_prompt_switch(h);
             h.queue_gen = h.queue_gen.wrapping_add(1);
-            if !super::handover::has_idle_work(h) {
-                h.dispatch_idle = false;
-            }
+            super::handover::clear_idle_if_empty_locked(key, h);
             true
         } else {
             false
@@ -2086,6 +2101,7 @@ done
             "agent update".into(),
             Some(QueueAuthor::Agent),
             None,
+            None,
             |_, k, _| {
                 state().sessions.get_mut(k).unwrap().permissions.push(perm());
                 Ok(())
@@ -2106,6 +2122,7 @@ done
             key,
             "agent update".into(),
             Some(QueueAuthor::Agent),
+            None,
             None,
             |s, k, w| {
                 write_queue(s, k, w)?;
@@ -3027,5 +3044,157 @@ done
         assert_eq!(prompts.len(), 1);
         drop(ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #501 review #6: When a bound own-PR review is claimed by Send now (`h.steering`) and
+    /// then superseded by a newer review for the same PR (`replaced_id == None`), its bound
+    /// `after_prompt_switch` must promote into `pending_model` / `pending_effort` instead of
+    /// staying bound to the discarded steer's ID.
+    #[test]
+    fn superseded_bound_review_in_steering_promotes_after_prompt_switch_before_replacement() {
+        let acct = "test-superseded-steer-promotes-after-prompt";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let review_1 = make_as(
+            crate::send::by_codealong("Codex reviewed your pull request #77 “Fix dispatch” (https://github.com/codealong/codealong/pull/77) at aaaaaaa, as gwen has another agent review the pull requests their sessions open. Its review is in [r1.md](files/a/r1.md)."),
+            Some(QueueAuthor::Codealong),
+        );
+        let review_2_text = crate::send::by_codealong("Codex reviewed your pull request #77 “Fix dispatch” (https://github.com/codealong/codealong/pull/77) at bbbbbbb, as gwen has another agent review the pull requests their sessions open. Its review is in [r2.md](files/b/r2.md).");
+        let r1_id = review_1.id.clone();
+
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: true,
+                since: 1000,
+                steering: Some(super::super::steer::SteerClaim::new(review_1, Vec::new(), Vec::new())),
+                after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
+                    Some(super::super::options::BoundSwitch { prompt_id: r1_id, value: "sonnet".into() }),
+                    Some(super::super::options::BoundSwitch { prompt_id: "missing-other".into(), value: "high".into() }),
+                ),
+                ..Default::default()
+            },
+        );
+
+        let sync = lock_turn_sync();
+        let queued_id = enqueue_running(&sync, &key, review_2_text, Some(QueueAuthor::Codealong), None).unwrap().expect("enqueued review 2");
+        {
+            let h = &state().sessions[&key];
+            assert!(h.steering.as_ref().is_some_and(|sc| sc.superseded), "old review in steering marked superseded");
+            assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![queued_id.as_str()]);
+            assert_eq!(h.after_prompt_switch, None, "superseded steering prompt must NOT keep after_prompt_switch bound");
+            assert_eq!(h.pending_model.as_deref(), Some("sonnet"));
+            assert_eq!(h.pending_effort.as_deref(), Some("high"));
+        }
+        // Discarding the superseded steer via `take_superseded_held` preserves promoted switches.
+        super::super::set(&key, |h| {
+            assert!(super::super::steer::take_superseded_held(h));
+            assert!(h.steering.is_none());
+            assert_eq!(h.after_prompt_switch, None);
+            assert_eq!(h.pending_model.as_deref(), Some("sonnet"));
+            assert_eq!(h.pending_effort.as_deref(), Some("high"));
+        });
+        drop(sync);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #501 review #7 & #8:
+    /// - #7: Unqueueing the last parked prompt while waiting on a permission retires the empty
+    ///   `Waiting` entry in `IDLE_DISPATCHES` so after withdrawal an explicit `options::switch`
+    ///   returns `Switched::Now` instead of trapping in `Switched::Queued`.
+    /// - #8: Permission withdrawal re-evaluates only the withdrawn session by key via coalesced
+    ///   `schedule_idle_recheck` without dispatching unrelated sibling sessions.
+    #[test]
+    fn unqueue_last_parked_prompt_retires_waiting_entry_and_withdrawal_scopes_to_key() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-unqueue-retires-waiting-and-key-scoped-withdraw";
+        let dir = crate::store::test_dir(acct);
+        let key1 = super::super::key_of(Harness::Antigravity, acct, "s1");
+        let key2 = super::super::key_of(Harness::Antigravity, acct, "s2");
+
+        let log = dir.join("unqueue-withdraw.log");
+        let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"opus"'*) printf 'SET:opus\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+            opts_opus.replace('"', r#"\""#),
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+
+        let msg1 = make_as("User prompt to unqueue".into(), Some(QueueAuthor::User));
+        let msg2 = make_as(crate::send::by_codealong("Sibling prompt staying idle"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key1.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                options: serde_json::from_str(opts_sonnet).unwrap(),
+                permissions: vec![super::super::Permission {
+                    rpc: serde_json::json!(61),
+                    tool_call: "tc-61".into(),
+                    label: "Approve".into(),
+                    input: None,
+                    options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                    plan: false,
+                    answering: false,
+                    asked_at: 1000,
+                    form: None,
+                }],
+                queue: vec![msg1.clone()],
+                ..Default::default()
+            },
+        );
+        // Sibling session has `dispatch_idle = true` and a queued prompt, but its own permission is
+        // NOT what withdrew (and no `s2` wakeup should run when `s1`'s permission withdraws).
+        state().sessions.insert(
+            key2.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s2".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                dispatch_idle: true,
+                queue: vec![msg2],
+                ..Default::default()
+            },
+        );
+
+        // Park s1 in `Waiting` behind its open permission.
+        flush_queued(ag.clone(), key1.clone());
+        assert!(super::super::handover::has_waiting_idle_dispatch(&key1));
+
+        // Remove the last queued prompt on s1 -> must immediately retire the empty `Waiting` entry!
+        unqueue(&key1, &msg1.id).unwrap();
+        assert!(!state().sessions[&key1].dispatch_idle);
+        assert!(!super::super::handover::has_active_idle_dispatch(&key1), "unqueue emptying idle work must retire Waiting entry");
+
+        // Withdraw s1's permission -> explicit switch on s1 applies immediately (`Switched::Now`)
+        // AND sibling s2 is NOT spuriously dispatched!
+        super::super::permissions::on_withdrawn(acct, &ag.client, &serde_json::json!(61));
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!log.exists(), "withdrawing s1's permission must not dispatch sibling s2");
+
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        assert_eq!(
+            super::super::options::switch(&a_cfg, &key1, crate::harness::Switch::Model("opus"), None).unwrap(),
+            super::super::options::Switched::Now
+        );
+        assert_eq!(super::super::current_option(&state().sessions[&key1].options, "model").as_deref(), Some("opus"));
+
+        drop(ag);
+        state().sessions.remove(&key2);
+        super::super::tests::cleanup_session(acct, &key1, &dir);
     }
 }

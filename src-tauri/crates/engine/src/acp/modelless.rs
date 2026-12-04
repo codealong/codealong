@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::options::{set_config_for, set_model_for, ConfigApply, ModelApply};
+use super::options::{set_config_for, set_model_for, ConfigApply, ModelApply, SwitchGate, SwitchSlotKind};
 use super::{current_option, notify, offered_option, set, state, Agent, Change, Claim};
 
 /// A session its agent has on no model (`Hosted::no_model`), and the model asked for at its start,
@@ -36,16 +36,16 @@ pub(super) fn lists_no_model(options: &Value) -> bool {
 /// to any `session/set_config_option` lists them, so the mode is set to the one it's in. When
 /// `turn` is `Some`, guards the mode write on `turn` ownership at dispatch so a Stop winning
 /// while waiting for stdin prevents the old worker from writing into a successor's session.
-pub(super) fn listed_again_for(ag: &Agent, key: &str, id: &str, options: Value, turn: Option<&Claim>) -> ConfigApply {
+pub(super) fn listed_again_for(ag: &Agent, key: &str, id: &str, options: Value, gate: &SwitchGate<'_>) -> ConfigApply {
     if !lists_no_model(&options) {
-        return ConfigApply::Applied(options);
+        return ConfigApply::Applied(options, 0);
     }
-    let Some(mode) = current_option(&options, "mode") else { return ConfigApply::Applied(options) };
-    let Some(config_id) = offered_option(&options, "mode", &mode) else { return ConfigApply::Applied(options) };
-    match set_config_for(ag, key, id, options.clone(), &config_id, &mode, turn) {
-        Ok(ConfigApply::Applied(next)) => ConfigApply::Applied(next),
+    let Some(mode) = current_option(&options, "mode") else { return ConfigApply::Applied(options, 0) };
+    let Some(config_id) = offered_option(&options, "mode", &mode) else { return ConfigApply::Applied(options, 0) };
+    match set_config_for(ag, key, id, options.clone(), &config_id, &mode, gate, SwitchSlotKind::Model) {
+        Ok(ConfigApply::Applied(next, seq)) => ConfigApply::Applied(next, seq),
         Ok(ConfigApply::Stale) => ConfigApply::Stale,
-        Err(_) => ConfigApply::Applied(options),
+        Err(_) => ConfigApply::Applied(options, 0),
     }
 }
 
@@ -54,27 +54,38 @@ pub(super) fn listed_again_for(ag: &Agent, key: &str, id: &str, options: Value, 
 /// model it was asked to start on, else the one its agent says it's on. While the agent still
 /// lists none, the prompt goes as it is, and the agent's answer says why it can't run.
 pub(super) fn ready_model(ag: &Agent, key: &str, id: &str, turn: &Claim) {
-    let Some((options, asked)) = state().sessions.get(key).filter(|h| h.no_model.is_some() || lists_no_model(&h.options)).map(|h| (h.options.clone(), h.no_model.as_ref().and_then(|n| n.asked.clone()))) else { return };
-    let ConfigApply::Applied(options) = listed_again_for(ag, key, id, options, Some(turn)) else { return };
+    let Some((options, asked, slots)) = state()
+        .sessions
+        .get(key)
+        .filter(|h| h.no_model.is_some() || lists_no_model(&h.options))
+        .map(|h| (h.options.clone(), h.no_model.as_ref().and_then(|n| n.asked.clone()), h.switch_slots.clone()))
+    else {
+        return;
+    };
+    let gate = SwitchGate::Turn(turn, &slots);
+    let ConfigApply::Applied(options, _) = listed_again_for(ag, key, id, options, &gate) else { return };
     if lists_no_model(&options) {
         return;
     }
     let on = current_option(&options, "model");
     let mut chosen = None;
     for m in asked.into_iter().chain(on) {
-        match set_model_for(ag, key, id, options.clone(), &m, Some(turn)) {
-            Ok(ModelApply::Applied(next)) => {
-                chosen = Some(next);
+        match set_model_for(ag, key, id, options.clone(), &m, &gate) {
+            Ok(ModelApply::Applied(next, seq)) => {
+                chosen = Some((next, seq));
                 break;
             }
             Ok(ModelApply::Stale) => return,
             Ok(ModelApply::NotOffered) | Err(_) => {}
         }
     }
-    let Some(next) = chosen else { return };
+    let Some((next, seq)) = chosen else { return };
     set(key, |h| {
         if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
-            h.options = next;
+            if seq >= h.applied_switch_seq {
+                h.options = next;
+                h.applied_switch_seq = seq;
+            }
             h.no_model = None;
         }
     });

@@ -188,12 +188,12 @@ struct Hosted {
     starting_prompt: Option<queue::StartingPrompt>,
     /// Unsent user prompts returned to the reply box when a turn stopped or failed (`acp/queue.rs`).
     returned: Vec<QueuedMessage>,
-    /// Model and effort switches requested while a turn ran, applied once it ends, plus
-    /// `switch_gen`, `applied_switch_gen`, and in-flight idle target `(gen, value)` (`options.rs`).
+    /// Model and effort switches requested while a turn ran, applied once it ends, plus per-slot
+    /// switch ordering (`switch_slots`, `applied_switch_seq`) and in-flight idle targets (`options.rs`).
     pending_model: Option<String>,
     pending_effort: Option<String>,
-    switch_gen: u64,
-    applied_switch_gen: u64,
+    switch_slots: Arc<options::SwitchSlots>,
+    applied_switch_seq: u64,
     idle_switch_target: (Option<(u64, String)>, Option<(u64, String)>),
     /// Idle switches claimed by `Begin::Start` (before prompt), queued after-prompt switches from
     /// handover recovery, whether a switch RPC is active, and whether this turn is a switch worker.
@@ -250,6 +250,7 @@ struct Hosted {
     #[cfg(test)]
     switch_loop_idle_checks: u64,
 }
+impl Hosted { fn in_prompt_turn(&self) -> bool { self.running && !self.switch_worker } }
 
 /// A turn's claim on its prompt, from when the turn begins (`begin`), or takes the next prompt
 /// queued, to when that prompt is written. A Stop before then ends the turn with nothing sent,
@@ -1212,10 +1213,10 @@ fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Opti
     if !(h.loaded && alive) {
         a.ensure_on()?;
     }
-    if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
+    if held.is_none() && author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
         return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
     }
-    if h.running || h.cancelling > 0 || (held.is_some() && h.autonomous_busy) {
+    if h.running || h.cancelling > 0 || (held.is_some() && (h.autonomous_busy || !h.permissions.is_empty())) {
         return Ok(Begin::Queue);
     }
     let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
@@ -1271,8 +1272,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             Begin::Superseded => { note_queue_locked(&sync, key); drop(sync); notify(Change::Board); bail!("A newer review for that pull request already replaced it."); }
             Begin::Queue => {}
         }
-        if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _)| m))? {
-            if held.is_some() { handover::clear_active_idle_dispatch(key); }
+        if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _)| (m, a)))? {
             drop(sync);
             notify(Change::Board);
             return Ok(Some(CarriedOn::Sent(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) })));

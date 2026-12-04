@@ -194,13 +194,68 @@ pub(in crate::acp) fn has_waiting_idle_dispatch(key: &str) -> bool {
         .is_some_and(|d| !d.carried_by_handover && matches!(d.phase, DispatchPhase::Waiting))
 }
 
+fn has_explicit_idle_switch(h: &Hosted) -> bool {
+    h.idle_switch_target.0.is_some() || h.idle_switch_target.1.is_some()
+}
+
+/// Synchronizes `h.dispatch_idle` and `IDLE_DISPATCHES` under `state()` when idle work is mutated:
+/// if `!has_idle_work(h)`, clears `h.dispatch_idle` and retires any non-carried `Waiting` record
+/// so a stale waiting entry cannot trap a later explicit `options::switch` in `Switched::Queued`.
+pub(in crate::acp) fn clear_idle_if_empty_locked(key: &str, h: &mut Hosted) {
+    if !has_idle_work(h) {
+        h.dispatch_idle = false;
+        let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+        if map.get(key).is_some_and(|d| !d.carried_by_handover && matches!(d.phase, DispatchPhase::Waiting)) {
+            map.remove(key);
+        }
+    }
+}
+
+/// Coalesces off-reader idle-dispatch re-evaluations by session key so repeated permission
+/// withdrawals never spawn unbounded OS threads or rescan unrelated sibling sessions.
+pub(in crate::acp) fn schedule_idle_recheck(key: String) {
+    static QUEUE: OnceLock<Mutex<(Vec<String>, bool)>> = OnceLock::new();
+    let q = QUEUE.get_or_init(|| Mutex::new((Vec::new(), false)));
+    let spawn = {
+        let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.0.contains(&key) {
+            g.0.push(key);
+        }
+        if g.1 {
+            false
+        } else {
+            g.1 = true;
+            true
+        }
+    };
+    if spawn {
+        let _ = std::thread::Builder::new().name("codealong-acp-idle-recheck".into()).spawn(move || loop {
+            let next = {
+                let mut g = q.lock().unwrap_or_else(|e| e.into_inner());
+                if g.0.is_empty() {
+                    g.1 = false;
+                    return;
+                }
+                g.0.remove(0)
+            };
+            let action = {
+                let _sync = remember::lock_turn_sync();
+                let mut st = state();
+                let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+                evaluate_idle_dispatch_locked(&mut st, &mut map, &next, None, None, true, false)
+            };
+            execute_idle_action(action);
+        });
+    }
+}
+
 /// Transitions `key`'s dispatch record to `DispatchPhase::Waiting` while holding `state()`
 /// (used when a loaded switch worker finishes options while an autonomous turn or permission holds
 /// a remaining queued prompt).
-pub(in crate::acp) fn park_waiting_idle_dispatch_locked(key: &str, h: &mut Hosted) {
+pub(in crate::acp) fn park_waiting_idle_dispatch_locked(key: &str, h: &mut Hosted, lookup: Option<queue::AccountLookup>) {
     let mut map = idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
     if !map.get(key).is_some_and(|d| d.carried_by_handover) {
-        park_waiting_dispatch(&mut map, key, h, None);
+        park_waiting_dispatch(&mut map, key, h, lookup);
     }
 }
 
@@ -310,7 +365,13 @@ fn evaluate_idle_dispatch_locked(
     let autonomous_or_perm_blocks = (h.autonomous_busy || !h.permissions.is_empty())
         && (!h.loaded || !cur_writable || !has_pending_switch);
     let notify_ready = notify_override.unwrap_or_else(|| crate::acp::NOTIFY.get().is_some());
-    if autonomous_or_perm_blocks || h.loading > 0 || h.cancelling > 0 || is_cleanup_blocked(&account) || !notify_ready {
+    if autonomous_or_perm_blocks
+        || has_explicit_idle_switch(h)
+        || h.loading > 0
+        || h.cancelling > 0
+        || is_cleanup_blocked(&account)
+        || !notify_ready
+    {
         park_waiting_dispatch(map, key, h, lookup);
         return IdleAction::None;
     }
@@ -668,7 +729,10 @@ pub(in crate::acp) fn pending_idle_dispatch_keys(pick: impl Fn(&str) -> bool) ->
                 && !d.carried_by_handover
                 && pick(&d.account)
                 && !is_cleanup_blocked(&d.account)
-                && st.sessions.get(*k).is_some_and(|h| !h.teardown.is_active() && !h.autonomous_busy && h.permissions.is_empty())
+                && st
+                    .sessions
+                    .get(*k)
+                    .is_some_and(|h| !h.teardown.is_active() && !h.autonomous_busy && h.permissions.is_empty() && !has_explicit_idle_switch(h))
         })
         .map(|(k, _)| k.clone())
         .collect()
@@ -703,25 +767,12 @@ pub(super) fn resolve_after_prompt_switch(
     pending_model: &mut Option<String>,
     pending_effort: &mut Option<String>,
 ) -> Option<AfterPromptSwitch> {
-    let after = after?;
-    let exists = |id: &str| pnext.iter().any(|m| m.id == id) || queue.iter().any(|m| m.id == id);
-    let model_bound = after.model_bound.and_then(|b| {
-        if exists(&b.prompt_id) {
-            Some(b)
-        } else {
-            *pending_model = Some(b.value);
-            None
-        }
-    });
-    let effort_bound = after.effort_bound.and_then(|b| {
-        if exists(&b.prompt_id) {
-            Some(b)
-        } else {
-            *pending_effort = Some(b.value);
-            None
-        }
-    });
-    AfterPromptSwitch::from_slots(model_bound, effort_bound)
+    crate::acp::options::resolve_after_prompt_slots(
+        after,
+        |id| pnext.iter().any(|m| m.id == id) || queue.iter().any(|m| m.id == id),
+        pending_model,
+        pending_effort,
+    )
 }
 
 /// Resolves one recovered after-prompt switch slot (`model` or `effort`) at the handover wire
@@ -1021,7 +1072,12 @@ fn claim_cold_work(
         h.cut_off.is_none()
             && h.unflushed_pause.is_none()
             && !h.running
-            && (h.teardown == TearDown::Closing || h.autonomous_busy || !h.permissions.is_empty() || h.loading > 0 || h.cancelling > 0)
+            && (h.teardown == TearDown::Closing
+                || h.autonomous_busy
+                || !h.permissions.is_empty()
+                || has_explicit_idle_switch(h)
+                || h.loading > 0
+                || h.cancelling > 0)
     }) || is_cleanup_blocked(account)
         || !notify_ready;
     if should_park {
@@ -1033,7 +1089,16 @@ fn claim_cold_work(
         return (None, false);
     }
     let work = st.sessions.get_mut(key).and_then(|h| {
-        if h.running || h.autonomous_busy || h.cancelling > 0 || h.teardown.is_active() || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen {
+        if h.running
+            || h.autonomous_busy
+            || !h.permissions.is_empty()
+            || has_explicit_idle_switch(h)
+            || h.cancelling > 0
+            || h.teardown.is_active()
+            || h.cut_off.is_some()
+            || h.unflushed_pause.is_some()
+            || h.cancel_gen != expected_cancel_gen
+        {
             return None;
         }
         if let Some((msg, priority)) = queue::take_next_prompt(h) {
