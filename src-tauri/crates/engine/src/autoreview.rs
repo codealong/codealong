@@ -615,6 +615,14 @@ impl Tracked {
         self.rounds.iter().rev().find(|r| matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept)).map(|r| r.head.as_str())
     }
 
+    /// The round currently under way (when `on` or asked by hand), along with whether an earlier
+    /// commit on this PR already completed a review round (`is_rereview`).
+    fn active_round(&mut self, on: bool) -> Option<(&mut Round, bool)> {
+        let is_rereview = self.rounds.last().is_some_and(|r| self.done_head().is_some_and(|h| h != r.head));
+        let round = self.rounds.last_mut().filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand))?;
+        Some((round, is_rereview))
+    }
+
     /// Normalized diff fingerprint of the latest completed review round (`diff_fingerprint`).
     fn last_done_diff_hash(&self) -> Option<&str> {
         self.rounds.iter().rev().find(|r| matches!(r.stage, ReviewStage::Posted | ReviewStage::Drafted | ReviewStage::Kept)).and_then(|r| r.diff_hash.as_deref())
@@ -1589,30 +1597,27 @@ impl Reviewer {
             let on = on(cfg);
             // Another machine of yours has its review (`reviewer_of`).
             let elsewhere = pr.auto_review.as_ref().is_some_and(|a| a.machine.is_some());
-            if let Some(t) = self.store.prs.get_mut(&key) {
-                let is_rereview = t.rounds.last().is_some_and(|r| t.done_head().is_some_and(|h| h != r.head));
-                if let Some(r) = t.rounds.last_mut().filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand)) {
-                    // That machine's round of this commit came first: this one's gives way.
-                    if elsewhere && !r.by_hand && r.head == head {
-                        end(r, ReviewStage::Failed, Some(ELSEWHERE.into()), now);
-                        changed = true;
-                        continue;
-                    }
-                    match next(r, board, pr, &head, want, is_rereview, cfg, now) {
-                        Next::Job(Job::CarryOn { .. }) if !r.by_hand && !active.contains(&key) && active.len() >= AT_ONCE => {}
-                        Next::Job(job) => {
-                            if matches!(job, Job::CarryOn { .. }) {
-                                active.insert(key.clone());
-                                running.insert(key.clone());
-                            }
-                            self.busy.insert(key);
-                            jobs.push(job);
-                        }
-                        Next::Changed => changed = true,
-                        Next::Wait => {}
-                    }
+            if let Some((r, is_rereview)) = self.store.prs.get_mut(&key).and_then(|t| t.active_round(on)) {
+                // That machine's round of this commit came first: this one's gives way.
+                if elsewhere && !r.by_hand && r.head == head {
+                    end(r, ReviewStage::Failed, Some(ELSEWHERE.into()), now);
+                    changed = true;
                     continue;
                 }
+                match next(r, board, pr, &head, want, is_rereview, cfg, now) {
+                    Next::Job(Job::CarryOn { .. }) if !r.by_hand && !active.contains(&key) && active.len() >= AT_ONCE => {}
+                    Next::Job(job) => {
+                        if matches!(job, Job::CarryOn { .. }) {
+                            active.insert(key.clone());
+                            running.insert(key.clone());
+                        }
+                        self.busy.insert(key);
+                        jobs.push(job);
+                    }
+                    Next::Changed => changed = true,
+                    Next::Wait => {}
+                }
+                continue;
             }
             if let Some(job) = self.send_or_cap(board, cfg, pr, &head, now, &mut changed) {
                 self.busy.insert(key);
