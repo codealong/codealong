@@ -4897,7 +4897,8 @@ default profile only, opens its pages in the background, and leaves chrome-devto
 statistics off; arguments after `--` go to chrome-devtools-mcp (`-- --isolated` for a fresh profile
 of its own). Every tab of that profile is in its list, yours among them, so a session's chips are
 only the pages it opened, picked or acted on: those open now, the latest first, or the last one it
-drove, outlined, once they're closed. `codealong browser mcp` passes everything between the harness
+drove, outlined, once they're closed; for a session that runs it, they take the place of the pages
+its transcript lists. `codealong browser mcp` passes everything between the harness
 and chrome-devtools-mcp as it is, and tells Codealong's server the session's pages as they change;
 the server finds the session by the command's process, as `codealong whoami` does, and keeps its
 pages a month (`browser-pages.json`), those of an earlier run of the server (a resumed session's)

@@ -32,6 +32,15 @@ use crate::model::{BrowserTab, TabBrowser};
 /// The chrome-devtools-mcp `codealong browser mcp` runs, whose answers are read as above.
 pub const VERSION: &str = "1.15.0";
 
+/// chrome-devtools-mcp's arguments that pick the browser it drives, where `codealong browser mcp`
+/// would otherwise connect it to the Chrome that's open (`--autoConnect`).
+const PICKS_A_BROWSER: [&str; 12] = ["--autoConnect", "--auto-connect", "--browserUrl", "--browser-url", "-u", "--wsEndpoint", "--ws-endpoint", "-w", "--isolated", "--executablePath", "--executable-path", "-e"];
+
+/// Whether chrome-devtools-mcp's arguments `extra` pick its browser themselves.
+pub fn picks_a_browser(extra: &[impl AsRef<str>]) -> bool {
+    extra.iter().any(|a| PICKS_A_BROWSER.iter().any(|p| a.as_ref() == *p || a.as_ref().starts_with(&format!("{p}="))))
+}
+
 /// Pages kept for a session, and calls waiting on their results.
 const PAGES_KEPT: usize = 20;
 const CALLS_KEPT: usize = 64;

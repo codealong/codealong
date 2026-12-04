@@ -541,6 +541,13 @@ fn classify_mcp_entry(name: &str, cfg: &serde_json::Value) -> Option<BrowserMcp>
     let uses_npx = std::path::Path::new(cmd).file_name().and_then(|f| f.to_str()).is_some_and(|f| f.eq_ignore_ascii_case("npx") || f.eq_ignore_ascii_case("npx.cmd"));
     let joined = format!("{} {}", cmd, args.join(" ")).to_ascii_lowercase();
     let lname = name.to_ascii_lowercase();
+    // `codealong browser mcp` ([browser] devtools_mcp) runs chrome-devtools-mcp by npx, connected
+    // to the open Chrome unless what follows `--` picks another (cli/browser.rs).
+    let program = std::path::Path::new(cmd).file_stem().and_then(|f| f.to_str()).unwrap_or("");
+    if program == "codealong" && args.starts_with(&["browser", "mcp"]) {
+        let name = name.to_string();
+        return Some(if crate::devtools::picks_a_browser(&args[2..]) { BrowserMcp::ChromeDevTools { name, uses_npx: true } } else { BrowserMcp::ChromeDevToolsAutoConnect { name, uses_npx: true } });
+    }
     if joined.contains("chrome-devtools-mcp") || lname.contains("chrome-devtools") || lname.contains("chrome_devtools") {
         let auto = args.iter().any(|a| matches!(a.to_ascii_lowercase().as_str(), "--autoconnect" | "--auto-connect"));
         return Some(if auto {
@@ -760,5 +767,11 @@ mod tests {
             find_browser_mcp(&pw_only),
             Some(BrowserMcp::Playwright { name: "pw".into(), uses_npx: true })
         );
+        // Codealong's own, which runs chrome-devtools-mcp by npx, connected to the open Chrome.
+        let shim = "/Users/me/Library/Application Support/Codealong/plugin-marketplace/plugin/bin/codealong";
+        let own = serde_json::json!({ "chrome-devtools": { "command": shim, "args": ["browser", "mcp"] } });
+        assert_eq!(find_browser_mcp(&own), Some(BrowserMcp::ChromeDevToolsAutoConnect { name: "chrome-devtools".into(), uses_npx: true }));
+        let isolated = serde_json::json!({ "browser": { "command": "codealong", "args": ["browser", "mcp", "--", "--isolated"] } });
+        assert_eq!(find_browser_mcp(&isolated), Some(BrowserMcp::ChromeDevTools { name: "browser".into(), uses_npx: true }));
     }
 }

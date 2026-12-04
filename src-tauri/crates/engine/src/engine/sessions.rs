@@ -358,7 +358,11 @@ impl Engine {
                 s.chrome = u.for_board_with(&self.chrome_profiles, fallback_dir);
                 s.browser_tabs = u.browser_tabs_with(&self.chrome_profiles, fallback_dir);
             }
+            // What `codealong browser mcp` saw the session drive takes the place of the pages its
+            // transcript lists (every tab of the profile, the user's own among them); Claude in
+            // Chrome's tabs, known by their ids, stay.
             if let Some(kept) = self.browser_pages.get(&s.key) {
+                s.browser_tabs.retain(|t| t.tab_id.is_some());
                 s.browser_tabs.extend(kept.browser_tabs());
             }
         }
@@ -562,7 +566,8 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     /// The pages a session's `codealong browser mcp` sent are on its card, after the tabs it
-    /// drove through Claude in Chrome, and on no other session's.
+    /// drove through Claude in Chrome, and on no other session's. They take the place of the
+    /// pages its transcript lists, which are every tab of the profile.
     #[test]
     fn a_session_shows_the_pages_it_drove_through_devtools() {
         use super::*;
@@ -570,6 +575,10 @@ mod tests {
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let page = |url: &str| crate::devtools::Page { id: Some(2), url: url.into(), title: "App".into(), open: true, at: now_ms() };
         let codex = crate::fixtures::session("a");
+        let tab = |url: &str| chrometabs::Tab { id: None, title: String::new(), url: url.into() };
+        let mut listed = chrometabs::Use::default();
+        (listed.tabs, listed.at) = (vec![tab("https://mail.example.com/"), tab("http://localhost:5173/")], now_ms());
+        e.chrome_use.insert(codex.key.clone(), listed);
         e.take_browser_pages(&codex.key, "1-1", vec![page("http://localhost:5173/")]);
         let claude = crate::fixtures::session("b");
         let used = "Tab Context:\n- Executed on tabId: 7\n- Available tabs:\n  • tabId 7: \"Docs\" (\"https://docs.example.com/\")";
