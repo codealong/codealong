@@ -638,16 +638,24 @@ pub(in crate::acp) fn defer_idle_dispatch_behind_close(
 pub(in crate::acp) fn resume_idle_dispatch_after_close(key: &str) {
     let ready = {
         let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-        map.get_mut(key).and_then(|d| {
-            if !d.pending_close || d.carried_by_handover || is_cleanup_blocked(&d.account) {
-                return None;
-            }
-            d.pending_close = false;
-            Some((d.account.clone(), d.cancel_gen, d.queue_gen))
-        })
+        let blocked_account = map.get(key).filter(|d| d.pending_close && !d.carried_by_handover && is_cleanup_blocked(&d.account)).is_some();
+        if blocked_account {
+            // Drop the pending-close entry while `h.dispatch_idle` remains true so
+            // `resume_unblocked_idle_dispatches` can pick it up once cleanup settles.
+            map.remove(key);
+            None
+        } else {
+            map.get_mut(key).and_then(|d| {
+                if !d.pending_close || d.carried_by_handover {
+                    return None;
+                }
+                d.pending_close = false;
+                Some((d.account.clone(), d.cancel_gen, d.queue_gen))
+            })
+        }
     };
-    let Some((account, cancel_gen, queue_gen)) = ready else { return };
     let lookup = pending_close_lookups().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+    let Some((account, cancel_gen, queue_gen)) = ready else { return };
     dispatch_unloaded_idle(key.to_string(), account, cancel_gen, queue_gen, lookup);
 }
 
