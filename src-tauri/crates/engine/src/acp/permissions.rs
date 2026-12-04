@@ -119,7 +119,7 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
             if let Some((harness, home, mode)) = check {
                 if crate::harness::adapter(harness).acp_auto_allows(&home, mode.as_deref(), call) {
                     set(&key, |h| {
-                        if !h.running {
+                        if !h.in_prompt_turn() {
                             mark_autonomous(h);
                         }
                     });
@@ -140,7 +140,7 @@ pub(super) fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params:
         // After the one before it, in the same millisecond and across reconnections too.
         let asked_at = next_asked_at(h.permissions.last().map_or(0, |p| p.asked_at + 1));
         h.permissions.push(Permission { rpc, tool_call, label, input, options, plan, answering: false, asked_at, form: None });
-        h.running.then_some(h.since)
+        h.in_prompt_turn().then_some(h.since)
     };
     if let Some(b) = began {
         sync_turn(&key, b);
@@ -171,7 +171,7 @@ pub(super) fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Valu
         let asked_at = next_asked_at(h.permissions.last().map_or(0, |p| p.asked_at + 1));
         let (tool_call, label, input) = (forms::id_of(&rpc), form.label(), form.says());
         h.permissions.push(Permission { rpc, tool_call, label, input, options: Vec::new(), plan: false, answering: false, asked_at, form: Some(form) });
-        h.running.then_some(h.since)
+        h.in_prompt_turn().then_some(h.since)
     };
     if let Some(b) = began {
         sync_turn(&key, b);
@@ -183,7 +183,7 @@ pub(super) fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Valu
 /// call it asked about is aborted): it no longer waits on that answer, so the request goes, and
 /// is answered as cancelled, since JSON-RPC answers every request.
 pub(super) fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
-    let (withdrawn, sync, resume_idle) = {
+    let (withdrawn, sync, resume_key) = {
         let mut st = state();
         if !current(&st, account, link) {
             return;
@@ -191,9 +191,18 @@ pub(super) fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
         let Some((key, h)) = st.sessions.iter_mut().find(|(_, h)| h.account == account && h.permissions.iter().any(|p| &p.rpc == rpc)) else { return };
         let Some(at) = h.permissions.iter().position(|p| &p.rpc == rpc) else { return };
         let withdrawn = h.permissions.remove(at);
-        let sync = h.running.then(|| (key.clone(), h.since));
-        let resume_idle = !h.running && !h.autonomous_busy && h.permissions.is_empty() && super::handover::has_idle_work(h);
-        (withdrawn, sync, resume_idle)
+        let sync = h.in_prompt_turn().then(|| (key.clone(), h.since));
+        let resume_key = if !h.running && !h.autonomous_busy && h.permissions.is_empty() {
+            if super::handover::has_idle_work(h) {
+                Some(key.clone())
+            } else {
+                super::handover::clear_idle_if_empty_locked(key, h);
+                None
+            }
+        } else {
+            None
+        };
+        (withdrawn, sync, resume_key)
     };
     if let Some((key, b)) = sync {
         sync_turn(&key, b);
@@ -201,9 +210,8 @@ pub(super) fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
     let _ = link.respond(rpc, withdrawn.called_off());
     notify(Change::Board);
     retire_if_stale(account);
-    if resume_idle {
-        let acct = account.to_string();
-        std::thread::spawn(move || super::handover::resume_unblocked_idle_dispatches(&acct));
+    if let Some(key) = resume_key {
+        super::handover::schedule_idle_recheck(key);
     }
 }
 
@@ -339,7 +347,7 @@ fn reply_to_instance_with(
         let ag = st.agents.get(&h.account).map(Agent::lease).ok_or_else(|| anyhow!("That session's agent stopped."))?;
         p.answering = true;
         let (rpc, asked_at, form) = (p.rpc.clone(), p.asked_at, p.form.is_some());
-        (ag, rpc, asked_at, value, form, h.running.then_some(h.since))
+        (ag, rpc, asked_at, value, form, h.in_prompt_turn().then_some(h.since))
     };
     if let Some(b) = began {
         sync_turn(key, b);
@@ -359,7 +367,7 @@ fn reply_to_instance_with(
             match &written {
                 Ok(()) => {
                     if h.permissions.iter().any(|p| p.asked_at == asked_at) {
-                        if same_agent && !h.running {
+                        if same_agent && !h.in_prompt_turn() {
                             mark_autonomous(h);
                         }
                         h.permissions.retain(|p| p.asked_at != asked_at);

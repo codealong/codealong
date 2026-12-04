@@ -577,6 +577,7 @@ fn rollback_steer_claim(h: &mut Hosted, msg: HeldPrompt, before_ids: &[String], 
         flush_stopped_steer(h, orig_turn, &msg);
     }
     h.queue_gen = h.queue_gen.wrapping_add(1);
+    super::options::reconcile_after_prompt_switch(h);
 }
 
 /// Rolls back `msg` under `sync`, persists `hosted.json`, and marks idle handover dispatch when
@@ -617,7 +618,7 @@ enum PriorityCommit {
 }
 
 fn commit_priority_next(h: &mut Hosted, msg: HeldPrompt, orig_turn: &Option<Claim>, orig_cancel_gen: u64) -> PriorityCommit {
-    if h.steering.as_ref().is_some_and(|sc| sc.superseded) {
+    let out = if h.steering.as_ref().is_some_and(|sc| sc.superseded) {
         flush_steering_returned(h, None);
         h.queue_gen = h.queue_gen.wrapping_add(1);
         PriorityCommit::Superseded
@@ -631,7 +632,9 @@ fn commit_priority_next(h: &mut Hosted, msg: HeldPrompt, orig_turn: &Option<Clai
         h.priority_next.push(msg);
         h.queue_gen = h.queue_gen.wrapping_add(1);
         PriorityCommit::Committed
-    }
+    };
+    super::options::reconcile_after_prompt_switch(h);
+    out
 }
 
 fn steer_mode(ag: &Agent, require_prompt_required: bool) -> Option<SteerMode> {
