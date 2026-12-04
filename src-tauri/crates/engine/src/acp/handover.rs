@@ -139,6 +139,7 @@ struct HandedSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     after_prompt_switch: Option<super::options::AfterPromptSwitch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] out_of_turn_permissions: Vec<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")] close_after_turn: bool,
 }
 
 /// Serializes `HandedSession::queue` as bare strings for rollback compatibility with pre-#331 builds.
@@ -428,9 +429,9 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
     };
     #[cfg(test)]
     run_after_unwritable_snapshot_hook(&skipped_accounts);
-    let suppressed = drain_unwritable_and_orphans(&skipped, &pick, &mut handed);
+    let dispositions = drain_unwritable_and_orphans(&skipped, &pick, &mut handed);
     let sync = super::remember::lock_turn_sync();
-    let recovered = recovered::collect_final_recovered(&sync, &pick, &handed_live, &skipped_accounts, pre_detach_idle, &suppressed);
+    let recovered = recovered::collect_final_recovered(&sync, &pick, &handed_live, &skipped_accounts, pre_detach_idle, &dispositions);
     (handed, recovered)
 }
 
@@ -496,9 +497,9 @@ fn set_after_handover_abort_hook(account: &str, hook: Box<dyn FnOnce() + Send>) 
     AFTER_HANDOVER_ABORT_HOOK.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner()).insert(account.to_string(), hook);
 }
 
-fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> bool, handed: &mut Vec<Handed>) -> HashSet<String> {
+fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> bool, handed: &mut Vec<Handed>) -> HashMap<String, recovered::DetachDisposition> {
     let incomplete_only = || crate::procs::CleanupState { pid: 0, own_group: false, escaped_procs: Vec::new(), incomplete: true };
-    let mut suppressed = HashSet::new();
+    let mut dispositions = HashMap::new();
     for ag in skipped {
         let was_writable = ag.client.is_writable() || ag.client.rejected_hand_over();
         // Claim adapter and active-turn ownership BEFORE `abort_within` wakes outstanding RPC
@@ -513,7 +514,7 @@ fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> 
         let cleanup = if finished { None } else { ag.client.disarm_for_handover() };
         let verified = cleanup.is_none() && ag.client.workers_verified();
         if let Some(claimed) = claimed {
-            suppressed.extend(recovered::finish_handover_abort(claimed, verified, cleanup.is_none() && was_writable));
+            dispositions.extend(recovered::finish_handover_abort(claimed, verified, cleanup.is_none() && was_writable));
         }
         if let Some(cleanup) = cleanup {
             if cleanup.pid > 1 || !cleanup.escaped_procs.is_empty() || cleanup.incomplete {
@@ -528,7 +529,7 @@ fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> 
             handed.push(cleanup_only_handed(orphan.label, None, orphan.state));
         }
     }
-    suppressed
+    dispositions
 }
 
 pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
@@ -691,6 +692,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     turn_switch_err: h.turn_switch_err.clone(),
                     after_prompt_switch: h.after_prompt_switch.clone(),
                     out_of_turn_permissions: h.permissions.iter().filter(|p| h.permission_owners.get(&p.asked_at).is_some_and(Option::is_none)).map(|p| p.asked_at).collect(),
+                    close_after_turn: h.close_after_turn,
                 });
             }
             if ok && handed.pending_ids.iter().any(|id| !prompt_ids.contains(id)) {
@@ -1479,6 +1481,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
     let mut restored_unreused = false;
     let mut deferred_resumes = Vec::new();
     let mut deferred_flushes: Vec<(Arc<Agent>, String)> = Vec::new();
+    let mut deferred_closes: Vec<String> = Vec::new();
     let mut retiring: Vec<RetiringAdapter> = Vec::new();
     let mut unreattached: Vec<(String, Vec<HandedSession>, crate::procs::ChildTree)> = Vec::new();
     for mut h in handed {
@@ -1651,7 +1654,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             cwd: s.cwd,
                             loaded: s.loaded,
                             held: s.held,
-                            close_after_turn: false,
+                            close_after_turn: s.close_after_turn,
                             running: true,
                             phase: super::Phase::PromptTurn,
                             turn: Some(turn.clone()),
@@ -1768,7 +1771,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                         cwd: s.cwd,
                         loaded: s.loaded,
                         held: s.held,
-                        close_after_turn: false,
+                        close_after_turn: s.close_after_turn,
                         running: false,
                         autonomous_busy: s.autonomous_busy,
                         autonomous_at: s.autonomous_at,
@@ -1804,6 +1807,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                     let has_flushable = hosted.pending_model.is_some()
                         || hosted.pending_effort.is_some()
                         || (!hosted.autonomous_busy && hosted.permissions.is_empty() && has_queued);
+                    let close_ready = hosted.close_after_turn && super::release::deferred_close_ready(&hosted, 0);
                     hosted.dispatch_idle = has_queued && pause.is_none() && s.cut_off.is_none();
                     st.sessions.insert(s.key, hosted);
                     if let Some((cancel_id, at)) = pause {
@@ -1821,6 +1825,8 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                     }
                     if has_flushable && pause.is_none() && s.cut_off.is_none() {
                         to_flush.push(key);
+                    } else {
+                        deferred_closes.extend(close_ready.then_some(key));
                     }
                 }
             }
@@ -1872,20 +1878,23 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
     for (ag, key, turn, req_id, rx, began, handoff) in deferred_resumes {
         resume_turn(ag, key, turn, req_id, rx, began, handoff);
     }
-    flush_deferred_after_takeover(deferred_flushes, notify_override);
+    flush_deferred_after_takeover(deferred_flushes, deferred_closes, notify_override);
     if taken > 0 || restored_unreused {
         notify(Change::Board);
     }
     taken
 }
 
-fn flush_deferred_after_takeover(deferred_flushes: Vec<(Arc<Agent>, String)>, notify_override: Option<bool>) {
+fn flush_deferred_after_takeover(deferred_flushes: Vec<(Arc<Agent>, String)>, deferred_closes: Vec<String>, notify_override: Option<bool>) {
     for (ag, key) in deferred_flushes {
         let acct = ag.account.clone();
         drop(ag);
         if !recovered::dispatch_idle_session(&key, notify_override, None) {
             super::retire_if_stale(&acct);
         }
+    }
+    for key in deferred_closes {
+        recovered::schedule_idle_recheck(key);
     }
 }
 
@@ -2927,7 +2936,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         let bytes = serde_json::to_vec(&sample).unwrap();
 
@@ -3256,7 +3265,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         })
         .unwrap();
         let decoded: HandedSession = serde_json::from_slice(&serialized).unwrap();
@@ -3558,7 +3567,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
             }],
             stdin_fd: -1,
             stdout_fd: -1,
@@ -3641,7 +3650,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(account, vec![sess_steer], true));
         assert_eq!(
@@ -3723,7 +3732,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_a, vec![sess_a], true));
         {
@@ -3783,7 +3792,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_b, vec![sess_b], true));
         {
@@ -3863,7 +3872,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_c, vec![sess_c], true));
         let texts_c: Vec<String> = state().sessions[&key_c].returned.iter().map(|m| m.text.clone()).collect();
@@ -3917,7 +3926,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_c, vec![sess_c2], true));
         assert_eq!(state().sessions[&key_c2].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Prompt 1", "Prompt 2"]);
@@ -4003,7 +4012,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
             };
             assert!(restore_unreused_sessions(acct_e, vec![sess_e], true));
             assert_eq!(state().sessions[&key_e].cut_off, None);
@@ -4055,7 +4064,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_f, vec![sess_f1], true));
         let disk_f1 = super::super::remember::load_remembered_in(&path_f1, 2600);
@@ -4110,7 +4119,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_f, vec![sess_f2], true));
         assert_eq!(state().sessions[&key_f2].unflushed_pause, Some((2501, 2500)), "failed flush of newer pause over older pause must retain unflushed_pause");
@@ -4166,7 +4175,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_g, vec![sess_g], true));
         {
@@ -4291,7 +4300,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                 }],
                 stdin_fd: -1,
                 stdout_fd: -1,
@@ -4354,7 +4363,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_blk, vec![sess_blk], false));
         {
@@ -4439,7 +4448,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_run, vec![sess_run], true));
         {
@@ -4502,7 +4511,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_cut, vec![sess_cut], true));
         assert_eq!(state().sessions[&key_cut].cut_off, Some(2000));
@@ -4566,7 +4575,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_st_x, vec![sess_st_x], true));
         assert_eq!(
@@ -4681,7 +4690,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_rq, vec![sess_rq], false));
         let block_seq = state().sessions[&key_rq].note_seq;
@@ -4803,7 +4812,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct_dirty, vec![sess_dirty], true));
         assert!(state().sessions[&key_dirty].returned.is_empty(), "dirty empty handed returned must not resurrect delivered cold draft");
@@ -4881,7 +4890,7 @@ done
                 dispatch_idle: false,
                 pending_turn_mark: None,
                 turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
             };
             assert!(restore_unreused_sessions(acct, vec![sess], false));
             assert!(state().sessions[&key].unflushed_pause.is_none(), "block flushed to disk");
@@ -5028,7 +5037,7 @@ done
                         dispatch_idle: false,
                         pending_turn_mark: None,
                         turn_switch_err: None,
-                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
@@ -5151,7 +5160,7 @@ done
                         dispatch_idle: false,
                         pending_turn_mark: None,
                         turn_switch_err: None,
-                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                     }],
                     stdin_fd: rpc_h.stdin_fd,
                     stdout_fd: rpc_h.stdout_fd,
@@ -5759,6 +5768,7 @@ done
                     clear_turn_began: None,
                     pending_turn_mark: None,
                     dispatch_idle_priority: false,
+                    queue_dirty: false,
                 });
 
                 let (_handed, recovered) = hand_over_with(|a| a == acct);
@@ -5833,6 +5843,7 @@ done
                     clear_turn_began: None,
                     pending_turn_mark: None,
                     dispatch_idle_priority: false,
+                    queue_dirty: false,
                 });
 
                 let (_handed, recovered) = hand_over_with(|a| a == acct);
@@ -6485,7 +6496,7 @@ done
                         pending_turn_mark: None,
                         dispatch_idle: true,
                         turn_switch_err: None,
-                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
@@ -6545,6 +6556,7 @@ done
                     fallback_model: None,
                     fallback_effort: None,
                     turn_switch_err: None,
+                    queue_dirty: false,
                 };
                 assert_eq!(take_over_recovered_queues_with(vec![rec], false), 1);
                 assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty(), "dispatch must be withheld while verifiable tree is pending");
@@ -6633,6 +6645,7 @@ done
                     fallback_model: None,
                     fallback_effort: None,
                     turn_switch_err: None,
+                    queue_dirty: false,
                 };
                 assert_eq!(take_over_recovered_queues_with(vec![rec], true), 1);
                 assert!(!prompt_log.exists(), "prompt must NOT dispatch while verifiable cleanup is still pending");
@@ -6903,7 +6916,7 @@ done
                         returned: Vec::new(),
                         pending_model: None,
                         pending_effort: None,
-                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+                        after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                         text: String::new(),
                         tool: None,
                         error: None,
@@ -7000,7 +7013,7 @@ done
                     returned: Vec::new(),
                     pending_model: Some("claude-opus-4-6".into()),
                     pending_effort: None,
-                    after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+                    after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                     text: String::new(),
                     tool: None,
                     error: None,
@@ -7081,6 +7094,7 @@ done
                     after_prompt_model_id: None,
                     after_prompt_effort_id: None,
                     turn_switch_err: None,
+                    queue_dirty: false,
                 };
                 assert_eq!(take_over_recovered_queues_with(vec![rec], false), 1);
                 assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty());
@@ -7198,7 +7212,7 @@ done
                 returned: Vec::new(),
                 pending_model: None,
                 pending_effort: None,
-                after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+                after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -7421,7 +7435,7 @@ done
                 returned: Vec::new(),
                 pending_model: None,
                 pending_effort: None,
-                after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+                after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -7618,7 +7632,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: true,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions_with(acct_stop, vec![sess_stop], crate::procs::CleanupOutcome::Verified, false));
         assert!(pending_idle_dispatch_keys(|a| a == acct_stop).is_empty(), "newer Stop on disk must prevent scheduling stale dispatch_idle");
@@ -7680,7 +7694,7 @@ done
             pending_turn_mark: None,
             dispatch_idle: true,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions_with(acct_dedupe, vec![sess_dedupe], crate::procs::CleanupOutcome::Verified, false));
         assert_eq!(pending_idle_dispatch_keys(|a| a == acct_dedupe), vec![key_dedupe.clone()]);
@@ -7739,7 +7753,7 @@ done
             pending_turn_mark: Some((2000, TurnMark::RestoreActive { expected: 2000, restore: 1000 })),
             dispatch_idle: false,
             turn_switch_err: None,
-            after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+            after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions_with(acct_ra, vec![sess_ra], crate::procs::CleanupOutcome::Verified, false));
         assert_eq!(state().sessions[&key_ra].cut_off, Some(1000), "in-memory cut_off must match RestoreActive restore=1000");
@@ -8224,7 +8238,7 @@ done
                 Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }),
                 None,
             ),
-            out_of_turn_permissions: Vec::new(),
+            out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct, vec![sess], true));
         {
@@ -8282,7 +8296,7 @@ done
                 Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }),
                 Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "high".into() }),
             ),
-            out_of_turn_permissions: Vec::new(),
+            out_of_turn_permissions: Vec::new(), close_after_turn: false,
         };
         assert!(restore_unreused_sessions(acct, vec![orphan_sess], true));
         {
@@ -8980,7 +8994,7 @@ done
                 returned: Vec::new(),
                 pending_model: None,
                 pending_effort: None,
-                after_prompt_switch: None, out_of_turn_permissions: Vec::new(),
+                after_prompt_switch: None, out_of_turn_permissions: Vec::new(), close_after_turn: false,
                 text: String::new(),
                 tool: None,
                 error: None,
@@ -11678,6 +11692,9 @@ done
     /// onto the transferred `HandedSession` and defers follow-ups until a fresh `Idle` scan.
     #[test]
     fn pr511_working_scan_after_stdin_discard_starting_idle_preserves_autonomous_busy() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
         let acct = "test-511-working-after-discard-idle";
         let dir = crate::store::test_dir(acct);
@@ -11745,6 +11762,388 @@ done
         super::super::tests::wait_until("follow-up dispatched after fresh Idle scan", 5, || {
             !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Wait for idle after discard Working scan"))
         });
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #515 review #1: When an out-of-turn form arrives during `Phase::PostTurnSwitch` with NO
+    /// preceding Working scan or message chunk (`autonomous_busy == false`) and worker termination
+    /// is unverified, detach must still treat recorded out-of-turn ownership as autonomous work
+    /// and persist `TurnMark::Paused` (`paused_turn`) rather than `TurnMark::Done`.
+    #[test]
+    fn pr515_unverified_post_turn_switch_with_out_of_turn_form_only_persists_paused_turn() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-515-unverified-post-turn-form-only";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-post-form-unver");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-post-form-unver".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let saw_prompt = dir.join("saw_prompt");
+        let prompt_gate = dir.join("prompt_gate");
+        let saw_set = dir.join("saw_set");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            : > '{saw_p}'
+            while [ ! -f '{gate_p}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*)
+            : > '{saw_s}'
+            ;;
+    esac
+done
+"#,
+            saw_p = saw_prompt.display(),
+            gate_p = prompt_gate.display(),
+            saw_s = saw_set.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-post-form-unver".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                options: serde_json::from_str(opts).unwrap(),
+                ..Default::default()
+            },
+        );
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        super::super::send(&a_cfg, &key, "Turn settling before out-of-turn form", None).unwrap();
+        super::super::tests::wait_until("prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
+
+        state().sessions.get_mut(&key).unwrap().pending_model = Some("opus".into());
+        std::fs::write(&prompt_gate, "go").unwrap();
+        super::super::tests::wait_until("post-turn switch in flight", 5, || {
+            saw_set.exists() && state().sessions[&key].phase() == super::super::Phase::PostTurnSwitch
+        });
+
+        // Out-of-turn form arrives with NO Working scan and NO message chunk (`autonomous_busy == false`).
+        let form_params = json!({
+            "sessionId": "s-post-form-unver",
+            "toolCallId": "toolu_form_only",
+            "mode": "form",
+            "message": "Only evidence of autonomous work.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q": { "type": "string", "title": "Confirm", "oneOf": [{ "const": "Yes", "title": "Yes" }] }
+                }
+            }
+        });
+        super::super::permissions::on_form(acct, &ag.client, json!("f-only"), &form_params);
+        assert!(!state().sessions[&key].autonomous_busy, "on_form alone must not set autonomous_busy");
+        ag.client.fail_next_abort();
+
+        let (_handed, recovered) = hand_over_with(|a| a == acct);
+        assert!(recovered.iter().all(|r| r.key != key));
+        let disk = super::super::remember::load_remembered_in(&hosted_path, 5000);
+        assert!(disk[0].paused_turn.is_some(), "unverified detach with out-of-turn form must persist paused_turn: {:?}", disk[0]);
+        assert_eq!(disk[0].turn, None);
+        let reloaded = disk[0].clone().into_hosted(6000);
+        assert_eq!(reloaded.cut_off, None);
+        assert!(reloaded.not_cut_off.is_some(), "cold restart must preserve recovery block");
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #515 review #2: An empty `UNFLUSHED_QUEUES` entry (clearing the last delivered draft
+    /// failed to flush to `hosted.json`) suppressed by an out-of-turn form must survive handover
+    /// with `queue_dirty: true`, so the replacement flushes the empty queue to `hosted.json`
+    /// without putting the old delivered draft back in the reply box.
+    #[test]
+    fn pr515_suppressed_empty_unflushed_queue_preserves_dirty_write_without_reloading_old_draft() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-515-empty-dirty-unflushed";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-dirty-empty");
+        let mut rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-dirty-empty".into(), dir.to_string_lossy().into_owned());
+        rem.returned = vec![QueuedMessage { id: "draft-old".into(), at: 1000, text: "Old delivered draft".into() }];
+        super::super::remember::remember_in(&hosted_path, rem).unwrap();
+
+        let ag1 = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        let turn = Claim::default();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-dirty-empty".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                loading: 1,
+                running: true,
+                phase: super::super::Phase::SwitchWorker,
+                turn: Some(turn),
+                unflushed_queue: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        // Empty unflushed queue entry representing a failed write that cleared "Old delivered draft".
+        super::super::remember::record_unflushed_queue(HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s-dirty-empty".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            ..Default::default()
+        });
+        let form_params = json!({
+            "sessionId": "s-dirty-empty",
+            "toolCallId": "toolu_dirty_1",
+            "mode": "form",
+            "message": "Form suppresses session.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q": { "type": "string", "title": "Confirm", "oneOf": [{ "const": "Yes", "title": "Yes" }] }
+                }
+            }
+        });
+        let ag_hook = ag1.clone();
+        AFTER_UNWRITABLE_SNAPSHOT_HOOK
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap()
+            .insert(
+                acct.into(),
+                Box::new(move || {
+                    super::super::permissions::on_form(acct, &ag_hook.client, json!("f-dirty"), &form_params);
+                }),
+            );
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), Some(Box::new(|| Some(Err(anyhow::anyhow!("disk full"))))));
+
+        let (_handed, recovered) = hand_over_with(|a| a == acct);
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), None);
+        let rec = recovered.iter().find(|r| r.key == key).expect("dirty empty unflushed queue must survive suppression");
+        assert!(rec.queue_dirty, "queue_dirty must remain true on suppressed dirty snapshot");
+        assert!(rec.queue.is_empty() && rec.returned.is_empty());
+
+        drop(ag1);
+        state().agents.remove(acct);
+        state().sessions.remove(&key);
+        super::super::remember::clear_unflushed_queue(&key);
+
+        // Replacement cold-reloads from stale `hosted.json` (which still has "Old delivered draft").
+        let reloaded = super::super::remember::load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        assert_eq!(reloaded.returned.len(), 1, "stale hosted.json still holds the old draft before takeover");
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..reloaded });
+
+        let rt: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        assert_eq!(take_over_recovered_queues_with(rt, false), 1);
+        assert!(state().sessions[&key].returned.is_empty(), "replacement must NOT put old delivered draft back in reply box");
+        let flushed = super::super::remember::load_remembered_in(&hosted_path, 4000);
+        assert!(flushed[0].returned.is_empty(), "replacement must flush empty returned list to hosted.json");
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #515 review #5: Clean handover carries `close_after_turn` across an open blocker
+    /// (out-of-turn form or `autonomous_busy`) so clearing the blocker after takeover closes the
+    /// archived worker exactly once.
+    #[test]
+    fn pr515_clean_handover_preserves_close_after_turn_across_blocker_and_closes_once() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        for with_form in [true, false] {
+            let tag = if with_form { "form" } else { "autonomous" };
+            let acct = format!("test-515-handover-close-after-turn-{tag}");
+            let dir = crate::store::test_dir(&acct);
+            let key = super::super::key_of(Harness::Antigravity, &acct, "s-hand-close");
+            let log = dir.join("hand-close.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/close"'*) printf 'CLOSE\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; esac; done"#,
+                log.display(),
+            );
+            let ag = super::super::tests::stand_in(&acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "close": {} } });
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.clone(),
+                    id: "s-hand-close".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    close_after_turn: true,
+                    autonomous_busy: !with_form,
+                    autonomous_at: if with_form { 0 } else { 2000 },
+                    ..Default::default()
+                },
+            );
+            if with_form {
+                let form_params = json!({
+                    "sessionId": "s-hand-close",
+                    "toolCallId": "toolu_hand_close",
+                    "mode": "form",
+                    "message": "Hold archive close across handover.",
+                    "requestedSchema": {
+                        "type": "object",
+                        "properties": {
+                            "q": { "type": "string", "title": "Proceed", "oneOf": [{ "const": "Yes", "title": "Yes" }] }
+                        }
+                    }
+                });
+                super::super::permissions::on_form(&acct, &ag.client, json!("f-hand-close"), &form_params);
+            }
+
+            let (handed, _recovered) = hand_over_with(|a| a == acct);
+            assert_eq!(handed.len(), 1);
+            assert!(handed[0].sessions[0].close_after_turn, "{tag}: HandedSession must carry close_after_turn");
+            drop(ag);
+            state().agents.remove(&acct);
+            state().sessions.remove(&key);
+
+            assert_eq!(super::super::take_over(handed), 1);
+            assert!(state().sessions[&key].close_after_turn, "{tag}: take_over must restore close_after_turn");
+            std::thread::sleep(Duration::from_millis(60));
+            assert!(!log.exists(), "{tag}: session/close must NOT run while blocker is still active after takeover");
+
+            if with_form {
+                let ag_new = state().agents[&acct].clone();
+                super::super::permissions::on_withdrawn(&acct, &ag_new.client, &json!("f-hand-close"));
+            } else {
+                let mut idle_sess = crate::model::Session {
+                    account: acct.clone(),
+                    hosted: true,
+                    live: true,
+                    status: crate::model::Status::Idle,
+                    title: "s-hand-close".into(),
+                    ..crate::fixtures::session(&key)
+                };
+                super::super::overlay_at(&mut idle_sess, 5000, 5000);
+            }
+            super::super::tests::wait_until("archived worker closed once after blocker cleared", 5, || {
+                !state().sessions[&key].held && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("CLOSE"))
+            });
+            let raw = std::fs::read_to_string(&log).unwrap();
+            let closes: Vec<_> = raw.lines().collect();
+            assert_eq!(closes, vec!["CLOSE"], "{tag}: archived worker must close exactly once");
+            super::super::tests::cleanup_session(&acct, &key, &dir);
+        }
+    }
+
+    /// PR #515 review #7: Archiving a cold `ready_options` pickup sets `close_after_turn`; if the
+    /// adapter starts autonomous work during `session/resume`, the last `Loading::drop` must keep
+    /// `close_after_turn` armed instead of closing early, and close only once a fresh `Idle` scan
+    /// clears `autonomous_busy`.
+    #[test]
+    fn pr515_cold_pickup_with_archive_and_autonomous_work_defers_close_until_idle() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-515-cold-pickup-archive-autonomous";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-cold-close");
+        let log = dir.join("cold-close.log");
+        let saw_resume = dir.join("saw_resume");
+        let resume_gate = dir.join("resume_gate");
+        let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/resume"'*)
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_s}}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*)
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_o}}}}}"
+            ;;
+        *'"method":"session/close"'*)
+            printf 'CLOSE\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+    esac
+done
+"#,
+            saw = saw_resume.display(),
+            gate = resume_gate.display(),
+            opts_s = opts_sonnet.replace('"', r#"\""#),
+            opts_o = opts_opus.replace('"', r#"\""#),
+            log = log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-cold-close".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                ..Default::default()
+            },
+        );
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        let (a_bg, k_bg) = (a_cfg.clone(), key.clone());
+        let sw_thread = std::thread::spawn(move || super::super::options::switch(&a_bg, &k_bg, crate::harness::Switch::Model("opus"), None));
+        super::super::tests::wait_until("cold pickup blocked in session/resume", 5, || {
+            saw_resume.exists() && state().sessions[&key].loading > 0
+        });
+
+        // Archive during pickup -> arms `close_after_turn`, and adapter emits autonomous output.
+        super::super::release::close_when_idle(&key);
+        assert!(state().sessions[&key].close_after_turn, "archive during loading must arm close_after_turn");
+        super::super::hear(
+            acct,
+            &ag.client,
+            &json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": "s-cold-close",
+                    "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "autonomous during resume" } }
+                }
+            }),
+        );
+        assert!(state().sessions[&key].autonomous_busy);
+
+        // Let `session/resume` and `switch` finish -> last `Loading::drop` must NOT close while autonomous_busy.
+        std::fs::write(&resume_gate, "go").unwrap();
+        sw_thread.join().unwrap().unwrap();
+        super::super::tests::wait_until("cold pickup finished loading", 5, || state().sessions[&key].loading == 0);
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(!log.exists(), "Loading::drop must NOT close while autonomous_busy is active");
+        assert!(state().sessions[&key].close_after_turn, "close_after_turn must stay armed after Loading::drop");
+
+        // Fresh Idle scan clears `autonomous_busy` and closes the archived worker once.
+        let now = crate::util::now_ms() + 10_000;
+        let mut idle_sess = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: true,
+            status: crate::model::Status::Idle,
+            title: "s-cold-close".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut idle_sess, now, now);
+        super::super::tests::wait_until("deferred close ran after fresh Idle scan", 5, || {
+            !state().sessions[&key].held && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("CLOSE"))
+        });
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().collect::<Vec<_>>(), vec!["CLOSE"]);
+        drop(ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }

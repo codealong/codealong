@@ -213,6 +213,31 @@ pub fn cancel_close_when_idle(key: &str) {
     set(key, |h| h.close_after_turn = false);
 }
 
+/// Returns whether `h` is idle and eligible to run a deferred archive close (with at most
+/// `expected_loading` `Loading` guards still being unwound by the caller).
+pub(super) fn deferred_close_ready(h: &Hosted, expected_loading: usize) -> bool {
+    !h.running
+        && h.loading <= expected_loading
+        && h.cancelling == 0
+        && !h.autonomous_busy
+        && h.permissions.is_empty()
+        && !h.teardown.is_active()
+}
+
+/// Claims a deferred archive close when `h.close_after_turn` is armed and
+/// `deferred_close_ready(h, expected_loading)` holds, consuming `h.close_after_turn` only when
+/// eligible and transitioning `h` to `loaded = false, teardown = TearDown::Closing`.
+pub(super) fn claim_deferred_close(st: &mut State, key: &str, expected_loading: usize) -> Option<(Arc<Agent>, String)> {
+    let eligible = st.sessions.get(key).is_some_and(|h| h.close_after_turn && deferred_close_ready(h, expected_loading));
+    if !eligible {
+        return None;
+    }
+    if let Some(h) = st.sessions.get_mut(key) {
+        h.close_after_turn = false;
+    }
+    claim_close(st, key)
+}
+
 /// Claims a deferred close under the `state()` lock right as `run_turn` returns to idle, marking
 /// the session `loaded = false, teardown = TearDown::Closing` so nothing races in before
 /// `finish_close`.
