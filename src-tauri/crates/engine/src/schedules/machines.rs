@@ -114,10 +114,11 @@ pub fn outgoing(file: &File, runs: &Runs, board: &Board, cfg: &Config, zone: &dy
             let able = able(s, board, cfg, zone);
             // What the next machine goes on from: only for one that runs on one of them.
             let one = matches!(s.runs_on, RunsOn::One { .. });
+            let runs_here = !one || board.machines.runs_locally();
             SharedSchedule {
                 id: s.id.clone(),
                 schedule: serde_json::to_value(portable(s)).unwrap_or_default(),
-                able: able.is_ok(),
+                able: runs_here && able.is_ok(),
                 why_not: able.err(),
                 took: t.and_then(|t| t.took),
                 last_due: t.and_then(|t| t.last_due),
@@ -193,8 +194,9 @@ pub struct Seat {
 }
 
 /// The machines that would run a schedule now, in the order they'd take it: of those that are
-/// around and can run it (this one when `able_here`), the one it prefers, then first choices before
-/// backups, then by key, the same on every machine.
+/// around, may run shared automations locally and can run it (this one when `able_here`),
+/// non-strained machines before strained ones, then the one it prefers, then first choices before
+/// backups, then calm before busy, then by key, the same on every machine.
 pub fn line(s: &Schedule, machines: &Machines, able_here: bool, now: i64) -> Vec<Seat> {
     let prefer = match &s.runs_on {
         RunsOn::One { prefer } => prefer.as_str(),
@@ -204,16 +206,19 @@ pub fn line(s: &Schedule, machines: &Machines, able_here: bool, now: i64) -> Vec
         // This machine shares nothing: it's the only one there is.
         return able_here.then(|| Seat { key: String::new(), name: "this machine".into(), me: true, last_due: None }).into_iter().collect();
     };
-    let mut seats: Vec<(codealong_peer::feed::Rank, Seat)> = Vec::new();
-    if able_here {
-        seats.push((me.rank, Seat { key: me.key.clone(), name: "this machine".into(), me: true, last_due: None }));
+    let mut seats: Vec<(crate::config::AutomationsRank, Option<crate::model::LoadLevel>, Seat)> = Vec::new();
+    if able_here && me.rank.runs_locally() {
+        seats.push((me.rank, me.load, Seat { key: me.key.clone(), name: "this machine".into(), me: true, last_due: None }));
     }
     for m in &machines.others {
-        let Some(x) = m.schedules.get(&s.id).filter(|x| x.able && m.around(now)) else { continue };
-        seats.push((m.rank, Seat { key: m.key.clone(), name: m.name.clone(), me: false, last_due: x.last_due }));
+        let Some(x) = m.schedules.get(&s.id).filter(|x| x.able && m.around(now) && m.rank.runs_locally()) else { continue };
+        seats.push((m.rank, m.load, Seat { key: m.key.clone(), name: m.name.clone(), me: false, last_due: x.last_due }));
     }
-    seats.sort_by(|(ra, a), (rb, b)| (a.key != prefer || prefer.is_empty(), crate::shared::place(*ra, &a.key)).cmp(&(b.key != prefer || prefer.is_empty(), crate::shared::place(*rb, &b.key))));
-    seats.into_iter().map(|(_, seat)| seat).collect()
+    seats.sort_by(|(ra, la, a), (rb, lb, b)| {
+        (crate::shared::strained(*la), a.key != prefer || prefer.is_empty(), crate::shared::place(*ra, *la, &a.key))
+            .cmp(&(crate::shared::strained(*lb), b.key != prefer || prefer.is_empty(), crate::shared::place(*rb, *lb, &b.key)))
+    });
+    seats.into_iter().map(|(_, _, seat)| seat).collect()
 }
 
 /// Whose turn it is for a time noticed at `noticed_at`: the first in line, then the next once each
@@ -313,8 +318,8 @@ pub fn words(s: &Schedule, line: &[Seat], machines: &Machines) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::AutomationsRank as Rank;
     use crate::shared::{Machine, Me};
-    use codealong_peer::feed::Rank;
     use codealong_peer::schedules::Gone;
 
     const ME: &str = "aa";
@@ -335,11 +340,11 @@ mod tests {
     }
 
     fn machine(key: &str, name: &str, rank: Rank, online: bool, list: Vec<SharedSchedule>) -> Machine {
-        Machine { key: key.into(), name: name.into(), rank, online, last_seen: online.then_some(NOW), fed_at: online.then_some(NOW), prs: Vec::new(), schedules: Shared { list, gone: Vec::new() } }
+        Machine { key: key.into(), name: name.into(), rank, load: None, online, last_seen: online.then_some(NOW), fed_at: online.then_some(NOW), prs: Vec::new(), schedules: Shared { list, gone: Vec::new() } }
     }
 
     fn machines(rank: Rank, others: Vec<Machine>) -> Machines {
-        Machines { me: Some(Me { key: ME.into(), rank }), others }
+        Machines { me: Some(Me { key: ME.into(), rank, load: None }), others }
     }
 
     #[test]
@@ -574,5 +579,40 @@ mod tests {
         };
         // Even with zero accounts configured, a machine can run a command-only schedule.
         assert!(able(&s, &Board::default(), &Config::default(), &rule::Local).is_ok());
+    }
+
+    #[test]
+    fn load_and_never_rank_shape_the_schedule_line() {
+        use crate::model::LoadLevel::{Busy, Calm, Strained};
+
+        let s = schedule("s-1", one(MINI), 5);
+        let names = |l: Vec<Seat>| l.into_iter().map(|x| x.name).collect::<Vec<_>>();
+        let with_load = |m: Machine, load| Machine { load: Some(load), ..m };
+
+        // A strained preferred machine yields to non-strained peers; within non-strained, First+Busy beats Backup+Calm.
+        let mini_strained = with_load(machine(MINI, "Mini", Rank::First, true, vec![copy(&s, true)]), Strained);
+        let studio_busy = with_load(machine(STUDIO, "Studio", Rank::First, true, vec![copy(&s, true)]), Busy);
+        let m = Machines { me: Some(Me { key: ME.into(), rank: Rank::Backup, load: Some(Calm) }), others: vec![mini_strained, studio_busy] };
+        let l = line(&s, &m, true, NOW);
+        assert_eq!(names(l.clone()), ["Studio", "this machine", "Mini"]);
+        assert_eq!(words(&s, &l, &m), "Next on Studio, in Mini's place");
+
+        // Within the same rank, Calm beats Busy even if Busy has the smaller key.
+        let free = schedule("s-1", one(""), 5);
+        let mini_calm = with_load(machine(MINI, "Mini", Rank::First, true, vec![copy(&free, true)]), Calm);
+        let m_calm = Machines { me: Some(Me { key: ME.into(), rank: Rank::First, load: Some(Busy) }), others: vec![mini_calm] };
+        assert_eq!(names(line(&free, &m_calm, true, NOW)), ["Mini", "this machine"]);
+
+        // Never excludes this machine from a RunsOn::One line and outgoing able, while RunsOn::Every still runs.
+        let never_m = Machines { me: Some(Me { key: ME.into(), rank: Rank::Never, load: Some(Calm) }), others: vec![machine(MINI, "Mini", Rank::Backup, true, vec![copy(&free, true)])] };
+        assert_eq!(names(line(&free, &never_m, true, NOW)), ["Mini"]);
+        assert!(line(&free, &Machines { others: vec![], ..never_m.clone() }, true, NOW).is_empty());
+
+        let cmd_one = Schedule { id: "s-one".into(), name: "One".into(), when: When::Time { rule: "daily 9:00".into() }, run: Run { to: To::Command, command: "echo ok".into(), ..Run::default() }, runs_on: one(""), ..Schedule::default() };
+        let cmd_every = Schedule { id: "s-every".into(), runs_on: RunsOn::Every, ..cmd_one.clone() };
+        let board = Board { machines: std::sync::Arc::new(never_m), ..Board::default() };
+        let out = outgoing(&File { schedules: vec![cmd_one, cmd_every], ..File::default() }, &Runs::default(), &board, &Config::default(), &rule::Local);
+        assert!(!out.get("s-one").unwrap().able, "Never does not advertise able for RunsOn::One");
+        assert!(out.get("s-every").unwrap().able, "Never still runs RunsOn::Every schedules");
     }
 }

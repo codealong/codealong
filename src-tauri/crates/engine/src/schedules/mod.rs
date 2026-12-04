@@ -2044,8 +2044,8 @@ mod tests {
         let shared = item(Schedule { runs_on: RunsOn::Every, ..Schedule::default() });
         assert!(asks(&shared, &[]));
         // Another machine is next, so it waits to hear from that one, but for a session of its own.
-        let other = crate::shared::Machine { key: "aa".into(), name: "Mini".into(), rank: Default::default(), online: true, last_seen: Some(now), fed_at: Some(now), prs: Vec::new(), schedules: codealong_peer::schedules::Shared { list: vec![codealong_peer::schedules::SharedSchedule { id: "s".into(), able: true, ..Default::default() }], gone: Vec::new() } };
-        let board = Board { machines: crate::shared::Machines { me: Some(crate::shared::Me { key: "bb".into(), rank: Default::default() }), others: vec![other] }.into(), ..Board::default() };
+        let other = crate::shared::Machine { key: "aa".into(), name: "Mini".into(), rank: Default::default(), load: None, online: true, last_seen: Some(now), fed_at: Some(now), prs: Vec::new(), schedules: codealong_peer::schedules::Shared { list: vec![codealong_peer::schedules::SharedSchedule { id: "s".into(), able: true, ..Default::default() }], gone: Vec::new() } };
+        let board = Board { machines: crate::shared::Machines { me: Some(crate::shared::Me { key: "bb".into(), rank: Default::default(), load: None }), others: vec![other] }.into(), ..Board::default() };
         assert!(!asks_emblem(&shared, &[], &board, &cfg, now, &z));
         assert!(asks_emblem(&shared, &session, &board, &cfg, now, &z));
     }

@@ -1187,7 +1187,8 @@ fn feed_loop(inner: Arc<Inner>) {
             let (my_name, remote_control, automations) = (inner.my_name(&st), st.cfg.remote_control, st.cfg.automations);
             drop(st);
             let (board, archived) = (inner.hooks.snapshot)();
-            let info = DeviceInfo { name: my_name, app: APP.into(), remote_control, loading: board.loading, shares: Some(automations), load: board.load.clone() };
+            let (shares, offload_only) = automations.to_wire();
+            let info = DeviceInfo { name: my_name, app: APP.into(), remote_control, loading: board.loading, shares: Some(shares), offload_only, load: board.load.clone() };
             let cfg = (needs_veiled_live || needs_inline_veiled).then(|| inner.config().ok()).flatten();
             let snap = peerfeed::snapshot_with_archived_for(&board, &archived, info, needs_veiled_live, needs_inline_trusted, needs_inline_veiled, cfg.as_deref());
             st = inner.lock();
@@ -2469,28 +2470,37 @@ mod tests {
         join(&a, &b);
         link(&a, &b);
         until("a to hear b is calm", || a.peers.view().devices.first().is_some_and(|d| d.load == Some(load(LoadLevel::Calm, 0.3))));
+        assert_eq!(a.peers.view().machines.others.first().and_then(|m| m.load), Some(LoadLevel::Calm));
         // A change of b's load alone goes out with its next board.
         b.board.lock().unwrap().load = Some(load(LoadLevel::Strained, 27.0));
         b.peers.publish(&b.board.lock().unwrap());
         until("a to hear b is strained", || a.peers.view().devices.first().is_some_and(|d| d.load.as_ref().is_some_and(|l| l.level == LoadLevel::Strained)));
+        assert_eq!(a.peers.view().machines.others.first().and_then(|m| m.load), Some(LoadLevel::Strained));
     }
 
     #[test]
     fn linked_machines_say_where_they_stand_for_the_automations_they_share() {
-        use codealong_peer::feed::Rank;
+        use crate::config::AutomationsRank;
         let a = device("Book", vec![]);
         let b = device("Mini", vec![]);
-        let backup = DevicesCfg { automations: Rank::Backup, ..b.peers.0.lock().cfg.clone() };
+        let backup = DevicesCfg { automations: AutomationsRank::Backup, ..b.peers.0.lock().cfg.clone() };
         b.board.lock().unwrap().devices = backup.clone();
         b.peers.configure(&backup);
         join(&a, &b);
         link(&a, &b);
         // Each knows itself, and the other as its feed says, for the engine (shared.rs).
-        until("a to hear where b stands", || a.peers.view().machines.others.iter().any(|m| m.key == key_of(&b) && m.rank == Rank::Backup && m.online));
+        until("a to hear where b stands", || a.peers.view().machines.others.iter().any(|m| m.key == key_of(&b) && m.rank == AutomationsRank::Backup && m.online));
         let mine = a.peers.view().machines.me.unwrap();
-        assert_eq!((mine.key, mine.rank), (key_of(&a), Rank::First));
-        assert_eq!(a.peers.view().devices[0].automations, Some(Rank::Backup), "Settings shows it");
-        until("b to hear where a stands", || b.peers.view().machines.others.iter().any(|m| m.name == "Book" && m.rank == Rank::First));
+        assert_eq!((mine.key, mine.rank), (key_of(&a), AutomationsRank::First));
+        assert_eq!(a.peers.view().devices[0].automations, Some(AutomationsRank::Backup), "Settings shows it");
+        until("b to hear where a stands", || b.peers.view().machines.others.iter().any(|m| m.name == "Book" && m.rank == AutomationsRank::First));
+        // Switching to Never goes over the wire with offload_only so peers see Never too.
+        let never = DevicesCfg { automations: AutomationsRank::Never, ..a.peers.0.lock().cfg.clone() };
+        a.board.lock().unwrap().devices = never.clone();
+        a.peers.configure(&never);
+        a.peers.publish(&a.board.lock().unwrap());
+        until("b to hear a is never", || b.peers.view().machines.others.iter().any(|m| m.name == "Book" && m.rank == AutomationsRank::Never));
+        assert_eq!(b.peers.view().devices[0].automations, Some(AutomationsRank::Never));
         // Off, a machine shares nothing.
         let off = DevicesCfg { enabled: false, ..a.peers.0.lock().cfg.clone() };
         a.peers.configure(&off);
@@ -3449,7 +3459,7 @@ mod tests {
             let snap_legacy_only = peerfeed::snapshot_with_archived_for(
                 &host_board.lock().unwrap(),
                 &crate::archived::ArchivedIndex::default(),
-                DeviceInfo { name: "Host".into(), app: APP.into(), remote_control: true, loading: false, shares: None, load: None },
+                DeviceInfo { name: "Host".into(), app: APP.into(), remote_control: true, loading: false, shares: None, offload_only: false, load: None },
                 false,
                 false,
                 true,

@@ -1845,9 +1845,12 @@ it.
 
 When your machines are linked (see *Your other devices*) and several have automatic reviews on, one
 of them reviews each PR rather than all of them, each working out the same one from what the others
-say: the first choice (Settings › Devices, For automations my machines share; `[devices]
-automations`) that's around, has a checkout of the PR's repo and would review it, else a backup;
-machines that stand the same go in an order every one of them agrees on. A machine is around while
+say: a machine that isn't strained comes before one that is, then the first choice (Settings ›
+Devices, For automations my machines share; `[devices] automations`) that's around, has a checkout
+of the PR's repo and would review it, else a backup; machines that stand the same prefer a calmer
+one (`calm` before `busy`), then go in an order every one of them agrees on. A machine set to
+`never` never runs shared reviews itself, while still letting your other machines review the PRs
+its sessions open. A machine is around while
 it's connected and for five minutes after it was last heard from, so a moment's drop hands nothing
 on; one asleep, closed or off for longer is passed over, and a review it was writing is taken up by
 the next. A commit goes to the machine with a review of it that got done, else the one whose review
@@ -1857,7 +1860,9 @@ each other, one review of a commit goes on GitHub and is submitted for you; one 
 your draft or as a comment, isn't posted again. Two that can't reach each other, each finishing a
 review of the same commit within moments, can both post. A machine that turns its reviews off, or
 whose review didn't get done, holds nothing: another may review the commit. A PR stays with the machine whose
-review of it got done last, which reviews its new commits as its own. A first choice that hasn't
+review of it got done last, which reviews its new commits as its own — unless that machine is
+strained while another that would review it isn't, when the next commit goes to a non-strained
+machine (an already running round still finishes where it began). A first choice that hasn't
 read the PR from GitHub yet is waited for, five minutes at most from when your review was asked for.
 The others show the review as that machine's (Agent reviewing 1a2b3c4 on Mac mini) and hold the PR
 out of what waits on you as they would for their own, and a PR that machine brought back to wait on
@@ -5722,8 +5727,11 @@ One of your machines runs what they share rather than all of them: reviewing a p
 asks for your review (see *Automatic reviews*) or one your sessions opened (see *Reviews of your own
 pull requests*), and a schedule that runs on one of them, after the
 machine it prefers (see *Schedules*). Settings › Devices says where this
-machine stands for those, a first choice, or a backup that runs them only while no first choice
-can (asleep, closed or off), and each linked machine's card says where it stands.
+machine stands for those: a first choice, a backup that runs them when no first choice can (asleep,
+closed, off or strained), or never, which never runs shared reviews or schedules locally while still
+letting your other machines review the pull requests its sessions open. Machines that aren't
+strained come before ones that are, and machines with the same setting prefer a calmer one before
+falling back to their agreed order. Each linked machine's card says where it stands.
 
 Each machine reads how busy it is every half a minute, from its load average over five minutes for
 each CPU and from how short of memory it is (macOS's memory pressure; on Linux and Windows, how
