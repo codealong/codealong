@@ -71,7 +71,7 @@ pub(crate) use release::KeepWorktree;
 pub(crate) use release::{with_held_running_for_test, with_unloaded_hosted_for_test};
 #[cfg(test)]
 use remember::{load_remembered_in, note_turn_in, remembered_path};
-use remember::{hosted_file_of, load_remembered, lock_turn_sync, note_cwd, note_queue, note_queue_locked, note_turn, note_turn_locked, remember, remember_for, remember_in, sync_turn, Remembered, TurnMark, WHAT};
+use remember::{hosted_file_of, load_remembered, lock_turn_sync, note_cwd, note_queue, note_queue_locked, note_turn, remember, remember_for, remember_in, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
 pub use steer::{can_steer, steer, steer_aside_if, steer_now, steer_queued};
 
@@ -848,7 +848,7 @@ fn start_inner_with_timeout(
     // `reserve_fresh` tombstone so no concurrent adopt/send/cancel can race with setup or rollback.
     let sync = lock_turn_sync();
     let persisted = match &turn_and_sp {
-        Some((_, sp)) => remember::queue_write_with_starting(&key, &hosted, Some(&sp.msg), false).as_ref().map_or(Ok(()), |w| remember::write_queue(&sync, &key, w)),
+        Some((_, sp)) => remember::write_queue_opt(&sync, &key, remember::queue_write_with_starting(&key, &hosted, Some(&sp.msg), false).as_ref()),
         None => hosted_file_of(&hosted).map_or(Ok(()), |p| crate::store::noted(&p, remember_in(&p, Remembered::new(harness, a.name.clone(), id.clone(), cwd_s.clone())))),
     };
     if let Err(e) = persisted {
@@ -1326,7 +1326,7 @@ impl Drop for Loading<'_> {
             let account = st.sessions.get(self.key).map(|h| h.account.clone());
             let dispatch_ready = st.sessions.get_mut(self.key).is_some_and(|h| {
                 h.loading = h.loading.saturating_sub(1);
-                h.loading == 0 && !h.running && h.cancelling == 0 && !h.teardown.is_active()
+                release::idle_dispatch_ready(h)
             });
             let deferred = release::claim_deferred_close(&mut st, self.key, 0);
             let dispatch = deferred.is_none()
@@ -1709,11 +1709,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 // `mark_starting_in_flight` never observes `turn: None` on disk and drops an
                 // automated priority prompt.
                 let w = state().sessions.get(&key).and_then(|h| remember::queue_write_for(&key, h, None, None));
-                if let Some(w) = w {
-                    let _ = remember::commit_turn_start(&sync, &key, &w, Some(*next_since));
-                } else {
-                    note_turn_locked(&sync, &key, *next_since, TurnMark::Active);
-                }
+                let _ = remember::commit_turn_start(&sync, &key, w.as_ref(), Some(*next_since));
             } else {
                 remember::persist_turn_end(&sync, &key, queue_changed, cut_mid_work, paused_cut, mark_began, ended_at);
             }
@@ -1789,7 +1785,7 @@ fn cancel_finish(key: &str, asked: Option<CancelAsked>, deferred_close: Option<(
     drop(_cancelling);
     let (close, maybe_dispatch) = {
         let mut st = state();
-        let dispatch_ready = st.sessions.get(key).is_some_and(|h| !h.running && h.loading == 0 && h.cancelling == 0 && !h.teardown.is_active());
+        let dispatch_ready = st.sessions.get(key).is_some_and(release::idle_dispatch_ready);
         let close = deferred_close.or_else(|| release::claim_deferred_close(&mut st, key, 0));
         let maybe_dispatch = close.is_none() && dispatch_ready && st.sessions.get(key).is_some_and(handover::has_idle_work);
         (close, maybe_dispatch)

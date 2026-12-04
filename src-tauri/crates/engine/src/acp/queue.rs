@@ -28,7 +28,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
-use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, queue_write_for_opts, queue_write_with_starting, try_note_queue_locked, write_queue, QueueWrite, SyncGuard, TurnMark};
+use super::remember::{clear_unflushed_queue, commit_turn_start, lock_turn_sync, note_queue_locked, queue_write_for, queue_write_for_opts, queue_write_with_starting, try_note_queue_locked, write_queue, write_queue_opt, QueueWrite, SyncGuard, TurnMark};
 #[cfg(test)]
 use super::Agent;
 use super::{notify, release, state, Change, Claim, Hosted, State, HANDING_OVER};
@@ -410,6 +410,8 @@ fn enqueue_running_with(
     };
     if let Some(w) = write.as_ref() {
         write_fn(sync, key, w)?;
+    } else {
+        clear_unflushed_queue(key);
     }
     let committed = {
         let mut st = state();
@@ -693,9 +695,7 @@ pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: 
         let write = queue_write_with_starting(key, h, new_sp.as_ref().map(|s| &s.msg), supersedes_steering);
         (new_sp, write)
     };
-    if let Some(w) = write.as_ref() {
-        write_queue(&sync, key, w)?;
-    }
+    write_queue_opt(&sync, key, write.as_ref())?;
     let committed = {
         let mut st = state();
         if turn.stopped() {
@@ -977,29 +977,16 @@ pub(super) fn mark_starting_in_flight(
         }
         return Ok(None);
     }
-    if let Some(w) = write.as_ref() {
-        if let Err(e) = commit_turn_start(&sync, key, w, began) {
-            if must_succeed {
-                rollback_failed_turn_start(sync, key, turn, began, direct, &e);
-                return Err(e);
-            }
-        } else {
-            super::set(key, |h| {
-                h.unflushed_pause = None;
-                if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
-                    super::options::commit_prompt_started(h);
-                }
-            });
+    if let Err(e) = commit_turn_start(&sync, key, write.as_ref(), began) {
+        if must_succeed {
+            rollback_failed_turn_start(sync, key, turn, began, direct, &e);
+            return Err(e);
         }
-    } else if let Some(b) = began {
-        note_turn_locked(&sync, key, b, TurnMark::Active);
-        super::set(key, |h| {
-            if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
-                super::options::commit_prompt_started(h);
-            }
-        });
     } else {
         super::set(key, |h| {
+            if write.is_some() {
+                h.unflushed_pause = None;
+            }
             if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
                 super::options::commit_prompt_started(h);
             }
@@ -1384,9 +1371,7 @@ pub fn unqueue(key: &str, id: &str) -> Result<Unqueued> {
         let st = state();
         unqueue_begin(&st, key, id, HANDING_OVER.load(Ordering::SeqCst))?
     };
-    if let Some(w) = write.as_ref() {
-        write_queue(&sync, key, w)?;
-    }
+    write_queue_opt(&sync, key, write.as_ref())?;
     let removed = {
         let mut st = state();
         if HANDING_OVER.load(Ordering::SeqCst) {
@@ -1439,9 +1424,7 @@ pub fn ack_returned(key: &str, ids: &[String]) -> Result<()> {
         let w = queue_write_for(key, h, None, Some(&next));
         (next, w)
     };
-    if let Some(w) = write.as_ref() {
-        write_queue(&sync, key, w)?;
-    }
+    write_queue_opt(&sync, key, write.as_ref())?;
     let needs_resync = {
         let mut st = state();
         if HANDING_OVER.load(Ordering::SeqCst) {

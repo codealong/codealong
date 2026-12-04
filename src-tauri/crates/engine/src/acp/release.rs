@@ -213,6 +213,15 @@ pub fn cancel_close_when_idle(key: &str) {
     set(key, |h| h.close_after_turn = false);
 }
 
+/// Returns whether `h` has no active turn or pickup/cancel/teardown guard blocking idle dispatch
+/// registration (`Loading::drop` and `cancel`). Unlike `deferred_close_ready`, this intentionally
+/// ignores `autonomous_busy` and `permissions` so `dispatch_idle_session` still parks
+/// `DispatchPhase::Waiting` and sets `h.dispatch_idle = true` for the next `Idle` scan or
+/// permission withdrawal to wake.
+pub(super) fn idle_dispatch_ready(h: &Hosted) -> bool {
+    !h.running && h.loading == 0 && h.cancelling == 0 && !h.teardown.is_active()
+}
+
 /// Returns whether `h` is idle and eligible to run a deferred archive close (with at most
 /// `expected_loading` `Loading` guards still being unwound by the caller).
 pub(super) fn deferred_close_ready(h: &Hosted, expected_loading: usize) -> bool {

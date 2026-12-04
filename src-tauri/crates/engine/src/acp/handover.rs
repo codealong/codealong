@@ -11315,8 +11315,14 @@ done
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
         let acct = "test-511-cold-resume-unflushed-scrub";
         let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
         let key = super::super::key_of(Harness::Antigravity, acct, "s-cold-unflushed");
         let log = dir.join("cold-unflushed.log");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-cold-unflushed".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
 
         let ag1 = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
         let auto_msg = queue::make_as(crate::send::by_codealong("Automated prompt in cached unflushed queue"), Some(super::super::QueueAuthor::Codealong));
@@ -11336,6 +11342,8 @@ done
                 turn: Some(turn),
                 pending_model: Some("opus".into()),
                 queue: vec![auto_msg.clone(), user_msg.clone()],
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
                 ..Default::default()
             },
         );
@@ -11349,6 +11357,7 @@ done
             dispatch_idle_priority: true,
             pending_model: Some("opus".into()),
             pending_turn_mark: Some((1000, super::super::TurnMark::Done)),
+            queue_dirty: true,
             ..Default::default()
         });
         let form_params = json!({
@@ -11374,8 +11383,10 @@ done
                     super::super::permissions::on_form(acct, &ag_hook.client, json!("f-cold-unflushed"), &form_params);
                 }),
             );
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), Some(Box::new(|| Some(Err(anyhow::anyhow!("disk full"))))));
 
         let (_handed, recovered) = hand_over_with(|a| a == acct);
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), None);
         let rec = recovered.iter().find(|r| r.key == key).expect("scrubbed entry must retain user draft and pending_turn_mark");
         assert!(rec.queue.is_empty() && rec.priority_next.is_empty() && rec.priority_next_ids.is_empty(), "runnable queues must be scrubbed: {rec:?}");
         assert!(!rec.dispatch_idle_priority, "dispatch_idle_priority must be cleared: {rec:?}");
@@ -13066,5 +13077,89 @@ done
         drop((ag1, ag2));
         super::super::tests::cleanup_session(acct1, &key1, &dir1);
         super::super::tests::cleanup_session(acct2, &key2, &dir2);
+    }
+
+    /// PR #528 review #2: For an unremembered session (`!h.remembered`), a clean dispatch snapshot
+    /// recorded in `UNFLUSHED_QUEUES` via `mark_idle_priority_dispatch_locked` MUST be cleared by
+    /// `try_note_queue_and_turn_locked` once the prompt is unqueued or finishes running, so a
+    /// subsequent handover never replays the stale snapshot.
+    #[test]
+    fn pr528_unremembered_session_dispatch_and_unqueue_clears_stale_unflushed_entry_before_handover() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A: Unqueue on an unremembered session clears its `UNFLUSHED_QUEUES` dispatch entry.
+        {
+            let acct = "test-528-unremembered-unqueue";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s-unrem-unq");
+            let msg = queue::make("Prompt user later unqueues".into());
+            let msg_id = msg.id.clone();
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s-unrem-unq".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: false,
+                    held: false,
+                    remembered: false,
+                    queue: vec![msg],
+                    ..Default::default()
+                },
+            );
+            let sync = super::super::remember::lock_turn_sync();
+            super::super::remember::mark_idle_priority_dispatch_locked(&sync, &key);
+            drop(sync);
+            assert!(super::super::remember::has_unflushed_queue(&key));
+
+            super::super::unqueue(&key, &msg_id).unwrap();
+            assert!(!super::super::remember::has_unflushed_queue(&key), "unqueuing on an unremembered session must clear UNFLUSHED_QUEUES");
+            let (_handed, recovered) = hand_over_with(|a| a == acct);
+            assert!(recovered.is_empty(), "handover after unqueue must NOT emit stale recovered queue: {recovered:?}");
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+
+        // Part B: Completed turn on an unremembered session clears its `UNFLUSHED_QUEUES` dispatch entry.
+        {
+            let acct = "test-528-unremembered-completed-turn";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s-unrem-done");
+            let log = dir.join("unrem-done.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                log.display(),
+            );
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
+            let msg = queue::make_as(crate::send::by_codealong("Prompt that already ran"), Some(super::super::QueueAuthor::Codealong));
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s-unrem-done".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    remembered: false,
+                    queue: vec![msg],
+                    ..Default::default()
+                },
+            );
+            let sync = super::super::remember::lock_turn_sync();
+            super::super::remember::mark_idle_priority_dispatch_locked(&sync, &key);
+            drop(sync);
+            assert!(super::super::remember::has_unflushed_queue(&key));
+
+            queue::flush_queued(ag.clone(), key.clone());
+            super::super::tests::wait_until("prompt finished on unremembered session", 5, || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Prompt that already ran"))
+            });
+            assert!(!super::super::remember::has_unflushed_queue(&key), "turn completion on unremembered session must clear UNFLUSHED_QUEUES");
+            // Simulate cold handover (adapter gone) so `collect_final_recovered` inspects `UNFLUSHED_QUEUES`.
+            drop(ag);
+            state().agents.remove(acct);
+            let (_handed, recovered) = hand_over_with(|a| a == acct);
+            assert!(recovered.is_empty(), "handover after completed turn must NOT emit stale recovered queue: {recovered:?}");
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
     }
 }

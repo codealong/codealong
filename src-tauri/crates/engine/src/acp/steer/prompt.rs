@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::super::handover::AgentLease;
 use super::super::queue::{HeldPrompt, QueueAuthor};
-use super::super::remember::{failed_turn_mark, lock_turn_sync, note_queue_and_turn_locked, note_queue_locked, queue_write_for, queue_write_for_opts, write_queue};
+use super::super::remember::{failed_turn_mark, lock_turn_sync, note_queue_and_turn_locked, note_queue_locked, queue_write_for, queue_write_for_opts, write_queue_opt};
 use super::super::{notify, prompt_blocks_in, queue, retire_if_stale, run_turn_loop, state, Agent, Change, Claim, Hosted, TurnMark, TurnStart, HANDING_OVER};
 use super::recovery::{flush_recovery_chain_deferred, flush_recovery_deferred, live_claim_superseded, transfer_steering_to_recovery};
 pub(in crate::acp) use super::recovery::{
@@ -1464,8 +1464,8 @@ pub(in crate::acp) fn finish_prompt_steer_as(
         match preflight {
             Preflight::Rejected => false,
             Preflight::Ready(write) => {
-                if let Some(w) = write.as_ref() {
-                    if let Err(e) = write_queue(&sync, key, w) {
+                if queued.is_some() {
+                    if let Err(e) = write_queue_opt(&sync, key, write.as_ref()) {
                         rollback_guard.mark_finishing(FlightOutcome::NotDelivered);
                         return rollback_prompt_steer_locked(sync, key, &prep, anyhow!("Couldn't save queue state before sending: {e:#}"), None, queued, false);
                     }
@@ -1570,10 +1570,8 @@ pub(in crate::acp) fn finish_prompt_steer_as(
                             })
                         };
                         if let Some(maybe_write) = tentative {
-                            if let Some(w) = maybe_write.as_ref() {
-                                if let Err(e) = write_queue(&sync, key, w) {
-                                    return rollback_prompt_steer_locked(sync, key, &prep, anyhow!("Couldn't save queue state for next turn: {e:#}"), prev_res, queued, false);
-                                }
+                            if let Err(e) = write_queue_opt(&sync, key, maybe_write.as_ref()) {
+                                return rollback_prompt_steer_locked(sync, key, &prep, anyhow!("Couldn't save queue state for next turn: {e:#}"), prev_res, queued, false);
                             }
                             let committed = {
                                 let mut st = state();
