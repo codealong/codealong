@@ -255,9 +255,10 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
             return if crate::github::unreachable(&why) { Went::Unreachable(why) } else { Went::NotStarted(why) };
         }
     };
-    let diff_hash = diff_fingerprint(&diff);
-    if !by_hand && prev_diff_hash.is_some_and(|prev| prev == diff_hash) {
-        return Went::UnchangedDiff(diff_hash);
+    let whole_diff = !md.contains("GitHub wouldn't give the whole diff");
+    let diff_hash = whole_diff.then(|| diff_fingerprint(&diff)).flatten();
+    if !by_hand && diff_hash.is_some() && prev_diff_hash == diff_hash.as_deref() {
+        return Went::UnchangedDiff(diff_hash.unwrap());
     }
     if let Some(link) = posted_already(pr, head, &detail, by_hand) {
         return match reviews.post {
@@ -272,7 +273,11 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
     };
     let fresh = engine.board();
     let Some(seat) = review_seat(&fresh, pr, seat, by_hand) else { return Went::Later };
-    Went::StartedDiff { parts: vec![ask(engine, &fresh, &cfg, pr, head, since, &login, &files, &seat)], diff_hash }
+    let parts = vec![ask(engine, &fresh, &cfg, pr, head, since, &login, &files, &seat)];
+    match diff_hash {
+        Some(diff_hash) => Went::StartedDiff { parts, diff_hash },
+        None => Went::Started(parts),
+    }
 }
 
 /// A review of commit `head` already among the PR's comments, by its link: posted from another Mac

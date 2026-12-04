@@ -1543,6 +1543,7 @@ impl Reviewer {
         #[cfg(test)]
         tests::run_after_slot_count_hook();
         let mut jobs = Vec::new();
+        let mut pending_sends: HashMap<(String, String), usize> = HashMap::new();
         let mut prs: Vec<&PrItem> = board.prs.iter().collect();
         // The longest waiting first.
         prs.sort_by_key(|p| (p.requested_at.unwrap_or(p.updated_at), p.key.clone()));
@@ -1591,7 +1592,7 @@ impl Reviewer {
                 }
                 continue;
             }
-            if let Some(job) = self.send_or_cap(board, cfg, pr, &head, now, &mut changed) {
+            if let Some(job) = self.send_or_cap(board, cfg, pr, &head, now, &mut pending_sends, &mut changed) {
                 self.busy.insert(key);
                 jobs.push(job);
                 continue;
@@ -1716,17 +1717,24 @@ impl Reviewer {
         true
     }
 
-    /// Returns a `Job::Send` when due, or suppresses automatic handback and annotates the round
-    /// when its origin session has reached `max_rounds` consecutive handbacks in this repo.
-    fn send_or_cap(&mut self, board: &Board, cfg: &ReviewsCfg, pr: &PrItem, head: &str, now: i64, changed: &mut bool) -> Option<Job> {
+    /// Returns a `Job::Send` when due, defers if another send in this tick fills `max_rounds`, or
+    /// suppresses and annotates the round once `max_rounds` consecutive handbacks have completed.
+    #[allow(clippy::too_many_arguments)]
+    fn send_or_cap(&mut self, board: &Board, cfg: &ReviewsCfg, pr: &PrItem, head: &str, now: i64, pending_sends: &mut HashMap<(String, String), usize>, changed: &mut bool) -> Option<Job> {
         let job = self.send_due(board, cfg, pr, head)?;
         let Job::Send { ref session, .. } = job else { return Some(job) };
         let by_hand = self.store.prs.get(&pr_key(&pr.key)).and_then(|t| t.rounds.last()).is_some_and(|r| r.by_hand);
-        if !by_hand && own::cap_send_if_needed(&mut self.store, pr, head, session, cfg.own.max_rounds, now) {
-            *changed = true;
-            return None;
+        if by_hand {
+            return Some(job);
         }
-        Some(job)
+        match own::check_send_cap(&mut self.store, pr, head, session, cfg.own.max_rounds, now, pending_sends) {
+            own::SendGate::Allow => Some(job),
+            own::SendGate::Capped => {
+                *changed = true;
+                None
+            }
+            own::SendGate::Defer => None,
+        }
     }
 
     /// The send due for a PR of yours at `head` (`to_send`): to its primary session, once
@@ -5816,9 +5824,46 @@ mod tests {
         r.told(&j2, Went::UnchangedDiff("abc123".into()), NOW + 55_000).unwrap();
         let skipped_round = r.store.prs["o/r#7"].rounds.last().unwrap();
         assert_eq!((skipped_round.stage, skipped_round.note.as_deref()), (ReviewStage::Skipped, Some(UNCHANGED_DIFF)));
-        // A second rebase still sees the last completed round's diff_hash.
+        // A second rebase still sees the last completed round's diff_hash, and the skipped rebase
+        // does not consume a max_rounds slot under a bounded budget (`max_rounds = 2`).
         assert_eq!(r.store.prs["o/r#7"].last_done_diff_hash(), Some("abc123"));
         assert_eq!(r.store.prs["o/r#7"].done_head(), Some(HEAD));
+        let bounded = ReviewsCfg { verify: false, own: crate::config::OwnReviewsCfg { auto: true, max_rounds: 2, ..Default::default() }, ..ReviewsCfg::default() };
+        let b3 = board(vec![mine(7, "3333333cccc")], vec![maker]);
+        assert!(r.due(&b3, &bounded, NOW + 60_000).is_empty(), "waits OWN_QUIET_MS");
+        let j3 = r.due(&b3, &bounded, NOW + 60_000 + own::OWN_QUIET_MS).pop().expect("skipped rebase must not consume max_rounds slot");
+        assert!(matches!(j3, Job::Review { head, .. } if head == "3333333cccc"));
+    }
+
+    #[test]
+    fn session_handback_cap_defers_second_send_in_same_scheduler_tick() {
+        let mut r = Reviewer::default();
+        let cfg = ReviewsCfg { verify: false, own: crate::config::OwnReviewsCfg { auto: true, max_rounds: 1, ..Default::default() }, ..ReviewsCfg::default() };
+        let busy_maker = Session { status: Status::Needs, asks: true, last_activity: NOW, live: true, ..fixtures::session(MAKER) };
+        // Finish reviews on both PR #10 and PR #11 while MAKER waits on the user (cannot take sends yet).
+        for (num, t) in [(10u64, NOW), (11u64, NOW + 20_000)] {
+            let b = board(vec![mine(num, HEAD)], vec![busy_maker.clone()]);
+            let j = r.due(&b, &cfg, t).pop().unwrap();
+            let rev_key = format!("claude:claude:rev-{num}");
+            r.told(&j, Went::Started(vec![started(AUTO, &rev_key, t)]), t).unwrap();
+            let done = board(vec![mine(num, HEAD)], vec![busy_maker.clone(), at(&rev_key, Status::Unread, t + 5_000)]);
+            let rd = r.due(&done, &cfg, t + 6_000).pop().unwrap();
+            r.told(&rd, Went::Read { review: "Bug.\n\nVerdict: request changes".into(), agent: "Codex".into() }, t + 6_000).unwrap();
+            let post = r.due(&done, &cfg, t + 7_000).pop().unwrap();
+            r.told(&post, Went::Kept(None), t + 8_000).unwrap();
+        }
+        // Now MAKER becomes Idle: both PRs are ready on the same tick, but max_rounds = 1 allows only 1 send!
+        let idle_maker = Session { status: Status::Idle, last_activity: NOW + 50_000, live: true, ..fixtures::session(MAKER) };
+        let both = board(vec![mine(10, HEAD), mine(11, HEAD)], vec![idle_maker]);
+        let batch = r.due(&both, &cfg, NOW + 51_000);
+        assert_eq!(batch.len(), 1, "must not exceed max_rounds=1 in a single tick: {batch:?}");
+        assert!(matches!(batch[0], Job::Send { .. }));
+        // The deferred PR was not prematurely annotated before the first send settled.
+        assert_eq!(r.store.prs["o/r#11"].rounds[0].note, None);
+        // Once the first send succeeds, the next tick caps and annotates the second PR.
+        r.told(&batch[0], Went::Sent(MAKER.into()), NOW + 52_000).unwrap();
+        assert!(r.due(&both, &cfg, NOW + 53_000).is_empty());
+        assert!(r.store.prs["o/r#11"].rounds[0].note.as_deref().is_some_and(|n| n.contains("Automatic handback paused")));
     }
 
     #[test]
