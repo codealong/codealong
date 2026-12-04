@@ -256,6 +256,8 @@ pub(super) fn has_uncommitted_pickup(h: &Hosted) -> bool {
         && h.unflushed_pause.is_none()
         && !h.turn.as_ref().is_some_and(|t| t.stopped() || t.is_cancelled())
         && (h.starting_prompt.as_ref().is_some_and(|sp| !sp.in_flight)
+            || !h.priority_next.is_empty()
+            || !h.queue.is_empty()
             || h.pending_model.is_some()
             || h.pending_effort.is_some()
             || h.inherited_switch.0.is_some()
@@ -279,8 +281,9 @@ pub(super) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) 
     }
     let mut st = state();
     if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
-        (h.running, h.turn, h.prompt_id, h.inherited_applying) = (false, None, None, false);
+        (h.running, h.turn, h.prompt_id, h.inherited_applying, h.switch_worker) = (false, None, None, false, false);
         if in_progress {
+            let had_starting = h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
             if let Some(sp) = h.starting_prompt.take().filter(|s| !s.in_flight) {
                 if sp.priority {
                     h.priority_next.insert(0, sp.msg);
@@ -288,15 +291,28 @@ pub(super) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) 
                     h.queue.insert(0, sp.msg);
                 }
             }
-            if h.pending_model.is_none() {
+            if had_starting {
+                let after_model = h.pending_model.take();
+                let after_effort = h.pending_effort.take();
                 h.pending_model = h.inherited_switch.0.take();
-            }
-            if h.pending_effort.is_none() {
                 h.pending_effort = h.inherited_switch.1.take();
+                if h.after_prompt_switch.0.is_none() {
+                    h.after_prompt_switch.0 = after_model;
+                }
+                if h.after_prompt_switch.1.is_none() {
+                    h.after_prompt_switch.1 = after_effort;
+                }
+            } else {
+                if h.pending_model.is_none() {
+                    h.pending_model = h.inherited_switch.0.take();
+                }
+                if h.pending_effort.is_none() {
+                    h.pending_effort = h.inherited_switch.1.take();
+                }
             }
             h.dispatch_idle = true;
         } else {
-            (h.starting_prompt, h.inherited_switch) = (None, (None, None));
+            (h.starting_prompt, h.inherited_switch, h.after_prompt_switch) = (None, (None, None), (None, None));
         }
     }
     true
@@ -1208,38 +1224,51 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, t
                     None => (None, None),
                 };
                 let prev_has_pause = prev_cut.is_none() && prev_not_cut.is_some();
-                let (mut cut_off, mut not_cut_off, mut pending_pause, clear_stale_cut, mut persist_active_cut) = if let Some(s_cut) = s.cut_off {
-                    if prev_has_pause && prev_seq >= s_cut {
-                        // Cold disk row holds a newer Stop boundary than the handed cut.
-                        (None, prev_not_cut, None, None, None)
-                    } else {
-                        let win_cut = prev_cut.map_or(s_cut, |pc| pc.max(s_cut));
-                        let disk_cut_stale = !prev_present || prev_cut != Some(win_cut) || prev_not_cut.is_some();
-                        (Some(win_cut), None, None, None, disk_cut_stale.then_some(win_cut))
-                    }
-                } else if let Some(pause_at) = s.not_cut_off {
-                    let pause_id = s_seq.max(pause_at);
-                    if prev_cut.is_some_and(|c| c > pause_id) {
+                let mut persist_turn_mark: Option<(i64, TurnMark)> = None;
+                let (mut cut_off, mut not_cut_off, mut pending_pause, clear_stale_cut, mut persist_active_cut) =
+                    if let Some((mark_began, mark @ TurnMark::RestoreActive { expected, restore })) = s.pending_turn_mark {
+                        if prev_has_pause && prev_seq >= expected {
+                            (None, prev_not_cut, None, None, None)
+                        } else if prev_cut.is_some_and(|c| c > expected) {
+                            (prev_cut, None, None, None, None)
+                        } else {
+                            if !prev_present || prev_cut != Some(restore) || prev_not_cut.is_some() {
+                                persist_turn_mark = Some((mark_began, mark));
+                            }
+                            (Some(restore), None, None, None, None)
+                        }
+                    } else if let Some(s_cut) = s.cut_off {
+                        if prev_has_pause && prev_seq >= s_cut {
+                            // Cold disk row holds a newer Stop boundary than the handed cut.
+                            (None, prev_not_cut, None, None, None)
+                        } else {
+                            let win_cut = prev_cut.map_or(s_cut, |pc| pc.max(s_cut));
+                            let disk_cut_stale = !prev_present || prev_cut != Some(win_cut) || prev_not_cut.is_some();
+                            (Some(win_cut), None, None, None, disk_cut_stale.then_some(win_cut))
+                        }
+                    } else if let Some(pause_at) = s.not_cut_off {
+                        let pause_id = s_seq.max(pause_at);
+                        if prev_cut.is_some_and(|c| c > pause_id) {
+                            (prev_cut, None, None, None, None)
+                        } else {
+                            let resolved_at = prev_not_cut.map_or(pause_at, |w| w.max(pause_at));
+                            let resolved_id = if prev_has_pause { pause_id.max(prev_seq) } else { pause_id };
+                            let disk_pause_stale = !prev_present
+                                || prev_cut.is_some()
+                                || prev_not_cut.is_none()
+                                || prev_seq < resolved_id
+                                || prev_not_cut.is_some_and(|w| w < resolved_at);
+                            let pending_pause = disk_pause_stale.then_some((resolved_id, resolved_at));
+                            (None, Some(resolved_at), pending_pause, None, None)
+                        }
+                    } else if prev_cut.is_some_and(|c| c > s_seq) {
                         (prev_cut, None, None, None, None)
+                    } else if let Some(stale_cut) = prev_cut {
+                        // Handed finished turn (`s_seq >= stale_cut`) supersedes stale active disk row.
+                        (None, prev_not_cut, None, Some(stale_cut), None)
                     } else {
-                        let resolved_at = prev_not_cut.map_or(pause_at, |w| w.max(pause_at));
-                        let resolved_id = if prev_has_pause { pause_id.max(prev_seq) } else { pause_id };
-                        let disk_pause_stale = !prev_present
-                            || prev_cut.is_some()
-                            || prev_not_cut.is_none()
-                            || prev_seq < resolved_id
-                            || prev_not_cut.is_some_and(|w| w < resolved_at);
-                        let pending_pause = disk_pause_stale.then_some((resolved_id, resolved_at));
-                        (None, Some(resolved_at), pending_pause, None, None)
-                    }
-                } else if prev_cut.is_some_and(|c| c > s_seq) {
-                    (prev_cut, None, None, None, None)
-                } else if let Some(stale_cut) = prev_cut {
-                    // Handed finished turn (`s_seq >= stale_cut`) supersedes stale active disk row.
-                    (None, prev_not_cut, None, Some(stale_cut), None)
-                } else {
-                    (None, prev_not_cut, None, None, None)
-                };
+                        (None, prev_not_cut, None, None, None)
+                    };
                 if !terminated && (cut_off.is_some() || s.autonomous_busy) {
                     let block_at = not_cut_off.unwrap_or(0).max(prev_not_cut.unwrap_or(0)).max(now).max(s_seq).max(cut_off.unwrap_or(0));
                     let block_id = (s_seq.max(prev_seq).max(cut_off.unwrap_or(0)).max(prev_cut.unwrap_or(0)) + 1).max(block_at);
@@ -1247,12 +1276,15 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, t
                     not_cut_off = Some(block_at);
                     pending_pause = Some((block_id, block_at));
                     persist_active_cut = None;
+                    persist_turn_mark = None;
                     error = Some("Its previous agent is still running; couldn't stop it to recover.".into());
                 }
+                let disk_pause_newer = prev_has_pause && (prev_seq > s_seq || (prev_seq == s_seq && s.not_cut_off.is_none()));
                 let keep_idle_dispatch = terminated
                     && cut_off.is_none()
                     && pending_pause.is_none()
                     && s.cut_off.is_none()
+                    && !disk_pause_newer
                     && (s.dispatch_idle || not_cut_off.is_none())
                     && (s.starting_prompt.is_some()
                         || !priority_next.is_empty()
@@ -1263,6 +1295,10 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, t
                     if let Some(sp) = s.starting_prompt {
                         handed_queue.insert(0, sp);
                     }
+                    // Cold-loading an idle disk row moves queued user prompts into `prev.returned`;
+                    // drop any IDs kept runnable here so the prompt isn't both sent and duplicated
+                    // in the reply box, while preserving unrelated returned drafts.
+                    returned.retain(|r| !priority_next.iter().any(|m| m.id == r.id) && !handed_queue.iter().any(|m| m.id == r.id));
                     restored_model = s.pending_model;
                     restored_effort = s.pending_effort;
                     restored_dispatch_idle = true;
@@ -1281,7 +1317,7 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, t
                     Some(UnreusedSync::Mark(key.clone(), stale_cut, TurnMark::Done, remembered))
                 } else if let Some(active_cut) = persist_active_cut {
                     Some(UnreusedSync::Mark(key.clone(), active_cut, TurnMark::Active, remembered))
-                } else if let Some((mark_began, mark)) = s.pending_turn_mark {
+                } else if let Some((mark_began, mark)) = persist_turn_mark.or_else(|| s.pending_turn_mark.filter(|(_, m)| !matches!(m, TurnMark::RestoreActive { .. }))) {
                     Some(UnreusedSync::Mark(key.clone(), mark_began, mark, remembered))
                 } else {
                     (s.queue_dirty || !returned.is_empty() || !handed_queue.is_empty() || !priority_next.is_empty()).then(|| UnreusedSync::Queue(key.clone(), remembered))
@@ -4587,6 +4623,7 @@ done
             pending_model: None,
             pending_effort: None,
             dispatch_idle_priority: false,
+            ..Default::default()
         };
         assert_eq!(take_over_recovered_queues_with(vec![rq_item], false), 1);
         {
@@ -4785,6 +4822,7 @@ done
                 pending_model: None,
                 pending_effort: None,
                 dispatch_idle_priority: true,
+                ..Default::default()
             };
             assert_eq!(take_over_recovered_queues_with(vec![markless], false), 1);
             {
@@ -4812,6 +4850,7 @@ done
                 pending_model: None,
                 pending_effort: None,
                 dispatch_idle_priority: true,
+                ..Default::default()
             };
             assert_eq!(take_over_recovered_queues_with(vec![older_done], false), 1);
             {
@@ -5534,6 +5573,188 @@ done
                 assert_eq!(take_over(carried), 0);
                 assert!(!crate::procs::pid_alive(wpid), "next server's take_over must kill and reap carried orphan");
             }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreused_restore_honors_newer_disk_stop_dedupes_dispatched_drafts_and_reconciles_restore_active() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let dir = crate::store::test_dir("unreused-restore-454");
+
+        // 1. Older snapshot's `dispatch_idle: true` must not override a newer Stop on disk.
+        let acct_stop = "test-unreused-newer-stop";
+        let path_stop = dir.join("hosted-stop.json");
+        let key_stop = super::super::key_of(Harness::Antigravity, acct_stop, "s-stop");
+        let mut rem_stop = super::super::remember::Remembered::new(Harness::Antigravity, acct_stop.into(), "s-stop".into(), "/w".into());
+        rem_stop.paused_turn = Some(2000);
+        rem_stop.paused_at = Some(2000);
+        super::super::remember::remember_in(&path_stop, rem_stop).unwrap();
+        let cold_stop = super::super::remember::load_remembered_in(&path_stop, 2500)[0].clone().into_hosted(2500);
+        state().sessions.insert(key_stop.clone(), Hosted { remembered_file: Some(path_stop.clone()), ..cold_stop });
+        let auto_q = queue::make_as(crate::send::by_codealong("Stale automated prompt"), Some(queue::QueueAuthor::Codealong));
+        let user_q = queue::make_as("Stale user prompt".into(), Some(queue::QueueAuthor::User));
+        let sess_stop = HandedSession {
+            key: key_stop.clone(),
+            id: "s-stop".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: false,
+            autonomous_busy: false,
+            prompt_id: None,
+            since: 1000,
+            note_seq: 1000,
+            permissions: Vec::new(),
+            queue: vec![auto_q.clone(), user_q.clone()],
+            queued_items: vec![auto_q, user_q.clone()],
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_stop.clone()),
+            cut_off: None,
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+            queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: true,
+            turn_switch_err: None,
+        };
+        assert!(restore_unreused_sessions_with(acct_stop, vec![sess_stop], true, false));
+        assert!(pending_idle_dispatch_keys(|a| a == acct_stop).is_empty(), "newer Stop on disk must prevent scheduling stale dispatch_idle");
+        {
+            let h = &state().sessions[&key_stop];
+            assert!(h.queue.is_empty() && h.priority_next.is_empty() && !h.dispatch_idle);
+            assert_eq!(h.returned.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![user_q.id.as_str()]);
+        }
+
+        // 2. Cold idle disk row moves queued user prompt Q into `prev.returned` alongside an
+        // unrelated returned draft D: keeping Q runnable must remove Q from `returned` while
+        // preserving D intact.
+        let acct_dedupe = "test-unreused-dedupe-returned";
+        let path_dedupe = dir.join("hosted-dedupe.json");
+        let key_dedupe = super::super::key_of(Harness::Antigravity, acct_dedupe, "s-dedupe");
+        let q_user = queue::make_as("Runnable queued user prompt".into(), Some(queue::QueueAuthor::User));
+        let d_unrelated = QueuedMessage { id: "acp-q-unrelated-1".into(), at: 500, text: "Unrelated returned draft".into() };
+        let mut rem_dedupe = super::super::remember::Remembered::new(Harness::Antigravity, acct_dedupe.into(), "s-dedupe".into(), "/w".into());
+        rem_dedupe.queue = vec![q_user.clone()];
+        rem_dedupe.returned = vec![d_unrelated.clone()];
+        super::super::remember::remember_in(&path_dedupe, rem_dedupe).unwrap();
+        let cold_dedupe = super::super::remember::load_remembered_in(&path_dedupe, 2500)[0].clone().into_hosted(2500);
+        assert_eq!(cold_dedupe.returned.len(), 2, "cold idle load places both D and Q in prev.returned");
+        state().sessions.insert(key_dedupe.clone(), Hosted { remembered_file: Some(path_dedupe.clone()), ..cold_dedupe });
+        let sess_dedupe = HandedSession {
+            key: key_dedupe.clone(),
+            id: "s-dedupe".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: false,
+            autonomous_busy: false,
+            prompt_id: None,
+            since: 1000,
+            note_seq: 1000,
+            permissions: Vec::new(),
+            queue: vec![q_user.clone()],
+            queued_items: vec![q_user.clone()],
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_dedupe.clone()),
+            cut_off: None,
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+            queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: true,
+            turn_switch_err: None,
+        };
+        assert!(restore_unreused_sessions_with(acct_dedupe, vec![sess_dedupe], true, false));
+        assert_eq!(pending_idle_dispatch_keys(|a| a == acct_dedupe), vec![key_dedupe.clone()]);
+        {
+            let h = &state().sessions[&key_dedupe];
+            assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![q_user.id.as_str()]);
+            assert_eq!(h.returned, vec![d_unrelated], "dispatched Q must be removed from returned while unrelated D survives");
+        }
+        clear_active_idle_dispatch(&key_dedupe);
+
+        // 3. Disk turn 2000 + handed cut 1000 + `RestoreActive { expected: 2000, restore: 1000 }`
+        // must reconcile to 1000 in BOTH memory (`h.cut_off`) and on disk (`hosted.json` `turn`).
+        let acct_ra = "test-unreused-reconcile-restore-active";
+        let path_ra = dir.join("hosted-ra.json");
+        let key_ra = super::super::key_of(Harness::Antigravity, acct_ra, "s-ra");
+        let mut rem_ra = super::super::remember::Remembered::new(Harness::Antigravity, acct_ra.into(), "s-ra".into(), "/w".into());
+        rem_ra.turn = Some(2000);
+        super::super::remember::remember_in(&path_ra, rem_ra).unwrap();
+        let cold_ra = super::super::remember::load_remembered_in(&path_ra, 2500)[0].clone().into_hosted(2500);
+        assert_eq!(cold_ra.cut_off, Some(2000));
+        state().sessions.insert(key_ra.clone(), Hosted { remembered_file: Some(path_ra.clone()), ..cold_ra });
+        let sess_ra = HandedSession {
+            key: key_ra.clone(),
+            id: "s-ra".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: false,
+            autonomous_busy: false,
+            prompt_id: None,
+            since: 1000,
+            note_seq: 2000,
+            permissions: Vec::new(),
+            queue: Vec::new(),
+            queued_items: Vec::new(),
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_ra.clone()),
+            cut_off: Some(1000),
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+            queue_dirty: false,
+            pending_turn_mark: Some((2000, TurnMark::RestoreActive { expected: 2000, restore: 1000 })),
+            dispatch_idle: false,
+            turn_switch_err: None,
+        };
+        assert!(restore_unreused_sessions_with(acct_ra, vec![sess_ra], true, false));
+        assert_eq!(state().sessions[&key_ra].cut_off, Some(1000), "in-memory cut_off must match RestoreActive restore=1000");
+        let disk_ra = super::super::remember::load_remembered_in(&path_ra, 2600);
+        assert_eq!(disk_ra[0].turn, Some(1000), "on-disk turn must match RestoreActive restore=1000");
+
+        for k in [key_stop, key_dedupe, key_ra] {
+            state().sessions.remove(&k);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

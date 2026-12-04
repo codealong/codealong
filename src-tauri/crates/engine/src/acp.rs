@@ -193,10 +193,12 @@ struct Hosted {
     /// queued prompt starts its turn). Always None while `running` is false.
     pending_model: Option<String>,
     pending_effort: Option<String>,
-    /// Idle switches claimed by `Begin::Start`, applied before `session/prompt`.
+    /// Idle switches claimed by `Begin::Start` (before prompt), queued after-prompt switches from
+    /// handover recovery, whether a switch RPC is active, and whether this turn is a switch worker.
     inherited_switch: (Option<String>, Option<String>),
-    /// True while `apply_inherited_before_prompt` runs RPCs for `inherited_switch`.
+    after_prompt_switch: (Option<String>, Option<String>),
     inherited_applying: bool,
+    switch_worker: bool,
     /// Queued-switch failure note for the active turn, carried across server handover.
     turn_switch_err: Option<String>,
     /// Idle recovery dispatch intent surviving successful `hosted.json` writes until claimed/emptied.
@@ -672,7 +674,7 @@ fn let_go_with_verified(st: &mut State, account: &str, verified: bool) -> Vec<(S
         };
         if let Some(steer_id) = timed_out_steer_id { queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None); }
         detached.push((key.clone(), mark, queue_changed));
-        (h.pending_model, h.pending_effort, h.inherited_switch, h.inherited_applying, h.turn_switch_err) = (None, None, (None, None), false, None);
+        (h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err) = (None, None, (None, None), (None, None), false, false, None);
     }
     detached
 }
@@ -1220,8 +1222,11 @@ fn send_begin_under_lock(
     let was_claimed = (h.claimed_cut, h.claimed_cut_turn);
     let was_shown = h.cut_off_shown;
     let prior_cut = h.cut_off;
-    (h.inherited_switch, h.inherited_applying, h.dispatch_idle) = ((h.pending_model.take(), h.pending_effort.take()), false, false);
+    let carried_switch_err = h.turn_switch_err.take();
+    (h.inherited_switch, h.inherited_applying, h.switch_worker, h.dispatch_idle) = ((h.pending_model.take(), h.pending_effort.take()), false, false, false);
+    (h.pending_model, h.pending_effort) = (h.after_prompt_switch.0.take(), h.after_prompt_switch.1.take());
     let turn = begin(h);
+    h.turn_switch_err = carried_switch_err;
     if let Some((msg, _)) = held.take() {
         let (deferred_returned, priority) = h.steering.take().map(|s| (s.deferred_returned, s.priority)).unwrap_or_default();
         h.starting_prompt = Some(queue::StartingPrompt { deferred_returned, priority, ..queue::StartingPrompt::new(msg, Some(turn.clone())) });
@@ -1272,6 +1277,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             Begin::Queue => {}
         }
         if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _)| m))? {
+            if held.is_some() { handover::clear_active_idle_dispatch(key); }
             drop(sync);
             notify(Change::Board);
             return Ok(CarriedOn::Sent(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) }));
@@ -1301,7 +1307,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             return Err(e);
         }
     }
-    options::apply_inherited_before_prompt(&ag, key, &id);
+    options::apply_inherited_before_prompt(&ag, key, &id, &turn);
     drop(_loading);
     run_turn_loop(ag.into_arc(), key.to_string(), Some(TurnStart::Prompt(text.to_string(), author, turn)));
     Ok(CarriedOn::Sent(crate::send::sent("Sent.".into())))
@@ -1451,7 +1457,7 @@ fn abandon_with(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>,
             st.sessions.remove(key);
             true
         } else {
-            (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.inherited_applying, h.turn_switch_err, h.recovering_cut) = (false, None, None, None, None, (None, None), false, None, None);
+            (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.recovering_cut) = (false, None, None, None, None, (None, None), (None, None), false, false, None, None);
             (h.since, h.error, h.cut_off, h.not_cut_off) = was;
             if let Some(((was_claimed, was_claimed_turn), was_shown, fallback_cut)) = cut_restore {
                 (h.claimed_cut, h.claimed_cut_turn) = (was_claimed, was_claimed_turn);
@@ -1646,14 +1652,9 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 let pending = if cut {
                     None
                 } else {
-                    let st = state();
-                    let Some(h) = st.sessions.get(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) else {
-                        drop(st);
-                        drop(ag);
-                        retire_if_stale(&account);
-                        return;
-                    };
-                    (h.pending_model.is_some() || h.pending_effort.is_some()).then(|| (h.pending_model.clone(), h.pending_effort.clone(), h.options.clone()))
+                    let owned = state().sessions.get(&key).is_some_and(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn)));
+                    if !owned { drop(ag); retire_if_stale(&account); return; }
+                    options::take_pending_switch(&key, &turn)
                 };
                 if let Some((model, effort, options)) = pending {
                     if let Some(note) = remember::drain_failed_before_switch(&key, &turn, &r, cut, began) {
@@ -1661,7 +1662,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                             pre_switch_queue_note = Some(note);
                         }
                     }
-                    if let Some(e) = apply_queued_switch(&ag, &key, &id, model, effort, options) {
+                    if let (Some(e), _, _) = apply_queued_switch(&ag, &key, &id, &turn, model, effort, options, false) {
                         match switch_err.as_mut() { Some(s) => { s.push(' '); s.push_str(&e); } None => switch_err = Some(e) }
                     }
                     continue;
@@ -1811,7 +1812,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
         if stopped_cut.is_some() {
             h.unflushed_pause = Some((cancel_id, at));
         }
-        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.inherited_applying, h.turn_switch_err, h.dispatch_idle, h.since) = (false, None, None, None, None, (None, None), false, None, false, at);
+        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.dispatch_idle, h.since) = (false, None, None, None, None, (None, None), (None, None), false, false, None, false, at);
         return Ok((None, queue_changed, Some((cancel_id, TurnMark::Paused(at), stopped_cut.is_some()))));
     }
     if !h.running && h.permissions.is_empty() {
