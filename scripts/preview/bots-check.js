@@ -3,7 +3,7 @@
 // stand-in's panel is the bot's (its standing prompt, what wakes it, its notes and its earlier
 // sessions), its box writes to the bot, and its menu is the bot's (Wake now, Pause bot, Edit bot…),
 // asking nothing of a session; a bot's session's header says whose it is, and switches between its
-// conversation and its bot; its menu starts it afresh as the bot's.
+// conversation and its bot; its menu starts it afresh as the bot's, and opens the bot's settings.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bots-check.js
 (function () {
   window.__BOTS__ = {};
@@ -75,12 +75,23 @@
       return wait(100);
     })
     .then(function () {
-      check('its session’s menu starts it afresh', menuLabels().indexOf('Start afresh') >= 0, menuLabels().join(' | '));
+      var labels = menuLabels();
+      check('its session’s menu starts it afresh', labels.indexOf('Start afresh') >= 0, labels.join(' | '));
+      check('and edits its bot, at its top', labels.indexOf('Edit bot…') === labels.indexOf('Start afresh') + 1, labels.join(' | '));
       menuItem('Start afresh')();
       return until(function () { return botOps().some(function (o) { return o.op === 'fresh' && o.id === 'b-sec'; }); }, 5000, 'its bot asked to start afresh');
     })
     .then(function () {
       check('as its bot', true);
+      rightClick(rowOf('claude:claude:api-openapi'));
+      return wait(100);
+    })
+    .then(function () {
+      menuItem('Edit bot…')();
+      return until(function () { return q('.ca-botdlg'); }, 5000, 'its bot’s settings');
+    })
+    .then(function (dlg) {
+      check('Edit bot… opens its bot’s settings', /Security obligations/.test((q('.ca-botdlg-name input', dlg) || {}).value || ''), (q('.ca-botdlg-name input', dlg) || {}).value);
       done();
     }, stopped);
 })();
