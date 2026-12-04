@@ -107,7 +107,7 @@ pub(super) fn verifier_rules(pr: &PrItem, holds: bool, reads: &Path, team_instru
          Its description, discussion and changed files are in {reads}/pr.md, and its numbered diff is in {reads}/pr.diff (left column = new-file line number). {checkout}\n\n\
          Your job is to eliminate review noise, false positives, and low-value over-hardening before the review is delivered. For EVERY finding in the draft review:\n\
          1. Verify it directly against the diff, surrounding code, callers, tests, and any repo rules (AGENTS.md, CLAUDE.md, lint configs).\n\
-         2. DROP the finding (or downgrade to `Verdict: comment` if genuinely informative) if it is: a false positive; already handled elsewhere in the file/callers; about unchanged legacy code outside the diff; speculative without a realistic user-facing or data-loss failure path; a minor inaccuracy that requires chaining 3+ unusual user actions or states to reproduce; a non-production surface (eval harness, benchmark/replay script, local dev/clone tool, internal admin helper, or internal docs) with no security/credential/data-leak risk and a working primary path; a theoretical micro-race or edge case whose fix adds disproportionate machinery (new persistent state, encoding control metadata in user-visible prose, per-event database/network polling out of step with neighboring code, extra locks/flags, or heavy mock/ORM-internals scaffolding); redundant with another finding; or a subjective style/taste nitpick not backed by a repo rule.\n\
+         2. DROP the finding (or downgrade to `Verdict: comment` if genuinely informative) if it is: a false positive; already handled elsewhere in the file/callers; about unchanged legacy code outside the diff; speculative without a realistic user-facing or data-loss failure path; a minor inaccuracy that requires chaining 3+ unusual user actions or states to reproduce; a non-production surface (eval harness, benchmark/replay script, local dev/clone tool, or internal docs) with no security, credential, data-leak, or data-loss/corruption risk and a working primary path; a theoretical micro-race or rare edge case (not a security hole or data-loss/corruption defect) whose fix adds disproportionate machinery (new persistent state, encoding control metadata in user-visible prose, per-event database/network polling out of step with neighboring code, extra locks/flags, or heavy mock/ORM-internals scaffolding); redundant with another finding; or a subjective style/taste nitpick not backed by a repo rule.\n\
          3. KEEP at most the 5 highest-impact, concrete merge blockers: real bugs, security/data risks, broken requirements, missing critical tests for changed behavior, or clear violations of written repo rules. Merge duplicates.{rereview}{team}\n\n\
          Don't edit files, commit, push, or comment on GitHub. Don't start subagents.\n\
          Output ONLY the final verified review in the exact format Codealong expects:\n\
@@ -261,6 +261,8 @@ mod tests {
         assert!(rules.contains("/tmp/reads/pr.diff"));
         assert!(rules.contains("DROP the finding"));
         assert!(rules.contains("non-production surface"));
+        assert!(rules.contains("data-loss/corruption"));
+        assert!(!rules.contains("internal admin helper"));
         assert!(rules.contains("Verdict: approve"));
         assert!(!rules.contains("follow-up review"));
         assert!(!rules.contains("team review rules"));
