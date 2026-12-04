@@ -455,6 +455,7 @@ impl Client {
 
     /// Queries the server's `archived_sessions` endpoint, returning `Ok(None)` when talking to an
     /// older server that still includes archived rows inline on `Board.lanes`.
+    /// Retire after v0.40 once older pre-archive-index servers are gone.
     fn ask_archived_page(&self, query: &crate::archived::ArchivedQuery) -> Result<Option<crate::archived::ArchivedPage>> {
         let args = serde_json::to_value(serde_json::json!({ "query": query }))?;
         match self.ask_server(&Request::call("archived_sessions", args)) {
@@ -506,6 +507,7 @@ impl Client {
     /// Matches local archived sessions by exact key/id or prefix/short_id via `match_key` (scoped
     /// strictly to this machine), falling back to paging local archived entries only when talking
     /// to an older server that ignores `match_key`.
+    /// Retire the `next_cursor` fallback after v0.40.
     pub(super) fn archived_matching_local(&mut self, needle: &str) -> Result<Vec<(Session, Lane)>> {
         if !self.from_app || crate::peerfeed::split_remote(needle).is_some() {
             return Ok(Vec::new());
@@ -668,6 +670,7 @@ impl Client {
             (None, None)
         };
         let restricted = has_boundaries && reader.is_some();
+        // Retire after v0.40: older servers before `prelimit_search` truncate before boundary filtering.
         let server_supports_prelimit = self.app.as_ref().is_some_and(|s| s.prelimit_search);
         let from_app = if self.app.is_some() && (!restricted || server_supports_prelimit) {
             let caller = match (&reader, &verified_session) {

@@ -19,7 +19,7 @@
 //! one writing, and a feeder that turns board changes into feeds at most once a second and
 //! hands the windows what they show of other devices (`DevicesView`).
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufReader, Write};
 use std::net::{IpAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -807,8 +807,6 @@ impl Peers {
             name: String,
             tag: DeviceTag,
             rq: crate::archived::ArchivedQuery,
-            reduce_locally: bool,
-            page_num: usize,
         }
         struct BuildJob {
             key: String,
@@ -817,8 +815,7 @@ impl Peers {
             tag: DeviceTag,
             replica: Replica,
         }
-        let mut queue: VecDeque<RemoteJob> = VecDeque::new();
-        let mut reduce_peers: Vec<(String, String)> = Vec::new();
+        let mut jobs: Vec<RemoteJob> = Vec::new();
         let mut ready_cached: Vec<(String, Arc<crate::archived::ArchivedIndex>)> = Vec::new();
         let mut to_build: Vec<BuildJob> = Vec::new();
         let (projects, repos, projects_gen) = {
@@ -841,20 +838,16 @@ impl Peers {
                     online: caught_up(conn.map(|cn| cn.since), c.fed_at),
                     last_seen: Some(c.last_seen).filter(|t| *t > 0),
                 };
-                if let Some(cn) = conn.filter(|cn| cn.knows.iter().any(|k| k == peerproto::ARCHIVED)) {
-                    let knows_hints = cn.knows.iter().any(|k| k == peerproto::ARCHIVED_HINTS);
-                    let plan = peerfeed::remote_archived_plan(query, &short, &c.replica, knows_hints, |lane| project_here(lane, &st.projects, &st.repos_here));
-                    if plan.reduce_locally && !plan.queries.is_empty() {
-                        reduce_peers.push((l.key.clone(), short.clone()));
-                    }
-                    for rq in plan.queries {
-                        queue.push_back(RemoteJob { key: l.key.clone(), short: short.clone(), name: name.clone(), tag: tag.clone(), rq, reduce_locally: plan.reduce_locally, page_num: 0 });
+                if conn.is_some_and(|cn| cn.knows.iter().any(|k| k == peerproto::ARCHIVED)) {
+                    if let Some(rq) = peerfeed::remote_archived_query(query, &short, &c.replica, |lane| project_here(lane, &st.projects, &st.repos_here)) {
+                        jobs.push(RemoteJob { key: l.key.clone(), short, name, tag, rq });
                     }
                 } else if let Some(cache) = c.archived_cache.as_ref().filter(|cache| cache.replica_gen == c.replica_gen && cache.projects_gen == st.projects_gen && cache.tag == tag) {
                     if let Some(idx) = &cache.index {
                         ready_cached.push((short, Arc::clone(idx)));
                     }
                 } else if c.replica.lanes.iter().any(|ln| ln.sessions.iter().any(|s| s.archived && s.visitor.is_none())) {
+                    // Retire after v0.40 once linked Macs advertise `proto::ARCHIVED` and stop sending inline archives.
                     to_build.push(BuildJob { key: l.key.clone(), replica_gen: c.replica_gen, short, tag, replica: c.replica.clone() });
                 }
             }
@@ -880,7 +873,7 @@ impl Peers {
             }
         }
 
-        let mut pages = Vec::with_capacity(ready_cached.len() + queue.len());
+        let mut pages = Vec::with_capacity(ready_cached.len() + jobs.len());
         for (short, idx) in ready_cached {
             let p = peerfeed::query_cached_archived_index(&idx, &short, query);
             if !p.items.is_empty() || p.total > 0 {
@@ -888,7 +881,7 @@ impl Peers {
             }
         }
 
-        if queue.is_empty() {
+        if jobs.is_empty() {
             return Ok(pages);
         }
 
@@ -901,104 +894,69 @@ impl Peers {
             st.archived_batches += 1;
             ArchivedBatchGuard(&self.0)
         };
-        const MAX_LEGACY_PAGES: usize = 20;
         let deadline = Instant::now() + ARCHIVED_RPC_TIMEOUT;
-        let mut per_peer_entries: HashMap<String, Vec<crate::archived::ArchivedEntry>> = HashMap::new();
-        while !queue.is_empty() {
-            let (reply_tx, reply_rx) = channel::<(usize, std::result::Result<Value, String>)>();
-            let (mut wave, mut dispatched) = (Vec::new(), Vec::new());
-            {
-                let mut st = self.0.lock();
-                if !st.cfg.enabled { return Ok(pages); }
-                let mut checked: HashSet<String> = HashSet::new();
-                for job in &queue {
-                    if !checked.insert(job.key.clone()) { continue; }
-                    if !st.linked.iter().any(|l| l.key == job.key && !l.watches()) {
-                        return Err(format!("{} isn't linked with this device any more.", job.name));
-                    }
-                    let Some(cn) = st.conns.get(&job.key) else {
-                        let seen = st.replicas.get(&job.key).map(|c| c.last_seen).filter(|t| *t > 0);
-                        return Err(seen.map_or_else(|| format!("{} isn't connected.", job.name), |t| format!("{} isn't connected; it was last seen {}.", job.name, crate::util::ago_words(t, now_ms()))));
-                    };
-                    if !cn.knows.iter().any(|k| k == peerproto::ARCHIVED) {
-                        return Err(format!("{} doesn't support on-demand archive queries.", job.name));
-                    }
-                    if st.archived_peer_in_flight.get(&job.key).copied().unwrap_or(0) >= ARCHIVED_RPC_MAX {
-                        return Err("Too many archived searches are already running on linked devices; try again in a moment.".into());
-                    }
+        let (reply_tx, reply_rx) = channel::<(usize, std::result::Result<Value, String>)>();
+        let mut dispatched = Vec::with_capacity(jobs.len());
+        {
+            let mut st = self.0.lock();
+            if !st.cfg.enabled { return Ok(pages); }
+            for job in &jobs {
+                if !st.linked.iter().any(|l| l.key == job.key && !l.watches()) {
+                    return Err(format!("{} isn't linked with this device any more.", job.name));
                 }
-                let (mut wave_count, mut deferred): (HashMap<String, usize>, VecDeque<RemoteJob>) = (HashMap::new(), VecDeque::new());
-                while let Some(job) = queue.pop_front() {
-                    let used = st.archived_peer_in_flight.get(&job.key).copied().unwrap_or(0) + wave_count.get(&job.key).copied().unwrap_or(0);
-                    if used < ARCHIVED_RPC_MAX {
-                        *wave_count.entry(job.key.clone()).or_insert(0) += 1;
-                        wave.push(job);
-                    } else {
-                        deferred.push_back(job);
-                    }
+                let Some(cn) = st.conns.get(&job.key) else {
+                    let seen = st.replicas.get(&job.key).map(|c| c.last_seen).filter(|t| *t > 0);
+                    return Err(seen.map_or_else(|| format!("{} isn't connected.", job.name), |t| format!("{} isn't connected; it was last seen {}.", job.name, crate::util::ago_words(t, now_ms()))));
+                };
+                if !cn.knows.iter().any(|k| k == peerproto::ARCHIVED) {
+                    return Err(format!("{} doesn't support on-demand archive queries.", job.name));
                 }
-                queue = deferred;
-                for (idx, job) in wave.iter().enumerate() {
-                    let params = serde_json::to_value(&job.rq).map_err(|e| e.to_string())?;
-                    let tx = st.conns.get(&job.key).expect("checked above").tx.clone();
-                    let id = self.0.ids.fetch_add(1, Ordering::SeqCst);
-                    st.pending.insert(id, (job.key.clone(), PendingTx::Tagged(idx, reply_tx.clone())));
-                    if let Err(why) = tx.send(Msg::Req { id, method: codealong_peer::api::ARCHIVED_SESSIONS.to_string(), params }) {
-                        st.pending.remove(&id);
-                        for (_, prev) in dispatched {
-                            if let Some((_, ptx)) = st.pending.get_mut(&prev) { *ptx = PendingTx::Abandoned; }
-                        }
-                        return Err(format!("{}: {why}.", job.name));
-                    }
-                    *st.archived_peer_in_flight.entry(job.key.clone()).or_insert(0) += 1;
-                    dispatched.push((idx, id));
+                if st.archived_peer_in_flight.get(&job.key).copied().unwrap_or(0) >= ARCHIVED_RPC_MAX {
+                    return Err("Too many archived searches are already running on linked devices; try again in a moment.".into());
                 }
             }
-            let (mut received, mut remaining) = (vec![false; wave.len()], wave.len());
-            let abandon = |received: &[bool]| {
-                let mut st = self.0.lock();
-                for &(idx, id) in &dispatched {
-                    if !received[idx] {
-                        if let Some((_, ptx)) = st.pending.get_mut(&id) { *ptx = PendingTx::Abandoned; }
+            for (idx, job) in jobs.iter().enumerate() {
+                let params = serde_json::to_value(&job.rq).map_err(|e| e.to_string())?;
+                let tx = st.conns.get(&job.key).expect("checked above").tx.clone();
+                let id = self.0.ids.fetch_add(1, Ordering::SeqCst);
+                st.pending.insert(id, (job.key.clone(), PendingTx::Tagged(idx, reply_tx.clone())));
+                if let Err(why) = tx.send(Msg::Req { id, method: codealong_peer::api::ARCHIVED_SESSIONS.to_string(), params }) {
+                    st.pending.remove(&id);
+                    for (_, prev) in dispatched {
+                        if let Some((_, ptx)) = st.pending.get_mut(&prev) { *ptx = PendingTx::Abandoned; }
                     }
+                    return Err(format!("{}: {why}.", job.name));
                 }
-            };
-            while remaining > 0 {
-                match reply_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                    Ok((idx, res)) => {
-                        if !std::mem::replace(&mut received[idx], true) { remaining -= 1; }
-                        let page = match res.and_then(crate::actions::typed::<crate::archived::ArchivedPage>) {
-                            Ok(p) => p,
-                            Err(e) => { abandon(&received); return Err(e); }
-                        };
-                        let job = &wave[idx];
-                        let mapped = peerfeed::map_remote_archived_page(&job.short, &job.tag, page, |lane| project_here(lane, &projects, &repos));
-                        if job.reduce_locally {
-                            per_peer_entries.entry(job.key.clone()).or_default().extend(mapped.items);
-                            if let Some(next) = mapped.next_cursor.filter(|c| Some(c) != job.rq.cursor.as_ref()) {
-                                if job.page_num + 1 >= MAX_LEGACY_PAGES {
-                                    abandon(&received);
-                                    return Err(format!("{} has too many archived pages to sort locally; update it to support prompt-time sorting.", job.name));
-                                }
-                                let mut next_rq = job.rq.clone();
-                                next_rq.cursor = Some(next);
-                                queue.push_back(RemoteJob { rq: next_rq, page_num: job.page_num + 1, key: job.key.clone(), short: job.short.clone(), name: job.name.clone(), tag: job.tag.clone(), reduce_locally: true });
-                            }
-                        } else {
-                            pages.push(mapped);
-                        }
-                    }
-                    Err(_) => {
-                        abandon(&received);
-                        let missing = wave.iter().enumerate().find(|(i, _)| !received[*i]).map(|(_, j)| j.name.as_str()).unwrap_or("The other device");
-                        return Err(format!("{missing} didn't answer in time."));
-                    }
-                }
+                *st.archived_peer_in_flight.entry(job.key.clone()).or_insert(0) += 1;
+                dispatched.push((idx, id));
             }
         }
-        for (peer_key, short) in reduce_peers {
-            let p = peerfeed::reduce_remote_archived(per_peer_entries.remove(&peer_key).unwrap_or_default(), &short, query);
-            if !p.items.is_empty() || p.total > 0 { pages.push(p); }
+        let (mut received, mut remaining) = (vec![false; jobs.len()], jobs.len());
+        let abandon = |received: &[bool]| {
+            let mut st = self.0.lock();
+            for &(idx, id) in &dispatched {
+                if !received[idx] {
+                    if let Some((_, ptx)) = st.pending.get_mut(&id) { *ptx = PendingTx::Abandoned; }
+                }
+            }
+        };
+        while remaining > 0 {
+            match reply_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok((idx, res)) => {
+                    if !std::mem::replace(&mut received[idx], true) { remaining -= 1; }
+                    let page = match res.and_then(crate::actions::typed::<crate::archived::ArchivedPage>) {
+                        Ok(p) => p,
+                        Err(e) => { abandon(&received); return Err(e); }
+                    };
+                    let job = &jobs[idx];
+                    pages.push(peerfeed::map_remote_archived_page(&job.short, &job.tag, page, |lane| project_here(lane, &projects, &repos)));
+                }
+                Err(_) => {
+                    abandon(&received);
+                    let missing = jobs.iter().enumerate().find(|(i, _)| !received[*i]).map(|(_, j)| j.name.as_str()).unwrap_or("The other device");
+                    return Err(format!("{missing} didn't answer in time."));
+                }
+            }
         }
         Ok(pages)
     }
@@ -3644,7 +3602,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_archived_only_peer_fallback_handles_prompt_sort_remap_dedup_and_waves() {
+    fn archived_peer_honors_prompt_sort_and_remapped_projects() {
         let mk_arch = |key: &str, title: &str, act: i64, prompt: i64| Session {
             archived: true,
             title: title.into(),
@@ -3658,39 +3616,22 @@ mod tests {
         let mut l2 = lane("/mini/n2", vec![mk_arch("claude:claude:s4", "Deploy delta", 1_500, 1_500)]);
         l2.project = "OldEast".into();
         l2.repo_slug = Some("acme/n2".into());
-        let mut l3 = lane("/mini/n3", vec![mk_arch("claude:claude:s5", "Deploy eps", 1_400, 1_400)]);
-        l3.project = "OldWest".into();
-        l3.repo_slug = Some("acme/n3".into());
-        let mut l4 = lane("/mini/n4", vec![mk_arch("claude:claude:s6", "Deploy zeta", 1_300, 1_300)]);
-        l4.project = "OldSouth".into();
-        l4.repo_slug = Some("acme/n4".into());
 
-        let mut b_board_val = Board { lanes: vec![l1, l2, l3, l4], ..Board::default() };
+        let mut b_board_val = Board { lanes: vec![l1, l2], ..Board::default() };
         let b_idx = Arc::new(crate::archived::ArchivedIndex::extract(&mut b_board_val));
         let b_board = Arc::new(Mutex::new(b_board_val));
-        let dir_b = std::env::temp_dir().join(format!("codealong-peers-legacy-b-{}", std::process::id()));
+        let dir_b = std::env::temp_dir().join(format!("codealong-peers-arch-b-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir_b);
         std::fs::create_dir_all(&dir_b).unwrap();
-        let in_flight = Arc::new(AtomicUsize::new(0));
-        let max_seen = Arc::new(AtomicUsize::new(0));
-        let (bb, bi_snap, bi, inf, mxs) = (b_board.clone(), b_idx.clone(), b_idx.clone(), in_flight.clone(), max_seen.clone());
+        let (bb, bi_snap, bi) = (b_board.clone(), b_idx.clone(), b_idx.clone());
         let b_peers = Peers::new(
             dir_b.clone(),
             Hooks {
                 snapshot: Box::new(move || (Arc::new(bb.lock().unwrap().clone()), bi_snap.clone())),
                 answer: Box::new(move |method, params, _| {
                     if method == codealong_peer::api::ARCHIVED_SESSIONS {
-                        let cur = inf.fetch_add(1, Ordering::SeqCst) + 1;
-                        mxs.fetch_max(cur, Ordering::SeqCst);
-                        // Simulate legacy peer ignoring hints/sort_by and paging 1 row per activity page.
-                        let mut q: crate::archived::ArchivedQuery = serde_json::from_value(params).unwrap();
-                        q.preferred_lane_ids = None;
-                        q.lane_projects = None;
-                        q.sort_by = None;
-                        q.limit = Some(q.limit.unwrap_or(1).min(1));
-                        let page = bi.query(&q);
-                        inf.fetch_sub(1, Ordering::SeqCst);
-                        return Ok(serde_json::to_value(page).unwrap());
+                        let q: crate::archived::ArchivedQuery = serde_json::from_value(params).unwrap();
+                        return Ok(serde_json::to_value(bi.query(&q)).unwrap());
                     }
                     Ok(Value::Null)
                 }),
@@ -3699,27 +3640,19 @@ mod tests {
             },
         );
         b_peers.0.set_key(SecretKey::generate());
-        b_peers.configure(&DevicesCfg { enabled: true, name: "LegacyMini".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
+        b_peers.configure(&DevicesCfg { enabled: true, name: "Mini".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
         b_peers.0.lock().my_user = Some("sam@example.com".into());
         let b = Device { peers: b_peers, board: b_board, views: Arc::default(), asked: Arc::default(), sides: Arc::default(), dir: dir_b };
         let a = device("Book", vec![]);
         join(&a, &b);
         link(&a, &b);
-        until("b synced", || a.peers.0.lock().replicas.get(&key_of(&b)).is_some_and(|c| c.replica.lanes.len() == 4));
-        // Strip ARCHIVED_HINTS from `a`'s view of `b` so `a` uses the legacy ARCHIVED-only fallback.
-        a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|k| k != peerproto::ARCHIVED_HINTS);
-        // Remap all 4 lanes locally via `repos_here` so a multi-token query creates >4 fallback jobs.
+        until("b synced", || a.peers.0.lock().replicas.get(&key_of(&b)).is_some_and(|c| c.replica.lanes.len() == 2));
         {
             let mut st = a.peers.0.lock();
-            st.repos_here = HashMap::from([
-                ("acme/n1".into(), "Northwind".into()),
-                ("acme/n2".into(), "Eastwind".into()),
-                ("acme/n3".into(), "Westwind".into()),
-                ("acme/n4".into(), "Southwind".into()),
-            ]);
+            st.repos_here = HashMap::from([("acme/n1".into(), "Northwind".into()), ("acme/n2".into(), "Eastwind".into())]);
             st.projects_gen += 1;
         }
-        // 1. Two-page LastPromptAt ordering where activity (s2=3000, s1=2000, s3=1000) differs from
+        // 1. Multi-page LastPromptAt ordering where activity (s2=3000, s1=2000, s3=1000) differs from
         //    prompt time (s3=3000, s1=2000, s2=1000).
         let q1 = crate::archived::ArchivedQuery {
             project: Some("Northwind".into()),
@@ -3737,31 +3670,18 @@ mod tests {
         let p3 = crate::archived::merge_query_pages(&q3, a.peers.archived_sessions(&q3).unwrap());
         assert!(p3.items[0].session.key.ends_with(":s2"), "page 3 must pick s2: {:?}", p3.items);
 
-        // 2. No double-counting and no false pre-remap "OldNorth" match (both limit: 0 and populated).
+        // 2. Remapped project names match `Northwind alpha` and reject pre-remap `OldNorth`.
         let q_north_zero = crate::archived::ArchivedQuery { query: Some("Northwind alpha".into()), limit: Some(0), ..Default::default() };
-        let p_nz = crate::archived::merge_query_pages(&q_north_zero, a.peers.archived_sessions(&q_north_zero).unwrap());
-        assert_eq!(p_nz.total, 1);
+        assert_eq!(crate::archived::merge_query_pages(&q_north_zero, a.peers.archived_sessions(&q_north_zero).unwrap()).total, 1);
         let q_north_full = crate::archived::ArchivedQuery { query: Some("Northwind alpha".into()), limit: Some(10), ..Default::default() };
         let p_nf = crate::archived::merge_query_pages(&q_north_full, a.peers.archived_sessions(&q_north_full).unwrap());
-        assert_eq!(p_nf.total, 1);
-        assert_eq!(p_nf.items.len(), 1);
+        assert_eq!((p_nf.total, p_nf.items.len()), (1, 1));
         for lim in [0usize, 10] {
             let q_old = crate::archived::ArchivedQuery { query: Some("OldNorth".into()), limit: Some(lim), ..Default::default() };
             let p_old = crate::archived::merge_query_pages(&q_old, a.peers.archived_sessions(&q_old).unwrap());
             assert_eq!(p_old.total, 0, "pre-remap OldNorth must not match at limit={lim}");
             assert!(p_old.items.is_empty());
         }
-
-        // 3. >4 fallback queries (general + 4 distinct remapped lanes) execute in bounded waves on
-        //    an idle legacy peer without failing admission.
-        max_seen.store(0, Ordering::SeqCst);
-        let q_many = crate::archived::ArchivedQuery {
-            query: Some("Northwind Eastwind Westwind Southwind".into()),
-            limit: Some(10),
-            ..Default::default()
-        };
-        let _ = a.peers.archived_sessions(&q_many).expect("wave dispatch must not fail admission for >4 fallback jobs");
-        assert!(max_seen.load(Ordering::SeqCst) <= ARCHIVED_RPC_MAX);
 
         let _ = std::fs::remove_dir_all(&a.dir);
         let _ = std::fs::remove_dir_all(&b.dir);
