@@ -318,7 +318,7 @@ pub enum Msg {
     /// Starts or advances a move handover `(from -> copy)` under the Engine's single leg owner:
     /// persists or updates the durable leg FIRST, drains its chain in order, publishes, and tells
     /// synchronous `Handle::hand_over` whether it owns running `archive_in_harness` (`HandOverStart`).
-    BeginHandOver { from: String, copy: String, was_pinned: bool, reply: Sender<handover::HandOverStart> },
+    BeginHandOver { from: String, copy: String, leg_id: Option<u64>, was_pinned: bool, reply: Sender<handover::HandOverStart> },
     /// Finishes native-harness archiving for exact durable `leg_id` (shared by synchronous
     /// `Handle::hand_over` and background publish recovery workers).
     FinishHandoverArchive { leg_id: u64, from: String, result: crate::origins::ArchiveState, reply: Option<Sender<i64>> },
@@ -416,7 +416,7 @@ mod emblems;
 mod gitruns;
 mod handle;
 mod handover;
-pub(crate) use handover::{escalates_permissions, escalates_permissions_with_source, Escalation};
+pub(crate) use handover::{escalates_permissions, escalates_permissions_detailed, Escalation, SourceBypass};
 mod jevasks;
 mod open;
 mod pass;
@@ -1113,7 +1113,7 @@ impl Engine {
                 Ok(Msg::Sides) => self.mark_dirty("side conversations"),
                 Ok(Msg::Terminals) => self.mark_dirty("Codealong's terminals"),
                 Ok(Msg::Listenings) => self.mark_dirty("listenings"),
-                Ok(Msg::BeginHandOver { from, copy, was_pinned, reply }) => self.on_begin_hand_over(&from, &copy, was_pinned, reply),
+                Ok(Msg::BeginHandOver { from, copy, leg_id, was_pinned, reply }) => self.on_begin_hand_over(&from, &copy, leg_id, was_pinned, reply),
                 Ok(Msg::FinishHandoverArchive { leg_id, from, result, reply }) => self.on_finish_handover_archive(leg_id, &from, result, reply),
                 Ok(Msg::SetArchived(keys, archived, only_here, reply)) => {
                     let now = now_ms();

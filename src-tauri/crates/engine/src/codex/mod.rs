@@ -407,7 +407,13 @@ impl crate::harness::Adapter for Codex {
 
     fn aside_reply(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, id: &str, answers: Option<&Value>) -> Option<anyhow::Result<String>> {
         let id = id.strip_prefix(aside::ASIDE_ID)?;
-        let asked = record(self, ctx, s).ok().and_then(|p| parse_rollout(&p, 0, None)).and_then(|(th, _)| th.asked_aside).filter(|a| a.id == id);
+        let Ok(path) = record(self, ctx, s) else {
+            return Some(Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable)));
+        };
+        let Some((th, _)) = parse_rollout(&path, 0, None) else {
+            return Some(Err(anyhow::Error::new(crate::harness::AsideRecordUnavailable)));
+        };
+        let asked = th.asked_aside.filter(|a| a.id == id);
         Some(asked.ok_or_else(|| anyhow::anyhow!("It isn't asking that any more.")).and_then(|a| aside::reply(&a, answers)))
     }
 

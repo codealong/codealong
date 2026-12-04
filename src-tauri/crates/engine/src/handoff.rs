@@ -282,6 +282,9 @@ pub struct Outcome {
     pub lane_id: String,
     pub target_account: String,
     pub native: bool,
+    /// Durable `origins::MoveLeg::id` allocated when the move was registered at launch, carried
+    /// through `actions::hand_over_leg` so handover never infers leg identity from endpoints.
+    pub leg_id: Option<u64>,
 }
 
 /// Directory for full Markdown handoff transcripts, inside Codealong's `files` folder so harnesses
@@ -450,7 +453,7 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
         let place = native_place(s, target, ask.place, &home)?;
         let prompt = native_prompt(s, ask);
         let author = if !ask.prompt.trim().is_empty() { prompt_author } else { Some(crate::acp::QueueAuthor::Codealong) };
-        let started = start::move_to_with(board, cfg, key, &target.name, place, &prompt, ask.model.as_deref(), ask.effort.as_deref(), ask.keep, author)?;
+        let (started, leg_id) = start::move_to_with(board, cfg, key, &target.name, place, &prompt, ask.model.as_deref(), ask.effort.as_deref(), ask.keep, author)?;
         return Ok(Outcome {
             started,
             in_terminal: place == Place::Terminal,
@@ -458,6 +461,7 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
             lane_id: lane.id.clone(),
             target_account: target.name.clone(),
             native: true,
+            leg_id,
         });
     }
 
@@ -506,10 +510,11 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
     };
 
     let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec, Some(crate::acp::QueueAuthor::Codealong))?;
+    let mut leg_id = None;
     if let Some(copy) = &started.key {
         let copy_claim = crate::send::note_waking(copy);
         let was_pinned = board.pinned.iter().any(|k| k == key);
-        crate::origins::write_handoff(copy, key, !ask.keep, Some(s.last_activity), true, was_pinned).map_err(|e| {
+        leg_id = crate::origins::write_handoff(copy, key, !ask.keep, Some(s.last_activity), true, was_pinned).map_err(|e| {
             anyhow::anyhow!(
                 "Its copy started under {} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}",
                 target.name,
@@ -554,6 +559,7 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
         lane_id: lane.id.clone(),
         target_account: target.name.clone(),
         native: false,
+        leg_id,
     })
 }
 
@@ -777,7 +783,7 @@ pub(crate) fn settle_deferred_launch(
         }
     }
     match &outcome.started.key {
-        Some(copy) => crate::actions::hand_over(engine, &req.session, copy),
+        Some(copy) => crate::actions::hand_over_leg(engine, &req.session, copy, outcome.leg_id),
         None => {
             if !outcome.native {
                 crate::origins::pending_handoff(&req.session, &outcome.lane_id, &outcome.target_account, outcome.opening, outcome.in_terminal, false, was_pinned, seen_through);
@@ -829,7 +835,7 @@ fn run_move_or_handoff(engine: &crate::engine::Handle, cfg: &Config, key: &str, 
         }
     } else {
         match &outcome.started.key {
-            Some(copy) => crate::actions::hand_over(engine, key, copy),
+            Some(copy) => crate::actions::hand_over_leg(engine, key, copy, outcome.leg_id),
             None => {
                 if !outcome.native {
                     // Atomic begin/settle: keep the source unarchived until the async target

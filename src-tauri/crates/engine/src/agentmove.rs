@@ -1235,6 +1235,7 @@ mod tests {
             lane_id: "/work".into(),
             target_account: "work".into(),
             native: true,
+            leg_id: None,
         };
         let settled = crate::handoff::settle_deferred_launch(&engine, &Config::default(), &after, &r, outcome, false, Some(asked - 5_000));
         assert!(settled.message.as_deref().unwrap_or("").contains("kept open"), "{:?}", settled.message);

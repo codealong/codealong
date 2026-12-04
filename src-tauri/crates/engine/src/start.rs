@@ -1774,7 +1774,7 @@ pub fn fork_from(board: &Board, cfg: &Config, key: &str, cursor: u64, prompt: &s
 /// `move_to_codealong`) preserving the full transcript on disk, with optional `model`, `effort`,
 /// `prompt`, target `place`, and `keep` (leaves the source session open and unarchived).
 #[allow(clippy::too_many_arguments)]
-pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Place, prompt: &str, model: Option<&str>, effort: Option<&str>, keep: bool, author: Option<crate::acp::QueueAuthor>) -> Result<Started> {
+pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Place, prompt: &str, model: Option<&str>, effort: Option<&str>, keep: bool, author: Option<crate::acp::QueueAuthor>) -> Result<(Started, Option<u64>)> {
     let (s, account, lane, cwd) = to_fork(board, cfg, key)?;
     let target = move_target(cfg, s, account, to)?;
     if !keep && crate::harness::turn_running(s) {
@@ -1794,27 +1794,23 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
     // registers.
     let source_claim = (!keep).then(|| crate::send::note_waking(key)).flatten();
     // Where a copy in a terminal runs, when that isn't a tab of it now.
-    let mut runs = None;
+    let (mut runs, mut leg_id) = (None, None);
     let copy = match place {
         Place::Codealong => {
             adapter.before_start(target, &cwd);
             let copy = adapter.move_to_codealong(&ctx, s, target, &cwd, prompt, model, effort, author)?;
             let copy_claim = crate::send::note_waking(&copy);
-            note(&copy, true).map_err(|e| anyhow!("Its copy started in Codealong under {to} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}", s.title))?;
-            if let Some(c) = copy_claim {
-                c.keep();
-            }
+            leg_id = note(&copy, true).map_err(|e| anyhow!("Its copy started in Codealong under {to} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}", s.title))?;
+            if let Some(c) = copy_claim { c.keep(); }
             Some(copy)
         }
         Place::Background => {
             adapter.before_start(target, &cwd);
             let copy = adapter.move_to_background(&ctx, s, target, &cwd, prompt, model, effort)?;
-            if let Some(c) = copy.as_deref().and_then(crate::send::note_waking) {
-                c.keep();
-            }
+            if let Some(c) = copy.as_deref().and_then(crate::send::note_waking) { c.keep(); }
             // The service picks a job's ID, so it's noted once the job has one.
             if let Some(copy) = &copy {
-                note(copy, true).map_err(|e| anyhow!("Its copy started as a job under {to} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}", s.title))?;
+                leg_id = note(copy, true).map_err(|e| anyhow!("Its copy started as a job under {to} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}", s.title))?;
             }
             copy
         }
@@ -1824,12 +1820,12 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
             // stopped to an automatic wake before its terminal boots.
             let copy_claim = copy.key.as_deref().and_then(crate::send::note_waking);
             if let Some(copy) = &copy.key {
-                note(copy, false).map_err(|e| anyhow!("Couldn't note the move, so “{}” stays where it is: {e:#}", s.title))?;
+                leg_id = note(copy, false).map_err(|e| anyhow!("Couldn't note the move, so “{}” stays where it is: {e:#}", s.title))?;
             }
             adapter.before_start(target, &cwd);
             let label = crate::board::tab_label(&board.lanes, &cwd, &s.title);
             match in_terminal(board, cfg, &cwd, label.as_deref(), false, &copy.input, &copy.env) {
-                Ok(ran) => { runs = with_note(None, &ran, cfg); if !keep { if let Some(c) = &copy.key { crate::origins::confirm_handoff(key, c, was_pinned); } } }
+                Ok(ran) => { runs = with_note(None, &ran, cfg); if !keep { if let Some(c) = &copy.key { leg_id = crate::origins::confirm_handoff(key, c, leg_id, was_pinned); } } }
                 Err(e) => {
                     // No copy started, so there's none to keep.
                     if let Some(Err(forgot)) = copy.key.as_deref().map(crate::origins::forget) {
@@ -1876,7 +1872,7 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
     let goes = if prompt.trim().is_empty() { format!("it goes on {where_str}") } else { format!("it carries on {where_str}") };
     let runs = runs.map(|r| format!(" {r}")).unwrap_or_default();
     let message = format!("{verb} “{}” to {to}: {goes}.{runs}{left}", s.title);
-    Ok(Started { key: copy, message: Some(message) })
+    Ok((Started { key: copy, message: Some(message) }, leg_id))
 }
 
 /// Moves a session to another folder, `lane_id`'s, or a new chat when that's Codealong's chats:
