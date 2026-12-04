@@ -229,6 +229,13 @@ pub(super) enum SwitchGate<'a> {
 }
 
 impl SwitchGate<'_> {
+    fn owner(&self) -> Option<&ConfigOwner> {
+        match self {
+            Self::None => None,
+            Self::Turn(_, owner, _) | Self::Mode(owner) | Self::Idle { owner, .. } => Some(owner),
+        }
+    }
+
     fn precheck(&self, key: &str, slot: SwitchSlotKind) -> bool {
         match self {
             Self::None => true,
@@ -325,7 +332,7 @@ pub(super) fn set_model_for(ag: &Agent, key: &str, id: &str, options: Value, mod
     let Some(config_id) = offered_option(&options, "model", base) else { return Ok(ModelApply::NotOffered(None)) };
     let prev = current_option(&options, "model");
     let changed = prev.as_deref() != Some(base);
-    let (next, base_seq) = if changed {
+    let (mut next, mut base_seq) = if changed {
         match set_config_for(ag, key, id, options, &config_id, base, gate, SwitchSlotKind::Model)? {
             ConfigApply::Applied(v, seq) => (v, seq),
             ConfigApply::Stale => return Ok(ModelApply::Stale),
@@ -333,6 +340,9 @@ pub(super) fn set_model_for(ag: &Agent, key: &str, id: &str, options: Value, mod
     } else {
         (options, 0)
     };
+    if let Some(owner) = gate.owner() {
+        (next, base_seq) = latest_options(key, owner, next, base_seq);
+    }
     if let Some(level_id) = offered_option(&next, "thought_level", level) {
         return match set_config_for(ag, key, id, next.clone(), &level_id, level, gate, SwitchSlotKind::CompoundLevel) {
             Ok(ConfigApply::Applied(v, seq)) => Ok(ModelApply::Applied(v, base_seq.max(seq))),
@@ -1097,9 +1107,9 @@ fn commit_model_result(
     seq: u64,
     model_ok: bool,
     resolved: Option<&str>,
-    clear_effort_if_compound: bool,
+    has_explicit_effort: bool,
     err: Option<String>,
-) -> Option<(Value, u64)> {
+) -> Option<(Value, u64, Option<String>)> {
     let mut st = state();
     let h = st.sessions.get_mut(key).filter(|h| Arc::ptr_eq(&h.config_owner.0, owner) && h.turn.as_ref().is_some_and(|t| t.is(turn)))?;
     if seq > 0 && seq >= h.applied_switch_seq {
@@ -1112,20 +1122,27 @@ fn commit_model_result(
         h.inherited_switch.0 = resolved.map(str::to_string);
         h.succeeded_switch.0 = resolved.map(str::to_string);
     }
-    if clear_effort_if_compound && resolved.is_some_and(|m| offered_option(&h.options, "model", m).is_none()) {
-        (h.inherited_switch.1, h.succeeded_switch.1) = (None, None);
+    let compound_level = resolved
+        .filter(|m| offered_option(&h.options, "model", m).is_none())
+        .and_then(|m| m.rsplit_once('-').map(|(_, lvl)| lvl.to_string()));
+    if let Some(lvl) = compound_level.as_ref() {
+        if has_explicit_effort {
+            h.succeeded_switch.1 = Some(lvl.clone());
+        } else {
+            (h.inherited_switch.1, h.succeeded_switch.1) = (None, None);
+        }
     }
     if let Some(se) = err {
         append_err(&mut h.turn_switch_err, se);
     }
-    Some((h.options.clone(), h.applied_switch_seq))
+    Some((h.options.clone(), h.applied_switch_seq, compound_level))
 }
 
-fn latest_options(key: &str, owner: &Arc<ConfigOwner>, options: Value, last_seq: u64) -> (Value, u64) {
+fn latest_options(key: &str, owner: &ConfigOwner, options: Value, last_seq: u64) -> (Value, u64) {
     state()
         .sessions
         .get(key)
-        .filter(|h| Arc::ptr_eq(&h.config_owner.0, owner) && h.applied_switch_seq > last_seq)
+        .filter(|h| std::ptr::eq(Arc::as_ptr(&h.config_owner.0), owner) && h.applied_switch_seq > last_seq)
         .map_or((options, last_seq), |h| (h.options.clone(), h.applied_switch_seq))
 }
 
@@ -1271,7 +1288,7 @@ pub(super) fn apply_queued_switch(
         .get(key)
         .map(|h| (Arc::clone(&h.config_owner.0), h.options.clone(), h.config_owner.0.mode_gen(), h.succeeded_switch.clone()))
         .unwrap_or_else(|| (Arc::default(), options, 0, (None, None)));
-    let fallback = (saved_fallback.0.or(prev_inherited.0), saved_fallback.1.or(prev_inherited.1));
+    let mut fallback = (saved_fallback.0.or(prev_inherited.0), saved_fallback.1.or(prev_inherited.1));
     let gate = SwitchGate::Turn(turn, &owner, snap_mode_gen);
     let mut model_failed = Vec::new();
     let mut effort_failed = Vec::new();
@@ -1297,7 +1314,7 @@ pub(super) fn apply_queued_switch(
             return (None, false, false);
         };
         let model_err = (!model_failed.is_empty()).then(|| format!("Queued switch failed: {}.", model_failed.join("; ")));
-        let Some((winning_opts, winning_seq)) = commit_model_result(
+        let Some((winning_opts, winning_seq, compound_level)) = commit_model_result(
             key,
             &owner,
             turn,
@@ -1305,11 +1322,14 @@ pub(super) fn apply_queued_switch(
             next_seq,
             ok,
             resolved.as_deref(),
-            effort.is_none(),
+            effort.is_some(),
             model_err,
         ) else {
             return (None, false, false);
         };
+        if let Some(lvl) = compound_level {
+            fallback.1 = Some(lvl);
+        }
         (options, last_seq, model_ok, model_resolved) = (winning_opts, winning_seq, ok, resolved);
     }
     if let Some(e) = effort.as_deref() {
@@ -7631,5 +7651,236 @@ done
             drop(ag);
             cleanup(&acct, &key, &dir);
         }
+    }
+
+    /// PR #521 review #6: After `high` succeeded in an earlier batch, queuing compound `opus-low`
+    /// plus a refused explicit effort `xhigh` must record `low` as the confirmed fallback BEFORE
+    /// trying `xhigh`, so refusing `xhigh` stays on `low` (never restoring stale `high`), and a
+    /// handover during a stalled `xhigh` carries `pending_effort = xhigh` + `fallback_effort = low`.
+    #[test]
+    fn pr521_compound_model_with_refused_explicit_effort_keeps_compound_level_instead_of_stale_effort() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A: `opus-low` succeeds, then explicit `xhigh` is refused -> must stay on `low`!
+        {
+            let acct = "test-521-compound-then-refused-effort";
+            let dir = store::test_dir(acct);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let log = dir.join("compound-refused-effort.log");
+
+            let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"}]}]"#;
+            let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"}]}]"#;
+            let opts_opus_low = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"}]}]"#;
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"value":"opus"'*) printf 'SET:opus\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"low"'*) printf 'SET:low\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"xhigh"'*) printf 'SET:xhigh\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"xhigh refused\"}}}}";; *'"value":"high"'*) printf 'SET:high\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+                log.display(),
+                opts_opus.replace('"', r#"\""#),
+                log.display(),
+                opts_opus_low.replace('"', r#"\""#),
+                log.display(),
+                log.display(),
+                opts_opus.replace('"', r#"\""#),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            let turn = Claim::default();
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    running: true,
+                    turn: Some(turn.clone()),
+                    inherited_switch: (Some("opus-low".into()), Some("xhigh".into())),
+                    succeeded_switch: (None, Some("high".into())),
+                    options: serde_json::from_str(opts_init).unwrap(),
+                    ..Default::default()
+                },
+            );
+            let (err, model_ok, effort_ok) = apply_queued_switch(
+                &ag,
+                &key,
+                "s1",
+                &turn,
+                Some("opus-low".into()),
+                Some("xhigh".into()),
+                (None, Some("high".into())),
+                serde_json::from_str(opts_init).unwrap(),
+            );
+            assert!(model_ok);
+            assert!(!effort_ok);
+            assert!(err.as_deref().is_some_and(|e| e.contains("xhigh refused")));
+            let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+            assert!(!lines.iter().any(|l| l == "SET:high"), "must NOT restore stale high over opus-low: {lines:?}");
+            assert_eq!(lines, vec!["SET:opus", "SET:low", "SET:xhigh"]);
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(current_option(&h.options, "thought_level").as_deref(), Some("low"));
+                assert_eq!(h.succeeded_switch, (Some("opus-low".into()), Some("low".into())));
+            }
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+
+        // Part B: Handover while explicit `xhigh` is stalled after `opus-low` succeeded carries
+        // `pending_effort = xhigh` and `fallback_effort = low` (NOT stale `high`).
+        {
+            let acct = "test-521-compound-stalled-effort-handover";
+            let dir = store::test_dir(acct);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let saw_xhigh = dir.join("saw_xhigh");
+            let xhigh_gate = dir.join("xhigh_gate");
+            let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"}]}]"#;
+            let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"}]}]"#;
+            let opts_opus_low = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"}]}]"#;
+            let script = format!(
+                r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"value":"opus"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_o}}}}}" ;;
+        *'"value":"low"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_l}}}}}" ;;
+        *'"value":"xhigh"'*)
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"xhigh refused\"}}}}"
+            ;;
+    esac
+done
+"#,
+                opts_o = opts_opus.replace('"', r#"\""#),
+                opts_l = opts_opus_low.replace('"', r#"\""#),
+                saw = saw_xhigh.display(),
+                gate = xhigh_gate.display(),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    pending_model: Some("opus-low".into()),
+                    pending_effort: Some("xhigh".into()),
+                    succeeded_switch: (None, Some("high".into())),
+                    options: serde_json::from_str(opts_init).unwrap(),
+                    ..Default::default()
+                },
+            );
+            queue::flush_queued(ag.clone(), key.clone());
+            wait_until("opus-low committed fallback low and xhigh stalled", 5, || {
+                saw_xhigh.exists() && state().sessions[&key].succeeded_switch.1.as_deref() == Some("low")
+            });
+            let (_handed, recovered) = handover::hand_over_with(|a| a == acct);
+            let rec = recovered.iter().find(|r| r.key == key).expect("handover during stalled xhigh must recover");
+            assert_eq!(rec.pending_model.as_deref(), Some("opus-low"));
+            assert_eq!(rec.pending_effort.as_deref(), Some("xhigh"), "explicit xhigh must stay pending for handover");
+            assert_eq!(rec.fallback_effort.as_deref(), Some("low"), "compound level low must replace stale high as fallback_effort");
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+    }
+
+    /// PR #521 review #7: A `config_option_update` arriving during the base RPC of a compound
+    /// model (`opus-low`) that adds `low` must win over a stale base reply omitting `low`, so
+    /// `set_model_for` sends `SET:low` instead of rolling back `opus`.
+    #[test]
+    fn pr521_config_option_update_during_compound_base_rpc_enables_level_without_rollback() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-521-compound-notify-between-rpcs";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"}]}]"#;
+        let opts_opus_stale = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"}]}]"#;
+        let opts_opus_notify = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"}]}]"#;
+        let opts_opus_low = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"}]}]"#;
+
+        let log = dir.join("compound-notify.log");
+        let saw_base = dir.join("saw_base");
+        let base_gate = dir.join("base_gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*'"value":"opus"'*)
+            printf 'SET:opus\n' >> '{log}'
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_stale}}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*'"value":"low"'*)
+            printf 'SET:low\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_low}}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*'"value":"sonnet"'*)
+            printf 'ROLLBACK:sonnet\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_init}}}}}"
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw = saw_base.display(),
+            gate = base_gate.display(),
+            opts_stale = opts_opus_stale.replace('"', r#"\""#),
+            opts_low = opts_opus_low.replace('"', r#"\""#),
+            opts_init = opts_init.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        let turn = Claim::default();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: true,
+                turn: Some(turn.clone()),
+                inherited_switch: (Some("opus-low".into()), None),
+                options: serde_json::from_str(opts_init).unwrap(),
+                ..Default::default()
+            },
+        );
+        let (ag_bg, key_bg, turn_bg) = (ag.clone(), key.clone(), turn.clone());
+        let opts_bg: Value = serde_json::from_str(opts_init).unwrap();
+        let worker = std::thread::spawn(move || {
+            apply_queued_switch(&ag_bg, &key_bg, "s1", &turn_bg, Some("opus-low".into()), None, (None, None), opts_bg)
+        });
+
+        wait_until("compound base opus RPC in flight", 5, || saw_base.exists());
+        let notify_opts: Value = serde_json::from_str(opts_opus_notify).unwrap();
+        super::super::hear(
+            acct,
+            &ag.client,
+            &json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": "s1",
+                    "update": { "sessionUpdate": "config_option_update", "configOptions": notify_opts }
+                }
+            }),
+        );
+        std::fs::write(&base_gate, "go").unwrap();
+
+        let (err, model_ok, _) = worker.join().unwrap();
+        assert_eq!(err, None, "compound opus-low must succeed using notification options: {err:?}");
+        assert!(model_ok);
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines, vec!["SET:opus", "SET:low"], "must send SET:low without rolling back opus: {lines:?}");
+        assert_eq!(current_option(&state().sessions[&key].options, "model").as_deref(), Some("opus"));
+        assert_eq!(current_option(&state().sessions[&key].options, "thought_level").as_deref(), Some("low"));
+        drop(ag);
+        cleanup(acct, &key, &dir);
     }
 }

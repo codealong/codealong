@@ -1329,14 +1329,14 @@ impl Drop for Loading<'_> {
         let (deferred, account, maybe_dispatch) = {
             let mut st = state();
             let account = st.sessions.get(self.key).map(|h| h.account.clone());
-            let idle = st.sessions.get_mut(self.key).is_some_and(|h| {
+            let dispatch_ready = st.sessions.get_mut(self.key).is_some_and(|h| {
                 h.loading = h.loading.saturating_sub(1);
-                release::deferred_close_ready(h, 0)
+                h.loading == 0 && !h.running && h.cancelling == 0 && !h.teardown.is_active()
             });
-            let deferred = if idle { release::claim_deferred_close(&mut st, self.key, 0) } else { None };
+            let deferred = release::claim_deferred_close(&mut st, self.key, 0);
             let dispatch = deferred.is_none()
                 && self.dispatch_on_drop
-                && idle
+                && dispatch_ready
                 && st.sessions.get(self.key).is_some_and(|h| h.idle_switch_target == (None, None) && handover::has_idle_work(h));
             (deferred, account, dispatch)
         };
@@ -1790,9 +1790,9 @@ fn cancel_finish(key: &str, asked: Option<CancelAsked>, deferred_close: Option<(
     drop(_cancelling);
     let (close, maybe_dispatch) = {
         let mut st = state();
-        let ready = st.sessions.get(key).is_some_and(|h| release::deferred_close_ready(h, 0));
+        let dispatch_ready = st.sessions.get(key).is_some_and(|h| !h.running && h.loading == 0 && h.cancelling == 0 && !h.teardown.is_active());
         let close = deferred_close.or_else(|| release::claim_deferred_close(&mut st, key, 0));
-        let maybe_dispatch = close.is_none() && ready && st.sessions.get(key).is_some_and(handover::has_idle_work);
+        let maybe_dispatch = close.is_none() && dispatch_ready && st.sessions.get(key).is_some_and(handover::has_idle_work);
         (close, maybe_dispatch)
     };
     drop(asked.ag);

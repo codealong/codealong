@@ -223,8 +223,7 @@ fn unflushed_queues() -> &'static Mutex<HashMap<String, super::handover::HandedR
     UNFLUSHED_QUEUES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub(super) fn record_unflushed_queue(mut q: super::handover::HandedRecoveredQueue) {
-    q.queue_dirty = true;
+pub(super) fn record_unflushed_queue(q: super::handover::HandedRecoveredQueue) {
     unflushed_queues().lock().unwrap_or_else(|e| e.into_inner()).insert(q.key.clone(), q);
 }
 
@@ -238,6 +237,10 @@ pub(super) fn has_unflushed_queues() -> bool {
 
 pub(super) fn has_unflushed_queue(key: &str) -> bool {
     unflushed_queues().lock().unwrap_or_else(|e| e.into_inner()).contains_key(key)
+}
+
+pub(super) fn is_unflushed_queue_dirty(key: &str) -> bool {
+    unflushed_queues().lock().unwrap_or_else(|e| e.into_inner()).get(key).is_some_and(|q| q.queue_dirty)
 }
 
 pub(super) fn snapshot_unflushed_queues(pick: impl Fn(&str) -> bool) -> Vec<super::handover::HandedRecoveredQueue> {
@@ -257,7 +260,7 @@ pub(super) fn pending_turn_mark(key: &str) -> Option<(i64, TurnMark)> {
 /// after-prompt model/effort switches, and any attempted switch failure note (`turn_switch_err`).
 pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -> Option<super::handover::HandedRecoveredQueue> {
     let existing_mark = pending_turn_mark(key);
-    let queue_dirty = has_unflushed_queue(key);
+    let queue_dirty = is_unflushed_queue_dirty(key);
     let st = state();
     st.sessions.get(key).map(|h| {
         let has_pickup_prompt = h.phase() == super::Phase::PromptTurn && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
@@ -837,7 +840,9 @@ pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_m
         if let Some((began, mark)) = turn_mark {
             note_turn_locked(sync, key, began, mark);
         }
-        clear_unflushed_queue(key);
+        if !state().sessions.contains_key(key) {
+            clear_unflushed_queue(key);
+        }
         return Ok(());
     };
     let effective_turn_mark = reconcile_turn_mark(turn_mark, pending_turn_mark(key));
@@ -858,7 +863,7 @@ pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_m
             }
         }
         Err(_) => {
-            record_unflushed_queue(super::handover::HandedRecoveredQueue::from_queue_write(
+            let mut failed = super::handover::HandedRecoveredQueue::from_queue_write(
                 key,
                 account,
                 id,
@@ -867,7 +872,9 @@ pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_m
                 effective_turn_mark,
                 pending_model,
                 pending_effort,
-            ));
+            );
+            failed.queue_dirty = true;
+            record_unflushed_queue(failed);
             if let Some(h) = state().sessions.get_mut(key) {
                 h.unflushed_queue = true;
             }
