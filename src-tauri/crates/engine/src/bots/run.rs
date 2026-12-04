@@ -146,18 +146,24 @@ fn start_prompt(board: &Board, cfg: &Config, s: &Schedule, track: &Track, messag
         record: record_of(cfg, &key),
         key,
     });
-    let theirs: Vec<&str> = before.iter().map(|b| b.key.as_str()).chain(track.was.iter().map(|p| p.key.as_str())).collect();
-    let helpers: Vec<prompt::Helper> = board
-        .lanes
-        .iter()
-        .flat_map(|l| &l.sessions)
-        .filter(|x| x.helper.as_ref().and_then(|h| h.parent.as_deref()).is_some_and(|p| theirs.contains(&p)) && x.live && matches!(x.status, Status::Working | Status::Needs))
-        .map(|x| prompt::Helper { key: x.key.clone(), title: x.title.clone() })
-        .collect();
+    let helpers = reporting(board, before.iter().map(|b| b.key.as_str()).chain(track.was.iter().map(|p| p.key.as_str())).collect());
     // Started afresh or woken with nothing sent: what it's to do is in its notes.
     let nothing = ["Nothing was sent with this start: go on from your notes.".to_string()];
     let messages = if messages.is_empty() { &nothing[..] } else { messages };
     prompt::start(&s.name, s.bot.as_deref().unwrap_or_default(), &s.run.prompt, &notes, track.n + 1, before.as_ref(), &helpers, messages)
+}
+
+/// The helpers of a bot's earlier sessions (`theirs`) still at work, which report to the session
+/// that takes over: one started without `--report`, or that you've taken over, tells nobody.
+fn reporting(board: &Board, theirs: Vec<&str>) -> Vec<prompt::Helper> {
+    board
+        .lanes
+        .iter()
+        .flat_map(|l| &l.sessions)
+        .filter(|x| x.helper.as_ref().is_some_and(|h| h.report && !h.yours && h.parent.as_deref().is_some_and(|p| theirs.contains(&p))))
+        .filter(|x| !x.archived && x.live && matches!(x.status, Status::Working | Status::Needs))
+        .map(|x| prompt::Helper { key: x.key.clone(), title: x.title.clone() })
+        .collect()
 }
 
 /// Where a session's conversation is kept, by its key, while its harness keeps it.
@@ -202,6 +208,24 @@ pub(crate) fn post_from(board: &Board, s: &Schedule, bot: &str, prompt: &str, ca
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_session_is_told_only_of_the_helpers_reporting_to_its_bot() {
+        let helper = |key: &str, report: bool, yours: bool| crate::model::Session {
+            live: true,
+            status: Status::Working,
+            title: key.to_string(),
+            helper: Some(crate::model::Helper { parent: Some("old".into()), pr: None, report, yours }),
+            ..crate::fixtures::session(key)
+        };
+        let archived = crate::model::Session { archived: true, ..helper("archived", true, false) };
+        let idle = crate::model::Session { status: Status::Idle, ..helper("idle", true, false) };
+        let elsewhere = crate::model::Session { helper: Some(crate::model::Helper { parent: Some("another".into()), pr: None, report: true, yours: false }), ..helper("elsewhere", true, false) };
+        let sessions = vec![helper("reports", true, false), helper("unreported", false, false), helper("yours", true, true), archived, idle, elsewhere];
+        let board = Board { lanes: vec![crate::fixtures::lane("/r", sessions)], ..Board::default() };
+        let told: Vec<String> = reporting(&board, vec!["old"]).into_iter().map(|h| h.key).collect();
+        assert_eq!(told, vec!["reports"]);
+    }
 
     #[test]
     fn what_waited_goes_before_what_is_new() {

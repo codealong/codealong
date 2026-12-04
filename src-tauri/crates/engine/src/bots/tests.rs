@@ -232,6 +232,37 @@ fn a_bots_sessions_are_its_own_the_latest_its_current_one() {
 }
 
 #[test]
+fn what_is_sent_to_a_session_a_bot_has_gone_on_without_goes_to_the_bot() {
+    let file = File { bots: vec![bot("b-1", "security")] };
+    let t = Track { thread: Some("now".into()), n: 2, was: vec![PastSession { key: "one".into(), n: 1, ..Default::default() }], ..Track::default() };
+    let runs = Runs { of: [("b-1".to_string(), t)].into(), ..Runs::default() };
+    let unasked = |_: &Bot| -> Option<String> { panic!("the board isn't read for it") };
+    let kept = |k: Option<&'static str>| move |_: &Bot| k.map(str::to_string);
+    assert_eq!(passes_on(&file, &runs, "one", unasked).map(|b| b.id.as_str()), Some("b-1"), "an earlier one");
+    assert!(passes_on(&file, &runs, "now", kept(Some("now"))).is_none(), "the one it keeps going");
+    // Its last, marked done (or another starting in its place): the bot, which starts one.
+    assert_eq!(passes_on(&file, &runs, "now", kept(None)).map(|b| b.id.as_str()), Some("b-1"));
+    assert!(passes_on(&file, &runs, "someone-else", unasked).is_none());
+}
+
+#[test]
+fn the_session_a_bot_kept_going_is_still_its_own_once_marked_done() {
+    let item = Item { bot: bot("b-1", "security"), past: vec![PastSession { key: "one".into(), n: 1, ..Default::default() }], ..Item::default() };
+    let marked = crate::model::SessionBot { id: "b-1".into(), slug: "security".into(), n: 2, current: true, ..Default::default() };
+    let board = Board { lanes: vec![lane("/r", vec![Session { archived: true, bot: Some(marked), ..session("now") }, session("other")])], bots: vec![item], ..Board::default() };
+    assert_eq!(had(&board, "now").map(|b| b.bot.id.as_str()), Some("b-1"));
+    assert_eq!(had(&board, "one").map(|b| b.bot.id.as_str()), Some("b-1"));
+    assert!(had(&board, "other").is_none());
+}
+
+#[test]
+fn an_agents_bot_is_sent_as_codealongs_and_yours_as_yours() {
+    assert_eq!(runner::sender_for(&schedule(&bot("b-1", "security")), false), crate::send::Sender::You);
+    let theirs = Bot { created_by: Some("claude:claude:maker".into()), ..bot("b-2", "release") };
+    assert_eq!(runner::sender_for(&schedule(&theirs), false), crate::send::Sender::Codealong);
+}
+
+#[test]
 fn a_bot_never_merges_and_starts_or_sends_only_where_it_may() {
     use codealong_peer::api;
     let all = May { send: true, start: true };

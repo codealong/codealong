@@ -5923,7 +5923,7 @@ of them (weekdays at 9, a watch for new advisories, the first of each month). Su
 the machine the bot is on. A session of a bot's that adds a follow-up for itself (`schedule add --to
 me`) has it wake the bot, so it reaches whichever session the bot keeps going then;
 `session send bot:<slug>` (or `bot send`) writes to it from anywhere, and what's sent to one of its
-earlier sessions goes to the bot instead. A helper a session of the bot's started (`codealong start
+earlier sessions, or to its last once that's marked done, goes to the bot instead. A helper a session of the bot's started (`codealong start
 --helper --report`) works for the bot: once another session takes over, it's listed under that one
 and reports to it, and while the bot has none, its report goes to the bot, which starts one. Pausing
 a bot (`bot pause`) has the schedules that wake it skipped; you and other sessions can still write to
@@ -5948,7 +5948,7 @@ or has no session; New schedule… has Wakes a bot beside the other things a sch
 panel finds a bot's session by the bot's name or `bot:<slug>`, first, under Bots.
 
 What's sent goes as whose it is: what you send as yours, what a schedule you made sends as yours with
-its line, and what another session, a schedule an agent made or a helper sends as Codealong's. A bot's
+its line, and what another session, a schedule or bot an agent made, or a helper sends as Codealong's. A bot's
 session may start sessions and message others (`--may-start`, `--may-send`, on for a new bot); it never
 merges, reviews or approves a PR, removes a worktree or archives a session, whatever it's told.
 

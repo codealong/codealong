@@ -273,17 +273,32 @@ fn parent_may_read_account(cfg: Option<&crate::config::Config>, board: &Board, p
 /// Strips `News::OnUser` excerpts that `parent` is not authorized to read under `cfg`'s boundary
 /// groups (for example when a parent moves to an outside account while an excerpt is queued).
 fn strip_unauthorized_excerpts(cfg: Option<&crate::config::Config>, board: &Board, parent: &str, notes: &mut [Note], now: i64) {
+    strip_excerpts(board, notes, |account| parent_may_read_account(cfg, board, parent, account, now));
+}
+
+/// Strips `News::OnUser` excerpts of helpers whose account `may_read` says no to.
+fn strip_excerpts(board: &Board, notes: &mut [Note], may_read: impl Fn(&str) -> bool) {
     for n in notes {
         if let News::OnUser(excerpt @ Some(_)) = &mut n.news {
             let account = board
                 .session(&n.helper)
                 .map(|(_, s)| s.account.as_str())
                 .or_else(|| crate::boundary::account_of_key(&n.helper));
-            if account.is_none_or(|a| !parent_may_read_account(cfg, board, parent, a, now)) {
+            if account.is_none_or(|a| !may_read(a)) {
                 *excerpt = None;
             }
         }
     }
+}
+
+/// Whether the session a bot sends what its helpers say to may have what one on `helper_account`
+/// says. It's one the bot keeps going or starts for it, on the bot's account, or for `auto` or a
+/// routing group on one picked as it starts, which may be outside the helper's boundary group: so
+/// only a bot on one account, qualifying inside it, may.
+fn bot_may_read(cfg: Option<&crate::config::Config>, bot_account: &str, helper_account: &str, now: i64) -> bool {
+    let Some(cfg) = cfg else { return false };
+    let qualifies = cfg.accounts.iter().find(|a| a.name == bot_account).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
+    crate::boundary::may_read(cfg, Some(&crate::boundary::Reader { account: bot_account.to_string(), qualifies }), helper_account)
 }
 
 /// Recent unresolved move destination for `key` in `starts.chains`: selects the latest chain
@@ -396,9 +411,13 @@ impl Reporter {
                 })
         };
         let waited_for = |k: &str| pending_copies.values().any(|(copy, _)| *copy == k) && board.session(k).is_none();
+        // A bot's session it's done with (marked done, or gone, with none taken over yet): what its
+        // helpers say goes to the bot, which starts a session for it (`plan_delivery`).
+        let to_bot = |k: &str| board.session(k).is_none_or(|(_, s)| s.archived) && crate::bots::had(board, k).is_some();
         let can_owe = |k: &str, news: &News| {
             runs_here(k)
                 || waited_for(k)
+                || to_bot(k)
                 || (resumes_here(k) && board.session(k).is_some_and(|(_, s)| wakes_stopped(news, s)))
         };
         let screen_of = |from: &str, at: i64| board.starting.get(from).and_then(|starts| starts.iter().find(|s| s.at == at)).and_then(|s| s.screen.clone());
@@ -510,7 +529,7 @@ impl Reporter {
         // here so reopening the session later within the reporting window still delivers it.
         let settled = &mut self.settled_starts;
         self.owed.retain(|k, o| {
-            if o.sending.is_some() || runs_here(k) || waited_for(k) {
+            if o.sending.is_some() || runs_here(k) || waited_for(k) || to_bot(k) {
                 return true;
             }
             if resumes_here(k) {
@@ -558,7 +577,7 @@ impl Reporter {
             o.notes.retain(|_, n| !matches!(n.news, News::Ended) || matches!(seen.get(&n.helper), Some(Stand::Still(_))));
             // Nor is a session that hadn't shown once it has.
             o.notes.retain(|_, n| !matches!(n.news, News::Unseen { .. }) || board.session(&n.helper).is_none());
-            if o.sending.is_some() || o.notes.is_empty() || o.retry.is_waiting(now) || waits(k) || board.session(k).is_none() {
+            if o.sending.is_some() || o.notes.is_empty() || o.retry.is_waiting(now) || waits(k) || (board.session(k).is_none() && !to_bot(k)) {
                 continue;
             }
             if now - o.since < GATHER_MS && at_work(k) {
@@ -767,6 +786,21 @@ enum Delivered {
     Skipped,
 }
 
+/// Whether a note is still news as the board has its helper right before it's sent: a helper that
+/// moved on, was archived, or was taken over by the user between `due` and `deliver` isn't
+/// reported with stale news.
+fn still_news(board: &Board, n: &Note) -> bool {
+    match board.session(&n.helper) {
+        Some((_, h)) => match n.news {
+            News::Ended => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::Still(_)),
+            News::OnUser(_) | News::Limited { .. } => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::OnUser(_)),
+            News::Unseen { .. } => false,
+            News::Unstarted { .. } => true,
+        },
+        None => true,
+    }
+}
+
 /// What `deliver` should do for `job` given the current origins, board, and config.
 #[derive(Debug, PartialEq)]
 enum DeliveryPlan {
@@ -790,7 +824,8 @@ fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Con
     }
     let Some((lane, s)) = board.session(&target).filter(|(_, s)| !s.archived) else {
         if let Some(bot) = crate::bots::had(board, &target) {
-            let notes: Vec<Note> = job.notes.iter().filter(|n| board.session(&n.helper).is_none_or(|(_, h)| !h.archived && !matches!(n.news, News::Unseen { .. }))).cloned().collect();
+            let mut notes: Vec<Note> = job.notes.iter().filter(|n| still_news(board, n)).cloned().collect();
+            strip_excerpts(board, &mut notes, |account| bot_may_read(cfg, &bot.bot.account, account, now));
             return if notes.is_empty() { DeliveryPlan::Skip } else { DeliveryPlan::Bot { bot: bot.bot.id.clone(), notes } };
         }
         return DeliveryPlan::Skip;
@@ -810,18 +845,7 @@ fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Con
     if kept_notes.is_empty() {
         return DeliveryPlan::Skip;
     }
-    // Re-check live helpers against the current board right before send so a helper that moved
-    // on, archived, or was taken over by the user between `due` and `deliver` isn't reported
-    // with stale news.
-    kept_notes.retain(|n| match board.session(&n.helper) {
-        Some((_, h)) => match n.news {
-            News::Ended => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::Still(_)),
-            News::OnUser(_) | News::Limited { .. } => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::OnUser(_)),
-            News::Unseen { .. } => false,
-            News::Unstarted { .. } => true,
-        },
-        None => true,
-    });
+    kept_notes.retain(|n| still_news(board, n));
     if kept_notes.is_empty() {
         return DeliveryPlan::Skip;
     }
@@ -2018,6 +2042,58 @@ mod tests {
         archived.archived = true;
         let gone = Board { lanes: vec![crate::fixtures::lane("/r/app", vec![archived])], bots: b.bots.clone(), ..Board::default() };
         assert_eq!(plan_delivery(&store, &gone, None, &job, NOW), DeliveryPlan::Skip);
+    }
+
+    /// A bot's session marked done before another took over: what its helpers say is still owed,
+    /// and goes to the bot, which starts a session for it.
+    #[test]
+    fn a_helper_of_a_bots_session_marked_done_reports_to_the_bot() {
+        let marked = crate::model::SessionBot { id: "b-1".into(), current: true, n: 2, ..Default::default() };
+        let done = Session { archived: true, live: false, bot: Some(marked), ..boss(Status::Idle) };
+        let bots = vec![crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), ..crate::bots::Bot::default() }, ..Default::default() }];
+        let on = |sessions: Vec<Session>| Board { bots: bots.clone(), ..board(sessions) };
+        let mut r = Reporter::default();
+        assert!(r.due(&starts(&[]), &on(vec![done.clone(), rev(Status::Working, 10, 20)]), NOW).is_empty());
+        let now_done = on(vec![done.clone(), rev(Status::Idle, 10, 40)]);
+        let jobs = r.due(&starts(&[]), &now_done, NOW);
+        assert_eq!(news(&jobs), [(BOSS.to_string(), News::Ended)]);
+        assert_eq!(plan_delivery(&Store::default(), &now_done, None, &jobs[0], NOW), DeliveryPlan::Bot { bot: "b-1".into(), notes: jobs[0].notes.clone() });
+        // No bot's, a session marked done is told nothing.
+        let plain = Session { archived: true, live: false, ..boss(Status::Idle) };
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &board(vec![plain.clone(), rev(Status::Working, 10, 20)]), NOW);
+        assert!(r.due(&starts(&[]), &board(vec![plain, rev(Status::Idle, 10, 40)]), NOW).is_empty());
+    }
+
+    /// What goes to a bot is checked as what goes to a session is: still news, and said only as
+    /// far as the account its session is on may read (`auto` or a group, picked as it starts, none).
+    #[test]
+    fn what_goes_to_a_bot_is_still_news_and_only_what_its_account_may_read() {
+        let store = Store::default();
+        let past = crate::schedules::PastSession { key: "claude:claude:old".into(), n: 1, ..Default::default() };
+        let item = |account: &str| crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), account: account.into(), ..crate::bots::Bot::default() }, past: vec![past.clone()], ..Default::default() };
+        let on = |account: &str, helper: Session| Board { bots: vec![item(account)], ..board(vec![helper]) };
+        let note = |news: News| Job { session: "claude:claude:old".into(), notes: vec![Note { helper: REV.into(), title: "Review".into(), news }], stopped: false };
+        // At work again by the time it would go: no news.
+        assert_eq!(plan_delivery(&store, &on("atlas", rev(Status::Working, 50, 55)), None, &note(News::Ended), NOW), DeliveryPlan::Skip);
+        // A question from a helper inside a boundary group: its words only for a bot inside it.
+        let mut cfg = crate::config::Config::default();
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "northwind".into(),
+            boundary: true,
+            members: vec![crate::config::GroupMemberCfg { account: "codex".into(), ..Default::default() }],
+            ..Default::default()
+        });
+        let asking = Session { account: "codex".into(), ..rev(Status::Needs, 10, 30) };
+        let asked = note(News::OnUser(Some("Allow?".into())));
+        let plan = plan_delivery(&store, &on("atlas", asking.clone()), None, &asked, NOW);
+        assert!(matches!(&plan, DeliveryPlan::Bot { notes, .. } if notes[0].news == News::OnUser(None)), "no settings to go by: {plan:?}");
+        let open = crate::config::Config::default();
+        assert_eq!(plan_delivery(&store, &on("atlas", asking.clone()), Some(&open), &asked, NOW), DeliveryPlan::Bot { bot: "b-1".into(), notes: asked.notes.clone() }, "no boundary group");
+        for account in ["atlas", "auto", "northwind"] {
+            let plan = plan_delivery(&store, &on(account, asking.clone()), Some(&cfg), &asked, NOW);
+            assert!(matches!(&plan, DeliveryPlan::Bot { notes, .. } if notes[0].news == News::OnUser(None)), "{account}: {plan:?}");
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, BotOp, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import type { Attachment, BotOp, BotOpResult, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -33,7 +33,7 @@ export async function scheduleOp(op: ScheduleOp): Promise<unknown> {
 
 /** A change to the bots (bots/mod.rs `Op`): what it came to. The board shows it once the engine
  *  reads bots.json again. */
-export async function botOp(op: BotOp): Promise<unknown> {
+export async function botOp(op: BotOp): Promise<BotOpResult | null> {
   if (!inTauri) return null;
   return serverCall('bot_op', { op });
 }
