@@ -2,13 +2,73 @@
 //! field-scoped option merging (`merge_options`), confirmed in-flight mode write serialization
 //! (`ModeWriteGuard`), and writer-lock gating (`SwitchGate`) for ACP `configOptions`.
 
+use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{current_option, owns_turn};
+
+pub(in crate::acp) fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+pub(in crate::acp) fn is_zero_pair(v: &(u64, u64)) -> bool {
+    v.0 == 0 && v.1 == 0
+}
+
+/// A queued or inherited switch value paired with its monotonic selection order
+/// (`ConfigOwner::next_id`), kept in one field so moving, clearing, reparking, or handing over
+/// a slot can never drop or drift its ordering relative to the other slot.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::acp) struct OrderedSwitch {
+    pub(in crate::acp) value: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(in crate::acp) seq: u64,
+}
+
+impl OrderedSwitch {
+    pub(in crate::acp) fn new(value: impl Into<String>, seq: u64) -> Self {
+        Self { value: value.into(), seq }
+    }
+
+    pub(in crate::acp) fn from_wire(value: Option<String>, seq: u64) -> Option<Self> {
+        value.map(|v| Self { value: v, seq })
+    }
+
+    pub(in crate::acp) fn wire_value(slot: &Option<Self>) -> Option<String> {
+        slot.as_ref().map(|s| s.value.clone())
+    }
+
+    pub(in crate::acp) fn seq_of(slot: &Option<Self>) -> u64 {
+        slot.as_ref().map_or(0, |s| s.seq)
+    }
+}
+
+impl Deref for OrderedSwitch {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.value
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for OrderedSwitch {
+    fn from(value: &str) -> Self {
+        Self::new(value, 0)
+    }
+}
+
+#[cfg(test)]
+impl From<String> for OrderedSwitch {
+    fn from(value: String) -> Self {
+        Self::new(value, 0)
+    }
+}
 
 /// Per-option-category write sequence numbers on `Hosted` so field-scoped notifications
 /// (`current_mode_update`) and full `configOptions` replies merge cleanly without discarding
@@ -213,6 +273,26 @@ impl ConfigOwner {
     }
     pub(super) fn next_id(&self) -> u64 {
         self.next_gen.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    pub(in crate::acp) fn advance_past(&self, seq: u64) {
+        if seq > 0 {
+            self.next_gen.fetch_max(seq, Ordering::SeqCst);
+        }
+    }
+    pub(in crate::acp) fn sync_from_hosted(h: &crate::acp::Hosted) {
+        let mut max_seq = OrderedSwitch::seq_of(&h.pending_model)
+            .max(OrderedSwitch::seq_of(&h.pending_effort))
+            .max(OrderedSwitch::seq_of(&h.inherited_switch.0))
+            .max(OrderedSwitch::seq_of(&h.inherited_switch.1));
+        if let Some(a) = &h.after_prompt_switch {
+            if let Some(b) = &a.model_bound {
+                max_seq = max_seq.max(b.seq);
+            }
+            if let Some(b) = &a.effort_bound {
+                max_seq = max_seq.max(b.seq);
+            }
+        }
+        h.config_owner.0.advance_past(max_seq);
     }
     pub(in crate::acp) fn mode_gen(&self) -> u64 {
         self.mode_gen.load(Ordering::SeqCst)

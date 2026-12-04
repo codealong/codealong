@@ -192,18 +192,15 @@ struct Hosted {
     returned: Vec<QueuedMessage>,
     /// Model and effort switches requested while a turn ran, applied once it ends, plus per-instance
     /// config owner (`config_owner`, `applied_seq`) and in-flight idle targets (`options.rs`).
-    pending_model: Option<String>,
-    pending_effort: Option<String>,
-    pending_model_seq: u64,
-    pending_effort_seq: u64,
+    pending_model: Option<options::OrderedSwitch>,
+    pending_effort: Option<options::OrderedSwitch>,
     config_owner: options::ConfigOwnerGuard,
     applied_seq: options::SlotSeq,
     idle_switch_target: (Option<(u64, String)>, Option<(u64, String)>),
     /// Idle switches claimed by `Begin::Start` (before prompt), last succeeded per-slot switch
     /// targets retained across multi-batch handovers, queued after-prompt switches, whether a
     /// switch RPC is active, and this session's explicit worker phase.
-    inherited_switch: (Option<String>, Option<String>),
-    inherited_switch_seq: (u64, u64),
+    inherited_switch: (Option<options::OrderedSwitch>, Option<options::OrderedSwitch>),
     succeeded_switch: (Option<String>, Option<String>),
     after_prompt_switch: Option<options::AfterPromptSwitch>,
     inherited_applying: bool,
@@ -1203,8 +1200,7 @@ fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Opti
     let was_shown = h.cut_off_shown;
     let prior_cut = h.cut_off;
     let carried_switch_err = h.turn_switch_err.take();
-    (h.inherited_switch, h.inherited_switch_seq, h.inherited_applying, h.dispatch_idle) =
-        ((h.pending_model.take(), h.pending_effort.take()), (std::mem::take(&mut h.pending_model_seq), std::mem::take(&mut h.pending_effort_seq)), false, false);
+    (h.inherited_switch, h.inherited_applying, h.dispatch_idle) = ((h.pending_model.take(), h.pending_effort.take()), false, false);
     let turn = begin(h);
     h.turn_switch_err = carried_switch_err;
     if let Some((msg, parts, _)) = held.take() {

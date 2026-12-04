@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 mod owner;
 pub(in crate::acp) use owner::{
-    merge_into_hosted, on_options_notification, publish_load_options, ConfigOwner, ConfigOwnerGuard, OptionSlots, SlotSeq, SwitchGate, SwitchSlotKind,
+    is_zero, is_zero_pair, merge_into_hosted, on_options_notification, publish_load_options, ConfigOwner, ConfigOwnerGuard, OptionSlots, OrderedSwitch, SlotSeq, SwitchGate, SwitchSlotKind,
 };
 use owner::GateOutcome;
 
@@ -40,11 +40,23 @@ pub(super) fn tune(ag: &Agent, id: &str, answer: &Value, model: Option<&str>, ef
 }
 
 /// A single model or effort switch bound to a specific prompt ID so it activates only when that
-/// prompt actually starts (`commit_prompt_started`).
+/// prompt actually starts (`commit_prompt_started`), retaining its original selection order `seq`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct BoundSwitch {
     pub(super) prompt_id: String,
     pub(super) value: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) seq: u64,
+}
+
+impl BoundSwitch {
+    pub(super) fn from_ordered(prompt_id: String, sw: OrderedSwitch) -> Self {
+        Self { prompt_id, value: sw.value, seq: sw.seq }
+    }
+
+    pub(super) fn into_ordered(self) -> OrderedSwitch {
+        OrderedSwitch::new(self.value, self.seq)
+    }
 }
 
 /// After-prompt model/effort switches restored from handover, with independent prompt bindings per
@@ -75,21 +87,13 @@ impl AfterPromptSwitch {
         self.model_target().is_some_and(|(p, _)| p == id) || self.effort_target().is_some_and(|(p, _)| p == id)
     }
 
-    pub(super) fn set_model(&mut self, prompt_id: String, value: String) {
-        self.model_bound = Some(BoundSwitch { prompt_id, value });
-    }
-
-    pub(super) fn set_effort(&mut self, prompt_id: String, value: String) {
-        self.effort_bound = Some(BoundSwitch { prompt_id, value });
-    }
-
     pub(super) fn is_empty(&self) -> bool {
         self.model_bound.is_none() && self.effort_bound.is_none()
     }
 
-    pub(super) fn take_for_prompt(&mut self, id: &str) -> (Option<String>, Option<String>) {
-        let m = self.model_bound.take_if(|b| b.prompt_id == id).map(|b| b.value);
-        let e = self.effort_bound.take_if(|b| b.prompt_id == id).map(|b| b.value);
+    pub(super) fn take_for_prompt(&mut self, id: &str) -> (Option<OrderedSwitch>, Option<OrderedSwitch>) {
+        let m = self.model_bound.take_if(|b| b.prompt_id == id).map(BoundSwitch::into_ordered);
+        let e = self.effort_bound.take_if(|b| b.prompt_id == id).map(BoundSwitch::into_ordered);
         (m, e)
     }
 }
@@ -426,31 +430,22 @@ fn queue_switch_locked(h: &mut super::Hosted, account_name: &str, harness: Harne
                 // Compound `<model>-<level>` sets both model and effort, superseding any older
                 // queued effort so `apply_queued_switch` does not overwrite the compound level.
                 h.pending_effort = None;
-                h.pending_effort_seq = 0;
                 clear_after_prompt_slot(&mut h.after_prompt_switch, false);
             }
             let idle_differs = h.idle_switch_target.0.as_ref().is_some_and(|(_, cur)| cur != value);
             if live_loaded && active_model(&h.options, harness).as_deref() == Some(value) {
                 if idle_differs {
-                    h.pending_model = Some(value.to_string());
-                    h.pending_model_seq = g;
+                    h.pending_model = Some(OrderedSwitch::new(value, g));
                     return Ok(Switched::Queued);
                 }
                 h.pending_model = None;
-                h.pending_model_seq = 0;
-                let sw = reconcile_in_flight_slot(&mut h.inherited_switch.0, &mut h.pending_model, h.inherited_applying, value);
-                if h.pending_model.is_some() {
-                    h.pending_model_seq = g;
-                }
-                return Ok(sw);
+                return Ok(reconcile_in_flight_slot(&mut h.inherited_switch.0, &mut h.pending_model, h.inherited_applying, value, g));
             }
             if !idle_differs && h.inherited_switch.0.as_deref() == Some(value) {
                 h.pending_model = None;
-                h.pending_model_seq = 0;
                 return Ok(Switched::Unchanged);
             }
-            h.pending_model = Some(value.to_string());
-            h.pending_model_seq = g;
+            h.pending_model = Some(OrderedSwitch::new(value, g));
             Ok(Switched::Queued)
         }
         Switch::Effort(value) => {
@@ -463,31 +458,29 @@ fn queue_switch_locked(h: &mut super::Hosted, account_name: &str, harness: Harne
             let idle_differs = h.idle_switch_target.1.as_ref().is_some_and(|(_, cur)| cur != value);
             if live_loaded && !has_pending_model && current_option(&h.options, "thought_level").as_deref() == Some(value) {
                 if idle_differs {
-                    h.pending_effort = Some(value.to_string());
-                    h.pending_effort_seq = g;
+                    h.pending_effort = Some(OrderedSwitch::new(value, g));
                     return Ok(Switched::Queued);
                 }
                 h.pending_effort = None;
-                h.pending_effort_seq = 0;
-                let sw = reconcile_in_flight_slot(&mut h.inherited_switch.1, &mut h.pending_effort, h.inherited_applying, value);
-                if h.pending_effort.is_some() {
-                    h.pending_effort_seq = g;
-                }
-                return Ok(sw);
+                return Ok(reconcile_in_flight_slot(&mut h.inherited_switch.1, &mut h.pending_effort, h.inherited_applying, value, g));
             }
             if !idle_differs && h.pending_model.is_none() && h.inherited_switch.1.as_deref() == Some(value) {
                 h.pending_effort = None;
-                h.pending_effort_seq = 0;
                 return Ok(Switched::Unchanged);
             }
-            h.pending_effort = Some(value.to_string());
-            h.pending_effort_seq = g;
+            h.pending_effort = Some(OrderedSwitch::new(value, g));
             Ok(Switched::Queued)
         }
     }
 }
 
-fn reconcile_in_flight_slot(inherited: &mut Option<String>, pending: &mut Option<String>, applying: bool, value: &str) -> Switched {
+fn reconcile_in_flight_slot(
+    inherited: &mut Option<OrderedSwitch>,
+    pending: &mut Option<OrderedSwitch>,
+    applying: bool,
+    value: &str,
+    seq: u64,
+) -> Switched {
     if !inherited.as_deref().is_some_and(|cur| cur != value) {
         return Switched::Unchanged;
     }
@@ -495,7 +488,7 @@ fn reconcile_in_flight_slot(inherited: &mut Option<String>, pending: &mut Option
         *inherited = None;
         Switched::Unchanged
     } else {
-        *pending = Some(value.to_string());
+        *pending = Some(OrderedSwitch::new(value, seq));
         Switched::Queued
     }
 }
@@ -764,10 +757,8 @@ fn finish_idle_switch(key: &str, owner: &Arc<ConfigOwner>, is_model: bool, start
             current_slot = true;
             if is_model {
                 h.pending_model = None;
-                h.pending_model_seq = 0;
             } else {
                 h.pending_effort = None;
-                h.pending_effort_seq = 0;
             }
             clear_after_prompt_slot(&mut h.after_prompt_switch, is_model);
             super::handover::clear_idle_if_empty_locked(key, h);
@@ -903,15 +894,15 @@ fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: 
 pub(super) fn resolve_after_prompt_slots(
     after: Option<AfterPromptSwitch>,
     exists: impl Fn(&str) -> bool,
-    pending_model: &mut Option<String>,
-    pending_effort: &mut Option<String>,
+    pending_model: &mut Option<OrderedSwitch>,
+    pending_effort: &mut Option<OrderedSwitch>,
 ) -> Option<AfterPromptSwitch> {
     let after = after?;
     let model_bound = after.model_bound.and_then(|b| {
         if exists(&b.prompt_id) {
             Some(b)
         } else {
-            *pending_model = Some(b.value);
+            *pending_model = Some(b.into_ordered());
             None
         }
     });
@@ -919,7 +910,7 @@ pub(super) fn resolve_after_prompt_slots(
         if exists(&b.prompt_id) {
             Some(b)
         } else {
-            *pending_effort = Some(b.value);
+            *pending_effort = Some(b.into_ordered());
             None
         }
     });
@@ -948,6 +939,7 @@ pub(super) fn reconcile_after_prompt_switch(h: &mut super::Hosted) {
     h.pending_model = pm;
     h.pending_effort = pe;
     h.after_prompt_switch = kept;
+    ConfigOwner::sync_from_hosted(h);
 }
 
 fn clear_after_prompt_slot(slot: &mut Option<AfterPromptSwitch>, is_model: bool) {
@@ -999,9 +991,8 @@ pub(super) fn begin_switch_worker(h: &mut super::Hosted) -> super::Claim {
 }
 
 pub(super) struct PendingSwitch {
-    pub(super) model: Option<String>,
-    pub(super) effort: Option<String>,
-    pub(super) order: (u64, u64),
+    pub(super) model: Option<OrderedSwitch>,
+    pub(super) effort: Option<OrderedSwitch>,
     pub(super) prev_inherited: (Option<String>, Option<String>),
     pub(super) options: Value,
 }
@@ -1015,10 +1006,9 @@ pub(super) fn take_pending_switch(key: &str, turn: &super::Claim) -> Option<Pend
     if h.pending_model.is_none() && h.pending_effort.is_none() {
         return None;
     }
-    let prev_inherited = h.inherited_switch.clone();
+    let prev_inherited = (OrderedSwitch::wire_value(&h.inherited_switch.0), OrderedSwitch::wire_value(&h.inherited_switch.1));
     let model = h.pending_model.take();
     let effort = h.pending_effort.take();
-    let order = (std::mem::take(&mut h.pending_model_seq), std::mem::take(&mut h.pending_effort_seq));
     if let Some(m) = model.as_ref() {
         h.inherited_switch.0 = Some(m.clone());
     }
@@ -1026,7 +1016,7 @@ pub(super) fn take_pending_switch(key: &str, turn: &super::Claim) -> Option<Pend
         h.inherited_switch.1 = Some(e.clone());
     }
     h.inherited_applying = true;
-    Some(PendingSwitch { model, effort, order, prev_inherited, options: h.options.clone() })
+    Some(PendingSwitch { model, effort, prev_inherited, options: h.options.clone() })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1052,7 +1042,8 @@ fn commit_model_result(
     if model_ok {
         h.succeeded_switch.0 = resolved.map(str::to_string);
     } else {
-        h.inherited_switch.0 = resolved.map(str::to_string);
+        let m_seq = OrderedSwitch::seq_of(&h.inherited_switch.0);
+        h.inherited_switch.0 = resolved.map(|v| OrderedSwitch::new(v, m_seq));
         h.succeeded_switch.0 = resolved.map(str::to_string);
     }
     let compound_level = resolved
@@ -1222,7 +1213,9 @@ fn apply_effort_with_fallback(
 /// modelless mode-refresh retry, cold selection ordering, and any newer notification options)
 /// BEFORE evaluating effort against the winning options.
 pub(super) fn apply_queued_switch(ag: &Agent, key: &str, id: &str, turn: &super::Claim, pending: PendingSwitch) -> (Option<String>, bool, bool) {
-    let PendingSwitch { model, mut effort, order, prev_inherited, options } = pending;
+    let PendingSwitch { model, mut effort, prev_inherited, options } = pending;
+    let model_seq = OrderedSwitch::seq_of(&model);
+    let effort_seq = OrderedSwitch::seq_of(&effort);
     let (owner, mut options, mut snap_mode_gen, saved_fallback) = state()
         .sessions
         .get(key)
@@ -1253,7 +1246,7 @@ pub(super) fn apply_queued_switch(ag: &Agent, key: &str, id: &str, turn: &super:
         ) else {
             return (None, false, false);
         };
-        if effort.is_some() && order.0 > order.1 && is_compound_model(&next_opts, m) {
+        if effort.is_some() && model_seq > effort_seq && is_compound_model(&next_opts, m) {
             effort = None;
             effort_touched = false;
         }
@@ -1330,9 +1323,10 @@ pub(super) fn apply_queued_switch(ag: &Agent, key: &str, id: &str, turn: &super:
         h.inherited_applying = false;
         if effort_touched {
             if effort_ok {
-                h.succeeded_switch.1 = effort.clone();
+                h.succeeded_switch.1 = OrderedSwitch::wire_value(&effort);
             } else {
-                h.inherited_switch.1 = effort_resolved.clone();
+                let e_seq = OrderedSwitch::seq_of(&h.inherited_switch.1);
+                h.inherited_switch.1 = effort_resolved.clone().map(|v| OrderedSwitch::new(v, e_seq));
                 h.succeeded_switch.1 = effort_resolved;
             }
         }
@@ -1446,15 +1440,15 @@ pub(super) fn apply_inherited_before_prompt(ag: &Agent, key: &str, id: &str, tur
                 // null) against the freshly loaded `configOptions` before sending any RPC.
                 if h.pending_model.as_deref().is_some_and(|m| active_model(&h.options, harness).as_deref() == Some(m)) {
                     let sup_eff = h.pending_model.as_deref().is_some_and(|m| is_compound_model(&h.options, m))
-                        && h.pending_model_seq > h.pending_effort_seq;
-                    (h.pending_model, h.pending_model_seq, h.inherited_switch.0, h.succeeded_switch.0) = (None, 0, None, None);
+                        && OrderedSwitch::seq_of(&h.pending_model) > OrderedSwitch::seq_of(&h.pending_effort);
+                    (h.pending_model, h.inherited_switch.0, h.succeeded_switch.0) = (None, None, None);
                     if sup_eff {
-                        (h.pending_effort, h.pending_effort_seq, h.inherited_switch.1, h.succeeded_switch.1) = (None, 0, None, None);
+                        (h.pending_effort, h.inherited_switch.1, h.succeeded_switch.1) = (None, None, None);
                     }
                 }
                 let has_model = h.pending_model.is_some() || h.inherited_switch.0.is_some();
                 if !has_model && h.pending_effort.as_deref().is_some_and(|e| current_option(&h.options, "thought_level").as_deref() == Some(e)) {
-                    (h.pending_effort, h.pending_effort_seq, h.inherited_switch.1, h.succeeded_switch.1) = (None, 0, None, None);
+                    (h.pending_effort, h.inherited_switch.1, h.succeeded_switch.1) = (None, None, None);
                 }
                 if h.inherited_switch.0.is_none() && h.inherited_switch.1.is_none() {
                     return None;
@@ -1463,7 +1457,6 @@ pub(super) fn apply_inherited_before_prompt(ag: &Agent, key: &str, id: &str, tur
                 Some(PendingSwitch {
                     model: h.inherited_switch.0.clone(),
                     effort: h.inherited_switch.1.clone(),
-                    order: h.inherited_switch_seq,
                     prev_inherited: (None, None),
                     options: h.options.clone(),
                 })
@@ -1778,7 +1771,7 @@ pub(super) fn with_current(options: &Value, category: &str, value: &str) -> Opti
 /// model id (`gemini-4-neon-high`), where its ACP server splits them across `model` and
 /// `thought_level`. For Claude/Codex, `default` is the account's own level, which only a reply names.
 pub(super) fn overlay(h: &super::Hosted, s: &mut crate::model::Session) {
-    if let Some(m) = h.pending_model.clone().or_else(|| h.inherited_switch.0.clone()).or_else(|| active_model(&h.options, s.harness)) {
+    if let Some(m) = h.pending_model.as_deref().or(h.inherited_switch.0.as_deref()).map(str::to_string).or_else(|| active_model(&h.options, s.harness)) {
         s.model = Some(m);
     }
     if !crate::harness::adapter(s.harness).efforts().is_empty() {
@@ -3677,7 +3670,7 @@ done
                 let mut st = state();
                 let h = st.sessions.get_mut(&key).unwrap();
                 h.priority_next = vec![prio_a.clone(), prio_b.clone()];
-                h.after_prompt_switch = AfterPromptSwitch::from_slots(Some(BoundSwitch { prompt_id: prio_a.id.clone(), value: "sonnet".into() }), None);
+                h.after_prompt_switch = AfterPromptSwitch::from_slots(Some(BoundSwitch { prompt_id: prio_a.id.clone(), value: "sonnet".into(), seq: 0 }), None);
             }
             drop(ag);
 
@@ -3796,7 +3789,7 @@ done
                 loaded: true,
                 held: true,
                 queue: vec![msg_a.clone(), msg_b, msg_c],
-                after_prompt_switch: AfterPromptSwitch::from_slots(Some(BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }), None),
+                after_prompt_switch: AfterPromptSwitch::from_slots(Some(BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into(), seq: 0 }), None),
                 options: serde_json::from_str(opts).unwrap(),
                 ..Default::default()
             },
@@ -7102,9 +7095,8 @@ done
                 "s1",
                 &turn,
                 PendingSwitch {
-                    model: Some("opus".into()),
+                    model: Some(OrderedSwitch::new("opus", 1)),
                     effort: None,
-                    order: (1, 0),
                     prev_inherited: (None, Some("high".into())),
                     options: serde_json::from_str(opts_sonnet_high).unwrap(),
                 },
@@ -7268,9 +7260,8 @@ done
             "s1",
             &turn,
             PendingSwitch {
-                model: Some("titan".into()),
+                model: Some(OrderedSwitch::new("titan", 1)),
                 effort: None,
-                order: (1, 0),
                 prev_inherited: (Some("opus".into()), None),
                 options: serde_json::from_str(opts_sonnet).unwrap(),
             },
@@ -7586,7 +7577,7 @@ done
                     &key_bg,
                     "s1",
                     &turn_bg,
-                    PendingSwitch { model: Some(req_model), effort: Some("high".into()), order: (1, 2), prev_inherited: prev_inh, options: opts_bg },
+                    PendingSwitch { model: Some(OrderedSwitch::new(req_model, 1)), effort: Some(OrderedSwitch::new("high", 2)), prev_inherited: prev_inh, options: opts_bg },
                 )
             });
 
@@ -7670,9 +7661,8 @@ done
                 "s1",
                 &turn,
                 PendingSwitch {
-                    model: Some("opus-low".into()),
-                    effort: Some("xhigh".into()),
-                    order: (1, 2),
+                    model: Some(OrderedSwitch::new("opus-low", 1)),
+                    effort: Some(OrderedSwitch::new("xhigh", 2)),
                     prev_inherited: (None, Some("high".into())),
                     options: serde_json::from_str(opts_init).unwrap(),
                 },
@@ -7827,7 +7817,7 @@ done
                 &key_bg,
                 "s1",
                 &turn_bg,
-                PendingSwitch { model: Some("opus-low".into()), effort: None, order: (1, 0), prev_inherited: (None, None), options: opts_bg },
+                PendingSwitch { model: Some(OrderedSwitch::new("opus-low", 1)), effort: None, prev_inherited: (None, None), options: opts_bg },
             )
         });
 
@@ -8335,5 +8325,224 @@ done
         }
         drop(ag);
         cleanup(acct, &key, &dir);
+    }
+
+    /// PR #529 review #1 (repark variant): When a cold session queues effort then a compound model
+    /// (`OrderedSwitch` carries `seq` inside the slot) and a held starting prompt is reparked behind
+    /// an out-of-turn permission, repark must preserve `pending_model.seq > pending_effort.seq` so
+    /// the compound model still wins on resume (both in `apply_queued_switch` and in
+    /// `apply_inherited_before_prompt`'s `sup_eff` reconciliation).
+    #[test]
+    fn cold_queued_compound_model_and_effort_preserve_selection_order_across_repark() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        for (tag, already_on_compound) in [("apply-compound", false), ("reconcile-sup-eff", true)] {
+            let acct = format!("test-529-cold-order-repark-{tag}");
+            let dir = store::test_dir(&acct);
+            let key = key_of(Harness::Antigravity, &acct, "s1");
+
+            let log = dir.join("repark-order.log");
+            let opts_init = if already_on_compound {
+                r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"xhigh","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#
+            } else {
+                r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#
+            };
+            let opts_neon = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_xhigh = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"xhigh","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_low = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"gemini-4-neon"'*) printf 'MODEL:neon\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"xhigh"'*) printf 'EFFORT:xhigh\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"low"'*) printf 'EFFORT:low\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                opts_init.replace('"', r#"\""#),
+                log.display(),
+                opts_neon.replace('"', r#"\""#),
+                log.display(),
+                opts_xhigh.replace('"', r#"\""#),
+                log.display(),
+                opts_low.replace('"', r#"\""#),
+                log.display(),
+            );
+            let ag = stand_in(&acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.clone(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: false,
+                    held: false,
+                    cancelling: 1,
+                    options: Value::Null,
+                    ..Default::default()
+                },
+            );
+
+            let a_cfg = account(&acct, "antigravity");
+            assert_eq!(switch(&a_cfg, &key, Switch::Effort("low"), None).unwrap(), Switched::Queued);
+            assert_eq!(switch(&a_cfg, &key, Switch::Model("gemini-4-neon-xhigh"), None).unwrap(), Switched::Queued);
+
+            // Simulate `send_begin_under_lock` claiming the switches onto `inherited_switch` with a
+            // held starting prompt, then reparking behind an out-of-turn permission.
+            let held_msg = queue::make_as(crate::send::by_codealong("Reparked prompt"), Some(QueueAuthor::Codealong));
+            let perm = Permission {
+                rpc: json!(77),
+                tool_call: "tc-77".into(),
+                label: "Approve".into(),
+                input: None,
+                options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+                plan: false,
+                answering: false,
+                asked_at: 1000,
+                form: None,
+            };
+            {
+                let mut st = state();
+                let h = st.sessions.get_mut(&key).unwrap();
+                h.cancelling = 0;
+                let turn = Claim::default();
+                h.set_phase(super::super::Phase::PromptTurn);
+                h.turn = Some(turn.clone());
+                h.inherited_switch = (h.pending_model.take(), h.pending_effort.take());
+                h.starting_prompt = Some(queue::StartingPrompt { held: true, ..queue::StartingPrompt::new(held_msg, Some(turn)) });
+                h.permissions.push(perm);
+                let (changed, should_wake) = queue::dispose_unwritten_prompt_locked(&key, h, queue::UnwrittenDisposition::Repark);
+                assert!(changed && !should_wake);
+                assert!(
+                    OrderedSwitch::seq_of(&h.pending_model) > OrderedSwitch::seq_of(&h.pending_effort),
+                    "{tag}: repark must preserve pending_model.seq > pending_effort.seq: m={:?} e={:?}",
+                    h.pending_model,
+                    h.pending_effort
+                );
+                assert_eq!(h.inherited_switch, (None, None));
+                h.permissions.clear();
+            }
+
+            // Now resume the reparked session and verify compound `xhigh` wins over older `low`.
+            let a_d = a_cfg.clone();
+            assert!(super::super::handover::dispatch_idle_session(&key, Some(true), Some(Box::new(move |_, _| Ok(a_d.clone())))));
+            wait_until("reparked cold session resumed and settled", 5, || {
+                !state().sessions[&key].running
+                    && state().sessions[&key].loaded
+                    && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("PROMPT"))
+            });
+            let events = std::fs::read_to_string(&log).unwrap_or_default();
+            assert!(!events.contains("EFFORT:low"), "{tag}: stale low effort must NOT overwrite compound model after repark: {events}");
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(current_option(&h.options, "model").as_deref(), Some("gemini-4-neon"), "{tag}");
+                assert_eq!(current_option(&h.options, "thought_level").as_deref(), Some("xhigh"), "{tag}: log={events}");
+            }
+            drop(ag);
+            cleanup(&acct, &key, &dir);
+        }
+    }
+
+    /// PR #529 review #1 (handover variant): Selection order between cold queued effort and
+    /// compound model survives both `HandedRecoveredQueue` JSON round-trip and `take_over` handover,
+    /// and `ConfigOwner::advance_past` ensures a new explicit effort selected *after* handover gets
+    /// a strictly higher `seq` and overrides the carried compound model.
+    #[test]
+    fn cold_queued_compound_model_and_effort_preserve_selection_order_across_handover() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        for (tag, select_low_after_handover, expected_level) in [
+            ("compound-wins-after-handover", false, "xhigh"),
+            ("newer-effort-after-handover-wins", true, "low"),
+        ] {
+            let acct = format!("test-529-cold-order-handover-{tag}");
+            let dir = store::test_dir(&acct);
+            let key = key_of(Harness::Antigravity, &acct, "s1");
+
+            let log = dir.join("handover-order.log");
+            let opts_init = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_neon = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_xhigh = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"xhigh","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let opts_low = r#"[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"sonnet"},{"value":"gemini-4-neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"xhigh"}]}]"#;
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"gemini-4-neon"'*) printf 'MODEL:neon\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"xhigh"'*) printf 'EFFORT:xhigh\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"value":"low"'*) printf 'EFFORT:low\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                opts_init.replace('"', r#"\""#),
+                log.display(),
+                opts_neon.replace('"', r#"\""#),
+                log.display(),
+                opts_xhigh.replace('"', r#"\""#),
+                log.display(),
+                opts_low.replace('"', r#"\""#),
+                log.display(),
+            );
+            let ag = stand_in(&acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+            let msg = queue::make_as(crate::send::by_codealong("Post-handover prompt"), Some(QueueAuthor::Codealong));
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.clone(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: false,
+                    held: false,
+                    cancelling: 1,
+                    queue: vec![msg],
+                    options: Value::Null,
+                    ..Default::default()
+                },
+            );
+
+            let a_cfg = account(&acct, "antigravity");
+            assert_eq!(switch(&a_cfg, &key, Switch::Effort("low"), None).unwrap(), Switched::Queued);
+            assert_eq!(switch(&a_cfg, &key, Switch::Model("gemini-4-neon-xhigh"), None).unwrap(), Switched::Queued);
+            state().sessions.get_mut(&key).unwrap().cancelling = 0;
+
+            // Snapshot across server `exec` via `HandedRecoveredQueue` JSON round-trip.
+            let snap = {
+                let sync = super::super::remember::lock_turn_sync();
+                super::super::remember::snapshot_live_idle_dispatch_locked(&sync, &key).expect("snapshot")
+            };
+            assert!(snap.pending_switch_order.0 > snap.pending_switch_order.1, "{tag}: snapshot must carry order: {snap:?}");
+            let wire: HandedRecoveredQueue = serde_json::from_slice(&serde_json::to_vec(&snap).unwrap()).unwrap();
+            assert_eq!(wire.pending_switch_order, snap.pending_switch_order);
+
+            // Restore on a fresh server state (brand new `ConfigOwner`).
+            state().sessions.remove(&key);
+            assert_eq!(handover::take_over_recovered_queues_with(vec![wire], false), 1);
+            {
+                let h = &state().sessions[&key];
+                assert!(
+                    OrderedSwitch::seq_of(&h.pending_model) > OrderedSwitch::seq_of(&h.pending_effort),
+                    "{tag}: takeover must preserve model.seq > effort.seq"
+                );
+            }
+            if select_low_after_handover {
+                // Selecting `low` AFTER handover must get a strictly higher seq than carried model!
+                state().sessions.get_mut(&key).unwrap().cancelling = 1;
+                assert_eq!(switch(&a_cfg, &key, Switch::Effort("low"), None).unwrap(), Switched::Queued);
+                let mut st = state();
+                let h = st.sessions.get_mut(&key).unwrap();
+                h.cancelling = 0;
+                assert!(
+                    OrderedSwitch::seq_of(&h.pending_effort) > OrderedSwitch::seq_of(&h.pending_model),
+                    "{tag}: post-handover selection must outrank carried seq: m={:?} e={:?}",
+                    h.pending_model,
+                    h.pending_effort
+                );
+            }
+
+            let a_d = a_cfg.clone();
+            assert!(super::super::handover::dispatch_idle_session(&key, Some(true), Some(Box::new(move |_, _| Ok(a_d.clone())))));
+            wait_until("handed-over cold session resumed and settled", 5, || {
+                !state().sessions[&key].running
+                    && state().sessions[&key].loaded
+                    && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("PROMPT"))
+            });
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(current_option(&h.options, "model").as_deref(), Some("gemini-4-neon"), "{tag}");
+                assert_eq!(
+                    current_option(&h.options, "thought_level").as_deref(),
+                    Some(expected_level),
+                    "{tag}: log={:?}",
+                    std::fs::read_to_string(&log)
+                );
+            }
+            drop(ag);
+            cleanup(&acct, &key, &dir);
+        }
     }
 }
