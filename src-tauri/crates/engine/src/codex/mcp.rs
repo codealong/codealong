@@ -277,6 +277,9 @@ pub fn put_own(home: &Path, own: &Own, on: bool) -> anyhow::Result<bool> {
     Ok(true)
 }
 
+/// How long Codex waits for Codealong's server to start, in seconds.
+const STARTUP_TIMEOUT_SEC: i64 = 60;
+
 /// `text`, a Codex config.toml, with `[mcp_servers.<name>]` running `own`, or without it (`on`
 /// false); None where nothing changes or the server of that name is someone else's. Keys of yours
 /// in Codealong's entry (`enabled`, `startup_timeout_sec`) and everything else keep their text,
@@ -306,12 +309,18 @@ fn with_own(text: &str, own: &Own, on: bool) -> anyhow::Result<Option<String>> {
         Item::Table(t)
     });
     let Some(servers) = servers.as_table_like_mut() else { anyhow::bail!("its `mcp_servers` isn't a table") };
-    if !servers.contains_key(own.name) {
+    let new = !servers.contains_key(own.name);
+    if new {
         servers.insert(own.name, Item::Table(Table::new()));
     }
     let Some(entry) = servers.get_mut(own.name).and_then(Item::as_table_like_mut) else { anyhow::bail!("its `mcp_servers.{}` isn't a table", own.name) };
     entry.insert("command", value(command));
     entry.insert("args", value(Array::from_iter(own.args.iter().map(String::as_str))));
+    // Codex gives a server 10 seconds to start, and `npx` fetching chrome-devtools-mcp the first
+    // time takes longer. Put in once, so a time of yours stays.
+    if new {
+        entry.insert("startup_timeout_sec", value(STARTUP_TIMEOUT_SEC));
+    }
     Ok(Some(doc.to_string()))
 }
 
@@ -411,7 +420,7 @@ mod tests {
             names
         };
         // None yet: a table of its own, which reads back as a server.
-        let ours = format!("[mcp_servers.chrome-devtools]\ncommand = \"{}\"\nargs = [\"browser\", \"mcp\"]\n", own.command());
+        let ours = format!("[mcp_servers.chrome-devtools]\ncommand = \"{}\"\nargs = [\"browser\", \"mcp\"]\nstartup_timeout_sec = 60\n", own.command());
         let made = with_own("", &own, true).unwrap().unwrap();
         assert_eq!(made, ours);
         assert_eq!(names(&made), ["chrome-devtools"]);
@@ -423,9 +432,9 @@ mod tests {
         assert_eq!(both.replace(&format!("{ours}\n"), ""), yours, "beside your other servers: {both}");
         assert_eq!(names(&both), ["chrome-devtools", "northwind"]);
         // A key of yours in Codealong's entry stays as its command is brought up to date.
-        let tuned = both.replace("args = [\"browser\", \"mcp\"]", "args = [\"browser\"]\nstartup_timeout_sec = 60");
+        let tuned = both.replace("args = [\"browser\", \"mcp\"]", "args = [\"browser\"]").replace("startup_timeout_sec = 60", "startup_timeout_sec = 90");
         let back = with_own(&tuned, &own, true).unwrap().unwrap();
-        assert!(back.contains("startup_timeout_sec = 60") && back.contains("args = [\"browser\", \"mcp\"]"), "{back}");
+        assert!(back.contains("startup_timeout_sec = 90") && !back.contains("= 60") && back.contains("args = [\"browser\", \"mcp\"]"), "{back}");
 
         // Out again: only Codealong's goes.
         let out = with_own(&both, &own, false).unwrap().unwrap();
