@@ -22,13 +22,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(test)]
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
 use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, queue_write_for_opts, queue_write_with_starting, try_note_queue_locked, write_queue, QueueWrite, SyncGuard, TurnMark};
-use super::{notify, release, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
+#[cfg(test)]
+use super::Agent;
+use super::{notify, release, state, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
 use crate::util::now_ms;
@@ -300,7 +303,7 @@ fn prepare_enqueue_entry(
         bail!("Codealong is updating its server.");
     }
     let h = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-    if h.deleting {
+    if h.teardown.is_active() {
         bail!("It's being archived.");
     }
     if h.adopting {
@@ -414,7 +417,7 @@ fn enqueue_running_with(
             }
             return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
         }
-        if (h.running || h.cancelling > 0) && h.since == turn_id && h.queue_gen == expected_gen && !h.deleting && !h.adopting {
+        if (h.running || h.cancelling > 0) && h.since == turn_id && h.queue_gen == expected_gen && !h.teardown.is_active() && !h.adopting {
             h.close_after_turn = false;
             if preserve_priority {
                 h.priority_next = next_list;
@@ -1260,132 +1263,33 @@ pub fn ack_returned(key: &str, ids: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Flushes queued model/effort switches and prompts for an idle session handed over right as its
-/// previous turn finished (`acp/handover.rs`), claiming the session under the same single-owner
-/// `begin_switch_worker` + `run_switch_worker_loop` contract as unloaded switch-only recovery so
-/// concurrent `send` / `options::switch` calls serialize cleanly behind pending switches.
-/// Revalidates `h.loaded` and adapter identity under the claim lock, falling back to load-aware
-/// recovery if `session/close` or adapter retirement completed before the spawned worker ran.
+/// Flushes queued model/effort switches and prompts for an idle session through the single
+/// canonical `handover::dispatch_idle_session` gate (checking live readiness, adapter identity,
+/// teardown, cleanup, and init atomically under `TURN_SYNC` -> `state()` -> `IDLE_DISPATCHES`).
+#[cfg(test)]
 pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
     flush_queued_with_lookup(ag, key, None);
 }
 
 pub(super) type AccountLookup = Box<dyn FnOnce(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + 'static>;
 
+#[cfg(test)]
 pub(super) fn flush_queued_with_lookup(ag: Arc<Agent>, key: String, lookup: Option<AccountLookup>) {
-    flush_queued_inner(ag, key, lookup, super::NOTIFY.get().is_some());
+    flush_queued_dispatch(ag, key, lookup, None);
 }
 
-pub(super) fn flush_queued_inner(ag: Arc<Agent>, key: String, mut lookup: Option<AccountLookup>, notify_ready: bool) {
-    enum FlushClaim {
-        Loaded { id: String, turn: super::Claim },
-        Scheduled(Option<super::handover::LaunchSpec>),
-        Skip,
+#[cfg(test)]
+pub(super) fn flush_queued_inner(ag: Arc<Agent>, key: String, lookup: Option<AccountLookup>, notify_ready: bool) {
+    flush_queued_dispatch(ag, key, lookup, (!notify_ready).then_some(false));
+}
+
+#[cfg(test)]
+fn flush_queued_dispatch(ag: Arc<Agent>, key: String, lookup: Option<AccountLookup>, notify_override: Option<bool>) {
+    let account = ag.account.clone();
+    drop(ag);
+    if !super::handover::dispatch_idle_session(&key, notify_override, lookup) {
+        super::retire_if_stale(&account);
     }
-    std::thread::spawn(move || {
-        let claimed = {
-            let _sync = lock_turn_sync();
-            let mut st = state();
-            let writable = ag.client.is_writable();
-            let is_current = writable && super::current(&st, &ag.account, &ag.client);
-            match st.sessions.get_mut(&key) {
-                Some(h)
-                    if !h.running
-                        && h.cancelling == 0
-                        && (h.pending_model.is_some()
-                            || h.pending_effort.is_some()
-                            || !h.priority_next.is_empty()
-                            || !h.queue.is_empty()) =>
-                {
-                    if h.deleting {
-                        if h.teardown == super::release::TearDown::Closing && h.cut_off.is_none() && h.unflushed_pause.is_none() {
-                            h.dispatch_idle = true;
-                            h.queue_gen = h.queue_gen.wrapping_add(1);
-                            let spec = super::handover::register_idle_dispatch(
-                                key.clone(),
-                                h.account.clone(),
-                                h.cancel_gen,
-                                h.queue_gen,
-                                true,
-                                notify_ready,
-                                lookup.take(),
-                                true,
-                            );
-                            FlushClaim::Scheduled(spec)
-                        } else {
-                            FlushClaim::Skip
-                        }
-                    } else if crate::procs::is_cleanup_blocked(&ag.account) {
-                        if h.cut_off.is_none() && h.unflushed_pause.is_none() {
-                            h.dispatch_idle = true;
-                            h.queue_gen = h.queue_gen.wrapping_add(1);
-                            let spec = super::handover::register_idle_dispatch(
-                                key.clone(),
-                                h.account.clone(),
-                                h.cancel_gen,
-                                h.queue_gen,
-                                false,
-                                notify_ready,
-                                lookup.take(),
-                                true,
-                            );
-                            FlushClaim::Scheduled(spec)
-                        } else {
-                            FlushClaim::Skip
-                        }
-                    } else if h.loaded && is_current {
-                        let turn = super::options::begin_switch_worker(h);
-                        FlushClaim::Loaded { id: h.id.clone(), turn }
-                    } else if h.cut_off.is_none() && h.unflushed_pause.is_none() {
-                        // Transfer idle queue ownership off an unwritable adapter before lookup
-                        // starts so stdout EOF (`let_go`) cannot drain automated prompts or clear
-                        // switches while the replacement lookup is in flight.
-                        if !writable && !h.autonomous_busy && h.permissions.is_empty() {
-                            (h.loaded, h.held, h.close_after_turn) = (false, false, false);
-                        }
-                        h.dispatch_idle = true;
-                        h.queue_gen = h.queue_gen.wrapping_add(1);
-                        let spec = super::handover::register_idle_dispatch(
-                            key.clone(),
-                            h.account.clone(),
-                            h.cancel_gen,
-                            h.queue_gen,
-                            false,
-                            notify_ready,
-                            lookup.take(),
-                            true,
-                        );
-                        FlushClaim::Scheduled(spec)
-                    } else {
-                        FlushClaim::Skip
-                    }
-                }
-                _ => FlushClaim::Skip,
-            }
-        };
-        match claimed {
-            FlushClaim::Loaded { id, turn } => {
-                super::handover::attach_idle_dispatch_turn(&key, &turn);
-                let lease = ag.lease();
-                drop(ag);
-                super::options::run_switch_worker_loop(lease, &key, &id, turn, None);
-            }
-            FlushClaim::Scheduled(spec) => {
-                let old_account = ag.account.clone();
-                drop(ag);
-                super::retire_if_stale(&old_account);
-                if let Some(spec) = spec {
-                    super::handover::launch_idle_dispatch(spec);
-                }
-            }
-            FlushClaim::Skip => {
-                super::handover::clear_active_idle_dispatch(&key);
-                let account = ag.account.clone();
-                drop(ag);
-                super::retire_if_stale(&account);
-            }
-        }
-    });
 }
 
 #[cfg(test)]
@@ -2102,11 +2006,13 @@ done
                 ..Default::default()
             },
         );
-        // Start `close_when_idle` and hold the `session/close` reply (`h.deleting == true`).
+        // Start `close_when_idle` and hold the `session/close` reply (`teardown == Closing`).
         release::close_when_idle(&key);
-        super::super::tests::wait_until("session/close awaiting reply", 5, || saw_close.exists() && state().sessions[&key].deleting);
+        super::super::tests::wait_until("session/close awaiting reply", 5, || {
+            saw_close.exists() && state().sessions[&key].teardown == super::super::release::TearDown::Closing
+        });
 
-        // Now `flush_queued_with_lookup` runs WHILE `h.deleting == true`: it must preserve the
+        // Now `flush_queued_with_lookup` runs WHILE `teardown == Closing`: it must preserve the
         // active idle dispatch instead of clearing it and stranding queued work.
         let a_cfg = super::super::tests::test_account(acct, "antigravity");
         flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
@@ -2118,7 +2024,7 @@ done
         std::fs::write(&close_gate, "go").unwrap();
         super::super::tests::wait_until("deferred dispatch resumes after close completes", 5, || {
             !state().sessions[&key].running
-                && !state().sessions[&key].deleting
+                && !state().sessions[&key].teardown.is_active()
                 && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 4)
         });
         let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
@@ -2402,7 +2308,7 @@ done
 
         std::fs::write(&delete_gate, "go").unwrap();
         assert!(deleter.join().unwrap().is_err());
-        assert!(!state().sessions[&key].deleting && !super::super::handover::has_active_idle_dispatch(&key));
+        assert!(!state().sessions[&key].teardown.is_active() && !super::super::handover::has_active_idle_dispatch(&key));
 
         // Subsequent explicit switch must apply immediately (`Switched::Now`), not queue behind a dead waiter!
         let a_cfg = super::super::tests::test_account(acct, "antigravity");
@@ -2505,7 +2411,7 @@ done
 
             if !close_before_flush {
                 std::fs::write(&close_gate, "go").unwrap();
-                super::super::tests::wait_until("session/close finished while cleanup still held", 5, || !state().sessions[&key].deleting);
+                super::super::tests::wait_until("session/close finished while cleanup still held", 5, || !state().sessions[&key].teardown.is_active());
             }
             std::thread::sleep(std::time::Duration::from_millis(80));
             assert!(
@@ -2608,6 +2514,327 @@ done
         let lines: Vec<String> = std::fs::read_to_string(&repl_log).unwrap().lines().map(str::to_string).collect();
         assert_eq!(lines.len(), 2, "expected RESUME then PROMPT once: {lines:?}");
         assert!(lines[1].contains("Automated prompt waiting for acp::init"));
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn loaded_flush_before_init_waits_until_init_completes() {
+        let acct = "test-loaded-flush-before-init";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("loaded-pre-init.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let msg = make_as(crate::send::by_codealong("Loaded prompt waiting for init"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                queue: vec![msg],
+                ..Default::default()
+            },
+        );
+
+        // Loaded writable adapter taken over before `acp::init` must NOT send until init completes.
+        flush_queued_inner(ag.clone(), key.clone(), None, false);
+        assert_eq!(super::super::handover::pending_idle_dispatch_keys(|a| a == acct), vec![key.clone()]);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!log.exists(), "no prompt may reach loaded adapter before acp::init");
+        assert_eq!(state().sessions[&key].queue.len(), 1);
+
+        // Once init completes, the loaded prompt dispatches directly to the writable adapter without lookup.
+        let lookup_called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lookup_called_c = lookup_called.clone();
+        assert_eq!(
+            super::super::handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| {
+                lookup_called_c.store(true, std::sync::atomic::Ordering::SeqCst);
+                Err(anyhow!("loaded dispatch should not call lookup"))
+            }),
+            1
+        );
+        super::super::tests::wait_until("loaded prompt delivered after init", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Loaded prompt waiting for init"))
+        });
+        assert!(!lookup_called.load(std::sync::atomic::Ordering::SeqCst));
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn flush_released_after_init_uses_live_readiness_and_preserves_running_worker() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A: flush thread waiting on `TURN_SYNC` while init finishes must check live readiness
+        // and launch immediately once released rather than parking forever in `Waiting`.
+        {
+            let acct = "test-flush-after-init-live-readiness";
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+            let log = dir.join("live-ready.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                log.display(),
+            );
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
+            let msg = make_as(crate::send::by_codealong("Live ready after TURN_SYNC"), Some(QueueAuthor::Codealong));
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    queue: vec![msg],
+                    ..Default::default()
+                },
+            );
+            let sync = lock_turn_sync();
+            let ag_bg = ag.clone();
+            let key_bg = key.clone();
+            let t = std::thread::spawn(move || flush_queued(ag_bg, key_bg));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(sync);
+            t.join().unwrap();
+            super::super::tests::wait_until("prompt runs immediately on live readiness", 5, || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Live ready after TURN_SYNC"))
+            });
+            drop(ag);
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+
+        // Part B: flush arriving while init's cold lookup worker is already `Running` must NOT
+        // replace that worker or spawn a duplicate lookup.
+        {
+            let acct = "test-flush-does-not-replace-running-init-worker";
+            let dir = crate::store::test_dir(acct);
+            let hosted_path = dir.join("hosted.json");
+            let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+            super::super::remember::remember_in(
+                &hosted_path,
+                super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned()),
+            )
+            .unwrap();
+            let log = dir.join("no-replace.log");
+            let script = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                log.display(),
+                log.display(),
+            );
+            let ag = super::super::tests::stand_in(acct, &script, &dir);
+            *ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {} } });
+            let msg = make_as(crate::send::by_codealong("Single lookup owner"), Some(QueueAuthor::Codealong));
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: false,
+                    held: false,
+                    queue: vec![msg],
+                    dispatch_idle: true,
+                    remembered: true,
+                    remembered_file: Some(hosted_path),
+                    ..Default::default()
+                },
+            );
+            let a_cfg = super::super::tests::test_account(acct, "antigravity");
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let release_rx = std::sync::Mutex::new(release_rx);
+            let a_init = a_cfg.clone();
+            assert_eq!(
+                super::super::handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.lock().unwrap().recv_timeout(std::time::Duration::from_secs(5));
+                    Ok(a_init.clone())
+                }),
+                1
+            );
+            entered_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("init worker entered lookup");
+
+            let second_lookup = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let second_lookup_c = second_lookup.clone();
+            flush_queued_with_lookup(
+                ag.clone(),
+                key.clone(),
+                Some(Box::new(move |_, _| {
+                    second_lookup_c.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(a_cfg)
+                })),
+            );
+            let _ = release_tx.send(());
+            super::super::tests::wait_until("prompt runs once via init worker", 5, || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 2)
+            });
+            assert!(!second_lookup.load(std::sync::atomic::Ordering::SeqCst), "late flush must not replace running init worker");
+            let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+            assert_eq!(lines.len(), 2, "expected single RESUME + PROMPT: {lines:?}");
+            drop(ag);
+            super::super::tests::cleanup_session(acct, &key, &dir);
+        }
+    }
+
+    #[test]
+    fn late_flush_with_old_unwritable_adapter_uses_replacement_without_re_resuming() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-late-flush-old-dead-uses-replacement";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        // Old adapter with closed stdin (NOT registered in `state().agents`).
+        let old_closed = dir.join("old-closed");
+        let old_cmd = super::super::tests::stand_in_sh(&format!("exec 0<&-; : > '{}'; sleep 30", old_closed.display()));
+        let old_log = std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap();
+        let old_ag = super::super::connect(acct, old_cmd, old_log).unwrap();
+        super::super::tests::wait_until("old adapter closed stdin", 5, || old_closed.exists());
+        let _ = old_ag.client.notify("ping", serde_json::json!({}));
+        super::super::tests::wait_until("old adapter marked unwritable", 5, || !old_ag.client.is_writable());
+
+        // Replacement adapter is live, writable, and already holds the loaded session.
+        let log = dir.join("repl-direct.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+            log.display(),
+        );
+        let repl_ag = super::super::tests::stand_in(acct, &script, &dir);
+        *repl_ag.caps.lock().unwrap() = serde_json::json!({ "sessionCapabilities": { "resume": {} } });
+        let msg = make_as(crate::send::by_codealong("Prompt directly on replacement"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                queue: vec![msg],
+                ..Default::default()
+            },
+        );
+
+        // Passing `old_ag` (unwritable) must NOT clear `repl_ag`'s `loaded`/`held` or trigger `session/resume`.
+        flush_queued(old_ag.clone(), key.clone());
+        super::super::tests::wait_until("prompt runs directly on replacement adapter", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Prompt directly on replacement"))
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 1, "must send PROMPT directly without re-resuming replacement: {lines:?}");
+        assert!(lines[0].starts_with("PROMPT:"));
+        assert!(state().sessions[&key].loaded && state().sessions[&key].held);
+        old_ag.client.abort();
+        drop((old_ag, repl_ag));
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn unwritable_adapter_under_cleanup_block_preserves_automated_prompt_and_switch_across_eof() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-unwritable-cleanup-block-preserves-across-eof";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        // Dead adapter: stdin closed immediately, stdout stays open until `eof_gate` is written.
+        let stdin_closed = dir.join("stdin-closed");
+        let eof_gate = dir.join("eof.gate");
+        let dead_ag = super::super::tests::stand_in(
+            acct,
+            &format!("exec 0<&-; : > '{}'; while [ ! -f '{}' ]; do sleep 0.02; done", stdin_closed.display(), eof_gate.display()),
+            &dir,
+        );
+        super::super::tests::wait_until("dead adapter closed stdin", 5, || stdin_closed.exists());
+        let _ = dead_ag.client.notify("ping", serde_json::json!({}));
+        super::super::tests::wait_until("dead adapter marked unwritable", 5, || !dead_ag.client.is_writable());
+
+        let repl_log = dir.join("repl-after-eof.log");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let repl_script = dir.join("repl.sh");
+        std::fs::write(
+            &repl_script,
+            format!(
+                r#"#!/bin/sh
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"agentCapabilities\":{{\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}" ;;
+        *'"method":"session/resume"'*) printf 'RESUME\n' >> '{log}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}" ;;
+        *'"method":"session/set_config_option"'*) printf 'SET:%s\n' "$line" >> '{log}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_opus}}}}}" ;;
+        *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{log}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}" ;;
+    esac
+done
+"#,
+                log = repl_log.display(),
+                opts = opts.replace('"', r#"\""#),
+                opts_opus = opts_opus.replace('"', r#"\""#),
+            ),
+        )
+        .unwrap();
+        let a_cfg = super::super::tests::test_account_with_acp(acct, "antigravity", &format!("sh '{}'", repl_script.display()));
+
+        let auto_q = make_as(crate::send::by_codealong("Automated prompt survives cleanup+EOF"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                pending_model: Some("opus".into()),
+                queue: vec![auto_q],
+                remembered: true,
+                remembered_file: Some(hosted_path),
+                ..Default::default()
+            },
+        );
+
+        // Hold account cleanup block BEFORE flushing unwritable adapter.
+        crate::procs::record_unverifiable_cleanup(acct);
+        flush_queued_with_lookup(dead_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+        {
+            let h = &state().sessions[&key];
+            assert!(!h.loaded && !h.held, "ownership must transfer off unwritable adapter before parking behind cleanup");
+            assert!(super::super::handover::has_active_idle_dispatch(&key));
+        }
+
+        // Release stdout EOF on dead adapter -> `let_go` runs while cleanup is still blocked.
+        std::fs::write(&eof_gate, "go").unwrap();
+        super::super::tests::wait_until("dead adapter detached by stdout EOF", 5, || !state().agents.contains_key(acct));
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(h.queue.len(), 1, "EOF let_go must NOT drain automated prompt while parked behind cleanup");
+            assert_eq!(h.pending_model.as_deref(), Some("opus"), "EOF let_go must NOT clear pending_model");
+        }
+
+        // Settle cleanup -> replacement adapter resumes, switches to opus, and runs the automated prompt once!
+        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        super::super::handover::on_cleanup_settled(acct);
+        super::super::tests::wait_until("replacement delivers switch + prompt after cleanup settles", 10, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&repl_log).is_ok_and(|s| s.lines().count() >= 3)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&repl_log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 3, "expected RESUME, SET opus, PROMPT: {lines:?}");
+        assert_eq!(lines[0], "RESUME");
+        assert!(lines[1].starts_with("SET:") && lines[1].contains("\"value\":\"opus\""));
+        assert!(lines[2].contains("Automated prompt survives cleanup+EOF"));
+        drop(dead_ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }

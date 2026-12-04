@@ -538,7 +538,7 @@ fn same_turn(orig: &Option<Claim>, cur: &Option<Claim>) -> bool {
 }
 
 fn turn_stopped_or_failed(orig: &Option<Claim>, orig_cancel_gen: u64, h: &Hosted) -> bool {
-    orig.as_ref().is_some_and(|c| c.is_cancelled() || c.stopped()) || h.cancel_gen != orig_cancel_gen || h.cancelling > 0 || h.error.is_some() || h.deleting
+    orig.as_ref().is_some_and(|c| c.is_cancelled() || c.stopped()) || h.cancel_gen != orig_cancel_gen || h.cancelling > 0 || h.error.is_some() || h.teardown.is_active()
 }
 
 /// Undoes a pending steering/priority claim on write failure: drops stale superseded reviews,
@@ -654,7 +654,7 @@ fn can_steer_hosted(h: &Hosted, ag: Option<&Agent>, require_prompt_required: boo
     };
     h.running
         && h.loaded
-        && !h.deleting
+        && !h.teardown.is_active()
         && !h.adopting
         && h.cancelling == 0
         && h.permissions.is_empty()
@@ -783,7 +783,7 @@ fn send_steer_guarded(
         };
         let ok = h.running
             && h.loaded
-            && !h.deleting
+            && !h.teardown.is_active()
             && !h.adopting
             && h.cancelling == 0
             && h.cancel_gen == orig_cancel_gen
@@ -1020,7 +1020,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
             let account = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?.account.clone();
             let ag = st.agents.get(&account).cloned();
             let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-            if h.deleting {
+            if h.teardown.is_active() {
                 bail!("It's being archived.");
             }
             if h.steering.is_some() || h.superseded.is_some() {

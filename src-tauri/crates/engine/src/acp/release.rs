@@ -25,16 +25,27 @@ use crate::config::AccountCfg;
 use crate::model::Harness;
 use crate::store;
 
-/// Which exclusive teardown operation currently holds `Hosted::deleting == true` so queued idle
-/// dispatches only defer behind a resumable `session/close` (`Closing`), never `session/delete`
-/// (`Deleting`) or `release` (`Releasing`).
+/// Exclusive lifecycle / teardown operation currently holding `Hosted` so concurrent sends,
+/// switches, releases, or idle dispatches serialize cleanly, and idle recovery only defers behind
+/// a resumable `session/close` (`Closing`), never `Starting`, `Deleting`, or `Releasing`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum TearDown {
     #[default]
     None,
+    /// Provisional `session/new` reservation (`reserve_fresh` / `commit_fresh` / `teardown_fresh`).
+    Starting,
+    /// Resumable `session/close` (`close` / `close_when_idle` / `claim_close`).
     Closing,
+    /// Non-resumable `session/delete` (`delete_held`).
     Deleting,
+    /// Permanent `release` (`session/close` + `unremember_in`).
     Releasing,
+}
+
+impl TearDown {
+    pub(super) fn is_active(self) -> bool {
+        self != Self::None
+    }
 }
 
 /// Sends `session/close` for `id`, treating an already-evicted session or an adapter that exited
@@ -58,7 +69,7 @@ pub(super) fn harness_of(key: &str) -> Option<Harness> {
 /// than being stopped/unloaded after an adapter exit or server restart).
 pub fn is_live(key: &str) -> bool {
     let st = state();
-    st.sessions.get(key).is_some_and(|h| h.loaded && !h.deleting && alive(&st, &h.account))
+    st.sessions.get(key).is_some_and(|h| h.loaded && !h.teardown.is_active() && alive(&st, &h.account))
 }
 
 /// Sends `text` to `key` ONLY if `key` is currently loaded in a live, writable ACP adapter —
@@ -80,7 +91,7 @@ pub fn can_close(key: &str, harness: Harness) -> bool {
     }
     let st = state();
     let Some(h) = st.sessions.get(key) else { return false };
-    h.held && !h.deleting && st.agents.get(&h.account).is_some_and(|a| !a.client.is_closed() && a.can("close"))
+    h.held && !h.teardown.is_active() && st.agents.get(&h.account).is_some_and(|a| !a.client.is_closed() && a.can("close"))
 }
 
 /// Whether `key` can be closed while idle and still picked back up seamlessly on the next prompt
@@ -91,7 +102,7 @@ pub fn can_hibernate(key: &str, harness: Harness) -> bool {
     }
     let st = state();
     let Some(h) = st.sessions.get(key) else { return false };
-    h.held && !h.deleting && st.agents.get(&h.account).is_some_and(|a| !a.client.is_closed() && a.can("close") && (a.can("resume") || a.can("load")))
+    h.held && !h.teardown.is_active() && st.agents.get(&h.account).is_some_and(|a| !a.client.is_closed() && a.can("close") && (a.can("resume") || a.can("load")))
 }
 
 /// Closes session `key` in its ACP adapter while keeping it hosted in Codealong (`hosted.json`),
@@ -106,7 +117,7 @@ pub fn close(key: &str, harness: Harness) -> Result<bool> {
         let mut guard = state();
         let st = &mut *guard;
         let Some(h) = st.sessions.get(key) else { return Ok(false) };
-        if h.deleting {
+        if h.teardown.is_active() {
             bail!("It's being archived.");
         }
         if h.running || !h.permissions.is_empty() {
@@ -119,7 +130,6 @@ pub fn close(key: &str, harness: Harness) -> Result<bool> {
         let id = h.id.clone();
         if let Some(h) = st.sessions.get_mut(key) {
             h.loaded = false;
-            h.deleting = true;
             h.teardown = TearDown::Closing;
             h.close_after_turn = false;
         }
@@ -143,7 +153,7 @@ pub fn close_when_idle(key: &str) {
         let mut guard = state();
         let st = &mut *guard;
         let Some(h) = st.sessions.get(key) else { return };
-        if h.deleting {
+        if h.teardown.is_active() {
             return;
         }
         // A session still being resumed/loaded (`h.loading > 0`) isn't `held` yet; record the
@@ -167,7 +177,6 @@ pub fn close_when_idle(key: &str) {
         let id = h.id.clone();
         if let Some(h) = st.sessions.get_mut(key) {
             h.loaded = false;
-            h.deleting = true;
             h.teardown = TearDown::Closing;
             h.close_after_turn = false;
         }
@@ -184,7 +193,6 @@ pub fn close_when_idle(key: &str) {
     if let Err(e) = spawn {
         eprintln!("codealong: couldn't start close for archived {key}: {e}");
         set(key, |h| {
-            h.deleting = false;
             h.teardown = TearDown::None;
         });
         notify(Change::Board);
@@ -198,32 +206,31 @@ pub fn cancel_close_when_idle(key: &str) {
 }
 
 /// Claims a deferred close under the `state()` lock right as `run_turn` returns to idle, marking
-/// the session `loaded = false, deleting = true` so nothing races in before `finish_close`.
+/// the session `loaded = false, teardown = TearDown::Closing` so nothing races in before
+/// `finish_close`.
 pub(super) fn claim_close(st: &mut State, key: &str) -> Option<(Arc<Agent>, String)> {
     if harness_of(key).is_none_or(|h| crate::harness::adapter(h).acp_holds_lock_after_close()) {
         return None;
     }
     let h = st.sessions.get(key)?;
-    if !h.held || h.deleting || h.running || !h.permissions.is_empty() {
+    if !h.held || h.teardown.is_active() || h.running || !h.permissions.is_empty() {
         return None;
     }
     let ag = st.agents.get(&h.account).filter(|a| !a.client.is_closed() && a.can("close")).cloned()?;
     let id = h.id.clone();
     if let Some(h) = st.sessions.get_mut(key) {
         h.loaded = false;
-        h.deleting = true;
         h.teardown = TearDown::Closing;
     }
     Some((ag, id))
 }
 
 /// Completes a claimed `close` / `close_when_idle` / deferred close: sends `session/close` and
-/// clears `held` on success, or restores `deleting = false` (keeping `held = true`) on error so a
-/// retry still closes it.
+/// clears `held` on success, or restores `teardown = TearDown::None` (keeping `held = true`) on
+/// error so a retry still closes it.
 pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
     if let Err(e) = send_close(ag, id) {
         set(key, |h| {
-            h.deleting = false;
             h.teardown = TearDown::None;
         });
         notify(Change::Board);
@@ -234,7 +241,6 @@ pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
     set(key, |h| {
         h.loaded = false;
         h.held = false;
-        h.deleting = false;
         h.teardown = TearDown::None;
         h.close_after_turn = false;
     });
@@ -258,7 +264,7 @@ pub fn delete_held(account: &str, harness: Harness, id: &str) -> Result<bool> {
         let st = &mut *guard;
         let Some(ag) = st.agents.get(account).filter(|a| !a.client.is_closed() && a.can("delete")).cloned() else { return Ok(false) };
         let Some(h) = st.sessions.get_mut(&key) else { return Ok(false) };
-        if h.deleting {
+        if h.teardown.is_active() {
             bail!("It's being archived.");
         }
         if !h.held {
@@ -272,7 +278,6 @@ pub fn delete_held(account: &str, harness: Harness, id: &str) -> Result<bool> {
         // again from its history, as it must after a delete that failed part way (codex-acp
         // closes the session before it archives the thread).
         h.loaded = false;
-        h.deleting = true;
         h.teardown = TearDown::Deleting;
         ag
     };
@@ -281,7 +286,6 @@ pub fn delete_held(account: &str, harness: Harness, id: &str) -> Result<bool> {
     // again goes there too.
     let ok = deleted.is_ok();
     set(&key, |h| {
-        h.deleting = false;
         h.teardown = TearDown::None;
         if ok {
             h.held = false;
@@ -299,7 +303,7 @@ pub fn delete_held(account: &str, harness: Harness, id: &str) -> Result<bool> {
 /// or waiting on a permission/form, and not held by an adapter that keeps its on-disk lock after
 /// `session/close` (Codex's `codex-acp`).
 fn check_releasable(st: &State, h: &Hosted, harness: Harness) -> Result<()> {
-    if h.deleting {
+    if h.teardown.is_active() {
         bail!("It's being archived.");
     }
     if h.loading > 0 {
@@ -345,12 +349,11 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         // `delete_held` clears `loaded` while keeping `held = true`, so a retry still closes the
         // session in the adapter instead of dropping it locally while the adapter holds it.
         let close = if h.held { st.agents.get(&account).filter(|a| !a.client.is_closed() && a.can("close")).cloned() } else { None };
-        // Keep the session reserved (`deleting = true`) across both `session/close` and
-        // `unremember_in` so a failed `hosted.json` removal can be retried cleanly without
+        // Keep the session reserved (`teardown = TearDown::Releasing`) across both `session/close`
+        // and `unremember_in` so a failed `hosted.json` removal can be retried cleanly without
         // letting `switch_place` launch the session elsewhere while `hosted.json` still claims it.
         if let Some(h) = st.sessions.get_mut(key) {
             h.loaded = false;
-            h.deleting = true;
             h.teardown = TearDown::Releasing;
         }
         (close, account, id, hosted_file)
@@ -361,7 +364,6 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         drop(ag);
         if let Err(e) = closed {
             set(key, |h| {
-                h.deleting = false;
                 h.teardown = TearDown::None;
             });
             notify(Change::Board);
@@ -377,7 +379,6 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
             if let Err(e) = store::noted(&path, unremember_in(&path, harness, &account, &id)) {
                 drop(_sync);
                 set(key, |h| {
-                    h.deleting = false;
                     h.teardown = TearDown::None;
                 });
                 notify(Change::Board);
@@ -423,10 +424,10 @@ impl std::error::Error for KeepWorktree {
     }
 }
 
-/// Reserves `key` in `state().sessions` with `deleting: true` right after `session/new` returns an
-/// ID so no concurrent `adopt`, `send`, `cancel`, `close`, or `release` can claim `key` while
-/// `start_mode`, `tune`, initial `hosted.json` persistence, or `teardown_fresh` runs. Returns
-/// `false` if `key` is already owned in `state().sessions`.
+/// Reserves `key` in `state().sessions` with `teardown: TearDown::Starting` right after
+/// `session/new` returns an ID so no concurrent `adopt`, `send`, `cancel`, `close`, or `release`
+/// can claim `key` while `start_mode`, `tune`, initial `hosted.json` persistence, or
+/// `teardown_fresh` runs. Returns `false` if `key` is already owned in `state().sessions`.
 pub(super) fn reserve_fresh(harness: Harness, account: &str, id: &str, cwd: &str) -> bool {
     let key = key_of(harness, account, id);
     let mut st = state();
@@ -441,7 +442,7 @@ pub(super) fn reserve_fresh(harness: Harness, account: &str, id: &str, cwd: &str
             cwd: cwd.to_string(),
             loaded: false,
             held: true,
-            deleting: true,
+            teardown: TearDown::Starting,
             remembered: false,
             ..Default::default()
         },
@@ -461,20 +462,20 @@ pub(super) enum CommitFresh {
 }
 
 /// Commits a freshly started session into `state().sessions`, replacing our `reserve_fresh`
-/// tombstone only if it is still ours (`deleting == true`). When the creating adapter `ag` exited
-/// during persistence (`let_go` cleared `held` while leaving `deleting`), installs an unloaded,
-/// idle, retryable entry with any unsent user prompt moved to `returned` so memory stays
-/// consistent with the already-persisted `hosted.json` row.
+/// tombstone only if it is still ours (`teardown == TearDown::Starting`). When the creating
+/// adapter `ag` exited during persistence (`let_go` cleared `held` while leaving `teardown`),
+/// installs an unloaded, idle, retryable entry with any unsent user prompt moved to `returned` so
+/// memory stays consistent with the already-persisted `hosted.json` row.
 pub(super) fn commit_fresh(ag: &Agent, key: &str, mut hosted: Hosted) -> CommitFresh {
     let mut st = state();
     let same_live = ag.client.is_writable() && st.agents.get(&hosted.account).is_some_and(|cur| std::ptr::eq(cur.as_ref(), ag));
-    let Some(slot) = st.sessions.get_mut(key).filter(|h| h.deleting) else {
+    let Some(slot) = st.sessions.get_mut(key).filter(|h| h.teardown == TearDown::Starting) else {
         return CommitFresh::Missing;
     };
     if !same_live || !slot.held {
         hosted.loaded = false;
         hosted.held = false;
-        hosted.deleting = false;
+        hosted.teardown = TearDown::None;
         hosted.running = false;
         hosted.turn = None;
         hosted.prompt_id = None;
@@ -512,7 +513,7 @@ pub(super) fn teardown_fresh(
     }
     if ag.client.is_closed() {
         let mut st = state();
-        if st.sessions.get(&key).is_some_and(|h| h.deleting) {
+        if st.sessions.get(&key).is_some_and(|h| h.teardown == TearDown::Starting) {
             st.sessions.remove(&key);
         }
         return true;
@@ -521,7 +522,7 @@ pub(super) fn teardown_fresh(
     let close_attempted = !holds_lock && ag.can("close");
     if close_attempted && send_close(ag, id).is_ok() {
         let mut st = state();
-        if st.sessions.get(&key).is_some_and(|h| h.deleting) {
+        if st.sessions.get(&key).is_some_and(|h| h.teardown == TearDown::Starting) {
             st.sessions.remove(&key);
         }
         return true;
@@ -535,7 +536,7 @@ pub(super) fn teardown_fresh(
     };
     let updated = {
         let mut st = state();
-        if let Some(slot) = st.sessions.get_mut(&key).filter(|h| h.deleting) {
+        if let Some(slot) = st.sessions.get_mut(&key).filter(|h| h.teardown == TearDown::Starting) {
             *slot = Hosted {
                 account: account.to_string(),
                 id: id.to_string(),
@@ -656,7 +657,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            st.sessions.insert(key_del.into(), Hosted { account: "test-rel-acct".into(), id: "del-1".into(), cwd: "/w".into(), deleting: true, ..Default::default() });
+            st.sessions.insert(key_del.into(), Hosted { account: "test-rel-acct".into(), id: "del-1".into(), cwd: "/w".into(), teardown: TearDown::Deleting, ..Default::default() });
         }
 
         assert!(release(key_idle, Harness::Claude).unwrap());
@@ -721,7 +722,7 @@ mod tests {
             let st = state();
             let h = st.sessions.get(key).expect("session stays hosted after failed close");
             assert!(h.held);
-            assert!(!h.deleting);
+            assert!(!h.teardown.is_active());
         }
 
         // Second attempt must still send `session/close` and succeed.
@@ -800,7 +801,7 @@ mod tests {
             let h = st.sessions.get(key).expect("session stays in hosted map for seamless resume");
             assert!(!h.loaded);
             assert!(!h.held);
-            assert!(!h.deleting);
+            assert!(!h.teardown.is_active());
             assert!(h.remembered);
         }
         assert!(!can_close(key, Harness::Antigravity));
@@ -875,12 +876,12 @@ mod tests {
         };
         let (claimed_ag, id) = claimed.expect("claimed deferred close");
         assert_eq!(id, "d1");
-        assert!(state().sessions.get(key).unwrap().deleting);
+        assert_eq!(state().sessions.get(key).unwrap().teardown, TearDown::Closing);
         finish_close(&claimed_ag, key, &id).unwrap();
         {
             let st = state();
             let h = st.sessions.get(key).unwrap();
-            assert!(!h.loaded && !h.held && !h.deleting && !h.close_after_turn);
+            assert!(!h.loaded && !h.held && !h.teardown.is_active() && !h.close_after_turn);
         }
 
         let mut st = state();
@@ -1014,7 +1015,7 @@ mod tests {
         {
             let st = state();
             let h = st.sessions.get(&key).expect("session must stay reserved after unremember error");
-            assert!(!h.deleting);
+            assert!(!h.teardown.is_active());
         }
 
         // Once hosted.json is valid again, retrying `release` removes both disk and memory entries.
@@ -1044,7 +1045,7 @@ mod tests {
             },
         );
         assert!(release(&key2, Harness::Claude).is_err());
-        assert!(state().sessions.get(&key2).is_some_and(|h| !h.deleting));
+        assert!(state().sessions.get(&key2).is_some_and(|h| !h.teardown.is_active()));
         state().sessions.remove(&key2);
 
         let _ = std::fs::remove_dir_all(&dir);

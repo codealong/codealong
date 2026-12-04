@@ -353,7 +353,6 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                     dispatch_idle_priority: true,
                     pending_model: model,
                     pending_effort: effort,
-                    after_prompt_id: None,
                     after_prompt_model_id: None,
                     after_prompt_effort_id: None,
                     after_prompt_model: None,
@@ -362,7 +361,6 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                 }
             }
         };
-        q.after_prompt_id = None;
         q.after_prompt_model_id = after_model_id;
         q.after_prompt_effort_id = after_effort_id;
         q.after_prompt_model = after_model;
@@ -371,6 +369,58 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
         q.dispatch_idle_priority = true;
         q
     })
+}
+
+/// Reconciles any cached `UNFLUSHED_QUEUES` snapshot for `key` with live switch state on `Hosted`
+/// under `TURN_SYNC` -> `state()`, preserving any outstanding `pending_turn_mark` / queued /
+/// returned state while clearing superseded switches and removing the snapshot when nothing
+/// remains to carry across handover.
+pub(super) fn reconcile_unflushed_switches_locked(_sync: &SyncGuard, key: &str) {
+    let live = {
+        let st = state();
+        st.sessions.get(key).map(|h| {
+            let after = h.after_prompt_switch.as_ref();
+            (
+                h.pending_model.clone(),
+                h.pending_effort.clone(),
+                after.and_then(|a| a.model_target()).map(|(id, v)| (id.to_string(), v.to_string())),
+                after.and_then(|a| a.effort_target()).map(|(id, v)| (id.to_string(), v.to_string())),
+                h.turn_switch_err.clone(),
+                h.dispatch_idle,
+            )
+        })
+    };
+    let Some((pending_model, pending_effort, after_model, after_effort, turn_switch_err, dispatch_idle)) = live else {
+        return;
+    };
+    let mut map = unflushed_queues().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(q) = map.get_mut(key) else { return };
+    q.pending_model = pending_model;
+    q.pending_effort = pending_effort;
+    (q.after_prompt_model_id, q.after_prompt_model) = match after_model {
+        Some((id, v)) => (Some(id), Some(v)),
+        None => (None, None),
+    };
+    (q.after_prompt_effort_id, q.after_prompt_effort) = match after_effort {
+        Some((id, v)) => (Some(id), Some(v)),
+        None => (None, None),
+    };
+    q.turn_switch_err = turn_switch_err;
+    q.dispatch_idle_priority = dispatch_idle;
+    let empty = q.queue.is_empty()
+        && q.priority_next.is_empty()
+        && q.returned.is_empty()
+        && q.clear_turn_began.is_none()
+        && q.pending_turn_mark.is_none()
+        && !q.dispatch_idle_priority
+        && q.pending_model.is_none()
+        && q.pending_effort.is_none()
+        && q.after_prompt_model.is_none()
+        && q.after_prompt_effort.is_none()
+        && q.turn_switch_err.is_none();
+    if empty {
+        map.remove(key);
+    }
 }
 
 /// Marks `key` in `UNFLUSHED_QUEUES` with `dispatch_idle_priority = true` under `TURN_SYNC` so

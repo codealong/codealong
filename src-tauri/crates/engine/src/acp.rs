@@ -129,8 +129,7 @@ struct Hosted {
     /// there even once it isn't `loaded`: after a delete that failed part way, its next goes
     /// there too (`delete_held`).
     held: bool,
-    /// Being deleted or closed (`delete_held`, `release`, `close`); `teardown` distinguishes which.
-    deleting: bool,
+    /// Exclusive lifecycle / teardown operation (`Starting`, `Closing`, `Deleting`, `Releasing`).
     teardown: release::TearDown,
     /// Close the session in its ACP adapter once the running turn ends (`close_when_idle`).
     close_after_turn: bool,
@@ -187,11 +186,12 @@ struct Hosted {
     starting_prompt: Option<queue::StartingPrompt>,
     /// Unsent user prompts returned to the reply box when a turn stopped or failed (`acp/queue.rs`).
     returned: Vec<QueuedMessage>,
-    /// Model and effort switches requested while a turn ran, applied once it ends, and a
-    /// monotonic counter (`switch_gen`) so an older idle switch reply never clears a newer selection.
+    /// Model and effort switches requested while a turn ran, applied once it ends, plus
+    /// `switch_gen` and in-flight idle target `(gen, value)` per slot (`options.rs`).
     pending_model: Option<String>,
     pending_effort: Option<String>,
     switch_gen: u64,
+    idle_switch_target: (Option<(u64, String)>, Option<(u64, String)>),
     /// Idle switches claimed by `Begin::Start` (before prompt), queued after-prompt switches from
     /// handover recovery, whether a switch RPC is active, and whether this turn is a switch worker.
     inherited_switch: (Option<String>, Option<String>),
@@ -673,7 +673,7 @@ fn let_go_session(key: &str, h: &mut Hosted, verified: bool, preserve_cut_queue:
         queue_changed |= if keep_cut_queue { !h.queue.is_empty() || !h.priority_next.is_empty() } else { queue::return_waiting(h).0 };
     }
     if let Some(steer_id) = timed_out_steer_id { queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None); }
-    (h.inherited_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err) = ((None, None), false, false, None);
+    (h.inherited_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.idle_switch_target) = ((None, None), false, false, None, (None, None));
     if !keep_cut_queue { (h.pending_model, h.pending_effort, h.after_prompt_switch) = (None, None, None); }
     (key.to_string(), mark, queue_changed)
 }
@@ -923,7 +923,7 @@ fn adopt_inner(
     let (had_prior, was, turn) = {
         let mut st = state();
         if let Some(h) = st.sessions.get_mut(&key) {
-            if h.deleting { return Err((anyhow!("It's being archived."), true)); }
+            if h.teardown.is_active() { return Err((anyhow!("It's being archived."), true)); }
             if h.running || h.loading > 0 { return Err((anyhow!("It's already starting in Codealong."), true)); }
             let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
             h.loading += 1;
@@ -940,7 +940,7 @@ fn adopt_inner(
             (false, was, turn)
         }
     };
-    let _loading = Loading(&key);
+    let _loading = Loading::new(&key);
     let ag = match agent(a) {
         Ok(ag) => ag,
         Err(e) => { let kept = rollback_adopt(&key, had_prior, turn.as_ref(), was, &e); return Err((e, kept)); }
@@ -1179,7 +1179,7 @@ fn send_begin_under_lock(st: &mut State, a: &AccountCfg, key: &str, author: Opti
     let alive = alive(st, &a.name);
     let leased = alive.then(|| st.agents.get(&a.name).filter(|ag| ag.client.is_writable()).map(Agent::lease)).flatten();
     let Some(h) = st.sessions.get_mut(key) else { return if live_only { Ok(Begin::Stopped) } else { Err(anyhow!("Codealong doesn't run that session.")) }; };
-    if h.deleting { return if live_only { Ok(Begin::Stopped) } else { Err(anyhow!("It's being archived.")) }; }
+    if h.teardown.is_active() { return if live_only { Ok(Begin::Stopped) } else { Err(anyhow!("It's being archived.")) }; }
     if live_only && !(h.loaded && leased.is_some()) { return Ok(Begin::Stopped); }
     if held.as_ref().is_some_and(|(_, cancel_gen)| h.cancel_gen != *cancel_gen) { bail!("Its turn was stopped, so nothing was sent."); }
     if held.is_some() && steer::take_superseded_held(h) { return Ok(Begin::Superseded); }
@@ -1272,14 +1272,16 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
         }
     };
     notify(Change::Board);
-    let _loading = leased.is_none().then(|| Loading(key));
+    let mut _loading = leased.is_none().then(|| Loading::new(key));
     let ag = match match leased {
         Some(ag) => Ok(ag),
         None => resume_cwd(&cwd, fallback).and_then(|c| agent(a).and_then(|ag| load(&ag, key, &id, &c).map(|_| ag))),
     } {
         Ok(ag) => ag,
         Err(e) => {
-            if !handover::abort_pickup_for_handover(key, &a.name, &turn) {
+            if handover::abort_pickup_for_handover(key, &a.name, &turn) {
+                if let Some(l) = _loading.as_mut() { l.disarm_dispatch(); }
+            } else {
                 abandon_with(key, &turn, was, cut_at.map(|_| (was_claimed, was_shown, None)), &e);
             }
             return Err(e);
@@ -1321,27 +1323,29 @@ fn resume_cwd_with(cwd: &str, fallback: Option<&Path>, stat: impl Fn(&Path) -> s
     }
 }
 
-/// Tracks an in-flight `session/resume` / `session/load` pickup so `release::close_when_idle`
-/// defers worker teardown until pickup lands instead of returning early while `!h.held`.
-struct Loading<'a>(&'a str);
-
+/// Tracks an in-flight `session/resume` / `session/load` pickup so `close_when_idle` defers
+/// teardown and the last `Loading` or `Cancelling` guard dispatches any successor queued on Stop.
+struct Loading<'a> { key: &'a str, dispatch_on_drop: bool }
+impl<'a> Loading<'a> {
+    fn new(key: &'a str) -> Self { Self { key, dispatch_on_drop: true } }
+    fn disarm_dispatch(&mut self) { self.dispatch_on_drop = false; }
+}
 impl Drop for Loading<'_> {
     fn drop(&mut self) {
-        let (deferred, account) = {
+        let (deferred, account, maybe_dispatch) = {
             let mut st = state();
-            let account = st.sessions.get(self.0).map(|h| h.account.clone());
-            let should_close = st.sessions.get_mut(self.0).is_some_and(|h| {
+            let account = st.sessions.get(self.key).map(|h| h.account.clone());
+            let (close, dispatch) = st.sessions.get_mut(self.key).map_or((false, false), |h| {
                 h.loading = h.loading.saturating_sub(1);
-                h.loading == 0 && !h.running && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn)
+                let idle = h.loading == 0 && !h.running && h.permissions.is_empty() && h.cancelling == 0 && !h.teardown.is_active();
+                if idle && std::mem::take(&mut h.close_after_turn) { (true, false) } else { (false, self.dispatch_on_drop && idle && h.idle_switch_target == (None, None) && handover::has_idle_work(h)) }
             });
-            (if should_close { release::claim_close(&mut st, self.0) } else { None }, account)
+            (if close { release::claim_close(&mut st, self.key) } else { None }, account, dispatch)
         };
         if let Some((ag, id)) = deferred {
-            if let Err(e) = release::finish_close(&ag, self.0, &id) {
-                eprintln!("codealong: couldn't close {} after pickup: {e:#}", self.0);
-            }
-        } else if let Some(account) = account {
-            retire_if_stale(&account);
+            if let Err(e) = release::finish_close(&ag, self.key, &id) { eprintln!("codealong: couldn't close {} after pickup: {e:#}", self.key); }
+        } else if !maybe_dispatch || !handover::dispatch_idle_session(self.key, None, None) {
+            if let Some(account) = account { retire_if_stale(&account); }
         }
     }
 }
@@ -1350,7 +1354,7 @@ impl Drop for Loading<'_> {
 /// Returns the agent's answer, which lists the session's config options.
 fn load(ag: &Agent, key: &str, id: &str, cwd: &str) -> Result<Value> {
     set(key, |h| h.loading += 1);
-    let _loading = Loading(key);
+    let _loading = Loading::new(key);
     let params = session_params(ag, Path::new(cwd), Some(id));
     let missing_cwd = |e: anyhow::Error| {
         let missing = std::fs::metadata(cwd).map_or_else(|err| is_missing_dir_err(&err), |m| !m.is_dir());
@@ -1779,20 +1783,18 @@ fn cancel_finish(key: &str, asked: Option<CancelAsked>, deferred_close: Option<(
     let rpc = asked.permissions.into_iter().try_for_each(|p| asked.ag.client.respond(&p.rpc, p.called_off()))
         .and_then(|()| asked.ag.client.notify("session/cancel", json!({ "sessionId": asked.id })));
     drop(_cancelling);
-    let (close, flush_ag) = {
+    let (close, maybe_dispatch) = {
         let mut st = state();
-        let ready = st.sessions.get(key).is_some_and(|h| !h.running && h.loading == 0 && h.permissions.is_empty() && h.cancelling == 0 && !h.deleting);
+        let ready = st.sessions.get(key).is_some_and(|h| !h.running && h.loading == 0 && h.permissions.is_empty() && h.cancelling == 0 && !h.teardown.is_active());
         let close = deferred_close.or_else(|| if ready && st.sessions.get_mut(key).is_some_and(|h| std::mem::take(&mut h.close_after_turn)) { release::claim_close(&mut st, key) } else { None });
-        let flush_ag = (close.is_none() && ready && st.sessions.get(key).is_some_and(handover::has_idle_work)).then(|| asked.ag.clone());
-        (close, flush_ag)
+        let maybe_dispatch = close.is_none() && ready && st.sessions.get(key).is_some_and(handover::has_idle_work);
+        (close, maybe_dispatch)
     };
     drop(asked.ag);
     notify(Change::Board);
     if let Some((ag, id)) = close {
         if let Err(e) = release::finish_close(&ag, key, &id) { eprintln!("codealong: couldn't close {key} after stop: {e:#}"); }
-    } else if let Some(ag) = flush_ag {
-        queue::flush_queued(ag, key.to_string());
-    } else {
+    } else if !maybe_dispatch || !handover::dispatch_idle_session(key, None, None) {
         retire_if_stale(&account);
     }
     rpc.map_err(Into::into)
@@ -4565,7 +4567,7 @@ done"#
         assert_eq!(delete_held(account, Harness::Codex, "s1").unwrap_err().to_string(), "It's being archived.");
         assert!(deleting.join().unwrap().unwrap_err().to_string().contains("archive failed"));
         let h = state().sessions[&key].clone();
-        assert_eq!((h.loaded, h.held, h.deleting, h.running), (false, true, false, false));
+        assert_eq!((h.loaded, h.held, h.teardown.is_active(), h.running), (false, true, false, false));
         assert_eq!(heard(&dir).len(), 1, "nothing but the delete was written");
         // Tried again, it goes to the process, which may still hold the session.
         assert!(delete_held(account, Harness::Codex, "s1").unwrap_err().to_string().contains("archive failed"));
@@ -5868,7 +5870,7 @@ done
                 assert_eq!(prompts, ["first", "already queued"]);
                 assert!(state().sessions[&key].queue.is_empty());
             } else {
-                wait_until("deferred close finishes", 10, || !state().sessions[&key].held && !state().sessions[&key].deleting);
+                wait_until("deferred close finishes", 10, || !state().sessions[&key].held && !state().sessions[&key].teardown.is_active());
                 assert_eq!(prompts, ["first"], "must not dispatch queued prompt while hosted.json is unwritable");
                 assert_eq!(state().sessions[&key].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["already queued"]);
                 assert!(state().sessions[&key].error.as_deref().is_some_and(|e| e.contains("Couldn't save queue state")));
