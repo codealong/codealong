@@ -1,8 +1,8 @@
 // Checks a bot's face and its settings (BotDialog.tsx; bots/mod.rs `Bot::drawn`, emblems.rs
 // `Store::of_bot`, `suggest_for_bot`): a bot whose face is drawn shows its picture beside its
 // session's title; its session's bot chip opens its settings, which show the picture with ↻, which
-// asks for another once saved; a bot with an emoji can have its face drawn instead, and be paused
-// from the switch at the top; a new bot gets an emoji picked for its name as it's named, ↻ for the
+// asks for another once saved; a bot with an emoji can have its face drawn instead, and its
+// schedules paused under Woken by in Its work, which a new bot hasn't; a new bot gets an emoji picked for its name as it's named, ↻ for the
 // next, and one you type stays when the name changes.
 // @fixture-run: PREVIEW_EMBLEMS=drawn scripts/preview.sh sessions '' scripts/preview/bot-face-check.js
 (function () {
@@ -57,16 +57,21 @@
       check('a bot with an emoji shows it', emoji() && emoji().value === '🚀', emoji() && emoji().value);
       check('and no picture', !q('.ca-botdlg-faceslot img', dlg));
       check('its emoji isn’t picked again for its name', sent('bot_emoji').length === 0, JSON.stringify(sent('bot_emoji')));
-      var on = q('.ca-botdlg-state [aria-checked="true"]', dlg);
-      check('its top says it’s on', !!on && on.textContent === 'On', on && on.textContent);
       // Named once the settings are read: the account `[emblems]` draws with (setup.ts `drawingAccount`).
       return until(function () { return all('button', q('.ca-botdlg-facesaid', dialog())).filter(function (b) { return /^Have .* draw it$/.test(b.textContent) && !/an account/.test(b.textContent); })[0]; }, 5000, 'drawing it offered by the account that draws');
     })
     .then(function (drawIt) {
       drawIt.click();
-      buttonOf(q('.ca-botdlg-state', dialog()), 'Paused').click();
       return wait(50).then(function () {
         check('which says who draws it, and as what', /draws it as a robot from its name and standing prompt/.test(said()), said());
+        all('[role="tab"]', dialog()).filter(function (t) { return /Its work/.test(t.textContent); })[0].click();
+        return until(function () { return buttonOf(dialog(), 'Pause its schedules'); }, 3000, 'Pause its schedules under Woken by');
+      }).then(function (pause) {
+        pause.click();
+        return until(function () { return buttonOf(dialog(), 'Resume its schedules'); }, 3000, 'its schedules paused, once saved');
+      }).then(function () {
+        var note = (q('.ca-botdlg-work', dialog()) || {}).textContent || '';
+        check('which says what still reaches it', /paused once you save/.test(note) && /What you and other sessions write/.test(note), note.slice(0, 300));
         buttonOf(dialog(), 'Save').click();
         return until(function () { return saves().length === 2 && !dialog(); }, 5000, 'the other bot saved');
       });
@@ -78,7 +83,7 @@
       return until(dialog, 5000, 'a new bot’s settings');
     })
     .then(function (dlg) {
-      check('a new bot has no Its work', !q('#ca-botdlg-work-tab', dlg));
+      check('a new bot has no Its work, nor anything to pause', !q('#ca-botdlg-work-tab', dlg) && !buttonOf(dlg, 'Pause its schedules') && !/Paused/.test(dlg.textContent));
       type(nameField(), 'Security obligations');
       return until(function () { return emoji() && emoji().value === '🛡️'; }, 5000, 'an emoji picked for its name');
     })

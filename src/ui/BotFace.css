@@ -61,15 +61,10 @@
   color: var(--ink-3);
 }
 
-/* The dialog: its tabs and whether its schedules wake it, at its top. */
+/* The dialog's tabs, for a bot there is, at its top. */
 .ca-botdlg-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.ca-botdlg-state {
-  flex: none;
 }
 /* Its work, as its face had it, in the dialog's room. */
 .ca-botdlg-work {

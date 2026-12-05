@@ -727,6 +727,11 @@ pub struct Item {
     /// When it runs next, for a time or a watch's check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_at: Option<i64>,
+    /// It wakes a bot whose schedules are paused (`To::Bot`, `Bot::paused`): its runs are skipped,
+    /// and an orchestrator's keeps watch over nothing (orchestrate.rs `on_in`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub bot_paused: bool,
     /// The session it keeps going, as its next run finds it (`runner::target`): followed to where
     /// it moved, and none once it's archived, when the next run starts a new one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1199,6 +1204,7 @@ pub fn items(file: &File, runs: &Runs, board: &Board, cfg: &Config, now: i64, zo
                 when_words: s.orchestrates.as_ref().map_or_else(|| when_words(&s.when), orchestrate::when_words),
                 problem,
                 next_at,
+                bot_paused: s.run.to == To::Bot && board.bots.iter().any(|b| b.bot.id == s.run.bot && b.bot.paused),
                 thread: match s.run.to {
                     To::Thread => runner::target_in_index(board, s, track, &moves),
                     _ => track.and_then(|t| t.thread.clone()),
@@ -1502,9 +1508,11 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
                     if s != was {
                         apply_op(Op::Save { schedule: s.clone() }, None, board, cfg, now, zone)?;
                     }
-                    // What's asked of who keeps watch, its bot: the account it starts on, and what it may do.
+                    // What's asked of who keeps watch, its bot: the account it starts on, and what it
+                    // may do; and its schedules wake it again, this one among them.
                     if let Some(had) = bots.bots.iter().find(|b| s.run.to == To::Bot && b.id == s.run.bot) {
                         let mut b = had.clone();
+                        b.paused = false;
                         if !account.trim().is_empty() {
                             b.account = account.trim().to_string();
                         }

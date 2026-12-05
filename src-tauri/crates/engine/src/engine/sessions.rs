@@ -84,9 +84,10 @@ impl Engine {
     }
 
     /// Marks each orchestrator's session as its own (`Session::orchestrator`), from the schedules'
-    /// runs, followed to where it moved (schedules/orchestrate.rs `sessions`).
+    /// runs, followed to where it moved (schedules/orchestrate.rs `sessions`), off where its bot's
+    /// schedules are paused (the schedules with the bots, `bots::with_bots`).
     fn with_orchestrators(&self, mut sessions: Vec<Session>) -> Vec<Session> {
-        let by = crate::schedules::orchestrate::sessions(&self.schedules, &self.schedule_runs);
+        let by = crate::schedules::orchestrate::sessions(&crate::bots::with_bots(self.schedules.clone(), &self.bots), &self.schedule_runs);
         if by.is_empty() {
             return sessions;
         }

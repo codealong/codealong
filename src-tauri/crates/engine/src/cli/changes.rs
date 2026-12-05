@@ -80,7 +80,8 @@ pub(super) fn changes(c: &mut Client, a: &ChangesArgs, json: bool) -> Result<()>
     let (project, skip) = match (a.project.clone(), me.as_deref().and_then(|k| board.session(k)).and_then(|(_, s)| s.orchestrator.clone())) {
         (Some(p), _) => (Some(p), Vec::new()),
         (None, Some(o)) => {
-            let file = crate::schedules::load().unwrap_or_default();
+            // With the bots: one whose bot's schedules are paused keeps watch over nothing.
+            let file = crate::schedules::load_all().unwrap_or_default();
             let skip = file.schedules.iter().find(|s| s.id == o.schedule).map(|s| crate::schedules::orchestrate::told_elsewhere(&file, s)).unwrap_or_default();
             (o.project, skip)
         }

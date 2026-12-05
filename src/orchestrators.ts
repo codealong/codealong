@@ -71,9 +71,10 @@ export function orchestratorFor(items: ScheduleItem[] | undefined, project: stri
   return items?.find((i) => i.orchestrates && sameProject(i.orchestrates.project, project));
 }
 
-/** Whether a scope's orchestrator runs: there, not paused, not finished. */
+/** Whether a scope's orchestrator runs: there, not paused, not finished, and its bot's schedules
+ *  not paused (orchestrate.rs `on_in`). */
 export function orchestratorOn(item: ScheduleItem | undefined): boolean {
-  return !!item && !item.paused && item.finished == null;
+  return !!item && !item.paused && !item.botPaused && item.finished == null;
 }
 
 /** Starts the orchestrator for a scope: the one there is goes on, else one's made; it takes its

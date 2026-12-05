@@ -61,6 +61,8 @@ describe('orchestrators', () => {
     expect(orchestratorFor(items, 'Docs')).toBeUndefined();
     expect(orchestratorOn(orchestratorFor(items, 'Web'))).toBe(false);
     expect(orchestratorOn(orchestratorFor(items, null))).toBe(true);
+    // One whose bot's schedules are paused is off too (orchestrate.rs `on_in`).
+    expect(orchestratorOn({ ...orchestratorFor(items, null)!, botPaused: true })).toBe(false);
   });
 
   it('folds the runs that found nothing into a line, and leaves the ones that told you something', () => {

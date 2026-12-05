@@ -1,11 +1,12 @@
 // Making a bot, or changing one (bots.ts): its name, its face (the emoji its sessions wear, picked
 // for its name as it's named, emblems.rs `suggest_for_bot`, or a robot an account that draws makes
-// of it, `Store::of_bot`), whether its schedules wake it (On or Paused, at its top), what it's named by
+// of it, `Store::of_bot`), what it's named by
 // (`bot:<slug>`, made from its name for a new one), where its sessions start, on what and with
 // which standing prompt (AgentPromptBox.tsx, as a schedule's dialog has it), how long a session of
 // it goes on before a new one takes over from its notes, and what it may do. An existing bot's
-// dialog has Its work beside that: what wakes it, its notes, its sessions and what came of what
-// was sent to it (BotFace.tsx `BotWork`), where its session's panel had a face of its own. The
+// dialog has Its work beside that: what wakes it, with Pause its schedules (what you and other
+// sessions write still reaches it), its notes, its sessions and what came of what was sent to it
+// (BotFace.tsx `BotWork`), where its session's panel had a face of its own. The
 // engine checks what's saved (bots/mod.rs `check`) and says why it can't be. The schedules that
 // wake it are made in Schedules (Wakes a bot).
 
@@ -27,7 +28,7 @@ import { BotWork } from './BotFace';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
 import { chatOption, laneSections } from './pickerOptions';
-import { Button, CheckBox, Dialog, Icon, Seg, SessionEmblem, Tabs } from './primitives';
+import { Button, CheckBox, Dialog, Icon, SessionEmblem, Tabs } from './primitives';
 
 const FRESH: { id: string; label: string }[] = [
   { id: '12h', label: 'Half a day' },
@@ -165,10 +166,10 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
       }
     >
       <div className="ca-dialog-body ca-scheddlg-body">
-        <DialogTop bot={bot} tab={tab} onTab={setTab} paused={draft.paused} onPaused={(paused) => setDraft((d) => ({ ...d, paused }))} />
+        {bot && <DialogTop bot={bot} tab={tab} onTab={setTab} />}
         {tab === 'work' && bot ? (
           <div className="ca-botface ca-botdlg-work">
-            <BotWork bot={bot} schedules={board.schedules} now={now} />
+            <BotWork bot={bot} schedules={board.schedules} now={now} pause={{ paused: draft.paused, saved: draft.paused === bot.paused, onPause: (paused) => setDraft((d) => ({ ...d, paused })) }} />
           </div>
         ) : (
           <>
@@ -321,33 +322,19 @@ const NAME_SETTLES_MS = 700;
 
 type Face = ReturnType<typeof useFaceIdeas>;
 
-/** The dialog's top: Settings and Its work for a bot there is, and whether its schedules wake it. */
-function DialogTop({ bot, tab, onTab, paused, onPaused }: { bot: BotItem | null; tab: 'settings' | 'work'; onTab: (t: 'settings' | 'work') => void; paused: boolean; onPaused: (paused: boolean) => void }) {
+/** The dialog's top, for a bot there is: Settings, and Its work, with whether its schedules wake it. */
+function DialogTop({ bot, tab, onTab }: { bot: BotItem; tab: 'settings' | 'work'; onTab: (t: 'settings' | 'work') => void }) {
   return (
     <div className="ca-botdlg-top">
-      {bot ? (
-        <Tabs
-          label="Bot settings"
-          idBase="ca-botdlg"
-          value={tab}
-          onPick={onTab}
-          tabs={[
-            { id: 'settings', label: 'Settings', title: 'Who it is, where it works and what it may do' },
-            { id: 'work', label: 'Its work', count: bot.triggers.length || null, title: 'What wakes it, its notes, its sessions and what came of what was sent to it' },
-          ]}
-        />
-      ) : (
-        <span />
-      )}
-      <Seg
-        className="ca-botdlg-state"
-        label="Whether its schedules wake it"
-        options={[
-          { id: 'on', label: 'On', title: 'Its schedules wake it' },
-          { id: 'paused', label: 'Paused', title: 'Its schedules are skipped; what you and other sessions write still reaches it' },
+      <Tabs
+        label="Bot settings"
+        idBase="ca-botdlg"
+        value={tab}
+        onPick={onTab}
+        tabs={[
+          { id: 'settings', label: 'Settings', title: 'Who it is, where it works and what it may do' },
+          { id: 'work', label: 'Its work', count: bot.triggers.length || null, title: 'What wakes it, its notes, its sessions and what came of what was sent to it' },
         ]}
-        value={paused ? 'paused' : 'on'}
-        onPick={(v) => onPaused(v === 'paused')}
       />
     </div>
   );

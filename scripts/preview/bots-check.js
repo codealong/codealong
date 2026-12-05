@@ -1,7 +1,7 @@
 // Checks bots in Sessions (bots.ts, BotFace.tsx): they lead the list under Bots, a bot's session
 // with its helpers under it and a bot with no session as a stand-in, which is no session; the
 // stand-in's panel is the bot's (its standing prompt, what wakes it, its notes and its earlier
-// sessions), its box writes to the bot, and its menu is the bot's (Wake now, Pause bot, Edit bot…),
+// sessions), its box writes to the bot, and its menu is the bot's (Wake now, Pause its schedules, Edit bot…),
 // asking nothing of a session; a bot's session's header has a chip that says whose it is, with no
 // lines over its title and no switch from its conversation, and opens the bot's settings, where Its
 // work has what wakes it and its earlier sessions; its menu starts it afresh as the bot's, and
@@ -54,7 +54,7 @@
     })
     .then(function () {
       var labels = menuLabels();
-      ['Wake now', 'Pause bot', 'Edit bot…'].forEach(function (l) { check('its menu has ' + l, labels.indexOf(l) >= 0, labels.join(' | ')); });
+      ['Wake now', 'Pause its schedules', 'Edit bot…'].forEach(function (l) { check('its menu has ' + l, labels.indexOf(l) >= 0, labels.join(' | ')); });
       ['Mark as done', 'Archive', 'Pin'].forEach(function (l) { check('its menu has no ' + l, labels.indexOf(l) < 0, labels.join(' | ')); });
       menuItem('Wake now')();
       return until(function () { return botOps().some(function (o) { return o.op === 'fresh' && o.id === 'b-rel'; }); }, 5000, 'Wake now asked of the bot');
