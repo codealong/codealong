@@ -906,8 +906,9 @@ struct Seen {
     at: i64,
     sections: Vec<StaleSection>,
     unread: Vec<String>,
-    /// What the keeper bots were asked (keepers.rs).
+    /// What the keeper bots were asked (keepers.rs), and why that doesn't read when it doesn't.
     asks: keepers::Asks,
+    asks_unread: Option<String>,
     /// The dashboards each bot keeps, by its id.
     kept: HashMap<String, Vec<keepers::Kept>>,
 }
@@ -918,7 +919,7 @@ const READ_EVERY_MS: i64 = 60_000;
 
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
-fn seen_in(scan: Scan, asks: keepers::Asks, at: i64) -> Seen {
+fn seen_in(scan: Scan, asks: std::result::Result<keepers::Asks, String>, at: i64) -> Seen {
     let sections = scan
         .dashboards
         .iter()
@@ -930,7 +931,11 @@ fn seen_in(scan: Scan, asks: keepers::Asks, at: i64) -> Seen {
         })
         .collect();
     let kept = keepers::kept_by(&scan.dashboards);
-    Seen { at, sections, unread: scan.unread.into_iter().map(|(f, _)| f).collect(), asks, kept }
+    let (asks, asks_unread) = match asks {
+        Ok(asks) => (asks, None),
+        Err(why) => (keepers::Asks::default(), Some(why)),
+    };
+    Seen { at, sections, unread: scan.unread.into_iter().map(|(f, _)| f).collect(), asks, asks_unread, kept }
 }
 
 /// What the folder held when it was last read, read again when that was over a minute ago.
@@ -975,6 +980,10 @@ fn notices_of(seen: &Seen, bots: &crate::bots::File, now: i64) -> Vec<Notice> {
         }
     }
     late.extend(seen.unread.iter().map(|f| if f.is_empty() { "the dashboards folder can't be listed whole".to_string() } else { format!("dashboards/{f} doesn't read, so it isn't shown") }));
+    // With nothing written down of what they were asked, no bot is asked, nor said to be.
+    if let Some(why) = seen.asks_unread.as_ref().filter(|_| !seen.kept.is_empty()) {
+        late.push(format!("{} doesn't read ({why}), so no bot that keeps a dashboard is asked to write it again", keepers::FILE));
+    }
     let (title, mut text) = match (late.len(), asked.len()) {
         (0, 0) => return vec![],
         // What only waits on the bots that keep it isn't for you to look at yet, but you're told.

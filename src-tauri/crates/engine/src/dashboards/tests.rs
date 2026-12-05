@@ -236,7 +236,7 @@ fn a_file_that_doesnt_read_is_never_written_over_and_stops_names_being_given_out
     let refused = apply_in(&d, Op::Create { name: "Release".into(), project: "Northwind".into(), keeper: None }, T0).unwrap_err().to_string();
     assert!(refused.contains("dashboards/d-broken.json doesn't read"), "{refused}");
     assert_eq!(std::fs::read_to_string(d.join("d-broken.json")).unwrap(), "{ not json");
-    let notices = notices_of(&seen_in(scan_in(&d), keepers::Asks::default(), T0), &crate::bots::File::default(), T0);
+    let notices = notices_of(&seen_in(scan_in(&d), Ok(keepers::Asks::default()), T0), &crate::bots::File::default(), T0);
     assert!(notices[0].text.contains("d-broken.json doesn't read"), "{:?}", notices);
 }
 
@@ -248,8 +248,8 @@ fn the_notice_names_each_section_written_less_often_than_it_says() {
     late.stale_after = Some("26h".into());
     put(&d, &id, "scan", late.clone(), Writer::Schedule { id: "s-1".into(), name: "Scan for secrets".into() }, T0).unwrap();
     put(&d, &id, "summary", note("y"), Writer::You, T0).unwrap();
-    assert!(notices_of(&seen_in(scan_in(&d), keepers::Asks::default(), T0), &crate::bots::File::default(), T0 + HOUR).is_empty());
-    let notices = notices_of(&seen_in(scan_in(&d), keepers::Asks::default(), T0), &crate::bots::File::default(), T0 + 27 * HOUR);
+    assert!(notices_of(&seen_in(scan_in(&d), Ok(keepers::Asks::default()), T0), &crate::bots::File::default(), T0 + HOUR).is_empty());
+    let notices = notices_of(&seen_in(scan_in(&d), Ok(keepers::Asks::default()), T0), &crate::bots::File::default(), T0 + 27 * HOUR);
     assert_eq!(notices.len(), 1);
     assert!(notices[0].text.contains("Scan in Security (Northwind), last written by the schedule Scan for secrets yesterday"), "{}", notices[0].text);
 }

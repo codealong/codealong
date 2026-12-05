@@ -16,9 +16,12 @@ describe('a dashboard asked for from elsewhere', () => {
     expect(show).toHaveBeenCalledTimes(1);
   });
 
-  it('shows in its own project, or under All projects while the window shows that', () => {
-    expect(dashboardHome('Northwind', 'Atlas')).toBe('Atlas');
-    expect(dashboardHome('Atlas', 'Atlas')).toBe('Atlas');
-    expect(dashboardHome('All projects', 'Atlas')).toBe('All projects');
+  it('shows in its own project, or under All projects while the window shows that or its project is gone', () => {
+    const projects = ['Northwind', 'Atlas'];
+    expect(dashboardHome('Northwind', 'Atlas', projects)).toBe('Atlas');
+    expect(dashboardHome('Atlas', 'Atlas', projects)).toBe('Atlas');
+    expect(dashboardHome('All projects', 'Atlas', projects)).toBe('All projects');
+    expect(dashboardHome('Northwind', 'Kestrel', projects), 'a project renamed or gone since').toBe('All projects');
+    expect(dashboardHome('Northwind', 'All projects', projects), 'one in All projects').toBe('All projects');
   });
 });
