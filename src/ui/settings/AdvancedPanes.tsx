@@ -86,10 +86,10 @@ const TALK_SHORTCUTS: typeof SHORTCUTS = [
   {
     which: 'talkorchestrator',
     key: 'talk_orchestrator',
-    title: 'Talk to your orchestrator',
-    name: 'Shortcut held to talk to your orchestrator',
-    called: 'the shortcut held to talk to your orchestrator',
-    says: 'Hold it and talk, from any app; let go and what you said is in your orchestrator’s box, with Codealong’s window brought forward on it. Keep Shift down as you let go to send it instead.',
+    title: 'Talk to the bot that keeps watch',
+    name: 'Shortcut held to talk to the bot that keeps watch',
+    called: 'the shortcut held to talk to the bot that keeps watch',
+    says: 'Hold it and talk, from any app; let go and what you said is in the box of the bot that keeps watch over All projects (else over a project), with Codealong’s window brought forward on it. Keep Shift down as you let go to send it instead.',
   },
   {
     which: 'listen',
@@ -190,8 +190,8 @@ export function ExperimentalPane({ cfg, view, disabled, onSave }: PaneProps & { 
                 {TALK_SHORTCUTS.filter((f) => f.which !== 'listen').map(voiceShortcut)}
                 <label className="ca-field ca-settings-check">
                   <CheckBox checked={voice.send_on_release} onChange={(on) => setVoice({ send_on_release: on })} />
-                  <span>Send what I say to my orchestrator as I let go</span>
-                  <small>Without reading it over first, so it goes with a line saying it was dictated and may be misheard. Off, it waits in the orchestrator’s box for you to send.</small>
+                  <span>Send what I say to the bot that keeps watch as I let go</span>
+                  <small>Without reading it over first, so it goes with a line saying it was dictated and may be misheard. Off, it waits in its box for you to send.</small>
                 </label>
               </div>
               <div className="ca-settings-part">

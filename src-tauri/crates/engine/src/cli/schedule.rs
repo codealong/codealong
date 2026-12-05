@@ -53,6 +53,9 @@ pub(super) struct OrchestratorStartArgs {
     /// Let it start sessions (`codealong start`, a helper) or not (`=no`).
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) may_start: Option<bool>,
+    /// The bot that keeps watch, any of your bots (`bot:<slug>`, its slug, name or id): it takes the watch over from the bot that kept it, and keeps watch over nothing else. Without it, the bot that keeps watch now, or one made for it. `bot edit --watch` does the same from the bot's side.
+    #[arg(long)]
+    pub(super) bot: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -505,13 +508,18 @@ pub(super) fn orchestrator(cmd: OrchestratorCmd, c: &mut Client, json: bool) -> 
         OrchestratorCmd::Start(a) => {
             let scope = scope_of(&a.scope);
             let board = c.board()?.clone();
-            let op = Op::Orchestrate { project: scope.project.clone(), account: a.account.unwrap_or_default(), model: a.model, send: a.may_send, start: a.may_start };
+            let by_bot = a.bot.is_some();
+            let op = Op::Orchestrate { project: scope.project.clone(), account: a.account.unwrap_or_default(), model: a.model, send: a.may_send, start: a.may_start, bot: a.bot };
             let done = schedules::apply_op(op, None, Some(&board), &cfg, now, &Local)?;
             if json {
                 return print_json(&done);
             }
-            let added = matches!(done, schedules::OpResult::Orchestrated { added: true, .. });
-            println!("{} for {}: it takes its first look within a few seconds, then runs whenever something it keeps watch over needs a look.", if added { "Started an orchestrator" } else { "The orchestrator goes on" }, scope.words());
+            let started = match &done {
+                schedules::OpResult::Orchestrated { schedule, .. } if by_bot => format!("{} keeps watch over {}", watcher(&schedule.run.bot), scope.words()),
+                schedules::OpResult::Orchestrated { added: true, .. } => format!("Started an orchestrator for {}", scope.words()),
+                _ => format!("The orchestrator goes on for {}", scope.words()),
+            };
+            println!("{started}: it takes its first look within a few seconds, then runs whenever something it keeps watch over needs a look.");
             if c.app.is_none() {
                 println!("Codealong's server isn't running: it runs once the server starts.");
             }
@@ -561,6 +569,12 @@ pub(super) fn orchestrator(cmd: OrchestratorCmd, c: &mut Client, json: bool) -> 
             Ok(())
         }
     }
+}
+
+/// The bot that keeps watch, by its name, as `orchestrator start --bot` and `bot edit --watch` say
+/// it took the watch.
+fn watcher(bot: &str) -> String {
+    crate::bots::load().ok().and_then(|f| f.bots.into_iter().find(|b| b.id == bot)).map_or_else(|| "Its bot".to_string(), |b| b.name)
 }
 
 /// The schedules with what's happened to them, as the app's Schedules view has them: read from the

@@ -3642,13 +3642,14 @@ export type Orchestrates = {
  */
 project?: string, 
 /**
- * It may message sessions (`session send`, a steer, a resume with a prompt): only when you
- * say so, since what it sends starts a turn you didn't ask for (`refused`).
+ * From before orchestrators woke a bot: it may message sessions (`session send`, a steer, a
+ * resume with a prompt). What a bot that keeps watch may do is its bot's (`Bot::may`), which
+ * this became (`adopt_in`); a session of an orchestrator from then still goes by it (`refused`).
  */
 send?: boolean, 
 /**
- * It may start sessions (`codealong start`, a helper, a fork): only when you say so, since
- * each spends usage.
+ * From before orchestrators woke a bot: it may start sessions (`codealong start`, a helper,
+ * a fork), as `send` is.
  */
 start?: boolean, };
 
@@ -5098,7 +5099,12 @@ send?: boolean | null,
 /**
  * Lets it start sessions, or stops it; as it was when not given.
  */
-start?: boolean | null, };
+start?: boolean | null, 
+/**
+ * The bot that keeps watch: its id, `bot:<slug>`, slug or name. Without it, the one that
+ * keeps watch now, or one made for it.
+ */
+bot?: string | null, };
 
 export type ScheduleOpResult = Schedule | { removed: string, } | ScheduleFired | { schedule: Schedule, added: boolean, } | ScheduleQueued;
 
@@ -6096,7 +6102,8 @@ main_window: string,
  */
 talk: string, 
 /**
- * Held to talk to your orchestrator, whatever you're looking at.
+ * Held to talk to the bot that keeps watch (an orchestrator: All projects' first, else a
+ * project's), whatever you're looking at.
  */
 talk_orchestrator: string, 
 /**

@@ -636,8 +636,8 @@ codealong start --todo <id>
 `codealong --help` lists everything, and so does
 [the skill's reference](skills/codealong/references/reference.md).
 
-An agent can also keep watch over your sessions for you: the compass on Sessions' bar, or
-`codealong orchestrator start [project]`, starts an orchestrator for a project or for all of them.
+A bot can also keep watch over your sessions for you, as an orchestrator: Keeps watch over in its
+settings, or `codealong orchestrator start [project]`, has one keep watch over a project or all of them.
 Codealong wakes it only when something needs a look, at most every 15 minutes; it tags what waits on
 you, suggests replies and flags agents getting in each other's way, without messaging any of them,
 and speaks only for what you don't see already ([its skill](skills/codealong/references/orchestrate.md)).
@@ -670,7 +670,7 @@ are an experiment, off until you turn them on in Settings › Experimental.
 
 Voice is an experiment too (macOS 26, Settings › Experimental). Hold ⌥⌘[ and talk, and what you
 said is typed where your caret is in Codealong, or from another app into the quick panel, which
-opens to hear it; hold ⌥⌘] to talk to your orchestrator from any app. And a session can listen to a meeting: it keeps notes, coaches you a few words at a time
+opens to hear it; hold ⌥⌘] to talk to the bot that keeps watch from any app. And a session can listen to a meeting: it keeps notes, coaches you a few words at a time
 beside your camera, or files a todo for each thing a customer asks for. Press ⌥⌘= as one begins
 (Listen now) and Codealong hears it from then on, with a session started for it; or have a
 session you already have listen (Listen… in its menu). Let it read your calendar and it counts
@@ -849,7 +849,7 @@ waiting = "Option+Cmd+."            # the first session that waits on you: the n
 improve = "Option+Cmd+,"            # the quick panel to improve Codealong itself, with pictures of its windows
 main_window = "Option+Cmd+;"        # Codealong's window you were in last; pressed there, hides Codealong
 talk = "Option+Cmd+["               # with voice on: held while you talk to the session you're looking at (Settings › Experimental)
-talk_orchestrator = "Option+Cmd+]"  # with voice on: held while you talk to your orchestrator
+talk_orchestrator = "Option+Cmd+]"  # with voice on: held while you talk to the bot that keeps watch
 listen = "Option+Cmd+="             # with voice on: opens the quick panel set to listen to a meeting from then on (Listen now)
 
 [decisions]                    # decision models, each feature off until turned on (Settings › Decisions); an old [jev] reads as this

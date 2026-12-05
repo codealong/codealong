@@ -59,8 +59,10 @@ Codealong starts orchestrators itself, so you don't schedule a loop of your own:
   or All projects (every project without one of its own), with All projects as the default;
   `codealong orchestrator list` says which run already. Then `codealong orchestrator start
   [project]`, adding `--may-send` or `--may-start` only when they said it may message or start
-  sessions, and tell them it leads that project's Sessions, where its menu looks now, starts it
-  afresh or turns it off (`codealong orchestrator stop [project]`). Chores they want done on a
+  sessions; for a bot of theirs to keep watch instead, `codealong bot edit <bot> --watch
+  <project>` (`all` for All projects). Tell them it's a bot whose session leads that project's
+  Sessions, where its menu looks now, starts it afresh or stops it keeping watch, and that Keeps
+  watch over in any bot's settings moves the watch to that bot. Chores they want done on a
   loop are schedules (*Chores and email are schedules*).
 - An orchestrator from before Codealong ran them (a session on a cron of its own, with
   `answers.md` and `narrative.md` in `<dataDir>/orchestrator/`): its answers become the new one's

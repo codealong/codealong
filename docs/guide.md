@@ -4766,7 +4766,7 @@ nothing sent. It shows it's listening, and how loud, whichever began it, the cli
 held while the box had the keyboard. What a click began is dropped, the microphone off, when its
 box goes before it ends (another session shown, the window closed or put away), as no key will
 come up to end it. The notch's box has none. Hold ⌥⌘] instead
-to talk to your orchestrator
+to talk to the bot that keeps watch
 (*An orchestrator*: Codealong's own, All projects' before a project's, else a session started on
 `/codealong:orchestrate` or called an orchestrator), whatever you're looking at: what you said is in
 its box, with Codealong's window
@@ -6223,22 +6223,27 @@ the terminal's, so nothing the app starts carries an agent's session with it.
 
 ### An orchestrator
 
-An orchestrator is an agent that keeps watch over your sessions for you: one for a project, and one
-for All projects, which takes every project without an orchestrator of its own and the sessions in
-none. None runs until you start one. In Sessions, the compass at the end of the bar (Orchestrator)
-is there while the project you're looking at has none running, and under All projects while All
-projects or any project of yours has none; it asks first (under All projects, which of them it
-keeps watch over), then starts it. `codealong orchestrator start [project]` does the same from a
-terminal or an agent.
+An orchestrator is a bot (*Bots*) that keeps watch over your sessions for you: one for a project,
+and one for All projects, which takes every project without a bot keeping watch of its own and the
+sessions in none. Any bot can: Keeps watch over, in its settings, picks nothing, All projects or a
+project of yours, and saved, that watch's schedule wakes the bot (listed in Schedules, with its
+runs, as Watch over Northwind, and in the bot's Its work, under Woken by). One bot keeps watch over a
+project, and a bot over one thing: a project another bot keeps watch over says which, and picking it
+takes the watch over from that bot, its runs and what it has seen going on with it. Picked for a
+new bot whose standing prompt you haven't written yet, it's filled in as an orchestrator: Northwind
+orchestrator (`bot:northwind-orchestrator`), or Orchestrator (`bot:orchestrator`) for All projects,
+with a compass for its face, the prompt that has it run a tick of the skill's
+`references/orchestrate.md`, its sessions among Codealong's chats, out of sight, started afresh
+each day, and leave only to read, tag and suggest. `codealong orchestrator start [project]` makes
+that one from a terminal or an agent (`--bot` has a bot of yours keep watch instead), and `codealong
+bot edit <bot> --watch <project>` (`all` for All projects, `""` for nothing) sets it from the bot's
+side. Nothing keeps watch until you have a bot do it.
 
-Each is a bot (*Bots*) and the schedule that wakes it (listed in Schedules, with its runs, as Wakes
-the bot): the bot, Orchestrator (`bot:orchestrator`) or Northwind orchestrator
-(`bot:northwind-orchestrator`), with a compass for its face, keeps one session going, out of sight
-on an account with room, among Codealong's chats, and starts it afresh each day, the new session
-going on from the notes the last one kept in the bot's folder; other sessions and your schedules can
-write to it by its name, as to any bot. An orchestrator from before they were bots, which kept a
-session of its own, became one as Codealong started: its bot took over its session, its earlier
-ones and its notes, and its account and what it may do. Its schedule wakes it only when
+Its bot keeps one session going, as any bot does, the new session going on from the notes the
+last one kept in the bot's folder; other sessions and your schedules can write to it by its name.
+An orchestrator from before they were bots, which kept a session of its own, became one as
+Codealong started: its bot took over its session, its earlier ones and its notes, and its account
+and what it may do. Its watch wakes it only when
 something it keeps watch over needs a look: a session that starts to wait on you (a call to allow,
 a question, an error), a PR its sessions worked on, or of yours, approved, sent back or failing its
 checks while no session of its own is told of it (its nudge), and two agents working in one linked
@@ -6271,20 +6276,20 @@ harness holds it on, a question it asks with its question tool or a call to allo
 idle, with its first line as its headline. It speaks only for what you don't see already (agents in
 each other's way, a decision across sessions, what a stream of work comes to); a run with nothing
 to tell you answers with a dash, its row says Nothing new, and its conversation folds the run into a
-line (Looked: nothing new; several in a row, one line). Its header's bot chip says so (its tooltip: the orchestrator for what, and when it
-last looked, or off), a click away from its bot's settings, whose Its work has its schedule. Its menu has Look now, Start afresh (its session is marked
-done, and a new one takes over now from its notes), Edit bot… and Turn off orchestrator, which
-pauses its
-schedule, so nothing wakes its bot to look; what it kept watch over goes to All projects'
-orchestrator meanwhile, and its bot keeps its session and its notes for when it's started again,
-quiet, as any bot's. It's marked done or archived as a bot's session is, its next look starting
-another from its notes. It has no Pin or Snooze: it leads the list and is quiet already.
-`codealong orchestrator list|stop|look|fresh` do the same. (One of another Mac's build from
-before, which keeps its session itself, has Turn off orchestrator in Mark as done's place, with
-its key, ⇧⌘E, which marks its session done too.)
+line (Looked: nothing new; several in a row, one line). Its header's bot chip says so (its tooltip: what it keeps watch over, and when it
+last looked, or paused), a click away from its bot's settings, whose Its work has its watch. Its menu has Look now, Start afresh (its session is marked
+done, and a new one takes over now from its notes), Edit bot… and Stop keeping watch, which
+removes its watch, as Keeps watch over no project in its settings does; what it kept watch over
+goes to All projects' meanwhile, and the bot keeps its session, its notes and its other schedules.
+Pausing its bot's schedules pauses its watch too. It's marked done or archived as a bot's session
+is, its next look starting another from its notes. It has no Pin or Snooze: it leads the list and
+is quiet already. `codealong orchestrator list|look|fresh` do the same from a terminal, and
+`orchestrator stop` pauses its watch. (One of another Mac's build from before, which keeps its
+session itself, has Turn off orchestrator in Mark as done's place, with its key, ⇧⌘E, which marks
+its session done too.)
 
-It never messages or starts a session for you unless you let it (`--may-send`, `--may-start`, or
-May message sessions and May start sessions in its bot's settings): Codealong turns down what it asks for
+It never messages or starts a session for you unless its bot may (May message sessions and May
+start sessions in its settings, or `--may-send`, `--may-start`), as for any bot: Codealong turns down what it asks for
 until then, and a merge, a PR review or approval, or removing a worktree always, whoever told it to.
 Its messages resume a stopped session, or reach one that skips permission prompts without asking you,
 only as any agent's do, unless you let it wake sessions (May wake sessions in its bot's settings, *Bots*).
@@ -6365,8 +6370,9 @@ Needs you instead); a bot with no session has a row of its own all the same, its
 saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its face,
 its name and what it's named by, where its sessions start and on what, where they run (out of
 sight, as a helper's, unless you pick a place; `--in`), its standing prompt, how long a session of
-it goes on, whether its sessions are quiet (a new bot's are, so a turn they end isn't Your turn;
-`--quiet=no`), and what it may do). Its face is what its sessions and their
+it goes on, what it keeps watch over as an orchestrator (*An orchestrator*; `--watch`), whether its
+sessions are quiet (a new bot's are, so a turn they end isn't Your turn; `--quiet=no`), and what
+it may do). Its face is what its sessions and their
 helpers show beside their titles, in place of emblems of their own, and the tile beside its name in
 its settings, which opens a picker. An emoji: the decision model picks one for its name once you've
 named it (one its account's boundary group and its folder's project let read it), and the picker shows

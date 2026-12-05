@@ -45,6 +45,13 @@ export async function botEmoji(bot: Bot): Promise<string[]> {
   return serverCall('bot_emoji', { bot });
 }
 
+/** What a new bot that keeps watch over `project` (null: All projects) is made as, for Bot settings
+ *  to fill in as it's picked (calls.rs `bot_template`). */
+export async function botTemplate(project: string | null): Promise<Bot | null> {
+  if (!inTauri) return null;
+  return serverCall('bot_template', { project });
+}
+
 /** The schedules the harnesses keep themselves (schedules/harnesses.rs), read as asked. */
 export async function harnessSchedules(): Promise<HarnessSchedule[]> {
   if (!inTauri) return [];

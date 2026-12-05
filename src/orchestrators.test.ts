@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compassTitle, foldQuietRuns, freeScopes, isScheduleStart, leadRows, orchestrates, orchestratorFor, orchestratorOn, orchestratorsIn } from './orchestrators';
+import { foldQuietRuns, isScheduleStart, leadRows, orchestratorFor, orchestratorOn, orchestratorsIn, watchChoices, watchOf, watchValue } from './orchestrators';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { ScheduleItem, TranscriptItem } from './types';
@@ -27,30 +27,27 @@ describe('orchestrators', () => {
     expect(leadRows([], rows, [], 'Web').map((r) => r.session.key)).toEqual(['web']);
   });
 
-  it('is offered for All projects and your projects, not Elsewhere', () => {
-    const projects = [{ name: 'Atlas' }, { name: 'Elsewhere' }];
-    expect(orchestrates(ALL_PROJECTS, projects)).toBe(true);
-    expect(orchestrates('Atlas', projects)).toBe(true);
-    expect(orchestrates('Elsewhere', projects)).toBe(false);
-  });
-
-  it('offers under All projects every scope with none running, and under a project that one', () => {
+  it('offers a bot to keep watch over nothing, All projects or a project of yours, saying which bot keeps watch now', () => {
     const projects = [{ name: 'Atlas' }, { name: 'Kestrel' }, { name: 'Elsewhere' }];
-    const item = (id: string, project?: string, paused = false) => ({ id, paused, orchestrates: { project } }) as unknown as ScheduleItem;
-    expect(freeScopes(ALL_PROJECTS, projects, [])).toEqual([null, 'Atlas', 'Kestrel']);
-    // All projects’ running, and Atlas’s: Kestrel is still free, from All projects too.
-    const running = [item('all'), item('atlas', 'Atlas')];
-    expect(freeScopes(ALL_PROJECTS, projects, running)).toEqual(['Kestrel']);
-    expect(freeScopes('Atlas', projects, running)).toEqual([]);
-    expect(freeScopes('Kestrel', projects, running)).toEqual(['Kestrel']);
-    // One turned off is free again.
-    expect(freeScopes('Atlas', projects, [item('atlas', 'Atlas', true)])).toEqual(['Atlas']);
-    expect(freeScopes('Elsewhere', projects, [])).toEqual([]);
-    expect(compassTitle(['Kestrel'])).toMatch(/^Start an orchestrator for Kestrel:/);
-    expect(compassTitle([null])).toMatch(/^Start an orchestrator for All projects:/);
-    expect(compassTitle([null, 'Kestrel'])).toMatch(/^Start an orchestrator for All projects or one of your projects:/);
-    // All projects' running already, it isn't offered.
-    expect(compassTitle(['Atlas', 'Kestrel'])).toMatch(/^Start an orchestrator for one of your projects:/);
+    const watch = (id: string, bot: string, project?: string) => ({ id, paused: false, orchestrates: { project }, run: { to: 'bot', bot } }) as unknown as ScheduleItem;
+    const items = [watch('s-all', 'b-all'), watch('s-atlas', 'b-mine', 'Atlas')];
+    const bots = [
+      { id: 'b-all', name: 'Orchestrator' },
+      { id: 'b-mine', name: 'Atlas helper' },
+    ];
+    // Atlas helper keeps watch over Atlas: it's its own, and All projects is Orchestrator's to take.
+    expect(watchChoices(projects, items, bots, 'b-mine')).toEqual([
+      { id: '', label: 'Keeps watch over no project' },
+      { id: ALL_PROJECTS, label: 'Keeps watch over All projects (Orchestrator does now)' },
+      { id: 'Atlas', label: 'Keeps watch over Atlas' },
+      { id: 'Kestrel', label: 'Keeps watch over Kestrel' },
+    ]);
+    // Another bot sees whose each is.
+    expect(watchChoices(projects, items, bots, 'b-new')[2].label).toBe('Keeps watch over Atlas (Atlas helper does now)');
+    expect(watchValue(watchOf(items, 'b-mine'))).toBe('Atlas');
+    expect(watchValue(watchOf(items, 'b-all'))).toBe(ALL_PROJECTS);
+    expect(watchValue(watchOf(items, 'b-new'))).toBe('');
+    expect(watchOf(items, '')).toBeUndefined();
   });
 
   it('finds a scope’s orchestrator and whether it runs', () => {

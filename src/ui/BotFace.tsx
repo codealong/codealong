@@ -161,10 +161,10 @@ export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkP
 }
 
 /** The chip a bot's session wears first among its header's chips: that it's the bot's, which, and
- *  for an orchestrator's what it keeps watch over; a click opens the bot's settings, where what
- *  wakes it, its notes and its earlier sessions are too (BotDialog.tsx). */
+ *  what it keeps watch over, where it does; a click opens the bot's settings, where what wakes it,
+ *  its notes and its earlier sessions are too (BotDialog.tsx). */
 export function BotChip({ bot, orchestrator, now, onOpen, none = false }: { bot: SessionBot; orchestrator?: Session['orchestrator']; now: number; onOpen?: () => void; none?: boolean }) {
-  const watches = orchestrator ? `, the orchestrator for ${scopeWords(orchestrator.project)}${orchestrator.paused ? ' (off)' : orchestrator.lookedAt ? `, which looked ${agoPhrase(orchestrator.lookedAt, now)}` : ''}` : '';
+  const watches = orchestrator ? `, which keeps watch over ${scopeWords(orchestrator.project)}${orchestrator.paused ? ' (paused)' : orchestrator.lookedAt ? ` and looked ${agoPhrase(orchestrator.lookedAt, now)}` : ''}` : '';
   const which = none ? `The bot ${bot.name}, with no session now` : bot.current ? `Session ${bot.n} of the bot ${bot.name}` : `An earlier session (${bot.n}) of the bot ${bot.name}, which another has taken over from`;
   return (
     <Chip className="ca-botchip" title={`${which}${watches}`} act={onOpen} does={onOpen ? 'open its settings' : undefined}>

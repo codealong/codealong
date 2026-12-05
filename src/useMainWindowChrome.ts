@@ -29,8 +29,6 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
   // File › Close idle sessions… (ui/CloseIdleDialog.tsx) and Close stale terminals…
   // (ui/CloseStaleDialog.tsx).
   const [closeIdle, setCloseIdle] = useState(false);
-  // Start orchestrator… from Sessions' bar, for the scope it was asked for (null: All projects).
-  const [orchestratorAsk, setOrchestratorAsk] = useState<{ scopes: (string | null)[] } | null>(null);
   const [closeStale, setCloseStale] = useState(false);
   // Set up Codealong (ui/SetupDialog.tsx): by itself in the main window on a first run, and from
   // the app menu's Set up Codealong… whenever asked.
@@ -134,8 +132,6 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
     closeSettings,
     closeIdle,
     setCloseIdle,
-    orchestratorAsk,
-    setOrchestratorAsk,
     closeStale,
     setCloseStale,
     setup,

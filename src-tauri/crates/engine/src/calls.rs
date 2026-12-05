@@ -1197,6 +1197,17 @@ calls! {
         crate::emblems::suggest_for_bot(&cfg, &board, &bot, &taken).map_err(words)
     }
 
+    /// What a new bot that keeps watch over a project (or over All projects, with none) is made
+    /// as, for Bot settings to fill in as it's picked: an orchestrator's name, face, standing prompt
+    /// and how it goes on (orchestrate.rs `bot`), letting it do nothing more than read, tag and
+    /// suggest until it's let.
+    fn bot_template(c, project: Option<String>) -> Result<crate::bots::Bot, String> {
+        let cfg = config::current().map_err(words)?;
+        let scope = crate::schedules::orchestrate::Orchestrates::of(crate::schedules::orchestrate::spelled(&cfg, project.as_deref()).as_deref());
+        let bots = crate::bots::load().map_err(words)?;
+        Ok(crate::schedules::orchestrate::bot(&scope, "", None, crate::bots::May::default(), &bots))
+    }
+
     /// A change to the bots (bots/mod.rs `Op`): what it came to.
     fn bot_op(c, op: crate::bots::Op) -> Result<crate::bots::OpResult, String> {
         let cfg = config::current().map_err(words)?;

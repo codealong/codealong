@@ -2,7 +2,8 @@
 // robot an account that draws makes of it: BotFacePicker.tsx), what it's named by
 // (`bot:<slug>`, made from its name for a new one), where its sessions start, on what and with
 // which standing prompt (AgentPromptBox.tsx, as a schedule's dialog has it), how long a session of
-// it goes on before a new one takes over from its notes, and what it may do. An existing bot's
+// it goes on before a new one takes over from its notes, what it keeps watch over as an
+// orchestrator does (useBotWatch.ts), and what it may do. An existing bot's
 // dialog has Its work beside that: what wakes it, with Pause its schedules (what you and other
 // sessions write still reaches it), its notes, its sessions and what came of what was sent to it
 // (BotFace.tsx `BotWork`), where its session's panel had a face of its own. The
@@ -25,6 +26,7 @@ import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
 import { chatOption, laneSections } from './pickerOptions';
 import { Button, CheckBox, Dialog, Icon, Tabs } from './primitives';
+import { useBotWatch } from './useBotWatch';
 
 // Each says what it is, with no label beside it.
 const FRESH: { id: string; label: string }[] = [
@@ -37,6 +39,9 @@ const FRESH: { id: string; label: string }[] = [
 
 /** What a bot never does, whatever it may: said with what it may. */
 const NEVER = 'Whatever it may do, a bot never merges, reviews or approves a PR, removes a worktree or archives a session.';
+
+/** What keeping watch is, said where it's picked. */
+const WATCH = "What it keeps watch over for you, as an orchestrator: it's woken when something there needs a look (a session newly waiting on you, a PR of yours waiting with no session told of it, two agents in one worktree), at most every 15 minutes, and tags and suggests replies for what waits on you. One bot keeps watch over a project: one another bot keeps watch over now is taken from it.";
 
 const PLACES: { id: StartPlace | ''; label: string }[] = [
   { id: '', label: 'Out of sight' },
@@ -111,20 +116,24 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
   const slug = slugTouched ? draft.slug : slugOf(draft.name);
   const [tab, setTab] = useState<'settings' | 'work'>('settings');
   const face = useBotFace(draft, setDraft, bot, accounts);
+  const watch = useBotWatch(bot, board, draft, setDraft, face.choose);
 
   const save = () => {
     setBusy(true);
     setError(null);
-    botOp({ op: 'save', bot: { ...draft, name: draft.name.trim(), slug } }).then(
-      () => {
-        setBusy(false);
-        closeBotDialog();
-      },
-      (e: unknown) => {
-        setBusy(false);
-        setError(String(e));
-      },
-    );
+    botOp({ op: 'save', bot: { ...draft, name: draft.name.trim(), slug } })
+      // What it keeps watch over follows the bot as it's saved, a new one by the id it was given.
+      .then((done) => watch.apply(done && 'slug' in done ? done.id : draft.id))
+      .then(
+        () => {
+          setBusy(false);
+          closeBotDialog();
+        },
+        (e: unknown) => {
+          setBusy(false);
+          setError(String(e));
+        },
+      );
   };
 
   return (
@@ -207,6 +216,7 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
           onPrompt={(prompt) => setDraft({ ...draft, prompt })}
         />
         <div className="ca-botdlg-options">
+          <Select label="What it keeps watch over" title={WATCH} value={watch.value} options={watch.choices} onPick={watch.pick} />
           <Select
             label="How long a session of it goes on"
             title="How long a session of it goes on: a new one goes on from its notes, told of the one before; never while that one waits on you"

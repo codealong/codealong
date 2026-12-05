@@ -34,13 +34,14 @@ pub struct Orchestrates {
     /// orchestrator of its own, and the sessions in none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
-    /// It may message sessions (`session send`, a steer, a resume with a prompt): only when you
-    /// say so, since what it sends starts a turn you didn't ask for (`refused`).
+    /// From before orchestrators woke a bot: it may message sessions (`session send`, a steer, a
+    /// resume with a prompt). What a bot that keeps watch may do is its bot's (`Bot::may`), which
+    /// this became (`adopt_in`); a session of an orchestrator from then still goes by it (`refused`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub send: bool,
-    /// It may start sessions (`codealong start`, a helper, a fork): only when you say so, since
-    /// each spends usage.
+    /// From before orchestrators woke a bot: it may start sessions (`codealong start`, a helper,
+    /// a fork), as `send` is.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub start: bool,
@@ -92,12 +93,13 @@ fn adopted_id(schedule: &str) -> String {
     format!("b-{}", schedule.trim_start_matches("s-"))
 }
 
-/// The bot an orchestrator wakes to look (`To::Bot`): who keeps watch, with its session, its notes
-/// and what it may do, its schedule being when it looks. Named as its schedule is, Orchestrator
+/// The bot made to keep watch when none is named (`orchestrator start`, and what Bot settings fills
+/// in for a new bot that keeps watch, calls.rs `bot_template`): who keeps watch, with its session,
+/// its notes and what it may do, its schedule being when it looks. Orchestrator
 /// (`bot:orchestrator`) for All projects' and "Northwind orchestrator" for a project's, or with a
 /// number where a bot of yours has that name; its sessions start among Codealong's chats, in no
-/// project, quiet, afresh each day.
-pub fn bot(scope: &Orchestrates, account: &str, model: Option<String>, bots: &crate::bots::File) -> crate::bots::Bot {
+/// project, quiet, afresh each day. Any bot can keep watch instead (`Op::Orchestrate`'s `bot`).
+pub fn bot(scope: &Orchestrates, account: &str, model: Option<String>, may: crate::bots::May, bots: &crate::bots::File) -> crate::bots::Bot {
     let (name, slug) = free_name(&name(scope), bots);
     crate::bots::Bot {
         slug,
@@ -108,7 +110,7 @@ pub fn bot(scope: &Orchestrates, account: &str, model: Option<String>, bots: &cr
         model: model.filter(|m| !m.trim().is_empty()),
         fresh_after: FRESH_AFTER.to_string(),
         quiet: true,
-        may: crate::bots::May { send: scope.send, start: scope.start, wake: false },
+        may,
         ..crate::bots::Bot::default()
     }
 }
@@ -175,7 +177,9 @@ pub(crate) fn adopt_in(support: &std::path::Path, cfg: &Config, now: i64) -> any
         waking.name = s.name.clone();
         let bots = crate::bots::load_in(support)?;
         if !bots.bots.iter().any(|b| b.id == id) {
-            let mut b = crate::bots::Bot { id: id.clone(), effort: s.run.effort.clone(), place: s.run.place, quiet: s.quiet, fresh_after: s.run.fresh_after.clone(), ..bot(&scope, &s.run.account, s.run.model.clone(), &bots) };
+            // What it was let do, said on its schedule then, is its bot's.
+            let may = crate::bots::May { send: scope.send, start: scope.start, wake: false };
+            let mut b = crate::bots::Bot { id: id.clone(), effort: s.run.effort.clone(), place: s.run.place, quiet: s.quiet, fresh_after: s.run.fresh_after.clone(), ..bot(&scope, &s.run.account, s.run.model.clone(), may, &bots) };
             // An account it ran on that's gone since: Auto picks one at each start.
             if crate::bots::check(&b, cfg).is_err() {
                 (b.account, b.model, b.effort) = (String::new(), None, None);
@@ -283,6 +287,13 @@ pub fn name(scope: &Orchestrates) -> String {
 /// The default name for the All-projects orchestrator.
 pub const NAME: &str = "Orchestrator";
 
+/// The name of the schedule that wakes a bot to keep watch, as its Woken by lists it: "Watch over
+/// Northwind", "Watch over All projects". One named as an orchestrator was (`name`) takes it when
+/// another bot takes the watch over.
+pub fn watch_name(scope: &Orchestrates) -> String {
+    format!("Watch over {}", scope.words())
+}
+
 /// When it runs, in words.
 pub fn when_words(scope: &Orchestrates) -> String {
     match &scope.project {
@@ -291,13 +302,12 @@ pub fn when_words(scope: &Orchestrates) -> String {
     }
 }
 
-/// A new orchestrator's schedule, as `orchestrator start` and the Sessions view's Start
-/// orchestrator make one, with its bot (`bot`): it wakes the bot, by its id, when something it
-/// keeps watch over needs a look, telling it what it found and where its notes are, on this
-/// machine.
+/// A new watch's schedule, as `orchestrator start`, `bot edit --watch` and Bot settings make one
+/// (`Op::Orchestrate`): it wakes the bot that keeps watch, by its id, when something it keeps
+/// watch over needs a look, telling it what it found and where its notes are, on this machine.
 pub fn schedule(scope: Orchestrates, bot: &str) -> Schedule {
     Schedule {
-        name: name(&scope),
+        name: watch_name(&scope),
         when: When::Event { event: Event::Changes, repo: String::new(), label: String::new(), mine: false },
         run: Run { to: To::Bot, bot: bot.to_string(), prompt: prompt(&scope), ..Run::default() },
         notes: true,
@@ -835,31 +845,102 @@ mod tests {
         assert!(check(&shared, &cfg).is_err());
     }
 
-    /// A new orchestrator's bot is named as its schedule is, or with a number where a bot of yours
-    /// has that name, wears a compass, is quiet, starts afresh each day, and may do what was asked.
+    /// A new orchestrator's bot is named for what it keeps watch over, or with a number where a bot
+    /// of yours has that name, wears a compass, is quiet, starts afresh each day, and may do what
+    /// was asked; its schedule, named for the watch, wakes it.
     #[test]
     fn an_orchestrators_bot_is_named_as_it_is_and_may_do_what_was_asked() {
-        let scope = Orchestrates { project: Some("Web".into()), send: true, start: false };
+        let scope = Orchestrates::of(Some("Web"));
+        let may = crate::bots::May { send: true, start: false, wake: false };
         let none = crate::bots::File::default();
-        let b = bot(&scope, "codex", Some("gpt-6".into()), &none);
+        let b = bot(&scope, "codex", Some("gpt-6".into()), may, &none);
         assert_eq!((b.name.as_str(), b.slug.as_str(), b.emoji.as_str(), b.account.as_str(), b.model.as_deref()), ("Web orchestrator", "web-orchestrator", EMOJI, "codex", Some("gpt-6")));
         assert!(b.quiet && b.fresh_after == FRESH_AFTER && b.may.send && !b.may.start && b.folder.is_empty());
         assert!(b.prompt.starts_with(PROMPT_OPENS) && b.prompt.contains("orchestrate.md"));
         let mine = crate::bots::File { bots: vec![crate::bots::Bot { name: "Web Orchestrator".into(), slug: "mine".into(), ..Default::default() }] };
-        assert_eq!(bot(&scope, "", None, &mine).name, "Web orchestrator 2");
+        assert_eq!(bot(&scope, "", None, may, &mine).name, "Web orchestrator 2");
         // A project's name long enough that its slug is cut short: the number still tells it apart.
         let long = Orchestrates::of(Some("Northwind customer onboarding portal"));
-        let first = bot(&long, "", None, &none);
+        let first = bot(&long, "", None, may, &none);
         assert_eq!(first.slug.len(), 40);
-        let second = bot(&long, "", None, &crate::bots::File { bots: vec![first.clone()] });
+        let second = bot(&long, "", None, may, &crate::bots::File { bots: vec![first.clone()] });
         assert!(second.slug.ends_with("-2") && second.slug.len() <= 40 && second.slug != first.slug, "{}", second.slug);
         assert_eq!(second.name, "Northwind customer onboarding portal orchestrator 2");
         assert!(crate::bots::check(&second, &Config::default()).is_ok());
-        let third = bot(&long, "", None, &crate::bots::File { bots: vec![first, second.clone()] });
+        let third = bot(&long, "", None, may, &crate::bots::File { bots: vec![first, second.clone()] });
         assert!(third.slug.ends_with("-3"), "{}", third.slug);
         let s = schedule(scope.clone(), "b-1");
         assert_eq!((s.run.to, s.run.bot.as_str(), s.run.prompt.as_str()), (To::Bot, "b-1", prompt(&scope).as_str()));
         assert!(s.notes && s.orchestrates == Some(scope));
+        assert_eq!((s.name.as_str(), watch_name(&Orchestrates::default()).as_str()), ("Watch over Web", "Watch over All projects"));
+    }
+
+    /// Any bot can keep watch. Named, it takes a project's watch over from the bot that kept it,
+    /// the runs and what it has seen going on, and the watch's orchestrator name becoming the
+    /// watch's; it keeps watch over nothing else, and looks at once unless its schedules are
+    /// paused. With no bot named, the one there is goes on, resumed, or the template's is made.
+    #[test]
+    fn a_bot_takes_a_projects_watch_over_and_keeps_watch_over_one_thing() {
+        let dir = crate::fixtures::scratch("orchestrate-watch");
+        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None };
+        let cfg = Config { projects: vec![project("Web"), project("Docs")], ..Config::default() };
+        let zone = crate::schedules::rule::Local;
+        let watch = |project: Option<&str>, bot: Option<&str>| super::super::Watch { project: project.map(str::to_string), bot: bot.map(str::to_string), ..Default::default() };
+        let orchestrate = |w, now| match super::super::orchestrate_in(&dir, w, None, &cfg, now, &zone).unwrap() {
+            OpResult::Orchestrated { schedule, added } => (schedule, added),
+            other => panic!("{other:?}"),
+        };
+        let looks = |id: &str| crate::schedules::load_runs_in(&dir).unwrap().fired.iter().filter(|f| f.schedule == id).count();
+
+        // Web's orchestrator, as `orchestrator start web` makes one, said in Settings' spelling.
+        let (web, added) = orchestrate(watch(Some("web"), None), 10);
+        let made = crate::bots::load_in(&dir).unwrap().bots[0].clone();
+        assert!(added && web.run.bot == made.id && made.name == "Web orchestrator" && !made.may.send && !made.may.start);
+        assert_eq!((web.name.as_str(), web.orchestrates.as_ref().and_then(|o| o.project.as_deref()), looks(&web.id)), ("Watch over Web", Some("Web"), 1));
+        crate::schedules::change_runs_in(&dir, |r| r.of.entry(web.id.clone()).or_default().seen.push("s:claude:a".into())).unwrap();
+
+        // Your bot takes it over: the same schedule, its runs, waking it now; the bot it woke
+        // keeps its session and notes, and keeps watch over nothing.
+        let mine = crate::bots::save_in(&dir, crate::bots::Bot { name: "Web helper".into(), prompt: "Look after Web.".into(), ..Default::default() }, None, &cfg, 20).unwrap();
+        let (taken, added) = orchestrate(watch(Some("Web"), Some("bot:web-helper")), 30);
+        assert!(!added && taken.id == web.id && taken.run.bot == mine.id && taken.run.to == To::Bot);
+        assert_eq!(crate::schedules::load_runs_in(&dir).unwrap().of[&web.id].seen, vec!["s:claude:a".to_string()], "what it has seen goes on");
+        assert_eq!(looks(&web.id), 2);
+        // One named as an orchestrator was is named for the watch once another bot takes it.
+        crate::schedules::change_in(&dir, |f| {
+            f.schedules[0].name = name(&Orchestrates::of(Some("Web")));
+            f.schedules[0].run.bot = made.id.clone();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(orchestrate(watch(Some("Web"), Some(&mine.id)), 40).0.name, "Watch over Web");
+        // One you named yourself keeps its name.
+        crate::schedules::change_in(&dir, |f| {
+            f.schedules[0].name = "Web's eyes".into();
+            f.schedules[0].run.bot = made.id.clone();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(orchestrate(watch(Some("Web"), Some(&mine.id)), 50).0.name, "Web's eyes");
+
+        // Set to keep watch over Docs, it stops keeping watch over Web: one thing at a time.
+        let (docs, added) = orchestrate(watch(Some("Docs"), Some(&mine.id)), 60);
+        let file = crate::schedules::load_in(&dir).unwrap();
+        assert!(added && docs.run.bot == mine.id && docs.name == "Watch over Docs");
+        assert_eq!(file.schedules.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), vec![docs.id.as_str()]);
+        assert!(!crate::schedules::load_runs_in(&dir).unwrap().of.contains_key(&web.id), "its runs go with it");
+
+        // A bot whose schedules are paused keeps watch from when they're resumed: no look now.
+        crate::bots::save_in(&dir, crate::bots::Bot { paused: true, ..crate::bots::load_in(&dir).unwrap().find(&mine.id).unwrap().clone() }, None, &cfg, 70).unwrap();
+        let (all, _) = orchestrate(watch(None, Some(&mine.id)), 80);
+        assert_eq!((all.orchestrates.clone(), looks(&all.id)), (Some(Orchestrates::default()), 0));
+        assert!(crate::bots::load_in(&dir).unwrap().find(&mine.id).unwrap().paused, "keeping watch doesn't resume it");
+        // Started as an orchestrator, with no bot named, the one that keeps watch is resumed, and looks.
+        let (again, added) = orchestrate(watch(None, None), 90);
+        assert!(!added && again.id == all.id && !crate::bots::load_in(&dir).unwrap().find(&mine.id).unwrap().paused);
+        assert_eq!(looks(&all.id), 1);
+        // A bot that isn't there is said so.
+        assert!(super::super::orchestrate_in(&dir, watch(Some("Web"), Some("bot:nobody")), None, &cfg, 100, &zone).is_err());
     }
 
     /// An orchestrator from before they woke a bot becomes one that does: its bot has the session

@@ -1,8 +1,9 @@
-// Checks an orchestrator that wakes a bot (orchestrate.rs `bot`; orchestrators.ts `leadRows`,
-// `keptByOrchestrator`): under its project its session leads Sessions once, its header's bot chip
-// says whose bot's session it is and what it keeps watch over, with no lines over its title, and its menu looks now, starts it afresh
-// once, and turns the orchestrator off beside them, which pauses its schedule and leaves the session
-// where it is, its bot's; Mark as done and Archive are there, as for any bot's session.
+// Checks a bot that keeps watch (orchestrate.rs `bot`; orchestrators.ts `leadRows`,
+// `orchestratorActions`): under its project its session leads Sessions once, its header's bot chip
+// says whose bot's session it is and what it keeps watch over, with no lines over its title, and
+// its menu looks now, starts it afresh once, and stops it keeping watch beside them, which removes
+// its watch and leaves the session where it is, its bot's; Mark as done and Archive are there, as
+// for any bot's session.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/orchestrator-bot-check.js
 (function () {
   window.__ORCHESTRATES__ = { project: '$first', bot: true };
@@ -20,22 +21,22 @@
     .then(function (it) {
       var row = it.row;
       check('its chip says whose bot’s session it is', /bot:/.test(it.chip.textContent), it.chip.textContent);
-      check('and what it keeps watch over', /orchestrator for/.test(it.chip.getAttribute('title') || ''), it.chip.getAttribute('title'));
+      check('and what it keeps watch over', /keeps watch over/.test(it.chip.getAttribute('title') || ''), it.chip.getAttribute('title'));
       check('with no lines over its title', !q('.ca-sessinsp-head .ca-sessinsp-kin.is-bot') && !q('.ca-sessinsp-head .ca-sessinsp-kin.is-orchestrator'));
       rightClick(row);
       return wait(100);
     })
     .then(function () {
       var labels = menuLabels();
-      ['Look now', 'Start afresh', 'Turn off orchestrator', 'Mark as done', 'Archive'].forEach(function (l) { check('its menu has ' + l, labels.indexOf(l) >= 0, labels.join(' | ')); });
+      ['Look now', 'Start afresh', 'Stop keeping watch', 'Mark as done', 'Archive'].forEach(function (l) { check('its menu has ' + l, labels.indexOf(l) >= 0, labels.join(' | ')); });
       check('Start afresh once', labels.filter(function (l) { return l === 'Start afresh'; }).length === 1, labels.join(' | '));
-      check('Turn off beside Look now, before Mark as done', labels.indexOf('Turn off orchestrator') < labels.indexOf('Mark as done'), labels.join(' | '));
-      menuItem('Turn off orchestrator')();
+      check('Stop keeping watch beside Look now, before Mark as done', labels.indexOf('Stop keeping watch') < labels.indexOf('Mark as done'), labels.join(' | '));
+      menuItem('Stop keeping watch')();
       return until(function () { return calls('schedule_op').length > 0; }, 5000, 'its schedule changed');
     })
     .then(function () {
       var ops = sent('schedule_op').map(function (a) { return a.op; });
-      check('turning it off pauses its schedule', ops.some(function (o) { return o.op === 'pause' && /^orch-/.test(o.id) && o.paused === true; }), JSON.stringify(ops));
+      check('stopping removes its watch', ops.some(function (o) { return o.op === 'remove' && /^orch-/.test(o.id); }), JSON.stringify(ops));
       check('and marks nothing done', sent('session_done').length === 0, JSON.stringify(sent('session_done')));
       check('its session stays listed', !!q('.ca-orchestrators [id^="row-"]'));
     })
