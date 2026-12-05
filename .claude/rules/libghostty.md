@@ -12,7 +12,7 @@ What Ghostty's terminal library does that `codealong-terminals` (`src-tauri/crat
 `libghostty-vt` crate at the revision `src-tauri/vt/Cargo.toml` pins (libghostty-vt 1.0.2, Ghostty's
 `vt-1.0.2` tag, 573c4a21, which needs Zig 0.17.0; the crate needs Rust 1.96), its examples
 (`example/`) and its book (`book-src/`, the best map of the API), checked by `cargo test -p codealong-vt`
-and `cargo test -p codealong-terminals` (2026-11-28). How to take a newer revision: `docs/development.md` (*Ghostty's terminal library*).
+and `cargo test -p codealong-terminals` (2026-12-05). How to take a newer revision: `docs/development.md` (*Ghostty's terminal library*).
 
 - 1.0's C API is opaque handles read and written through getters and setters, and the crate
   follows it: a formatter is made from its terminal and set up with `set_*` calls, each a
@@ -23,10 +23,17 @@ and `cargo test -p codealong-terminals` (2026-11-28). How to take a newer revisi
   (4466c0f) its types sit in modules named as Ghostty's headers are: `color` (`Rgb`, `Palette`),
   `mode`, `point` (`Point`, `Coordinate`), `report` (`ColorScheme`, `SizeReportSize`) and
   `effect` (`ClipboardMime`), and `scroll_viewport` is a `Result`.
+- What a program asks of its terminal (a write back to the pty, a title, the bell, a size or
+  version asked for) is an effect (since 89a9fb1; closures set with `on_*` before it). A terminal
+  takes one handler (`register_effects`), which implements a trait for each effect it answers
+  (`effect::OnPtyWrite`, `OnTitleChanged`, `OnRenderHold`, …) and registers each with its
+  `with_on_*` call: a trait implemented but not registered is never called, and the request goes
+  unanswered (`vt/src/screen.rs` `Answers`). The terminal owns the handler (`effect_handler_mut`
+  reaches it). `Terminal` has one lifetime, its allocator's.
 
 - Nothing in the library is thread-safe and every type is `!Send`: a terminal's emulator, render
   state, iterators and encoders are made and used on its own thread (codealong-terminals' `lib.rs` `run`), and
-  everything else reaches them as messages. Callbacks (`on_pty_write`, `on_title_changed`, …) run
+  everything else reaches them as messages. Effects (`OnPtyWrite`, `OnTitleChanged`, …) run
   inside `vt_write` on that thread.
 - `RenderState::update` takes the screen as it is; `Snapshot::dirty` says Clean, Partial or Full,
   and `RowIteration::next_dirty` gives only the changed rows (every row when Full). `clean()`
@@ -39,7 +46,7 @@ and `cargo test -p codealong-terminals` (2026-11-28). How to take a newer revisi
   leaves `SpacerHead`; neither is drawn.
 - Programs that ask for the colors (OSC 10, 11, 4) are answered from the terminal's default
   colors and palette, which a window's theme sets (`Screen::theme`); CSI ? 996 n asks
-  `on_color_scheme`. Device attributes, size reports and XTVERSION each need their callback, or
+  the `OnColorScheme` effect. Device attributes, size reports and XTVERSION each need their effect, or
   the query goes unanswered.
 - The key encoder takes the W3C key names `KeyboardEvent.code` uses (`vt/src/keys.rs`) with
   the text the key typed and the modifiers the text already took in (`consumed_mods`); with
@@ -47,7 +54,7 @@ and `cargo test -p codealong-terminals` (2026-11-28). How to take a newer revisi
   the Kitty keyboard protocol, modifyOtherKeys). A release encodes to nothing unless the program
   asked for releases.
 - `Terminal::paste` frames a paste as the program asked (bracketed, or a Kitty paste event) and
-  writes it through `on_pty_write`; text that could run commands where pastes aren't bracketed is
+  writes it through the `OnPtyWrite` effect; text that could run commands where pastes aren't bracketed is
   `Error::Rejected` unless `with_allow_unsafe`.
 - Selection lives in the terminal: the gesture API (`PressEvent`, `DragEvent`, `ReleaseEvent`)
   counts clicks for words and lines, `set_selection` sets it, the render state marks selected
@@ -63,7 +70,7 @@ and `cargo test -p codealong-terminals` (2026-11-28). How to take a newer revisi
   every 15 ms (its termio thread's `selection_scroll_ms`) at the pointer's place; release ends it.
   The terminal's thread ticks here (`vt/src/screen.rs` `autoscroll`, `AUTOSCROLL_EVERY`).
 - A program that marks a redraw as one (synchronized output, DEC mode 2026, which Claude Code and
-  Codex wrap every draw in) calls `on_render_hold` with true as it starts and false as it ends (or
+  Codex wrap every draw in) calls the `OnRenderHold` effect with true as it starts and false as it ends (or
   on a reset or a resize); a renderer keeps the last finished frame meanwhile and gives up after a
   second. The server makes no frame while one's held (`vt/src/screen.rs` `held`, `HOLD_MAX`).
 - `Terminal::encode_snapshot` writes everything a terminal holds (size, palette, modes and mouse
@@ -73,7 +80,7 @@ and `cargo test -p codealong-terminals` (2026-11-28). How to take a newer revisi
   guarantee yet (Ghostty's snapshots guide, vt-1.0.0). Encoding partway through a sequence needs continuation tracking on
   (`set_continuation_max_bytes`) before the bytes that started it, so every screen has it
   (`vt/src/screen.rs` `CONTINUATION_BYTES`); the decoded terminal finishes the sequence from the next
-  bytes. Callbacks aren't in a snapshot: they're set again on the decoded terminal (`Screen::around`).
+  bytes. Effects aren't in a snapshot: they're registered again on the decoded terminal (`Screen::around`).
 - The formatter's `Vt` format writes a screen and its scrollback as escape sequences another
   terminal draws, with what `set_extras` adds (`Extras`: the modes, keyboard modes, scrolling
   region, tab stops, working directory, the cursor's place, pen and hyperlink, …; the palette,
