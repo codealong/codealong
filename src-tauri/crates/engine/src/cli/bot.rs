@@ -22,7 +22,7 @@ pub(super) enum BotCmd {
     Add(BotAddArgs),
     /// Change a bot in place: it keeps its id, its sessions and its notes. Only what's given changes; a yes-or-no option is turned off with `=no` (`--quiet=no`). Prints it.
     Edit(BotEditArgs),
-    /// Remove a bot. Its session goes on as one of your user's, and its notes stay in its folder. The schedules that wake it are removed or changed first.
+    /// Remove a bot. It's turned down while a schedule wakes the bot, naming each: remove those, or have them wake something else, first. Its session goes on as one of your user's, and its notes stay in its folder.
     Remove { bot: String },
     /// Pause a bot: the schedules that wake it are skipped until it's resumed. Your user and other sessions can still write to it.
     Pause { bot: String },
