@@ -721,6 +721,12 @@ pub struct SessionBot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub paused: bool,
+    /// What this session has kept watch over for its bot, each a project or None for All
+    /// projects: what it said of each stays under that project's word on decision models, its
+    /// watch moved or gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub watched: Vec<Option<String>>,
 }
 
 /// What a helper session works for: the session whose agent started it, or the PR it reviews.

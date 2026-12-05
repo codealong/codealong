@@ -986,6 +986,59 @@ mod tests {
         assert!(err.contains("a bot keeps watch over one thing"), "{err}");
     }
 
+    /// What a bot's session kept watch over is noted on its track as it takes a watch, moves it or
+    /// hands it to another bot, so its words of each stay under that project's word
+    /// (decisions.rs `projects_of`); and a watch that wouldn't save, named as another schedule
+    /// is, leaves the one the bot had, with its runs.
+    #[test]
+    fn what_a_bots_session_watched_stays_noted_and_a_refused_move_leaves_its_watch() {
+        let dir = crate::fixtures::scratch("orchestrate-watched");
+        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None };
+        let cfg = Config { projects: vec![project("Web"), project("Docs")], ..Config::default() };
+        let zone = crate::schedules::rule::Local;
+        let ask = |project: &str, bot: &str| super::super::orchestrate_in(&dir, super::super::Watch { project: Some(project.into()), bot: Some(bot.into()), ..Default::default() }, None, None, &cfg, 10, &zone);
+        let save = |name: &str| crate::bots::save_in(&dir, crate::bots::Bot { name: name.into(), prompt: "Look after it.".into(), ..Default::default() }, None, &cfg, 1).unwrap();
+        let (mine, theirs) = (save("Mine"), save("Theirs"));
+        // Each has a session going.
+        crate::schedules::change_runs_in(&dir, |r| {
+            for b in [&mine.id, &theirs.id] {
+                r.of.entry(b.clone()).or_default().thread = Some(format!("claude:claude:{b}"));
+            }
+        })
+        .unwrap();
+        let track = |b: &str| crate::schedules::load_runs_in(&dir).unwrap().of.get(b).cloned().unwrap_or_default();
+        ask("Web", &mine.id).unwrap();
+        assert_eq!(track(&mine.id).watched, vec![Some("Web".to_string())]);
+        // Another schedule has the name its watch over Docs would take: nothing changes.
+        crate::schedules::change_in(&dir, |f| {
+            f.schedules.push(Schedule { id: "s-x".into(), name: "Watch over Docs".into(), ..Schedule::default() });
+            Ok(())
+        })
+        .unwrap();
+        let web = crate::schedules::load_in(&dir).unwrap().schedules.iter().find(|s| s.name == "Watch over Web").unwrap().id.clone();
+        crate::schedules::change_runs_in(&dir, |r| r.of.entry(web.clone()).or_default().seen.push("s:claude:a".into())).unwrap();
+        assert!(ask("Docs", &mine.id).unwrap_err().to_string().contains("There's a schedule named Watch over Docs already"));
+        assert!(crate::schedules::load_in(&dir).unwrap().schedules.iter().any(|s| s.id == web), "the watch it had stays");
+        assert_eq!(track(&web).seen, vec!["s:claude:a".to_string()], "with its runs");
+        crate::schedules::change_in(&dir, |f| {
+            f.schedules.retain(|s| s.id != "s-x");
+            Ok(())
+        })
+        .unwrap();
+        // Moved to Docs: Web stays noted beside it.
+        ask("Docs", &mine.id).unwrap();
+        assert_eq!(track(&mine.id).watched, vec![Some("Web".to_string()), Some("Docs".to_string())]);
+        // Docs taken over by another bot: noted on both.
+        ask("Docs", &theirs.id).unwrap();
+        assert_eq!(track(&theirs.id).watched, vec![Some("Docs".to_string())]);
+        assert_eq!(track(&mine.id).watched.len(), 2);
+        // A new session of its takes over: what the old one watched goes with it, and the new one
+        // starts with none.
+        crate::schedules::change_runs_in(&dir, |r| crate::schedules::took_over(r.of.get_mut(&mine.id).unwrap(), "claude:claude:next", None, 20)).unwrap();
+        let t = track(&mine.id);
+        assert!(t.watched.is_empty() && t.was.last().is_some_and(|p| p.watched.len() == 2), "{t:?}");
+    }
+
     /// An orchestrator from before they woke a bot becomes one that does: its bot has the session
     /// it kept going, its earlier ones, its notes, its model and what it may do; its schedule wakes
     /// the bot and keeps its own runs; and once done, or done partway, it's done once.

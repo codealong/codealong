@@ -5138,7 +5138,11 @@ n: number,
 /**
  * When it took over, and when another took over from it.
  */
-from: number, to: number, ended: ScheduleEnded, };
+from: number, to: number, ended: ScheduleEnded, 
+/**
+ * What it kept watch over (`Track::watched`).
+ */
+watched: Array<string | null>, };
 
 export type SchedulePending = { lane: string, account: string, at: number, };
 
@@ -5787,7 +5791,13 @@ current?: boolean,
 /**
  * The bot is paused: the schedules that wake it are skipped.
  */
-paused?: boolean, };
+paused?: boolean, 
+/**
+ * What this session has kept watch over for its bot, each a project or None for All
+ * projects: what it said of each stays under that project's word on decision models, its
+ * watch moved or gone.
+ */
+watched?: Array<string | null>, };
 
 export type SessionInsight = { 
 /**
