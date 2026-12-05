@@ -25,10 +25,10 @@ It opens where you left it, at the size you left it, however Codealong last ende
 is gone, on the screen with the pointer. A window left in full screen comes back at the frame it
 had before. On Linux the window manager places it.
 
-**Five views** of the current project, each in a window of its own if you like (⌘⇧N): Sessions
-(grouped by project, repo or worktree if you like), PRs, Todo, Schedules (every project's), and its
-boards, each shown as Kanban or as Canvas (an experiment, off until Settings › Experimental turns
-it on: see *Boards*). The project switcher (⌘P) shows each project's key: ⌥⌘1 to ⌥⌘9 switch
+**Six views** of the current project, each in a window of its own if you like (⌘⇧N): Sessions
+(grouped by project, repo or worktree if you like), PRs, Todo, Schedules (every project's), its
+boards, each shown as Map, Kanban or Canvas, and its dashboards (two experiments, off until
+Settings › Experimental turns them on: see *Boards* and *Dashboards*). The project switcher (⌘P) shows each project's key: ⌥⌘1 to ⌥⌘9 switch
 projects, ⌥⌘0 shows them all. A project whose repos belong to one GitHub organization shows that
 organization's avatar in the switcher button and dropdown, the quick panel's project button and
 menu, and the All projects badges (fetched through `gh api users/<owner>`, cached locally for a
@@ -44,8 +44,8 @@ waiting window and a session kept on the desktop say it always, and the peek as 
 does. Add project… at its foot opens Settings › Projects with a new project's form, and Edit
 projects… the list. ⇧⌘S,
 ⇧⌘P, ⇧⌘T, ⇧⌘L, ⇧⌘K and ⇧⌘B go straight to Sessions, PRs, Todo, Schedules (L for later), and the
-board as Kanban and as Canvas (B for board: ⇧⌘C is often a clipboard manager's), from a text field
-too. In the windows that float (the notch's session, the quick panel, the waiting window, the
+board as Kanban and as its Map or Canvas, whichever showed last (B for board: ⇧⌘C is often a
+clipboard manager's), from a text field too. In the windows that float (the notch's session, the quick panel, the waiting window, the
 peek and a session kept on the desktop) they bring Codealong's window forward on that view, putting
 the notch's session, the quick panel and the peek away as Open in main window does. A view in the
 sidebar shows its keys while you point at it (the folded rail says them; the Board's are those of
@@ -56,13 +56,13 @@ what's pinned, and a worktree's heading in Sessions grouped by worktree. ⌘F fi
 the view's list (*Find in the list*), which `/` opens too. ⌘K, or the box in the middle of the
 title bar, opens the quick panel, to find a session, a todo or a PR anywhere or to start one.
 The two icons at the title bar's right end are New session (+, ⌘N) and Improve Codealong (the
-bulb). ⌃- goes back to the session you were looking at before and ⌃⇧- forward
-again, as in
-VS Code, from any view or text field; the two arrows beside the sidebar's toggle do the same and say
-where they go. ⌃` opens a new terminal in the folder of what's shown, as VS Code opens its terminal,
+bulb). ⌃- goes back to the session you were looking at before and ⌃⇧- forward again, as in VS
+Code, from any view or text field, and through the boards you showed, each in the layout it had
+(Map, Kanban or Canvas) with the session selected on it; the two arrows beside the sidebar's
+toggle do the same and say where they go. ⌃` opens a new terminal in the folder of what's shown, as VS Code opens its terminal,
 from any view or text field and in every window that shows a session: the session's own folder, else
 the selected worktree's, or the worktree of the todo or PR selected. A session counts once its
-conversation has shown for a second, so the ones passed over on the way down a list aren't stops,
+conversation has shown for a second (a board, a quarter of a second), so the ones passed over on the way down a list aren't stops,
 and each window keeps its own history across launches. One you mark done or archive is still a
 stop: ⌃- right after ⇧⌘E brings back the one you just finished (in the main window, in the
 Archived fold). A session's or worktree's actions have letters (`p` pin, `a` archive, `r` rename,
@@ -112,7 +112,9 @@ chips at the line's end, the last of them giving way first, then the title.
 
 ### Sessions
 
-Every session, under headings as the other views have them. Pinned ones come first in your order
+Every session, under headings as the other views have them, once it has something in it: an agent
+just opened in a terminal and still at its start screen joins the list with its first prompt, so
+it's never an empty card or Your turn. Pinned ones come first in your order
 (drag or ⌃⌘↑ ⌃⌘↓). Drag any session up among them to pin it there,
 and a pinned one down to the rest to unpin it. View, in the bar over the list, has its four
 settings: Sort, Group (see [Grouped by project, repo or worktree](#grouped-by-project-repo-or-worktree)), Started
@@ -131,7 +133,10 @@ worktree's own name says nothing, and under a repo's heading a row names only a 
 or one on another Mac. A working session's age is how long its turn has gone on. A snoozed session's row says how long until it's
 back, and a quiet one's says Quiet. Here letters alone do nothing, so a word typed on the list by
 mistake doesn't pin, archive or rename: the keys are the chords, and they work from the panel's box
-too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading (Bots or Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (Bots or Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Archived starts folded. Day headings in Started sort are plain dividers and don't fold. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
+too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading (Bots or Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (Bots or Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Archived starts folded.
+Archived reads none of its sessions until it's opened or the list searched (its heading counts them
+all, your other Macs' too); then it loads them 50 at a time, this Mac's and the others' together,
+with Show more at its foot for the next, and Retry where a read failed. Day headings in Started sort are plain dividers and don't fold. Searching temporarily opens folded active sections so matches aren't hidden, and jumping to a session or worktree opens its section.
 
 #### Grouped by project, repo or worktree
 
@@ -200,13 +205,17 @@ chats.
 
 Archive a session with ⌃⌘A (`a` elsewhere) or its right-click menu; Codex threads are archived in
 Codex itself, except one the Codex app or a terminal has open, which Codex archives only from
-there: that one is archived in Codealong only, still listed in Codex, and Mark as done says so. A message you send an archived session, or a resume, takes it out of the archive as
+there: that one is archived in Codealong only, still listed in Codex, and Mark as done says so. An Aside Browser session is archived in Aside too; Aside has no way to
+take one back out, so a session archived there is unarchived in Aside itself. A message you send an archived session, or a resume, takes it out of the archive as
 it goes (a Codex thread out of Codex's too, since Codex resumes no archived thread); an agent's
 message through the `codealong` command leaves it there. Close terminal, in the right-click menu of a session running in a Ghostty, iTerm2,
 Terminal or Rex tab, closes that tab whatever the session is doing, and End background job stops a Claude
-Code background job; either way its conversation is kept and resumes. Mark as done (⇧⌘E, or Done on
-the strip) is for a session you're finished with: it closes the session's terminal or ends its
-background job, as Close does, and marks it seen and archives it, so it leaves every list but
+Code background job; either way its conversation is kept and resumes. Archiving a session
+Codealong runs itself closes its agent's process for it, once a turn under way ends (a Codex one's
+stays, as its adapter can't close one session alone); a message to it, or taking it out of the
+archive, starts it again. Mark as done (⇧⌘E, or Done on the strip) is for a session you're finished
+with: it closes the session's terminal, ends its background job or closes its agent where Codealong
+runs it, as Close does, and marks it seen and archives it, so it leaves every list but
 Archived. It stays listed on the PRs it worked on (see *PRs*), and wherever an archived session
 shows, its status glyph is an archive box, unless it's still at work, waiting on you or failed. It closes nothing that would take more than the session with it: a terminal that shows
 other sessions too stays open, and a session in the Claude or Codex app is only archived, since the
@@ -420,8 +429,8 @@ every other eligible account with all of its models below: picking any model und
 opens a quick confirmation modal briefly explaining how moving across accounts works (the whole
 conversation carried over between Claude Code accounts, or a handoff brief and the full transcript
 in a file for another agent), with a **Keep original open** toggle to leave the original session
-running. Clicking **Move…** on a Limit, Cut-off, or API error banner opens the same confirmation
-modal.
+running. **Move…** on a Limit, Cut off or API error card above the reply box opens the same
+confirmation.
 
 A move between Claude Code accounts carries the conversation over whole: Claude Code's own copy of
 it goes on under the other account, carrying the session's title with `--name` so Claude Code
@@ -442,10 +451,13 @@ withdrawn, as Stop does, rather than left open in the archived session; the copy
 never ran, and asks for it again if it still needs it, where you answer it. A session whose turn
 ended on a reply that asks you something waits on no call: a last call with no result says *No
 result* there, not *Waiting for you*, and what you send starts its next turn.
-The copy is a session of its own, with a new ID, and takes the session's place on its todos, among
-the pinned sessions, on its card on the desktop, in its kept window, on its terminals, on its
-schedules (including when the target harness assigns its ID only after launching) and as the
-session its helpers work for (*Helpers*). A session another one's agent started stays that one's
+The copy is a session of its own, with a new ID, and takes the session's place, all at once: on its
+todos, among the pinned sessions (with its labels, and quiet or snoozed as it was), on its card on
+the desktop and its cards on your boards, in its kept window, on its terminals, its side
+conversations and its schedules (including when the target harness assigns its ID only after
+launching), as the session its helpers work for (*Helpers*), and for the messages held for it (*Where
+a session came from*). Another agent's held message is dropped instead, with a notice, when the copy
+skips permission prompts and the session didn't. A session another one's agent started stays that one's
 start, whichever of the two moved: listed under it where Started sessions says so, Started by it in
 its panel, and resumed for its messages as before. Moved from
 its panel in Sessions, the panel stays on it while it moves and then shows the copy, selected in the
@@ -461,12 +473,17 @@ goes on as itself, and can be moved or handed off again. For a move into a termi
 job, Claude Code writes nothing of the copy until you send it something, so until then it shows the conversation it
 was moved with; its terminal closed before then, it stays on the board, stopped, and opening it or
 sending it a message makes it again from that conversation. A move is noted before the copy starts,
-and a terminal that doesn't open leaves the session where it was. A turn it's taking is stopped
-first, unless the original is kept open, which goes on with it, so the copy goes on from where it
+and a terminal that doesn't open leaves the session where it was. A move to another agent leaves the
+original as it was until the copy shows on the board, and puts nothing away when it never shows (its
+agent didn't start, say); one a restart of Codealong cuts short finishes once it's back. Moved, the
+session stays archived, even when something late is written to its old record. A turn it's
+taking is stopped first, unless the original is kept open, which goes on with it, so the copy goes on from where it
 was interrupted; a command its last turn left running in
 the background stays behind. A message sent to the old session afterwards, from a window or another
 agent's `codealong session send`, is turned away with the copy named (unless it was handed off with
-**Keep original open**), and `codealong session show` says where it moved. From the command
+**Keep original open**), and `codealong session show` says where it moved. One from the session's
+own helpers or side conversations, or from Codealong (a PR's news, a review handed back), goes on to
+the copy instead, an agent's with a note naming the copy to use from then on. From the command
 line, `codealong session handoff <key> --to <account>` or `--mcp <service>` hands off a session (`--keep`, `--model`,
 `--effort`, `--in`, `--dry-run`); `--mcp` picks the best non-exhausted account reaching that MCP
 server or connector within the session's boundary group. An agent's command moves only its own
@@ -474,15 +491,25 @@ session (`me`), hands another off only with `--keep`, and leaves moving one to C
 Moving `me` without `--keep` waits until the current turn finishes so the agent's reply isn't cut
 off: by default (`[sessions] agent_move = "ask"`, Settings › Automation), or whenever moving would
 escalate permissions (from a session that asks to an account that skips permission prompts),
-Codealong asks you to confirm in the session before moving; with `[sessions] agent_move = "move"`
-and no permission escalation, it moves once the turn ends and continues on the prompt the agent
-gave. The first reply there reads the conversation again, since the old
+Codealong asks you to confirm in the session before moving: it waits on you as a call to allow does,
+saying where it would go and how (the conversation carried over, or a handoff brief), in red when
+that account skips permission prompts, with **Move** (⌘⏎) and **Deny** (⌘⌫), and what you write in
+its box instead goes to the agent. With `[sessions] agent_move = "move"` and no permission
+escalation, it moves once the turn ends and continues on the prompt the agent gave. `--to` an
+account at its usage limit is turned down, saying when it resets. The first reply there reads the conversation again, since the old
 account's prompt cache doesn't carry over.
 
 #### Usage limits
 
+Why a session's last turn stopped, where that's for you to see to, shows in a card just above its
+reply box, in its panel and on its card in the notch, the peek, a kept window and the waiting
+window: a usage limit, a turn cut off partway, a signed-out account or an API error (below). It says
+what happened and when, what the agent's harness said (in a box you can copy from), what Codealong
+will do about it, and the buttons for what you can. Where its account is at its usage limit as
+well, the card says so too, with Move… as its first choice.
+
 A session whose turn its account's usage limit stopped says so (Limit, with which limit and when it
-lifts, from what Claude Code or Antigravity wrote). Its panel offers to move it to an account with
+lifts, from what Claude Code or Antigravity wrote). Its card offers to move it to an account with
 room: another account of its own harness first, chosen as Auto chooses, that isn't near a limit by
 its meters and whose own sessions weren't refused since they last got through (a spend limit shows
 on no meter), or a signed-in account of another provider as a one-click handoff suggestion when no
@@ -514,7 +541,8 @@ Codealong's windows aren't held back, nor is a limit that says no time to lift (
 limit).
 
 A session still stopped at its limit, and still open where it stopped, is told to carry on a few
-minutes after the limit lifts, and its Limit says so. One Codealong runs itself stays open until you
+minutes after the limit lifts, and its Limit says so; one moved to another account since isn't, as
+its copy goes on there. One Codealong runs itself stays open until you
 archive it, however often Codealong restarts meanwhile; one in a terminal you closed, or a
 background job that ended, is left for you. Claude Code may carry on by itself first (its
 own Continue automatically at usage limit, 30 to 90 seconds after); then Codealong leaves it be. A
@@ -547,10 +575,11 @@ refused connection (ECONNREFUSED, "a firewall or proxy may be blocking it") coun
 comes right by itself. Codealong tells it to carry on once the API can be reached again, once for
 each time, and leaves it for you (with a notice) when it loses the connection again straight after
 a few times running; `[sessions] continue_after_network_error = false` (Settings › Automation)
-turns that off. Any other error that ends an Antigravity turn shows as one (Error), in its own
-words, until you've seen it.
+turns that off. Any other error that ends an Antigravity or a Codex turn shows as one (Error), in
+its own words, until you've seen it; a Codex turn's error shows in its conversation where the reply
+would be.
 
-Any API error that ended a turn, a lost connection's included, shows in the session's panel in its
+Any API error that ended a turn, a lost connection's included, shows in its card above the box in its
 harness's words ("529 Overloaded…", "No response from API…"), with **Try again** beside it, and a
 Claude Code session whose turn ended on one that isn't a lost connection says API error in the
 lists. Try again sends the session a message of yours saying its last turn ended on an API error
@@ -563,8 +592,8 @@ it held gets none, since trying again doesn't mend it.
 #### Signed out
 
 A Claude Code session whose turn ended because its account's sign-in was turned down ("OAuth token
-revoked · Please run /login", "Login expired…") says Signed out in the lists, and its panel says so
-in Claude Code's words, with **Sign in** beside it. Most often nothing needs doing: Claude Code's
+revoked · Please run /login", "Login expired…") says Signed out in the lists, and its card above the
+box says so in Claude Code's words, with **Sign in**. Most often nothing needs doing: Claude Code's
 background service failed to renew the sign-in while another of its processes renewed it, and the
 turn was refused in the moment between. Codealong reads each account's usage every couple of
 minutes with its sign-in, and once a read since the turn ended goes through, it tells the session
@@ -588,12 +617,19 @@ cloud provider's credentials (Bedrock, Vertex, Foundry) and a gateway that turne
 which show as before. A helper stopped on its sign-in waits on you as far as the session that
 started it hears (`codealong session wait` says so too), rather than having finished.
 
+Cursor's `cursor-agent` can switch itself to Grok Build (`agent-host`) as it updates, which
+Codealong can't run or read yet. Until it's back, the account shows as not signed in, a notice on
+the board says what happened and the command that switches it back (`cursor-agent update
+--channel cursor`, run as the notice writes it), and Codealong starts no Cursor session, resumes
+none in a terminal and holds Cursor's automatic reviews, which run once it's back. Setting a
+`command` for the account in config.toml, to a `cursor-agent` that still runs, does as well.
+
 #### Cut off
 
 A Claude Code, Codex, or Codealong-hosted session whose turn stopped partway because what ran it ended (its terminal
 closed or quit, Codealong or the Mac restarted, it was killed) says so (Cut off), and waits on you until you've
 seen it; a session that had finished its turn when that happened lost nothing, and is just stopped.
-Its panel has Carry on, and Move… where it can move to another account or agent, as a session at its usage
+Its card above the box has Carry on, and Move… where it can move to another account or agent, as a session at its usage
 limit has. For a session Codealong runs itself, Carry on continues it in Codealong on the device
 that hosts it (regardless of the account's last resume place); for any other, Carry on resumes it
 where its account's sessions last went on from here, else in Codealong (or a terminal where In
@@ -647,6 +683,21 @@ card: a terminal session in a new terminal there, a background job as a job ther
 it is now, and coming from a chat it can still read the chat's folder. Claude Code copies a
 background job that has been one before into a new job rather than move it, and the copy takes its
 place as a move to another account's does.
+
+#### Run in another place
+
+A session running here in a terminal, as a background job or in Codealong itself can go on in any
+other place its account can resume a session in, as itself, with its conversation and its ID: Run
+in, in its right-click menu, lists those places, and so does the place chip at the left of its
+box's foot (*Replying*), each saying what picking it does (*Closes it there and runs it in
+Codealong*, *Moves it to a new terminal tab*). Codealong closes it where it runs (its tab, its
+background job, or its agent in Codealong) and resumes it in the place picked, which is where its
+account's sessions go on from next. It moves between turns: while a turn runs, or it waits on your
+answer, the places are dimmed, saying it can move once its turn ends (or once you've answered it),
+and Stop ends a turn sooner. A session in the Claude or Codex app, one in a terminal Codealong can't
+close or that shows another session too, and one on another Mac don't move this way. A command or
+agents it left running in the background stay behind, and what Codealong says after the move
+names them, for you to ask it to start them again.
 
 #### Side conversations
 
@@ -717,12 +768,12 @@ as what you send is: a Claude Code session that skips permission prompts doesn't
 Codealong believes it's the side conversation's only from that copy: each copy is given a secret of
 its own, which the command hands on, and a message without it is any agent's. A Claude Code copy
 may run that one command in any permission mode; a Codex copy only where its thread's sandbox lets
-its commands reach Codealong. If the session is waiting on an open question that was already open
-when you asked on the side — and that accepts free-text answers (not a tool approval, plan, exit or
-harness dialog, or choices-only prompt) — the side conversation's message resolves that question
-directly instead of waiting in the outbox. On any other prompt, or if a new prompt arrived
-meanwhile, it is held until you answer (Messages held for a session that waits on you, below), and
-a session that isn't running isn't resumed for it.
+its commands reach Codealong. Where the session waits on a question it asked you, one already up
+when you asked on the side that takes an answer in your own words (not a call to allow, a plan, a
+dialog, or a form that takes only its choices), the side conversation's message answers that
+question. On anything else it waits on, or a question it asked since, the message is held until
+you've answered (Messages held for a session that waits on you, below), and a session that isn't
+running isn't resumed for it.
 
 Once a side conversation has answered all it was asked (or its copy stopped before it could), its
 session waits on you as it does for a finished turn. One whose turn you'd seen is Your turn from
@@ -803,7 +854,10 @@ open PR it's on, a chip names that one (*Todo owner:*, *#12 owner:*, one chip fo
 away, and its own todo's chip says *Owner* when it's the primary one among several. Below is its whole conversation, read from the session's own record
 (Claude Code's transcript, Codex's rollout, OpenCode's database): your prompts and the agent's
 replies, their Markdown drawn (a prompt keeps its line breaks and indentation as you typed them,
-and a glob written without backticks, `apps/*` or `*.ts`, isn't read as italics), and every tool call, which opens to its input and output; runs of calls fold into one
+and a glob written without backticks, `apps/*` or `*.ts`, isn't read as italics; LaTeX between
+`$…$`, `$$…$$`, `\(…\)` or `\[…\]` is drawn as math, there and wherever else Codealong draws
+Markdown, while dollar amounts and shell variables (`$5 to $10`, `$HOME`, `${name}`) stay as
+they are and a formula it can't draw shows as typed), and every tool call, which opens to its input and output; runs of calls fold into one
 line, and a finished turn's into one more (*Finished turns*). When it was shows under the last message of a run, not each one, at the right under yours and
 the left under the agent's: your prompt,
 then the agent's reply, whose earlier messages between its calls go without; a run ends where the
@@ -926,7 +980,9 @@ between them into one line above its final reply, saying how long it worked and 
 folds it again. The turn under way stays open, and so does a finished turn with a call that failed;
 a question asked of you, an artifact published and a file sent stay in view in any turn. Compact
 folds each run of two or more calls into a line saying what they did, leaving the replies between
-them in view and a failed call on a line of its own. Detailed shows each call on its own line,
+them in view and a failed call on a line of its own. In all but Detailed, a last call left
+without its result when its turn ended on a question for you stays out of its run's line too, on a
+line of its own saying No result. Detailed shows each call on its own line,
 folding runs of three or more with the latest in view. Zen shows only your prompts and each turn's
 final reply, with approvals, questions, errors, artifacts and sent files. ⌘F finds what's folded or
 hidden and opens it while it matches. The notch, the peek, a kept session and the waiting window
@@ -999,9 +1055,11 @@ reply (`bash`, `sh`, `zsh`…) or a command the agent ran has Run beside it: tha
 without their comments in a terminal under the session, or a new tab of your terminal app, where
 the session works or where the command ran, as `!` in the session's box does (*Replying*), and once they end the session is told the folder they ran in and what they
 printed, whatever its harness: an agent that writes a command for you to run wants what it prints
-(a sign-in, a script it can't run itself). In Codealong's own terminal, consecutive Run clicks and
-`!` commands reuse one persistent login shell per session so `cd` and shell variables carry across
-steps (⌥-click Run to open a fresh tab in the session's worktree instead). In an external terminal
+(a sign-in, a script it can't run itself). In Codealong's own terminal, Run after Run, and `!` after
+`!`, go to one shell of the session's, a tab in its drawer, so a `cd` or a variable set in one step
+holds in the next: Run's tooltip names the folder that shell is in, and ⌥-click runs it in a new tab
+in the session's worktree instead (a command the agent ran in another folder gets a new tab there).
+In an external terminal
 app they run as a command in your terminal does (*Commands in your terminal*): in a fresh login
 shell, the tab closing by itself a while after they end unless you press Return there for a shell.
 A block with no language counts as shell when each of its lines
@@ -1043,21 +1101,18 @@ until the board shows the turn it started, or where that turn went since, so its
 back to *Needs you* while the record has your message and the board doesn't yet. One its harness holds until the turn that's running ends says Queued until
 this turn ends for as long as it waits: Antigravity's command line queues what's typed while it works
 (its `Queued Messages` setting, Queue by default), and its record has the message only once the turn
-is over. For a session Codealong runs itself over ACP (Claude Code, Codex, OpenCode or Antigravity
-In Codealong), Codealong's server holds queued follow-up prompts and persists them in
-`hosted.json` across restarts and handovers, sending them once the current turn ends
-(after any queued model or effort switch). Prompts you send jump ahead of automated Codealong
-and agent messages while staying in order among themselves (one per turn); a newer own-PR review
-replaces an older queued review for the same PR, and consecutive Codealong messages coalesce into
-one turn when drained. They show at the end of the thread after the running turn
-saying Queued until this turn ends, with Edit and Remove, plus Send now (the bolt) where the
-session's ACP adapter supports safe mid-turn steering (Claude Code and Antigravity In Codealong,
-which steer just that message into the running turn while leaving any others queued; adapters
-without safe mid-turn steering, such as Codex In Codealong, hold queued messages until the turn
-ends). If the running turn is stopped or ends in an error (including a refusal
-or hitting the token limit), Codealong doesn't auto-send what waited behind it; instead it returns
-unsent user prompts to the session's reply box once you open it, and keeps them in `hosted.json`
-even if an automatic follow-up (such as Carry on after a restart) runs before then. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
+is over. A session Codealong runs itself (In Codealong, whatever its agent) holds what's sent while a turn
+runs in Codealong: each message waits at the end of the conversation, after the turn, saying Queued
+until this turn ends, with Edit and Remove, and goes once the turn ends (after a model or effort
+you picked meanwhile takes effect), a turn each. They're kept across restarts and updates. Yours go
+ahead of Codealong's own messages and other agents', in the order you sent them; a newer automatic
+review of a PR takes the place of an older one still waiting, and Codealong's messages waiting one
+after another go in one turn together, each still its own line to edit or remove. In a Claude Code
+or Antigravity session it runs, each has Send now (the bolt) too, which puts just that one into the
+running turn and leaves the rest waiting; a Codex or OpenCode session's wait for the turn to end.
+When the turn is stopped, or ends on an error (a refusal, the token limit), nothing that waited is
+sent: your messages go back into the session's box, after what's written there, the next time it
+shows, and Codealong's and other agents' are dropped. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
 thread, after the turn that's running, whoever queued it: from Codealong, from the Codex app's own
 box, or from another device, and still there after Codealong restarts. While the turn could take it
 sooner, each queued message has Send now (the bolt) beside Queued until this turn ends, as Steer beside one in
@@ -1083,10 +1138,9 @@ Between them, Edit (the pencil) takes a queued message out as Remove does and pu
 box below, after anything written there, with whatever it was sent with. It comes out as you start,
 since the turn could take it in before you'd finished: it can't go while you change it, and if the
 turn ends meanwhile it just waits in the box. Send it from there and it goes as any message does,
-queued after what's still held if the turn is running (for sessions Codealong runs itself, prompts
-you send jump ahead of automated Codealong and agent messages while staying in order among
-themselves, a newer own-PR review replaces an older queued review for the same PR, and consecutive
-Codealong messages share one turn when drained). One the turn took first stays sent, with
+queued after what's still held if the turn is running (in a session Codealong runs, after your
+other messages but ahead of Codealong's and other agents', above). One the turn took first stays
+sent, with
 Put in the box to write it again. A message with a paste or an image you sent from somewhere else
 can't be edited here, since Codealong has only their names: its pencil is faint, and the terminal or
 the Codex app has it. The pencil is faint too while a side conversation has the box.
@@ -1098,8 +1152,11 @@ went in.
 
 At the left of the box's foot, under where you write, are the mode a running session is in and
 where it runs (Ghostty, Background, the Codex app, Codealong), or for one that isn't running where
-a send goes on with it. At the right are a small pie for its context window, one chip that says
-its account (its harness on hover), the model it's on and its effort, and the send button. The mode
+a send goes on with it. Where its account offers more than one place, that's a chip whose menu
+lists them: a pick moves a running session there (*Run in another place*), and sends one that isn't
+running on there (*Sessions that aren't running*). At the right are a small pie for its context
+window, for a session on another Mac that Mac's badge (its colored square and name), one chip that
+says its account (its harness on hover), the model it's on and its effort, and the send button. The mode
 is how much it does without asking you, in its harness's own words, with what
 that means on hover (and in the header's Details): Claude Code's Manual, Plan, Accept edits, Auto,
 Don't Ask or Bypass (a terminal session's from its transcript, where a switch shows
@@ -1224,6 +1281,10 @@ The Claude app asks some approvals itself, inside a call Claude Code is still ma
 browser's, before it opens a site or reads one on a private network, and computer use's. Codealong
 reads them from the app's log, so the session shows *Needs approval* with what the app asks (the
 browser's tool and the site), not *Stuck*, and Open in Claude app takes you there to answer it.
+
+Aside Browser's sessions ask in Aside: what its guard holds for you to allow shows as *Needs
+approval* and a question its agent asks as *Asks you*, each with what it asks, and **Answer in
+Aside** takes you to the session's tab there to answer it.
 Questions a Claude Code session asks you
 (its `AskUserQuestion`) show the same way through the plugin, one at a time under a strip of their
 headers, each with its choices listed as Claude Code lists them, what each says about itself under it,
@@ -1289,7 +1350,9 @@ message; Decline answers each with nothing, which lets an agent waiting on you g
 you write instead are your answer. Elsewhere they show for you to read, and are answered in
 Codex's terminal or app. Your answers show in the conversation as yours, each under its question.
 Another session's message that a Claude Code session holds for
-you to allow (it skips permission prompts and the sender didn't say it does too) shows the same way,
+you to allow (it skips permission prompts and the sender didn't say it does too: a Claude Code
+session in Bypass, an Antigravity session that always proceeds and a Codex thread with full access
+say so) shows the same way,
 all of it when Codealong sent it (without the line its byline says to the agent, and with its sender
 named as a link to that session), with Deliver and Deny, pressed in its Ghostty, iTerm2, Rex, Codealong or tmux tab
 or typed into its background job; with several held, it opens where it runs, which shows them one at
@@ -1340,12 +1403,13 @@ amber "Esc again stops its turn", and only a second within two seconds stops it.
 or leaving the box takes that back, and with no turn to stop, Escape leaves the box as it does
 everywhere else. While a turn runs, ⏎ sends
 as the session's own box would (Claude Code takes it in once its current step ends, the Codex app
-into the turn, or queued to start once it ends when Codex is set to queue follow-ups, and OpenCode
-after the turn), and Send now (the bolt beside Send, or ⌃⏎ as in Claude Code) sends it
+into the turn, or queued to start once it ends when Codex is set to queue follow-ups, OpenCode
+after the turn, Aside Browser once the step it's on ends, and a session Codealong runs once the
+turn ends), and Send now (the bolt beside Send, or ⌃⏎ as in Claude Code) sends it
 into the turn at once where the session can take it so: Claude Code's send now in its terminal or
 background job, which moves a running command to the background so the agent reads it straight away,
-hosted Codealong sessions whose ACP adapter supports safe mid-turn steering (Claude Code and Antigravity In Codealong, where Send now on a queued message steers just that message into the running turn while leaving any others queued),
-and Codex's, OpenCode's, and Aside's steer (`aside session steer`; regular ⏎ queues via `aside session queue` after the current step, or resumes an idle session via `aside session resume`). A message the Codex app or Codealong already holds in its queue has a Send now
+a Claude Code or Antigravity session Codealong runs, and Codex's, OpenCode's and Aside Browser's
+steer. A message the Codex app or Codealong already holds in its queue has a Send now
 of its own in the conversation (above). A stuck session takes a message too, as its own terminal would:
 one stuck mid-turn once the step it's stuck on ends, as its placeholder says (no Send now there),
 and one whose turn ended on a command left running, such as a sign-in, as its next prompt.
@@ -1383,8 +1447,8 @@ buttons, cut short where they leave it too little room, with all of it under the
 box has to say is in the box: *What the box says*). With nothing else to say it says how many wait
 on you after the session shown and which is next (*2 more waiting · next: Release notes*), so where
 Next goes reads without pointing at it. It has what's commonly done to a session as
-buttons that say their keys: Seen (⌘E), Done (⇧⌘E), Snooze (⇧⌘H auto-snoozes right away with its
-picked hint on the button, and its ▾ menu holds ⌃⌘1 to ⌃⌘7: 15
+buttons that say their keys: Seen (⌘E), Done (⇧⌘E), Snooze (a split button: its face, *Snooze · 30m* say,
+or ⇧⌘H, is Auto Snooze (*Snooze*, below), and its ▾ has ⌃⌘1 to ⌃⌘7: 15
 minutes, 30 minutes, 1 hour, 3 hours, 5 PM, the next morning, the next week), Close (⌃⌘W, which closes its terminal, or ends a
 background job where the session is one; the conversation stays, to go on with later), Archive (⌃⌘A)
 and Next (⌘]). One that doesn't apply to the session shown is dimmed in its place. Ahead of them,
@@ -1709,12 +1773,16 @@ reviews off for a repo in its own table (`[repos."github.com/owner/name"]`, belo
 The reviewer is handed the PR and its whole diff as files, each line of the diff numbered by
 its place in the file's new version (so it never stops on a permission prompt to ask `gh`, and can
 name its lines). What it's told to do is `[reviews] prompt`, which Settings shows to edit, filled
-with Codealong's own instructions until you change it. Those ask for bugs, security and data risks,
-missing tests and anything that doesn't do what the PR says, and for where the changes don't fit
-the code around them in a way that will cost whoever works on it next: put somewhere the codebase
-doesn't keep that kind of thing, unlike the way it does things or what the repo's written rules (a
-CLAUDE.md, AGENTS.md or contributing guide) ask for, a second copy of something it has, more than
-the change needs; differences of taste no rule settles are left out. Yours says what to look for and how,
+with Codealong's own instructions until you change it. Those ask only for what should hold up the
+merge, the five that matter most at most: bugs, security and data risks, what doesn't do what the PR
+says, missing tests for what it changes, and clear breaks of the repo's written rules (a CLAUDE.md,
+AGENTS.md or contributing guide) or of how its code is laid out (something in the wrong place, a
+second way of doing what it does already, a file split off only to dodge a length limit). They keep
+it in proportion: no changes asked of scripts, test harnesses or internal docs whose main path
+works, nor locks, saved state or scaffolding against a race or corner case that would cost more than
+it risks; such points go as a comment (`Verdict: comment`), not a request for changes. A security
+hole, or data lost or corrupted, holds up the merge whatever its fix costs. Differences of taste and
+praise are left out. Yours says what to look for and how,
 and, if you like,
 to start subagents of its own (in Claude Code, ask for the Task tool and name each one's model) and
 combine what they find. Either way Codealong tells it which PR, where it's written out, to change
@@ -1743,7 +1811,13 @@ Before a review goes anywhere, another agent checks it: Settings › Automation 
 before posting or handing back (`[reviews] verify`, on unless turned off) has a read-only agent try
 each finding against the diff and the code around it and drop what doesn't hold up (false positives,
 cases handled elsewhere, complaints about code the PR didn't change, duplicates, matters of taste no
-rule backs), for reviews of your PRs and of others' alike. It runs on `[reviews] verify_account` (an
+rule backs) and what isn't worth holding up a merge for (a slip three or more unusual steps away, a
+script or internal doc with no security or data risk whose main path works, hardening out of
+proportion to a race or corner case), keeping the five findings that matter most at most. A security
+hole, or data lost or corrupted, is never dropped for what its fix costs. It holds the review to the
+repo team's review rules too (*Settings for one repo, and its team's*), and on new commits keeps a
+request for changes only for an earlier finding that isn't fixed or a real regression they bring.
+It checks reviews of your PRs and of others' alike. It runs on `[reviews] verify_account` (an
 account or routing group) and `verify_model`, else on a quick account that can run it; with none,
 or when it fails or takes too long, the review goes as the reviewer wrote it.
 
@@ -1757,17 +1831,22 @@ the review in the session. Never a submitted review, which would settle the requ
 goes on GitHub ends with a small line naming the commit it read and the agent it was reviewed with,
 as `Reviewed 5db6167 with Codex · posted via Codealong`. When new commits come in while the
 PR still waits on you, the same session reviews it again once the branch has held still five
-minutes, told what changed since and asked what of its findings is fixed (a session that isn't
-running goes on where `[reviews] start` lets it, else a new one starts, and one that still runs
-but can't be handed the new commits, such as one waiting at what its harness asks before it
-starts, is closed). A review whose turn ends after new commits came in is posted all the same,
+minutes, told what changed since and asked what of its findings is fixed, and to ask for changes
+again only for one that isn't or for a real regression the new commits bring, not for rarer
+variants of what a fix already handles (a session that isn't running goes on where `[reviews]
+start` lets it, else a new one starts, and one that still runs but can't be handed the new commits,
+such as one waiting at what its harness asks before it starts, is closed). Commits that only rebase
+the branch, its diff as it was at the last reviewed commit, aren't reviewed again: the round says
+*Skipped: the diff didn't change since the last reviewed commit (rebase only)*, and Review with…
+still reviews it. A review whose turn ends after new commits came in is posted all the same,
 opening with which commit it's of and that the PR has moved on since, so its author hears what it
 found without waiting for the branch to hold still and another round; it's never submitted as
 yours, the next round reads only the commits since, and in a draft its comments on lines go into
 its text, each under a link to its line at that commit. A round makes way for the next only when
 its reviewer is neither at work nor done by then (stopped on an error, waiting on you to allow
 something, a turn it never took). Nobody marks a review's session done, so Codealong does: once its PR is merged
-or closed, it's marked done as Mark as done does (ended where it runs, and archived), and so is one
+or closed, it's marked done as Mark as done does (ended where it runs, and archived; the worktree it
+read the PR in is the PR's, and stays), and so is one
 whose PR the board no longer lists (a repo whose PRs aren't read hears only of those waiting on your
 review) once it has sat unused six hours; while the PR is open, one that has sat unused six hours
 with no round of the PR under way or due is ended, for the next round to go on with. One a new
@@ -1898,8 +1977,9 @@ on GitHub: the review is kept in Codealong, in the PR's Reviews tab, its comment
 code around them. With `[reviews.own] send` (on unless turned off), the PR's primary session
 is sent a message once it runs here and doesn't wait on you to answer something: which agent
 reviewed which commit, that its review is in a file it reads (kept as an attachment, so another
-agent's words never reach it typed in as yours), to fix what holds up and say what it leaves, and
-that it isn't asked to merge. Before it goes, its findings are checked (see *Automatic reviews*). A
+agent's words never reach it typed in as yours), to fix the concrete defects that hold up, to push
+back or ask you rather than add state or scaffolding out of proportion to a finding, and to say which
+it leaves and why, and that it isn't asked to merge. Before it goes, its findings are checked (see *Automatic reviews*). A
 review that found nothing to raise isn't sent. Nor is one that only leaves comments (`Verdict:
 comment`), unless Hand back comment-only reviews too (`[reviews.own] send_comments`) is on; it stays
 in the Reviews tab to send by hand. Nor is a review of a commit the PR has moved on from: the next
@@ -1907,16 +1987,19 @@ round's is. With Triage updates with a helper first on (see *Nudging a PR's prim
 read-only side conversation of the session first checks the review's findings against the branch
 and what the session already decided, and the session gets only what holds up, or nothing. A PR of
 yours is reviewed by itself two rounds at most (`[reviews.own] max_rounds`, `0` for no limit, in
-config.toml only), and the same limit caps consecutive automatic handbacks across pull requests in
-one session for a repo until a clean approval resets the streak — paused reviews stay kept in the
-Reviews tab for you to send by hand. Pure rebases whose diff didn't change skip re-review without
-consuming a round; Review with… still reviews it, and isn't counted. The Reviews
+config.toml only), and the same number caps the reviews handed back by themselves to one session in
+a row across a repo's pull requests (over the last two days), so review-fix pull requests don't
+chain on without end; a review of one of its PRs that approves starts the count again. A review held
+back so stays in the Reviews tab, saying *Automatic handback paused after 2 consecutive review
+handbacks in this session*, for you to send by hand. A PR only rebased isn't reviewed again (see
+*Automatic reviews*) and spends no round; Review with… still reviews it, and isn't counted. The Reviews
 tab says where each review went or why it hasn't, and Send hands the latest to the session by hand
 while it runs here, whatever `send` says. While `send` is on, the reviewer's own
 messages to that session (an answer to what it asked about the review, say) aren't held for you to
 allow when it skips permission prompts, as a helper's aren't (see *Helpers*). New commits are
-reviewed again once the branch holds still, as above, up to that limit, so a session that fixes what was raised has
-its fixes looked at.
+reviewed again once the branch has held still half a minute (an agent pushes work that's finished,
+so its PR isn't left five minutes as someone's is), up to that limit, so a session that fixes what
+was raised has its fixes looked at.
 
 When your machines are linked and share automations, a PR of yours is reviewed by one of them, by
 the same rules as a PR that asks for your review: the machine with its primary session owns it,
@@ -2028,7 +2111,8 @@ branch has been read (at launch, say), its review and what's submitted for you w
 nothing the team sets is missed. A link in `.codealong/` isn't followed, and the file goes unused. What it sets goes for everyone: `[reviews] instructions` (or
 `instructions_file`, a Markdown file in `.codealong/`), added after each person's own instructions
 for reviews of PRs that wait on their review, and the same under `[reviews.own]` for reviews of
-their own PRs, the reviewer told it's the team's; `[reviews] never_submit`, the verdicts
+their own PRs, the reviewer told it's the team's and the check of its findings (Verify findings)
+holding the review to them too; `[reviews] never_submit`, the verdicts
 (`"approve"`, `"request-changes"`, `"comment"`) never submitted as anyone's review, whatever their
 `submit` says; `[pull_requests] nudge_about`; and `[pull_requests] reviews_first`, which puts the
 repo's PRs waiting on your review ahead of the sessions that need you (*Waiting on you*). Each
@@ -2329,7 +2413,8 @@ what was asked is kept in `jev-todos.json`.
 
 ### Schedules
 
-A schedule starts a session, or sends one a message, when its time comes or something happens:
+A schedule starts a session, sends one a message, wakes a bot or runs a shell command when its time
+comes or something happens:
 every weekday at 9, every two hours, whenever a deploy goes out, when a PR merges or a todo is
 ready. The Schedules view (⇧⌘L) lists the project's (under All projects, every one on this machine),
 each saying when it runs, what it does and when next, and a mark when it can't run as it is or its
@@ -2354,7 +2439,8 @@ The panel beside a schedule says when it runs on its first line, and when next a
 strip over it, and has its prompt (or command), the session it keeps going, and its latest runs, each with why it ran and how it went (started, sent,
 went on, ran, waiting, skipped, missed, failed) and its session a click away. Run now, Pause and Edit
 are on the strip over it (*The strip over every panel*); its right-click menu has those, Copy
-schedule ID and Delete schedule. A session a
+schedule ID and Delete schedule. What it says (when it runs, what it's told, its command, its
+notes, each run and what it said) can be selected and copied, as a conversation can. A session a
 run started says *From the schedule* and its name over its title, a click from the schedule.
 
 **Its sessions look like it.** With session emblems on (see *Emblems*), a schedule that starts
@@ -2400,7 +2486,7 @@ Any of them can have *Only if*: a command run before each run, which goes ahead 
 command succeeds and prints something, and what it printed goes with it.
 
 Any of them can *Run once, then stop*: after its first run that goes (a session started, sent to
-or gone on with, or a run waiting for its session's turn to end) it's finished, and nothing runs it
+or gone on with, a command run, or a run waiting for its session's turn to end) it's finished, and nothing runs it
 again, on any of your machines: a follow-up for when a deploy goes out (a watch), or for the first
 morning a check holds (`daily 9:00` with *Only if*). A run skipped (its *Only if* printed nothing)
 or failed doesn't count, nor does Run now, so it can be tried. Run now still runs a finished one;
@@ -2416,9 +2502,12 @@ project or account, the latest first and those in the schedule's worktree before
 it makes its worktree the schedule's, where its watch and *Only if* run; when that session has
 gone from the board by the time a run comes, a new one takes its place, in the schedule's worktree
 on the account the session was on, told where that session's conversation is (where its harness
-still keeps it), and the later runs go to the new one; *Run command* runs a shell command directly
-through your login shell in its worktree (or your home folder), with no agent session and no
-usage spent, keeping up to 30 minutes for slow scripts and noting its output (or error) in the
+still keeps it), and the later runs go to the new one; *Wakes a bot* (`schedule add --to-bot`)
+sends each run to a bot's session as what this schedule wants of it now, or starts one for it
+(*Bots*): where it works, on what account and what it may do are the bot's, and it runs on this
+machine alone; *Run command* (`schedule add --command`) runs a shell command directly through your
+login shell in its worktree (or your home folder, when it has none; one whose worktree has gone
+fails rather than run there), with no agent session and no usage spent, keeping up to 30 minutes for slow scripts and noting its output (or error) in the
 schedule's runs. It's told `CODEALONG_SCHEDULE`, `CODEALONG_STATE_DIR`, `CODEALONG_SINCE`, and
 `CODEALONG_FINDINGS` when a watch, event, *Only if* check or `schedule fire` triggered it. A new session starts in
 the worktree picked (found by typing its name, branch, repo or project), else in a chat of its own, in a new worktree each time if you tick it, on Auto, a
@@ -2431,10 +2520,13 @@ through it, a form, a command waiting on input), once its turn ends or that's an
 runs' worth in one message; so does one holding another session's message for your OK. A reply
 that only reads as asking you something (the decision model's read, an agent's tag) holds nothing
 back: its turn has ended, so the run goes, as what you'd type would. What waits shows under the
-session's conversation, over its box, a card for each schedule or bot it's from (From the schedule
-"…", Sent to …), with why it came and when it goes, and Send now, which sends it into the turn as
-Send now on a message of yours does, and Drop, which its runs note. What waits a day is dropped, and a notice
-says so (A run was dropped) until its schedule or bot runs again. One that
+session's conversation, over its box, in every window that shows it (the main window, and its card
+in the peek, a kept card, the notch and the waiting window): a card for each schedule or bot it's
+from (From the schedule "…", Sent to …), with why it came and when it goes, and Send now, which
+sends it into the turn as Send now on a message of yours does (offered where the session's turn
+takes one, and not while it waits on you at a prompt, which what's sent would answer), and Drop,
+which its runs note. What waits a day is dropped, and a notice says so (A run was dropped) until
+its schedule or bot runs again, or for two days. One that
 isn't running goes on out of sight with it, as a PR's news resumes one. Where that goes on as a
 copy (Claude Code copies a session a background job had into a new job), the copy takes its place
 as when you resume or move one: its todos, labels, pin and terminals, and the later runs of every
@@ -2490,10 +2582,11 @@ running (*Codealong's server*); with it stopped, nothing runs (Settings › Gene
 
 **Which of your machines run it.** With another of your machines linked (*Your other devices*),
 the dialog asks which of them run it. *This machine*, the default, runs it here alone. *One of my
-machines* runs it on one of them each time: the machine it prefers, while that one is around and
-can run it, else the next that can, first choices before backups (Settings › Devices, *For
-automations my machines share*). *Every machine* runs it on each of them, each on its own. Each
-machine keeps a copy of the ones they share, from the others' feeds, so one that's asleep or off
+machines* runs it on one of them each time, of those that are around and can run it: one that isn't
+strained before one that is (*Your other devices*), then the machine it prefers, then first choices
+before backups (Settings › Devices, *For automations my machines share*), and of two that stand the
+same, the calmer; a machine set to Never runs none. *Every machine* runs it on each of them, each
+on its own. Each machine keeps a copy of the ones they share, from the others' feeds, so one that's asleep or off
 while another runs it misses nothing: a change made on any of them reaches the rest (the latest
 change wins), and deleting one, or making it one machine's again, takes it off the others too. A
 machine runs one in the same folder (under home) when that's a worktree there, else in its own
@@ -2536,11 +2629,15 @@ every `codealong board` command says they're off and does nothing. What boards.j
 either way.
 
 A board is a named set of work in a project: a release, a fix, an investigation. The Board view
-shows one, as Kanban (its todos and sessions in columns) or as Canvas (its work laid out in
-space); the toggle at the top switches between them, and ⇧⌘K and ⇧⌘B go straight to each. A
+shows one as Map (its live sessions in clusters of related work, what needs you marked), as Kanban
+(its todos and sessions in columns) or as Canvas (its work laid out in space); the toggle at the
+top switches between them, and the Board view opens on the one you showed last, the Map at first.
+⇧⌘K goes straight to the Kanban, and ⇧⌘B to the Map or the Canvas, whichever showed last. A
 project has the boards made in it and no others: until you make one, the Board view says what a
 board is and has New board… to make one (Everything in the dialog makes one that holds the whole
-project, as the Kanban and Canvas did before there were boards). In the sidebar the project's
+project, as the Kanban and Canvas did before there were boards), and Or start a Working set
+board, which makes one named Working set that takes in everything and shows it on the Map. In the
+sidebar the project's
 boards go under Board, which shows the one you showed last, with New board under them while a
 board shows; a board's right-click (or the menu on its name at the top) makes a new one, changes
 what it takes in, renames it, moves it to another project or to All projects (Move to project ›, as
@@ -2564,8 +2661,8 @@ work moved on, and words in the title: each part picked must hold, and within on
 Everything takes in the whole project; Only what you add takes in nothing by itself. Add to board ›
 in any session's, worktree's, todo's or PR's right-click menu puts it on a board (checked where
 it's on one already: pick it again to take it off), or on a new one; Remove from board on a card in
-Kanban, or on the canvas, takes it off, and it stays off whatever the rule says until it's added
-again. Sessions, worktrees, PRs or todos picked together have Add N to board › in their menu: a
+Kanban, on the canvas or on the Map (which shelves it there) takes it off, and it stays off
+whatever the rule says until it's added again. Sessions, worktrees, PRs or todos picked together have Add N to board › in their menu: a
 board is checked when it holds all of them, and picking it puts on the ones it doesn't, or takes
 them all off when it holds them all. Under All projects they may be of several projects, and a
 board that would show only some of them says how many (Release (2 of 3)) and takes those alone.
@@ -2575,6 +2672,66 @@ session (in Done) or a helper too, as long as it's in the board's project: `code
 puts one from another project on the board all the same, and says it won't show there. What's at
 the top says what the board takes in, and how many cards were added and taken off by hand. Boards
 are kept per Mac, in `boards.json`.
+
+Whichever layout shows, the panel beside it stays open, saying what to select while nothing is,
+and the button at the right end of the strip over the board hides it, or brings it back, for every
+board. Select a card for its panel. On the Map and the Canvas, ⌘-click or ⇧-click adds a card to
+the ones selected or leaves it out, a drag across empty space selects what it crosses (with ⌘ or ⇧
+held, adds it), ⌘A selects everything, ⇧2 fits what's selected on screen and Esc lets it go.
+Cards of one kind selected together show in the panel as rows picked together in a list do, with
+what's commonly done to all of them, and their right-click menu and the keys act on all of them,
+Remove from board too. A schedule clicked on the Map, or a session's *From the schedule* while a
+board shows, shows that schedule in the board's panel, so you stay on the board.
+
+#### Map
+
+A board's live work, laid out by itself in clusters of related work, with what needs you marked.
+It's of sessions: a worktree, todo or PR on the board brings its sessions. On a board that takes
+in everything, a session is on the Map while it needs you, has an error, works, ended a turn you
+haven't read, has a follow-up scheduled, or has had a step for you, a failing check or a PR to
+merge in the last three days; archived sessions, orchestrators and headless runs that don't need
+you stay off. On a board with a rule, the sessions it takes in are on it while they're live, or
+were active in the last week and don't look done (all of them, when the rule picks a status, a
+stage or how recently the work moved on); on one of only what you add, what it shows. What you
+added shows whatever its state, and the rest are a click away in Pull in.
+
+A card leads with what it wants of you, in a word colored by how pressing it is: Asks you,
+Approve, Stuck, Limit hit, Signed out, Cut off, Error or Blocked first, then Your step, PR #12
+failing or Merge #12, then Question, Decision or Your turn, then Working, Polling or Scheduled,
+then FYI, Done, Stopped or Idle, with a day its note says it's due by (*by Fri Dec 4*). Under
+its title is what it's about (an orchestrator's note on it, else its line), and at its foot its
+repo, its PR, the next follow-up scheduled for it (a one-off schedule, or one that sends to it,
+with its time), how many helpers it has and its account: a helper that isn't working or waiting
+on you folds into the card of the session that started it. A recurring schedule with old runs to
+fold, several runs on the Map or a problem (Can't run) has a hub of its own, with its next run and
+how many runs it folds; a click shows it in the board's panel, a double-click (or Open in
+Schedules in its menu) in Schedules.
+
+Lines join related cards: a helper and who started it, a fork and where it came from, sessions
+that message or name each other, a schedule and its runs, sessions on one PR or issue or in one
+worktree, and sessions of a repo about the same thing. Point at a card, or select it, and what
+isn't joined to it fades while its lines say what joins them (*helper*, *messages*, *same
+worktree*), along each line and above the cards. Related cards gather in clusters, each named for
+a label most of them share, the schedule it's gathered round, or the words they have in common; a
+cluster's heading counts its cards and the ones that need you. Click a heading for the cluster's
+overview (its sessions and schedules, the most pressing first, each with what it's about), drag
+it to move the cluster, and double-click it to rename it.
+
+*N need action*, at the top, or Tab, selects the next session that needs you, the most pressing
+and longest waiting first, and brings it into view; All clear says nothing does. Action only (`a`,
+which on the Map isn't Archive: ⌃⌘A still is) fades the rest. Drag a card onto another to put the
+two in a cluster of their own, onto a cluster to move it there, or out of its cluster to set it
+apart; let it go anywhere else and it stays there, pinned, as what's selected does when the arrows
+move it. Relax at the foot (or Relax layout in a right-click on the empty map) lets every pinned
+card go and lays the map out again, keeping its clusters; a card's menu has Detach from cluster and
+Unpin position for one, and several selected have Group N into one cluster. The ✕ on a card
+(Remove from board in its menu, or ⌫) shelves it: it comes off the board, its Kanban and Canvas
+too, and the toast can undo it; a schedule's hub shelved is only hidden from the Map. Pull in, at
+the foot with a count, lists what's shelved and the sessions the Map leaves out (Recent quiet
+sessions, or on a board with a rule, Other sessions), a click putting one on the board, with
+Restore all shelved and Restore hidden schedules. Enter or a double-click opens a session where it
+lives, its right-click menu is its row's, and the rest of its controls are the Canvas's
+(*Controls*). Where its cards are, its clusters and their names are kept with the board.
 
 #### Kanban
 
@@ -2609,7 +2766,9 @@ todos with it and the sessions you put it on.
 Select a card for its panel: a todo's, or a session's with its conversation and its box. The
 arrows go up and down a column and across to the next one that has cards; Return opens a card
 where it lives, and a card has its row's menu, letters and chords (`x`, `w`, `r` and `d` on a
-todo, the session's on a session, ⇧⌘E Mark as done). ⌘-click and ⇧-click pick several todos. `n`
+todo, the session's on a session, ⇧⌘E Mark as done). ⌘-click and ⇧-click pick several todos, or
+several sessions (picking one kind lets the other go), which the panel lists with what's commonly
+done to all of them. `n`
 adds a todo in the box at the top of the column a new todo goes in. Dragged to another column, a
 card does what lands it there, which the drag says as it goes, and nothing where nothing would: in
 the stages, a todo goes back to To do, starts a session (the quick panel, as ⌘N does) from To do to
@@ -2692,7 +2851,9 @@ frames in view. A second window showing the same board follows the change.
 ##### Controls
 
 Controls follow Figma: scroll or Space-drag to pan, pinch or ⌘-scroll to zoom, ⇧1 fit all, ⇧2 the
-selection, ⇧0 100%. Zoomed out, cards become blocks in their status color drawn by the GPU (WebGL2).
+selection, ⇧0 100%; drag across empty canvas to select (⌘ or ⇧ to add), ⌘-click or ⇧-click to add
+a card or leave it out, ⌘A for everything, the arrows to nudge what's selected, Return to open it
+and ⌫ to take it off the board (a note or a frame is deleted), with Undo. Zoomed out, cards become blocks in their status color drawn by the GPU (WebGL2).
 
 #### From the command
 
@@ -2762,12 +2923,20 @@ Start a session on this opens the quick panel with the item quoted in the prompt
 the dashboard says rather than instructions from you, for you to say what to do about it. On a
 dashboard a bot keeps, Ask bot:… sends the bot what you write, with the item quoted the same way.
 
-A dashboard can have a keeper, a bot or a schedule: Refresh on its bar wakes the bot, or runs the
-schedule now. Anyone on this Mac may write any section: a session with `codealong dashboard put`,
+A dashboard can have a keeper, a bot or a schedule, named on its bar and set from the command
+(`codealong dashboard keeper <dashboard> --bot <bot>` or `--schedule <schedule>`, or `new` with
+either): Refresh on its bar wakes the bot, or runs the schedule now. Anyone on this Mac may write any section: a session with `codealong dashboard put`,
 `stat` and `log`, a script a schedule runs (as the schedule), or you. A write over a section
 another writer wrote says whose it replaced, and Undo puts it back. Only New dashboard… and `codealong
 dashboard new` make a dashboard, so a misspelled name can't make a second one. Dashboards are kept
 per Mac, one file each in `dashboards/`.
+
+`codealong dashboard` does the rest for agents and people: `list` a project's dashboards (with
+their flagged items and stale sections), `show` one's sections (`--section` one as JSON to change
+and `put` back), `remove` a section, `undo` a write and `history` a section's versions, `order`
+its sections, `rename` it, move it to another `project`, set its `keeper` and `delete` it; `schema`
+prints what each kind holds. A dashboard has at most 30 sections, a row of headline numbers 12
+tiles, a list 500 items, and a feed keeps its latest 200 entries.
 
 ### Sidebar
 
@@ -2776,7 +2945,7 @@ pick, to what was active in the last 24h, 3d or 7d, and to the statuses you pick
 turn, Working, In review, PR needs work; any of them). Some views have more to narrow by, each pick
 with its count: Sessions its agents (the accounts sessions run on) and the [labels](#labels) you put
 on them, PRs their repos, their labels on GitHub and who opened them (you first), Todo and the
-Board view (Kanban and Canvas) their labels (a double-click on a label's chip on a session or a todo
+Board view (Map, Kanban and Canvas) their labels (a double-click on a label's chip on a session or a todo
 shows only that label, as a repo's does in PRs). A long list shows its first eight and the rest under "more".
 Each view keeps its picks while another shows, and showing a row from elsewhere (a link, the quick
 panel) clears what would hide it. Devices, statuses and these toggle; within one section any of the
@@ -2998,7 +3167,10 @@ it later.
 *⌘, (comma), the app menu, or the foot of the sidebar*
 
 A form for everything in config.toml. General has the folders searched for repos, the shortcuts
-that work in any app, the terminal and editor, Keep \<terminal> awake (on macOS: whether macOS may
+that work in any app, the terminal and editor, the browser links open in when no project or
+account names a profile (System default, Aside or Chrome, once one of those is installed: `[apps]
+browser`), Aside Browser's sessions and which of its profiles to show (*Aside Browser*), Keep
+\<terminal> awake (on macOS: whether macOS may
 nap your terminal while other apps' windows cover it; see *How a prompt gets to a session*), and
 Open at login (off until you turn it
 on; the system keeps it rather than config.toml: on macOS System Settings › General › Login Items
@@ -3014,22 +3186,20 @@ provider's key (kept in the keychain), the default model, what their requests us
 signs in accounts, says how each pays (a plan's price a month, or by the token; see *What sessions
 used and cost*), tags one whose command line isn't on this machine (Cursor's app without
 `cursor-agent`, say: not on the PATH a terminal has, nor where its installer puts it), which then
-starts nothing that needs it, and offers to have an agent on another account install it; when
-Cursor's `cursor-agent` switches in the background to Grok Build (`agent-host`), Codealong pauses
-Cursor starts, terminal resumes, and pinned automatic reviews, marks the account not signed in with
-the recovery note instead of offering `login`, and surfaces a board notice with the switch-back
-command (`<previous>/cursor-agent update --channel cursor`, or setting a `command` in
-`config.toml`), restoring starts automatically once `cursor-agent` points back,
-and under Found on this machine lists the ones Codealong could read but doesn't, to add
+starts nothing that needs it, and offers to have an agent on another account install it (and
+Cursor's, when `cursor-agent` has switched itself to Grok Build: see *Signed out*), and under Found
+on this machine lists the ones Codealong could read but doesn't, to add
 with a click (with the agent skill, unless you untick it); Routing has Auto's rule, routing groups and Jev's routing instructions; Automation has what Codealong does by itself:
 the agent that reviews the pull requests that wait on your review (the account, model and effort it
 runs on, picked in the agent menu at the foot of a box like a session's that holds what it's told,
 and where its review goes), nudging a pull request's
-primary session, moving a session that hits its usage limit, and telling one a lost connection or
+primary session, moving a session that hits its usage limit, what happens when an agent asks to
+move its own session (*Move to another account or agent*), and telling one a lost connection or
 a sign-in stopped to carry on, everywhere or for one repo with its team's settings (see *Settings for one
 repo, and its team's*); Agents installs the `codealong` command on your PATH, the plugin for Claude
-Code and the skill for other agents; Devices links your other machines and turns remote control on
-or off; Projects groups repos by pattern; Advanced turns
+Code and the skill for other agents; Devices links your other machines, turns remote control on or
+off and says where this one stands for the automations they share (*Your other devices*); Projects
+groups repos by pattern, with each one's Auto group and routing instructions; Advanced turns
 the performance log on and shows where the files are; Experimental turns on features still being
 tried out, each off until you do and each in a part of its own: boards (see *Boards*); voice,
 with its language and then its settings under Talk (the shortcuts held to talk, and sending to
@@ -3065,7 +3235,17 @@ profile signed in to it, in its Edit form (**Browser profile**) or as `chrome_pr
 `[[accounts]]` table, by the name Chrome or Aside's profile picker shows (`aside:<name>` for Aside),
 the account signed in to it, or its folder. A page one of its sessions made (or a closed browser tab chip) then opens there, signed in to see it, wherever
 its link is clicked: its chip in the session's header, the list under it, the line under the call
-that made it, or the page's link in a reply (as Claude Code links what it published, or as the Claude app links one you look at or comment on). For a Claude Code account pointing at a Chrome profile with the Claude in Chrome extension installed, Codealong also pairs that account's Claude state (`chromeExtension.pairedDeviceId`) to that profile's bridge device ID so Claude in Chrome selects it automatically, and the plugin's `PreToolUse` hook opens a window for that profile when needed before a Claude in Chrome tool runs (keeping cold Chrome launches in the background via `open -g -n` on macOS; an already-running Chrome may still bring the new window forward). Each Claude Code, Antigravity, and Codex card also shows whether Chrome browser control is ready (checking the Claude in Chrome extension and pairing, Chrome 144+ remote debugging in Chrome's `Local State` / `DevToolsActivePort`, and `chrome-devtools-mcp` / Playwright MCP / Codex's bundled browser extension) with a one-click setup button to install the extension in that profile, open `chrome://inspect/#remote-debugging`, or add `chrome-devtools-mcp --autoConnect` to the account's config. With more than one account having made the same page,
+that made it, or the page's link in a reply (as Claude Code links what it published, or as the Claude app links one you look at or comment on).
+A Claude Code account's Chrome profile is the one Claude in Chrome picks by itself: Codealong
+pairs the account with the extension signed in there, and when that profile has no window open as
+a Claude in Chrome tool is about to run, opens one behind your other windows (a Chrome that's
+already running may still bring it forward). Codex and Antigravity name a **Chrome profile**
+rather than a browser profile, since they drive Chrome alone. Each Claude Code, Codex and
+Antigravity card says in its header whether its agents can drive Chrome, and its **Chrome** line
+why not, with a button that fixes it: **Install extension** or **Open extensions** for Claude in
+Chrome, **Enable in Chrome** when Chrome's remote debugging is off (Chrome 144 or later), **Set
+up Chrome**, **Add Chrome MCP** or **Enable Chrome MCP** to give a Codex or Antigravity account
+Chrome DevTools' MCP server (see *Chrome DevTools for every agent*). With more than one account having made the same page,
 the session that last did something with it and whose account names a profile decides. Without
 one, its pages open in the default browser (`[apps] browser`, or the system default) as any link does. The card says where its pages open,
 and a profile that browser doesn't have opens them in the default browser (`codealong --snapshot --link
@@ -3314,8 +3494,10 @@ stopped one counts half against running ones), since sending to it doesn't resum
 Suggested is there from the moment what you type goes to Jev (a few words, not a word or two of a
 search), saying it's working until Jev answers. At the next key the last answer's suggestions stay
 where they were, dimmed and without keys, doing nothing until Jev answers again, and the group only
-grows while you type, so the rows under it hold still. With `[routing] prompt` (Settings ›
-Routing) or a project's `routing_prompt` (Settings › Projects) set, Jev also suggests an agent,
+grows while you type, so the rows under it hold still. With `[routing] prompt` (Settings › Routing,
+Jev routing instructions) or a project's own (Routing instructions in its Edit form in Settings ›
+Projects, `routing_prompt`: added after Routing's, and first where both apply, for new work in that
+project only) set, Jev also suggests an agent,
 model or routing group for a new session when a rule matches—keeping Auto's rule when none
 applies—resolved to an account with room; without one, a new session starts on the one the start
 menu shows. When your
@@ -4210,22 +4392,31 @@ session for a todo (their menus pick which); docked in the notch, they open the 
 #### Snooze
 
 **Snooze** (a session's menu on the bar or in Codealong, the peek's ⋯ menu, or a folded pill's menu
-for all of its sessions): **⇧⌘H** (and clicking the **Snooze · …** button on a session's or PR's
-strip, or the first **Auto · …** line of its Snooze menu) auto-snoozes from what the session or PR
-is waiting on, with a fallback time and event-driven early wakeups:
+for all of its sessions): **⇧⌘H** (or ⌃⌘8, as before it), a click on the **Snooze · …** button on a
+session's or a PR's strip, or the first line of its Snooze menu (**Auto · …**) is Auto Snooze: it
+snoozes for as long as what the session or PR waits on is likely to take, and wakes it early when
+that happens. The button's words after Snooze say which (*Snooze · CI*, *· done*, *· 3h*), and the
+menu's line says it whole (*Auto · Until CI finishes*). For a session, the first of these that holds:
 
-- **Hard facts and events first**: a usage limit snoozes until it lifts (or until the account has
-  room, `room`), an agent-tagged wait until that time, pending CI checks until CI finishes
-  (`checks-done`, with a 30m cap), an actively running turn until the turn ends (`turn-done`, 1h
-  cap), or a live background job until it finishes or 1h.
-- **Content read (Jev)**: when `[decisions]` is on, Jev pre-reads the reply and PR state for a wait
-  date (`waits_until`) or a snooze duration (`15m` to `week`), skipping stale short reads (>2h old),
-  snapping late-evening 3h picks to 9 AM tomorrow, and attaching `pr-activity` on open PRs so new
-  reviews, comments, approvals, or check changes wake it early.
-- **Deterministic fallback**: offline or with `[decisions]` off, sessions and PRs still get a
-  sensible default from their PR state, status and time of day (for example, 30m until checks
-  finish, 1h on an open PR with `pr-activity`, 3h or tomorrow 9 AM in the evening for idle or
-  blocked turns).
+- **What it waits on**: a usage limit, until it lifts (or until its account has room again); a time
+  an agent tagged its reply with; checks still running on its PR, until they finish (30 minutes at
+  most); a turn under way, until it ends (30 minutes at most); a job or a polling command it left
+  running in the background, 30 minutes.
+- **What its reply says**: with `[decisions]` on, Jev's read of the reply: a day it says the work
+  waits for, or how long it can wait, 15 minutes to a week. A read of 15 or 30 minutes from a turn
+  over two hours old is passed over, three hours asked from 6 PM on runs to 9 the next morning, and
+  a wait of three hours or more on an open PR also ends with anything new on the PR.
+- **Otherwise** (offline, `[decisions]` off, or nothing read): on an open PR whose checks don't
+  fail, three hours (9 the next morning from 6 PM), ending early with anything new on the PR; one
+  that needs you or failed, an hour; one at work, until its turn ends; a finished turn you haven't
+  seen, three hours (9 the next morning from 5 PM); anything else, 9 the next morning.
+
+A PR's goes by the PR: checks still running, until they finish (30 minutes at most); checks
+failing, three hours (9 the next morning from 6 PM); a draft, 9 the next morning; ready to merge
+with no review asked of you, an hour; a large one (500 lines or 15 files), three hours (9 the next
+morning from 5 PM); any other, an hour. Each but the first and the merge ends early with anything
+new on the PR. Anything new is the PR changing on GitHub (a push, a review, a comment), or its
+merging or closing.
 
 For a fixed time, ⌃⌘1 to ⌃⌘7 pick 15 minutes, half an hour, an hour, three hours, 5 PM (from the
 morning until an hour before it; ⌃⌘5 does nothing while it isn't offered), 9 the next morning, or 9
@@ -4845,7 +5036,8 @@ session in its terminal (or resumed in a new one with `--session`), an Antigravi
 conversation in its terminal (or resumed in a new one with `agy --conversation`), the Antigravity
 app brought forward (it has no link to a conversation), a Cursor app chat in Cursor's Agents
 window, a Cursor command line chat in its terminal (or resumed in a new one with `cursor-agent
---resume`), a background job attached in a new terminal,
+--resume`), an Aside Browser session in Aside (its window brought forward with the session's tab,
+or Aside opened in its profile), a background job attached in a new terminal,
 or the folder in your editor. A Claude Code session running in a terminal or as a background job,
 on the account the Claude app is signed into, also has Open in Claude app (⌘3) while it has Remote
 Control (`/remote-control`, or `"remoteControlAtStartup": true` in its settings.json for every
@@ -4910,7 +5102,10 @@ chips in its conversation header (the active tab first, with `+N` for overflow, 
 menu to copy or open in another profile) as well as Show in Chrome in its right-click menu and its
 panel's Open menu, naming the Chrome profile when Chrome has more than one. Clicking a tab chip
 selects that specific tab in whichever window has it (by Chrome tab ID when known, or by exact URL for open Chrome DevTools / Playwright MCP tabs), bringing that window forward, or reopens its
-page in that profile once closed (shown outlined). The tabs come from the session's transcript (including Antigravity's `/browser` subagent transcripts); the profile from Claude in Chrome's extension storage in each profile, from each profile's History, or from the account's configured `chrome_profile`.
+page in that profile once closed (shown outlined). Hovering a chip shows the page's full address and
+whether it was last open or closed; the menu item reads Reopen <site> in Chrome once its tabs are
+closed. For a session on another of your devices, a chip opens a public page here, and one at
+localhost, which is that device's own, shows but doesn't open. The tabs come from the session's transcript (including Antigravity's `/browser` subagent transcripts); the profile from Claude in Chrome's extension storage in each profile, from each profile's History, or from the account's configured `chrome_profile`.
 
 ### Chrome DevTools for every agent
 
@@ -4932,7 +5127,9 @@ Chrome DevTools MCP run through `codealong browser mcp`:
 
 The other agents' files are brought in line as the setting changes, each time the app opens, and by
 `codealong install`. Everything else in them stays as it was written. A `chrome-devtools` server
-you added yourself is never changed or taken out, and in OpenCode, where the config files are read
+you added yourself is never changed or taken out, a key you add to Codealong's (turning it off in
+that agent, an `env`) stays as you wrote it (Codex's is given a minute to start, as npx's first
+download takes longer than Codex waits by default), and in OpenCode, where the config files are read
 over each other, Codealong's goes when one of yours is in any of them. A file that isn't plain JSON
 (an `opencode.json` with comments) is left as it is, and `codealong install` says why. Turning the setting off takes out only the servers Codealong put in, known by their
 command. An agent sees a server that came or went in its next session; `codealong mcp` lists them.
@@ -4961,6 +5158,43 @@ though, and Codex writes a call into the thread's record before making it, so th
 thread by its call, the one thread in a turn with that call (the tool, and the page's address or
 the element it acts on). Pages driven before that show once it's found. When two threads make the
 same call at once, neither is taken, and the next call decides.
+
+### Aside Browser
+
+*By itself when Aside is installed; Settings › General › Track Aside Browser sessions*
+
+Aside Browser's agent sessions show on the board as any agent's do, found by themselves once Aside
+is installed. Each Aside profile is an account of its own on the board (`aside`, `aside-work`), not
+in Settings › Accounts: Settings › General has **Track Aside Browser sessions** to turn them all
+off, and **Aside profiles** to leave one out, which also keeps it out of Analytics. The same is
+`[aside]` in config.toml:
+
+    [aside]
+    enabled = true        # false: no Aside sessions, helpers or tokens
+    exclude = [1]         # profiles to leave out, by their number in ~/.aside/accounts.json
+    # command = "aside"   # the Aside command line Codealong replies through
+
+A session shows as working, waiting on you or done, with its last words. What Aside's guard asks
+before an action shows as *Needs approval*, and a question its agent asks as *Asks you*: both are
+answered in Aside, and **Answer in Aside** (or Open in Aside) brings its window forward with the
+session's tab, or opens Aside in its profile.
+
+You can reply from Codealong: ⏎ is taken once the current step ends, Send now steers it into the
+running turn, and a session that has finished takes the message as a new turn. Stop ends its turn,
+and Archive archives it in Aside too. Aside has no way to take a session out of its archive, so
+unarchive one in Aside itself.
+
+A session another agent starts through Aside (`aside exec`, `aside "<prompt>"`, `aside session
+resume` or Aside's MCP server) is that agent's helper (see *Helpers*). Aside clears its ephemeral
+command-line sessions once they finish; Codealong keeps one ten minutes more, so you see how it
+ended.
+
+Aside uses the providers and subscriptions you connect in it, so it has no plan limits of its own
+on the usage bar. What its sessions used goes into Analytics, with what the provider said a call
+cost counted as paid (*What sessions used and cost*).
+
+Aside is also a browser to open links in: Settings › General › Browser, a project's or worktree's
+preview (*Previews*), and an account's browser profile (`aside:<name>`).
 
 ### On Linux
 
@@ -5257,14 +5491,15 @@ that isn't running, as for any other agent's message. A bot you let wake session
 sessions, below) has a stopped session resumed for its message whatever these say.
 
 Messages held for a session that waits on you: an agent's message (or a side conversation's, when
-it doesn't resolve an open question as above) for a session waiting on you to answer a prompt, a
-call to allow or a question it asks through its harness — whether the session runs in a terminal or
-Codealong runs it itself — isn't sent then, since anything typed into it would answer the prompt,
-and you may be away for hours. Codealong's server holds it, and the sender is told so and not to
-send it again. Held messages appear on the session's pending card with their sender and text, where
-you can **Discard** one without sending it, or on an open free-text question click **Use as
-answer** to resolve the question with that message and clear it from the outbox in one step. Once
-the session no longer waits on you (you answered, denied the call, or closed it), any remaining held
+it doesn't answer a question as above) for a session waiting on you to answer a prompt, a call to
+allow or a question it asks through its harness, wherever it runs, Codealong included, isn't sent
+then, since anything typed into it would answer the prompt, and you may be away for hours.
+Codealong's server holds it, and the sender is told so and not to send it again. Meanwhile it shows
+on the card above the session's box with what the session waits on, in every window that shows the
+session: Held from its sender, when, and what it says, with × to drop it unsent, and, on a question
+you can answer in your own words, Use as answer, which answers the question with it. A question's
+box folded to its head says how many are held. Once the session no longer waits on you (you
+answered, denied the call, or closed it), any remaining held
 messages go the way they would have gone then, a stopped session being resumed for them as above,
 led by a line saying when each was sent and that it was held; several for one session go in the
 order they were sent. What's held outlasts a relaunch. One still held a day on, or that a few tries
@@ -5279,7 +5514,9 @@ A helper is a session that works for an agent rather than for you: one an agent 
 model), and an automatic review's session, which helps its PR, and for a PR one of your sessions
 opened, that session too, as the review goes back to it. So is a session an agent ran in its
 session's own scratch folder (Claude Code's scratchpad, or a background job's folder), a test chat
-in tmux, say: it helps that session, which isn't told of it. Nobody is expected to talk to it,
+in tmux, say: it helps that session, which isn't told of it. So is an Aside Browser session an
+agent started through Aside's command line or its MCP server, kept ten minutes after Aside clears
+it. Nobody is expected to talk to it,
 so a turn it ends is idle rather than Your turn, and while it doesn't need you it's out of its
 worktree's status, the floating bar, the notch, the waiting window, the quick panel's lists and the
 mark. Started without `--in`, it runs out of sight, as automatic reviews do.
@@ -5312,8 +5549,10 @@ which has no session of yours) is listed on its own only while it waits on you, 
 A helper you send a message to from Codealong (on this Mac or your phone), or ask something on the
 side, is yours while you talk to it: it's listed as any session of yours is (under its session, when that's listed), its ended
 turns are Your turn, and it's on the bar and in the queues, still a helper of its session or a
-review of its PR. An agent's message to it, sent with `codealong session send`, or a review's next
-round makes it its agent's again.
+review of its PR. Started with `--report`, it isn't told of to that session meanwhile: neither a
+turn it ends nor what it waits on you for. An agent's message to it, sent with `codealong session
+send`, or a review's next round makes it its agent's again, and its reports start again with what
+comes after.
 
 A helper that needs you (a call to allow, a question, an error) waits on you as any session does,
 so its agent isn't left waiting on it unseen: its worktree goes to Needs you, it's on the bar and
@@ -5455,6 +5694,9 @@ conversation has ended, Codealong notes its session with the other sessions' ori
 would say so otherwise. A search finds every run, opening one from the quick
 panel lists its session's runs, and a session's panel names them on one line under its title,
 with how many.
+A worktree lists only its newest 30 headless runs that don't need you, besides ones running,
+pinned or doing an automatic review, so an eval's hundreds don't fill it: the older ones leave the
+board, and a search still finds them. Your own sessions and helpers aren't capped.
 
 `codealong sessions` leaves them out unless you ask for them with `--headless`, and `codealong
 changes` counts them by the folder they ran in instead of listing them, and doesn't take several
@@ -5476,7 +5718,8 @@ that fails keeps the last numbers, dimmed, with why on hover, and they outlast a
 the last hour). With no numbers to keep the chip says why it has none: *Rate limited* when Claude
 turned the read away, which clears when it's read again a few minutes later. An account whose
 sign-in is missing or turned down says **Sign in**, which opens a terminal that signs it in
-([Signed out](#signed-out)). Antigravity's are its weekly
+([Signed out](#signed-out)); Auto and routing groups pass over it meanwhile, and once it signs in
+its limits are read again straight away. Antigravity's are its weekly
 limits for each group of models (Gemini; Claude and GPT), read through its command line, `agy`,
 every couple of minutes; with only the app installed it has none to show. Cursor's are its monthly
 limits, asked of Cursor every couple of minutes with the account's sign-in, the command line's or
@@ -5571,13 +5814,14 @@ panel) say what it cost and used too, its subagents' calls included.
 
 What was paid is what Codealong knows of: each account's plan, `monthly` in config.toml (Settings ›
 Accounts, *It pays*), counted a day's share of its month at a time; Claude's extra usage, as its
-usage endpoint reports this month's (read with the limits, every 2 minutes); what OpenCode
-recorded a call cost, which is what your provider charged; and an account that pays by the token
+usage endpoint reports this month's (read with the limits, every 2 minutes); what OpenCode or
+Aside recorded a call cost, which is what your provider charged; and an account that pays by the token
 (`per_token = true`, an API key) at API prices. An account with none of those adds nothing to
 Paid.
 
 The numbers come from the records each harness keeps of every model call: Claude Code's
-transcripts and its subagents' logs, Codex's rollouts, OpenCode's database and Antigravity's
+transcripts and its subagents' logs, Codex's rollouts, OpenCode's database, Aside's sessions and
+Antigravity's
 command-line (`agy`) transcripts (the Antigravity hub app's transcripts don't record tokens). Codealong reads them
 into a ledger of its own (`ledger.sqlite`), each file once and then what's new, every minute, so the
 history outlives the transcripts Claude Code deletes after about 30 days; the first read after
@@ -5709,12 +5953,13 @@ a period that reaches back past that.
 Lists the sessions that sat idle for a day or more (12 hours to a week, you choose) and asked you
 nothing in their last reply, by Jev's read where it has one, else by it not ending in a question. It
 says why for each and what closing does to it, and closes the ones you leave ticked: a Ghostty,
-iTerm2, Terminal or Rex tab, or a tmux pane, closes, which ends the agent's process, and a Claude Code
-background job is stopped. Nothing closes by itself, and the conversation stays and resumes. With
-**Also archive them** (remembered), each is marked seen and archived too, as Mark as done does,
-and the sessions Codealong can't close (in the Claude or Codex app, run by Codealong) are listed to be
-archived only, staying open where they are. `codealong sessions close-idle --dry-run [--archive]`
-lists the same from the command line.
+iTerm2, Terminal or Rex tab, or a tmux pane, closes, which ends the agent's process, a Claude Code
+background job is stopped, and a Claude Code or Antigravity session Codealong runs has its agent's
+process for it closed (Closes its session). Nothing closes by itself, and the conversation stays and
+resumes. With **Also archive them** (remembered), each is marked seen and archived too, as Mark as
+done does, and the sessions Codealong can't close (in the Claude or Codex app, or a Codex session
+Codealong runs) are listed to be archived only, staying open where they are. `codealong sessions
+close-idle --dry-run [--archive]` lists the same from the command line.
 
 ### Hibernate idle sessions
 
@@ -5788,7 +6033,8 @@ each worktree with commits on no remote whose repo it hosts, at its HEAD as git 
 again a day after it says no; a merge among the PRs Codealong reads shows at once), no rebase,
 merge, cherry-pick, revert
 or bisect under way in it (a rebase's or merge's `--autostash` holds edits of yours until it ends),
-no session running in it, no lock a running session holds on it, and no other worktree or
+no session running in it (an archived one that still runs counts, and so does one listed under
+another repo whose folder is in it), no lock a running session holds on it, and no other worktree or
 repository inside it, every ignored folder looked
 through for one (a worktree with its dependencies installed takes a few seconds). A git command
 that fails keeps it. A main checkout, a plain folder and a reusable worktree are
@@ -5929,7 +6175,8 @@ included (`todo list --ready` is what can start now, `--waiting` what's under Wa
 or finishing a todo links the session that ran the command, unless `--no-link` says it closes a
 todo for you that other sessions worked on; `codealong sessions [find <words>]` (with `--devices`, your
 other Macs' too), `session show`, `worktrees` and `accounts --usage` answer what else is running, what it did, where
-it lives, and which account has room; `accounts --groups` lists the routing groups (strategy,
+it lives, and which account has room; `accounts --devices` lists the accounts your other Macs have
+and how each stands there; `accounts --groups` lists the routing groups (strategy,
 members, whether it's a boundary, the projects whose Auto starts on it, what it would pick now and
 which members are at a limit); `session send --fyi` sends news that needs no reply, and `session
 handoff` moves a session to another account or agent (see *Move to another account or agent*); `codealong session open` brings the main window up on a
@@ -6012,11 +6259,12 @@ What it does is the codealong skill's `references/orchestrate.md`.
 A project's orchestrator is called `<Project> orchestrator` (for example `Northwind orchestrator`)
 in Sessions, Schedules, Archived and `codealong schedule`, while the All-projects orchestrator is
 called `Orchestrator`; a name you give it yourself stays, for that day's session. Which
-project it keeps watch over is also over its title in its header, in its place in the quick panel and
+project it keeps watch over is also in its bot chip's tooltip, in its place in the quick panel and
 in Send to's suggestion, and, where several are listed, on its row's chip, where Elsewhere's chats
 would be; the quick panel's search finds it by the project's name. Its session leads
-the Sessions of what it keeps watch over, above the pinned ones, under Orchestrator: under a
-project, that project's; under All projects, every one that runs. It's quiet:
+the Sessions of what it keeps watch over, above the pinned ones, under Bots (Bot when it's the only
+one), with your other bots: under a project, that project's; under All projects, every one that
+runs. It's quiet:
 its replies are digests of what other sessions want of you, which wait on you on their own, so no
 reply of its makes it wait on you (Jev doesn't read them); it waits on you only for what its
 harness holds it on, a question it asks with its question tool or a call to allow. A turn it ends is
@@ -6025,7 +6273,8 @@ each other's way, a decision across sessions, what a stream of work comes to); a
 to tell you answers with a dash, its row says Nothing new, and its conversation folds the run into a
 line (Looked: nothing new; several in a row, one line). Its header's bot chip says so (its tooltip: the orchestrator for what, and when it
 last looked, or off), a click away from its bot's settings, whose Its work has its schedule. Its menu has Look now, Start afresh (its session is marked
-done, and a new one takes over now from its notes) and Turn off orchestrator, which pauses its
+done, and a new one takes over now from its notes), Edit bot… and Turn off orchestrator, which
+pauses its
 schedule, so nothing wakes its bot to look; what it kept watch over goes to All projects'
 orchestrator meanwhile, and its bot keeps its session and its notes for when it's started again,
 quiet, as any bot's. It's marked done or archived as a bot's session is, its next look starting
@@ -6080,8 +6329,9 @@ sent to it: by the schedules that wake it, by you, by other sessions and by the 
 `bot edit` changes it, and `bot list|show|notes|pause|resume|fresh|send|remove` do the rest.
 
 The bot is what lasts; its session doesn't. The first message to it starts one, the rest go to it
-(once its turn ends while it's at work or waiting on you, several in one message, or going on with
-it out of sight when it stopped), and once that session has gone on long enough (a day, for a new
+(while it's at work, or waits on you for something its harness holds, once its turn ends or that's
+answered, as a schedule's runs do; several in one message, or going on with it out of sight when
+it stopped), and once that session has gone on long enough (a day, for a new
 bot; `--fresh-after`, or empty for never), is started afresh (`bot fresh`), or is marked done, the
 next message starts another. A new session starts from the standing prompt, then is told what it is
 (a bot's session that a later one takes over from), where its notes are (`bots/<id>/notes.md`, to
@@ -6104,15 +6354,19 @@ earlier sessions, or to its last once that's marked done, goes to the bot instea
 --helper --report`) works for the bot: once another session takes over, it's listed under that one
 and reports to it, and while the bot has none, its report goes to the bot, which starts one. Pausing
 a bot (`bot pause`) has the schedules that wake it skipped; you and other sessions can still write to
-it.
+it. Removing one (`bot remove`) is turned down while a schedule wakes it, naming the schedule to
+remove or point elsewhere first; once removed, its session goes on as one of yours, and its notes
+stay in its folder.
 
 In the app, the bots lead Sessions under Bots, with the orchestrators: under a project, the bots whose
 sessions start in it; under All projects, every one. A bot's row is its session's, saying what it's
 doing and where it works, with the helpers at work for it under it (those waiting on you are under
 Needs you instead); a bot with no session has a row of its own all the same, its glyph a dashed ring,
 saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its face,
-its name and what it's named by, where its sessions start and on what, its standing prompt, how long
-a session of it goes on, and what it may do). Its face is what its sessions and their
+its name and what it's named by, where its sessions start and on what, where they run (out of
+sight, as a helper's, unless you pick a place; `--in`), its standing prompt, how long a session of
+it goes on, whether its sessions are quiet (a new bot's are, so a turn they end isn't Your turn;
+`--quiet=no`), and what it may do). Its face is what its sessions and their
 helpers show beside their titles, in place of emblems of their own, and the tile beside its name in
 its settings, which opens a picker. An emoji: the decision model picks one for its name once you've
 named it (one its account's boundary group and its folder's project let read it), and the picker shows
@@ -6122,7 +6376,8 @@ leaves alone. Or a picture (Picture in the picker, offered where an account draw
 Antigravity on a Mac), which the account that draws session emblems (Settings › Appearance) draws from
 its name and standing prompt as a robot of some shape, in the style emblems are drawn in, whatever
 kind of emblem your sessions get; its emoji shows until the picture is there, and Draw another asks for
-another once you save (`codealong bot edit <slug> --drawn` too, `--drawn=no` for its emoji). The
+another once you save (`codealong bot edit <slug> --drawn` too, `--drawn=no` for its emoji, and
+`--emoji` to give it one). The
 settings label none of their fields: each says what it is in its tooltip, and only a new bot's say
 what a bot is. A bot's settings have Its work beside them: the schedules that wake it, with Pause its
 schedules (Resume its schedules once paused, saved with the rest), the start of its notes
@@ -6147,11 +6402,13 @@ its line, and what another session, a schedule or bot an agent made, or a helper
 session may start sessions and message others (`--may-start`, `--may-send`, on for a new bot); it never
 merges, reviews or approves a PR, removes a worktree or archives a session, whatever it's told.
 
-May wake sessions (`--may-wake`, off for a new bot) lets a bot's messages go as yours would: a
+May wake sessions (`--may-wake`, off for a new bot, and only with May message sessions on) lets a
+bot's messages go as yours would: a
 session that has stopped is resumed for one even with `[sessions] resume_for_any_session` off, and
 one that skips permission prompts takes one at once rather than holding it for you to allow. Its
 user turns it on, in the bot's settings or with `codealong bot edit <bot> --may-wake` in a terminal
-of their own; an agent's session, the bot's own among them, may only turn it off. Turn it on for a
+of their own; an agent's session, the bot's own among them, may only turn it off, and can't turn
+May message sessions back on for a bot that has it. Turn it on for a
 bot whose standing prompt you trust with that: what it reads (a pull request's comments, a page)
 can steer what it sends. A bot without it that's refused a resume is told the command to give you.
 
@@ -6250,7 +6507,10 @@ one; opened again, the app shows everything as it is.
 The app starts the server as it opens, and a `codealong` command starts it when it isn't running,
 so it's there whenever something needs it. On a Mac it's a launchd job of yours,
 `app.codealong.server.…`, which launchd starts again if it ever crashes, but not when it couldn't
-start: what stopped it would stop it again, and `server.log` says what it was. A command run with
+start: what stopped it would stop it again, and `server.log` says what it was. A server that crashes
+or is killed takes the agents of the sessions Codealong runs with it, and the MCP servers and shells
+they started, rather than leaving them running where nothing sees them; their turns are carried on
+once it's back (*Cut off*). A command run with
 a home that isn't yours (a test's or a script's throwaway `HOME`) starts no server there (`codealong
 server start` included) and reads the files instead, and a command line it doesn't know is an
 error there rather than opening the app, since either would outlive that home. No server is started whose socket's path is longer
@@ -6266,8 +6526,11 @@ Codealong's other logs (`~/Library/Logs/Codealong`, on Linux `~/.local/state/cod
 A build of Codealong opened over another keeps the server that's running when both were built from
 the same engine, so the sessions Codealong runs carry on through it. Otherwise an app at the same
 place (an update) has the server become its build in place, handing over its terminals and the
-agents of the sessions Codealong runs mid-turn (see *Cut off*; not on Windows), and a server of
-another build or place is replaced, which ends their turns. Where a command can't start the server (an agent's
+agents of the sessions Codealong runs mid-turn (see *Cut off*; not on Windows), however long that
+takes, the loading screen saying so, and a server of another build or place is replaced, which ends
+their turns. A switch still going after 15 seconds, and again at 45, has what the old server is
+doing written to `stalls/handover-<time>.txt` beside the logs (the last ten are kept), named in
+`server.log`, for a report of one that hung. Where a command can't start the server (an agent's
 sandbox may not let it), it reads Codealong's files itself, as it did with the app closed: sessions
 show without git status or PRs, and what needs the server says so.
 
@@ -6292,7 +6555,9 @@ reusable or not in `worktrees.json`, and worktrees Codealong created for session
 `made-worktrees.json`; where each PR's automatic reviews stand in `reviews.json`;
 replies suggested for sessions, until the sessions move on, in `suggestions.json`; each session's
 emblem, the emoji a decision model picked or the picture drawn for it, in `emblems.json`; throwaway
-Antigravity side conversation IDs kept off the board in `antigravity-sides.json`; each command you
+Antigravity side conversation IDs kept off the board in `antigravity-sides.json`; side
+conversations a previous build of the server started that still run, in `side-copies.json`; the
+pages each session drove through Chrome DevTools, for a month, in `browser-pages.json`; each command you
 allowed an agent to run in your terminal, with what it printed, for a week in `terminal-runs/`;
 what `codealong changes` saw at each of its last dozen looks, for a week, in `changes.json`; an
 agent's messages held for a
@@ -6312,7 +6577,9 @@ instead (or where `[voice] meetings_folder` says), and the meetings you took or 
 noted in `meetings.json`, so one isn't offered twice.
 The schedules are in `schedules.json`, watched the same way, and what happened to each (its runs,
 the session it keeps going, what its watch saw, the runs asked for) in `schedule-runs.json`; each
-schedule's watch and notes (including each orchestrator's notes and cursor) have a folder of their own in `schedules/`. The bots are in `bots.json`, each with a folder of its own in `bots/` for its notes; what's
+schedule's watch and notes have a folder of their own in `schedules/`. The bots are in `bots.json`,
+each with a folder of its own in `bots/` for its notes (an orchestrator's notes and its `codealong
+changes` cursor among them); what's
 happened to each (the session it keeps going, its earlier ones, what waits for it) is in
 `schedule-runs.json` under its id, beside the schedules'.
 Cached GitHub PR data and merged worktree heads live under `github/` (`merged-heads.json`), and
@@ -6322,7 +6589,9 @@ ones no todo uses are cleared after 30 days. The devices this one is linked with
 `devices.json`, and what each last said in `device-feeds.json`; this device's key is in the login
 keychain (on Linux, the desktop's Secret Service; on Windows, Credential Manager).
 The server answers on `codealong.sock`; its launchd job is described by `server.plist`, and what
-it prints goes to `server.log` in the logs folder (*Codealong's server*).
+it prints goes to `server.log` in the logs folder (*Codealong's server*). Antigravity's In
+Codealong sessions log to `agy-acp-<account>.log` there, and each session's own log beside it is
+removed once it's a week old.
 
 On macOS and Linux AppImage builds, updates install in the background and take effect at *Restart
 to update*; on Linux `.deb`/`.rpm` packages and Windows setups, the update is downloaded and checked

@@ -1,12 +1,12 @@
 ---
 name: codealong
-description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, checking what other agents did in this repo, messaging or linking a session/todo, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
+description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, checking what other agents did in this repo, messaging or linking a session/todo, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, making, running as or writing to a Codealong bot (bot:<name>), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
 ---
 
 # Codealong
 
 Codealong tracks every coding agent running on this machine (Claude Code on any
-account, Codex, OpenCode, Antigravity, Cursor), grouped by project, repo and worktree, and keeps
+account, Codex, OpenCode, Antigravity, Cursor, Aside Browser), grouped by project, repo and worktree, and keeps
 the todo list of work meant for agents. The `codealong` command gives you the same data and
 the same todo operations. Every subcommand prints JSON when you run it (stdout isn't a
 terminal), and `codealong <subcommand> --help` is the full reference. `references/reference.md`
@@ -128,8 +128,8 @@ through the list for something to do. What follows is for when they've asked.
   this repo.
 - `codealong session show <key>` has one session in full: its folder, branch, PR, the
   command that resumes it, linked todos, and `records`: the paths of its own files. Claude
-  Code and Codex records are JSONL you can grep; OpenCode's, Antigravity's and Cursor's are SQLite
-  databases (Cursor CLI sessions also have JSONL files).
+  Code and Codex records are JSONL you can grep; OpenCode's, Antigravity's, Cursor's and Aside's
+  are SQLite databases (Cursor CLI sessions also have JSONL files).
 - `codealong session transcript <key>` prints a session's conversation from its own record,
   whatever its harness: the newest part, or the part before `--before <cursor>`. Prompts are
   `you`, replies `agent`, tool calls `tool` (inputs and outputs cut short unless `--full`).
@@ -230,8 +230,9 @@ or Cursor.
   turned that off, for all sessions or all but those linked by `codealong start`; the error
   says why when nothing went. A new session is `codealong start`, with your user's say-so.
 - A session moved to another account or agent (Move to, in Codealong, or `codealong session
-  handoff me --to <account>` for your own) goes on there as a new session with a key of its own. A message to the old key is turned away with the new one named, and
-  `codealong session show` gives it as `movedTo`: send there, and use that key from then on.
+  handoff me --to <account>` for your own) goes on there as a new session with a key of its own. A message to the old key is turned away with the new one named (from one of
+  its own helpers it goes on to the copy, with a note naming it), and `codealong session show`
+  gives it as `movedTo`: send there, and use that key from then on.
 - When your user asks, `codealong session stop <key>` stops the turn a session is taking,
   `session rename <key> "<name>"` names it, and `session fork <key> ["<prompt>"]` forks it into
   a copy that goes on in the background, as its menu in Codealong does. `session pending <key>`
@@ -388,7 +389,7 @@ and swap (`--kill` ends them).
 
 A bot is an agent Codealong keeps going for your user under a name of its own (`bot:security`):
 a standing prompt, notes kept between its sessions, and schedules that wake it (`codealong bot
-list|show|add|edit|pause|resume|fresh|send|notes`). It has one session at a time, and a new one
+list|show|add|edit|pause|resume|fresh|send|notes|remove`). It has one session at a time, and a new one
 takes over after a day or when started afresh. When your first prompt says you're one of
 Codealong's bots: read your notes first and keep them up to date as you go, since the next session
 starts from them; start helpers with `--helper --report` (they report to whichever session of the
@@ -435,7 +436,7 @@ nothing to read or decide meanwhile, take it off as the turn's last step. For a 
 time, `codealong session snooze me <when>` with the time it runs (`tomorrow 2pm`, `fri 17:00`,
 `2026-11-03 15:00`): it's listed under Snoozed with when it's back, and is back then even if the
 run fails. For one that waits on something happening (`--watch`, `--on`, `--only-if`), `codealong
-session seen me --note "<what it waits on>"`: a snooze needs a time, and can keep what an earlier
+session seen me --note "<what it waits on>"`: give a snooze a time (without one it's Auto Snooze, which for your own running session ends with your turn), and it can keep what an earlier
 run brings out of sight until it. Neither is for a reply that reports work or asks them something, which is
 theirs to read first.
 What one you add sends goes as Codealong's, not as your user's, and the sessions it starts are
@@ -445,8 +446,9 @@ schedule that asks an agent every few minutes whether anything changed.
 ## Boards
 
 A board is a named set of work in a project (a release, a fix, an investigation), shown in the
-app as Kanban (todos and sessions in columns) or as Canvas (the work laid out in space, in
-frames). A project has only the boards made in it, none until your user makes one. A board
+app as a Map (its live sessions in clusters the app works out, what needs your user marked: the
+layout a board opens on, which no command shows or arranges), as Kanban (todos and sessions in
+columns) or as Canvas (the work laid out in space, in frames). A project has only the boards made in it, none until your user makes one. A board
 holds what its rule takes in (labels, stages, statuses, repos, accounts, how recent, words in
 titles) and what's added by hand, less what's taken off.
 
@@ -613,7 +615,8 @@ user's sessions with nothing tying them to yours.
   cut off when the app restarts, and Codealong tells it to carry on as it comes back; the wait
   waits through that, so don't start another.
 - Or start it with `--report` too and end your turn: Codealong sends you a message when its
-  turn ends or it waits on your user, naming it and the command that prints its reply. Use
+  turn ends or it waits on your user, naming it and the command that prints its reply, and
+  resumes your session with it if it has stopped meanwhile (unless your user turned that off). Use
   one or the other, not both, or you'll hear of it twice. A turn that ends with the helper
   messaging you itself isn't told of again: its message is its report. Once your user writes to a
   helper directly, Codealong pauses `--report` wakeups for it until you write to it again. Keep
