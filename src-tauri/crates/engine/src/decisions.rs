@@ -290,19 +290,34 @@ pub fn for_session_anywhere(cfg: &Config, account: &str) -> Option<Decider> {
 /// The projects a session's text may be about: its worktree's, every worktree's it has worked in
 /// as the board shows it (a lane lists it as a visitor), and its `cwd`'s, as what it said in one
 /// came with it to the next; an orchestrator's, the project it keeps watch over, and for All
-/// projects' every one, as it reads them all. A session started on an orchestrator's prompt that
-/// the board no longer marks as one (an earlier thread of one) goes as All projects'.
+/// projects' every one, as it reads them all, with the projects of yours it works in besides, as a
+/// bot that keeps watch from a worktree of its own keeps what it said there. A session started on
+/// an orchestrator's prompt that the board no longer marks as one (an earlier thread of one) goes
+/// as All projects'.
 pub fn projects_of<'a>(cfg: &'a Config, lanes: &'a [Lane], lane: &'a Lane, s: &'a Session) -> Vec<Option<&'a str>> {
     if let Some(o) = &s.orchestrator {
-        return match o.project.as_deref() {
+        let mut out = match o.project.as_deref() {
             Some(p) => vec![Some(p)],
             None => every_project(cfg),
         };
+        // Among Codealong's chats, in no project of yours, it has no words of one to keep.
+        for p in worked_in(lanes, lane, s).into_iter().filter(|p| p.is_some_and(|p| cfg.projects.iter().any(|c| c.name == p))) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        return out;
     }
     let prompted = s.first_prompt.as_deref().map(str::trim_start).unwrap_or_default();
     if crate::board::started_as_orchestrator(s) || prompted.starts_with(crate::schedules::orchestrate::PROMPT_OPENS) {
         return every_project(cfg);
     }
+    worked_in(lanes, lane, s)
+}
+
+/// The projects of the worktrees a session works in (`projects_of`): its own, those it visits,
+/// and its `cwd`'s.
+fn worked_in<'a>(lanes: &'a [Lane], lane: &'a Lane, s: &'a Session) -> Vec<Option<&'a str>> {
     let mut out = vec![Some(lane.project.as_str())];
     let mut add = |p: &'a str| {
         if !out.contains(&Some(p)) {
@@ -939,12 +954,20 @@ mod tests {
         assert_eq!(names(of_session(&cfg, &lanes, l, s)), None);
         let (l, s) = at("c:home");
         assert_eq!(names(of_session(&cfg, &lanes, l, s)), Some(vec!["jev".into(), "sol".into()]));
-        // An orchestrator: its project's, or for All projects every project's, which differ here.
+        // An orchestrator among Codealong's chats: its project's, or for All projects every
+        // project's, which differ here.
+        let chats = lane_of("/chats", "Elsewhere", vec![]);
         let mut orchestrator = session_in("c:orch", "claude", "/chats/orch");
         orchestrator.orchestrator = Some(crate::model::Orchestrator { schedule: "o".into(), project: Some("atlas".into()), ..Default::default() });
-        assert_eq!(names(of_session(&cfg, &lanes, &lanes[2], &orchestrator)), Some(vec!["luna".into()]));
+        assert_eq!(names(of_session(&cfg, &lanes, &chats, &orchestrator)), Some(vec!["luna".into()]));
         orchestrator.orchestrator = Some(crate::model::Orchestrator { schedule: "o".into(), project: None, ..Default::default() });
-        assert_eq!(names(of_session(&cfg, &lanes, &lanes[2], &orchestrator)), None);
+        assert_eq!(names(of_session(&cfg, &lanes, &chats, &orchestrator)), None);
+        // A bot that keeps watch over atlas from a kestrel worktree (none) keeps kestrel's word
+        // for what it said there; from northwind's, both projects' models must agree.
+        let mut watching = session_in("c:watch", "claude", "/w/kestrel");
+        watching.orchestrator = Some(crate::model::Orchestrator { schedule: "o".into(), project: Some("atlas".into()), ..Default::default() });
+        assert_eq!(projects_of(&cfg, &lanes, &lanes[1], &watching), [Some("atlas"), Some("kestrel")]);
+        assert_eq!(names(of_session(&cfg, &lanes, &lanes[1], &watching)), None);
         // An earlier thread of one, which no schedule marks, goes as All projects'.
         let earlier = Session { first_prompt: Some("/codealong:orchestrate".into()), ..session_in("c:old", "claude", "/chats/old") };
         assert_eq!(names(of_session(&cfg, &lanes, &lanes[2], &earlier)), None);

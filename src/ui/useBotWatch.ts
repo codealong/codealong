@@ -2,9 +2,10 @@
 // your projects, as an orchestrator does (orchestrators.ts). Picked for a new bot with no standing
 // prompt yet, the bot is filled in as an orchestrator for it (calls.rs `bot_template`): its name,
 // a compass, the prompt that has it run a tick of the skill's orchestrate.md, and leave only to
-// read, tag and suggest. Saved, the watch follows the bot (`keepWatch`).
+// read, tag and suggest; picked again, what was filled in follows it, and what you wrote stays.
+// Saved, the watch follows the bot (`keepWatch`).
 
-import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { botTemplate } from '../api';
 import { useLatest } from '../latest';
 import { keepWatch, watchChoices, watchOf, watchValue } from '../orchestrators';
@@ -15,6 +16,8 @@ export function useBotWatch(bot: BotItem | null, board: Board, draft: Bot, setDr
   const was = watchOf(board.schedules, bot?.id ?? '');
   const [value, setValue] = useState(() => watchValue(was));
   const latest = useLatest(draft);
+  // What the template filled in last, to tell from what you wrote.
+  const filled = useRef<{ name: string; prompt: string } | null>(null);
   const choices = useMemo(() => {
     const all = watchChoices(board.projects, board.schedules, board.bots ?? [], bot?.id ?? '');
     // One it keeps watch over that the board no longer lists stays a choice, as it is.
@@ -25,9 +28,14 @@ export function useBotWatch(bot: BotItem | null, board: Board, draft: Bot, setDr
     if (bot || !to) return;
     botTemplate(to === ALL_PROJECTS ? null : to).then(
       (t) => {
-        // Written already, it's yours: only a bot with no standing prompt yet is filled in.
-        if (!t || latest.current.prompt.trim()) return;
-        setDraft((d) => ({ ...d, name: d.name.trim() ? d.name : t.name, prompt: t.prompt, folder: t.folder, freshAfter: t.freshAfter, quiet: t.quiet, may: t.may }));
+        // Written already, it's yours: only a prompt that's empty or the template's is filled in,
+        // and a name that's empty or the template's.
+        const was = filled.current;
+        const d = latest.current;
+        if (!t || (d.prompt.trim() && d.prompt !== was?.prompt)) return;
+        const name = !d.name.trim() || d.name === was?.name ? t.name : d.name;
+        filled.current = { name: t.name, prompt: t.prompt };
+        setDraft((d) => ({ ...d, name, prompt: t.prompt, folder: t.folder, freshAfter: t.freshAfter, quiet: t.quiet, may: t.may }));
         if (t.emoji) chooseFace(t.emoji);
       },
       // Not filled in, it's a new bot like any other: its prompt is yours to write.
