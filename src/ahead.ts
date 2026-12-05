@@ -613,7 +613,7 @@ export function steerAhead(s: Session, m: QueuedMessage): Promise<string> {
   // doesn't go.
   const was = all.find((x) => x.change.kind === 'send' && x.change.key === s.key && x.queuedAs === m.id);
   const text = was && was.change.kind === 'send' ? was.change.text : m.text;
-  const a = made({ kind: 'send', key: s.key, text, working: true, starts: false, steers: m.id });
+  const a = made({ kind: 'send', key: s.key, text, working: true, starts: false, steers: m.id, ...(m.said != null && { held: m }) });
   if (was) drop(was.id, true);
   put(a, true);
   return sessionSteer(s.key, m.id).then(

@@ -18,6 +18,7 @@ import { DescriptionView, ImagesFrom } from './DescriptionEditor';
 import { rewindTitle } from './EditFrom';
 import { FileWhy, Link, linked, Markdown, useFileActions } from './Markdown';
 import { memoRow } from './memoRow';
+import { PeerCard, peerLabel } from './MessageCard';
 import { Button, Chip, cx, Icon, Rich, StatusGlyph } from './primitives';
 import { answeredOf, QuestionList } from './QuestionList';
 import { SentFiles, ThreadGrows } from './SentFiles';
@@ -480,22 +481,34 @@ export function NotYetSaid({ prompt, text, state, action, className, children }:
 }
 
 /** A message of yours on its way, one its harness holds until the turn ends, or one the session
- *  shows no sign of having taken. */
-export function Unsaid({ ahead, onOpen }: { ahead: Ahead; onOpen: () => void }) {
+ *  shows no sign of having taken. Another session's that its harness held, sent into the turn
+ *  (Send now), shows as that session's card, as it did held. */
+export function Unsaid({ ahead, sessionKey, onOpen }: { ahead: Ahead; sessionKey?: string; onOpen: () => void }) {
   const c = ahead.change;
   if (c.kind !== 'send') return null;
   const state = ahead.doneAt == null ? 'Sending…' : ahead.queued ? queuedState(harnessOfKey(c.key)) : ahead.unconfirmed ? 'Not in the session yet' : 'Sent';
+  const check = ahead.unconfirmed && (
+    <div className="ca-thread-askrow">
+      <span>It went, but the session hasn’t shown it. It may not have reached it.</span>
+      <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
+        Open to check
+      </Button>
+      <Button variant="ghost" size="sm" icon="x" title="Stop showing this" aria-label="Stop showing this" onClick={() => dismiss(ahead.id)} />
+    </div>
+  );
+  const agents = c.held ? heldFromAgent(c.held) : null;
+  if (agents)
+    return (
+      <>
+        <PeerCard item={agents} at={ahead.at} now={0} sessionKey={sessionKey} side={<span className="ca-meta">{state}</span>}>
+          <Said item={agents} now={0} who={peerLabel(agents)} />
+        </PeerCard>
+        {check}
+      </>
+    );
   return (
     <NotYetSaid prompt={`ahead:${ahead.id}`} text={c.text} state={state} className={cx(ahead.doneAt == null && 'is-going', ahead.unconfirmed && 'is-unconfirmed')}>
-      {ahead.unconfirmed && (
-        <div className="ca-thread-askrow">
-          <span>It went, but the session hasn’t shown it. It may not have reached it.</span>
-          <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
-            Open to check
-          </Button>
-          <Button variant="ghost" size="sm" icon="x" title="Stop showing this" aria-label="Stop showing this" onClick={() => dismiss(ahead.id)} />
-        </div>
-      )}
+      {check}
     </NotYetSaid>
   );
 }

@@ -341,6 +341,11 @@ pub fn is_fyi(text: &str) -> bool {
 /// that agent's message, not as yours.
 pub fn mark_queued(m: &mut crate::model::QueuedMessage) {
     let Some(said) = from_an_agent(&m.text) else { return };
+    // A queue that lists a message by its first line alone (Aside's) has its byline and no more:
+    // what its agent wrote isn't there to show, so it shows as listed.
+    if said == past_resumed(&m.text).trim() {
+        return;
+    }
     m.said = Some(said.to_string());
     m.from = sender_of(&m.text).map(String::from);
     m.from_key = sender_key_of(&m.text).map(String::from);
@@ -2590,6 +2595,11 @@ mod tests {
         let mut yours = crate::model::QueuedMessage::new("q3", 3, "Also check the docs");
         mark_queued(&mut yours);
         assert_eq!(yours, crate::model::QueuedMessage::new("q3", 3, "Also check the docs"));
+        // One listed by its first line alone (Aside's queue) has no words of its agent's to show.
+        let first: String = byline(&board, Some("claude:claude2:boss"), true).intro.chars().take(140).collect();
+        let mut cut = crate::model::QueuedMessage::new("q4", 4, first.clone());
+        mark_queued(&mut cut);
+        assert_eq!(cut, crate::model::QueuedMessage::new("q4", 4, first));
     }
 
     /// A message that resumed its session is the agent's, as the conversation shows it, after the
