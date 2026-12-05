@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  It works beside the agents you already run: Claude Code, Codex, OpenCode, Antigravity and Cursor,<br />
+  It works beside the agents you already run: Claude Code, Codex, OpenCode, Antigravity, Cursor and Aside,<br />
   in your own terminal and in their desktop apps, on every account and machine you have.<br />
   Free and open source, for macOS and Linux.
 </p>
@@ -83,7 +83,8 @@ review* and *Idle*, and organized the way your work is:
 - **Know where your plan limits stand.** Each account's limits along the window's foot, always in
   view, and what your sessions used against what your plans cost.
 - **All your machines.** Link them and each shows the others' sessions beside its own; allow it,
-  and you answer an agent on your desktop from your laptop. An
+  and you answer an agent on your desktop from your laptop. Settings › Accounts shows each account
+  on every machine, and signs one in on a machine you aren't at. An
   [iPhone app](https://github.com/codealong/codealong-ios) is on the way.
 
 ## Keep the agents you already run, where you run them
@@ -157,8 +158,9 @@ your editor.
 - **No notch needed.** An external display gets one drawn for it. Or float the bar over every app,
   as it does on Linux, keep it in the menu bar, pin a session to your desktop, or work through
   everything in the *Waiting on you* window.
-- **Later is a key away.** ⌃⌘1 to ⌃⌘7 snooze what can wait, ⌃⌘8 until its usage limit lifts, its
-  account has room again or the day its reply says the work goes on, and a short sound says when something new needs you.
+- **Later is a key away.** ⇧⌘H snoozes what can wait for as long as it needs, until its CI
+  finishes, its turn ends or its usage limit lifts, say, ⌃⌘1 to ⌃⌘7 for a time of your own, and a
+  short sound says when something new needs you.
 
 Approvals and questions are answered there for Claude Code, OpenCode, Antigravity's command line
 and any agent you run inside Codealong, and approvals for Codex's and Cursor's command lines in the
@@ -189,9 +191,9 @@ allowance goes unused. More in
 
 - **[Todos your agents can work.](#todos-your-agents-can-work)** A list for work you mean to hand
   an agent, which agents read, pick up and finish themselves.
-- **[Schedules.](#schedules)** Start a session, or message one, every weekday at 9, when a deploy
-  goes out, when a PR merges or its checks fail. Nothing is spent watching: an agent runs only
-  when something happens.
+- **[Schedules.](#schedules)** Start a session, message one, wake a bot or run a script, every
+  weekday at 9, when a deploy goes out, when a PR merges or its checks fail. Nothing is spent
+  watching: an agent runs only when something happens.
 - **Sessions that pick themselves back up.** Out of plan usage mid-task? A session offers to move
   to an account with room, of its own agent or another, and carry on (a Claude Code one moves by
   itself if you let it), or to snooze until its account has room again. Lid closed
@@ -203,11 +205,16 @@ allowance goes unused. More in
 - **[A board your agents can read too.](#a-board-your-agents-can-read-too)** With the `codealong`
   command, agents see what the others are doing in the same repo, message one another and hand
   work to another model. One can keep watch over all of them for you.
+- **Bots.** An agent Codealong keeps going under a name of its own (`bot:triage`), with a standing
+  prompt, notes it keeps between its sessions and the schedules that wake it. You, your schedules
+  and other sessions write to it by name; it keeps one session going at a time, and a new one takes
+  over from its notes each day.
 - **Ask on the side.** `/side <question>` asks a throwaway copy of a session, which never hears of
   it. Fork a session, or switch its model or effort, without starting over.
-- **[Boards and a canvas](#boards-and-the-canvas)**, and **[voice](#voice-and-meetings)**: your
-  work as a Kanban or laid out in space, a key held to talk, a session that takes a meeting's
-  notes. Experiments, off until you turn them on.
+- **[Boards and a canvas](#boards-and-the-canvas)**, dashboards and
+  **[voice](#voice-and-meetings)**: a map of the work that's live with what needs you marked, your
+  work as a Kanban or laid out in space, pages your agents and scripts keep up to date, a key held
+  to talk, a session that takes a meeting's notes. Experiments, off until you turn them on.
 - **An app you can change.** Press **⌥⌘,** and a session opens on Codealong's own source, with a
   picture of every window: describe what to change, and it improves Codealong itself.
 
@@ -360,8 +367,9 @@ Five views of your work, each in a window of its own if you like (⇧⌘N):
 | **Sessions** | Every agent session in one list, the ones that need you first, or grouped under each project, repo or worktree (its branch, its PR, how far it is from main), in groups you fold and put in your own order. Pin the ones you're watching. |
 | **PRs** | Every pull request in your repos, with its review, checks and the sessions that worked on it. Tabs for all of them, yours and others', what needs you first in each: Review requested, Ready to merge, Needs work, plus Fixing and Working for PRs an agent is at work on. Group them by project, repo or worktree too. |
 | **Todo** | Work you mean to hand an agent, with notes, screenshots, labels and what each todo waits on, grouped by project, repo or worktree if you like. |
-| **Schedules** | Sessions started, or messages sent, at the times you set or when something happens, with every run and how it went. |
-| **Board** (experimental) | Your work on boards you make, for the whole project or for a release or a fix: as **Kanban**, todos and sessions as cards in To do, In progress, In review and Done (or columns of your own), what needs you first in each; as **Canvas**, laid out in space, a frame per repo, a column per worktree, cards you arrange. |
+| **Schedules** | Sessions started, messages sent, bots woken or commands run, at the times you set or when something happens, with every run and how it went. |
+| **Board** (experimental) | Your work on boards you make, for the whole project or for a release or a fix: as a **Map**, its live sessions in clusters of related work, what needs you marked and a key to the next; as **Kanban**, todos and sessions as cards in To do, In progress, Validating, In review, Ready to merge and Done (or columns of your own), what needs you first in each; as **Canvas**, laid out in space, a frame per repo, a column per worktree, cards you arrange. |
+| **Dashboards** (experimental) | Pages in a project that your agents, schedules and scripts keep up to date with `codealong dashboard`: headline numbers with their history, items by severity or due date, a feed, notes, a board's live sessions, and pages an agent draws itself. |
 
 Select anything to see it in the panel on the right; right-click anything for its menu. The
 sidebar, a rail of the views until you open it, narrows every view to the machines, time span,
@@ -429,16 +437,18 @@ sounds, or turn them off, in Settings › Sounds.
 
 The keys are the same everywhere: **⌘⏎** sends your reply (or allows the call) and moves on to the
 next agent waiting, **⌘⌫** denies, **⌘E** marks a finished turn seen, **⌘]** skips, and
-**⌃⌘1** to **⌃⌘7** snooze a session for 15 minutes, half an hour, an hour, three hours, until 5 PM,
-until tomorrow morning or until next week, and its Snooze menu's Pick a time… for any other.
-Where a session's reply says its work goes on later, or its usage limit stopped it, **⌃⌘8**
-snoozes it until then.
+**⇧⌘H** snoozes a session or a PR for as long as what it waits on takes, and brings it back when
+that happens: its CI finishing, its turn ending, its usage limit lifting, something new on its PR,
+or the day its reply says the work goes on. **⌃⌘1** to **⌃⌘7** snooze it for 15 minutes, half an
+hour, an hour, three hours, until 5 PM, until tomorrow morning or until next week, and its Snooze
+menu's Pick a time… for any other.
 
 Approvals and questions can be answered for Claude Code (in a terminal, as a background job or in
 the Claude app), OpenCode, Antigravity's command line in a terminal that takes keypresses, and any
 agent you run inside Codealong; approvals for Codex's command line too, in a terminal that takes
 keypresses, and for Cursor's in Rex, tmux or Codealong's own terminal, where its prompt can be
-read. The Codex, Cursor and Antigravity apps show what they're waiting on, and open where they ask.
+read. The Codex, Cursor and Antigravity apps and Aside Browser show what they're waiting on, and
+open where they ask.
 
 <p align="center">
   <picture>
@@ -527,17 +537,19 @@ The box at the bottom replies the way that agent takes a prompt: typed into its 
 through Claude Code's background service, started as a new turn in the Codex app, through
 OpenCode's service, or straight to the agent, for a session Codealong runs. Paste screenshots or files into it. From there you can also:
 
-- **stop** a turn (Esc or ⌘.), or **send now** to slip a message into the running turn (⌃⏎);
+- **stop** a turn (Esc twice or ⌘.), or **send now** to slip a message into the running turn (⌃⏎);
 - **switch a session's model or effort** without starting over (a running Claude Code session, a
   Codex app thread, or any session run in Codealong);
 - **ask on the side**: `/side <question>` asks a throwaway copy of a Claude Code, Codex or Antigravity session,
   which never hears of it;
 - **fork** a session into a copy that carries on alongside (`/fork`), or **rewind** to an earlier
   question in a copy;
-- **copy** any code block, or **run** a shell block in a new terminal where the session works;
+- **copy** any code block, or **run** a shell block in the session's own shell under its box, where
+  a `cd` carries on to the next block;
 - **rename, label, pin, snooze, quiet, archive** or **mark as done** (which closes its terminal and
   archives it), or **move** a session to another account or agent (Claude Code to Codex, say, with
-  a brief of the work so far), or a Claude Code session to another worktree;
+  a brief of the work so far), a Claude Code session to another worktree, or a running session
+  between your terminal, the background and Codealong (**Run in**);
 - **pop it out** of the main window into a window of its own, to keep it in view as you work.
 
 Out of room mid-task? A session stopped by its usage limit offers to move to an account with room,
@@ -572,8 +584,8 @@ the list themselves with the `codealong` command.
   </picture>
 </p>
 
-Work that comes round by itself: a session started, or a message sent to one you keep going, at
-times you write in a few words (`weekdays 9:00`, `every 2h`, `monthly 1 9:00`), when a command it
+Work that comes round by itself: a session started, a message sent to one you keep going or to a
+bot, or a shell command run with no agent at all, at times you write in a few words (`weekdays 9:00`, `every 2h`, `monthly 1 9:00`), when a command it
 runs every few minutes prints something new (a deploy, a failing build, a new message), when a PR
 merges or its checks fail or a todo is ready, or when a script fires it (`codealong schedule
 fire`). Each run goes on the account, routing group or Auto you pick, picked again each time, and
@@ -629,6 +641,9 @@ An agent can also keep watch over your sessions for you: the compass on Sessions
 Codealong wakes it only when something needs a look, at most every 15 minutes; it tags what waits on
 you, suggests replies and flags agents getting in each other's way, without messaging any of them,
 and speaks only for what you don't see already ([its skill](skills/codealong/references/orchestrate.md)).
+Each orchestrator is a bot: an agent Codealong keeps going under a name of its own, with notes it
+keeps between its sessions. Make your own with New bot at the end of Sessions' bar, or `codealong
+bot add`, and wake it with schedules or write to it by name (`bot:triage`).
 And a session you hand a bigger piece of work can coordinate it (`/codealong:coordinate`): it
 splits the work across helper sessions, each in a worktree of its own, that report back to it, and
 brings you what they come to ([its skill](skills/codealong/references/coordinate.md)).
@@ -667,7 +682,7 @@ rest).
 ## What works with each agent
 
 **Agents:** Claude Code (in a terminal, as background jobs and in the Claude app), Codex (the CLI
-and the app), OpenCode, Antigravity and Cursor (new). The table below says what Codealong can do with every
+and the app), OpenCode, Antigravity, Cursor and Aside Browser (new). The table below says what Codealong can do with every
 one.
 
 **Systems:** macOS 13 or later, on Apple silicon or Intel. Linux too, under X11 (`.AppImage`,
@@ -691,6 +706,7 @@ session where it lives.**
 | **OpenCode** | ✓ | Its own service | ✓ | ✓ | ✓ | You bring the provider |
 | **Antigravity** | ✓ | Types into `agy`'s tab, or In Codealong (`agy acp`); the app opens with the prompt on the clipboard | `agy` in a terminal or In Codealong; the app in the app | `agy` in a terminal or In Codealong; the app in its own window | — | Weekly, per model group (with `agy`) |
 | **Cursor** (new) | ✓ | `cursor-agent` in a terminal; app chats open with the prompt on the clipboard | `cursor-agent` in Rex, tmux and Codealong's terminal; app chats in Cursor | `cursor-agent` | — | Monthly, Cursor's models and the others (with the app's sign-in, or `cursor-agent`'s) |
+| **Aside Browser** (new) | ✓ | Its command line, `aside` (replies, steering, stop) | In Aside | — | Each Aside profile | — (the providers you connect in Aside) |
 | **In Codealong** (Claude Code, Codex, OpenCode or Antigravity) | ✓ | ✓ | ✓ | ✓ | ✓ | Per account |
 
 Terminals: Ghostty (the exact tab, keypresses, new tabs beside their worktree), Rex (the same, with
@@ -721,7 +737,7 @@ From any app (change them in Settings › General):
 
 | Keys | What they do |
 | --- | --- |
-| ⇧⌘S · ⇧⌘P · ⇧⌘T · ⇧⌘L · ⇧⌘K · ⇧⌘B | Sessions, PRs, Todo, Schedules, the board as Kanban, as Canvas (with boards turned on); from the notch, the quick panel or the waiting window, Codealong's window on that view |
+| ⇧⌘S · ⇧⌘P · ⇧⌘T · ⇧⌘L · ⇧⌘K · ⇧⌘B | Sessions, PRs, Todo, Schedules, the board as Kanban, as its Map or Canvas, whichever showed last (with boards turned on); from the notch, the quick panel or the waiting window, Codealong's window on that view |
 | ⌘P | Switch project (⌥⌘1 – ⌥⌘9 jump to one, ⌥⌘0 shows them all) |
 | ⌘K | The quick panel, in this window's project |
 | ⌘N / ⇧⌘N | New session / new window |
@@ -734,11 +750,11 @@ From any app (change them in Settings › General):
 | ⌘⌫ | Deny the call (with nothing typed in the box) |
 | ⌃⏎ | Send now, into the running turn |
 | ⌘1 – ⌘6 | Send a suggested reply, from the reply box (from anywhere in the notch and the waiting window) |
-| ⌘. (or Esc in the reply box) | Stop the turn |
+| ⌘. (or Esc twice in the reply box) | Stop the turn |
 | ⌘E / ⇧⌘E | Mark seen / mark as done |
 | ⌘] / ⌘[ | Next / previous of what waits on you (in Sessions, the notch and the waiting window) |
 | ⌃⌘1 – ⌃⌘7 | Snooze: 15 minutes, 30 minutes, 1 hour, 3 hours, 5 PM, tomorrow morning, next week |
-| ⌃⌘8 | Snooze until the time offered: when its usage limit lifts or its account has room again, or when its reply says the work goes on |
+| ⇧⌘H (or ⌃⌘8) | Auto Snooze: for as long as what it waits on takes (its CI, its turn, its usage limit, its PR, the day its reply names), back when that happens |
 | ⌃⌘P · ⌃⌘A · ⌃⌘R · ⌃⌘U | Pin, archive, rename, mark as unread |
 | ⌃⌘0 | Move to top: first in every queue of what waits on you |
 | ⌃⌘W | Close the session's terminal (the conversation stays, to resume) |
@@ -812,6 +828,7 @@ scan = ["~/projects"]          # where repos are found, three levels deep
 [apps]
 terminal = "ghostty"           # or "iterm2", "terminal", "rex", or "codealong": sessions start in a terminal of Codealong's own, in their panel
 editor = "cursor"              # or "vscode", "zed", "xcode"… (Settings lists those installed), or an app's name
+browser = ""                   # where links open when no project or account names a profile: "" the system's default, "aside" or "chrome" (Settings › General)
 new_terminal = "project"       # a tab beside the same worktree, repo or project (in Rex, the project's own session); or "tab", "window"
 move_pointer = false           # move the pointer to a terminal brought forward on another screen
 close_command_tabs_after = 10   # minutes after a command Codealong runs in your terminal ends that its tab closes; 0 keeps it (Settings › General)
@@ -882,6 +899,7 @@ resume_for_pr_news = true      # resume a PR's primary session that isn't runnin
 live_replies = false           # Claude Code sessions hand Codealong a reply as their terminal shows it, so Codealong shows it as it's written; their terminals then show a reply a paragraph at a time; new sessions only (Settings › Agents)
 hibernate_after = 0            # minutes a session in a terminal, a Claude Code background job, or a hosted ACP session sits idle, wanting nothing from you, before it closes to free what its agent holds; opening it or replying resumes it; 0 is off (Settings › Automation)
 show_started = false           # a session the quick panel starts in the background or in Codealong comes up in the main window as it starts, rather than only joining the list (the quick panel's agent menu, Settings › General)
+agent_move = "ask"             # an agent moving its own session to another account (`codealong session handoff me`): "ask" asks you in the session first; "move" moves it once its turn ends, still asking when that account skips permission prompts where this one doesn't (Settings › Automation)
 
 [routing]                      # Settings › Routing
 auto = ""                      # the routing group Auto uses for new sessions and reviews, where a project's `default` names none; "" picks among accounts of the first harness with room
@@ -923,7 +941,7 @@ other_harness = true           # prefer a harness other than the PR's session or
 prompt = ""                    # what it's told to do; "" for Codealong's own
 send = true                    # hand each review to the PR's primary session; nothing goes on GitHub
 send_comments = false          # hand back a review whose verdict is only a comment too, not just one that asks for changes (Settings › Automation)
-max_rounds = 2                 # automatic reviews of a PR before they stop, 0 for no limit; one you ask for still runs
+max_rounds = 2                 # automatic reviews of a PR before they stop, and reviews handed back by themselves to one session in a row across a repo's PRs until one approves; 0 for no limit; one you ask for still runs
 drafts = false                 # review your draft PRs too; others' go by [reviews] drafts
 
 [pull_requests]
@@ -954,7 +972,7 @@ check = true                   # look for a new version by itself (Settings › 
 hold = false                   # Codealong Dev only: while it's open, a relaunch keeps the new build aside until you Switch (Settings › General)
 
 [experimental]                 # features still being tried out, each off until it's turned on (Settings › Experimental)
-boards = false                 # the Board view, as Kanban and as Canvas, Add to board in the menus, and `codealong board`
+boards = false                 # the Board view, as Map, Kanban and Canvas, Add to board in the menus, and `codealong board`
 voice = false                  # the keys held to talk, sessions that listen to a meeting (Listen… in a session's menu), and `codealong listen`
 analytics = false              # who began each session and turn, what your prompts did, how the sessions you marked done stood (the Analytics window, `codealong analytics`)
 experiments = false            # `codealong exp`: one task run by different agents side by side from the same commit, judged, and compared in the Analytics window's Experiments tab
@@ -976,6 +994,11 @@ meeting_model = ""             # and its model; "" for the account's own
 meeting_lead = 1               # how many minutes before a meeting starts it's offered (0 for as it starts, 30 at the most)
 meeting_countdown = 5          # from how many minutes before it starts the notch, the floating bar and the Meetings button count down to it, quietly, until it's offered (0 for none, 60 at the most)
 meeting_calendars_off = []     # the calendars whose meetings aren't offered, by id; Settings lists them to untick
+
+[aside]                        # Aside Browser's agent sessions, found by themselves when Aside is installed (Settings › General)
+enabled = true                 # show them on the board, with the helpers agents start through `aside`, replies from Codealong and their tokens in Analytics
+exclude = []                   # Aside profiles to leave out, by their number in ~/.aside/accounts.json (0 for the first)
+# command = "aside"            # the Aside command line Codealong replies, steers, stops and archives through
 
 [browser]
 devtools_mcp = false           # every account's agents get Chrome DevTools' MCP server (`chrome-devtools`): in the Codealong plugin for Claude Code, in each other agent's own MCP settings; off takes out only Codealong's
@@ -999,7 +1022,7 @@ usage_cap = 90                 # Auto, routing groups and reviews pass over it o
 monthly = 200                  # what its plan costs you a month, in dollars: Paid in the Analytics window
 # per_token = true             # it pays by the token (an API key): what its work cost at API prices was paid
 # disabled = true              # turned off: Codealong starts nothing on it and leaves it out of the usage bar; its sessions still show
-# chrome_profile = "Work"      # the Chrome profile signed in to it: the pages its sessions make (Claude's artifacts) open there; without it, the default browser
+# chrome_profile = "Work"      # the browser profile signed in to it ("aside:Work" for Aside's): the pages its sessions make (Claude's artifacts) open there, and Claude in Chrome pairs with it; without it, [apps] browser
 
 [[accounts]]
 name = "codex"
@@ -1027,7 +1050,7 @@ home = "~/.cursor"             # the command line's folder; the Cursor app's cha
 name = "Acme"
 repos = ["github.com/acme/*"]   # with [reviews] auto, a repo of these you haven't cloned is cloned into scan's first folder when a PR there waits on your review
 folders = []                   # folders that belong to it too; a repo in one is this project's, whatever its remote
-chrome_profile = "Work"        # its worktrees' previews, and links into them, open in this Chrome profile; without it, the default browser
+chrome_profile = "Work"        # its worktrees' previews, and links into them, open in this browser profile ("aside:Work" for Aside's); without it, [apps] browser
 default = "authorized"         # the routing group a start here on Auto goes on (sessions, schedules, reviews, meetings), in place of [routing] auto; without it, [routing] auto's
 routing_prompt = ""            # instructions for the decision model in the quick panel to suggest an agent, model or routing group for new work in this project (combined with [routing] prompt)
 decisions = "luna"             # the one decision model its sessions' words may go to, or "none"; without it, [decisions] default
@@ -1036,7 +1059,8 @@ decisions = "luna"             # the one decision model its sessions' words may 
 </details>
 
 Codealong finds each agent by the files it keeps: Claude Code's `~/.claude` and sibling folders,
-`~/.codex` and its siblings, OpenCode's and Antigravity's databases, Cursor's `~/.cursor`, and the
+`~/.codex` and its siblings, OpenCode's and Antigravity's databases, Cursor's `~/.cursor`, Aside's
+`~/.aside`, and the
 folders your shell's wrappers and aliases point `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
 `CURSOR_CONFIG_DIR` or `XDG_DATA_HOME` at, which also name the account and start it. On first run,
 the ones in use or signed in go into config.toml; the rest, and any found later, wait under
@@ -1126,7 +1150,9 @@ Yes. Each account runs the official Claude Code with its own config folder (`CLA
 and Codealong finds them on its own, even from an alias in your shell. Settings › Accounts adds
 one, starting it with another account's settings, plugins, skills and MCP servers if you like; the
 guide's [Another account of the same agent](docs/guide.md#another-account-of-the-same-agent) has
-the steps. Follow each provider's terms for how you use your accounts.
+the steps. With your Macs linked, Settings › Accounts matches each account with the same one on
+the others and says how it stands there, and **Sign in…** signs one in on another Mac from this
+one. Follow each provider's terms for how you use your accounts.
 
 **Does it change my git repos?**
 Only when you ask for a new worktree (Claude Code and `cursor-agent` make their own; for other
@@ -1185,14 +1211,14 @@ and sends new work to the right one. You keep your terminal and your apps.
 
 **Contributions are welcome**, most of all another harness (Gemini CLI, Copilot CLI, Amp, Pi, or
 whichever one you run) and Windows support. A harness is one module behind the `Adapter` and
-`Reader` in `src-tauri/src/harness.rs`, and [adding a harness](.claude/rules/adding-a-harness.md)
-says what one needs. Everything Codealong asks of the OS is in `src-tauri/src/os/`: each area that
-makes the OS's own calls has a `macos.rs`, a `linux.rs` and a `windows.rs` giving the same
-functions, and what merely differs, a path or a program to run, goes by `os::current()`. The
-Windows side is a first cut: it builds, the engine's tests pass and the app runs, but it's had
-little use; [what it goes without](docs/development.md#windows) is where to start.
-[Building from source](#building-from-source) and
-[docs/development.md](docs/development.md) have the rest, and
+`Reader` in `src-tauri/crates/engine/src/harness.rs`, and [adding a
+harness](.claude/rules/adding-a-harness.md) says what one needs. Everything Codealong asks of the OS
+is in `src-tauri/crates/sys/src/os/`, and what its windows ask in `src-tauri/src/os/`: each area
+that makes the OS's own calls has a `macos.rs`, a `linux.rs` and a `windows.rs` giving the same
+functions, and what merely differs, a path or a program to run, goes by `os::current()`. The Windows
+side is a first cut: it builds, the engine's tests pass and the app runs, but it's had little use;
+[what it goes without](docs/development.md#windows) is where to start. [Building from
+source](#building-from-source) and [docs/development.md](docs/development.md) have the rest, and
 [CONTRIBUTING.md](CONTRIBUTING.md) what a pull request needs: an issue first for anything bigger
 than a fix, and screenshots of any changed UI.
 

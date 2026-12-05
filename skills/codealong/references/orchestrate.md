@@ -32,7 +32,8 @@ and to run a tick, go to *Each tick*. Otherwise start at *Starting*.
   help. Don't send to, answer, stop, start, rename or mark done a session, or change a todo or a
   PR, unless your user asks for that one thing. Codealong turns down a message or a start from
   you until your user has let you (`codealong orchestrator start <project> --may-send` or
-  `--may-start`, or the boxes in your schedule), and a merge, a PR review or approval, or
+  `--may-start`, or May message sessions and May start sessions in your bot's settings), and a
+  merge, a PR review or approval, or
   removing a worktree always. A todo you close for them is `codealong todo done <id> --no-link`:
   other sessions did its work, and a plain `todo done` lists yours with them.
 - Never merge, deploy, approve, push or change anything in production, and never suggest a reply
