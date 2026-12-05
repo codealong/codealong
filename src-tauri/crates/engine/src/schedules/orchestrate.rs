@@ -1057,6 +1057,15 @@ mod tests {
         ask("Docs", &mine.id).unwrap();
         assert_eq!(docs_of(), Some(mine.id.clone()));
         assert_eq!(track(&theirs.id).watched, vec![Some("Docs".to_string())], "noted on the one it left");
+        // Schedules that can't be written stop it too, with nothing noted on the bot it'd go to.
+        let third = save("Third");
+        let lock = dir.join("schedules.json.lock");
+        let _ = std::fs::remove_file(&lock);
+        std::fs::create_dir(&lock).unwrap();
+        assert!(ask("Docs", &third.id).is_err());
+        std::fs::remove_dir(&lock).unwrap();
+        assert_eq!(docs_of(), Some(mine.id.clone()), "the watch stays where it was");
+        assert!(track(&third.id).watched.is_empty(), "{:?}", track(&third.id));
         // With its runs file unreadable, moving its watch changes nothing: Docs stays watched.
         let docs = crate::schedules::load_in(&dir).unwrap().schedules.iter().find(|s| s.name == "Watch over Docs").unwrap().id.clone();
         std::fs::write(dir.join("schedule-runs.json"), "{ not json").unwrap();
