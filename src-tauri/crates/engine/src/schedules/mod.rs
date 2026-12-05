@@ -1754,18 +1754,19 @@ pub fn busy(board: &Board, key: &str) -> bool {
 }
 
 /// Whether a session holds a schedule's run back (runner.rs `can_take`, `step`): while its turn goes
-/// on, or while it waits on you for something its harness holds (a call to allow, a question asked
-/// through it, a form, a command waiting on input) or says it's at work and has stopped moving. A
-/// reply that reads as asking you something (Jev's read, an agent's tag) holds nothing, nor does
-/// another session's message held for your OK, nor a helper's start screen: its turn has ended,
-/// and the run goes, as what you'd type would.
+/// on, or while it waits on you at a prompt (a call to allow, a question asked through its harness,
+/// a form, a command waiting on input, another session's message held for your OK, which nothing
+/// is typed into meanwhile, send.rs `ensure_not_waiting`) or says it's at work and has stopped
+/// moving. A reply that reads as asking you something (Jev's read, an agent's tag) holds nothing,
+/// nor does a helper's start screen: its turn has ended, and the run goes, as what you'd type
+/// would.
 pub fn holds_runs(board: &Board, key: &str) -> bool {
     use crate::model::Need;
     board.session(key).is_some_and(|(_, s)| {
         s.live
             && match s.status {
                 Status::Working => true,
-                Status::Needs => !matches!(s.need(), Some(Need::Reply | Need::Message | Need::Start)),
+                Status::Needs => !matches!(s.need(), Some(Need::Reply | Need::Start)),
                 _ => false,
             }
     })
