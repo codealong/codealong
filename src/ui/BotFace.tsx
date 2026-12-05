@@ -221,7 +221,8 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
   const picked = picksShown(picks, bot);
   const shown = { ...bot, ...picked };
   const [account, placeNow] = [shown.account, shown.place ?? null];
-  const places = useMemo(() => botPlaces({ account, place: placeNow }, accounts), [account, placeNow, accounts]);
+  const routing = useMemo(() => ({ groups, auto: autoGroup }), [groups, autoGroup]);
+  const places = useMemo(() => botPlaces({ account, place: placeNow }, accounts, routing), [account, placeNow, accounts, routing]);
   const place = places.find((p) => p.id === (placeNow ?? '')) ?? places[0];
   const pick = (change: Partial<Bot>, said: string) => {
     void setBot(botPicked(bot, picked, change), said, report).then((at) => setPicks((p) => picksSaved(p, at)));
@@ -294,7 +295,7 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
               onPick={(p) => {
                 const change = isAuto(p.account) ? { account: '', model: null, effort: null } : { account: p.account, model: p.model ?? null, effort: p.effort ?? null };
                 // An account that can't start sessions where they run now runs them out of sight.
-                const to = placeFor(change.account, placeNow, accounts);
+                const to = placeFor(change.account, placeNow, accounts, routing);
                 const moved = to !== placeNow ? ', out of sight' : '';
                 pick({ ...change, place: to }, `${bot.name}’s sessions start on ${change.account || 'Auto'}${change.model ? `, ${change.model}` : ''}${moved} now.`);
               }}

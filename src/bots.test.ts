@@ -124,6 +124,24 @@ describe('a bot’s box', () => {
     expect(placeFor('codex', null, accounts)).toBeNull();
   });
 
+  it('keeps a routing group’s sessions, and Auto’s through one, to where its members start them', () => {
+    const accounts = [
+      { name: 'claude', places: [{ place: 'background' as const, label: 'Background' }, { place: 'codealong' as const, label: 'Codealong' }] },
+      { name: 'codex', places: [{ place: 'terminal' as const, label: 'Ghostty' }, { place: 'codex-app' as const, label: 'Codex app' }] },
+    ];
+    const routing = { groups: [{ name: 'kestrel', strategy: 'usage', members: [{ account: 'claude' }] }, { name: 'any', strategy: 'usage', members: [] }], auto: '' };
+    // Only an account outside the group starts in the Codex app: switching to the group leaves it.
+    expect(placeFor('kestrel', 'codex-app', accounts, routing)).toBeNull();
+    expect(placeFor('kestrel', 'codealong', accounts, routing)).toBe('codealong');
+    expect(botPlaces({ account: 'kestrel', place: null }, accounts, routing).map((p) => p.id)).toEqual(['', 'background', 'codealong']);
+    // A group that names no members starts on any account.
+    expect(placeFor('any', 'codex-app', accounts, routing)).toBe('codex-app');
+    // Auto goes through the group `[routing] auto` names, or any account without one.
+    expect(placeFor('', 'codex-app', accounts, { ...routing, auto: 'kestrel' })).toBeNull();
+    expect(botPlaces({ account: '', place: null }, accounts, { ...routing, auto: 'kestrel' }).map((p) => p.id)).toEqual(['', 'background', 'codealong']);
+    expect(placeFor('', 'codex-app', accounts, routing)).toBe('codex-app');
+  });
+
   it('offers out of sight and where its account starts sessions, any account’s on Auto, naming a place it has as its account does', () => {
     const accounts = [
       { name: 'claude', places: [{ place: 'background' as const, label: 'Background' }, { place: 'codealong' as const, label: 'Codealong' }] },
