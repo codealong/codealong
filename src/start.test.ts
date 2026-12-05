@@ -17,7 +17,6 @@ import {
   effortNote,
   groupOptionWords,
   initialChoice,
-  initialPlace,
   keepPlaceFor,
   keptAt,
   metersFor,
@@ -240,16 +239,8 @@ describe('the sheet opens with', () => {
     expect(initialChoice(none, null, undefined)).toBeNull();
   });
 
-  it('the place that choice last opened in, while it is still offered', () => {
-    expect(initialPlace('claude', ACCOUNTS, p, 'claude-app')).toBe('claude-app');
-    expect(initialPlace('claude2', ACCOUNTS, p, 'claude-app')).toBe('terminal');
-    expect(initialPlace('codex', ACCOUNTS, p, undefined)).toBe('codex-app');
-    expect(initialPlace(null, ACCOUNTS, p, undefined)).toBeNull();
-  });
-
   it("the place an account's settings name, over the last one", () => {
     const set = ACCOUNTS.map((a) => (a.name === 'claude' ? { ...a, chosen: 'terminal' as const } : a));
-    expect(initialPlace('claude', set, p, 'claude-app')).toBe('terminal');
     expect(settledPlace('claude', set, p)).toBe('terminal');
     // Auto goes where the account it picks names.
     expect(settledPlace(AUTO, set, p)).toBeNull();

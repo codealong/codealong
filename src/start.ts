@@ -527,14 +527,6 @@ export function withChosen(o: StartOptions, names: string[], place: StartPlace):
   return { ...o, accounts: o.accounts.map((a) => (names.includes(a.name) ? { ...a, chosen: place } : a)) };
 }
 
-/** Where a choice opens at first: where its account's settings say, else where it last opened,
- *  while that's still offered. */
-export function initialPlace(choice: Choice | null, accounts: StartAccount[], pick: AutoPick | null, last: StartPlace | undefined, groups: RoutingGroup[] = [], usage: Usage[] = [], now = 0, lanes: Lane[] = []): StartPlace | null {
-  const places = placesFor(choice, accounts, pick, groups, usage, now, lanes);
-  const want = settledPlace(choice, accounts, pick, groups, usage, now, lanes) ?? last;
-  return places.find((p) => p.place === want)?.place ?? places[0]?.place ?? null;
-}
-
 /** Whether a place starts the account's command, which takes a model and --worktree. */
 export function onCommandLine(place: StartPlace): boolean {
   return place === 'terminal' || place === 'background';
