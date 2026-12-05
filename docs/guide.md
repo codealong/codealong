@@ -6395,7 +6395,8 @@ yours (`codealong start` without `--helper`), whatever they wait on, as under a 
 saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its face,
 its name and what it's named by, where its sessions start and on what, where they run (out of
 sight, as a helper's, unless you pick a place; `--in`; a new session of it starts out of sight when
-none of the accounts it starts on can start there, the place kept for later), its standing prompt, how long a session of
+none of the accounts it starts on can start there, the place kept for later, and a start fails,
+saying so, where it can't start out of sight either), its standing prompt, how long a session of
 it goes on, what it keeps watch over as an orchestrator (*An orchestrator*; `--watch`), whether its
 sessions are quiet (a new bot's are, so a turn they end isn't Your turn; `--quiet=no`), and what
 it may do). Its face is what its sessions and their

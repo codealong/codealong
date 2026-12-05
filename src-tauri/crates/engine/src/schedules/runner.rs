@@ -1548,7 +1548,18 @@ fn pick_for(board: &Board, cfg: &crate::config::Config, s: &Schedule, account: &
     let starts_there = |p: &crate::start::Pick| cfg.accounts.iter().find(|a| a.name == p.account).is_some_and(|a| crate::start::ordered_places(a, home).is_ok_and(|ps| ps.contains(&place)));
     match asked {
         Ok(p) if starts_there(&p) => Ok(p),
-        asked => pick(None, true).or(asked),
+        asked => out_of_sight_instead(asked, pick(None, true)),
+    }
+}
+
+/// A bot's start out of sight (`hidden`) for one where it said that can't be made (`asked`): taken
+/// only where it is out of sight. An account with nowhere out of sight to start (no command line
+/// and no ACP adapter) would start in its app, its prompt waiting there for someone to send it while
+/// the run says it started; so it fails, saying why, as the start it was asked for would.
+fn out_of_sight_instead(asked: anyhow::Result<crate::start::Pick>, hidden: anyhow::Result<crate::start::Pick>) -> anyhow::Result<crate::start::Pick> {
+    match hidden {
+        Ok(p) if crate::start::OUT_OF_SIGHT.contains(&p.place) => Ok(p),
+        _ => asked.and_then(|p| Err(anyhow::anyhow!("{} can't start this bot's sessions where they run, nor out of sight.", p.account))),
     }
 }
 
@@ -2387,6 +2398,22 @@ mod tests {
         assert_eq!(started(run("crew", Place::Terminal, true)), Some(("atlas".into(), Place::Terminal)));
         assert_eq!(started(run("kestrel", Place::CodexApp, true)), Some(("kestrel".into(), Place::CodexApp)));
         assert!(matches!(run("crew", Place::CodexApp, false), Step::Fail { .. }), "a schedule that isn't a bot's");
+    }
+
+    /// Out of sight means out of sight: an account whose only start left is in its app (no command
+    /// line, no ACP adapter) fails rather than leave the bot's prompt there unsent.
+    #[test]
+    fn a_bots_session_starts_out_of_sight_only_where_it_is_out_of_sight() {
+        let at = |place: Place| Ok(crate::start::Pick { account: "atlas".into(), model: None, effort: None, place });
+        let asked = || at(Place::Terminal);
+        assert_eq!(out_of_sight_instead(asked(), at(Place::Background)).unwrap().place, Place::Background);
+        assert_eq!(out_of_sight_instead(asked(), at(Place::Codealong)).unwrap().place, Place::Codealong);
+        let app = out_of_sight_instead(asked(), at(Place::ClaudeApp)).unwrap_err().to_string();
+        assert!(app.contains("atlas can't start this bot's sessions"), "{app}");
+        // A start that failed says why, whatever the one out of sight came to.
+        let failed = out_of_sight_instead(Err(anyhow::anyhow!("No account can start a session there.")), at(Place::ClaudeApp)).unwrap_err();
+        assert_eq!(failed.to_string(), "No account can start a session there.");
+        assert!(out_of_sight_instead(Err(anyhow::anyhow!("no")), Err(anyhow::anyhow!("none"))).is_err());
     }
 
     #[test]
