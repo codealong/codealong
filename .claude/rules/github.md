@@ -214,7 +214,9 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   - The queue's run is a `merge_group` event on a branch of its own
     (`gh-readonly-queue/main/pr-<number>-<commit>`), of the workflow as that commit has it.
     Why a pull request left the queue is a `RemovedFromMergeQueueEvent` in its timeline, its
-    `reason` in words (`manual` for one taken out by hand or by `dequeuePullRequest`).
+    `reason` in words (`manual` for one taken out by hand or by `dequeuePullRequest`). One the
+    queue merged has one too, `merged`, in the same second as its `MergedEvent`, while a read of
+    the pull request can still say `OPEN` and out of the queue (#571, 2026-12-05).
   - A queued pull request's branch can't be pushed to, by anyone, an organization's admin who
     may bypass the ruleset included: `git push` and `git push --force` are both turned down
     (`GH006: Protected branch update failed`, "Branches that are queued for merging cannot be

@@ -861,6 +861,10 @@ EOF
         pause
         continue
       fi
+      # GitHub notes the queue's merge as its taking the pull request out, "merged" for why, in
+      # the same second as the merge, while the pull request can still show as open: that's the
+      # moment just said, not its being put out (#571, 2026-12-05).
+      [ "$why" != merged ] || why=""
       if [ -z "$why" ] && [ "$lagged" -lt 6 ]; then
         lagged=$((lagged + 1))
         pause

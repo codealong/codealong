@@ -201,8 +201,8 @@ step git push -q origin main
 # the queue once
 # it has been seen there, "gone" before anyone sees it there, and "mute" has GitHub not say
 # whether it was; "lagging" holds how many looks, once it has been seen there, it's out of the
-# queue with no word of being put out before it shows as merged, as GitHub shows one the queue
-# has just merged; "moved" has its branch pushed to. "behind" holds how many looks, once its
+# queue, its only word of being put out "merged", before it shows as merged, as GitHub shows one
+# the queue has just merged; "moved" has its branch pushed to. "behind" holds how many looks, once its
 # branch has moved, the pull request still shows the commit it showed before, as GitHub shows a
 # push a few seconds late; "pushed" has someone else push to its branch just after this landing
 # has.
@@ -264,6 +264,8 @@ case "$1 $2" in
       *REMOVED_FROM_MERGE_QUEUE_EVENT*)
         [ ! -f "$f/mute" ] || exit 1
         [ ! -f "$f/evicted" ] || echo FAILED_CHECKS
+        # Merged by the queue, as GitHub notes it while the pull request still shows open.
+        [ ! -f "$f/lagging" ] || echo merged
         ;;
       *dequeuePullRequest*)
         # Taken out of the queue, its branch left at the commit that was queued.
@@ -789,8 +791,8 @@ step git add -A
 step git commit -q -m "linkfail: one"
 echo "codealong link failing: $(scripts/land.sh 2>&1 | landed)"
 rm -f "$tmp/codealong-fail"
-# Merged by the queue, with GitHub still showing it open, out of the queue and not put out, for
-# a few looks after it was seen there: waited for, not taken for being taken out.
+# Merged by the queue, with GitHub still showing it open and out of the queue, put out only as
+# "merged", for a few looks after it was seen there: waited for, not taken for being taken out.
 step git worktree add -q "$tmp/shownlate" -b shownlate origin/main
 step cd "$tmp/shownlate"
 here
