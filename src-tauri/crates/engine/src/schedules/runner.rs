@@ -2066,11 +2066,11 @@ mod tests {
         let free = Board { lanes: vec![lane("/r", vec![Session { status: Status::Idle, ..session("k") }])], ..board() };
         let waited = runs.of["a"].queued.clone().unwrap();
         assert_eq!(plan(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &free, &HashSet::new(), now, &z).0, vec![Job::Deliver { id: "a".into(), queued: waited.clone() }]);
-        // Its turn over, a reply that only reads as asking you something (Jev's read, a tag) or a
-        // message held for your OK holds nothing back; a call to allow or a question its harness
-        // holds does.
+        // Its turn over, a reply that only reads as asking you something (Jev's read, a tag) holds
+        // nothing back; a call to allow, a question its harness holds, or a message held for your
+        // OK (which what's sent would only fail on, send.rs `ensure_not_waiting`) does.
         let needs = |asks: bool, excerpt: &str| Session { status: Status::Needs, asks, excerpt: Some(excerpt.into()), ..session("k") };
-        for (s_, goes) in [(needs(true, "Which one?"), true), (needs(false, &format!("{}another session", crate::model::HELD_MESSAGE)), true), (needs(false, "Bash · rm -rf build"), false), (needs(false, &format!("{} · Which one?", crate::model::ASKS_YOU)), false)] {
+        for (s_, goes) in [(needs(true, "Which one?"), true), (needs(false, &format!("{}another session", crate::model::HELD_MESSAGE)), false), (needs(false, "Bash · rm -rf build"), false), (needs(false, &format!("{} · Which one?", crate::model::ASKS_YOU)), false)] {
             let at = Board { lanes: vec![lane("/r", vec![s_.clone()])], ..board() };
             let jobs = plan(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &at, &HashSet::new(), now, &z).0;
             assert_eq!(!jobs.is_empty(), goes, "{:?}: {jobs:?}", s_.need());
