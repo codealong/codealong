@@ -941,7 +941,7 @@ other_harness = true           # prefer a harness other than the PR's session or
 prompt = ""                    # what it's told to do; "" for Codealong's own
 send = true                    # hand each review to the PR's primary session; nothing goes on GitHub
 send_comments = false          # hand back a review whose verdict is only a comment too, not just one that asks for changes (Settings › Automation)
-max_rounds = 2                 # automatic reviews of a PR before they stop, and reviews handed back by themselves to one session in a row across a repo's PRs until one approves; 0 for no limit; one you ask for still runs
+max_rounds = 3                 # automatic reviews of a PR before they stop, and reviews handed back by themselves to one session in a row across a repo's PRs until one approves; 0 for no limit; one you ask for still runs
 drafts = false                 # review your draft PRs too; others' go by [reviews] drafts
 
 [pull_requests]

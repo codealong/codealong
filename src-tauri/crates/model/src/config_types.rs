@@ -402,7 +402,7 @@ impl Default for ReviewsCfg {
 }
 
 pub fn default_own_max_rounds() -> u32 {
-    2
+    3
 }
 
 /// The pull requests your sessions open, each reviewed by an agent on another model or provider
