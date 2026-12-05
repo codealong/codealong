@@ -1,6 +1,7 @@
 // Checks a bot's face and its settings (BotDialog.tsx, BotFacePicker.tsx; bots/mod.rs `Bot::drawn`,
 // emblems.rs `Store::of_bot`, `suggest_for_bot`): a bot whose face is drawn shows its picture beside
-// its session's title; its session's bot chip opens its settings, whose face tile shows the picture
+// its session's title; its session's bot chip opens its settings, which don't say what a bot is (a
+// new bot's do) nor label their fields (tooltips do), and whose face tile shows the picture
 // and opens a picker with Draw another, which asks for another once saved; a bot with an emoji
 // shows it on the tile, its picker shows the emoji picked for its name with its own first, and
 // Picture there has its face drawn instead; its schedules are paused under Woken by in Its work,
@@ -26,7 +27,7 @@
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   };
-  var nameField = function () { return q('.ca-botdlg-name input', dialog()); };
+  var nameField = function () { return q('input.ca-botdlg-name', dialog()); };
   say('bot face check: waiting for Sessions');
   until(function () { return rowOf('claude:claude:api-openapi'); }, 20000, 'the bot’s session’s row')
     .then(function (row) {
@@ -39,7 +40,10 @@
       chip.click();
       return until(dialog, 5000, 'its settings');
     })
-    .then(function () {
+    .then(function (dlg) {
+      check('a bot’s settings don’t say what a bot is', !q('.ca-dialog-lede', dlg));
+      check('nor label its fields: their tooltips do', !all('.ca-field > span', dlg).length && !q('small', dlg), all('.ca-field > span, small', dlg).map(function (e) { return e.textContent; }).join(' | '));
+      check('its sessions’ length says what it is', /^New session after a day$/.test(q('select[aria-label="How long a session of it goes on"]', dlg).selectedOptions[0].textContent));
       check('its face is its picture', /stamp\.png/.test(shows()), shows());
       tile().click();
       return until(picker, 3000, 'its face’s picker');
@@ -102,6 +106,7 @@
     })
     .then(function (dlg) {
       check('a new bot has no Its work, nor anything to pause', !q('#ca-botdlg-work-tab', dlg) && !buttonOf(dlg, 'Pause its schedules') && !/Paused/.test(dlg.textContent));
+      check('a new bot’s settings say what a bot is', /under a name of its own/.test((q('.ca-dialog-lede', dlg) || {}).textContent || ''));
       type(nameField(), 'Security obligations');
       return until(function () { return shows() === '🛡️'; }, 5000, 'an emoji picked for its name');
     })

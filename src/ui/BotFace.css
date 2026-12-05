@@ -70,10 +70,12 @@
   padding: 0;
 }
 
-/* Its face, name and what it's named by on one line (BotFacePicker.tsx): the face a tile as tall
-   as a field with its label, which opens its picker under it. */
+/* Its face beside its name and what it's named by, one over the other (BotFacePicker.tsx): the face
+   a tile as tall as the two, which opens its picker under it. */
 .ca-botdlg-who {
-  align-items: flex-end;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
 }
 .ca-botdlg-faceanchor {
   flex: none;
@@ -215,20 +217,61 @@
 .ca-facepick-said p {
   margin: 0;
 }
-.ca-botdlg-name {
+.ca-botdlg-names {
+  display: grid;
   flex: 1;
+  min-width: 0;
+  align-content: center;
+  gap: 2px;
 }
-/* Its name is a name, not code: the fields' size without their monospace, as Rename's. */
-.ca-botdlg-name input {
-  font: var(--type-meta);
+/* Its name and what it's named by, with no labels (their tooltips say what they are): fields that
+   show as text until the pointer or the keyboard is on them. */
+.ca-botdlg-name,
+.ca-botdlg-handle input {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  outline: none;
+}
+.ca-botdlg-name {
+  height: 28px;
+  padding: 0 6px;
+  font: var(--type-heading-lg);
+}
+.ca-botdlg-name:hover,
+.ca-botdlg-handle input:hover {
+  border-color: var(--line);
+}
+.ca-botdlg-name:focus,
+.ca-botdlg-handle input:focus {
+  border-color: var(--focus);
+  box-shadow: var(--shadow-focus);
 }
 .ca-botdlg-handle {
   display: flex;
   align-items: center;
-  gap: 2px;
+  padding-left: 7px;
 }
-.ca-botdlg-handle code {
+.ca-botdlg-handle code,
+.ca-botdlg-handle input {
   font: var(--type-code-caption);
   color: var(--ink-3);
 }
-
+.ca-botdlg-handle input {
+  flex: 1;
+  height: 20px;
+  padding: 0 3px;
+}
+/* How long a session of it goes on, then what it may do, on one line. */
+.ca-botdlg-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+.ca-botdlg-options > .ca-start-select {
+  flex: none;
+}

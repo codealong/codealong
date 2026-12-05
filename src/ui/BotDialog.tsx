@@ -26,13 +26,17 @@ import type { PickerSection } from './Picker';
 import { chatOption, laneSections } from './pickerOptions';
 import { Button, CheckBox, Dialog, Icon, Tabs } from './primitives';
 
+// Each says what it is, with no label beside it.
 const FRESH: { id: string; label: string }[] = [
-  { id: '12h', label: 'Half a day' },
-  { id: '1d', label: 'A day' },
-  { id: '3d', label: 'Three days' },
-  { id: '7d', label: 'A week' },
-  { id: '', label: 'Never' },
+  { id: '12h', label: 'New session after half a day' },
+  { id: '1d', label: 'New session after a day' },
+  { id: '3d', label: 'New session after three days' },
+  { id: '7d', label: 'New session after a week' },
+  { id: '', label: 'Never a new session' },
 ];
+
+/** What a bot never does, whatever it may: said with what it may. */
+const NEVER = 'Whatever it may do, a bot never merges, reviews or approves a PR, removes a worktree or archives a session.';
 
 const PLACES: { id: StartPlace | ''; label: string }[] = [
   { id: '', label: 'Out of sight' },
@@ -41,10 +45,10 @@ const PLACES: { id: StartPlace | ''; label: string }[] = [
   { id: 'codealong', label: 'In Codealong' },
 ];
 
-/** A select drawn as the start menus' are. */
-function Select<T extends string>({ label, value, options, onPick }: { label: string; value: T; options: { id: T; label: string }[]; onPick: (v: T) => void }) {
+/** A select drawn as the start menus' are, which says what it chooses as its tooltip. */
+function Select<T extends string>({ label, title, value, options, onPick }: { label: string; title?: string; value: T; options: { id: T; label: string }[]; onPick: (v: T) => void }) {
   return (
-    <div className="ca-start-select">
+    <div className="ca-start-select" title={title ?? label}>
       <select aria-label={label} value={value} onChange={(e) => onPick(e.target.value as T)}>
         {options.map((o) => (
           <option key={o.id} value={o.id}>
@@ -127,7 +131,8 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
     <Dialog
       className="ca-scheddlg ca-botdlg"
       title={bot ? 'Bot settings' : 'New bot'}
-      lede="An agent Codealong keeps going for you under a name of its own, one session at a time: what's sent to it goes to that session, and once one has gone on long enough a new one takes over from its notes. Schedules wake it; you and other sessions can write to it."
+      // What a bot is, said once, as one is made.
+      lede={bot ? undefined : "An agent Codealong keeps going for you under a name of its own, one session at a time: what's sent to it goes to that session, and once one has gone on long enough a new one takes over from its notes. Schedules wake it; you and other sessions can write to it."}
       busy={busy}
       onClose={closeBotDialog}
       onSubmit={save}
@@ -151,15 +156,11 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
           </div>
         ) : (
           <>
-        <div className="ca-scheddlg-row ca-botdlg-who">
+        <div className="ca-botdlg-who">
           <FaceButton draft={draft} setDraft={setDraft} bot={bot} face={face} />
-          <label className="ca-field ca-botdlg-name">
-            <span>Name</span>
-            <input ref={nameRef} value={draft.name} spellCheck={false} placeholder="Security obligations" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-          </label>
-          <label className="ca-field ca-botdlg-slug">
-            <span>Named by</span>
-            <span className="ca-botdlg-handle">
+          <div className="ca-botdlg-names">
+            <input ref={nameRef} className="ca-botdlg-name" aria-label="Its name" title="Its name" value={draft.name} spellCheck={false} placeholder="Name it" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+            <label className="ca-botdlg-handle" title="What it's named by in a command or a message">
               <code>{BOT_PREFIX}</code>
               <input
                 aria-label="What it's named by in a command or a message"
@@ -171,8 +172,8 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
                   setDraft({ ...draft, slug: e.target.value.toLowerCase() });
                 }}
               />
-            </span>
-          </label>
+            </label>
+          </div>
         </div>
         <div className="ca-scheddlg-row">
           <FieldPicker
@@ -205,32 +206,32 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
           onAgent={(account, model, effort) => setDraft({ ...draft, account, model: model || null, effort: effort || null })}
           onPrompt={(prompt) => setDraft({ ...draft, prompt })}
         />
-        <div className="ca-field">
-          <span>A new session after</span>
-          <Select label="How long a session of it goes on" value={draft.freshAfter} options={FRESH.some((f) => f.id === draft.freshAfter) ? FRESH : [...FRESH, { id: draft.freshAfter, label: draft.freshAfter }]} onPick={(freshAfter) => setDraft({ ...draft, freshAfter })} />
-          <small>A new one goes on from its notes, told of the one before; never while that one waits on you.</small>
-        </div>
-        <div className="ca-field">
-          <span>Options</span>
+        <div className="ca-botdlg-options">
+          <Select
+            label="How long a session of it goes on"
+            title="How long a session of it goes on: a new one goes on from its notes, told of the one before; never while that one waits on you"
+            value={draft.freshAfter}
+            options={FRESH.some((f) => f.id === draft.freshAfter) ? FRESH : [...FRESH, { id: draft.freshAfter, label: `New session after ${draft.freshAfter}` }]}
+            onPick={(freshAfter) => setDraft({ ...draft, freshAfter })}
+          />
           <div className="ca-scheddlg-checks">
             <label className="ca-check" title="Its sessions don't wait on you when they end their turn: only when they ask you something">
               <CheckBox checked={draft.quiet} onChange={(quiet) => setDraft({ ...draft, quiet })} />
               <span>Quiet</span>
             </label>
-            <label className="ca-check" title="It may start sessions (codealong start, a helper), each spending usage">
+            <label className="ca-check" title={`It may start sessions (codealong start, a helper), each spending usage. ${NEVER}`}>
               <CheckBox checked={draft.may.start} onChange={(start) => setDraft({ ...draft, may: { ...draft.may, start } })} />
               <span>May start sessions</span>
             </label>
-            <label className="ca-check" title="It may message other sessions (codealong session send)">
+            <label className="ca-check" title={`It may message other sessions (codealong session send). ${NEVER}`}>
               <CheckBox checked={draft.may.send} onChange={(send) => setDraft({ ...draft, may: { ...draft.may, send } })} />
               <span>May message sessions</span>
             </label>
-            <label className="ca-check" title="Its messages go as yours would: a session that has stopped is resumed for one, and one that skips permission prompts takes one without asking you first. Only you can turn this on.">
+            <label className="ca-check" title={`Its messages go as yours would: a session that has stopped is resumed for one, and one that skips permission prompts takes one without asking you first. Only you can turn this on. ${NEVER}`}>
               <CheckBox checked={draft.may.send && draft.may.wake} disabled={!draft.may.send} onChange={(wake) => setDraft({ ...draft, may: { ...draft.may, wake } })} />
               <span>May wake sessions</span>
             </label>
           </div>
-          <small>Whatever it may do, a bot never merges, reviews or approves a PR, removes a worktree or archives a session.</small>
         </div>
           </>
         )}

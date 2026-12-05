@@ -6096,14 +6096,18 @@ Needs you instead); a bot with no session has a row of its own all the same, its
 saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its face,
 its name and what it's named by, where its sessions start and on what, its standing prompt, how long
 a session of it goes on, and what it may do). Its face is what its sessions and their
-helpers show beside their titles, in place of emblems of their own: an emoji, which the decision model
-picks for its name once you've named it (one its account's boundary group and its folder's project
-let read it), ↻ for the next it ranked, or one you type, which a new name leaves alone; or a picture
-(Have Codex draw it, or Antigravity on a Mac), which the account that draws session emblems (Settings
-› Appearance) draws from its name and standing prompt as a robot of some shape, in the style emblems
-are drawn in, whatever kind of emblem your sessions get; its emoji shows until the picture is there,
-and ↻ asks for another once you save (`codealong bot edit <slug> --drawn` too, `--drawn=no` for its
-emoji). A bot's settings have Its work beside them: the schedules that wake it, with Pause its
+helpers show beside their titles, in place of emblems of their own, and the tile beside its name in
+its settings, which opens a picker. An emoji: the decision model picks one for its name once you've
+named it (one its account's boundary group and its folder's project let read it), and the picker shows
+the others it ranked side by side, with yours first, to take one of (↻ there asks again, for its name
+and standing prompt as they are now), and a field for one you type; one you take or type a new name
+leaves alone. Or a picture (Picture in the picker, offered where an account draws: Codex, or
+Antigravity on a Mac), which the account that draws session emblems (Settings › Appearance) draws from
+its name and standing prompt as a robot of some shape, in the style emblems are drawn in, whatever
+kind of emblem your sessions get; its emoji shows until the picture is there, and Draw another asks for
+another once you save (`codealong bot edit <slug> --drawn` too, `--drawn=no` for its emoji). The
+settings label none of their fields: each says what it is in its tooltip, and only a new bot's say
+what a bot is. A bot's settings have Its work beside them: the schedules that wake it, with Pause its
 schedules (Resume its schedules once paused, saved with the rest), the start of its notes
 (Open, Show in Finder), its sessions with why each earlier one was taken over from, and what came of
 what was sent to it lately. A bot's session's panel is a session's, its conversation, with a chip
