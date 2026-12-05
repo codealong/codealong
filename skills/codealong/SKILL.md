@@ -1,6 +1,6 @@
 ---
 name: codealong
-description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, checking what other agents did in this repo, messaging or linking a session/todo, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, making, running as or writing to a Codealong bot (bot:<name>), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
+description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, checking what other agents did in this repo, messaging or linking a session/todo, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, making, running as or writing to a Codealong bot (bot:triage, say), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
 ---
 
 # Codealong
@@ -128,8 +128,9 @@ through the list for something to do. What follows is for when they've asked.
   this repo.
 - `codealong session show <key>` has one session in full: its folder, branch, PR, the
   command that resumes it, linked todos, and `records`: the paths of its own files. Claude
-  Code and Codex records are JSONL you can grep; OpenCode's, Antigravity's, Cursor's and Aside's
-  are SQLite databases (Cursor CLI sessions also have JSONL files).
+  Code and Codex records are JSONL you can grep; OpenCode's, Antigravity's and Cursor's are SQLite
+  databases (Cursor CLI sessions also have JSONL files), and Aside's are its session's
+  `messages.jsonl`, with its tool calls, and the profile's `state.db`.
 - `codealong session transcript <key>` prints a session's conversation from its own record,
   whatever its harness: the newest part, or the part before `--before <cursor>`. Prompts are
   `you`, replies `agent`, tool calls `tool` (inputs and outputs cut short unless `--full`).
