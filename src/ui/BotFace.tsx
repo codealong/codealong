@@ -95,24 +95,39 @@ export function BotFace({ bot, schedules, now, onShowSchedule, onEdit }: BotFace
   );
 }
 
-/** What a bot does, past how it's set up: the schedules that wake it (a click shows one), the
- *  start of its notes, its sessions, now and before, and what came of what was sent to it lately.
- *  Its face shows it (`BotFace`), and its settings, under Its work (BotDialog.tsx). */
-export function BotWork({ bot, schedules, now, onShowSchedule }: Omit<BotFaceProps, 'onEdit'>) {
+/** Pausing what wakes a bot, where it's offered under Woken by (its settings): `paused` as it
+ *  would be saved, `saved` while that's what the bot has. */
+export interface BotPause {
+  paused: boolean;
+  saved: boolean;
+  onPause: (paused: boolean) => void;
+}
+
+/** What a bot does, past how it's set up: the schedules that wake it (a click shows one), and
+ *  with `pause` the way to pause them all; the start of its notes; its sessions, now and before;
+ *  and what came of what was sent to it lately. Its face shows it (`BotFace`), and its settings,
+ *  under Its work (BotDialog.tsx). */
+export function BotWork({ bot, schedules, now, onShowSchedule, pause }: Omit<BotFaceProps, 'onEdit'> & { pause?: BotPause }) {
   const notes = useNotes(bot.notes, bot.notesAt);
   const triggers = triggersOf(bot, schedules);
   const shown = notes?.split('\n').slice(0, NOTES_LINES).join('\n').trimEnd();
   return (
     <>
       <section className="ca-insp-sec">
-        <Head label="Woken by" />
+        <Head label="Woken by" action={pause && (pause.paused ? 'Resume its schedules' : 'Pause its schedules')} onAction={pause && (() => pause.onPause(!pause.paused))} />
+        {pause?.paused && (
+          <p className="ca-schedinsp-note">
+            {pause.saved ? 'Its schedules are paused: each run is skipped.' : 'Its schedules are paused once you save: each run is skipped.'} What you and other sessions write, its helpers’ reports and Run now still reach it.
+          </p>
+        )}
+        {pause && !pause.paused && !pause.saved && <p className="ca-schedinsp-note">Its schedules wake it again once you save.</p>}
         {triggers.length === 0 && <p className="ca-schedinsp-note">Nothing wakes it yet: a schedule can (Wakes a bot, in its dialog), and so does what you write to it.</p>}
         {triggers.map((s) => (
           <button key={s.id} type="button" className="ca-sessinsp-kin ca-botface-trigger" title={`${s.name}: ${s.whenWords}`} disabled={!onShowSchedule} onClick={() => onShowSchedule?.(s.id)}>
-            <Icon name={s.paused ? 'player-pause' : whenIcon(s.when)} size={11} />
+            <Icon name={s.paused || pause?.paused ? 'player-pause' : whenIcon(s.when)} size={11} />
             <span className="ca-sessinsp-kin-title">{s.name}</span>
             <span className="ca-sessinsp-kin-age">{s.whenWords}</span>
-            {s.nextAt != null && !s.paused && <span className="ca-sessinsp-kin-age">{resetsPhrase(s.nextAt, now)}</span>}
+            {s.nextAt != null && !s.paused && !pause?.paused && <span className="ca-sessinsp-kin-age">{resetsPhrase(s.nextAt, now)}</span>}
           </button>
         ))}
       </section>
@@ -259,7 +274,7 @@ export function BotPanel({ bot, schedules, now, onShowSchedule, onEdit, report, 
         say={noSessionWords(bot, now)}
         buttons={[
           { label: acts.fresh.label, title: 'Start a session for it now, from its standing prompt and notes', run: acts.fresh.run },
-          { label: acts.pause.label, title: bot.paused ? 'Let its schedules wake it again' : 'Its schedules are skipped until you resume it; what you write still reaches it', run: acts.pause.run },
+          { label: acts.pause.label, title: bot.paused ? 'Let its schedules wake it again' : 'Its schedules are skipped until you resume them; what you and other sessions write still reaches it', run: acts.pause.run },
           { label: 'Edit', title: 'Change its standing prompt, where it works and what it may do', run: onEdit },
         ]}
       />
@@ -268,7 +283,7 @@ export function BotPanel({ bot, schedules, now, onShowSchedule, onEdit, report, 
           <div className="ca-insp-title">
             <Icon name="robot" size={14} />
             <span className="ca-botline-handle">{botHandle(bot)}</span>
-            <span className="ca-tag">{bot.paused ? 'Paused' : bot.starting ? 'Starting' : 'No session'}</span>
+            <span className="ca-tag">{bot.paused ? 'Schedules paused' : bot.starting ? 'Starting' : 'No session'}</span>
           </div>
           <h3 className="ca-schedinsp-name">
             {bot.face && <SessionEmblem emblem={bot.face} of={bot.id} size={20} />}

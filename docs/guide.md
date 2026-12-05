@@ -6086,8 +6086,7 @@ doing and where it works, with the helpers at work for it under it (those waitin
 Needs you instead); a bot with no session has a row of its own all the same, its glyph a dashed ring,
 saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its face,
 its name and what it's named by, where its sessions start and on what, its standing prompt, how long
-a session of it goes on, and what it may do, with On or Paused at its top, which says whether its
-schedules wake it; what you write still reaches a paused one). Its face is what its sessions and their
+a session of it goes on, and what it may do). Its face is what its sessions and their
 helpers show beside their titles, in place of emblems of their own: an emoji, which the decision model
 picks for its name once you've named it (one its account's boundary group and its folder's project
 let read it), ↻ for the next it ranked, or one you type, which a new name leaves alone; or a picture
@@ -6095,17 +6094,21 @@ let read it), ↻ for the next it ranked, or one you type, which a new name leav
 › Appearance) draws from its name and standing prompt as a robot of some shape, in the style emblems
 are drawn in, whatever kind of emblem your sessions get; its emoji shows until the picture is there,
 and ↻ asks for another once you save (`codealong bot edit <slug> --drawn` too, `--drawn=no` for its
-emoji). A bot's settings have Its work beside them: the schedules that wake it, the start of its notes
+emoji). A bot's settings have Its work beside them: the schedules that wake it, with Pause its
+schedules (Resume its schedules once paused, saved with the rest), the start of its notes
 (Open, Show in Finder), its sessions with why each earlier one was taken over from, and what came of
 what was sent to it lately. A bot's session's panel is a session's, its conversation, with a chip
 first among its header's chips that says whose it is (`bot:<slug>`; its tooltip says which of the
 bot's sessions it is, and for an orchestrator's what it keeps watch over), which opens the bot's
 settings. A bot with no session opens on its face (its standing prompt, its work and how it's set
-up), under a strip with Wake now, Pause bot and Edit, over a box that writes to it, which starts its
+up), under a strip with Wake now, Pause its schedules and Edit, over a box that writes to it, which starts its
 session; its row's menu has the same. A bot's session's menu, right-click or its header's …, has
 Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
-or has no session; New schedule… has Wakes a bot beside the other things a schedule does. The quick
+or has no session; while the bot's schedules are paused, each of its runs is skipped, its runs saying
+so, and its times that pass aren't run once they're resumed, but Run now still reaches the bot; an
+orchestrator whose bot's schedules are paused is off (All projects' keeps watch over its sessions
+meanwhile), and starting it again resumes them; New schedule… has Wakes a bot beside the other things a schedule does. The quick
 panel finds a bot's session by the bot's name or `bot:<slug>`, first, under Bots.
 
 What's sent goes as whose it is: what you send as yours, what a schedule you made sends as yours with

@@ -4935,6 +4935,11 @@ problem?: string,
  */
 nextAt?: number, 
 /**
+ * It wakes a bot whose schedules are paused (`To::Bot`, `Bot::paused`): its runs are skipped,
+ * and an orchestrator's keeps watch over nothing (orchestrate.rs `on_in`).
+ */
+botPaused?: boolean, 
+/**
  * The session it keeps going, as its next run finds it (`runner::target`): followed to where
  * it moved, and none once it's archived, when the next run starts a new one.
  */

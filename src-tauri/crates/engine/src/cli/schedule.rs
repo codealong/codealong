@@ -480,7 +480,7 @@ pub(super) fn orchestrator(cmd: OrchestratorCmd, c: &mut Client, json: bool) -> 
                     let account = bot.map_or(&i.schedule.run.account, |b| &b.bot.account);
                     let account = Some(account.clone()).filter(|a| !a.is_empty()).unwrap_or_else(|| "auto".into());
                     let session = bot.map_or_else(|| i.thread.clone(), |b| b.session.clone());
-                    Some(OrchestratorRow { project: scope.project, on: orchestrate::on(&i.schedule), schedule: i.schedule.id.clone(), bot: bot.map(|b| format!("{}{}", crate::bots::PREFIX, b.bot.slug)), session, account, last_run: i.runs.first().cloned(), problem: i.problem.clone() })
+                    Some(OrchestratorRow { project: scope.project, on: orchestrate::on(&i.schedule) && !i.bot_paused, schedule: i.schedule.id.clone(), bot: bot.map(|b| format!("{}{}", crate::bots::PREFIX, b.bot.slug)), session, account, last_run: i.runs.first().cloned(), problem: i.problem.clone() })
                 })
                 .collect();
             if json {
@@ -533,8 +533,8 @@ pub(super) fn orchestrator(cmd: OrchestratorCmd, c: &mut Client, json: bool) -> 
         OrchestratorCmd::Look(a) => {
             let scope = scope_of(&a);
             let item = named(c, &scope)?;
-            if !orchestrate::on(&item.schedule) {
-                bail!("The orchestrator for {} is off: {} starts it, and it looks at once.", scope.words(), start_hint(&scope));
+            if !orchestrate::on(&item.schedule) || item.bot_paused {
+                bail!("The orchestrator for {} is off{}: {} starts it, and it looks at once.", scope.words(), if item.bot_paused { ", its bot's schedules paused" } else { "" }, start_hint(&scope));
             }
             let board = c.board()?.clone();
             let done = schedules::apply_op(Op::Run { id: item.schedule.id.clone() }, None, Some(&board), &cfg, now, &Local)?;
@@ -547,8 +547,8 @@ pub(super) fn orchestrator(cmd: OrchestratorCmd, c: &mut Client, json: bool) -> 
         OrchestratorCmd::Fresh(a) => {
             let scope = scope_of(&a);
             let item = named(c, &scope)?;
-            if !orchestrate::on(&item.schedule) {
-                bail!("The orchestrator for {} is off: {} starts it with a new session.", scope.words(), start_hint(&scope));
+            if !orchestrate::on(&item.schedule) || item.bot_paused {
+                bail!("The orchestrator for {} is off{}: {} starts it with a new session.", scope.words(), if item.bot_paused { ", its bot's schedules paused" } else { "" }, start_hint(&scope));
             }
             let board = c.board()?.clone();
             let done = schedules::apply_op(Op::Fresh { id: item.schedule.id.clone() }, None, Some(&board), &cfg, now, &Local)?;

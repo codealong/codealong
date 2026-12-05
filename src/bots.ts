@@ -106,7 +106,7 @@ export function standIn(b: BotItem, lane: Lane, now: number): Session {
 /** What a bot with no session says on its row: what wakes it next. */
 export function noSessionWords(b: Pick<BotItem, 'paused' | 'nextAt' | 'starting' | 'waiting' | 'triggers'>, now: number): string {
   if (b.starting) return 'Its session is starting';
-  if (b.paused) return 'Paused: what you write still starts a session';
+  if (b.paused) return 'Its schedules paused: what you write still starts a session';
   if (b.waiting > 0) return `No session · ${b.waiting} ${b.waiting === 1 ? 'message waits' : 'messages wait'}`;
   if (b.nextAt != null) return `No session · wakes ${resetsPhrase(b.nextAt, now)}`;
   return b.triggers.length > 0 ? 'No session · wakes when its schedules say' : 'No session · writing to it starts one';
@@ -157,8 +157,8 @@ export function botActions(b: BotItem, report: Report, onEdit?: () => void): { f
   return {
     fresh: { label: b.session ? 'Start afresh' : 'Wake now', run: () => op({ op: 'fresh', id: b.id }, report, b.session ? `A new session takes over for ${b.name}, going on from its notes.` : `${b.name} starts a session, from its standing prompt and notes.`) },
     pause: b.paused
-      ? { label: 'Resume bot', run: () => op({ op: 'pause', id: b.id, paused: false }, report, `${b.name}'s schedules wake it again.`) }
-      : { label: 'Pause bot', run: () => op({ op: 'pause', id: b.id, paused: true }, report, `${b.name} is paused: its schedules are skipped, and what you write still reaches it.`) },
+      ? { label: 'Resume its schedules', run: () => op({ op: 'pause', id: b.id, paused: false }, report, `${b.name}'s schedules wake it again.`) }
+      : { label: 'Pause its schedules', run: () => op({ op: 'pause', id: b.id, paused: true }, report, `${b.name}'s schedules are paused: each run is skipped, and what you and other sessions write still reaches it.`) },
     edit: onEdit && { label: 'Edit bot…', run: onEdit },
   };
 }

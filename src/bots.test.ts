@@ -34,7 +34,7 @@ describe('the bots a view lists', () => {
   });
 
   it('says what wakes one with no session next', () => {
-    expect(noSessionWords(bot('x', { paused: true }), NOW)).toMatch(/^Paused/);
+    expect(noSessionWords(bot('x', { paused: true }), NOW)).toMatch(/^Its schedules paused: what you write still starts a session/);
     expect(noSessionWords(bot('x', { waiting: 2 }), NOW)).toBe('No session · 2 messages wait');
     expect(noSessionWords(bot('x', { starting: true }), NOW)).toBe('Its session is starting');
     expect(noSessionWords(bot('x', { triggers: ['s-1'] }), NOW)).toBe('No session · wakes when its schedules say');

@@ -221,11 +221,25 @@ pub fn find<'a>(file: &'a File, scope: &Orchestrates) -> Option<&'a Schedule> {
     file.schedules.iter().find(|s| s.orchestrates.as_ref().is_some_and(|o| o.same(scope)))
 }
 
+/// Whether an orchestrator runs, as `file` has it: on (`on`), and its bot's schedules not paused
+/// (`Bot::paused`), which skips every look its schedule would wake it for. `file` is the
+/// scheduler's list, the bots among it (`load_all`, bots/mod.rs `with_bots`); one without them
+/// says nothing of its bot.
+pub fn on_in(file: &File, s: &Schedule) -> bool {
+    on(s) && !bot_paused(file, s)
+}
+
+/// Whether the bot an orchestrator wakes has its schedules paused, as `file` (the scheduler's
+/// list, the bots among it) has it.
+pub fn bot_paused(file: &File, s: &Schedule) -> bool {
+    s.run.to == To::Bot && file.schedules.iter().any(|b| b.bot.is_some() && b.id == s.run.bot && b.paused)
+}
+
 /// The orchestrator a project's sessions are for (`Lane::project`, Elsewhere among them): its own,
 /// while that's on, else All projects', while that's on; none when neither is.
 pub fn owner<'a>(file: &'a File, project: &str) -> Option<&'a Schedule> {
     let own = Orchestrates::of(Some(project));
-    let runs = |scope: &Orchestrates| find(file, scope).filter(|s| on(s));
+    let runs = |scope: &Orchestrates| find(file, scope).filter(|s| on_in(file, s));
     runs(&own).or_else(|| runs(&Orchestrates::default()))
 }
 
@@ -236,7 +250,7 @@ pub fn told_elsewhere(file: &File, s: &Schedule) -> Vec<String> {
         Some(Orchestrates { project: None, .. }) => file
             .schedules
             .iter()
-            .filter(|o| on(o))
+            .filter(|o| on_in(file, o))
             .filter_map(|o| o.orchestrates.as_ref()?.project.clone())
             .collect(),
         _ => Vec::new(),
@@ -527,7 +541,7 @@ pub fn sessions(file: &File, runs: &Runs) -> std::collections::HashMap<String, c
         let Some(scope) = &s.orchestrates else { continue };
         let Some(key) = runs.of.get(&s.run.bot).and_then(|t| t.thread.clone()) else { continue };
         let looked_at = runs.of.get(&s.id).and_then(|t| looked_at(t.runs.iter()));
-        out.insert(key, crate::model::Orchestrator { schedule: s.id.clone(), project: scope.project.clone(), paused: s.paused, looked_at });
+        out.insert(key, crate::model::Orchestrator { schedule: s.id.clone(), project: scope.project.clone(), paused: s.paused || bot_paused(file, s), looked_at });
     }
     out
 }
@@ -546,7 +560,7 @@ pub fn mark(lanes: &mut [Lane], items: &[Item], bots: &[crate::bots::Item]) {
         let Some(key) = bots.iter().find(|b| b.bot.id == i.schedule.run.bot).and_then(|b| b.session.as_ref()) else { continue };
         let looked_at = looked_at(i.runs.iter());
         for s in lanes.iter_mut().flat_map(|l| l.sessions.iter_mut()).filter(|s| &s.key == key) {
-            s.orchestrator = Some(crate::model::Orchestrator { schedule: i.schedule.id.clone(), project: scope.project.clone(), paused: i.schedule.paused, looked_at });
+            s.orchestrator = Some(crate::model::Orchestrator { schedule: i.schedule.id.clone(), project: scope.project.clone(), paused: i.schedule.paused || i.bot_paused, looked_at });
         }
     }
 }
@@ -746,6 +760,25 @@ mod tests {
         assert_eq!((o.schedule.as_str(), o.project.as_deref(), o.looked_at), ("web", Some("Web"), Some(10)));
     }
 
+    /// An orchestrator whose bot's schedules are paused keeps watch over nothing, as one turned off:
+    /// All projects' takes its sessions, and its session says it's off.
+    #[test]
+    fn an_orchestrator_whose_bots_schedules_are_paused_is_off() {
+        let (web, all) = (orch("web", Some("Web")), orch("all", None));
+        let bot = |id: &str, paused| crate::bots::schedule(&crate::bots::Bot { id: id.into(), slug: id.into(), name: id.into(), prompt: "Keep watch.".into(), paused, ..Default::default() });
+        let file = |paused| File { schedules: vec![web.clone(), all.clone(), bot("b-web", paused), bot("b-all", false)], ..File::default() };
+        assert!(on_in(&file(false), &web) && !on_in(&file(true), &web));
+        assert_eq!(owner(&file(false), "Web").map(|s| s.id.as_str()), Some("web"));
+        assert_eq!(owner(&file(true), "Web").map(|s| s.id.as_str()), Some("all"), "All projects' takes its sessions");
+        assert_eq!(told_elsewhere(&file(false), &all), ["Web"]);
+        assert!(told_elsewhere(&file(true), &all).is_empty());
+        let runs = Runs { of: [("b-web".to_string(), Track { thread: Some("claude:claude:t".into()), ..Track::default() })].into(), ..Runs::default() };
+        assert!(sessions(&file(true), &runs)["claude:claude:t"].paused, "its session says it's off");
+        assert!(!sessions(&file(false), &runs)["claude:claude:t"].paused);
+        // A list without the bots says nothing of them.
+        assert!(on_in(&File { schedules: vec![web.clone()], ..File::default() }, &web));
+    }
+
     #[test]
     fn its_session_is_marked_as_its_own() {
         let s = orch("web", Some("Web"));
@@ -759,6 +792,11 @@ mod tests {
         // When it last looked: a run that went to its session, not one skipped since.
         assert_eq!(lanes[0].sessions[0].orchestrator.as_ref().and_then(|o| o.looked_at), Some(20));
         assert!(lanes[0].sessions[1].orchestrator.is_none());
+        // Off while its bot's schedules are paused.
+        let item = Item { bot_paused: true, schedule: orch("web", Some("Web")), ..Item::default() };
+        let bot = crate::bots::Item { bot: crate::bots::Bot { id: "b-web".into(), paused: true, ..Default::default() }, session: Some("claude:claude:t".into()), ..Default::default() };
+        mark(&mut lanes, &[item], &[bot]);
+        assert!(lanes[0].sessions[0].orchestrator.as_ref().is_some_and(|o| o.paused));
     }
 
     #[test]
