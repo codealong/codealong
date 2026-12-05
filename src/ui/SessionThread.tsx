@@ -958,8 +958,10 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               {/* The start of the session says itself: the first prompt is at the top. */}
               {loaded && before != null && <div className="ca-thread-start">Loading earlier…</div>}
               {rows.map(renderRow)}
+              {/* Opening a session Codealong runs itself shows this conversation again: there's
+                  nowhere else to look for the message. */}
               {showing.map((a) => (
-                <Unsaid key={a.id} ahead={a} sessionKey={s.key} onOpen={onOpen} />
+                <Unsaid key={a.id} ahead={a} sessionKey={s.key} onOpen={s.hosted ? undefined : onOpen} />
               ))}
               <Writing
                 reply={reply}

@@ -482,17 +482,20 @@ export function NotYetSaid({ prompt, text, state, action, className, children }:
 
 /** A message of yours on its way, one its harness holds until the turn ends, or one the session
  *  shows no sign of having taken. Another session's that its harness held, sent into the turn
- *  (Send now), shows as that session's card, as it did held. */
-export function Unsaid({ ahead, sessionKey, onOpen }: { ahead: Ahead; sessionKey?: string; onOpen: () => void }) {
+ *  (Send now), shows as that session's card, as it did held. `onOpen` opens where it runs to look
+ *  for it there: none for a session Codealong runs itself, whose conversation is this one. */
+export function Unsaid({ ahead, sessionKey, onOpen }: { ahead: Ahead; sessionKey?: string; onOpen?: () => void }) {
   const c = ahead.change;
   if (c.kind !== 'send') return null;
   const state = ahead.doneAt == null ? 'Sending…' : ahead.queued ? queuedState(harnessOfKey(c.key)) : ahead.unconfirmed ? 'Not in the session yet' : 'Sent';
   const check = ahead.unconfirmed && (
     <div className="ca-thread-askrow">
       <span>It went, but the session hasn’t shown it. It may not have reached it.</span>
-      <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
-        Open to check
-      </Button>
+      {onOpen && (
+        <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
+          Open to check
+        </Button>
+      )}
       <Button variant="ghost" size="sm" icon="x" title="Stop showing this" aria-label="Stop showing this" onClick={() => dismiss(ahead.id)} />
     </div>
   );

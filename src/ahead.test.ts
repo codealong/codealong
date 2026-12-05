@@ -1,3 +1,7 @@
+// @ts-expect-error no @types/node
+import { readFileSync } from 'node:fs';
+// @ts-expect-error no @types/node
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
@@ -21,7 +25,7 @@ vi.mock('./api', () => ({
   windowLabel: () => 'test',
 }));
 
-import { answerAhead, barAhead, boardAhead, boardView, CONFIRM_MS, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
+import { answerAhead, barAhead, boardAhead, boardView, BY_CODEALONG, CONFIRM_MS, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
 import { readDraft, writeDraft } from './drafts';
 import { bayOf, stuckMidTurn } from './lanes';
 import * as fx from './testing/fixtures';
@@ -707,6 +711,23 @@ describe('inRecord', () => {
     // a note of it from a Mac before 2026-10-14.
     expect(inRecord([second], [...items, said('peer', NOW + 2_500, 'Also the docs')]).found).toEqual([second.id]);
     expect(inRecord([second], [...items, said('note', NOW + 2_500, 'From another session: Also the docs')]).found).toEqual([second.id]);
+  });
+
+  it('finds a message of Codealong’s own, sent into the turn, as Codealong’s, and only that', () => {
+    // Its harness held it, and Send now sent it as it was held: its line first. The record has it
+    // as Codealong's, so it went, rather than saying it may not have reached the session.
+    const news = change({ kind: 'send', key: 'a', text: `${BY_CODEALONG} No session sent it either.\n\nOn your PR #7: ken approved it.`, working: true, starts: false, steers: 'q1' }, { at: NOW });
+    const yours = send('a', { at: NOW + 100 });
+    const items = [said('agent', NOW - 5_000), said('codealong', NOW + 500, 'On your PR #7: ken approved it.')];
+    expect(inRecord([news, yours], items)).toEqual({ showing: [yours], found: [news.id] });
+    // Nor does a prompt of yours stand for it.
+    expect(inRecord([news], [said('you', NOW + 500)])).toEqual({ showing: [news], found: [] });
+  });
+
+  it('words Codealong’s line as the engine does', () => {
+    const send = readFileSync(fileURLToPath(new URL('../src-tauri/crates/engine/src/send.rs', import.meta.url)), 'utf8');
+    expect(send).toContain(`const FROM_CODEALONG_ITSELF_BEFORE: &str = "${BY_CODEALONG}";`);
+    expect(send).toContain(`pub const FROM_CODEALONG_ITSELF: &str = "${BY_CODEALONG} `);
   });
 });
 

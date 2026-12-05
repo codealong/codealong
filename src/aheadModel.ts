@@ -679,18 +679,28 @@ export function settled(a: Ahead, v: View, now: number): Ahead | null {
   return next;
 }
 
+/** The line Codealong's own messages start with, as the engine words it (send.rs
+ *  `FROM_CODEALONG_ITSELF_BEFORE`, which the line it sends now starts with too). */
+export const BY_CODEALONG = "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote.";
+
+/** A message of Codealong's own that its harness held and you sent into the turn (Send now): its
+ *  record has it as Codealong's (transcript.rs), not as a prompt of yours. */
+const codealongs = (a: Ahead) => a.change.kind === 'send' && a.change.text.trimStart().startsWith(BY_CODEALONG);
+
 /**
  * The messages the thread should still show, and those its items have: a prompt of yours (or
  * another session's message, as a session that took yours as one may record it; a Mac before
- * 2026-10-14 sends that as a note) from about when each was sent, taken in order.
+ * 2026-10-14 sends that as a note), or for one of Codealong's own, Codealong's message, from about
+ * when each was sent, taken in order.
  */
 export function inRecord(sends: Ahead[], items: TranscriptItem[]): { showing: Ahead[]; found: string[] } {
-  const said = items.filter((it) => it.kind === 'you' || it.kind === 'peer' || (it.kind === 'note' && it.text.startsWith('From another session')));
+  const said = items.filter((it) => it.kind === 'you' || it.kind === 'peer' || it.kind === 'codealong' || (it.kind === 'note' && it.text.startsWith('From another session')));
   const used = new Set<number>();
   const showing: Ahead[] = [];
   const found: string[] = [];
   for (const a of [...sends].sort((x, y) => x.at - y.at)) {
-    const i = said.findIndex((it, j) => !used.has(j) && it.at >= a.at - SLACK_MS);
+    const ours = codealongs(a);
+    const i = said.findIndex((it, j) => !used.has(j) && (it.kind === 'codealong') === ours && it.at >= a.at - SLACK_MS);
     if (i >= 0) {
       used.add(i);
       found.push(a.id);

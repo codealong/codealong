@@ -3,8 +3,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { session } from '../testing/fixtures';
-import type { TranscriptItem, TranscriptPage } from '../types';
+import { lane, session } from '../testing/fixtures';
+import { boardView, BY_CODEALONG, observe, type Ahead } from '../ahead';
+import type { Session, TranscriptItem, TranscriptPage } from '../types';
 import { SessionThread } from './SessionThread';
 
 beforeAll(() => {
@@ -319,5 +320,55 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
 
     act(() => root.unmount());
     host.remove();
+  });
+});
+
+describe('SessionThread message the session shows no sign of', () => {
+  const sent = (key: string, text: string, at: number): Ahead => ({ id: `other:${key}`, change: { kind: 'send', key, text, working: false, starts: true }, at, doneAt: at + 500, shownAt: null });
+
+  // Another window sent it a minute ago, and the session, idle since before then, shows nothing of it.
+  const unconfirmed = async (over: Partial<Session>, text: string, items: TranscriptItem[]) => {
+    const now = Date.now();
+    const s = session({ status: 'idle', statusSince: now - 600_000, lastPromptAt: now - 600_000, live: true, ...over });
+    engine.answer('session_page', () => ({ items, before: null, after: 10 }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 10 }));
+    engine.answer('session_stream', () => null);
+    observe(boardView(now, [[lane({ sessions: [s] })]]));
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => {
+      root.render(createElement(SessionThread, { session: s, now, onOpen: () => {}, fallback: null, answeredBelow: true }));
+    });
+    act(() => engine.emit('ahead', { from: 'other', put: sent(s.key, text, now - 60_000) }));
+    for (let i = 0; i < 6; i++) await settle();
+    const done = () => {
+      act(() => engine.emit('ahead', { from: 'other', drop: `other:${s.key}` }));
+      observe({ boardAt: null, find: () => undefined });
+      act(() => root.unmount());
+      host.remove();
+    };
+    return { host, done };
+  };
+  const opens = (host: HTMLElement) => [...host.querySelectorAll('button')].some((b) => b.textContent === 'Open to check');
+
+  it('offers to open a session in its terminal to look for it there, and not one Codealong runs, whose conversation is this', async () => {
+    const terminal = await unconfirmed({ key: 'claude:claude:t1', hosted: false }, 'Also the docs', [item(0, 'you', 'Start work.')]);
+    expect(terminal.host.textContent).toContain('Not in the session yet');
+    expect(opens(terminal.host)).toBe(true);
+    terminal.done();
+
+    const hosted = await unconfirmed({ key: 'claude:claude:t2', hosted: true }, 'Also the docs', [item(0, 'you', 'Start work.')]);
+    expect(hosted.host.textContent).toContain('Not in the session yet');
+    expect(hosted.host.textContent).toContain('It may not have reached it.');
+    expect(opens(hosted.host)).toBe(false);
+    hosted.done();
+  });
+
+  it('takes one of Codealong’s own, sent into the turn, as gone in once its record has it as Codealong’s', async () => {
+    const news = 'On your PR #7: ken approved it.';
+    const { host, done } = await unconfirmed({ key: 'claude:claude:t3', hosted: true }, `${BY_CODEALONG}\n\n${news}`, [item(0, 'you', 'Start work.'), { ...item(1, 'codealong', news), at: Date.now() - 59_000 }]);
+    expect(host.textContent).not.toContain('Not in the session yet');
+    expect(host.querySelector('.ca-thread-said.is-ahead')).toBeNull();
+    done();
   });
 });
