@@ -5142,7 +5142,7 @@ from: number, to: number, ended: ScheduleEnded,
 /**
  * What it kept watch over (`Track::watched`).
  */
-watched: Array<string | null>, };
+watched?: Array<string | null>, };
 
 export type SchedulePending = { lane: string, account: string, at: number, };
 
