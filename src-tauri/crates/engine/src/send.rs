@@ -2262,7 +2262,8 @@ mod tests {
             }
         });
         let heard = || rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-        let say = |s: &Session, text: &str, held: Held| deliver_with(None, &board_with(s.clone()), &cfg, &s.key, text, &Sender::You, false, held, &|| Ok(()));
+        let say_as = |s: &Session, text: &str, sender: Sender, held: Held| deliver_with(None, &board_with(s.clone()), &cfg, &s.key, text, &sender, false, held, &|| Ok(()));
+        let say = |s: &Session, text: &str, held: Held| say_as(s, text, Sender::You, held);
         let send = |s: &Session, held: Held| say(s, "Look at the open PRs", held);
         let waits = |s: &Session, text: &str| say(s, text, Held::GoesPast).unwrap_err().is::<WaitsOnItsUser>() && !crate::schedules::takes_past_a_held_message(&cfg, s, text);
         let held = Session { excerpt: Some(format!("{}“Review 12”", crate::model::HELD_MESSAGE)), turn_ended: Some(1), ..session(Harness::Claude, Surface::Cli, Status::Needs, true, Some(3_999_999)) };
@@ -2280,10 +2281,14 @@ mod tests {
         assert!(waits(&Session { excerpt: Some("Bash · `make`".into()), ..held.clone() }, "Look"));
         assert!(waits(&Session { turn_ended: None, ..held.clone() }, "Look"));
         assert!(waits(&held, "! make test"));
+        // A check's run (`--snapshot --schedule-run`, which an agent may have asked for) claims no
+        // class, so Bypass would hold it too: it isn't sent, nor kept to go later as yours.
+        assert!(say_as(&held, "From a check", Sender::Elsewhere, Held::GoesPast).unwrap_err().is::<WaitsOnItsUser>());
         // In Manual, claiming nothing, which it takes unheld too.
         in_mode("default");
         assert!(send(&held, Held::GoesPast).is_ok());
-        assert!(heard().starts_with("<cross-session-message from-name=\"Codealong\">\n"));
+        let content = heard();
+        assert!(content.starts_with("<cross-session-message from-name=\"Codealong\">\n") && content.contains("Look at the open PRs"), "{content}");
         // In Plan, entered from Bypass, it would hold the run's message too.
         in_mode("plan");
         assert!(waits(&held, "Look"));

@@ -1481,12 +1481,6 @@ fn start_author(s: &Schedule, cause: &Cause) -> Option<crate::acp::QueueAuthor> 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, step: Step, prompt: &str, cause: &Cause, file_ref: Option<&str>, file_path: Option<&str>, support: &std::path::Path, shell_override: Option<&str>) -> (RunRecord, Option<String>, Option<Queued>) {
     let now = now_ms();
-    // A check's run claims no permission class (`Sender::Elsewhere`), so a session holding a
-    // message for your OK would hold it too: it waits for your answer, then goes as yours do.
-    let step = match step {
-        Step::Send { key } if cause.by_check && board.session(&key).is_some_and(|(_, x)| crate::board::holds_only_a_message(x)) => Step::Wait { key, needs_you: true },
-        step => step,
-    };
     match step {
         Step::Fail { why } => (record(cause, Outcome::Failed, why, None), None, None),
         Step::Start { spec } => {
@@ -2149,11 +2143,6 @@ mod tests {
         };
         assert!(matches!(goes("Look at the open PRs"), (true, Step::Send { key }) if key == held.key));
         assert!(matches!(goes("! make test"), (false, Step::Wait { needs_you: true, .. })));
-        // A check's run (`--snapshot --schedule-run`) claims no class, so it waits, to go as yours.
-        let s = Schedule { run: Run { to: To::Session, session: held.key.clone(), ..Run::default() }, ..schedule("a", When::Fired) };
-        let checked = Cause { by_check: true, said: "run by hand".into(), ..Cause::default() };
-        let (rec, _, queued) = act(&Handle::for_tests(), &at, &cfg, &s, &Track::default(), Step::Send { key: held.key.clone() }, "Look", &checked, None, None, &home, None);
-        assert_eq!((rec.outcome, queued.is_some()), (Outcome::Queued, true));
     }
 
     /// What waited goes into the session's turn when sent now from under its box, never into a
