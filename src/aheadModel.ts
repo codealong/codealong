@@ -183,10 +183,25 @@ function stillAsked(s: { status: Status; asks?: boolean }, since: number | null,
   return s.status === 'needs' && !s.asks && !(since != null && c.since != null && since > c.since);
 }
 
-/** A message that's still showing its session as working. */
-function startsNow(a: Ahead): boolean {
+/** Whether the board shows the session moved on since a message went: working, or at a status it
+ *  came to after it (a quick turn that ended, a call it asks about). Times are this Mac's: a
+ *  session on another device whose clock is behind shows it by working. */
+function movedSince(s: { status: Status; statusSince: number | null }, a: Ahead): boolean {
+  return s.status === 'working' || (s.statusSince != null && s.statusSince >= a.at);
+}
+
+/** A message that shows its session working while the board doesn't yet: one that starts a turn,
+ *  sent while it wasn't working, that hasn't lapsed. Whatever else says it arrived (its record has
+ *  the prompt, the board its time) doesn't end it, as they can come before the board's status
+ *  does: a row back in Needs you meanwhile would only jump to Working after (2026-12-04). */
+function holdsWorking(a: Ahead, s: { status: Status; statusSince: number | null }): boolean {
   const c = a.change;
-  return c.kind === 'send' && c.starts && !c.working && a.takenAt == null && !a.lapsed;
+  return c.kind === 'send' && c.starts && !c.working && !a.lapsed && !movedSince(s, a);
+}
+
+/** A message its session's record has: taken, as the board showing the prompt makes it. */
+export function recorded(a: Ahead, now: number): Ahead {
+  return a.takenAt != null ? a : { ...a, takenAt: now, lapsed: false, unconfirmed: false, queued: false };
 }
 
 /** Whether a message reaches the session itself, as `replyPlaceholder` (SessionReply.tsx) says:
@@ -244,14 +259,14 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
     }
     // Set aside, one that needs you waits on its side conversation first (board.rs `apply_aside`).
     else if (c.kind === 'aside' && settledByAside(out)) out = { ...out, aside: a.at };
-    else if (c.kind === 'send' && a.takenAt == null && !a.lapsed) {
+    else if (c.kind === 'send') {
       // A message takes a session out of the archive before it's sent: you took it up again
       // (actions.rs `unarchive_to_send`). Only while it's on its way: once it went, the engine
       // has published that, and the board says what's archived, an archive after it too.
-      if (out.archived && a.doneAt == null) out = { ...out, archived: false };
+      if (out.archived && a.doneAt == null && a.takenAt == null && !a.lapsed) out = { ...out, archived: false };
       // A prompt sent to a snoozed session ends its snooze: you took it up (board.rs, `apply_snooze`).
       // So does its move to the top (board.rs, `apply_raise`).
-      if (startsNow(a) && out.status !== 'working') out = { ...out, status: 'working', statusSince: a.at, stalledSince: null, asks: false, snoozedUntil: undefined, raised: undefined, lastPromptAt: Math.max(out.lastPromptAt, a.at) };
+      if (holdsWorking(a, s) && out.status !== 'working') out = { ...out, status: 'working', statusSince: a.at, stalledSince: null, asks: false, snoozedUntil: undefined, raised: undefined, lastPromptAt: Math.max(out.lastPromptAt, a.at) };
     }
   }
   // Brought back, or taken up, a turn its agent marked seen waits on you as any does (board.rs
@@ -448,7 +463,7 @@ function barRenamed(feed: BarFeed, changes: Ahead[]): BarFeed {
 function barMoved(feed: BarFeed, changes: Ahead[]): BarFeed {
   const by = byKey(changes);
   const archived = (key: string) => (by.get(key) ?? []).some((a) => a.change.kind === 'archive' && a.change.archived);
-  const moved = (key: string) => (by.get(key) ?? []).find(startsNow);
+  const moved = (i: { key: string; status: Status; since: number }) => (by.get(i.key) ?? []).find((a) => holdsWorking(a, { status: i.status, statusSince: i.since }));
   /** The answer that lets a pill waiting on a call go on, if one does. */
   const goesOn = (i: Pick<BarItem, 'key' | 'status' | 'asks' | 'since'>) => (by.get(i.key) ?? []).find((a) => a.change.kind === 'answer' && stillAsked(i, i.since, a.change));
   /** The last snooze or wake for a session: a time, null to wake, undefined with none. */
@@ -480,7 +495,7 @@ function barMoved(feed: BarFeed, changes: Ahead[]): BarFeed {
       changed = true;
       continue;
     }
-    const m = moved(i.key) ?? goesOn(i);
+    const m = moved(i) ?? goesOn(i);
     const until = snooze(i.key);
     const aside = asideAt(i.key);
     if (m && i.group !== 'working') {
@@ -503,7 +518,7 @@ function barMoved(feed: BarFeed, changes: Ahead[]): BarFeed {
   }
   const leave = <T extends BarRecent | BarSnoozed>(list: T[]): T[] =>
     list.filter((r) => {
-      const m = moved(r.key);
+      const m = moved(r);
       const answer = goesOn(r);
       const until = snooze(r.key);
       const up = upLast(r.key);
@@ -642,8 +657,14 @@ export function settled(a: Ahead, v: View, now: number): Ahead | null {
   // A view that can't see the queue (the bar's) leaves one held as it was.
   if (a.queued && s?.queuedAt === undefined) return a;
   let next = a;
-  if (next.takenAt == null && s && took(s, a, c)) next = { ...next, takenAt: now, lapsed: false, unconfirmed: false, queued: false };
-  if (next.takenAt != null) return now - next.takenAt > TAKEN_MS ? null : next;
+  if (next.takenAt == null && s && took(s, a, c)) next = recorded(next, now);
+  if (next.takenAt != null) {
+    // Taken, it stays a moment for its thread to read it from the record, and while it shows the
+    // session working that the board doesn't show yet (`holdsWorking`), until the board does or
+    // CONFIRM_MS has gone by.
+    const holds = s !== undefined && now - next.takenAt <= CONFIRM_MS && holdsWorking(next, s);
+    return now - next.takenAt > TAKEN_MS && !holds ? null : next;
+  }
   // Out of the queue: sent in as the turn ended, or dropped there.
   if (next.queued) return { ...next, takenAt: now, queued: false };
   if (now - a.at > SEND_LONGEST_MS) return null;

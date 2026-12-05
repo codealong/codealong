@@ -927,6 +927,26 @@ fn stale_background_poll(s: &mut Session, i: &SessionInsight, now: i64) {
     }
 }
 
+/// Whether a session whose reply Jev is being asked to read waits for that read with what's
+/// working (`apply_read_wait`): its turn just ended, the board before showing it working (`was`),
+/// into Your turn, which the read turns into Needs you when the reply asks you something. Shown
+/// at once, such a session went Working, Your turn, then Needs you half a second to a second
+/// later, on every reply that asked (2026-12-04). Not one Codealong saw at its turn's end already,
+/// which only moves once.
+pub fn waits_for_read(s: &Session, was: Option<Status>) -> bool {
+    s.status == Status::Unread && was == Some(Status::Working)
+}
+
+/// Lists a session waiting for Jev's read of its reply (`waits_for_read`) with what's working,
+/// while it's still Your turn: not once you've seen it, set it aside, snoozed or archived it.
+/// The engine keeps the wait only until the read is in, or a few seconds
+/// (`insights::ReadHolds`).
+pub fn apply_read_wait(s: &mut Session) {
+    if s.status == Status::Unread && !s.archived && s.snoozed_until.is_none() && s.aside.is_none() {
+        s.status = Status::Working;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2220,5 +2240,32 @@ mod tests {
         );
         assert_eq!(h.status, Status::Error);
         assert_eq!(h.excerpt.as_deref(), Some("Its agent stopped."));
+    }
+
+    /// A turn that just ended waits for Jev's read with what's working, so it doesn't show as Your
+    /// turn and then, the read in, Needs you; one Codealong found ended already moves only once.
+    #[test]
+    fn a_turn_that_just_ended_waits_for_its_read_with_whats_working() {
+        let mut ended = crate::fixtures::session("kestrel");
+        (ended.status, ended.status_since) = (Status::Unread, Some(NOW - 1_000));
+        assert!(waits_for_read(&ended, Some(Status::Working)));
+        assert!(!waits_for_read(&ended, Some(Status::Unread)));
+        assert!(!waits_for_read(&ended, None));
+        assert!(!waits_for_read(&Session { status: Status::Needs, ..ended.clone() }, Some(Status::Working)));
+
+        let mut held = ended.clone();
+        apply_read_wait(&mut held);
+        assert_eq!((held.status, held.status_since), (Status::Working, ended.status_since));
+        // Not once you've seen it, set it aside, snoozed or archived it.
+        for mut s in [
+            Session { status: Status::Idle, ..ended.clone() },
+            Session { aside: Some(NOW), ..ended.clone() },
+            Session { snoozed_until: Some(NOW + 60_000), ..ended.clone() },
+            Session { archived: true, ..ended.clone() },
+        ] {
+            let was = s.status;
+            apply_read_wait(&mut s);
+            assert_eq!(s.status, was);
+        }
     }
 }

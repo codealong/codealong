@@ -328,7 +328,11 @@ impl Engine {
         if self.wake_events(&board) {
             (board, unlisted_running) = self.compose_with_occupancy();
         }
-        self.jev_look(&board);
+        // A turn that just ended, whose reply Jev was just asked to read, waits for it with what's
+        // working (`insights::ReadHolds`), rather than showing as Your turn first.
+        if self.jev_look(&board) {
+            (board, unlisted_running) = self.compose_with_occupancy();
+        }
         // Rare too: a schedule's emblem coming, or a session of it showing.
         if self.look_emblems(&board) {
             (board, unlisted_running) = self.compose_with_occupancy();

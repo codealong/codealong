@@ -151,26 +151,28 @@ impl Engine {
 
     /// What to ask Jev about the board just composed: each feature that's on looks for what's
     /// changed since it last asked.
-    pub(super) fn jev_look(&mut self, board: &Board) {
+    /// Whether a turn that just ended now waits for Jev's read of its reply, which a board
+    /// composed again shows (`look_insights`).
+    pub(super) fn jev_look(&mut self, board: &Board) -> bool {
         if !self.cfg.decisions.any() {
-            return;
+            return false;
         }
         if self.cfg.decisions.todos {
             self.jev_look_todos(board);
         }
-        if self.cfg.decisions.sessions {
-            self.look_insights(board);
-        }
+        self.cfg.decisions.sessions && self.look_insights(board)
     }
 
     /// Asks Jev about sessions whose moment it hasn't read yet (insights.rs). At most a few new
     /// questions per board, so the first run after turning it on doesn't ask about every session
     /// at once. What a session shows may be an agent's tag or its own status line (`with_insights`),
-    /// so whether Jev has answered is the store's to say, not the board's.
-    fn look_insights(&mut self, board: &Board) {
+    /// so whether Jev has answered is the store's to say, not the board's. A turn that just ended
+    /// waits for its read with what's working (`board::waits_for_read`): whether one does now.
+    fn look_insights(&mut self, board: &Board) -> bool {
         const PER_BOARD: usize = 20;
         let now = now_ms();
         let mut asks = Vec::new();
+        let mut waits = false;
         for (lane, s) in board.lanes.iter().flat_map(|l| l.sessions.iter().map(move |s| (l, s))).filter(|(_, s)| s.visitor.is_none()) {
             self.insights.seen(&s.key, now);
             // Its project or boundary group can keep a session from every decision model, and
@@ -193,6 +195,10 @@ impl Engine {
                     }
                     _ => None,
                 };
+                if kind == crate::insights::Kind::Turn && board::waits_for_read(s, self.published_status(&s.key)) {
+                    self.read_holds.on_asked(&s.key, &signature, Instant::now() + crate::insights::READ_WAIT);
+                    waits = true;
+                }
                 asks.push((id, decider, body, fill));
             }
         }
@@ -200,12 +206,22 @@ impl Engine {
             self.ask_jev_filled(jev::Feature::Sessions, decider, id, body, fill);
         }
         self.insights.save(now);
+        waits
+    }
+
+    /// The status of the session `key` on the board the windows have now, the last one published.
+    fn published_status(&self, key: &str) -> Option<Status> {
+        self.published.read().ok().and_then(|p| p.board.session(key).map(|(_, s)| s.status))
     }
 
     /// Jev's read of a session, kept under the moment it was asked about.
     fn on_insight(&mut self, rest: String, answer: std::result::Result<serde_json::Value, String>) {
         let Some((signature, key)) = rest.split_once('|') else { return };
         let now = now_ms();
+        // Its turn waits for this read no more, whatever it says; the board shows it with the read.
+        if self.read_holds.on_answered(key) {
+            self.mark_dirty("Jev's read is in");
+        }
         match (answer, crate::insights::kind_of(signature)) {
             (Ok(v), Some(kind)) => {
                 self.insights.answered(key.to_string(), signature.to_string(), crate::insights::read(kind, &v), now);

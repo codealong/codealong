@@ -25,6 +25,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -607,6 +608,55 @@ pub fn replied_at(s: &Session) -> i64 {
     s.turn_ended.unwrap_or(s.last_activity)
 }
 
+/* ---- Turns waiting for their read ---- */
+
+/// How long a turn that just ended waits with what's working for Jev's read of its reply
+/// (`ReadHolds`): Jev answered in half a second to a second (2026-12-04).
+pub const READ_WAIT: Duration = Duration::from_secs(3);
+
+/// The sessions whose turn just ended and whose reply Jev was asked to read, each by the moment
+/// it was asked about (`ask`'s signature) and until when it waits: the board lists one with
+/// what's working until the read is in (`board::waits_for_read`, `apply_read_wait`). Kept only
+/// while the engine runs: a wait that outlived it has long run out.
+#[derive(Default)]
+pub struct ReadHolds {
+    held: HashMap<String, (String, Instant)>,
+}
+
+impl ReadHolds {
+    /// Jev was just asked to read `key`'s reply at the moment `signature`: it waits until `until`.
+    pub fn on_asked(&mut self, key: &str, signature: &str, until: Instant) {
+        self.held.insert(key.to_string(), (signature.to_string(), until));
+    }
+
+    /// Jev answered about `key`, or couldn't: it waits no more. Whether it was waiting.
+    pub fn on_answered(&mut self, key: &str) -> bool {
+        self.held.remove(key).is_some()
+    }
+
+    /// Lets go of the waits that ran out by `now`; whether any did.
+    pub fn on_tick(&mut self, now: Instant) -> bool {
+        let before = self.held.len();
+        self.held.retain(|_, (_, until)| *until > now);
+        self.held.len() < before
+    }
+
+    /// Whether `key` waits for Jev's read at `now`, at the moment `signature` it has now: a new
+    /// prompt, a reply written again, is another moment, which no one was asked about yet.
+    pub fn holds(&self, key: &str, signature: Option<&str>, now: Instant) -> bool {
+        self.held.get(key).is_some_and(|(asked, until)| Some(asked.as_str()) == signature && *until > now)
+    }
+
+    /// When the next wait runs out, for the engine to wake then.
+    pub fn next_due(&self) -> Option<Instant> {
+        self.held.values().map(|(_, until)| *until).min()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+}
+
 /* ---- Kept answers ---- */
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1064,5 +1114,32 @@ mod tests {
         assert!(!store.wants("k", "turn-1", NOW));
         assert!(store.for_session("k", "turn-2").is_none());
         assert!(store.wants("k", "turn-2", NOW));
+    }
+
+    /// A turn waits for Jev's read of the moment it was asked about, until the read is in or the
+    /// wait runs out, which the engine wakes for.
+    #[test]
+    fn a_turn_waits_for_its_read_until_it_is_in_or_runs_out() {
+        let t0 = Instant::now();
+        let mut holds = ReadHolds::default();
+        assert!(holds.is_empty() && holds.next_due().is_none());
+        holds.on_asked("kestrel", "turn-a", t0 + READ_WAIT);
+        holds.on_asked("atlas", "turn-b", t0 + Duration::from_secs(1));
+        assert!(holds.holds("kestrel", Some("turn-a"), t0));
+        // Another moment is another question, and a session asked about nothing doesn't wait.
+        assert!(!holds.holds("kestrel", Some("turn-c"), t0));
+        assert!(!holds.holds("kestrel", None, t0));
+        assert!(!holds.holds("northwind", Some("turn-a"), t0));
+        assert_eq!(holds.next_due(), Some(t0 + Duration::from_secs(1)));
+        // Atlas's wait runs out; Kestrel's read comes in.
+        assert!(!holds.on_tick(t0 + Duration::from_millis(500)));
+        assert!(holds.on_tick(t0 + Duration::from_secs(1)));
+        assert!(!holds.holds("atlas", Some("turn-b"), t0));
+        assert!(holds.on_answered("kestrel"));
+        assert!(!holds.on_answered("kestrel"));
+        assert!(holds.is_empty());
+        // One whose time has passed doesn't wait, even before the engine lets go of it.
+        holds.on_asked("kestrel", "turn-a", t0 + READ_WAIT);
+        assert!(!holds.holds("kestrel", Some("turn-a"), t0 + READ_WAIT));
     }
 }

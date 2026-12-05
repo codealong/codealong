@@ -545,7 +545,26 @@ impl Engine {
         let sessions = self.with_limits(sessions, usage, now);
         let sessions = self.with_connections(sessions);
         let sessions = self.with_sign_ins(sessions, now);
-        self.settled(sessions)
+        let sessions = self.settled(sessions);
+        self.with_read_waits(sessions, now)
+    }
+
+    /// A turn that just ended, waiting with what's working for Jev's read of its reply
+    /// (`insights::ReadHolds`, `board::apply_read_wait`). Last, as it only says where it's listed
+    /// for a moment: Jev is asked about it as it is (`look_insights`, which reads the moment
+    /// before this), and whether it can be stopped or take a message is as its turn, over, has it.
+    fn with_read_waits(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
+        if self.read_holds.is_empty() {
+            return sessions;
+        }
+        let at = Instant::now();
+        for s in &mut sessions {
+            let moment = crate::insights::ask(s, now).map(|(_, signature)| signature);
+            if self.read_holds.holds(&s.key, moment.as_deref(), at) {
+                board::apply_read_wait(s);
+            }
+        }
+        sessions
     }
 
     /// What's worked out from a session as a whole, once nothing more is laid over it: why it
@@ -676,6 +695,54 @@ mod tests {
         let as_read = laid(&engine);
         assert_eq!((as_read.status, as_read.need, as_read.stalled_since), (Status::Working, None, None));
         assert!(as_read.steerable, "worked out after Jev's read of it, not before");
+    }
+
+    /// A turn that just ended, whose reply Jev was asked to read, waits with what's working while
+    /// it's read, rather than showing as Your turn and then, the read in, Needs you (2026-12-04).
+    /// Its turn is over for all else: it can't be stopped. A read that couldn't be had, or a wait
+    /// that ran out, lets it go to Your turn; a new moment waits for nothing it wasn't asked of.
+    #[test]
+    fn a_turn_that_just_ended_waits_with_whats_working_for_its_read() {
+        use super::*;
+        use crate::model::SessionInsight;
+
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.cfg.decisions.sessions = true;
+        let now = now_ms();
+        let ended = Session {
+            live: true,
+            status: Status::Unread,
+            status_since: Some(now - 500),
+            turn_ended: Some(now - 500),
+            last_activity: now - 500,
+            last_prompt: Some("Plan the two environments".into()),
+            reply_tail: Some("Shall I build it with these defaults?".into()),
+            ..Session::new(Harness::Claude, "kestrel", "atlas")
+        };
+        let laid = |e: &Engine, s: &Session| e.laid_over(vec![s.clone()], now, &[], &Default::default(), &Default::default()).remove(0);
+        assert_eq!(laid(&engine, &ended).status, Status::Unread);
+
+        let (_, signature) = crate::insights::ask(&ended, now).expect("its reply to read");
+        engine.read_holds.on_asked(&ended.key, &signature, Instant::now() + crate::insights::READ_WAIT);
+        let waiting = laid(&engine, &ended);
+        assert_eq!((waiting.status, waiting.stoppable, waiting.status_since), (Status::Working, false, ended.status_since));
+        // A reply written again since is another moment, which no one was asked about.
+        let again = Session { reply_tail: Some("Built it. Anything else?".into()), ..ended.clone() };
+        assert_eq!(laid(&engine, &again).status, Status::Unread);
+
+        // The read couldn't be had: it waits no more.
+        engine.on_jev(format!("insight:{signature}|{}", ended.key), Err("TypeSafe didn't answer".into()));
+        assert!(engine.read_holds.is_empty());
+        assert_eq!(laid(&engine, &ended).status, Status::Unread);
+        // Read, its reply asks you something: it needs you.
+        engine.insights.answered(ended.key.clone(), signature.clone(), SessionInsight { asks_you: Some(0.9), ending: Some("question".into()), ..Default::default() }, now);
+        assert_eq!(laid(&engine, &ended).status, Status::Needs);
+
+        // A wait that runs out lets it go too.
+        engine.read_holds.on_asked(&again.key, "turn-unasked", Instant::now());
+        assert!(engine.read_holds.on_tick(Instant::now()));
+        assert!(engine.read_holds.is_empty());
     }
 
     #[test]
