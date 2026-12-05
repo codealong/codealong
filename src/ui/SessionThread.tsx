@@ -61,7 +61,7 @@
 // `FIND_IN` names is what's searched, the whole conversation's pages read for it, and a run of
 // calls opens to show the ones it finds.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { delivered, heldWords, inRecord, steerAhead, unqueueAhead, useAhead } from '../ahead';
 import { onHostedStream, sessionNewer, sessionPage, sessionStream } from '../api';
 import { shortOf } from '../devices';
@@ -94,7 +94,7 @@ import { Told } from './Listening';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { useToolDisplay } from '../toolDisplay';
 import { foldTurns, hasAnswers, itemKey as keyOf, rowsOf, type ThreadRow } from '../turnFolds';
-import { flash, NotYetSaid, queuedKey, queuedState, questionsLine, Said, ToolLine, ToolRun, TurnFoldView, uneditable, Unsaid, Writing, YourPrompt, type CallState } from './ThreadRows';
+import { flash, heldFromAgent, NotYetSaid, queuedKey, queuedState, questionsLine, Said, ToolLine, ToolRun, TurnFoldView, uneditable, Unsaid, Writing, YourPrompt, type CallState } from './ThreadRows';
 
 export { questionsLine, rowsOf, YourPrompt };
 
@@ -1007,6 +1007,44 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
                 // Hosted ACP sessions hold their queue in Codealong until the current turn ends
                 // (never between steps, and without Claude Code's terminal give-all-back quirk).
                 const queueHarness = s.hosted ? null : s.harness;
+                const sendNow = s.steerable && <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={sendsHeldNow(queueHarness)} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />;
+                const remove = <Button variant="ghost" size="sm" icon="trash" className="ca-thread-unqueue" title={removesHeld(queueHarness)} aria-label="Remove" disabled={removing} onClick={() => unqueue(m)} />;
+                const why = unheld?.id === m.id && (
+                  <div className="ca-thread-askrow" role="alert">
+                    <span>{unheld.why}</span>
+                  </div>
+                );
+                // Another session's shows as it will once it goes in (MessageCard.tsx), saying it's
+                // queued where it would say when; it offers Send now and Remove, but no Edit:
+                // what it says is its agent's, not yours to rewrite.
+                const agents = heldFromAgent(m);
+                if (agents)
+                  return (
+                    <Fragment key={queuedKey(m)}>
+                      <PeerCard
+                        item={agents}
+                        at={m.at}
+                        now={now}
+                        sessionKey={s.key}
+                        side={
+                          <>
+                            <span className="ca-meta" title={queuedState(queueHarness)}>
+                              Queued
+                            </span>
+                            {(s.steerable || s.hosted) && (
+                              <span className="ca-thread-heldacts">
+                                {sendNow}
+                                {remove}
+                              </span>
+                            )}
+                          </>
+                        }
+                      >
+                        <Said item={agents} now={0} who={peerLabel(agents)} onMenu={onMenu} />
+                      </PeerCard>
+                      {why}
+                    </Fragment>
+                  );
                 return (
                   <NotYetSaid
                     key={queuedKey(m)}
@@ -1020,18 +1058,14 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
                     action={
                       (s.steerable || s.hosted) && (
                         <span className="ca-thread-heldacts">
-                          {s.steerable && <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={sendsHeldNow(queueHarness)} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />}
+                          {sendNow}
                           {answeredBelow && <Button variant="ghost" size="sm" icon="pencil" className="ca-thread-editheld" title={noEdit ?? editsHeld(queueHarness)} aria-label="Edit" disabled={removing || noEdit != null} onClick={() => words != null && edit(m, words)} />}
-                          <Button variant="ghost" size="sm" icon="trash" className="ca-thread-unqueue" title={removesHeld(queueHarness)} aria-label="Remove" disabled={removing} onClick={() => unqueue(m)} />
+                          {remove}
                         </span>
                       )
                     }
                   >
-                    {unheld?.id === m.id && (
-                      <div className="ca-thread-askrow" role="alert">
-                        <span>{unheld.why}</span>
-                      </div>
-                    )}
+                    {why}
                   </NotYetSaid>
                 );
               })}

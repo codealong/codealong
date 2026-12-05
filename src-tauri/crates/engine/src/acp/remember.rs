@@ -1133,7 +1133,7 @@ mod tests {
         remember_in(&path, Remembered::new(Harness::Antigravity, "antigravity".into(), "s-q".into(), "/w".into())).unwrap();
 
         let q1 = HeldPrompt { id: "acp-q-1".into(), at: 100, text: "Follow up".into(), author: Some(queue::QueueAuthor::User) };
-        let r1 = QueuedMessage { id: "acp-q-0".into(), at: 50, text: "Earlier".into() };
+        let r1 = QueuedMessage::new("acp-q-0", 50, "Earlier");
         state().sessions.insert(
             key.clone(),
             Hosted { account: "antigravity".into(), id: "s-q".into(), cwd: "/w".into(), queue: vec![q1.clone()], returned: vec![r1.clone()], remembered: true, remembered_file: Some(path.clone()), ..Default::default() },
@@ -1219,7 +1219,7 @@ mod tests {
         // Upgrade from a parent-build (`d08a89973`) row where Stop drained B into `returned` while
         // A stayed in `in_flight` with equal millisecond timestamps: restores `[A, B]` in FIFO order.
         let a = HeldPrompt { id: "acp-q-100-1".into(), at: 100, text: "Earlier A".into(), author: Some(queue::QueueAuthor::User) };
-        let b = QueuedMessage { id: "acp-q-100-2".into(), at: 100, text: "Later B".into() };
+        let b = QueuedMessage::new("acp-q-100-2", 100, "Later B");
         let mut parent_row = Remembered::new(Harness::Antigravity, "antigravity".into(), "s-upgrade".into(), "/w".into());
         parent_row.turn = Some(1000);
         parent_row.in_flight = Some(a.clone());
@@ -1269,7 +1269,7 @@ mod tests {
         // `cancel_id` (`note_seq > since`) so the finishing prompt's `TurnMark::Done(since)` does
         // not clear the pause before a reload.
         let cancel_key = key_of(Harness::Antigravity, "antigravity", "s-cancelled");
-        let r_cancelled = QueuedMessage { id: "acp-q-c1".into(), at: 400, text: "Stopped prompt".into() };
+        let r_cancelled = QueuedMessage::new("acp-q-c1", 400, "Stopped prompt");
         state().sessions.insert(
             cancel_key.clone(),
             Hosted {

@@ -6045,7 +6045,7 @@ done
         // Part B: busy race fallback (`send_held` when another turn became `running: true`) must
         // re-enqueue under `orig.id`, clear `h.steering`, and never duplicate A on disk.
         let _ = std::fs::remove_dir(&lock_path);
-        let deferred = QueuedMessage { id: "acp-q-deferred-1".into(), at: 501, text: "Earlier returned".into() };
+        let deferred = QueuedMessage::new("acp-q-deferred-1", 501, "Earlier returned");
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();

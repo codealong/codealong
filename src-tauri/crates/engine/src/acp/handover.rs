@@ -3269,7 +3269,7 @@ done
             priority_next: Vec::new(),
             priority_next_ids: Vec::new(),
             starting_prompt: None,
-            returned: vec![QueuedMessage { id: "q-1".into(), text: "Saved draft".into(), at: 2000 }],
+            returned: vec![QueuedMessage::new("q-1", 2000, "Saved draft")],
             pending_model: None,
             pending_effort: None,
                 pending_switch_order: (0, 0),
@@ -3322,7 +3322,7 @@ done
                 remembered_file: Some(hosted_path.clone()),
                 not_cut_off: Some(2500),
                 unflushed_pause: Some((2501, 2500)),
-                returned: vec![QueuedMessage { id: "q-reused".into(), text: "Reused draft".into(), at: 2000 }],
+                returned: vec![QueuedMessage::new("q-reused", 2000, "Reused draft")],
                 ..Default::default()
             },
         );
@@ -3369,7 +3369,7 @@ done
                 remembered_file: Some(hosted_path2.clone()),
                 not_cut_off: Some(2500),
                 unflushed_pause: Some((2501, 2500)),
-                returned: vec![QueuedMessage { id: "q-stale".into(), text: "Stale draft".into(), at: 2000 }],
+                returned: vec![QueuedMessage::new("q-stale", 2000, "Stale draft")],
                 ..Default::default()
             },
         );
@@ -3460,7 +3460,7 @@ done
                 remembered_file: Some(hosted_path3.clone()),
                 not_cut_off: Some(2500),
                 unflushed_pause: Some((2501, 2500)),
-                returned: vec![QueuedMessage { id: "q-flush".into(), text: "Flush draft".into(), at: 2000 }],
+                returned: vec![QueuedMessage::new("q-flush", 2000, "Flush draft")],
                 ..Default::default()
             },
         );
@@ -3498,9 +3498,9 @@ done
         let account = "test-acp-failed-reattach";
         let key = format!("antigravity:{account}:s-active");
         let queued = queue::make_as("Queued follow-up".into(), Some(queue::QueueAuthor::User));
-        let disk_draft = QueuedMessage { id: "d-1".into(), text: "Disk returned draft".into(), at: 900 };
-        let handed_draft = QueuedMessage { id: "d-2".into(), text: "Handed returned draft".into(), at: 950 };
-        let steer_draft = QueuedMessage { id: "d-steer".into(), text: "Steer snapshot draft".into(), at: 960 };
+        let disk_draft = QueuedMessage::new("d-1", 900, "Disk returned draft");
+        let handed_draft = QueuedMessage::new("d-2", 950, "Handed returned draft");
+        let steer_draft = QueuedMessage::new("d-steer", 960, "Steer snapshot draft");
         let mut rec = super::super::Remembered::new(Harness::Antigravity, account.into(), "s-active".into(), "/w".into());
         rec.turn = Some(1000);
         rec.queue = vec![queued.clone()];
@@ -3632,7 +3632,7 @@ done
         let path_steer = dir.join("hosted-steer-snap.json");
         std::fs::write(&path_steer, "[]").unwrap();
         let selected_prompt = queue::make_as("Selected steer prompt".into(), Some(queue::QueueAuthor::User));
-        let deferred_later = QueuedMessage { id: "d-after-steer".into(), text: "Later deferred draft".into(), at: 2000 };
+        let deferred_later = QueuedMessage::new("d-after-steer", 2000, "Later deferred draft");
         let sess_steer = HandedSession {
             key: key_steer.clone(),
             id: "s-steer-snap".into(),
@@ -3720,7 +3720,7 @@ done
         assert_eq!(pre_a.cut_off, Some(1000));
         state().sessions.insert(key_a.clone(), pre_a);
 
-        let draft_a = QueuedMessage { id: "da-1".into(), text: "Stopped draft".into(), at: 2000 };
+        let draft_a = QueuedMessage::new("da-1", 2000, "Stopped draft");
         let dup_q = queue::make_as("Already in disk returned".into(), Some(queue::QueueAuthor::User));
         state().sessions.get_mut(&key_a).unwrap().returned.push(dup_q.to_wire());
         let sess_a = HandedSession {
@@ -3996,7 +3996,7 @@ done
         // finished BOTH without a returned draft (E1) and with a returned draft (E2).
         let acct_e = "test-finished-clears-stale-cut";
         let mut extra_keys = Vec::new();
-        for (suffix, drafts) in [("no-draft", Vec::new()), ("with-draft", vec![QueuedMessage { id: "de-1".into(), text: "After finish".into(), at: 2050 }])] {
+        for (suffix, drafts) in [("no-draft", Vec::new()), ("with-draft", vec![QueuedMessage::new("de-1", 2050, "After finish")])] {
             let key_e = format!("antigravity:{acct_e}:s-{suffix}");
             extra_keys.push(key_e.clone());
             let path_e = dir.join(format!("hosted-{suffix}.json"));
@@ -4571,7 +4571,7 @@ done
         let path_st_x = dir.join("hosted-stx.json");
         std::fs::write(&path_st_x, "[]").unwrap();
         let selected_a = queue::make_as("Selected A".into(), Some(queue::QueueAuthor::User));
-        let deferred_b = QueuedMessage { id: "def-b".into(), text: "Deferred B".into(), at: 2000 };
+        let deferred_b = QueuedMessage::new("def-b", 2000, "Deferred B");
         let snap_st = super::super::steer::SteerRecoverySnapshot {
             queued: Some((selected_a.clone(), Vec::new(), Vec::new())),
             direct: None,
@@ -4814,7 +4814,7 @@ done
         let path_dirty = dir.join("hosted-dirty.json");
         let mut rec_dirty = super::super::Remembered::new(Harness::Antigravity, acct_dirty.into(), "s-dirty".into(), "/w".into());
         rec_dirty.turn = Some(1500);
-        rec_dirty.returned = vec![QueuedMessage { id: "delivered-1".into(), text: "Already delivered".into(), at: 1400 }];
+        rec_dirty.returned = vec![QueuedMessage::new("delivered-1", 1400, "Already delivered")];
         super::super::remember_in(&path_dirty, rec_dirty).unwrap();
         let mut pre_dirty = super::super::remember::load_remembered_in(&path_dirty, 1600).remove(0).into_hosted(1600);
         pre_dirty.remembered_file = Some(path_dirty.clone());
@@ -4916,7 +4916,7 @@ done
                 priority_next: Vec::new(),
                 priority_next_ids: Vec::new(),
                 starting_prompt: None,
-                returned: vec![QueuedMessage { id: "draft-1".into(), text: "Existing draft".into(), at: 1050 }],
+                returned: vec![QueuedMessage::new("draft-1", 1050, "Existing draft")],
                 pending_model: None,
                 pending_effort: None,
                 pending_switch_order: (0, 0),
@@ -7730,7 +7730,7 @@ done
         let path_dedupe = dir.join("hosted-dedupe.json");
         let key_dedupe = super::super::key_of(Harness::Antigravity, acct_dedupe, "s-dedupe");
         let q_user = queue::make_as("Runnable queued user prompt".into(), Some(queue::QueueAuthor::User));
-        let d_unrelated = QueuedMessage { id: "acp-q-unrelated-1".into(), at: 500, text: "Unrelated returned draft".into() };
+        let d_unrelated = QueuedMessage::new("acp-q-unrelated-1", 500, "Unrelated returned draft");
         let mut rem_dedupe = super::super::remember::Remembered::new(Harness::Antigravity, acct_dedupe.into(), "s-dedupe".into(), "/w".into());
         rem_dedupe.queue = vec![q_user.clone()];
         rem_dedupe.returned = vec![d_unrelated.clone()];
@@ -11972,7 +11972,7 @@ done
         let hosted_path = dir.join("hosted.json");
         let key = super::super::key_of(Harness::Antigravity, acct, "s-dirty-empty");
         let mut rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-dirty-empty".into(), dir.to_string_lossy().into_owned());
-        rem.returned = vec![QueuedMessage { id: "draft-old".into(), at: 1000, text: "Old delivered draft".into() }];
+        rem.returned = vec![QueuedMessage::new("draft-old", 1000, "Old delivered draft")];
         super::super::remember::remember_in(&hosted_path, rem).unwrap();
 
         let ag1 = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
@@ -12495,7 +12495,7 @@ done
         let key = super::super::key_of(Harness::Antigravity, acct, "s-pause-dirty");
         let mut rem = super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-pause-dirty".into(), dir.to_string_lossy().into_owned());
         rem.turn = Some(1000);
-        rem.returned = vec![QueuedMessage { id: "stale-1".into(), at: 900, text: "Stale delivered draft".into() }];
+        rem.returned = vec![QueuedMessage::new("stale-1", 900, "Stale delivered draft")];
         super::super::remember::remember_in(&hosted_path, rem).unwrap();
 
         // Cold startup loads stale `hosted.json` into memory (containing "Stale delivered draft").
@@ -12662,7 +12662,7 @@ done
                 id: "s-clean-disp".into(),
                 cwd: dir.to_string_lossy().into_owned(),
                 not_cut_off: Some(2000),
-                returned: vec![QueuedMessage { id: "pause-draft".into(), at: 1500, text: "Keep my pause draft".into() }],
+                returned: vec![QueuedMessage::new("pause-draft", 1500, "Keep my pause draft")],
                 remembered: true,
                 remembered_file: Some(hosted_path.clone()),
                 ..Default::default()
@@ -13203,7 +13203,7 @@ done
             let part1 = queue::make_as("Part one".into(), Some(super::super::QueueAuthor::User));
             let part2 = queue::make_as("Part two".into(), Some(super::super::QueueAuthor::User));
             let merged = queue::make_as("Part one\n\nPart two".into(), Some(super::super::QueueAuthor::User));
-            let def = QueuedMessage { id: "def-1".into(), at: 100, text: "Deferred draft".into() };
+            let def = QueuedMessage::new("def-1", 100, "Deferred draft");
             let turn = Claim::default();
             let mut h = Hosted {
                 account: acct.into(),

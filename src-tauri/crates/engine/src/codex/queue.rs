@@ -40,7 +40,7 @@ fn read_from(db: &Connection) -> HashMap<String, Vec<QueuedMessage>> {
         let Ok(v) = serde_json::from_str::<Value>(&payload) else { continue };
         let Some(text) = words(&v) else { continue };
         let id = v.pointer("/UserInput/client_id").and_then(Value::as_str).filter(|id| !id.is_empty()).map_or(row, String::from);
-        out.entry(thread).or_default().push(QueuedMessage { id, at, text });
+        out.entry(thread).or_default().push(QueuedMessage::new(id, at, text));
     }
     out
 }

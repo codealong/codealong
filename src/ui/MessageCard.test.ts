@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act, engine, settle } from '../testing/dom';
 import { beingRead, noteSide, showSides } from '../side';
 import type { Glance, PrItem, SideKept, TranscriptItem } from '../types';
-import { CodealongCard, PeerCard } from './MessageCard';
+import { CodealongCard, PeerCard, peerLine } from './MessageCard';
 import { usePrLinks } from './PrLink';
 
 let seq = 0;
@@ -60,7 +60,7 @@ describe('PeerCard side conversation link', () => {
       await settle();
     });
     const link = host.querySelector<HTMLButtonElement>('button.ca-sidelink');
-    expect(link?.textContent).toBe('“Side conversation”');
+    expect(link?.textContent).toBe('Side conversation');
     expect(link?.title).toContain('Why is the load high?');
     act(() => link?.click());
     expect(beingRead(key)).toBe('side-1');
@@ -91,7 +91,35 @@ describe('PeerCard side conversation link', () => {
       await settle();
     });
     expect(host.querySelector('button.ca-sidelink')).toBeNull();
-    expect(host.querySelector('.ca-msgcard-title')?.textContent).toBe('From “Side conversation”');
+    expect(host.querySelector('.ca-msgcard-title .ca-msgcard-named')?.textContent).toBe('Side conversation');
+  });
+});
+
+describe('PeerCard on one line', () => {
+  it('says who sent it, FYI where it was sent as one, and as much of it as fits, opening to the whole', () => {
+    const host = mountCard(nextKey(), peerItem({ from: 'Bot settings', text: 'Heads-up: on **bot-face**.\n\nMore below.', fyi: true }), 2000);
+    expect(host.querySelector('.ca-msgcard-named')?.textContent).toBe('Bot settings');
+    expect(host.querySelector('.ca-msgcard-fyi')?.textContent).toBe('FYI');
+    expect(host.querySelector('.ca-msgcard-said')?.textContent).toBe('Heads-up: on bot-face. More below.');
+    expect(host.querySelector<HTMLElement>('.ca-msgcard-body')?.hidden).toBe(true);
+    const open = host.querySelector<HTMLButtonElement>('.ca-msgcard-open');
+    act(() => open?.click());
+    expect(host.querySelector('.ca-msgcard')?.classList.contains('is-open')).toBe(true);
+    expect(host.querySelector<HTMLElement>('.ca-msgcard-body')?.hidden).toBe(false);
+  });
+
+  it('has nothing to open when its line says all of it, and no FYI when it wasn’t one', () => {
+    const host = mountCard(nextKey(), peerItem({ from: 'Review 1021', text: 'Thanks, that answers it.' }), 2000);
+    expect(host.querySelector('.ca-msgcard-said')?.textContent).toBe('Thanks, that answers it.');
+    expect(host.querySelector('.ca-msgcard-open')).toBeNull();
+    expect(host.querySelector('.ca-msgcard-fyi')).toBeNull();
+  });
+
+  it('reads a message as it shows laid out, run onto a line no longer than a card shows', () => {
+    expect(peerLine('See [the PR](https://github.com/o/r/pull/1) and `a.ts`:\n\n- one\n- two')).toBe('See the PR and a.ts: - one - two');
+    const long = peerLine('word '.repeat(200));
+    expect(long.length).toBe(400);
+    expect(long.endsWith('…')).toBe(true);
   });
 });
 

@@ -62,7 +62,7 @@ pub fn aside_session(account: &AccountCfg, row: &SessionRow, daemon_alive: bool,
         .queued
         .iter()
         .enumerate()
-        .map(|(i, text)| QueuedMessage { id: format!("q{i}"), at: row.updated_at, text: text.clone() })
+        .map(|(i, text)| QueuedMessage::new(format!("q{i}"), row.updated_at, text.clone()))
         .collect();
     let queued_at = (!queued.is_empty()).then_some(row.updated_at);
     Some(board::finalize_session(

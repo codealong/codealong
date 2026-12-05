@@ -299,7 +299,7 @@ fn byline(board: &Board, from: Option<&str>, fyi: bool) -> Byline {
 
 fn byline_with_origins(board: &Board, origins: Option<&crate::origins::Store>, from: Option<&str>, fyi: bool) -> Byline {
     let Some(key) = from else {
-        let tail = if fyi { " This is an FYI; do not reply unless something is blocked." } else { " Reply only if it asks a question or needs a decision; don't send acknowledgements." };
+        let tail = if fyi { format!(" {FYI_SAYS}.") } else { " Reply only if it asks a question or needs a decision; don't send acknowledgements.".to_string() };
         return Byline {
             intro: format!("This message was sent with `codealong session send`{} from a command line that isn't a session Codealong knows, so it may be an agent's rather than your user's.{tail}", if fyi { " (--fyi)" } else { "" }),
             name: "codealong".into(),
@@ -318,11 +318,34 @@ fn byline_with_origins(board: &Board, origins: Option<&crate::origins::Store>, f
     // session send` in the line, and a title, which `who` and the link both have, can name one.
     let link = session_link(reply_author.or(orig_author).map(|s| s.title.as_str()), &reply_key);
     let intro = if fyi {
-        format!("This message is from another agent, {who}, sent with `codealong session send --fyi`; it isn't from your user. Name that session to your user as `{link}`. This is an FYI; do not reply unless something is blocked (if blocked, run `codealong session send {reply_key} \"<your answer>\"`).")
+        format!("This message is from another agent, {who}, sent with `codealong session send --fyi`; it isn't from your user. Name that session to your user as `{link}`. {FYI_SAYS} (if blocked, run `codealong session send {reply_key} \"<your answer>\"`).")
     } else {
         format!("This message is from another agent, {who}, sent with `codealong session send`; it isn't from your user. Name that session to your user as `{link}`. Reply only if it asks a question or needs a decision; don't send acknowledgements. To answer it, run `codealong session send {reply_key} \"<your answer>\"`.")
     };
     Byline { intro, name: orig_author.or(reply_author).map(|s| s.title.clone()).unwrap_or_else(|| key.to_string()) }
+}
+
+/// What an agent's byline says of a message sent with `--fyi`: it waits on no answer. `is_fyi`
+/// reads it back.
+const FYI_SAYS: &str = "This is an FYI; do not reply unless something is blocked";
+
+/// Whether an agent's message was sent as an FYI (`--fyi`), as its byline says: a window marks it
+/// as one that waits on no answer.
+pub fn is_fyi(text: &str) -> bool {
+    let intro = past_resumed(text).split("\n\n").next().unwrap_or_default();
+    AGENT_BYLINES[..2].iter().any(|s| intro.starts_with(s)) && intro.contains(FYI_SAYS)
+}
+
+/// Says of a message its session holds (`Session::queued`) whether it's another session's, and
+/// whose, as the conversation will once it goes in (transcript.rs `shown`): a window shows it as
+/// that agent's message, not as yours.
+pub fn mark_queued(m: &mut crate::model::QueuedMessage) {
+    let Some(said) = from_an_agent(&m.text) else { return };
+    m.said = Some(said.to_string());
+    m.from = sender_of(&m.text).map(String::from);
+    m.from_key = sender_key_of(&m.text).map(String::from);
+    m.from_side = sender_side_of(&m.text).map(String::from);
+    m.fyi = is_fyi(&m.text);
 }
 
 /// A link to a session as the codealong skill has an agent name one to its user, which Codealong
@@ -2536,6 +2559,37 @@ mod tests {
         assert_eq!(wakes_for(&any, &senders[0], &boss, &resumes, false, false), woken(Link::StartedYours));
         assert!(wakes_for(&starts, &from_boss, &Session { archived: true, ..child.clone() }, &resumes, false, false).unwrap_err().contains("archived it or marked it done"));
         assert!(wakes_for(&starts, &from_boss, &child, &resumes, false, true).unwrap_err().contains("where your session doesn't"));
+    }
+
+    /// A message sent with `--fyi` says so in its byline, from a session or a command line and
+    /// after the line a resume puts before it; nothing else is one, a prompt that quotes it either.
+    #[test]
+    fn an_fyi_is_told_by_its_byline() {
+        let board = board_with(Session { key: "claude:claude2:boss".into(), title: "Bot settings".into(), ..Session::new(Harness::Claude, "claude2", "boss") });
+        let sent = |from: Option<&str>, fyi: bool| format!("{}\n\nHeads-up: I'm on BotDialog.tsx.", byline(&board, from, fyi).intro);
+        assert!(is_fyi(&sent(Some("claude:claude2:boss"), true)));
+        assert!(is_fyi(&sent(None, true)));
+        assert!(is_fyi(&format!("{RESUMED_FOR_A_MESSAGE}\n\n{}", sent(Some("claude:claude2:boss"), true))));
+        assert!(!is_fyi(&sent(Some("claude:claude2:boss"), false)));
+        assert!(!is_fyi(&sent(None, false)));
+        assert!(!is_fyi(&format!("Why does it say \"{FYI_SAYS}\"?")));
+        assert!(!is_fyi(&format!("{FROM_ITS_SIDE}\n\n{FYI_SAYS}.")));
+    }
+
+    /// What a session holds says whose it is when another session sent it, as the conversation
+    /// will once it goes in, and its words without the byline; a prompt of yours says nothing more.
+    #[test]
+    fn a_held_message_from_another_agent_says_whose_it_is() {
+        let board = board_with(Session { key: "claude:claude2:boss".into(), title: "Bot settings".into(), ..Session::new(Harness::Claude, "claude2", "boss") });
+        let mut agents = crate::model::QueuedMessage::new("q1", 1, format!("{}\n\nHeads-up: I'm on BotDialog.tsx.", byline(&board, Some("claude:claude2:boss"), true).intro));
+        mark_queued(&mut agents);
+        assert_eq!((agents.said.as_deref(), agents.from.as_deref(), agents.from_key.as_deref(), agents.from_side.as_deref(), agents.fyi), (Some("Heads-up: I'm on BotDialog.tsx."), Some("Bot settings"), Some("claude:claude2:boss"), None, true));
+        let mut sides = crate::model::QueuedMessage::new("q2", 2, format!("{FROM_ITS_SIDE} (side 1790199940000-1)\n\nGo with option 2."));
+        mark_queued(&mut sides);
+        assert_eq!((sides.said.as_deref(), sides.from.as_deref(), sides.from_side.as_deref(), sides.fyi), (Some("Go with option 2."), Some(SIDE_NAME), Some("1790199940000-1"), false));
+        let mut yours = crate::model::QueuedMessage::new("q3", 3, "Also check the docs");
+        mark_queued(&mut yours);
+        assert_eq!(yours, crate::model::QueuedMessage::new("q3", 3, "Also check the docs"));
     }
 
     /// A message that resumed its session is the agent's, as the conversation shows it, after the

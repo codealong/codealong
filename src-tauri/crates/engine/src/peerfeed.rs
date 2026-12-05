@@ -1485,7 +1485,7 @@ mod tests {
             archived: true,
             account: "work".into(),
             excerpt: Some("confidential excerpt".into()),
-            queued: vec![crate::model::QueuedMessage { id: "q1".into(), at: 100, text: "secret queued prompt".into() }],
+            queued: vec![crate::model::QueuedMessage::new("q1", 100, "secret queued prompt")],
             ..session("claude:work:secret1", Status::Stopped)
         };
         s.running = Some(crate::model::RunningIn { terminal: "Ghostty".into(), command: "secret-run".into(), yours: false });

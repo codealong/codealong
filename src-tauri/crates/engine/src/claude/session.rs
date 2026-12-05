@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn a_claude_session_lists_what_its_running_turn_holds_of_yours() {
-        let held = |id: &str, text: &str| QueuedMessage { id: id.into(), at: NOW - 5_000, text: text.into() };
+        let held = |id: &str, text: &str| QueuedMessage::new(id, NOW - 5_000, text);
         let queue = vec![held("q1", "Also check the docs"), held("q2", "<task-notification>\n</task-notification>")];
         let t = TranscriptInfo { queue, ..tr() };
         let s = claude_session(&acct("claude"), Some(&reg("busy", NOW)), Some(&t), 0, NOW, &Quiet::default()).unwrap();

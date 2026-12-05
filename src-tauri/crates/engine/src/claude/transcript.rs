@@ -1347,7 +1347,7 @@ pub(super) fn queue_step(queue: &mut Vec<QueuedMessage>, v: &Value) -> Option<Qu
         Some("enqueue") => {
             let id = str_of(v, "timestamp")?;
             let at = parse_rfc3339_ms(&id).unwrap_or(0);
-            queue.push(QueuedMessage { id, at, text: content.unwrap_or_default().to_string() });
+            queue.push(QueuedMessage::new(id, at, content.unwrap_or_default().to_string()));
         }
         Some("remove") => {
             if let Some(i) = content.and_then(|c| queue.iter().position(|m| m.text == c)) {
@@ -2439,7 +2439,7 @@ pub(super) mod tests {
 
     #[test]
     fn what_claude_code_holds_goes_by_its_queue_lines() {
-        let held = |id: &str, text: &str| QueuedMessage { id: id.into(), at: parse_rfc3339_ms(id).unwrap(), text: text.into() };
+        let held = |id: &str, text: &str| QueuedMessage::new(id, parse_rfc3339_ms(id).unwrap(), text);
         let notice = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>";
         let mut lines = vec![
             queue_line("2026-10-21T10:00:01.000Z", "enqueue", Some("Also check the docs")),
