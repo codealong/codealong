@@ -7,7 +7,7 @@
 
 import type { Lane, NudgeAbout, OwnReviewsCfg, PullRequestsCfg, RepoCfg, ReviewPost, ReviewsCfg, TeamCfg, TeamFile } from './types';
 
-export const OWN_REVIEWS_OFF: Required<OwnReviewsCfg> = { auto: false, account: '', model: '', effort: '', prompt: '', send: true, send_comments: false, max_rounds: 2, drafts: false, other_harness: true };
+export const OWN_REVIEWS_OFF: Required<OwnReviewsCfg> = { auto: false, account: '', model: '', effort: '', prompt: '', send: true, send_comments: false, max_rounds: 3, drafts: false, other_harness: true };
 export const REVIEWS_OFF: Required<ReviewsCfg> = { auto: false, account: '', model: '', effort: '', prompt: '', start: 'no-terminal', post: 'draft', submit: 'never', verify: true, verify_account: '', verify_model: '', other_harness: true, drafts: true, own: OWN_REVIEWS_OFF };
 export const PULL_REQUESTS_OFF: Required<PullRequestsCfg> = { nudge_by_default: false, nudge_about: 'everything', triage_nudges: true, nudge_bots: [], rerequest_after_fixes: false, reviews_first: false };
 

@@ -1986,11 +1986,11 @@ in the Reviews tab to send by hand. Nor is a review of a commit the PR has moved
 round's is. With Triage updates with a helper first on (see *Nudging a PR's primary session*), a
 read-only side conversation of the session first checks the review's findings against the branch
 and what the session already decided, and the session gets only what holds up, or nothing. A PR of
-yours is reviewed by itself two rounds at most (`[reviews.own] max_rounds`, `0` for no limit, in
+yours is reviewed by itself three rounds at most (`[reviews.own] max_rounds`, `0` for no limit, in
 config.toml only), and the same number caps the reviews handed back by themselves to one session in
 a row across a repo's pull requests (over the last two days), so review-fix pull requests don't
 chain on without end; a review of one of its PRs that approves starts the count again. A review held
-back so stays in the Reviews tab, saying *Automatic handback paused after 2 consecutive review
+back so stays in the Reviews tab, saying *Automatic handback paused after 3 consecutive review
 handbacks in this session*, for you to send by hand. A PR only rebased isn't reviewed again (see
 *Automatic reviews*) and spends no round; Review with… still reviews it, and isn't counted. The Reviews
 tab says where each review went or why it hasn't, and Send hands the latest to the session by hand
