@@ -89,6 +89,11 @@ fn saving_a_bot_names_it_once_and_refuses_another_by_the_same_name() {
     assert!(again.unwrap_err().to_string().contains("named"));
     let slugged = apply_op_in(&dir, Op::Save { bot: Bot { name: "Other".into(), slug: "bot:security-obligations".into(), prompt: "x".into(), ..Bot::default() } }, None, None, &cfg, 102);
     assert!(slugged.unwrap_err().to_string().contains("bot:security-obligations"));
+    // Asked before a picture picked for it is kept (calls.rs `bot_op`), as a save would say it.
+    let alike = Bot { name: "Other".into(), slug: "bot:security-obligations".into(), prompt: "x".into(), ..Bot::default() };
+    assert!(wont_save_in(&dir, &alike, &cfg).is_some_and(|w| w.contains("bot:security-obligations")));
+    assert!(wont_save_in(&dir, &Bot { name: "Other".into(), prompt: "x".into(), ..Bot::default() }, &cfg).is_none());
+    assert!(wont_save_in(&dir, &Bot { name: "Other".into(), ..Bot::default() }, &cfg).is_some(), "no standing prompt");
     // An edit keeps when and by whom it was made.
     let edited = match apply_op_in(&dir, Op::Save { bot: Bot { prompt: "Keep them all.".into(), created_at: 0, ..saved.clone() } }, Some("claude:claude:x"), None, &cfg, 200).unwrap() {
         OpResult::Bot(b) => b,
@@ -150,7 +155,7 @@ fn a_bot_a_schedule_wakes_is_removed_only_once_the_schedule_is_gone() {
         r.fired.push(Fired { id: "f".into(), schedule: "b-1".into(), ..Fired::default() });
     })
     .unwrap();
-    let refused = apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: false }, None, None, &cfg, 1).unwrap_err().to_string();
+    let refused = apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: false, shown: None }, None, None, &cfg, 1).unwrap_err().to_string();
     assert!(refused.contains("“Weekday sweep” wakes it") && refused.contains("--with-schedules"), "{refused}");
     // Asked to take them along (Delete bot…), they go first, with what they ran, then the bot.
     schedules::change_in(&dir, |f| {
@@ -162,7 +167,12 @@ fn a_bot_a_schedule_wakes_is_removed_only_once_the_schedule_is_gone() {
         r.of.insert("s-1".into(), Track::default());
     })
     .unwrap();
-    assert!(matches!(apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: true }, None, None, &cfg, 2).unwrap(), OpResult::Removed { removed } if removed == "b-1"));
+    // One that began to wake it since you were shown the others stops it, with nothing deleted.
+    let shown = |ids: &[&str]| Some(ids.iter().map(|i| i.to_string()).collect());
+    let since = apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: true, shown: shown(&[]) }, None, None, &cfg, 2).unwrap_err().to_string();
+    assert!(since.contains("Since you were asked, “Weekday sweep” began to wake"), "{since}");
+    assert_eq!((load_in(&dir).unwrap().bots.len(), schedules::load_in(&dir).unwrap().schedules.len()), (1, 2));
+    assert!(matches!(apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: true, shown: shown(&["s-1"]) }, None, None, &cfg, 2).unwrap(), OpResult::Removed { removed } if removed == "b-1"));
     assert!(load_in(&dir).unwrap().bots.is_empty());
     assert_eq!(schedules::load_in(&dir).unwrap().schedules.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), vec!["s-2"], "one that wakes something else stays");
     let runs = schedules::load_runs_in(&dir).unwrap();

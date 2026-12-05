@@ -67,6 +67,8 @@ export interface SessionCan {
   /** Opens the settings of the bot whose session it is, by the bot's id, where the window has
    *  them (the main window's Bot dialog, botDialog.ts). */
   editBot?: (id: string) => void;
+  /** Asks whether to delete it (botDialog.ts `openBotDelete`). */
+  deleteBot?: (id: string) => void;
   /** The terminal app's name, for Open in Ghostty where the worktree doesn't name the target. */
   terminal: string;
   /** Starts the menu with the session's name and worktree, where what was clicked doesn't say
@@ -152,7 +154,7 @@ export interface SessionCan {
  *  conversation there links, is its part and `waitingNamed`. */
 export const SESSION_CAN = {
   /** The main window's lists and panels (mainCan.ts). */
-  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'labels', 'editBot'],
+  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'labels', 'editBot', 'deleteBot'],
   /** A row of the quick panel (ui/Quick.tsx). */
   quick: ['doneHelpers', 'report', 'open', 'terminal', 'reveal', 'reply', 'rename', 'labels', 'worktrees', 'editors', 'desktop'],
   /** A pill on the floating bar (ui/Bar.tsx). */
@@ -293,8 +295,10 @@ export interface SessionActions {
   look?: MenuAction;
   fresh?: MenuAction;
   turnOff?: MenuAction;
-  /** For a bot's session, now or before: its bot's settings (`SessionCan.editBot`). */
+  /** For a bot's session, now or before: its bot's settings (`SessionCan.editBot`), and deleting
+   *  the bot, for its session now (`SessionCan.deleteBot`). */
   editBot?: MenuAction;
+  deleteBot?: MenuAction;
   /** Where it lives: missing for one on another device, which opens on its own Mac. */
   open?: MenuAction;
   /** A session on this Mac that isn't running: each place its account's sessions go on in, on
@@ -702,6 +706,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     fresh: orchestrating.fresh ?? botFresh,
     turnOff: keptByOrchestrator(s) ? undefined : orchestrating.turnOff,
     editBot: s.bot && !s.visitor && !lane.device && can.editBot ? { label: 'Edit bot…', run: () => can.editBot?.(s.bot!.id) } : undefined,
+    deleteBot: s.bot?.current && !s.visitor && !lane.device && can.deleteBot ? { label: 'Delete bot…', run: () => can.deleteBot?.(s.bot!.id) } : undefined,
   };
 }
 
@@ -834,7 +839,7 @@ const SESSION_MENU = [
   // An orchestrator's own (orchestrators.ts), and a bot's: first, since they're what its session is
   // for. For a session an orchestrator keeps going itself, Turn off is in Mark as done's place,
   // with its key.
-  ['look', 'fresh', 'turnOff', 'editBot'],
+  ['look', 'fresh', 'turnOff', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
   ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'close', 'done', 'mergeDone', 'archive'],

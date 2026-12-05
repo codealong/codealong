@@ -167,9 +167,11 @@ export function deleteWords(b: Pick<BotItem, 'triggers'>, schedules: readonly Sc
   return `Its session goes on as one of yours, and its notes stay in its folder.${going}`;
 }
 
-/** Deletes a bot and the schedules that wake it (bots/mod.rs `Op::Remove`), saying so. */
-export function deleteBot(b: Pick<BotItem, 'id' | 'name'>, report: Report): void {
-  op({ op: 'remove', id: b.id, with_schedules: true }, report, `Deleted ${b.name}.`);
+/** Deletes a bot and the schedules that wake it, those you were shown (`deleteWords`, by the same
+ *  bot and schedules): one that began to wake it since stops it, and you're asked again (bots/mod.rs
+ *  `Op::Remove`'s `shown`). */
+export function deleteBot(b: Pick<BotItem, 'id' | 'triggers'>, schedules: readonly ScheduleItem[] | undefined): Promise<unknown> {
+  return botOp({ op: 'remove', id: b.id, with_schedules: true, shown: triggersOf(b, schedules).map((s) => s.id) });
 }
 
 /** What's done to a bot from its rows' menus and its panel: start its session afresh, pause it or

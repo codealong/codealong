@@ -59,7 +59,7 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
     );
   };
   const name = draft.name.trim();
-  const drawn = useDrawn(latest, setDraft);
+  const drawn = useDrawn(latest);
   const saved: Emblem | null = bot?.face?.picture ? bot.face : null;
   useEffect(() => {
     if (!picked || draft.drawn != null || !name || name === askedFor.current) return;
@@ -106,12 +106,14 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
 }
 
 /** The pictures drawn for it here (`draw_bot_face`), the latest first, and the one picked, which
- *  it wears once it's saved; drawing one picks it, and makes its face a picture. */
-function useDrawn(latest: { current: Bot }, setDraft: Dispatch<SetStateAction<Bot>>) {
+ *  it wears once it's saved. One drawn is picked as it comes, unless you picked something else
+ *  meanwhile (another picture, or Emoji): then it's only there to pick. */
+function useDrawn(latest: { current: Bot }) {
   const [drawings, setDrawings] = useState<DrawnFace[]>([]);
   const [chosen, setChosen] = useState<DrawnFace | null>(null);
   const [drawing, setDrawing] = useState(false);
   const [drawError, setDrawError] = useState<string | null>(null);
+  const picked = useLatest(chosen);
   return {
     drawings,
     chosen,
@@ -121,12 +123,12 @@ function useDrawn(latest: { current: Bot }, setDraft: Dispatch<SetStateAction<Bo
     draw: (ask: string) => {
       setDrawing(true);
       setDrawError(null);
+      const was = picked.current;
       drawBotFace(latest.current, ask.trim() || null).then(
         (f) => {
           setDrawing(false);
           setDrawings((l) => [f, ...l]);
-          setChosen(f);
-          setDraft((d) => ({ ...d, drawn: d.drawn ?? Date.now() }));
+          if (latest.current.drawn != null && picked.current === was) setChosen(f);
         },
         (e: unknown) => {
           setDrawing(false);

@@ -1,8 +1,9 @@
 // Checks deleting a bot (bots.ts `deleteWords`, `deleteBot`; MainDialogs.tsx `BotDialogHost`): its
 // row's menu has Delete bot…, which asks first, saying its session goes on and its notes stay, and
 // naming the schedules that wake it, which go with it; Cancel deletes nothing, and Delete bot
-// removes it with them (bots/mod.rs `Op::Remove`, `with_schedules`). Bot settings has Delete bot…
-// too, which asks the same.
+// removes it with them, those it named (bots/mod.rs `Op::Remove`, `with_schedules`, `shown`). A bot
+// whose row is its session's has Delete bot… in that menu, after Edit bot…. Bot settings has Delete
+// bot… too, which asks the same in their place: Cancel goes back to them as they were left.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-delete-check.js
 (function () {
   window.__BOTS__ = {};
@@ -10,6 +11,11 @@
   var rowOf = function (end) { return q('.ca-orchestrators [id$="::' + end + '"]'); };
   var confirmDialog = function () { return all('.ca-dialog').filter(function (d) { return /^Delete Release captain\?/.test((q('.ca-dialog-title, h2', d) || {}).textContent || ''); })[0]; };
   var buttonOf = function (root, text) { return all('button', root).filter(function (b) { return b.textContent.trim() === text; })[0]; };
+  var typeName = function (text) {
+    var input = q('input.ca-botdlg-name');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
   var removes = function () { return sent('bot_op').map(function (a) { return a.op; }).filter(function (o) { return o.op === 'remove'; }); };
   say('bot delete check: waiting for Sessions');
   until(function () { return rowOf('bot:b-rel'); }, 20000, 'Release captain’s row')
@@ -41,17 +47,39 @@
     .then(function (dlg) {
       var del = buttonOf(dlg, 'Delete bot…');
       check('its settings have Delete bot…', !!del);
+      typeName('Release captain 2');
       del.click();
       return until(confirmDialog, 5000, 'the same question, from its settings');
     })
     .then(function (dlg) {
-      check('its settings are put away for it', !q('.ca-botdlg'));
+      check('asked in their place', !q('.ca-botdlg'));
+      buttonOf(dlg, 'Cancel').click();
+      return until(function () { return q('.ca-botdlg'); }, 3000, 'its settings back');
+    })
+    .then(function () {
+      check('Cancel goes back to its settings as they were left', q('input.ca-botdlg-name').value === 'Release captain 2', q('input.ca-botdlg-name').value);
+      buttonOf(q('.ca-botdlg'), 'Delete bot…').click();
+      return until(confirmDialog, 5000, 'asked again');
+    })
+    .then(function (dlg) {
       buttonOf(dlg, 'Delete bot').click();
       return until(function () { return removes().length === 1 && !confirmDialog(); }, 5000, 'deleted');
     })
     .then(function () {
       var r = removes()[0];
-      check('removed with the schedules that wake it', r.id === 'b-rel' && r.with_schedules === true, JSON.stringify(r));
+      check('removed with the schedules it named', r.id === 'b-rel' && r.with_schedules === true && JSON.stringify(r.shown) === '["s-bot-rel"]', JSON.stringify(r));
+      // A bot whose row is its session's: in that menu, after Edit bot….
+      rightClick(rowOf('claude:claude:api-openapi'));
+      return wait(100);
+    })
+    .then(function () {
+      var labels = menuLabels();
+      check('its session’s menu has Delete bot… after Edit bot…', labels.indexOf('Delete bot…') === labels.indexOf('Edit bot…') + 1, labels.join(' | '));
+      menuItem('Delete bot…')();
+      return until(function () { return all('.ca-dialog').filter(function (d) { return /^Delete Security obligations\?/.test(d.textContent); })[0]; }, 5000, 'asked about Security obligations');
+    })
+    .then(function (dlg) {
+      check('naming what goes with it', /schedules that wake it/.test(dlg.textContent), dlg.textContent.slice(0, 300));
       done();
     }, stopped);
 })();

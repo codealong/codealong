@@ -259,6 +259,17 @@ describe('sessionMenu', () => {
     expect(sessionActions(lane(), session(), { ...base, editBot }).editBot).toBeUndefined();
   });
 
+  it('deletes a bot from its current session’s menu, after Edit bot…, where the window can ask', () => {
+    const [editBot, deleteBot] = [vi.fn(), vi.fn()];
+    const own = session({ bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
+    expect(labels(sessionMenu(lane(), own, { ...base, editBot, deleteBot })).slice(0, 4)).toEqual(['Start afresh', 'Edit bot…', 'Delete bot…', '-']);
+    sessionActions(lane(), own, { ...base, deleteBot }).deleteBot?.run();
+    expect(deleteBot).toHaveBeenCalledWith('b-sec');
+    // Not from an earlier session of its, which another took over from.
+    expect(sessionActions(lane(), { ...own, bot: { ...own.bot!, current: false } }, { ...base, deleteBot }).deleteBot).toBeUndefined();
+    expect(sessionActions(lane(), own, base).deleteBot).toBeUndefined();
+  });
+
   it('offers what the session allows', () => {
     const has = (s: Session, label: string, can: Partial<SessionCan> = {}) => labels(sessionMenu(lane(), s, { ...base, ...can })).includes(label);
     expect(has(session({ status: 'idle' }), 'Mark as seen')).toBe(false);
@@ -663,6 +674,7 @@ describe('what each window can do to a session', () => {
     boards: ['main'],
     related: ['main'],
     editBot: ['main'],
+    deleteBot: ['main'],
   };
 
   // A session of these tests' own (one another test moved offers no other move meanwhile), with
@@ -687,6 +699,7 @@ describe('what each window can do to a session', () => {
     todos: [{ label: 'Add to todo', items: [] }],
     rename: noop,
     editBot: noop,
+    deleteBot: noop,
     worktrees: lanes,
     pin: { label: 'Pin session', run: noop },
     desktop: new Set(),

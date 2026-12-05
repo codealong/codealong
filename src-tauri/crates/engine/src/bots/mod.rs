@@ -298,6 +298,11 @@ pub enum Op {
         #[serde(default)]
         #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         with_schedules: bool,
+        /// The schedules you were shown going with it, by id: one that has begun to wake it since
+        /// isn't removed unasked, and nothing is.
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+        shown: Option<Vec<String>>,
     },
     /// Pauses a bot, so the schedules that wake it are skipped, or lets them wake it again.
     Pause { id: String, paused: bool },
@@ -337,9 +342,13 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
     };
     let out = match op {
         Op::Save { bot } => OpResult::Bot(save_in(support, bot, by, cfg, now)?),
-        Op::Remove { id, with_schedules } => {
+        Op::Remove { id, with_schedules, shown } => {
             let bot = found(&load_in(support)?, &id)?;
             let waking: Vec<(String, String)> = schedules::load_in(support)?.schedules.iter().filter(|s| s.run.to == To::Bot && s.run.bot == bot.id).map(|s| (s.id.clone(), s.name.clone())).collect();
+            let unshown: Vec<String> = waking.iter().filter(|(id, _)| shown.as_ref().is_some_and(|ids| !ids.contains(id))).map(|(_, name)| format!("“{name}”")).collect();
+            if with_schedules && !unshown.is_empty() {
+                bail!("Since you were asked, {} began to wake {}: nothing was deleted, so you can be asked again.", unshown.join(", "), bot.name);
+            }
             if !waking.is_empty() && !with_schedules {
                 let wakes: Vec<String> = waking.iter().map(|(_, name)| format!("“{name}”")).collect();
                 bail!("{} {} it: remove {}, or have {} wake something else, first (or remove it with them: --with-schedules).", wakes.join(", "), if wakes.len() == 1 { "wakes" } else { "wake" }, if wakes.len() == 1 { "it" } else { "them" }, if wakes.len() == 1 { "it" } else { "them" });
@@ -404,7 +413,9 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
 }
 
 /// Saves a bot: a new one gets an id and a slug from its name, unless it has one.
-pub(crate) fn save_in(support: &std::path::Path, mut bot: Bot, by: Option<&str>, cfg: &Config, now: i64) -> Result<Bot> {
+/// A bot as it's saved: its name, slug, session length and emoji trimmed, its slug made from its
+/// name where it has none, and Auto as no account.
+fn tidied(mut bot: Bot) -> Bot {
     bot.name = bot.name.trim().to_string();
     bot.slug = match bot.slug.trim() {
         "" => slug_of(&bot.name),
@@ -415,16 +426,43 @@ pub(crate) fn save_in(support: &std::path::Path, mut bot: Bot, by: Option<&str>,
     if bot.account.trim() == "auto" {
         bot.account.clear();
     }
+    bot
+}
+
+/// Why another bot keeps `bot` from being saved: one named alike, or by its slug.
+fn named_alike(file: &File, bot: &Bot) -> Option<String> {
+    if file.bots.iter().any(|b| b.id != bot.id && b.name.eq_ignore_ascii_case(&bot.name)) {
+        return Some(format!("There's a bot named {} already.", bot.name));
+    }
+    file.bots.iter().any(|b| b.id != bot.id && b.slug == bot.slug).then(|| format!("There's a bot named bot:{} already.", bot.slug))
+}
+
+/// Why `bot` wouldn't save as it is (`save_in`), asked before what goes with a save is done: a
+/// picture picked for it (calls.rs `bot_op`).
+pub fn wont_save(bot: &Bot, cfg: &Config) -> Option<String> {
+    wont_save_in(&support_dir(), bot, cfg)
+}
+
+pub(crate) fn wont_save_in(support: &std::path::Path, bot: &Bot, cfg: &Config) -> Option<String> {
+    let bot = tidied(bot.clone());
+    if let Err(why) = check(&bot, cfg) {
+        return Some(why);
+    }
+    match load_in(support) {
+        Ok(file) => named_alike(&file, &bot),
+        Err(e) => Some(format!("{e:#}")),
+    }
+}
+
+pub(crate) fn save_in(support: &std::path::Path, bot: Bot, by: Option<&str>, cfg: &Config, now: i64) -> Result<Bot> {
+    let mut bot = tidied(bot);
     if let Err(why) = check(&bot, cfg) {
         bail!("{why}");
     }
     change_in(support, |file| {
         let old = file.bots.iter().position(|b| !bot.id.is_empty() && b.id == bot.id);
-        if file.bots.iter().any(|b| b.id != bot.id && b.name.eq_ignore_ascii_case(&bot.name)) {
-            bail!("There's a bot named {} already.", bot.name);
-        }
-        if file.bots.iter().any(|b| b.id != bot.id && b.slug == bot.slug) {
-            bail!("There's a bot named bot:{} already.", bot.slug);
+        if let Some(why) = named_alike(file, &bot) {
+            bail!("{why}");
         }
         match old.map(|i| &file.bots[i]) {
             Some(was) => {

@@ -210,7 +210,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             }
             Op::Save { bot: b }
         }
-        BotCmd::Remove { bot, with_schedules } => Op::Remove { id: bot, with_schedules },
+        BotCmd::Remove { bot, with_schedules } => Op::Remove { id: bot, with_schedules, shown: None },
         BotCmd::Pause { bot } => Op::Pause { id: bot, paused: true },
         BotCmd::Resume { bot } => Op::Pause { id: bot, paused: false },
         BotCmd::Fresh { bot } => Op::Fresh { id: bot },

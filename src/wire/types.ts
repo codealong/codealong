@@ -1490,7 +1490,12 @@ start: boolean,
  */
 wake: boolean, };
 
-export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, with_schedules?: boolean, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, };
+export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, with_schedules?: boolean, 
+/**
+ * The schedules you were shown going with it, by id: one that has begun to wake it since
+ * isn't removed unasked, and nothing is.
+ */
+shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, };
 
 export type BotOpResult = Bot | { removed: string, } | ScheduleFired;
 
