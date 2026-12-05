@@ -809,7 +809,7 @@ EOF
 # it (it still lands then, without this: the note of it is kept, and running this again takes
 # it up).
 wait_landed() {
-  local number="$1" was="" quiet=0 why began=$SECONDS line lagged=0 unsaid=0 there=""
+  local number="$1" was="" quiet=0 why said began=$SECONDS line lagged=0 unsaid=0 there=""
   while :; do
     if ! line="$(standing "$number" 2>"$log")" || [ -z "$line" ]; then
       # GitHub not answering for a moment isn't the landing's end; for five minutes it is ours.
@@ -863,12 +863,17 @@ EOF
       fi
       # GitHub notes the queue's merge as its taking the pull request out, "merged" for why, in
       # the same second as the merge, while the pull request can still show as open: that's the
-      # moment just said, not its being put out (#571, 2026-12-05).
+      # moment just said, not its being put out (#571, 2026-12-05). Should GitHub go on showing
+      # it open past the looks, it has still merged: kept noted, for a run after to see landed.
+      said="$why"
       [ "$why" != merged ] || why=""
       if [ -z "$why" ] && [ "$lagged" -lt 6 ]; then
         lagged=$((lagged + 1))
         pause
         continue
+      fi
+      if [ "$said" = merged ]; then
+        die "GitHub says the merge queue merged pull request #$number ($pr_url), and still shows it open. It's still noted: run scripts/land.sh again to see it landed." 3
       fi
       rm -f "$sent"
       if [ -n "$why" ]; then

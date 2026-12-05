@@ -800,7 +800,22 @@ echo lg >docs/lg.md
 step git add -A
 step git commit -q -m "shown late: one"
 echo 2 >"$tmp/lagging"
-echo "merged, shown a moment late: $(scripts/land.sh 2>&1 | landed)"
+scripts/land.sh >"$tmp/out" 2>&1
+echo "merged, shown a moment late: $? $(landed <"$tmp/out")"
+rm -f "$tmp/lagging"
+# Shown open past every look, merged by GitHub's word: still noted, not taken for being taken out,
+# and the run after sees it landed.
+step git worktree add -q "$tmp/shownlater" -b shownlater origin/main
+step cd "$tmp/shownlater"
+here
+echo lh >docs/lh.md
+step git add -A
+step git commit -q -m "shown later: one"
+echo 7 >"$tmp/lagging"
+scripts/land.sh >"$tmp/out" 2>&1
+echo "merged, shown open past the looks: $? $(grep -c 'still noted' "$tmp/out") $(grep -c 'took it out' "$tmp/out")"
+scripts/land.sh >"$tmp/out" 2>&1
+echo "and seen landed after: $? $(landed <"$tmp/out")"
 rm -f "$tmp/lagging"
 # Its pull request shows the push a look or two late, as GitHub does a few seconds after it:
 # origin's branch is at the commit pushed, so it's waited for, not taken for someone else's push.
@@ -932,14 +947,16 @@ test('a landing queues its pull request as the commit that was asked for, on a m
     'a file git ignores here, where main now keeps a directory: 0 1 1, still mine and where it was',
     'taken pull request linked: 2',
     'codealong link failing: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
-    'merged, shown a moment late: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
+    'merged, shown a moment late: 0 Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
+    'merged, shown open past the looks: 3 1 0',
+    'and seen landed after: 0 Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
     'its pull request a push behind: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>). (0 looks left behind)',
     'its pull request behind for two minutes: 3 1 0 (0 queued)',
     'asked again: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>)., 0 more pull requests',
     'taken up with its pull request still behind: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>). (0 looks left behind, 0 failing)',
     "someone else's push just after this one: 1 1 0 (0 queued), theirs on origin: someone else's",
     'from main: 1',
-    'main, at the end: resumed: one,stuck: one,trailing: one,shown late: one,linkfail: one,ignoring: one,main: keeps a directory,again: fixed,again: one,twin: one,main: once more,early: one,main: meanwhile,shared: one,main: late,main: the same file,main: ab,half: one,main, on the same lines,docs: four,docs: three,a script, fixed,a script,main moved again,docs: two,main moved,first,',
+    'main, at the end: resumed: one,stuck: one,trailing: one,shown later: one,shown late: one,linkfail: one,ignoring: one,main: keeps a directory,again: fixed,again: one,twin: one,main: once more,early: one,main: meanwhile,shared: one,main: late,main: the same file,main: ab,half: one,main, on the same lines,docs: four,docs: three,a script, fixed,a script,main moved again,docs: two,main moved,first,',
     'tags on origin: 0',
   ]);
 });
