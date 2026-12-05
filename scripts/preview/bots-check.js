@@ -117,7 +117,7 @@
       return until(function () { return q('.ca-botdlg'); }, 5000, 'its bot’s settings');
     })
     .then(function (dlg) {
-      check('Edit bot… opens its bot’s settings', /Security obligations/.test((q('.ca-botdlg-name input', dlg) || {}).value || ''), (q('.ca-botdlg-name input', dlg) || {}).value);
+      check('Edit bot… opens its bot’s settings', /Security obligations/.test((q('input.ca-botdlg-name', dlg) || {}).value || ''), (q('input.ca-botdlg-name', dlg) || {}).value);
       var option = function (label) { return all('.ca-check', dlg).filter(function (l) { return l.textContent.trim() === label; })[0]; };
       var wake = option('May wake sessions');
       check('its messages go as yours only once you let it', !!wake && !q('input', wake).checked && !q('input', wake).disabled, wake && wake.outerHTML.slice(0, 200));

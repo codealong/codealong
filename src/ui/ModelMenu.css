@@ -24,6 +24,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* In a prompt box as wide as a dialog's (AgentPromptBox.tsx: a schedule's, a bot's), there's room
+   for a group and the account it would start on whole. */
+.ca-agentbox .ca-composer-buttons .ca-modelmenu-chip {
+  max-width: min(420px, 100%);
+}
 .ca-modelmenu-detail {
   font: var(--type-meta);
   color: var(--ink-3);
