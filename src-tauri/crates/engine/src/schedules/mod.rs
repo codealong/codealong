@@ -520,6 +520,7 @@ pub struct PastSession {
     pub ended: Ended,
     /// What it kept watch over (`Track::watched`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub watched: Vec<Option<String>>,
 }
 
