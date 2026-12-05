@@ -114,8 +114,10 @@ paths:
   (`procs::open_files`). The log's `engine lag` lines say the thread was held; the lines just
   before them say by what (`glance <harness>`, `tick <harness>`, `processes <harness>`, `engine
   tick`, `rescan repos`, each when it took 50 ms or more), and an engine stall with none of them
-  is a sample's job. A slow `fs batch` names its paths when it had three or fewer (perf.rs
-  `batch_at`), and a big one the folders most were in.
+  is a sample's job. A slow `fs batch` names its paths when it had three or fewer, or when it
+  took a second or more (the first five, and how many more; perf.rs `batch_at`), and a big one
+  the folders most were in. Before 2026-12-05 one of 4 to 999 paths named none, however long it
+  took.
 - Git is the engine's biggest cost and starts during load by construction. `throttle.rs` spaces
   runs in one worktree two seconds apart and publishes git-only changes in two-second batches
   (session changes still go out at once); `procs.rs` runs git at nice 10
