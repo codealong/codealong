@@ -106,18 +106,19 @@ Commands:
                 archives or removes worktrees. `session send bot:<slug>` writes to one,
                 as `bot send` does
   orchestrator  Orchestrators: a bot that keeps watch over your sessions for you
-                (`bot:orchestrator`, `bot:<project>-orchestrator`), one for a project
-                and one for All projects (every project without one of its own, and the
-                sessions in none). A schedule wakes it when something it keeps watch
-                over needs a look (a session newly waiting on you, a PR approved, sent
-                back or failing its checks where no session of its own is told, two
-                agents in one worktree), and it reads it, tags it and suggests replies,
-                as the codealong skill's references/orchestrate.md says; nothing runs
-                while nothing changes. Its session is quiet unless it asks you
-                something, started afresh each day with its notes, and listed under Bots
-                at the top of its project's Sessions. `bot show` has its bot, and
-                `schedule list` and `schedule show` the schedule that wakes it, with its
-                runs
+                (`bot:orchestrator` or `bot:<project>-orchestrator` when that name is
+                free; `orchestrator list` gives each one's), one for a project and one
+                for All projects (every project without one of its own, and the sessions
+                in none). A schedule wakes it when something it keeps watch over needs a
+                look (a session newly waiting on you, a PR approved, sent back or
+                failing its checks where no session of its own is told, two agents in
+                one worktree), and it reads it, tags it and suggests replies, as the
+                codealong skill's references/orchestrate.md says; nothing runs while
+                nothing changes. Its session is quiet unless it asks you something,
+                started afresh each day with its notes, and listed under Bots at the top
+                of its project's Sessions. `orchestrator list` names its bot and its
+                schedule: `bot show` has the bot, and `schedule show` the schedule that
+                wakes it, with its runs
   sessions      Sessions on the board: every agent, live or not, with its status and
                 where it works. Lists by default; `find` searches. This machine's, and
                 with --devices your other machines' too
@@ -2905,16 +2906,17 @@ Options:
 ## codealong orchestrator
 
 ```
-Orchestrators: a bot that keeps watch over your sessions for you (`bot:orchestrator`,
-`bot:<project>-orchestrator`), one for a project and one for All projects (every project
-without one of its own, and the sessions in none). A schedule wakes it when something it
-keeps watch over needs a look (a session newly waiting on you, a PR approved, sent back
-or failing its checks where no session of its own is told, two agents in one worktree),
-and it reads it, tags it and suggests replies, as the codealong skill's
-references/orchestrate.md says; nothing runs while nothing changes. Its session is quiet
-unless it asks you something, started afresh each day with its notes, and listed under
-Bots at the top of its project's Sessions. `bot show` has its bot, and `schedule list`
-and `schedule show` the schedule that wakes it, with its runs
+Orchestrators: a bot that keeps watch over your sessions for you (`bot:orchestrator` or
+`bot:<project>-orchestrator` when that name is free; `orchestrator list` gives each
+one's), one for a project and one for All projects (every project without one of its
+own, and the sessions in none). A schedule wakes it when something it keeps watch over
+needs a look (a session newly waiting on you, a PR approved, sent back or failing its
+checks where no session of its own is told, two agents in one worktree), and it reads
+it, tags it and suggests replies, as the codealong skill's references/orchestrate.md
+says; nothing runs while nothing changes. Its session is quiet unless it asks you
+something, started afresh each day with its notes, and listed under Bots at the top of
+its project's Sessions. `orchestrator list` names its bot and its schedule: `bot show`
+has the bot, and `schedule show` the schedule that wakes it, with its runs
 
 Usage: codealong orchestrator [OPTIONS] <COMMAND>
 
@@ -3557,13 +3559,12 @@ Commands:
               before moving (or asks your user to confirm first, per `[sessions]
               agent_move`, and always asks when moving would escalate permissions). With
               --keep, the original session stays open; without it, the original is
-              closed and archived, and the new session takes its place all at once: its
-              todos, its pin with its labels (quiet or snoozed as it was), its cards on
-              the desktop and on boards, its terminals, side conversations and
-              schedules, its helpers, and the messages held for it (another agent's is
-              dropped, with a notice, when the new session skips permission prompts and
-              the original didn't). With --dry-run, prints the handoff plan and prompt
-              without launching anything
+              closed and archived, and the new session takes its place: its todos, its
+              pin with its labels (quiet or snoozed as it was), its cards on boards, its
+              terminals, side conversations and schedules, its helpers, and the messages
+              held for it (another agent's is dropped, with a notice, when the new
+              session skips permission prompts and the original didn't). With --dry-run,
+              prints the handoff plan and prompt without launching anything
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -4393,12 +4394,12 @@ Respects boundary groups and usage limits. From inside a session, moving `me` wi
 --keep waits for the current turn to end before moving (or asks your user to confirm
 first, per `[sessions] agent_move`, and always asks when moving would escalate
 permissions). With --keep, the original session stays open; without it, the original is
-closed and archived, and the new session takes its place all at once: its todos, its pin
-with its labels (quiet or snoozed as it was), its cards on the desktop and on boards,
-its terminals, side conversations and schedules, its helpers, and the messages held for
-it (another agent's is dropped, with a notice, when the new session skips permission
-prompts and the original didn't). With --dry-run, prints the handoff plan and prompt
-without launching anything
+closed and archived, and the new session takes its place: its todos, its pin with its
+labels (quiet or snoozed as it was), its cards on boards, its terminals, side
+conversations and schedules, its helpers, and the messages held for it (another agent's
+is dropped, with a notice, when the new session skips permission prompts and the
+original didn't). With --dry-run, prints the handoff plan and prompt without launching
+anything
 
 Usage: codealong session handoff [OPTIONS] <KEY> [PROMPT]
 
