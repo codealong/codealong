@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botMenu, botOfStandIn, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, wakeWords } from './bots';
+import { botMenu, botOfStandIn, botPicked, botPlaces, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem } from './types';
@@ -81,5 +81,25 @@ describe('deleting a bot', () => {
     const labels = (m: ReturnType<typeof botMenu>) => m.map((i) => (typeof i === 'string' ? i : 'label' in i ? i.label : '?'));
     expect(labels(botMenu(bot('x'), report, () => {}, () => {}))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Edit bot…', 'Delete bot…']);
     expect(labels(botMenu(bot('x'), report, () => {}))).not.toContain('Delete bot…');
+  });
+});
+
+describe('a bot’s box', () => {
+  it('keeps two picks made before the board shows the first', () => {
+    const b = bot('x', { account: 'claude', place: null });
+    const first = botPicked(b, {}, { place: 'terminal' });
+    const second = botPicked(b, { place: 'terminal' }, { account: 'codex', model: null, effort: null });
+    expect([first.place, second.place, second.account]).toEqual(['terminal', 'terminal', 'codex']);
+  });
+
+  it('offers out of sight and where its account starts sessions, any account’s on Auto, naming a place it has as its account does', () => {
+    const accounts = [
+      { name: 'claude', places: [{ place: 'background' as const, label: 'Background' }, { place: 'codealong' as const, label: 'Codealong' }] },
+      { name: 'codex', places: [{ place: 'terminal' as const, label: 'Ghostty' }, { place: 'codex-app' as const, label: 'Codex app' }] },
+    ];
+    expect(botPlaces({ account: 'claude', place: null }, accounts).map((p) => p.id)).toEqual(['', 'background', 'codealong']);
+    expect(botPlaces({ account: '', place: null }, accounts).map((p) => p.id)).toEqual(['', 'background', 'codealong', 'terminal', 'codex-app']);
+    // One it has that its account doesn't offer stays, by the name an account gives it.
+    expect(botPlaces({ account: 'claude', place: 'codex-app' }, accounts).slice(-1)).toEqual([{ id: 'codex-app', label: 'Codex app' }]);
   });
 });

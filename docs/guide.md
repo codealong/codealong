@@ -1384,8 +1384,8 @@ What the box has to say goes in the box itself, on the line at its foot, between
 goes to and the buttons: how a message went (Sending…, then what Codealong did with it, or why it
 didn't go, in red), what what you've typed will do (a `!` command, a `/` command or skill, the side
 conversation), and, where the window is worked from the keyboard (Sessions, the notch, the waiting
-window), the keys that aren't a chat box's usual ones (⌘⏎ send + next, ⌃⏎ send now, ↑ for suggested
-replies, what ⏎ and ⌘⏎ do while it waits on you). It stays on that one line: what doesn't fit is cut
+window), the keys that aren't a chat box's usual ones (⌘⏎ send + next, ↑ for suggested replies, what
+⏎ and ⌘⏎ do while it waits on you); ⌃⏎ send now is said on Send's tooltip instead. It stays on that one line: what doesn't fit is cut
 short with an ellipsis, and resting the pointer on it shows all of it over the box. On the canvas,
 in the floating bar's peek and in a session kept on the desktop the keys aren't said, as the
 buttons' tooltips have them.
@@ -1405,8 +1405,8 @@ everywhere else. While a turn runs, ⏎ sends
 as the session's own box would (Claude Code takes it in once its current step ends, the Codex app
 into the turn, or queued to start once it ends when Codex is set to queue follow-ups, OpenCode
 after the turn, Aside Browser once the step it's on ends, and a session Codealong runs once the
-turn ends), and Send now (the bolt beside Send, or ⌃⏎ as in Claude Code) sends it
-into the turn at once where the session can take it so: Claude Code's send now in its terminal or
+turn ends), and Send now (⌃⏎, as in Claude Code, which Send's tooltip says; the box has no button
+of its own for it) sends it into the turn at once where the session can take it so: Claude Code's send now in its terminal or
 background job, which moves a running command to the background so the agent reads it straight away,
 a Claude Code or Antigravity session Codealong runs, and Codex's, OpenCode's and Aside Browser's
 steer. A message the Codex app or Codealong already holds in its queue has a Send now
@@ -6417,7 +6417,10 @@ bot's sessions it is, and for an orchestrator's what it keeps watch over), which
 settings. A bot with no session opens as its session would: its face, its name, where it works and its chip
 (which opens its settings) over an empty conversation that says what wakes it next, under a strip
 with Wake now, Pause its schedules and Edit, over its box, which starts its session with what you
-write; its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
+write. The box has what a session's has: where its sessions run (out of sight, or where its account
+starts sessions, any account's on Auto), the account, model and effort they start on, the
+microphone, and Send; a pick there is saved to the bot, as its settings would save it, since each of
+its sessions starts from them. Its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
 Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
 or has no session; while the bot's schedules are paused, each of its runs is skipped, its runs saying

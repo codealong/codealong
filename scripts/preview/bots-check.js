@@ -59,13 +59,12 @@
         placeChip.click();
         return until(function () { return all('.ca-botbox .ca-boxplace .ca-picker .ca-picker-opt', panel).length > 0; }, 3000, 'its place menu').then(function () {
           var lines = all('.ca-botbox .ca-boxplace .ca-picker .ca-picker-opt', panel);
-          var terminal = lines.filter(function (o) { return /Terminal/.test(o.textContent); })[0];
-          check('it offers where its sessions may run', lines.length === 4 && !!terminal, lines.map(function (o) { return o.textContent.trim(); }).join(' | '));
-          terminal.click();
+          check('it offers out of sight, then where its account starts sessions', lines.length > 1 && /Out of sight/.test(lines[0].textContent), lines.map(function (o) { return o.textContent.trim(); }).join(' | '));
+          lines[1].click();
           return until(function () { return botOps().some(function (o) { return o.op === 'save' && o.bot.id === 'b-rel'; }); }, 5000, 'its place saved');
         }).then(function () {
           var saved = botOps().filter(function (o) { return o.op === 'save'; })[0].bot;
-          check('a place picked is saved to the bot', saved.place === 'terminal' && saved.prompt.length > 0, JSON.stringify({ place: saved.place, prompt: saved.prompt.slice(0, 30) }));
+          check('a place picked is saved to the bot', !!saved.place && saved.prompt.length > 0, JSON.stringify({ place: saved.place, prompt: saved.prompt.slice(0, 30) }));
         }).then(function () {
         var box = q('.ca-botbox-text', panel);
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'Draft the notes for v2.15');
