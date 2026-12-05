@@ -304,6 +304,17 @@ mod tests {
         assert!(near(fast, 2.0 * 24.0), "{fast}");
     }
 
+    /// A model whose fast mode has gone keeps its multiple for the turns that ran fast, which
+    /// their transcripts record as fast: Opus 4.8's was $10 in and $50 out a million at launch.
+    #[test]
+    fn a_turn_that_ran_fast_on_a_model_whose_fast_mode_has_gone_keeps_its_price() {
+        let p = price_of("claude-opus-4-8", &BTreeMap::new()).unwrap();
+        let fast = cost(&p, &Used { fast: true, ..used(1_000_000, 0, 0, 0, 1_000_000) }).unwrap();
+        assert!(near(fast, 10.0 + 50.0), "{fast}");
+        let standard = cost(&p, &used(1_000_000, 0, 0, 0, 1_000_000)).unwrap();
+        assert!(near(standard, 5.0 + 25.0), "{standard}");
+    }
+
     #[test]
     fn a_prompt_over_the_threshold_moves_the_whole_call_to_the_higher_prices() {
         let p = price_of("claude-haiku-5-5", &BTreeMap::new()).unwrap();
@@ -322,16 +333,16 @@ mod tests {
 
     #[test]
     fn a_long_prompt_in_fast_mode_has_its_own_prices() {
-        // GPT-5.6 Sol over 272,000 tokens in priority: $16 in, $60 out a million (OpenAI's
+        // GPT-5.6 Sol over 272,000 tokens in priority: $20 in, $90 out a million (OpenAI's
         // fast-mode pricing).
         let p = price_of("gpt-5.6-sol", &BTreeMap::new()).unwrap();
         let c = cost(&p, &Used { fast: true, ..used(300_000, 0, 0, 0, 1_000) }).unwrap();
-        assert!(near(c, 0.3 * 16.0 + 0.001 * 60.0), "{c}");
+        assert!(near(c, 0.3 * 20.0 + 0.001 * 90.0), "{c}");
         // Without long-prompt priority prices listed, the long prompt's own prices.
         let mut short_only = p.clone();
         short_only.above.as_mut().unwrap().priority = None;
         let c = cost(&short_only, &Used { fast: true, ..used(300_000, 0, 0, 0, 0) }).unwrap();
-        assert!(near(c, 0.3 * 8.0), "{c}");
+        assert!(near(c, 0.3 * 10.0), "{c}");
     }
 
     #[test]
