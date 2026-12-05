@@ -1,6 +1,7 @@
 // Checks that, with Started sessions under their session, a session a bot's session started as one
 // of yours (`codealong start`, no `--helper`) is listed under the bot's row in Bots, with its
-// helpers, and not again among the rest of Sessions (bots.ts `startedUnderBots`).
+// helpers, and not again among the rest of Sessions (bots.ts `startedUnderBots`), and is dragged
+// as it would be there (to pin it, or to the desktop).
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-started-check.js
 (function () {
   window.__BOTS__ = { started: true };
@@ -19,6 +20,18 @@
       var nested = all('.ca-orchestrators .ca-lane.is-nested').map(function (r) { return r.textContent; });
       check('beside its helpers at work', nested.some(function (t) { return /Rotate the staging API keys/.test(t); }), nested.join(' | '));
       check('and not among the rest', !q('.ca-sessionlist [id$="::' + key + '"]'));
-      done();
-    }, stopped);
+      // Pressed and moved, it's held as a row of the list is, and telling the engine its card.
+      var from = window.__calls.length;
+      var r = row.getBoundingClientRect();
+      var at = function (type, y) { (type === 'pointerdown' ? row : window).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: r.left + r.width / 2, clientY: y, pointerId: 1, isPrimary: true, pointerType: 'mouse' })); };
+      at('pointerdown', r.top + 8);
+      at('pointermove', r.top + 40);
+      return wait(50).then(function () {
+        var told = window.__calls.slice(from).filter(function (c) { return c[0] === 'drag_to_desktop'; });
+        check('it drags as in the list', !!q('.ca-dragghost') && told.length === 1 && told[0][1].pin.key === key, JSON.stringify(told.map(function (c) { return c[1]; })));
+        at('pointercancel', r.top + 40);
+        done();
+      });
+    })
+    .then(null, stopped);
 })();

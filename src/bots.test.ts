@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botMenu, botOfStandIn, botPicked, botPlaces, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, startedUnderBots, wakeWords } from './bots';
+import { botMenu, botOfStandIn, botPicked, botPlaces, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, startedUnderBots, unlistedUnderBots, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem } from './types';
@@ -72,7 +72,10 @@ describe('what goes under a bot’s session', () => {
     const helpersOwn = row('helpers-own', { origin: { key: 'helper', how: 'started' }, helper: { parent: 'helper', report: false } });
     const fork = row('fork', { origin: { key: 'bot', how: 'fork' } });
     const other = row('other', { origin: { key: 'someone', how: 'started' } });
-    expect(startedUnderBots([head], [head, waitingHelper, helpersOwn, fork, other])).toEqual([]);
+    // A session the waiting helper started stays under it, with the rest, and so does its own.
+    const helperStarted = row('helper-started', { status: 'needs', origin: { key: 'helper', how: 'started' } });
+    const itsHelper = row('its-helper', { status: 'working', helper: { parent: 'helper-started', report: true } });
+    expect(startedUnderBots([head], [head, waitingHelper, helpersOwn, fork, other, helperStarted, itsHelper])).toEqual([]);
     expect(startedUnderBots([], [row('started', { origin: { key: 'bot', how: 'started' } })])).toEqual([]);
   });
 
@@ -80,6 +83,21 @@ describe('what goes under a bot’s session', () => {
     const a = row('a', { origin: { key: 'b', how: 'started' } });
     const b = row('b', { origin: { key: 'a', how: 'started' } });
     expect(startedUnderBots([head], [a, b])).toEqual([]);
+    const c = row('c', { helper: { parent: 'd', report: true } });
+    const d = row('d', { helper: { parent: 'c', report: true } });
+    expect(unlistedUnderBots([c, d], [row('started')])).toEqual([c, d]);
+  });
+
+  it('takes the helpers Sessions lists nowhere by its own helpers, not by a session moved under it', () => {
+    // Those Sessions lists nowhere: its own at work and theirs, and one of a session it started that
+    // the filters leave out, with that one's own.
+    const own = row('own', { status: 'working', helper: { parent: 'bot', report: true } });
+    const ownsOwn = row('owns-own', { status: 'working', helper: { parent: 'own', report: true } });
+    const filtered = row('filtered', { status: 'working', helper: { parent: 'started', report: true } });
+    const filteredsOwn = row('filtereds-own', { status: 'working', helper: { parent: 'filtered', report: true } });
+    const moved = [row('started', { origin: { key: 'bot', how: 'started' } })];
+    expect(unlistedUnderBots([own, ownsOwn, filtered, filteredsOwn], moved).map((r) => r.session.key)).toEqual(['own', 'owns-own']);
+    expect(unlistedUnderBots([own, filtered], []).map((r) => r.session.key)).toEqual(['own', 'filtered']);
   });
 });
 

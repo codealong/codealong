@@ -68,30 +68,53 @@ export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], 
   return out;
 }
 
-/** With Started sessions under their session, the rows that leave the rest of Sessions to go under
- *  a bot's session (`heads`, its row in Bots): those its agent started (`codealong start`), and what
- *  works for them, whatever they wait on, as under a pinned session (boardLists.ts `sessionTops`).
- *  Its own helpers keep their place: one that waits on you is listed with the rest, and the ones
- *  at work are already under it. */
+/** With Started sessions under their session, the rows that leave the rest of Sessions (`rows`) to
+ *  go under a bot's session (`heads`, its row in Bots): those its agent started (`codealong start`),
+ *  and what's listed under one of those, as deep as it goes, whatever they wait on, as under a
+ *  pinned session (boardLists.ts `sessionTops`). Its own helpers keep their place, and what's listed
+ *  under them stays with them: one that waits on you is listed with the rest, and the ones at work
+ *  are already under it. */
 export function startedUnderBots(heads: readonly SessionItem[], rows: readonly SessionItem[]): SessionItem[] {
   if (heads.length === 0) return [];
   const isHead = new Set(heads.map((r) => r.session.key));
-  const byKey = new Map([...heads, ...rows].map((r) => [r.session.key, r]));
-  // Whether climbing from a row, by helpers only or by the sessions that started them too, comes
-  // to one of the bots' sessions.
-  const reaches = (r: SessionItem, started: boolean): boolean => {
+  const byKey = new Map(rows.map((r) => [r.session.key, r]));
+  const goes = new Map<string, boolean>();
+  const goesUnder = (r: SessionItem): boolean => {
+    const key = r.session.key;
+    const known = goes.get(key);
+    if (known !== undefined) return known;
+    // Until it's known: a climb that comes back round to it reaches no bot.
+    goes.set(key, false);
+    const up = listedUnder(r.session, true);
+    const next = up ? byKey.get(up) : undefined;
+    const yes = !!up && (isHead.has(up) ? listedUnder(r.session, false) !== up : !!next && goesUnder(next));
+    goes.set(key, yes);
+    return yes;
+  };
+  return rows.filter((r) => !isHead.has(r.session.key) && goesUnder(r));
+}
+
+/** Of the helpers Sessions lists nowhere (`unlisted`), which a bot's own helpers at work are among,
+ *  those that may go under a bot's session: not one that works, at whatever remove, for a session
+ *  moved there (`moved`, `startedUnderBots`). Those go as Sessions lists them, its filters and all,
+ *  so the moved rows hold the ones it lists already. */
+export function unlistedUnderBots(unlisted: readonly SessionItem[], moved: readonly SessionItem[]): SessionItem[] {
+  if (moved.length === 0) return [...unlisted];
+  const isMoved = new Set(moved.map((r) => r.session.key));
+  const byKey = new Map(unlisted.map((r) => [r.session.key, r]));
+  const forMoved = (r: SessionItem): boolean => {
     const seen = new Set([r.session.key]);
     for (let at = r; ; ) {
-      const up = listedUnder(at.session, started);
+      const up = listedUnder(at.session, true);
       if (!up || seen.has(up)) return false;
-      if (isHead.has(up)) return true;
+      if (isMoved.has(up)) return true;
       const next = byKey.get(up);
       if (!next) return false;
       seen.add(up);
       at = next;
     }
   };
-  return rows.filter((r) => !isHead.has(r.session.key) && reaches(r, true) && !reaches(r, false));
+  return unlisted.filter((r) => !forMoved(r));
 }
 
 /** What a bot with no session is listed as: a session that isn't one, named for it, drawn as one

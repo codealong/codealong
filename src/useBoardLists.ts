@@ -51,7 +51,7 @@ import { needsOn, withDevices, workingOn } from './devices';
 import type { GroupOrders } from './groupPrefs';
 import { groupRows, type ListGroup, type ListGroupBy } from './groups';
 import { filterByAge, inboxCounts, sessionHomes, type Filter, type Placed } from './lanes';
-import { botRows, botsIn, startedUnderBots } from './bots';
+import { botRows, botsIn, startedUnderBots, unlistedUnderBots } from './bots';
 import { leadRows } from './orchestrators';
 import type { Pins } from './pins';
 import { ALL_PROJECTS, inProject } from './quick';
@@ -207,7 +207,7 @@ export function useBoardLists(input: ListsInput) {
     if (botHeads.length === 0) return tops.under;
     const listed = new Set(shownSessions.map((r) => r.session.key));
     const kids = sessionItemsOf(lanes).filter(({ session: s }) => !listed.has(s.key) && !!s.helper?.parent && (!['idle', 'stopped'].includes(s.status) || helpersShown.has(s.helper.parent)));
-    return new Map([...tops.under, ...helpersUnder([...botHeads, ...kids, ...underBots], new Set(botHeads.map((r) => r.session.key)), sessionStarted)]);
+    return new Map([...tops.under, ...helpersUnder([...botHeads, ...unlistedUnderBots(kids, underBots), ...underBots], new Set(botHeads.map((r) => r.session.key)), sessionStarted)]);
   }, [botHeads, tops.under, shownSessions, lanes, helpersShown, sessionStarted, underBots]);
   const sessionSecs = useMemo(() => sessionSections(restRows, sessionSort, now, sessionStarted), [restRows, sessionSort, now, sessionStarted]);
   // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list

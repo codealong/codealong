@@ -618,10 +618,11 @@ export function SessionsView(props: SessionsViewProps) {
         // grouped, and says no worktree, since it keeps watch from a chat of its own. Where several
         // are listed (All projects), their rows' chips also say what each keeps watch over
         // (LaneRow.tsx `PlaceChip`). A bot's session, or a stand-in for a bot with none, leads with
-        // them (bots.ts), under Bots, saying where it works, its helpers under it.
+        // them (bots.ts), under Bots, saying where it works, its helpers under it; what's under one
+        // is dragged as it would be in the list.
         <section className="ca-bayblock ca-orchestrators">
           <SectionHeader {...leadsHead(orchestrators)} count={orchestrators.length} folded={isFolded('orchestrators')} onToggle={toggleSection('orchestrators')} />
-          {!isFolded('orchestrators') && <div className="ca-bay-lanes">{orchestrators.map((r) => family(r, topHelpers?.get(r.session.key) ?? [], null, () => undefined, saysNoPlace(r, orchestrators)))}</div>}
+          {!isFolded('orchestrators') && <div className="ca-bay-lanes">{orchestrators.map((r) => family(r, topHelpers?.get(r.session.key) ?? [], null, (x) => (x === r ? undefined : listedRow(x)), saysNoPlace(r, orchestrators)))}</div>}
         </section>
       )}
       {listening.length > 0 && (
