@@ -1450,7 +1450,7 @@ pub(crate) fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedul
         }
     };
     let account = Some(s.run.account.trim()).filter(|a| !a.is_empty()).unwrap_or("auto");
-    let pick = match crate::start::pick(cfg, Some(board), account, crate::start::project_at(board, &lane_id), s.run.place, s.run.model.as_deref(), s.run.effort.as_deref(), s.run.place.is_none(), now, home) {
+    let pick = match pick_for(board, cfg, s, account, crate::start::project_at(board, &lane_id), now, home) {
         Ok(p) => p,
         Err(e) => return Step::Fail { why: crate::util::words(e) },
     };
@@ -1470,6 +1470,21 @@ pub(crate) fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedul
         report: false,
     };
     Step::Start { spec }
+}
+
+/// What a run's new session starts on (`start::pick`). A bot's that none of the accounts it starts
+/// on can start where it says (its account, a routing group's members, or the ones of a boundary
+/// group that qualify now) starts out of sight instead, as one of its sessions that isn't running
+/// goes on out of sight (`step`), rather than not at all; the bot keeps its place for later.
+fn pick_for(board: &Board, cfg: &crate::config::Config, s: &Schedule, account: &str, project: Option<&str>, now: i64, home: &std::path::Path) -> anyhow::Result<crate::start::Pick> {
+    let pick = |place: Option<Place>, hidden: bool| crate::start::pick(cfg, Some(board), account, project, place, s.run.model.as_deref(), s.run.effort.as_deref(), hidden, now, home);
+    let asked = pick(s.run.place, s.run.place.is_none());
+    let (Some(place), Some(_)) = (s.run.place, s.bot.as_ref()) else { return asked };
+    let starts_there = |p: &crate::start::Pick| cfg.accounts.iter().find(|a| a.name == p.account).is_some_and(|a| crate::start::ordered_places(a, home).is_ok_and(|ps| ps.contains(&place)));
+    match asked {
+        Ok(p) if starts_there(&p) => Ok(p),
+        asked => pick(None, true).or(asked),
+    }
 }
 
 fn start_author(s: &Schedule, cause: &Cause) -> Option<crate::acp::QueueAuthor> {
@@ -2239,6 +2254,32 @@ mod tests {
     }
 
     const HOME: &str = "/Users/me";
+
+    /// A bot's new session where none of the accounts it starts on can start where it says: out
+    /// of sight, rather than not at all. Another schedule's says why it can't, as before.
+    #[test]
+    fn a_bots_session_starts_out_of_sight_where_none_of_its_accounts_can_start_where_it_says() {
+        let mut cfg = atlas();
+        let kestrel = crate::config::AccountCfg { name: "kestrel".into(), harness: "codex".into(), home: "/Users/me/.codex".into(), ..cfg.accounts[0].clone() };
+        cfg.accounts.push(kestrel);
+        let member = |a: &str| crate::config::GroupMemberCfg { account: a.into(), ..Default::default() };
+        cfg.routing.groups = vec![crate::config::RoutingGroupCfg { name: "crew".into(), members: vec![member("atlas")], ..Default::default() }];
+        let run = |account: &str, place: Place, bot: bool| {
+            let s = Schedule { bot: bot.then(|| "ops".to_string()), run: Run { to: To::Thread, account: account.into(), place: Some(place), prompt: "Look".into(), ..Run::default() }, ..schedule("a", When::Fired) };
+            start_step(&board(), &cfg, &s, "Look", &[], 10, std::path::Path::new(HOME))
+        };
+        let started = |step: Step| match step {
+            Step::Start { spec } => Some((spec.account, spec.place)),
+            _ => None,
+        };
+        // Only kestrel, outside the group, starts in the Codex app.
+        assert_eq!(started(run("crew", Place::CodexApp, true)), Some(("atlas".into(), Place::Background)));
+        assert_eq!(started(run("atlas", Place::CodexApp, true)), Some(("atlas".into(), Place::Background)), "an account that can't start there");
+        // Where one can, it starts there.
+        assert_eq!(started(run("crew", Place::Terminal, true)), Some(("atlas".into(), Place::Terminal)));
+        assert_eq!(started(run("kestrel", Place::CodexApp, true)), Some(("kestrel".into(), Place::CodexApp)));
+        assert!(matches!(run("crew", Place::CodexApp, false), Step::Fail { .. }), "a schedule that isn't a bot's");
+    }
 
     #[test]
     fn a_kept_session_that_has_gone_on_long_enough_is_taken_over_from_once_its_turn_ends() {

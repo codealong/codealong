@@ -6388,7 +6388,8 @@ doing and where it works, with the helpers at work for it under it (those waitin
 Needs you instead); a bot with no session has a row of its own all the same, its glyph a dashed ring,
 saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its face,
 its name and what it's named by, where its sessions start and on what, where they run (out of
-sight, as a helper's, unless you pick a place; `--in`), its standing prompt, how long a session of
+sight, as a helper's, unless you pick a place; `--in`; a new session of it starts out of sight when
+none of the accounts it starts on can start there, the place kept for later), its standing prompt, how long a session of
 it goes on, what it keeps watch over as an orchestrator (*An orchestrator*; `--watch`), whether its
 sessions are quiet (a new bot's are, so a turn they end isn't Your turn; `--quiet=no`), and what
 it may do). Its face is what its sessions and their
@@ -6418,9 +6419,11 @@ settings. A bot with no session opens as its session would: its face, its name, 
 (which opens its settings) over an empty conversation that says what wakes it next, under a strip
 with Wake now, Pause its schedules and Edit, over its box, which starts its session with what you
 write. The box has what a session's has: where its sessions run (out of sight, or where its account
-starts sessions, any account's on Auto), the account, model and effort they start on, the
+starts sessions, a routing group's members, or on Auto the members of the group `[routing] auto`
+names, else any account's), the account, model and effort they start on, the
 microphone, and Send; a pick there is saved to the bot, as its settings would save it, since each of
-its sessions starts from them. Its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
+its sessions starts from them. An account picked there that can't start sessions where they run runs
+them out of sight. Its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
 Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
 or has no session; while the bot's schedules are paused, each of its runs is skipped, its runs saying
