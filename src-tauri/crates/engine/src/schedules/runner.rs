@@ -775,6 +775,19 @@ fn takes_waiting(board: &Board, s: &Schedule, track: &Track, q: &Queued, now: i6
     !starting(board, s, track) && (sends_now(board, s, track, q) || can_take(board, s, track) || now - q.at > DAY_MS)
 }
 
+/// What a run that waited for its session does, given the step the session would have it take: it
+/// goes into the turn, sent now from under its box (`sends_now`); it waits on (none); it's dropped
+/// after a day, its step a failure saying so (and `true`, `RunRecord::dropped`); or it takes the
+/// step. Both what waited for a schedule and what waited for a bot go by it (bots/run.rs `deliver`).
+pub(crate) fn after_waiting(step: Step, board: &Board, s: &Schedule, track: &Track, q: &Queued, now: i64) -> Option<(Step, bool)> {
+    match step {
+        Step::Wait { key, .. } if sends_now(board, s, track, q) => Some((Step::SendNow { key }, false)),
+        Step::Wait { .. } if now - q.at <= DAY_MS => None,
+        Step::Wait { key, .. } => Some((Step::Fail { why: format!("{} was busy for a day, so what waited for it was dropped.", title_of(board, &key)) }, true)),
+        other => Some((other, false)),
+    }
+}
+
 /// Whether what waits was sent now from under its session's box (`Queued::now`) and can go into
 /// the session's turn: not while it waits on you at a prompt, which what's sent would answer and
 /// so is never typed into (send.rs `ensure_not_waiting`); it waits for that as any run does.
@@ -1327,6 +1340,9 @@ pub enum Step {
     Start { spec: StartSpec },
     /// A message to a session that's running and free.
     Send { key: String },
+    /// A message into the turn a session is taking, sent now from under its box (`sends_now`), as
+    /// Send now on a message of yours.
+    SendNow { key: String },
     /// The session is at work or waiting on you: the run waits for its turn to end.
     Wait { key: String, needs_you: bool },
     /// The session isn't running: it goes on out of sight with the run's prompt.
@@ -1487,6 +1503,10 @@ pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s
             (record(cause, Outcome::Queued, said, Some(key.clone())), Some(key), Some(q))
         }
         Step::Bot { bot } => crate::bots::run::post_from(board, s, &bot, prompt, cause, support),
+        Step::SendNow { key } => match crate::send::send_here(engine, &key, prompt, if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) }, true) {
+            Ok(sent) => (record(cause, Outcome::Sent, sent.message, Some(key.clone())), Some(key), None),
+            Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
+        },
         Step::Send { key } => match crate::send::send_here(engine, &key, prompt, if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) }, false) {
             Ok(sent) => (record(cause, Outcome::Sent, sent.message, Some(key.clone())), Some(key), None),
             Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
@@ -1777,17 +1797,7 @@ fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
     let prompt = prompt_of(&s, &q.why, &q.files, &todos, &board, &crate::config::support_dir(), now);
     // What waited goes now, or it's dropped after a day, and you're told (`dropped_notices`): a
     // session that held it that long isn't coming back for it.
-    let mut dropped = false;
-    let step = match step(&board, &cfg, &s, &track, &prompt, &todos, now) {
-        // Sent now from under its session's box: into its turn, as Send now on a message of yours.
-        Step::Wait { key, .. } if sends_now(&board, &s, &track, &q) => Step::Send { key },
-        Step::Wait { .. } if now - q.at <= DAY_MS => return back(),
-        Step::Wait { key, .. } => {
-            dropped = true;
-            Step::Fail { why: format!("{} was busy for a day, so what waited for it was dropped.", title_of(&board, &key)) }
-        }
-        other => other,
-    };
+    let Some((step, dropped)) = after_waiting(step(&board, &cfg, &s, &track, &prompt, &todos, now), &board, &s, &track, &q, now) else { return back() };
     let before = target(&board, &s, Some(&track));
     let (mut rec, went, _) = act(engine, &board, &cfg, &s, &track, step, &prompt, &cause, None, None, &crate::config::support_dir(), None);
     retire(engine, &s, before.as_deref(), &mut rec);
@@ -2098,6 +2108,26 @@ mod tests {
         let mut runs = runs;
         claim(&mut runs, &Job::Deliver { id: "a".into(), queued: waited });
         assert!(runs.of["a"].queued.is_none());
+    }
+
+    /// What waited goes into the session's turn when sent now from under its box, never into a
+    /// prompt that waits on you; otherwise it waits on, and is dropped after a day.
+    #[test]
+    fn what_waited_goes_into_the_turn_when_sent_now_and_is_dropped_after_a_day() {
+        let now = 10 * DAY_MS;
+        let s = Schedule { run: Run { to: To::Thread, prompt: "Look".into(), ..Run::default() }, ..schedule("a", When::Fired) };
+        let track = Track { thread: Some("k".into()), ..Track::default() };
+        let working = Board { lanes: vec![lane("/r", vec![Session { status: Status::Working, ..session("k") }])], ..board() };
+        let wait = |needs_you| Step::Wait { key: "k".into(), needs_you };
+        let q = Queued { at: now - 1000, ..Queued::default() };
+        assert!(after_waiting(wait(false), &working, &s, &track, &q, now).is_none(), "it waits on");
+        let sent_now = Queued { now: true, ..q.clone() };
+        assert!(matches!(after_waiting(wait(false), &working, &s, &track, &sent_now, now), Some((Step::SendNow { key }, false)) if key == "k"));
+        let at_prompt = Board { lanes: vec![lane("/r", vec![Session { status: Status::Needs, excerpt: Some("Bash · rm -rf build".into()), ..session("k") }])], ..board() };
+        assert!(after_waiting(wait(true), &at_prompt, &s, &track, &sent_now, now).is_none(), "never into a prompt that waits on you");
+        let day_old = Queued { at: now - DAY_MS - 1, ..q.clone() };
+        assert!(matches!(after_waiting(wait(false), &working, &s, &track, &day_old, now), Some((Step::Fail { .. }, true))));
+        assert!(matches!(after_waiting(Step::Send { key: "k".into() }, &working, &s, &track, &q, now), Some((Step::Send { .. }, false))));
     }
 
     /// Taken while the session taking over is still starting, what waits would only be handed back

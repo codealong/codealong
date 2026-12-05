@@ -610,7 +610,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               ) : null
             }
           />}
-          {!inTerminal && waiting && report && <WaitingRuns runs={waiting} atPrompt={waitsOnYou(s)} report={report} />}
+          {!inTerminal && waiting && report && <WaitingRuns runs={waiting} atPrompt={waitsOnYou(s)} steerable={!!s.steerable} report={report} />}
           {!inTerminal && listening && <LiveStrip sessionKey={s.key} listening={listening} />}
           {!copy && <SessionBlocker session={s} now={now} actions={header.actions} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
           {inTerminal ? null : device && !device.online ? (

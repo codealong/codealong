@@ -16,7 +16,7 @@ use crate::engine::Handle;
 use crate::model::{Board, Status};
 use crate::schedules::runner::{self, Cause, Done, Step};
 use crate::schedules::{self, Ended, Fired, Outcome, Queued, RunRecord, Schedule, Track};
-use crate::util::{now_ms, DAY_MS};
+use crate::util::now_ms;
 
 use super::prompt;
 
@@ -52,7 +52,7 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
             Step::Start { spec }
         }
         // Nothing to say to a session that's there.
-        Step::Send { .. } | Step::Resume { .. } if all.is_empty() => return Some(Done { fired: cause.fired.clone(), ..Done::default() }),
+        Step::Send { .. } | Step::SendNow { .. } | Step::Resume { .. } if all.is_empty() => return Some(Done { fired: cause.fired.clone(), ..Done::default() }),
         other => other,
     };
     let before = runner::target(board, s, Some(track));
@@ -104,16 +104,10 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     let cause = Cause { why: if count == 1 { q.why.first().cloned().unwrap_or_default() } else { format!("{count} messages that waited") }, codealong: q.codealong, ..Cause::default() };
     let sent = prompt::send(&q.messages);
     let support = crate::config::support_dir();
-    // Dropped after a day, and you're told (schedules/mod.rs `dropped_notices`).
-    let mut dropped = false;
-    let step = match runner::step(&board, cfg, s, track, &sent, &[], now) {
-        // Sent now from under its session's box: into its turn, as Send now on a message of yours.
-        Step::Wait { key, .. } if runner::sends_now(&board, s, track, &q) => Step::Send { key },
-        Step::Wait { .. } if now - q.at <= DAY_MS => return back(),
-        Step::Wait { key, .. } => {
-            dropped = true;
-            Step::Fail { why: format!("{} was busy for a day, so what waited for it was dropped.", runner::title_of(&board, &key)) }
-        }
+    // Into its turn when sent now, or dropped after a day, and you're told (schedules/mod.rs
+    // `dropped_notices`), as what waits for a schedule's session is (runner.rs `after_waiting`).
+    let Some((step, dropped)) = runner::after_waiting(runner::step(&board, cfg, s, track, &sent, &[], now), &board, s, track, &q, now) else { return back() };
+    let step = match step {
         Step::Start { mut spec } => {
             spec.prompt = start_prompt(&board, cfg, s, track, &q.messages, &support);
             Step::Start { spec }
