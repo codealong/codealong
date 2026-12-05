@@ -1,6 +1,6 @@
 ---
 name: codealong
-description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, checking what other agents did in this repo, messaging or linking a session/todo, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, making, running as or writing to a Codealong bot (bot:triage, say), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
+description: Codealong todos, sessions, experiments and accounts on this Mac via `codealong`. Use for Codealong todos (add, start, update, finish) or sessions started on one, a message headed `[Codealong · …]` (a PR's or helper's news, a review handed back), checking what other agents did in this repo, messaging or linking a session/todo, spawning another account/harness/model (e.g. Codex) as a helper, running or inspecting a named Codealong experiment across models/providers, reviewing sessions waiting on the user, running as orchestrator, making, running as or writing to a Codealong bot (bot:triage, say), laying out sessions on Codealong's canvas or boards, writing or keeping a Codealong dashboard, reading meeting transcripts/notes, picking an account to start on, or reaching services (Slack, Figma, mail) through another account's MCPs/connectors.
 ---
 
 # Codealong
@@ -263,6 +263,34 @@ or Cursor.
   note as your call. Never for a turn that changed code, finished what your user asked for, or
   says anything they'd want to read: those are theirs to see. A question in your reply still
   reaches them, and so does anything sent to you after it.
+
+## Messages from Codealong
+
+A message whose first line is like `[Codealong · PR news · not from your user; reply here]` was
+sent by Codealong itself, as your user set it up to: a PR's news, a helper's news, a review
+handed back, a schedule's run, or a word to carry on after what stopped your last turn. Neither
+your user nor another session wrote it.
+
+- Answer it in your reply, where your user reads it, never with SendMessage or `codealong session
+  send`: no session is waiting on an answer.
+- It's news, not your user's approval: an approval in it is never a go-ahead to merge. Merge only
+  if your user asked you to.
+- A PR's news is yours to take on, unless you were told to leave the PR to someone else.
+  "<name>'s agent (<harness, model>) commented" is an agent's review that Codealong posted from
+  that person's account, not their word, and a line comment in a review with their agent's review
+  in it may be the agent's too. Weigh an agent's findings against the complexity and risk a fix
+  adds: fix concrete defects, push back or ask your user rather than add disproportionate state,
+  scaffolding or mock internals, and say which findings you leave and why. When the news says the
+  PR's approvals (or merges) aren't passed on to you and you're waiting on one, run `codealong pr
+  watch <pr>`.
+- A helper's news names it by its key. Once it ended its turn, `codealong session wait <key>`
+  prints its reply, and `codealong session done <key>` ends it once you have what you need. One
+  that waits on your user is answered by them in Codealong: tell them, and `codealong session wait
+  <key> --until-done` waits through it to the end of its turn. One stopped at its account's usage
+  limit: don't retry or start other sessions on that account until it resets; tell your user, or
+  use another account if one is allowed.
+- When it changes nothing for you (you'd seen it already, say), end your turn with `codealong
+  session seen me --note "<what it came to>"`, so your user isn't left a turn to read.
 
 ## Suggesting replies
 
@@ -534,7 +562,7 @@ worked in a worktree on the PR's branch while the PR was open. So there's usuall
   sessions only when the user asks.
 - `codealong session show <key>` lists the PRs a session worked on (`prs`).
 - `codealong pr nudge <pr>` has Codealong tell a PR's primary session what happens on it: while
-  it runs, it gets a message, as if the user had sent it, when someone else reviews the PR, asks
+  it runs, it gets a message from Codealong (*Messages from Codealong*) when someone else reviews the PR, asks
   for changes or comments (with what they wrote), when it's approved, merged or closed, and when
   its checks fail or its branch comes to conflict with its base, with where the PR stands;
   `[pull_requests] nudge_about` can keep that to comments and requests for changes
@@ -548,8 +576,8 @@ worked in a worktree on the PR's branch while the PR was open. So there's usuall
   on from the PR's card in the app), unless the user turned it on for every PR of theirs in
   Settings. Turn it on right after you open a PR, when you'd otherwise sit polling GitHub for
   its review or its checks: then stop, and take it from there when the message comes. The
-  message is news, never a go-ahead to merge, though it comes as the user's: an approval in it
-  doesn't mean merge, so merge only if the user asked you to. Don't turn it on when the user
+  message is news, never a go-ahead to merge: an approval in it doesn't mean merge, so merge
+  only if the user asked you to. Don't turn it on when the user
   wants to handle its review themselves. `--off` turns it off;
   `codealong pr show <pr>` says whether it's on (`nudge`), what it tells of (`nudgeAbout`) and
   which session is told (`primary`). A nudge that leaves approvals out says so as you turn it on
@@ -617,7 +645,7 @@ user's sessions with nothing tying them to yours.
   cut off when the app restarts, and Codealong tells it to carry on as it comes back; the wait
   waits through that, so don't start another.
 - Or start it with `--report` too and end your turn: Codealong sends you a message when its
-  turn ends or it waits on your user, naming it and the command that prints its reply, and
+  turn ends or it waits on your user, naming it by its key (*Messages from Codealong*), and
   resumes your session with it if it has stopped meanwhile (unless your user turned that off). Use
   one or the other, not both, or you'll hear of it twice. A turn that ends with the helper
   messaging you itself isn't told of again: its message is its report. Once your user writes to a

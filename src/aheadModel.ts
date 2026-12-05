@@ -679,13 +679,25 @@ export function settled(a: Ahead, v: View, now: number): Ahead | null {
   return next;
 }
 
-/** The line Codealong's own messages start with, as the engine words it (send.rs
- *  `FROM_CODEALONG_ITSELF_BEFORE`, which the line it sends now starts with too). */
+/** How the line Codealong's own messages start with begins and ends, as the engine words it
+ *  (glance.rs `header`: `[Codealong · PR news · not from your user; reply here]`). */
+export const CODEALONG_HEADER_OPENS = '[Codealong · ';
+export const CODEALONG_HEADER_ENDS = 'not from your user; reply here]';
+
+/** How that line was worded before 2026-12-05 (glance.rs `FROM_CODEALONG_ITSELF_BEFORE`, which
+ *  both its wordings start with), which a message held from before may still start with. */
 export const BY_CODEALONG = "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote.";
+
+/** Whether `text` starts with the line Codealong's own messages start with, as worded now or before. */
+export function fromCodealong(text: string): boolean {
+  const t = text.trimStart();
+  const line = t.split('\n', 1)[0].trimEnd();
+  return (line.startsWith(CODEALONG_HEADER_OPENS) && line.endsWith(CODEALONG_HEADER_ENDS)) || t.startsWith(BY_CODEALONG);
+}
 
 /** A message of Codealong's own that its harness held and you sent into the turn (Send now): its
  *  record has it as Codealong's (transcript.rs), not as a prompt of yours. */
-const codealongs = (a: Ahead) => a.change.kind === 'send' && a.change.text.trimStart().startsWith(BY_CODEALONG);
+const codealongs = (a: Ahead) => a.change.kind === 'send' && fromCodealong(a.change.text);
 
 /**
  * The messages the thread should still show, and those its items have: a prompt of yours (or

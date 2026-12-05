@@ -14,7 +14,7 @@ use std::time::Duration;
 use crate::config::NudgeAbout;
 use crate::engine::Handle;
 use crate::model::PrItem;
-use crate::nudges::{left_out, Why, NOT_A_MERGE};
+use crate::nudges::{left_out_line, Why, NOT_A_MERGE};
 
 /// Maximum time a side-fork triage helper may run before failing open.
 pub const TIMEOUT: Duration = Duration::from_secs(180);
@@ -139,11 +139,9 @@ pub fn format_triaged_nudge(pr: &PrItem, digest: &str, runs_about: NudgeAbout) -
         .map(crate::glance::item)
         .collect();
     let body = items.join("\n");
-    let tail = match left_out(runs_about).filter(|_| pr.state.is_open()) {
-        Some(what) => format!("\nThis PR's {what} aren't passed on to you; if you're waiting on one, run `codealong pr watch {}`.", pr.key),
-        None => String::new(),
-    };
-    format!("On {whose} #{} “{}” ({}):\n{body}\nTriaged by a helper before notifying you. Take it from there, unless you were told to leave it to someone else. {NOT_A_MERGE}{tail}", pr.number, pr.title.trim(), pr.url)
+    let tail = left_out_line(pr, runs_about);
+    let merge = if pr.state.is_open() { format!(" {NOT_A_MERGE}") } else { String::new() };
+    format!("On {whose} #{} “{}” ({}):\n{body}\nTriaged by a helper before it reached you.{merge}{tail}", pr.number, pr.title.trim(), pr.url)
 }
 
 /// Wraps a triaged own-PR review digest after `autoreview::back_message` so `autoreview::glance`

@@ -605,11 +605,12 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     // “title” (address) at the commit, a title holding quotes, parentheses and " at " of its own:
     // the commit is a short hash before a comma, after what reads as the title and its address,
     // or the title alone in one written before the address went in.
-    // Each place " at " is followed by a short hash and a comma, with what's before it.
+    // Each place " at " is followed by a short hash and a period (a comma before 2026-12-05), with
+    // what's before it.
     let at_commit = || {
         rest.match_indices(" at ").filter_map(|(at, m)| {
             let after = &rest[at + m.len()..];
-            let sha = after.split(',').next()?;
+            let sha = after.split([',', '.']).next()?;
             (!sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| (rest[..at].strip_prefix('“'), after))
         })
     };

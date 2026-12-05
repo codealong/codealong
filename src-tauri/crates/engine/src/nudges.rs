@@ -650,19 +650,16 @@ fn agents_in(body: &str) -> (Vec<String>, String) {
 /// posted for an agent's review (`whole`: autoreview.rs `comment_body`, nothing of theirs in it)
 /// is told as their agent's; a review's text with an agent's review in it may hold words of
 /// theirs too (a draft's, or what they wrote as they submitted it), so it's told as theirs with
-/// the agent's in it, which isn't their word.
-fn told(author: &str, done: &str, body: &str, whole: bool) -> (String, bool) {
+/// the agent's in it. That an agent's review isn't its person's word is said once, in the skill's
+/// *Messages from Codealong*: "ana's agent (Codex) commented" says whose it is.
+fn told(author: &str, done: &str, body: &str, whole: bool) -> String {
     let (agents, text) = agents_in(body);
-    if agents.is_empty() {
-        return (format!("{author} {done}: “{}”", excerpt(&text)), false);
-    }
     let names = agents.join(" and ");
-    let line = if whole {
-        format!("{author}'s agent ({names}) {done}, from {author}'s account; an agent's review, not {author}'s word: “{}”", excerpt(&text))
-    } else {
-        format!("{author} {done}, with their agent's review ({names}) in it; the agent's review isn't {author}'s word: “{}”", excerpt(&text))
-    };
-    (line, true)
+    match (agents.is_empty(), whole) {
+        (true, _) => format!("{author} {done}: “{}”", excerpt(&text)),
+        (false, true) => format!("{author}'s agent ({names}) {done}: “{}”", excerpt(&text)),
+        (false, false) => format!("{author} {done}, with their agent's review ({names}) in it: “{}”", excerpt(&text)),
+    }
 }
 
 fn excerpt(body: &str) -> String {
@@ -674,13 +671,12 @@ fn excerpt(body: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// What an open PR's message ends with: the news is no go-ahead to merge.
-pub const NOT_A_MERGE: &str = "This message doesn't ask you to merge it: merge it only if you were asked to.";
-
-/// What a message that asks nothing of the session ends with (an approval, a merge, a close):
-/// a session that had seen the news already answered that it had, and that turn waited on you to
-/// read it (2026-11-23).
-pub const QUIET: &str = "If this changes nothing for you (you'd seen it already, say), end your turn with `codealong session seen me --note \"<what it came to>\"`, so your user isn't left a turn to read.";
+/// What an open PR's message ends with: the news is no go-ahead to merge (asked 2026-10-09), said
+/// in each message as well as in the skill, since it's what must never be misread. What else a
+/// session does with Codealong's news (take the PR on, weigh an agent's findings, and end a turn it
+/// changes nothing for with `session seen`, so it isn't left for you to read: 2026-11-23) is said
+/// once, in the skill's *Messages from Codealong* and `whoami --context`.
+pub const NOT_A_MERGE: &str = "Not a go-ahead to merge.";
 
 /// What a nudge that tells of `about` leaves out that a session may be waiting on: an approval,
 /// with every setting but `everything`, and a merge where it doesn't tell of one. None where it
@@ -695,10 +691,19 @@ pub fn left_out(about: NudgeAbout) -> Option<&'static str> {
     }
 }
 
-/// What the session is told: the PR, each new thing on it, where it stands, and that it's the
-/// session's to take on, but not to merge: a message that came by itself must
-/// never read as your go-ahead to merge (asked 2026-10-09), so an open PR's always says it
-/// doesn't ask that. None when nothing new was by someone else (the PR's own agent pushed, say). `detail` is the PR as GitHub has it now, read when `why.since` says to; `login` is who
+/// The line an open PR's news ends with where its nudge leaves something out (`left_out`), and
+/// how to hear of it; empty where it leaves nothing out or the PR has ended. A line of its own,
+/// after a newline, so the news's list stays a list.
+pub fn left_out_line(pr: &PrItem, about: NudgeAbout) -> String {
+    match left_out(about).filter(|_| pr.state.is_open()) {
+        Some(what) => format!("\nIts {what} aren't passed on to you: `codealong pr watch {}` if you wait on one.", pr.key),
+        None => String::new(),
+    }
+}
+
+/// What the session is told: the PR, each new thing on it, where it stands, and, while it's open,
+/// that it's no go-ahead to merge (`NOT_A_MERGE`): a message that came by itself must never read
+/// as your go-ahead to merge (asked 2026-10-09). None when nothing new was by someone else (the PR's own agent pushed, say). `detail` is the PR as GitHub has it now, read when `why.since` says to; `login` is who
 /// `gh` is signed in as, whose reviews aren't news. Only what `about` tells of is said (`keep`):
 /// with feedback only, an approval or a dismissal among the reviews isn't either.
 #[cfg(test)]
@@ -720,7 +725,7 @@ fn news(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Option<&str>, 
 fn news_filtered(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Option<&str>, about: NudgeAbout, approval_told: Option<i64>, allowed_bots: &[String], ignored_comments: &HashSet<String>) -> Option<(String, bool)> {
     let why = &keep(about, pr.state.is_open(), why.clone());
     let mut items: Vec<String> = Vec::new();
-    let (mut approved_said, mut changes_said, mut approval, mut has_agent_review) = (false, false, false, false);
+    let (mut approved_said, mut changes_said, mut approval) = (false, false, false);
     if let (Some(since), Some(d)) = (why.since, detail) {
         let fresh = |at: Option<i64>| at.is_some_and(|t| t > since);
         // A review's own words come as a comment at the same time by the same author.
@@ -752,11 +757,7 @@ fn news_filtered(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Optio
             }
             approval |= r.state == "APPROVED";
             match body.and_then(|id| d.comments.iter().find(|c| c.id == id)) {
-                Some(c) => {
-                    let (line, from_agent) = told(&r.author, words, &c.body, false);
-                    has_agent_review |= from_agent;
-                    items.push(line);
-                }
+                Some(c) => items.push(told(&r.author, words, &c.body, false)),
                 None => items.push(format!("{} {words}.", r.author)),
             }
         }
@@ -772,17 +773,10 @@ fn news_filtered(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Optio
         for c in comments {
             let done = c.path.as_ref().map_or_else(|| "commented".to_string(), |path| format!("commented on {path}"));
             match c.in_review.as_deref().and_then(|r| agent_reviews.get(r)).filter(|_| c.path.is_some() && agents_in(&c.body).0.is_empty()) {
-                Some(names) => {
-                    has_agent_review = true;
-                    items.push(format!("{} {done}, in a review with their agent's review ({names}) in it; it may be the agent's, not {}'s word: “{}”", c.author, c.author, excerpt(&c.body)));
-                }
+                Some(names) => items.push(format!("{} {done}, in a review with their agent's review ({names}) in it: “{}”", c.author, excerpt(&c.body))),
                 // A review's own text is told with its review; any other comment with an agent's
                 // review in it is one Codealong posted whole.
-                None => {
-                    let (line, from_agent) = told(&c.author, &done, &c.body, c.review.is_none() && c.path.is_none());
-                    has_agent_review |= from_agent;
-                    items.push(line);
-                }
+                None => items.push(told(&c.author, &done, &c.body, c.review.is_none() && c.path.is_none())),
             }
         }
     }
@@ -815,29 +809,19 @@ fn news_filtered(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Optio
     let whose = if pr.mine { "your PR" } else { "PR" };
     // Where it stands would say the conflict again.
     let standing = if pr.state.is_open() && !conflicts { standing(pr) } else { "" };
-    let weigh = if has_agent_review {
-        "Weigh any agent review findings against complexity and risk — fix concrete defects, and push back or ask your user instead of adding disproportionate state, scaffolding, or mock internals. "
-    } else {
-        ""
-    };
-    let next = if why.ended.is_some() || !pr.state.is_open() {
-        format!("Nothing more is wanted on it, unless you were told otherwise. {QUIET}")
-    } else if pr.state == PrState::Approved && !changes_said && !why.changes && why.failed.is_empty() && !conflicts {
-        format!("{NOT_A_MERGE} {QUIET}")
-    } else {
-        format!("{weigh}Take it from there, unless you were told to leave it to someone else. {NOT_A_MERGE}")
-    };
+    let next = if why.ended.is_some() || !pr.state.is_open() { "" } else { NOT_A_MERGE };
     // A comment's further lines go under its happening, so a list in a comment doesn't read as
     // more happenings (`glance`).
     let list: Vec<String> = items.iter().map(|i| crate::glance::item(i)).collect();
     // The PR's primary did none of its work (board.rs `pr_item`): a helper it started made it,
     // say. It may not know the PR by its number.
     let came = if pr.taken_over {
-        format!("Another session did this PR's work (a helper you started, say), and its news comes to you as the PR's primary session (`codealong pr show {}` names who did it). ", pr.key)
+        format!("Another session did its work (a helper of yours, say); `codealong pr show {}` names it. ", pr.key)
     } else {
         String::new()
     };
-    Some((format!("On {whose} #{} “{}” ({}):\n{}\n{came}{}{next}", pr.number, pr.title.trim(), pr.url, list.join("\n"), standing), approval))
+    let last = format!("{came}{standing}{next}");
+    Some((format!("On {whose} #{} “{}” ({}):\n{}\n{}", pr.number, pr.title.trim(), pr.url, list.join("\n"), last.trim_end()).trim_end().to_string(), approval))
 }
 
 /// What a PR's news (`words`) comes to on its card in the conversation (glance.rs): the PR, and
@@ -901,7 +885,7 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
 /// Where an open PR stands, for the message's last line; empty when there's nothing to say.
 fn standing(pr: &PrItem) -> &'static str {
     match (pr.merge, &pr.checks) {
-        (Merge::Clean, _) => "It's ready to merge. ",
+        (Merge::Clean, _) => "Ready to merge. ",
         (Merge::Conflicts, _) => "Its branch conflicts with its base. ",
         (Merge::Behind, _) => "Its branch is behind its base, which the repo wants brought up to date first. ",
         (_, c) if c.failed > 0 => "Some of its checks failed. ",
@@ -933,10 +917,7 @@ fn message_news_filtered(job: &Job, detail: Option<Result<&PrDetail, &str>>, log
         _ => None,
     };
     let said = news_filtered(&job.pr, &job.why, detail, login, job.about, job.approval_told, allowed_bots, ignored_comments);
-    Ok(said.map(|(text, approval)| match left_out(job.runs_about).filter(|_| job.pr.state.is_open()) {
-        Some(what) => (format!("{text}\nThis PR's {what} aren't passed on to you; if you're waiting on one, run `codealong pr watch {}`.", job.pr.key), approval),
-        None => (text, approval),
-    }))
+    Ok(said.map(|(text, approval)| (format!("{text}{}", left_out_line(&job.pr, job.runs_about)), approval)))
 }
 
 /// Does each job in turn: reads the PR's detail from GitHub where its `updatedAt` moved (once
@@ -1668,7 +1649,7 @@ mod tests {
         let text = words(&p, &why, Some(&d), Some("me"), NudgeAbout::Everything).unwrap();
         assert_eq!(
             text,
-            "On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- ana asked for changes: “Please add a test.”\n- ana commented on src/a.ts: “This can be a map.”\nTake it from there, unless you were told to leave it to someone else. This message doesn't ask you to merge it: merge it only if you were asked to."
+            "On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- ana asked for changes: “Please add a test.”\n- ana commented on src/a.ts: “This can be a map.”\nNot a go-ahead to merge."
         );
         // Its card in the conversation: the PR, and what happened in a few words.
         let g = glance(&text).unwrap();
@@ -1699,7 +1680,7 @@ mod tests {
         // reads the same.
         let taken = PrItem { primary: Some("lead".into()), taken_over: true, ..p.clone() };
         let text = words(&taken, &why, Some(&d), Some("me"), NudgeAbout::Everything).unwrap();
-        assert!(text.ends_with("\nAnother session did this PR's work (a helper you started, say), and its news comes to you as the PR's primary session (`codealong pr show o/r#1` names who did it). Take it from there, unless you were told to leave it to someone else. This message doesn't ask you to merge it: merge it only if you were asked to."), "{text}");
+        assert!(text.ends_with("\nAnother session did its work (a helper of yours, say); `codealong pr show o/r#1` names it. Not a go-ahead to merge."), "{text}");
         assert_eq!(glance(&text).unwrap().words(), "ana asked for changes · ana commented on src/a.ts");
     }
 
@@ -1709,9 +1690,12 @@ mod tests {
         let d = detail(vec![PrReview { author: "ken".into(), state: "APPROVED".into(), at: Some(UPDATED + 1), mine: false, bot: false }], vec![]);
         let text = words(&approved, &Why { since: Some(UPDATED), approved: true, ..Why::default() }, Some(&d), Some("me"), NudgeAbout::Everything).unwrap();
         // The approval is news, never a go-ahead to merge.
-        assert_eq!(text, format!("On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- ken approved it.\nIt's ready to merge. This message doesn't ask you to merge it: merge it only if you were asked to. {QUIET}"));
+        assert_eq!(text, "On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- ken approved it.\nReady to merge. Not a go-ahead to merge.");
         assert_eq!(glance(&text).map(|g| g.words()), Some("ken approved it".into()));
-        // Another's PR, an agent's review from someone's account, and failing checks.
+        // Another's PR, an agent's review from someone's account, and failing checks, as worded now
+        // and before 2026-12-05.
+        let now = "On PR #4 “Fix “quotes” (and parens)” (https://github.com/o/r/pull/4):\n- ken's agent (claude) commented: “Fine.”\n- Its checks failed: test, lint.\nNot a go-ahead to merge.";
+        assert_eq!(glance(now).unwrap().words(), "ken's agent (claude) commented · checks failed: test, lint");
         let theirs = "On PR #4 “Fix “quotes” (and parens)” (https://github.com/o/r/pull/4):\n- ken's agent (claude) commented, from ken's account; an agent's review, not ken's word: “Fine.”\n- Its checks failed: test, lint.\nTake it from there.";
         let g = glance(theirs).unwrap();
         assert_eq!((g.words(), g.pr.unwrap().title), ("ken's agent (claude) commented · checks failed: test, lint".to_string(), "Fix “quotes” (and parens)".to_string()));
@@ -1727,11 +1711,11 @@ mod tests {
         let merged = off(PrItem { state: PrState::Merged, mine: false, ..pr("o/r#1", PrState::Open, &[A]) });
         assert_eq!(
             words(&merged, &Why { ended: Some(PrState::Merged), ..Why::default() }, None, None, NudgeAbout::Everything).unwrap(),
-            format!("On PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- It was merged.\nNothing more is wanted on it, unless you were told otherwise. {QUIET}")
+            "On PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- It was merged."
         );
         let failing = PrItem { checks: Checks { failed: 2, failing: vec!["lint".into(), "test".into()], ..Checks::default() }, ..pr("o/r#1", PrState::Open, &[A]) };
         let text = words(&failing, &Why { failed: vec!["lint".into(), "test".into()], ..Why::default() }, None, None, NudgeAbout::Everything).unwrap();
-        assert!(text.contains("- Its checks failed: lint, test.\nSome of its checks failed. Take it from there"), "{text}");
+        assert!(text.ends_with("- Its checks failed: lint, test.\nSome of its checks failed. Not a go-ahead to merge."), "{text}");
         // No open PR's message reads as a go-ahead to merge, whatever came in.
         let open = PrItem { merge: Merge::Clean, ..pr("o/r#1", PrState::Approved, &[A]) };
         for why in [Why { approved: true, ..Why::default() }, Why { changes: true, ..Why::default() }, Why { failed: vec!["lint".into()], ..Why::default() }] {
@@ -1768,11 +1752,11 @@ mod tests {
         let nudger = Mutex::new(Nudger::default());
         sent_through(&nudger, at(PrState::Open, UPDATED), &none, NOW);
         let went = sent_through(&nudger, at(PrState::Approved, UPDATED), &none, NOW);
-        assert!(went.len() == 1 && went[0].contains("- It was approved.\n") && went[0].ends_with(QUIET), "{went:?}");
+        assert!(went.len() == 1 && went[0].contains("- It was approved.\n") && went[0].ends_with(NOT_A_MERGE), "{went:?}");
         assert_eq!(sent_through(&nudger, at(PrState::Approved, NOW - 5_000), &review("APPROVED", NOW - 9_000), NOW + 60_000), Vec::<String>::new());
         // Changes asked for take it back, and the next approval is news.
         let went = sent_through(&nudger, at(PrState::Changes, NOW + 100_000), &review("CHANGES_REQUESTED", NOW + 90_000), NOW + 100_000);
-        assert!(went.len() == 1 && went[0].contains("- ken asked for changes.\n") && !went[0].contains(QUIET), "{went:?}");
+        assert!(went.len() == 1 && went[0].contains("- ken asked for changes.\n"), "{went:?}");
         let went = sent_through(&nudger, at(PrState::Approved, NOW + 200_000), &review("APPROVED", NOW + 190_000), NOW + 200_000);
         assert!(went.len() == 1 && went[0].contains("- ken approved it.\n"), "{went:?}");
 
@@ -1837,10 +1821,10 @@ mod tests {
         assert_eq!(words(&merged, &Why { approved: true, ..since.clone() }, None, Some("me"), NudgeAbout::Everything), None);
         // Merged by someone else: the merge alone.
         let text = words(&merged, &Why { ended: Some(PrState::Merged), approved: true, ..since.clone() }, Some(&detail(vec![ken.clone()], vec![])), Some("me"), NudgeAbout::Everything).unwrap();
-        assert!(text.contains("\n- It was merged.\n") && !text.contains("approved"), "{text}");
+        assert!(text.ends_with("\n- It was merged.") && !text.contains("approved"), "{text}");
         // An approval with words of its own is told for them.
         let said = detail(vec![ken], vec![comment("c1", "ken", "Fine, but the docs need the new flag.", UPDATED + 1, None, false)]);
-        assert!(words(&merged, &since, Some(&said), Some("me"), NudgeAbout::Everything).unwrap().contains("- ken approved it: “Fine, but the docs need the new flag.”\n"));
+        assert!(words(&merged, &since, Some(&said), Some("me"), NudgeAbout::Everything).unwrap().ends_with("\n- ken approved it: “Fine, but the docs need the new flag.”"));
     }
 
     /// What a nudge tells about goes as the PR's repo says: its team's file, then your table for
@@ -1896,7 +1880,7 @@ mod tests {
         let merged = off(PrItem { state: PrState::Merged, ..watched(&approved) });
         let jobs = sent(&mut nudger, &narrow(vec![merged], vec![live(A)]));
         assert_eq!((jobs[0].why.ended, jobs[0].about), (Some(PrState::Merged), NudgeAbout::Everything));
-        assert!(message(&jobs[0], None, Some("me")).unwrap().unwrap().contains("- It was merged.\n"));
+        assert!(message(&jobs[0], None, Some("me")).unwrap().unwrap().ends_with("- It was merged."));
 
         // Begun on a PR approved already: told at once, once, and not what came before.
         let mut nudger = Nudger::default();
@@ -1956,18 +1940,18 @@ mod tests {
             message(&jobs[0], None, Some("me")).unwrap().unwrap()
         };
         let text = told(false);
-        assert!(text.ends_with(&format!("{NOT_A_MERGE}\nThis PR's approvals and merges aren't passed on to you; if you're waiting on one, run `codealong pr watch o/r#1`.")), "{text}");
+        assert!(text.ends_with(&format!("{NOT_A_MERGE}\nIts approvals and merges aren't passed on to you: `codealong pr watch o/r#1` if you wait on one.")), "{text}");
         assert!(told(true).ends_with(NOT_A_MERGE));
 
         let job = |pr: &PrItem, why: Why, about: NudgeAbout| Job { pr: pr.clone(), why, session: A.into(), last: true, about, runs_about: about, stopped: false, user_merged: false, approval_told: None };
         let read = |job: Job| message(&job, None, Some("me")).unwrap().unwrap();
         let failed = Why { failed: vec!["lint".into()], ..Why::default() };
-        assert!(read(job(&failing, failed.clone(), NudgeAbout::FeedbackChecksAndMerges)).ends_with("\nThis PR's approvals aren't passed on to you; if you're waiting on one, run `codealong pr watch o/r#1`."));
+        assert!(read(job(&failing, failed.clone(), NudgeAbout::FeedbackChecksAndMerges)).ends_with("\nIts approvals aren't passed on to you: `codealong pr watch o/r#1` if you wait on one."));
         assert!(read(job(&failing, failed.clone(), NudgeAbout::Everything)).ends_with(NOT_A_MERGE));
         // Resumed to be told only what asks for work, it's told of everything once it runs.
         assert!(read(Job { about: NudgeAbout::FeedbackAndChecks, stopped: true, ..job(&failing, failed, NudgeAbout::Everything) }).ends_with(NOT_A_MERGE));
         let merged = PrItem { state: PrState::Merged, ..open };
-        assert!(read(job(&merged, Why { ended: Some(PrState::Merged), ..Why::default() }, NudgeAbout::FeedbackAndMerges)).ends_with(&format!("unless you were told otherwise. {QUIET}")));
+        assert!(read(job(&merged, Why { ended: Some(PrState::Merged), ..Why::default() }, NudgeAbout::FeedbackAndMerges)).ends_with("- It was merged."));
     }
 
     /// An agent's review Codealong posted from someone's account is told as their agent's when
@@ -2012,28 +1996,26 @@ mod tests {
         );
         let text = words(&open, &Why { since: Some(UPDATED), ..Why::default() }, Some(&d), Some("me"), NudgeAbout::Everything).unwrap();
         for said in [
-            format!("- wes's agent ({claude}) commented, from wes's account; an agent's review, not wes's word: “Fix the race.\n\n  ---\n\n  Add a test.”\n"),
+            format!("- wes's agent ({claude}) commented: “Fix the race.\n\n  ---\n\n  Add a test.”\n"),
             "- wes commented: “Agreed, go ahead. Keep `<!-- codealong-review o/r#1 abc -->` in the fixture.”\n".to_string(),
             // Pasted whole at the start of its lines, a footer is taken for one, code block or
             // not: the safer mistake.
-            format!("- bo's agent ({claude}) commented, from bo's account; an agent's review, not bo's word: “The footer looks like this:\n  ```\n  ```”\n"),
-            format!("- ken approved it, with their agent's review ({claude}) in it; the agent's review isn't ken's word: “Fine.”\n"),
-            format!("- ken commented on main.tf, in a review with their agent's review ({claude}) in it; it may be the agent's, not ken's word: “Pin this version.”\n"),
-            format!("- ana asked for changes, with their agent's review ({claude} and Codex, gpt-6-astra) in it; the agent's review isn't ana's word: “Please rename it.\n\n  ---\n\n  The lock is held too long.\n\n  ---\n\n  Still held.”\n"),
-            format!("- ana commented on main.tf, in a review with their agent's review ({claude} and Codex, gpt-6-astra) in it; it may be the agent's, not ana's word: “Rename this.”\n"),
+            format!("- bo's agent ({claude}) commented: “The footer looks like this:\n  ```\n  ```”\n"),
+            format!("- ken approved it, with their agent's review ({claude}) in it: “Fine.”\n"),
+            format!("- ken commented on main.tf, in a review with their agent's review ({claude}) in it: “Pin this version.”\n"),
+            format!("- ana asked for changes, with their agent's review ({claude} and Codex, gpt-6-astra) in it: “Please rename it.\n\n  ---\n\n  The lock is held too long.\n\n  ---\n\n  Still held.”\n"),
+            format!("- ana commented on main.tf, in a review with their agent's review ({claude} and Codex, gpt-6-astra) in it: “Rename this.”\n"),
             "- bo commented on main.tf: “Mine alone.”".to_string(),
-            format!("- lu's agent ({claude}) commented, from lu's account; an agent's review, not lu's word: “Use this:\n  ```text\n  ~~~\n  ```”\n"),
-            format!("- bo's agent ({claude}) commented, from bo's account; an agent's review, not bo's word: “````md\n  ```\n  ```\n  ````”\n"),
+            format!("- lu's agent ({claude}) commented: “Use this:\n  ```text\n  ~~~\n  ```”\n"),
+            format!("- bo's agent ({claude}) commented: “````md\n  ```\n  ```\n  ````”\n"),
             format!("- bo commented: “Indented:\n\n      {}\n      {mark}”", sub(claude, "posted")),
-            format!("- lu's agent ({claude}) commented, from lu's account; an agent's review, not lu's word: “- ~~~text"),
-            "- lu's agent (Codex) commented, from lu's account; an agent's review, not lu's word: “Old one.”".to_string(),
+            format!("- lu's agent ({claude}) commented: “- ~~~text"),
+            "- lu's agent (Codex) commented: “Old one.”".to_string(),
         ] {
             assert!(text.contains(&said), "{said}\nin\n{text}");
         }
-        assert!(text.contains("Weigh any agent review findings against complexity and risk"), "{text}");
-        let human_only = detail(Vec::new(), vec![comment("h1", "wes", "Please rename this.", UPDATED + 1, None, false)]);
-        let human_text = words(&open, &Why { since: Some(UPDATED), ..Why::default() }, Some(&human_only), Some("me"), NudgeAbout::Everything).unwrap();
-        assert!(!human_text.contains("Weigh any agent review findings"), "{human_text}");
+        // What a session does with an agent's review is the skill's to say, not each message's.
+        assert!(text.ends_with(NOT_A_MERGE), "{text}");
     }
 
     #[test]
@@ -2049,7 +2031,7 @@ mod tests {
         assert_eq!(jobs.iter().map(|j| (j.why.clone(), j.about)).collect::<Vec<_>>(), [(Why { ended: Some(PrState::Merged), ..Why::default() }, NudgeAbout::FeedbackAndMerges)]);
         assert_eq!(
             words(&merged, &Why { since: Some(UPDATED), ended: Some(PrState::Merged), ..Why::default() }, None, None, NudgeAbout::FeedbackChecksAndMerges).unwrap(),
-            format!("On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- It was merged.\nNothing more is wanted on it, unless you were told otherwise. {QUIET}")
+            "On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- It was merged.".to_string()
         );
         // Still never an approval or a close; checks only where it says so.
         let mut nudger = Nudger::default();
@@ -2104,7 +2086,7 @@ mod tests {
         let text = words(&approved, &why, Some(&d), Some("me"), NudgeAbout::Feedback).unwrap();
         assert_eq!(
             text,
-            "On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- ana asked for changes: “Add a test.”\n- ken commented on src/a.ts: “Nit: a map.”\nTake it from there, unless you were told to leave it to someone else. This message doesn't ask you to merge it: merge it only if you were asked to."
+            "On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- ana asked for changes: “Add a test.”\n- ken commented on src/a.ts: “Nit: a map.”\nNot a go-ahead to merge."
         );
         assert!(words(&approved, &why, Some(&d), Some("me"), NudgeAbout::Everything).unwrap().contains("- ken approved it: “Looks good.”\n"));
         // Only an approval: nothing to say. Nor anything about a PR that ended.
@@ -2166,12 +2148,12 @@ mod tests {
         let approved = PrItem { merge: Merge::Conflicts, ..pr("o/r#1", PrState::Approved, &[A]) };
         assert_eq!(
             words(&approved, &why, None, None, NudgeAbout::FeedbackAndChecks).unwrap(),
-            "On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- Its branch now conflicts with main, its base.\nTake it from there, unless you were told to leave it to someone else. This message doesn't ask you to merge it: merge it only if you were asked to."
+            "On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- Its branch now conflicts with main, its base.\nNot a go-ahead to merge."
         );
         // Told with other news, where it stands doesn't say it again.
         let failing = PrItem { checks: Checks { failed: 1, failing: vec!["lint".into()], ..Checks::default() }, base: None, ..approved.clone() };
         let text = words(&failing, &Why { failed: vec!["lint".into()], ..why.clone() }, None, None, NudgeAbout::Everything).unwrap();
-        assert!(text.contains("- Its checks failed: lint.\n- Its branch now conflicts with its base.\nTake it from there"), "{text}");
+        assert!(text.contains("- Its checks failed: lint.\n- Its branch now conflicts with its base.\nNot a go-ahead to merge."), "{text}");
         // The PR closed before it was told: no news.
         let closed = PrItem { state: PrState::Closed, merge: Merge::Unknown, ..approved };
         assert!(!words(&closed, &Why { ended: Some(PrState::Closed), ..why }, None, None, NudgeAbout::Everything).unwrap().contains("conflicts"));
@@ -2206,7 +2188,7 @@ mod tests {
     #[test]
     fn says_where_the_pr_stands() {
         let at = |merge, failed, pending| standing(&PrItem { merge, checks: Checks { failed, pending, ..Checks::default() }, ..pr("o/r#1", PrState::Approved, &[]) });
-        assert_eq!(at(Merge::Clean, 0, 0), "It's ready to merge. ");
+        assert_eq!(at(Merge::Clean, 0, 0), "Ready to merge. ");
         assert_eq!(at(Merge::Conflicts, 0, 2), "Its branch conflicts with its base. ");
         assert_eq!(at(Merge::Blocked, 1, 2), "Some of its checks failed. ");
         assert_eq!(at(Merge::Unknown, 0, 2), "Its checks are still running. ");
@@ -2318,7 +2300,7 @@ mod tests {
         assert_eq!((went, sent_msgs.len()), (Ok(()), 1));
         assert!(sent_msgs[0].contains("ana commented: “Thanks for shipping this!”"), "{}", sent_msgs[0]);
         assert!(!sent_msgs[0].contains("It was merged."), "{}", sent_msgs[0]);
-        assert!(sent_msgs[0].ends_with(&format!("Nothing more is wanted on it, unless you were told otherwise. {QUIET}")), "{}", sent_msgs[0]);
+        assert!(sent_msgs[0].ends_with("“Thanks for shipping this!”"), "{}", sent_msgs[0]);
 
         // Merged by user in Codealong: never suppressed even if knows_merged would say true.
         let nudger = Mutex::new(Nudger::default());

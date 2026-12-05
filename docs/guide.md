@@ -1620,9 +1620,9 @@ message could go isn't told. So is an approval: GitHub says a PR is approved and
 that approved it a little apart, and whichever comes first is told, until changes are asked for
 or new commits take the approval back. An approval on a PR that has merged or closed by the time
 it's told isn't news (what the reviewer wrote with it still is). The message never asks
-it to merge, an approval included: it says so, and the agent merges only if you asked it to. One
-that asks nothing of the session (an approval, a merge, a close) has it end its turn with
-`codealong session seen me` when the news changes nothing for it, so a turn that only says it
+it to merge, an approval included: an open PR's ends "Not a go-ahead to merge.", and the agent
+merges only if you asked it to. A session whose news changes nothing for it ends its turn with
+`codealong session seen me`, as the codealong skill tells it to, so a turn that only says it
 knew doesn't wait on you. The
 PR's other sessions (helpers, reviewers, ones that came to its branch) aren't told, and what you
 did to it yourself, which is what its agent did through `gh`, isn't told back. Turned on for a PR
@@ -3578,9 +3578,13 @@ running when its app quits.
 What Codealong sends a session by itself, as you set it up to (a PR's news to its primary session, a
 review handed back to a PR's primary session, a helper's news, carrying on after a lost
 connection, a conversation moved to another account at a usage limit, a review session told of new
-commits), never goes as yours. It starts with a line saying Codealong sent it by itself, that its
-user didn't write it, and that no session did either, so what the agent has to say about it goes in
-its reply; it goes the way another session's message does where the harness has one:
+commits), never goes as yours. It starts with a bracketed line saying Codealong sent it and what
+it's about, `[Codealong · PR news · not from your user; reply here]`, so what the agent has to say
+about it goes in its reply, and the rest is the news itself. What an agent does with such messages
+(that news is never a go-ahead to merge, that "ana's agent commented" is an agent's review and not
+ana's word, a helper's commands, ending a turn the news changes nothing for with `codealong session
+seen`) is said once, in the codealong skill, and in what a Claude Code session with Codealong's
+plugin is told as it starts, rather than in every message. It goes the way another session's message does where the harness has one:
 Claude Code gets it on its cross-session socket under the name Codealong, so the agent reads it as a
 message from Codealong and not as a prompt, and it isn't held for you, since your setting sent it. A
 harness without such a way gets it typed in, that line first. Either way its conversation shows it
@@ -5597,10 +5601,11 @@ waiting on you or stuck on a terminal screen already shows in Needs you and does
 parent, nor does a limit on the parent's own account, and with both settings off a stopped parent
 is told nothing. A turn that ended with the
 helper messaging its session (`codealong session send`, within two minutes of its end) isn't told
-of: that message was its report. A message that only tells of turns that ended ends by having the
-session mark its turn seen with `codealong session seen me` when the news changes nothing for it,
-as PR news does, so a turn that only says it knew doesn't wait on you. A helper that stops at a
-usage limit is told of with the account, the limit and when it resets.
+of: that message was its report. The message names each helper by its title and key and says what
+happened, and the codealong skill says what to do with it (`codealong session wait <key>` for its
+reply, telling you what it waits on you for), and to mark a turn the news changes nothing for seen
+with `codealong session seen me`, as for PR news, so a turn that only says it knew doesn't wait on
+you. A helper that stops at a usage limit is told of with the account, the limit and when it resets.
 
 A session that moves to another account or agent keeps its helpers: they're listed under its copy,
 their reports and stuck starts are told to it, its messages with them aren't held or counted as

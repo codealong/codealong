@@ -25,7 +25,7 @@ vi.mock('./api', () => ({
   windowLabel: () => 'test',
 }));
 
-import { answerAhead, barAhead, boardAhead, boardView, BY_CODEALONG, CONFIRM_MS, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
+import { answerAhead, barAhead, boardAhead, boardView, BY_CODEALONG, CODEALONG_HEADER_ENDS, CODEALONG_HEADER_OPENS, CONFIRM_MS, fromCodealong, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
 import { readDraft, writeDraft } from './drafts';
 import { bayOf, stuckMidTurn } from './lanes';
 import * as fx from './testing/fixtures';
@@ -724,10 +724,20 @@ describe('inRecord', () => {
     expect(inRecord([news], [said('you', NOW + 500)])).toEqual({ showing: [news], found: [] });
   });
 
+  it('finds a message of Codealong’s own by its header line too', () => {
+    const news = change({ kind: 'send', key: 'a', text: `${CODEALONG_HEADER_OPENS}PR news · ${CODEALONG_HEADER_ENDS}\nOn your PR #7: ken approved it.`, working: true, starts: false, steers: 'q1' }, { at: NOW });
+    const items = [said('codealong', NOW + 500, 'On your PR #7: ken approved it.')];
+    expect(inRecord([news], items)).toEqual({ showing: [], found: [news.id] });
+    // A prompt of yours that only starts as the header does is yours.
+    expect(fromCodealong(`${CODEALONG_HEADER_OPENS}draft] notes for the PR`)).toBe(false);
+  });
+
   it('words Codealong’s line as the engine does', () => {
-    const send = readFileSync(fileURLToPath(new URL('../src-tauri/crates/engine/src/send.rs', import.meta.url)), 'utf8');
-    expect(send).toContain(`const FROM_CODEALONG_ITSELF_BEFORE: &str = "${BY_CODEALONG}";`);
-    expect(send).toContain(`pub const FROM_CODEALONG_ITSELF: &str = "${BY_CODEALONG} `);
+    const send = readFileSync(fileURLToPath(new URL('../src-tauri/crates/engine/src/glance.rs', import.meta.url)), 'utf8');
+    expect(send).toContain(`const HEADER_OPENS: &str = "${CODEALONG_HEADER_OPENS}";`);
+    expect(send).toContain(`const HEADER_ENDS: &str = "${CODEALONG_HEADER_ENDS}";`);
+    expect(send).toContain(`"${BY_CODEALONG} No session sent it either`);
+    expect(send).toContain(`"${BY_CODEALONG}",`);
   });
 });
 

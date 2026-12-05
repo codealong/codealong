@@ -1,4 +1,5 @@
-//! What a message Codealong sent a session by itself comes to, in a line, for its card in the
+//! The line a message Codealong sends a session by itself starts with (`header`, `by_codealong`),
+//! and what such a message comes to, in a line, for its card in the
 //! session's conversation (MessageCard.tsx `CodealongCard`), which a click opens to the whole
 //! message. Those messages are written for the agent: session keys, commands to run, what not to
 //! do. The card says what it's about (`About`), the PR it names, as a link, and what happened, in
@@ -9,6 +10,55 @@
 
 // The line goes to other devices on a conversation's items, so its types are codealong-peer's.
 pub use codealong_peer::glance::{About, Glance, Named, Part, Pr};
+
+/// How the line what Codealong sends by itself starts with (`Sender::Codealong`, `header`) begins
+/// and ends, as the session reads it and as its conversation is told apart from yours. Brief, as a
+/// sender's note is in other agent apps (t3code's `[T3 Code: … sent this, not the user.]`): what
+/// it means and what to do with such a message is said once a session, in the codealong skill's
+/// *Messages from Codealong* and in what `whoami --context` hands a Claude Code session as it
+/// starts, rather than in each message. "Reply here" keeps the answer in the session's reply, as
+/// yours does (claude/peer.rs `FROM_YOU`), as send.rs says of `Sender::Codealong`: no session sent it.
+const HEADER_OPENS: &str = "[Codealong · ";
+const HEADER_ENDS: &str = "not from your user; reply here]";
+
+/// The line a message of Codealong's own starts with, naming what it's about as its card in the
+/// conversation reads it (`of`): `[Codealong · PR news · not from your user; reply here]`.
+pub fn header(about: About) -> String {
+    let what = match about {
+        About::Pr => "PR news · ",
+        About::Helper => "helper news · ",
+        About::Schedule => "schedule · ",
+        About::Review => "review · ",
+        About::CarryOn => "carry on · ",
+        About::Other => "",
+    };
+    format!("{HEADER_OPENS}{what}{HEADER_ENDS}")
+}
+
+/// How the first line was worded before the header (2026-10-14 to 2026-12-05), and before that,
+/// which older records start with. The later starts with the earlier, so it's looked for first.
+pub(crate) const FROM_CODEALONG_ITSELF_BEFORE: [&str; 2] = [
+    "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote. No session sent it either: anything you'd say about it goes in your reply here, where your user reads it.",
+    "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote.",
+];
+
+/// Text Codealong sends by itself as a session gets it: after the line that says so (`header`),
+/// which names what the text is about as the text's own card reads it, so the two agree. For what
+/// goes in some other way than a send (a resume's or a start's prompt).
+pub fn by_codealong(text: &str) -> String {
+    format!("{}\n{}", header(of(text).about), text.trim())
+}
+
+/// Text that `by_codealong` led, without its line: what Codealong said. A line as it was worded
+/// before (`FROM_CODEALONG_ITSELF_BEFORE`) is read too, which conversations keep.
+pub fn from_codealong(text: &str) -> Option<&str> {
+    let t = text.trim_start();
+    if let Some(rest) = t.strip_prefix(HEADER_OPENS) {
+        let (line, said) = rest.split_once('\n').unwrap_or((rest, ""));
+        return line.trim_end().ends_with(HEADER_ENDS).then(|| said.trim());
+    }
+    FROM_CODEALONG_ITSELF_BEFORE.iter().find_map(|first| t.strip_prefix(first)).map(str::trim)
+}
 
 /// The longest a part gets, in characters: the card shows one line, cut short where it's narrow.
 const MOST: usize = 200;
@@ -87,5 +137,22 @@ mod tests {
         let resumed = format!("{}\n\n{news}", crate::send::RESUMED_TO_TELL);
         assert_eq!(of(&resumed), of(news));
         assert_eq!(of(&resumed).about, About::Pr);
+    }
+
+    /// Codealong's own message starts with one bracketed line naming what it's about, as its card
+    /// reads the text, rather than a paragraph of who sent it (2026-12-05). A line that only
+    /// starts as it does, without its end, is someone's words.
+    #[test]
+    fn what_codealong_sends_by_itself_starts_with_a_line_naming_what_its_about() {
+        let news = "On your PR #7 “Fix it” (https://github.com/o/r/pull/7):\n- ken approved it.\nReady to merge. Not a go-ahead to merge.";
+        assert_eq!(by_codealong(news), format!("[Codealong · PR news · not from your user; reply here]\n{news}"));
+        let helper = "Your helper “Check” (claude:claude:h1) ended its turn.";
+        assert!(by_codealong(helper).starts_with("[Codealong · helper news · "), "{}", by_codealong(helper));
+        assert!(by_codealong(crate::start::CARRY_ON).starts_with("[Codealong · carry on · "));
+        // Resumed to tell it, it's about what it tells.
+        assert!(by_codealong(&format!("{}\n\n{news}", crate::send::RESUMED_TO_TELL)).starts_with("[Codealong · PR news · "));
+        assert_eq!(from_codealong(&by_codealong(news)), Some(news));
+        assert_eq!(from_codealong("[Codealong · draft] notes"), None);
+        assert_eq!(from_codealong("[Codealong · draft] notes\nnot from your user; reply here]"), None);
     }
 }

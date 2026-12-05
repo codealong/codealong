@@ -1888,7 +1888,7 @@ mod tests {
         let mut limited = Session::new(Harness::Claude, "claude", "s1");
         limited.limit = Some(Default::default());
         let told = native_prompt(&limited, &withdrew);
-        assert!(told.starts_with(crate::send::FROM_CODEALONG_ITSELF), "{told}");
+        assert!(crate::send::from_codealong(&told).is_some(), "{told}");
         assert!(told.contains("while it waited for your user to allow Bash · `make deploy`, and the move withdrew that request unanswered"), "{told}");
         assert_eq!(native_prompt(&limited, &Ask { prompt: " Ship it ".into(), ..withdrew.clone() }), "Ship it");
         assert_eq!(native_prompt(&limited, &Ask { account: "claude2".into(), ..Default::default() }), crate::send::by_codealong(start::GO_ON));

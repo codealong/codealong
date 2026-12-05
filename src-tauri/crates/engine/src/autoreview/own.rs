@@ -51,7 +51,7 @@ pub fn back_message(pr: &PrItem, head: &str, agent: &str, login: &str, file: &st
         n => format!(", with {n} comments on lines"),
     };
     format!(
-        "{agent} reviewed your pull request #{} “{}” ({}) at {}, as {login} has another agent review the pull requests their sessions open. Its review is in {file}{lines}. It's that agent's review, not {login}'s word: fix concrete defects that hold up, push back or ask {login} rather than adding disproportionate state, scaffolding, or mock internals, and say which findings you leave and why. {}",
+        "{agent} reviewed your pull request #{} “{}” ({}) at {}. Its review is in {file}{lines}. It's that agent's review, not {login}'s word: fix concrete defects that hold up, push back or ask {login} rather than add disproportionate complexity, and say which findings you leave and why. {}",
         pr.number,
         pr.title.trim(),
         pr.url,
