@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { editFile, readMarkdown, revealFile, showMain } from '../api';
 import { closeBotDialog } from '../botDialog';
-import { botActions, botHandle, botPicked, botPlaces, endedWords, noSessionWords, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
+import { botActions, botHandle, botPicked, botPlaces, type BoxPicks, endedWords, NO_PICKS, noSessionWords, picksMade, picksSaved, picksShown, placeFor, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
 import { keysIn } from '../platform';
 import { enterEndsTalk } from '../talk';
 import { below } from '../contextMenu';
@@ -216,15 +216,16 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
   const groups = useStartGroups();
   const autoGroup = useAutoGroupIn(bot.project ?? null);
   const auto = useMemo(() => ({ title: 'An account with room, picked again whenever a session of it starts.', groups, group: groups.find((g) => g.name === autoGroup) ?? null, lanes }), [groups, autoGroup, lanes]);
-  // What was picked here since the board last showed the bot (`botPicked`).
-  const [picked, setPicked] = useState<Partial<Bot>>({});
+  // What was picked here that the board may not show yet (`picksShown`, `botPicked`).
+  const [picks, setPicks] = useState<BoxPicks>(NO_PICKS);
+  const picked = picksShown(picks, bot);
   const shown = { ...bot, ...picked };
   const [account, placeNow] = [shown.account, shown.place ?? null];
   const places = useMemo(() => botPlaces({ account, place: placeNow }, accounts), [account, placeNow, accounts]);
   const place = places.find((p) => p.id === (placeNow ?? '')) ?? places[0];
   const pick = (change: Partial<Bot>, said: string) => {
-    setBot(botPicked(bot, picked, change), said, report);
-    setPicked((p) => ({ ...p, ...change }));
+    void setBot(botPicked(bot, picked, change), said, report).then((at) => setPicks((p) => picksSaved(p, at)));
+    setPicks((p) => picksMade(p, bot, change));
   };
   const send = () => {
     const t = text.trim();
@@ -292,7 +293,10 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
               disabled={accounts.length === 0}
               onPick={(p) => {
                 const change = isAuto(p.account) ? { account: '', model: null, effort: null } : { account: p.account, model: p.model ?? null, effort: p.effort ?? null };
-                pick(change, `${bot.name}’s sessions start on ${change.account || 'Auto'}${change.model ? `, ${change.model}` : ''} now.`);
+                // An account that can't start sessions where they run now runs them out of sight.
+                const to = placeFor(change.account, placeNow, accounts);
+                const moved = to !== placeNow ? ', out of sight' : '';
+                pick({ ...change, place: to }, `${bot.name}’s sessions start on ${change.account || 'Auto'}${change.model ? `, ${change.model}` : ''}${moved} now.`);
               }}
               onDone={() => box.current?.focus()}
             />
