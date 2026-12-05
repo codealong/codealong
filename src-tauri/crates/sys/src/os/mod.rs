@@ -74,21 +74,12 @@ pub fn is_windows() -> bool {
     current() == Os::Windows
 }
 
-static IN_TESTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 /// True while running under `cargo test`, across workspace crates. Guards that keep unit tests
 /// from writing to real user data (ledger, stops log, config prices, lockfiles) must call this
 /// instead of `cfg!(test)`, because `cfg!(test)` is `false` inside dependency crates.
 /// Dependent workspace crates enable the `in-tests` feature in `[dev-dependencies]`.
 pub fn in_tests() -> bool {
-    cfg!(any(test, feature = "in-tests")) || IN_TESTS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Marks this process as running tests so dependency crates' `in_tests()` guards stay active even
-/// when invoked outside Cargo's `[dev-dependencies]` graph.
-#[allow(dead_code)]
-pub fn enable_test_mode() {
-    IN_TESTS.store(true, std::sync::atomic::Ordering::Relaxed);
+    cfg!(any(test, feature = "in-tests"))
 }
 
 /// What's said of something asked for that only macOS does: "Opening an app by its name is only
@@ -111,7 +102,6 @@ thread_local! {
 
 /// Runs `f` as if on `os`: what goes by `current()` goes by it, on this thread.
 #[cfg(any(test, debug_assertions))]
-#[allow(dead_code)]
 pub fn as_if<T>(os: Os, f: impl FnOnce() -> T) -> T {
     let _on = AsIf::new(os);
     f()
