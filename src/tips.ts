@@ -20,7 +20,7 @@ import { VIEW_CHORDS } from './mainKeys';
 import { CHORDS, PR_CHORDS, SUGGESTION_CHORDS } from './menus';
 import { QUEUE_CHORDS } from './queue';
 import { shortcutKeys, shortcutLabel } from './quick';
-import { AUTO_SNOOZE_CHORD, SNOOZE_CHORDS } from './snooze';
+import { SNOOZE_CHORDS } from './snooze';
 
 /** Where a tip can show: the main window's board, a session's conversation, the waiting window,
  *  the quick panel, a PR's panel and the PRs view, the end of what waits on you (the notch's and
@@ -83,13 +83,15 @@ export const TIPS: readonly Tip[] = [
   { id: 'main-window', places: ['board', 'session', 'waiting', 'quick', 'pr', 'end'], says: says`${MAIN} brings Codealong's window to the front from any app, and hides Codealong when you're in it.` },
   { id: 'right-click', places: BOARD, says: says`Right-click a session, worktree, PR or todo for everything it can do, each action with its keys beside it.` },
   { id: 'view-letters', places: BOARD, says: says`${key(VIEW_CHORDS.sessions)} Sessions, ${key(VIEW_CHORDS.prs)} PRs, ${key(VIEW_CHORDS.todo)} Todo and ${key(VIEW_CHORDS.schedules)} Schedules go straight to a view, from a text field too.` },
-  { id: 'group-by', places: BOARD, says: says`View, over each list, sorts rows and groups them by worktree or repo, and each worktree says its branch, PR and diff.` },
+  { id: 'group-by', places: BOARD, says: says`View, over each list, sorts rows and groups them by project, repo or worktree, and each worktree says its branch, PR and diff.` },
   { id: 'list-filter', places: BOARD, says: says`${key('Alt+Cmd+F')} or ${key('/')} narrows the view's list to the rows that match what you type. ${key('Cmd+F')} finds words in the whole window, hiding nothing.` },
   { id: 'mark-done', places: SESSION_KEYS, says: says`${key(CHORDS.done)} marks a session done: it's closed where it runs, marked seen and archived.` },
   { id: 'finished', places: BOARD, says: says`A session whose work is done, with nothing left for you, says Finished. Select N finished, over Your turn, picks them all to mark done at once.` },
   { id: 'mark-seen', places: SESSION_KEYS, says: says`${key(CHORDS.seen)} marks a finished turn seen, which takes it off the bar and out of what waits on you.` },
   { id: 'snooze', places: SESSION_KEYS, says: says`${key(SNOOZE_CHORDS[0])} to ${key(SNOOZE_CHORDS[SNOOZE_CHORDS.length - 1])} snooze a session for one of the Snooze menu's times. It comes back when the time is up.` },
-  { id: 'snooze-suggested', places: SESSION_KEYS, says: says`${key(AUTO_SNOOZE_CHORD)} auto-snoozes a session or PR for the best duration based on what it’s waiting on.` },
+  // Not `snooze-suggested`, which told of ⌃⌘8's snooze until a later time a reply named: whoever saw
+  // that sees this as new.
+  { id: 'auto-snooze', places: [...SESSION_KEYS, 'pr'], says: says`${key(CHORDS.snooze)} snoozes a session or PR by what it waits on: until its checks finish, its turn ends or its limit lifts, else for a time that suits.` },
   { id: 'bar-peek', places: ['board', 'session', 'working'], says: says`Click a session's pill in the notch, or rest the pointer on one in the floating bar, to read and answer it without leaving your app.` },
   { id: 'history', places: SESSION_KEYS, says: says`${key(QUEUE_CHORDS.historyBack[0])} goes back to the session you looked at before, and ${key(QUEUE_CHORDS.historyForward[0])} forward again.` },
   { id: 'terminal', places: ['board', 'session'], says: says`${key(CHORDS.terminal)} opens a terminal in the folder of what's shown, as VS Code does: for a session, in a drawer under its box by default.` },
@@ -102,6 +104,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'side', places: ['session', 'waiting', 'working'], says: says`${code('/side')} and a question asks a throwaway copy of a Claude, Codex or Antigravity session. It carries on, unaware unless you ask the copy to tell it.` },
   { id: 'bang', places: ['session', 'waiting'], says: says`A message that starts with ${code('!')} runs in a terminal under the session, which is told what it printed. ${key('Alt+Enter')} runs it in the session's own shell instead.` },
   { id: 'slash', places: CONVERSATION, says: says`Type ${code('/')} in a session's box for Codealong's commands and the skills its agent can run.` },
+  { id: 'switch-place', places: ['session', 'waiting'], says: says`Click where a session runs, at the left of its box's foot, to move it: out of a terminal into Codealong, say, its conversation going on there.` },
   { id: 'find', places: CONVERSATION, says: says`${key('Cmd+F')} finds words anywhere in the window, a session's whole conversation among it, from its first prompt on.` },
   { id: 'prompts', places: CONVERSATION, says: says`${key('Cmd+Shift+Up')} and ${key('Cmd+Shift+Down')} bring your previous or next prompt to the top of the conversation.` },
   { id: 'copy-message', places: CONVERSATION, says: says`Right-click a message in a conversation to copy it as it was written, Markdown and all.` },
@@ -152,7 +155,8 @@ export const TIPS: readonly Tip[] = [
   { id: 'boards', places: BOARD, says: says`Boards, in Settings › Experimental, lay your work out in Kanban columns or on a canvas, each card where you put it.` },
   { id: 'preview', places: BOARD, says: says`Set preview URL…, in a worktree's right-click menu, gives it a globe that opens its app, green while its server runs.` },
   { id: 'clean-up', places: BOARD, says: says`Clean up worktree…, in a worktree's right-click menu, removes it only where nothing in it would be lost, and says why not.` },
-  { id: 'schedules', places: ['board', 'end'], says: says`${key(VIEW_CHORDS.schedules)} shows Schedules: each starts a session or messages one when its time comes or something happens, a deploy say.` },
+  { id: 'schedules', places: ['board', 'end'], says: says`${key(VIEW_CHORDS.schedules)} shows Schedules: each starts a session, messages one or runs a command when its time comes or something happens, a deploy say.` },
+  { id: 'bots', places: ['board', 'end'], says: says`New bot, in Sessions' bar, keeps an agent going under a name: one session at a time, with notes it keeps, woken by schedules or what you send it.` },
   { id: 'close-stale', places: BOARD, says: says`File › Close stale terminals… lists the terminal tabs nothing was typed or printed in for a day or more, to close the ones you pick.` },
   { id: 'close-idle', places: BOARD, says: says`File › Close idle sessions… closes the ones that sat idle for a day or more. Each conversation is kept, to resume.` },
   { id: 'usage', places: BOARD, says: says`The bar along the window's foot shows each account's usage. Point at one for all its limits and when they reset.` },
