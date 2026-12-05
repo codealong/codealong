@@ -859,28 +859,30 @@ impl Engine {
         self.config_settled = true;
     }
 
-    /// What depends on config.toml, read again as far as the change calls for (`Reload::of`):
-    /// when only what's shown changed, a new board is enough, and only a change to which accounts
-    /// are read scans the sessions again. Reading usage again for nothing would also ask Claude's
-    /// usage endpoint, which turns away calls that come often.
-    fn reload(&mut self) {
-        self.reload_with(false);
+    /// What depends on config.toml, read again as far as the change calls for (`Reload::of`),
+    /// which it returns: when only what's shown changed, a new board is enough, and only a change
+    /// to which accounts are read scans the sessions again. Reading usage again for nothing would
+    /// also ask Claude's usage endpoint, which turns away calls that come often.
+    fn reload(&mut self) -> Reload {
+        self.reload_with(false)
     }
 
-    fn reload_with(&mut self, sync: bool) {
+    fn reload_with(&mut self, sync: bool) -> Reload {
         let before = self.cfg.clone();
         self.load_config();
         let migrated = self.migrate_queue_merges();
         if self.remember_accounts() || migrated {
             self.save_state();
         }
-        match Reload::of(&before, &self.cfg, &crate::util::home()) {
+        let again = Reload::of(&before, &self.cfg, &crate::util::home());
+        match again {
             Reload::Board => {
                 self.mark_dirty("config");
                 self.config_settled = true;
             }
             again => self.read_again(again, sync, false),
         }
+        again
     }
 
     /// What hangs off the settings, read again as far as `again` says: the sessions and their

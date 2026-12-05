@@ -141,23 +141,32 @@ mod tests {
         assert_eq!(reload(|c| c.accounts[2].harness = "opencode".into()), Reload::Sessions, "read by another harness");
     }
 
-    /// A reader that counts its scans.
-    struct Counting(Arc<Mutex<usize>>);
+    /// What a reader was asked to read: how many scans, and the paths it was handed.
+    #[derive(Default)]
+    struct Noted {
+        scans: usize,
+        applied: Vec<PathBuf>,
+    }
 
-    impl harness::Reader for Counting {
+    /// A Codex reader (Codex asks for no usage of its own) that notes what it's asked to read,
+    /// and owns what's in its accounts' folders.
+    struct Noting(Arc<Mutex<Noted>>);
+
+    impl harness::Reader for Noting {
         fn harness(&self) -> Harness {
-            Harness::Claude
+            Harness::Codex
         }
         fn scan(&mut self, _: &[AccountCfg], _: &harness::Look) {
-            *self.0.lock().unwrap() += 1;
+            self.0.lock().unwrap().scans += 1;
         }
         fn watch(&self, _: &AccountCfg) -> Vec<(PathBuf, bool)> {
             vec![]
         }
-        fn owns(&self, _: &AccountCfg, _: &Path) -> bool {
-            false
+        fn owns(&self, account: &AccountCfg, path: &Path) -> bool {
+            path.starts_with(account.home_path())
         }
-        fn apply(&mut self, _: &AccountCfg, _: &[PathBuf], _: &harness::Look) -> harness::Applied {
+        fn apply(&mut self, _: &AccountCfg, paths: &[PathBuf], _: &harness::Look) -> harness::Applied {
+            self.0.lock().unwrap().applied.extend_from_slice(paths);
             harness::Applied::default()
         }
         fn sessions(&self, _: &AccountCfg, _: &harness::Look) -> Vec<Session> {
@@ -168,44 +177,97 @@ mod tests {
         }
     }
 
+    /// An engine reading with a `Noting` reader, and what it notes.
+    fn noting(cfg: Config) -> (Engine, Arc<Mutex<Noted>>) {
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.cfg = cfg;
+        let noted = Arc::new(Mutex::new(Noted::default()));
+        engine.readers = vec![Box::new(Noting(noted.clone()))];
+        (engine, noted)
+    }
+
     /// The engine scans the sessions on its thread for a change that calls for it and for no
     /// other, though each reads the repos again (off the thread) and has a board composed.
     #[test]
     fn the_engine_scans_the_sessions_only_for_a_change_that_calls_for_it() {
-        let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         // No folders to look in, so reading the repos again reads nothing of this Mac's.
-        engine.cfg = Config { scan: vec![], ..Config::default() };
-        let scans = Arc::new(Mutex::new(0));
-        engine.readers = vec![Box::new(Counting(scans.clone()))];
+        let (mut engine, noted) = noting(Config { scan: vec![], ..Config::default() });
         for again in [Reload::Repos, Reload::Accounts] {
             engine.dirty = false;
             engine.read_again(again, false, false);
-            assert_eq!(*scans.lock().unwrap(), 0, "{again:?} leaves the sessions as they were read");
+            assert_eq!(noted.lock().unwrap().scans, 0, "{again:?} leaves the sessions as they were read");
             assert!(engine.dirty && engine.config_settled);
         }
         engine.read_again(Reload::Sessions, false, false);
-        assert_eq!(*scans.lock().unwrap(), 1);
+        assert_eq!(noted.lock().unwrap().scans, 1);
     }
 
     /// An account's folder that wasn't there has its sessions read as it appears, once.
     #[test]
     fn a_new_accounts_folder_is_read_as_it_appears() {
-        let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let home = std::env::temp_dir().join(format!("codealong-appeared-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        engine.cfg = Config { scan: vec![], accounts: vec![AccountCfg { home: home.to_string_lossy().into_owned(), ..account("claude", "claude") }], ..Config::default() };
+        let (mut engine, noted) = noting(Config { scan: vec![], accounts: vec![AccountCfg { home: home.to_string_lossy().into_owned(), ..account("codex", "codex") }], ..Config::default() });
         engine.missing_homes = vec![home.clone()];
-        let scans = Arc::new(Mutex::new(0));
-        engine.readers = vec![Box::new(Counting(scans.clone()))];
         engine.read_homes_that_appeared();
-        assert_eq!(*scans.lock().unwrap(), 0, "not there yet");
+        assert_eq!(noted.lock().unwrap().scans, 0, "not there yet");
         std::fs::create_dir_all(&home).unwrap();
         engine.read_homes_that_appeared();
         engine.read_homes_that_appeared();
         std::fs::remove_dir_all(&home).unwrap();
-        assert_eq!(*scans.lock().unwrap(), 1, "read as it appears, and not again");
+        assert_eq!(noted.lock().unwrap().scans, 1, "read as it appears, and not again");
         assert!(engine.missing_homes.is_empty());
+    }
+
+    /// A record that changed in the same batch as config.toml is read with the batch, unless the
+    /// reload read every record again. config.toml is the home folder's, so this runs in a copy
+    /// of this test binary with an empty home of its own.
+    #[test]
+    fn a_record_that_changed_with_config_toml_is_read() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-config-batch-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::reload::tests::a_record_that_changed_with_config_toml_is_read", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), PathBuf::from(own), "never the real home folder");
+
+        let folder = crate::util::home().join(".codex");
+        let cfg = Config { scan: vec![], accounts: vec![AccountCfg { home: folder.to_string_lossy().into_owned(), ..account("codex", "codex") }], ..Config::default() };
+        // As Settings or an editor writes it: `config::write` only writes a first file.
+        let save = |c: &Config| std::fs::write(config::config_path(), config::render(c)).unwrap();
+        config::write(&cfg).unwrap();
+        let (mut engine, noted) = noting(cfg.clone());
+        engine.load_config();
+        let record = folder.join("sessions/2026/12/05/rollout-northwind.jsonl");
+
+        // A setting only the repos go by: the record is read as the batch's.
+        let mut more_days = cfg.clone();
+        more_days.search.days += 1;
+        save(&more_days);
+        engine.apply_fs(vec![config::config_path(), record.clone()]);
+        let read = |n: &Arc<Mutex<Noted>>| {
+            let n = n.lock().unwrap();
+            (n.scans, n.applied.clone())
+        };
+        assert_eq!(read(&noted), (0, vec![record.clone()]));
+
+        // Another account: every record is read again, this one among them.
+        let mut another = more_days.clone();
+        another.accounts.push(account("codex-work", "codex"));
+        save(&another);
+        engine.apply_fs(vec![config::config_path(), record.clone()]);
+        assert_eq!(read(&noted), (1, vec![record]));
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 }
