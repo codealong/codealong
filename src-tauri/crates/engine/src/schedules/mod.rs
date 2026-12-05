@@ -1880,11 +1880,13 @@ pub fn holds_runs(board: &Board, key: &str, passes: impl Fn(&crate::model::Sessi
     })
 }
 
-/// Whether a run goes into `session` past a message it holds for your OK, as runner.rs `act` sends
-/// it (send.rs `send_run`, whose message claims the session's class, `Message::new_with_origins`).
-pub fn takes_past_a_held_message(cfg: &crate::config::Config, session: &crate::model::Session) -> bool {
+/// Whether a run sending `text` goes into `session` past a message it holds for your OK, as
+/// runner.rs `act` sends it (send.rs `send_run`; yours and Codealong's claim the session's class,
+/// `Message::new_with_origins`). Not a command of yours for its shell, which only typing runs
+/// there (send.rs `shell_routes`): that waits for your answer, as before.
+pub fn takes_past_a_held_message(cfg: &crate::config::Config, session: &crate::model::Session, text: &str) -> bool {
     let adapter = crate::harness::adapter(session.harness);
-    crate::harness::account_of(cfg, session).is_some_and(|a| crate::send::past_held_routes(adapter, &a, session, true).is_some())
+    !crate::send::shell_command(text) && crate::harness::account_of(cfg, session).is_some_and(|a| crate::send::past_held_routes(adapter, &a, session, true).is_some())
 }
 
 #[cfg(test)]

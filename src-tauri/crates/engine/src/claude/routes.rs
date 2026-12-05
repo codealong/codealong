@@ -133,7 +133,8 @@ mod tests {
     /// to a background job's service, whose `reply` went in as a typed prompt (2.1.337, 2026-12-05).
     #[test]
     fn goes_past_a_held_message_by_the_socket_alone() {
-        let past = |routes: Vec<Route>| routes.into_iter().filter(|r| matches!(r, Route::Own(own) if own.goes_past_a_held_message(true))).collect::<Vec<_>>();
+        let anyone = session(Surface::Cli, Status::Needs, true, Some(42));
+        let past = |routes: Vec<Route>| routes.into_iter().filter(|r| matches!(r, Route::Own(own) if own.goes_past_a_held_message(&anyone, true))).collect::<Vec<_>>();
         let bypass = Some("bypassPermissions".to_string());
         let terminal = session(Surface::Cli, Status::Needs, true, Some(42));
         assert_eq!(past(claude_routes(&terminal, Some(&registry(json!({}))), Path::new("/h"), None, bypass.clone())), vec![socket(Some("bypassPermissions"))]);

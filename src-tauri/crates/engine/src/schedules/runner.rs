@@ -772,7 +772,7 @@ fn follow_copy(file: &File, runs: &mut Runs, key: &str, copy: &str, moved: impl 
 /// day (to be dropped then), but not while a session taking over is starting, which would only hand
 /// it back (`deliver_queued`), writing the runs twice a look until it shows.
 fn takes_waiting(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, q: &Queued, now: i64) -> bool {
-    !starting(board, s, track) && (sends_now(board, s, track, q) || can_take(board, cfg, s, track) || now - q.at > DAY_MS)
+    !starting(board, s, track) && (sends_now(board, s, track, q) || can_take(board, cfg, s, track, q) || now - q.at > DAY_MS)
 }
 
 /// What a run that waited for its session does, given the step the session would have it take: it
@@ -797,10 +797,13 @@ pub(crate) fn sends_now(board: &Board, s: &Schedule, track: &Track, q: &Queued) 
 
 /// Whether a waiting run can go to its session: it's there and doesn't hold it back (at work, or
 /// waiting on you for something its harness holds, `holds_runs`), or it's gone, as a thread's is
-/// once archived (a thread then starts a new one).
-fn can_take(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track) -> bool {
+/// once archived (a thread then starts a new one). Past a message held for your OK, by how what
+/// waited starts as it's sent, as `step` goes by it: a schedule's with its prompt (`prompt_of`), a
+/// bot's with what was sent to it.
+fn can_take(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, q: &Queued) -> bool {
+    let text = if s.bot.is_some() { crate::bots::prompt::send(&q.messages) } else { s.run.prompt.trim().to_string() };
     match target(board, s, Some(track)) {
-        Some(key) => !holds_runs(board, &key, |x| takes_past_a_held_message(cfg, x)),
+        Some(key) => !holds_runs(board, &key, |x| takes_past_a_held_message(cfg, x, &text)),
         None => true,
     }
 }
@@ -1387,7 +1390,7 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
     };
     let Some(key) = key else { return start_step(board, cfg, s, prompt, todos, now, home) };
     let Some((_, session)) = board.session(&key) else { return Step::Fail { why: "Its session is gone.".into() } };
-    if holds_runs(board, &key, |x| takes_past_a_held_message(cfg, x)) {
+    if holds_runs(board, &key, |x| takes_past_a_held_message(cfg, x, prompt)) {
         return Step::Wait { needs_you: session.status == crate::model::Status::Needs, key };
     }
     if session.live {
@@ -1478,6 +1481,12 @@ fn start_author(s: &Schedule, cause: &Cause) -> Option<crate::acp::QueueAuthor> 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, step: Step, prompt: &str, cause: &Cause, file_ref: Option<&str>, file_path: Option<&str>, support: &std::path::Path, shell_override: Option<&str>) -> (RunRecord, Option<String>, Option<Queued>) {
     let now = now_ms();
+    // A check's run claims no permission class (`Sender::Elsewhere`), so a session holding a
+    // message for your OK would hold it too: it waits for your answer, then goes as yours do.
+    let step = match step {
+        Step::Send { key } if cause.by_check && board.session(&key).is_some_and(|(_, x)| crate::board::holds_only_a_message(x)) => Step::Wait { key, needs_you: true },
+        step => step,
+    };
     match step {
         Step::Fail { why } => (record(cause, Outcome::Failed, why, None), None, None),
         Step::Start { spec } => {
@@ -2108,6 +2117,43 @@ mod tests {
         let mut runs = runs;
         claim(&mut runs, &Job::Deliver { id: "a".into(), queued: waited });
         assert!(runs.of["a"].queued.is_none());
+    }
+
+    /// A run goes to a session that holds only another session's message for your OK, as what
+    /// waited for it and as a new run, by its socket (send.rs `past_held_routes`); a command of
+    /// yours for its shell, which only typing runs there, waits for your answer, as it did.
+    #[test]
+    fn a_run_goes_past_a_held_message_and_a_shell_command_waits_for_your_answer() {
+        let z = Fake::utc();
+        let now = ms(&z, 2026, 10, 20, 9, 0);
+        // A Claude Code session in Bypass that listens for other sessions' messages, as its
+        // registry and transcript say. No process has its pid.
+        let home = crate::fixtures::scratch("held-runs");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        std::fs::create_dir_all(home.join("projects/-r")).unwrap();
+        let registry = serde_json::json!({ "pid": 3_999_999, "sessionId": "abc", "cwd": "/r", "status": "waiting", "kind": "interactive", "peerProtocol": 1, "messagingSocketPath": home.join("m.sock").to_string_lossy() });
+        std::fs::write(home.join("sessions/3999999.json"), registry.to_string()).unwrap();
+        std::fs::write(home.join("projects/-r/abc.jsonl"), format!("{}\n", serde_json::json!({ "type": "user", "permissionMode": "bypassPermissions", "sessionId": "abc" }))).unwrap();
+        let account = crate::config::AccountCfg { home: home.to_string_lossy().into(), ..atlas().accounts[0].clone() };
+        let cfg = crate::config::Config { accounts: vec![account], ..crate::config::Config::default() };
+        let held = Session { live: true, status: Status::Needs, pid: Some(3_999_999), turn_ended: Some(now - 60_000), excerpt: Some(format!("{}“Review 12”", crate::model::HELD_MESSAGE)), ..Session::new(crate::model::Harness::Claude, "atlas", "abc") };
+        let at = Board { lanes: vec![lane("/r", vec![held.clone()])], ..board() };
+        let cx = Cx { cfg: &cfg, noticed: &HashMap::new(), woke_at: 0 };
+        let goes = |prompt: &str| {
+            let s = Schedule { run: Run { to: To::Session, session: held.key.clone(), prompt: prompt.into(), ..Run::default() }, ..schedule("a", When::Fired) };
+            let queued = Track { queued: Some(Queued { at: now - 1000, why: vec!["8:00".into()], ..Queued::default() }), ..armed(now - DAY_MS) };
+            let runs = Runs { of: [("a".to_string(), queued.clone())].into(), ..Runs::default() };
+            let jobs = plan_in(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &at, &HashSet::new(), &cx, now, &z).0;
+            let delivered = jobs.iter().any(|j| matches!(j, Job::Deliver { .. }));
+            (delivered, step_in(&at, &cfg, &s, &queued, prompt, &[], now, std::path::Path::new(HOME)))
+        };
+        assert!(matches!(goes("Look at the open PRs"), (true, Step::Send { key }) if key == held.key));
+        assert!(matches!(goes("! make test"), (false, Step::Wait { needs_you: true, .. })));
+        // A check's run (`--snapshot --schedule-run`) claims no class, so it waits, to go as yours.
+        let s = Schedule { run: Run { to: To::Session, session: held.key.clone(), ..Run::default() }, ..schedule("a", When::Fired) };
+        let checked = Cause { by_check: true, said: "run by hand".into(), ..Cause::default() };
+        let (rec, _, queued) = act(&Handle::for_tests(), &at, &cfg, &s, &Track::default(), Step::Send { key: held.key.clone() }, "Look", &checked, None, None, &home, None);
+        assert_eq!((rec.outcome, queued.is_some()), (Outcome::Queued, true));
     }
 
     /// What waited goes into the session's turn when sent now from under its box, never into a
