@@ -381,10 +381,11 @@ impl Engine {
             let cfg = &self.cfg;
             let qualifies = |name: &str| cfg.accounts.iter().find(|a| a.name == name).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
             let home = crate::util::home();
-            // A bot's session goes on only within its bot's group (bots/switch.rs), as Auto picks
-            // for no project.
-            let in_its_group = |bot: Option<&crate::model::SessionBot>, to: &str| bot.and_then(|b| self.bots.bots.iter().find(|x| x.id == b.id)).is_none_or(|b| crate::bots::switch::in_group(cfg, b, None, to));
-            crate::start::limit_moves(&mut sessions, &cfg.accounts, cfg.routing.buffer, usage, |a| crate::start::places_of(a, &home).is_ok(), |from, to, bot| crate::boundary::may_send(cfg, from, to, qualifies(to)) && in_its_group(bot, to), now);
+            // A bot's session goes on only within its bot's group (bots/switch.rs), Auto's for the
+            // project the board last listed it under.
+            let projects: HashMap<String, Option<String>> = self.published.read().map(|p| p.board.bots.iter().map(|i| (i.bot.id.clone(), i.project.clone())).collect()).unwrap_or_default();
+            let project_of = |id: &str| projects.get(id).cloned().flatten();
+            crate::start::limit_moves(&mut sessions, &cfg.accounts, cfg.routing.buffer, usage, |a| crate::start::places_of(a, &home).is_ok(), |from, to, bot| crate::boundary::may_send(cfg, from, to, qualifies(to)) && crate::bots::switch::keeps_to_group(cfg, &self.bots.bots, project_of, bot, to), now);
         }
         let on = self.cfg.limits.continue_when_lifted;
         for s in &mut sessions {

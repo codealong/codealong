@@ -29,12 +29,30 @@ pub fn in_group(cfg: &Config, bot: &Bot, project: Option<&str>, account: &str) -
     cfg.routing.groups.iter().find(|g| g.name == name).is_some_and(|g| g.members.is_empty() || g.members.iter().any(|m| m.account.trim() == account))
 }
 
-/// The moves to put to you now: for each bot whose session's account is refused at a usage limit
-/// that hasn't lifted (exhausted.rs), the account of its group that the group would start on now,
-/// its own harness first, where the conversation goes whole. None for a session a move waits for
-/// already (`asked`), one you turned down a move for since its account was refused (`declined`),
-/// one at work, or a bot with nowhere in its group to go. `qualifies` says whether an account's
-/// sign-in qualifies for a boundary group now.
+/// Whether the session `key`'s bot may go on at account `to`: it's a bot's, and `to` is in its
+/// group (`in_group`), as when you allow a move proposed for it.
+pub fn may_go(board: &Board, cfg: &Config, key: &str, to: &str) -> bool {
+    board.bots.iter().find(|i| i.session.as_deref() == Some(key)).is_some_and(|i| in_group(cfg, &i.bot, i.project.as_deref(), to))
+}
+
+/// Whether a session of bot `of` (none for a session that isn't a bot's) may go on at account `to`,
+/// for the suggestion on a session a limit stopped (start.rs `limit_moves`): any account for one
+/// that isn't a bot's, else only one in its bot's group, Auto's for its project (`project_of`, by
+/// the bot's id). A bot no longer in `bots` goes anywhere, as any session.
+pub fn keeps_to_group(cfg: &Config, bots: &[Bot], project_of: impl Fn(&str) -> Option<String>, of: Option<&crate::model::SessionBot>, to: &str) -> bool {
+    match of.and_then(|b| bots.iter().find(|x| x.id == b.id)) {
+        Some(bot) => in_group(cfg, bot, project_of(&bot.id).as_deref(), to),
+        None => true,
+    }
+}
+
+/// The moves to put to you now: for each bot whose session a usage limit stopped (its own record
+/// of it, whatever model it was on, and whether or not its harness said when it lifts), the
+/// account of its group with room that the group would start on now, its own harness first, where
+/// the conversation goes whole. None for a limit that has lifted, a session a move waits for
+/// already (`asked`), one you turned down a move for since it was stopped (`declined`), one at
+/// work, or a bot with nowhere in its group to go. `qualifies` says whether an account's sign-in
+/// qualifies for a boundary group now.
 pub fn proposals(board: &Board, cfg: &Config, now: i64, asked: impl Fn(&str) -> bool, declined: impl Fn(&str) -> Option<i64>, qualifies: impl Fn(&AccountCfg) -> bool) -> Vec<MoveRequest> {
     board
         .bots
@@ -43,19 +61,25 @@ pub fn proposals(board: &Board, cfg: &Config, now: i64, asked: impl Fn(&str) -> 
             let key = item.session.as_deref()?;
             let (_, s) = board.session(key)?;
             let limit = s.limit.as_ref()?;
-            if asked(key) || declined(key).is_some_and(|at| at >= limit.at) || s.archived || s.status == Status::Working {
+            if limit.resets_at.is_some_and(|at| at <= now) || asked(key) || declined(key).is_some_and(|at| at >= limit.at) || s.archived || s.status == Status::Working {
                 return None;
             }
             let bot = &item.bot;
-            let out = crate::exhausted::check(board, cfg, &s.account, bot.model.as_deref(), now)?;
             let source = cfg.accounts.iter().find(|a| a.name == s.account)?;
             let project = item.project.as_deref();
             let group = if bot.account.trim().is_empty() { "auto" } else { bot.account.trim() };
-            // Never to one out too: a group with none to spare picks one anyway, for a start that waits.
-            let out_too = |a: &AccountCfg| crate::exhausted::check(board, cfg, &a.name, bot.model.as_deref(), now).is_some();
-            let fits = |a: &AccountCfg, same: bool| a.name != source.name && (!same || a.harness == source.harness) && !out_too(a) && in_group(cfg, bot, project, &a.name) && crate::boundary::may_send(cfg, &source.name, &a.name, qualifies(a));
-            let picked = [true, false].into_iter().find_map(|same| crate::start::resolve_group(cfg, Some(board), group, project, &[], bot.model.as_deref(), None, false, now, |a| fits(a, same))?.ok())?;
-            let target = cfg.accounts.iter().find(|a| a.name == picked.account)?;
+            // Only to one with room for what it would run, never to one out too: a group with none
+            // to spare picks one anyway, for a start that waits.
+            let roomy = |a: &AccountCfg, model: Option<&str>| {
+                crate::exhausted::check(board, cfg, &a.name, model, now).is_none() && !board.usage.iter().any(|u| u.account == a.name && (u.needs_sign_in || crate::start::near_limit(u, model, a.usage_cap)))
+            };
+            let fits = |a: &AccountCfg, same: bool| a.name != source.name && (!same || a.harness == source.harness) && roomy(a, bot.model.as_deref()) && in_group(cfg, bot, project, &a.name) && crate::boundary::may_send(cfg, &source.name, &a.name, qualifies(a));
+            let pick = |same: bool| {
+                let p = crate::start::resolve_group(cfg, Some(board), group, project, &[], bot.model.as_deref(), None, false, now, |a| fits(a, same))?.ok()?;
+                let a = cfg.accounts.iter().find(|a| a.name == p.account)?;
+                roomy(a, p.model.as_deref().or(bot.model.as_deref())).then_some((p, a))
+            };
+            let (picked, target) = pick(true).or_else(|| pick(false))?;
             let target_harness = crate::harness::of(target).map(|a| a.harness().word()).unwrap_or(target.harness.as_str()).to_string();
             let ask = crate::handoff::Ask { account: target.name.clone(), model: picked.model.clone(), effort: picked.effort.clone(), place: bot.place, ..Default::default() };
             let native = crate::handoff::uses_native_move(s, target, &ask);
@@ -72,14 +96,15 @@ pub fn proposals(board: &Board, cfg: &Config, now: i64, asked: impl Fn(&str) -> 
                 native,
                 needs_confirm: true,
                 at: now,
-                until: Some(out.resets_at),
+                until: limit.resets_at,
                 ..MoveRequest::default()
             };
             let place = agentmove::resolved_place(s, target, &req, native);
             req.escalates = agentmove::escalates_to(s, source, target, Path::new(&s.cwd), place);
             let among = if group == "auto" { "Auto".to_string() } else { format!("the group {group}") };
-            let noun = crate::exhausted::limit_noun(out.meter.as_deref());
-            req.why = Some(format!("{} is at its {noun}, which lifts in {}, and {} has room, in {among}", source.name, crate::exhausted::in_words(out.resets_at - now), target.name));
+            let noun = crate::exhausted::limit_noun(limit.meter.as_deref());
+            let lifts = limit.resets_at.map(|at| format!(", which lifts in {}", crate::exhausted::in_words(at - now))).unwrap_or_default();
+            req.why = Some(format!("{} is at its {noun}{lifts}, and {} has room, in {among}", source.name, target.name));
             Some(req)
         })
         .collect()
@@ -156,6 +181,57 @@ mod tests {
         let mut lifted = b.clone();
         lifted.lanes[0].sessions[0].limit.as_mut().unwrap().resets_at = Some(NOW - 1);
         assert!(proposed(&cfg, &lifted, false, None).is_empty());
+    }
+
+    /// Only to an account with room for what it would run: a capped member of its own harness gives
+    /// way to the group's other harness, and with none to spare nothing is proposed. A limit whose
+    /// harness didn't say when it lifts is proposed all the same.
+    #[test]
+    fn a_move_goes_only_where_there_is_room() {
+        let cfg = cfg();
+        let meter = |percent: f64| crate::model::Meter { key: "session".into(), label: "session".into(), window: "session".into(), percent, resets_at: None, severity: crate::model::Severity::Normal, model: None };
+        let usage = |account: &str, harness: Harness, percent: f64| crate::model::Usage {
+            account: account.into(),
+            harness,
+            plan: None,
+            meters: vec![meter(percent)],
+            as_of: Some(NOW),
+            error: None,
+            needs_sign_in: false,
+            loading: false,
+            no_limits: false,
+            preferred: false,
+            rate_limited: false,
+            extra_usable: None,
+            signed_in_as: None,
+        };
+        let mut capped = board("schedules", NOW - 60_000);
+        capped.usage = vec![usage("claude3", Harness::Claude, 99.0), usage("codex", Harness::Codex, 10.0)];
+        assert_eq!(proposed(&cfg, &capped, false, None).iter().map(|r| r.target_account.as_str()).collect::<Vec<_>>(), vec!["codex"]);
+        capped.usage = vec![usage("claude3", Harness::Claude, 99.0), usage("codex", Harness::Codex, 99.0)];
+        assert!(proposed(&cfg, &capped, false, None).is_empty(), "none to spare");
+        let mut unknown = board("schedules", NOW - 60_000);
+        unknown.lanes[0].sessions[0].limit.as_mut().unwrap().resets_at = None;
+        let reqs = proposed(&cfg, &unknown, false, None);
+        assert_eq!((reqs.len(), reqs[0].until), (1, None));
+        assert!(!reqs[0].why.as_deref().unwrap_or_default().contains("lifts in"), "{:?}", reqs[0].why);
+        // Allowed, it goes only where its bot still may.
+        assert!(may_go(&unknown, &cfg, "claude:claude2:s", "claude3") && !may_go(&unknown, &cfg, "claude:claude2:s", "claude") && !may_go(&unknown, &cfg, "claude:claude:x", "claude3"));
+    }
+
+    /// The suggestion on a session a limit stopped keeps to its bot's group, an Auto bot's being
+    /// its project's; any other session goes anywhere.
+    #[test]
+    fn the_limit_cards_suggestion_keeps_to_the_bots_group() {
+        let mut cfg = cfg();
+        cfg.projects = vec![crate::config::ProjectCfg { name: "Northwind".into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: Some("lone".into()), decisions: None, routing_prompt: None }];
+        let bots = vec![Bot { id: "b-auto".into(), account: String::new(), ..Bot::default() }];
+        let of = |id: &str| Some(crate::model::SessionBot { id: id.into(), ..Default::default() });
+        let in_northwind = |_: &str| Some("Northwind".to_string());
+        assert!(keeps_to_group(&cfg, &bots, in_northwind, of("b-auto").as_ref(), "claude2"));
+        assert!(!keeps_to_group(&cfg, &bots, in_northwind, of("b-auto").as_ref(), "claude3"), "Auto's group for its project");
+        assert!(keeps_to_group(&cfg, &bots, |_| None, of("b-auto").as_ref(), "claude3"), "no Auto group of its own: every account");
+        assert!(keeps_to_group(&cfg, &bots, in_northwind, None, "claude3"), "not a bot's");
     }
 
     /// A bot's group: its routing group's members, every account where it names none; Auto's for a
