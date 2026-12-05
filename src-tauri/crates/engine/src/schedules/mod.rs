@@ -404,12 +404,27 @@ pub struct Runs {
     /// What sessions of bots since deleted kept watch over, by key (bots/mod.rs `watched_of`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub kept_watched: BTreeMap<String, Vec<Option<String>>>,
-    /// The sessions bots since deleted kept going, by key, each to be marked done as Mark as done
-    /// does once its turn is over (bots/mod.rs `Op::Remove`, runner.rs `leaving`).
+    /// The sessions bots since deleted kept going or were starting, each to be marked done as Mark
+    /// as done does once its turn is over (bots/mod.rs `Op::Remove`, runner.rs `leaving`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub leaving: Vec<String>,
+    pub leaving: Vec<Leaving>,
     /// Runs asked for and not yet taken up, oldest first.
     pub fired: Vec<Fired>,
+}
+
+/// A session of a bot since deleted, still to be marked done (`Runs::leaving`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Leaving {
+    /// Its key; empty for a start that hasn't shown yet, whose harness didn't name it as it
+    /// started (`pending`), until it shows.
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Pending>,
+    /// When its bot was deleted. One that isn't on the board, not shown yet or archived already
+    /// (the board keeps no archived sessions), is waited for as a start is (`PENDING_MS`), then
+    /// let go of.
+    pub at: i64,
 }
 
 /// A run asked for: by `codealong schedule fire`, or Run now.
