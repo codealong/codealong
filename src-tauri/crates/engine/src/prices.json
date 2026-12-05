@@ -20,7 +20,7 @@
   "claude-opus-4-6-20260205": {"input":5,"output":25,"cache_read":0.5,"cache_write":6.25,"cache_write_1h":10,"search":0.01,"context":1000000},
   "claude-opus-4-7": {"input":5,"output":25,"cache_read":0.5,"cache_write":6.25,"cache_write_1h":10,"search":0.01,"context":1000000},
   "claude-opus-4-7-20260416": {"input":5,"output":25,"cache_read":0.5,"cache_write":6.25,"cache_write_1h":10,"search":0.01,"context":1000000},
-  "claude-opus-4-8": {"input":5,"output":25,"cache_read":0.5,"cache_write":6.25,"cache_write_1h":10,"search":0.01,"context":1000000},
+  "claude-opus-4-8": {"input":5,"output":25,"cache_read":0.5,"cache_write":6.25,"cache_write_1h":10,"search":0.01,"context":1000000,"fast":2},
   "claude-opus-5": {"input":5,"output":25,"cache_read":0.5,"cache_write":6.25,"cache_write_1h":10,"search":0.01,"context":1000000,"fast":2},
   "claude-opus-5-5": {"input":4,"output":20,"cache_read":0.2,"cache_write":5,"cache_write_1h":8,"search":0.01,"context":1000000,"fast":2},
   "claude-sonnet-4-5": {"input":3,"output":15,"cache_read":0.3,"cache_write":3.75,"cache_write_1h":6,"search":0.01,"context":200000},

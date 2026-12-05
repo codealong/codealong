@@ -304,6 +304,17 @@ mod tests {
         assert!(near(fast, 2.0 * 24.0), "{fast}");
     }
 
+    /// A model whose fast mode has gone keeps its multiple for the turns that ran fast, which
+    /// their transcripts record as fast: Opus 4.8's was $10 in and $50 out a million at launch.
+    #[test]
+    fn a_turn_that_ran_fast_on_a_model_whose_fast_mode_has_gone_keeps_its_price() {
+        let p = price_of("claude-opus-4-8", &BTreeMap::new()).unwrap();
+        let fast = cost(&p, &Used { fast: true, ..used(1_000_000, 0, 0, 0, 1_000_000) }).unwrap();
+        assert!(near(fast, 10.0 + 50.0), "{fast}");
+        let standard = cost(&p, &used(1_000_000, 0, 0, 0, 1_000_000)).unwrap();
+        assert!(near(standard, 5.0 + 25.0), "{standard}");
+    }
+
     #[test]
     fn a_prompt_over_the_threshold_moves_the_whole_call_to_the_higher_prices() {
         let p = price_of("claude-haiku-5-5", &BTreeMap::new()).unwrap();
