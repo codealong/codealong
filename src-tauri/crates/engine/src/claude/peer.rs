@@ -147,6 +147,18 @@ impl Own for Message {
         true
     }
 
+    /// A line on the socket goes in under the dialog of a message the session holds, starting a
+    /// turn beneath it, and the dialog stays up with that message held (2.1.337 in tmux,
+    /// 2026-12-05: a terminal session and a background job in Bypass, and a terminal session in
+    /// Manual, each idle under the dialog). Unless the session would hold it too: it claims
+    /// `bypass` only to a session that skips prompts and only for a sender that may (`deliver`),
+    /// and a mode nothing says, or `plan`, may hold a message that claims nothing (mod.rs
+    /// `holds_in`).
+    fn goes_past_a_held_message(&self, bypasses: bool) -> bool {
+        let mode = self.mode.as_deref();
+        (mode == Some("bypassPermissions") && bypasses) || !super::holds_in(mode)
+    }
+
     fn deliver(&self, d: &Delivery) -> Result<Sent> {
         let title = d.title();
         let skips = self.mode.as_deref() == Some("bypassPermissions");
@@ -221,6 +233,22 @@ mod tests {
         );
         assert_eq!(peer_note("“Fix”", None, true, true, false), "Sent to “Fix”. It skips permission prompts, so it asks you in its terminal before taking it.");
         assert_eq!(peer_note("“Fix”", None, true, true, true), "Sent to “Fix”. It skips permission prompts, so it asks its user in its terminal before taking it.");
+    }
+
+    /// A run goes past a message the session holds for your OK only as a message it takes unheld:
+    /// claiming Bypass where it skips prompts and the sender may, or nothing in a mode that asks.
+    /// Plan (entered from Bypass, 2.1.337 held a message claiming nothing there) and a mode nothing
+    /// says could hold it too.
+    #[test]
+    fn goes_past_a_held_message_only_as_one_the_session_takes_unheld() {
+        let socket = |mode: Option<&str>| Message { socket: "/tmp/cc-socks/42.sock".into(), session_id: "abc".into(), mode: mode.map(String::from) };
+        assert!(socket(Some("bypassPermissions")).goes_past_a_held_message(true));
+        assert!(!socket(Some("bypassPermissions")).goes_past_a_held_message(false));
+        for asks in ["default", "acceptEdits", "auto"] {
+            assert!(socket(Some(asks)).goes_past_a_held_message(false), "{asks}");
+        }
+        assert!(!socket(Some("plan")).goes_past_a_held_message(true));
+        assert!(!socket(None).goes_past_a_held_message(true));
     }
 
     /// What a Claude Code session's socket is written, byte for byte.

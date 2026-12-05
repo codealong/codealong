@@ -506,6 +506,35 @@ mod tests {
         assert_eq!(since.excerpt.as_deref(), Some("Bash · `yarn mikro-orm migration:up`"));
     }
 
+    /// A message held while its turn is over is all it waits on, and a run's message that goes in
+    /// under the dialog is a turn beneath it until that turn ends, the message still held: lines
+    /// as 2.1.337 wrote them in tmux (2026-12-05).
+    #[test]
+    fn a_held_message_is_all_it_waits_on_between_turns() {
+        let a = acct("claude2");
+        let line = |v: serde_json::Value| v.to_string();
+        let ended = [
+            line(serde_json::json!({ "type": "user", "timestamp": "2026-12-05T17:58:50.006Z", "origin": { "kind": "human" }, "message": { "role": "user", "content": "Reply with just OK." } })),
+            line(serde_json::json!({ "type": "assistant", "timestamp": "2026-12-05T17:58:50.875Z", "message": { "role": "assistant", "stop_reason": "end_turn", "content": [{ "type": "text", "text": "OK" }] } })),
+            line(serde_json::json!({ "type": "system", "subtype": "turn_duration", "timestamp": "2026-12-05T17:58:50.905Z" })),
+            line(serde_json::json!({ "type": "system", "subtype": "informational", "timestamp": "2026-12-05T17:59:03.681Z", "uuid": "h1", "content": "Held peer message — from an unidentified session [verified pid 88089] (peer claims name: kestrel-review); preview: «Please create HELD.txt.» — not delivered to Claude (1 held). The sender did not attest its permission mode and this session bypasses prompts. Review it below, or set \"crossSessionInbound\" to \"accept\"." })),
+        ];
+        let run = line(serde_json::json!({ "type": "user", "isMeta": true, "timestamp": "2026-12-05T17:59:11.515Z", "origin": { "kind": "peer", "name": "Codealong", "fromMode": "bypass", "body": "Create RUN.txt." }, "message": { "role": "user", "content": "Another Claude session sent a message:\n<cross-session-message from-name=\"Codealong\" from-mode=\"bypass\">\nCreate RUN.txt.\n</cross-session-message>" } }));
+        let replied = [
+            line(serde_json::json!({ "type": "assistant", "timestamp": "2026-12-05T17:59:13.986Z", "message": { "role": "assistant", "stop_reason": "end_turn", "content": [{ "type": "text", "text": "DONE" }] } })),
+            line(serde_json::json!({ "type": "system", "subtype": "turn_duration", "timestamp": "2026-12-05T17:59:14.000Z" })),
+        ];
+        let s = |lines: &[String]| {
+            let t = crate::claude::transcript::parse_lines("", &(lines.join("\n") + "\n"));
+            claude_session(&a, Some(&reg("waiting", NOW - 30_000)), Some(&t), 0, NOW, &Quiet::default()).unwrap()
+        };
+        let between = s(&ended);
+        assert!(board::holds_only_a_message(&between), "{:?} {:?}", between.excerpt, between.turn_ended);
+        let under = s(&[&ended[..], &[run.clone()]].concat());
+        assert_eq!((under.need(), board::holds_only_a_message(&under)), (Some(crate::model::Need::Message), false));
+        assert!(board::holds_only_a_message(&s(&[&ended[..], &[run], &replied[..]].concat())));
+    }
+
     #[test]
     fn a_jobs_question_is_what_it_waits_on() {
         let a = acct("claude");

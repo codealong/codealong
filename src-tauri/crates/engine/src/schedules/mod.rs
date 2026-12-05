@@ -1793,21 +1793,34 @@ pub fn busy(board: &Board, key: &str) -> bool {
 
 /// Whether a session holds a schedule's run back (runner.rs `can_take`, `step`): while its turn goes
 /// on, or while it waits on you at a prompt (a call to allow, a question asked through its harness,
-/// a form, a command waiting on input, another session's message held for your OK, which nothing
-/// is typed into meanwhile, send.rs `ensure_not_waiting`) or says it's at work and has stopped
-/// moving. A reply that reads as asking you something (Jev's read, an agent's tag) holds nothing,
-/// nor does a helper's start screen: its turn has ended, and the run goes, as what you'd type
-/// would.
-pub fn holds_runs(board: &Board, key: &str) -> bool {
+/// a form, a command waiting on input, which nothing is typed into meanwhile, send.rs
+/// `ensure_not_waiting`) or says it's at work and has stopped moving. A reply that reads as asking
+/// you something (Jev's read, an agent's tag) holds nothing, nor does a helper's start screen: its
+/// turn has ended, and the run goes, as what you'd type would. Nor does another session's message
+/// held for your OK where that's all it waits on (`board::holds_only_a_message`) and the run
+/// `passes` it (`takes_past_a_held_message`): the run goes in past it, which stays held for you
+/// (asked 2026-12-05). Where it can't, the run waits for your answer.
+pub fn holds_runs(board: &Board, key: &str, passes: impl Fn(&crate::model::Session) -> bool) -> bool {
     use crate::model::Need;
     board.session(key).is_some_and(|(_, s)| {
         s.live
             && match s.status {
                 Status::Working => true,
-                Status::Needs => !matches!(s.need(), Some(Need::Reply | Need::Start)),
+                Status::Needs => match s.need() {
+                    Some(Need::Reply | Need::Start) => false,
+                    Some(Need::Message) if crate::board::holds_only_a_message(s) => !passes(s),
+                    _ => true,
+                },
                 _ => false,
             }
     })
+}
+
+/// Whether a run goes into `session` past a message it holds for your OK, as runner.rs `act` sends
+/// it (send.rs `send_run`, whose message claims the session's class, `Message::new_with_origins`).
+pub fn takes_past_a_held_message(cfg: &crate::config::Config, session: &crate::model::Session) -> bool {
+    let adapter = crate::harness::adapter(session.harness);
+    crate::harness::account_of(cfg, session).is_some_and(|a| crate::send::past_held_routes(adapter, &a, session, true).is_some())
 }
 
 #[cfg(test)]
@@ -2397,5 +2410,22 @@ mod tests {
         let ran = RunRecord { at: now - 10, outcome: Outcome::Sent, ..RunRecord::default() };
         let runs = Runs { of: [("s-1".to_string(), track(vec![dropped.clone(), ran])), ("b-1".to_string(), track(vec![RunRecord { at: now - 3 * crate::util::DAY_MS, ..dropped }]))].into(), ..Runs::default() };
         assert!(dropped_notices(&file, &runs, now).is_empty());
+    }
+
+    /// A session that holds only another session's message for your OK takes a run where it can go
+    /// in past it (`passes`, send.rs `past_held_routes`); one at a real prompt (a call to allow, a
+    /// question), or with a turn going on under the dialog, holds it back, as one at work does.
+    #[test]
+    fn a_run_goes_past_a_message_held_for_your_ok_and_waits_at_a_real_prompt() {
+        let on = |s: crate::model::Session| Board { lanes: vec![crate::fixtures::lane("/r", vec![s])], ..Board::default() };
+        let base = crate::model::Session { live: true, status: Status::Needs, turn_ended: Some(1), ..crate::model::Session::new(crate::model::Harness::Claude, "claude", "k") };
+        let with = |excerpt: String| crate::model::Session { excerpt: Some(excerpt), ..base.clone() };
+        let held = with(format!("{}“Review 12”", crate::model::HELD_MESSAGE));
+        let key = held.key.clone();
+        assert!(!holds_runs(&on(held.clone()), &key, |_| true));
+        assert!(holds_runs(&on(held.clone()), &key, |_| false), "with no way past it, the run waits for your answer");
+        for at_a_prompt in [with("Bash · rm -rf build".into()), with(format!("{} · Which one?", crate::model::ASKS_YOU)), crate::model::Session { turn_ended: None, ..held.clone() }, crate::model::Session { status: Status::Working, ..held }] {
+            assert!(holds_runs(&on(at_a_prompt.clone()), &key, |_| true), "{:?}", at_a_prompt.excerpt);
+        }
     }
 }

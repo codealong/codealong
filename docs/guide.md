@@ -2517,9 +2517,13 @@ and where you pick, by default out of sight (Claude Code's background service, e
 else in tmux with no window). A run sent to a session goes at once when it's free; when
 it's at work, or waits on you for something its harness holds (a call to allow, a question asked
 through it, a form, a command waiting on input), once its turn ends or that's answered, several
-runs' worth in one message; so does one holding another session's message for your OK. A reply
-that only reads as asking you something (the decision model's read, an agent's tag) holds nothing
-back: its turn has ended, so the run goes, as what you'd type would. What waits shows under the
+runs' worth in one message. One holding another session's message for your OK, and nothing else
+(its turn over), takes the run past it: the run goes in by Claude Code's way in for messages from
+other sessions, never typed into its terminal, where it would answer the message, and the message
+stays held for you to allow or deny. Where the run can't go that way (no such way in, or a mode
+where the session would hold the run's message too, as Plan entered from Bypass does), it waits for
+your answer. A reply that only reads as asking you something (the decision model's read, an
+agent's tag) holds nothing back: its turn has ended, so the run goes, as what you'd type would. What waits shows under the
 session's conversation, over its box, in every window that shows it (the main window, and its card
 in the peek, a kept card, the notch and the waiting window): a card for each schedule or bot it's
 from (From the schedule "…", Sent to …), with why it came and when it goes, and Send now, which

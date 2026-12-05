@@ -436,7 +436,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
         if let Some(q) = &track.queued {
             if s.run.to == To::Command {
                 notes.push(Note::ClearQueue { id: s.id.clone(), queued: q.clone(), updated_at: s.updated_at });
-            } else if takes_waiting(board, s, track, q, now) {
+            } else if takes_waiting(board, cx.cfg, s, track, q, now) {
                 jobs.push(Job::Deliver { id: s.id.clone(), queued: q.clone() });
             }
             continue;
@@ -771,8 +771,8 @@ fn follow_copy(file: &File, runs: &mut Runs, key: &str, copy: &str, moved: impl 
 /// Whether what waits for a schedule's session goes now: once that session can take it, or after a
 /// day (to be dropped then), but not while a session taking over is starting, which would only hand
 /// it back (`deliver_queued`), writing the runs twice a look until it shows.
-fn takes_waiting(board: &Board, s: &Schedule, track: &Track, q: &Queued, now: i64) -> bool {
-    !starting(board, s, track) && (sends_now(board, s, track, q) || can_take(board, s, track) || now - q.at > DAY_MS)
+fn takes_waiting(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, q: &Queued, now: i64) -> bool {
+    !starting(board, s, track) && (sends_now(board, s, track, q) || can_take(board, cfg, s, track) || now - q.at > DAY_MS)
 }
 
 /// What a run that waited for its session does, given the step the session would have it take: it
@@ -798,9 +798,9 @@ pub(crate) fn sends_now(board: &Board, s: &Schedule, track: &Track, q: &Queued) 
 /// Whether a waiting run can go to its session: it's there and doesn't hold it back (at work, or
 /// waiting on you for something its harness holds, `holds_runs`), or it's gone, as a thread's is
 /// once archived (a thread then starts a new one).
-fn can_take(board: &Board, s: &Schedule, track: &Track) -> bool {
+fn can_take(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track) -> bool {
     match target(board, s, Some(track)) {
-        Some(key) => !holds_runs(board, &key),
+        Some(key) => !holds_runs(board, &key, |x| takes_past_a_held_message(cfg, x)),
         None => true,
     }
 }
@@ -1387,7 +1387,7 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
     };
     let Some(key) = key else { return start_step(board, cfg, s, prompt, todos, now, home) };
     let Some((_, session)) = board.session(&key) else { return Step::Fail { why: "Its session is gone.".into() } };
-    if holds_runs(board, &key) {
+    if holds_runs(board, &key, |x| takes_past_a_held_message(cfg, x)) {
         return Step::Wait { needs_you: session.status == crate::model::Status::Needs, key };
     }
     if session.live {
@@ -1507,7 +1507,7 @@ pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s
             Ok(sent) => (record(cause, Outcome::Sent, sent.message, Some(key.clone())), Some(key), None),
             Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
         },
-        Step::Send { key } => match crate::send::send_here(engine, &key, prompt, if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) }, false) {
+        Step::Send { key } => match crate::send::send_run(engine, &key, prompt, if cause.by_check { Sender::Elsewhere } else { sender_for(s, cause.codealong) }) {
             Ok(sent) => (record(cause, Outcome::Sent, sent.message, Some(key.clone())), Some(key), None),
             Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
         },
@@ -2094,7 +2094,7 @@ mod tests {
         assert_eq!(plan(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &free, &HashSet::new(), now, &z).0, vec![Job::Deliver { id: "a".into(), queued: waited.clone() }]);
         // Its turn over, a reply that only reads as asking you something (Jev's read, a tag) holds
         // nothing back; a call to allow, a question its harness holds, or a message held for your
-        // OK (which what's sent would only fail on, send.rs `ensure_not_waiting`) does.
+        // OK with no way in past it (here no account to send by, send.rs `past_held_routes`) does.
         let needs = |asks: bool, excerpt: &str| Session { status: Status::Needs, asks, excerpt: Some(excerpt.into()), ..session("k") };
         for (s_, goes) in [(needs(true, "Which one?"), true), (needs(false, &format!("{}another session", crate::model::HELD_MESSAGE)), false), (needs(false, "Bash · rm -rf build"), false), (needs(false, &format!("{} · Which one?", crate::model::ASKS_YOU)), false)] {
             let at = Board { lanes: vec![lane("/r", vec![s_.clone()])], ..board() };
