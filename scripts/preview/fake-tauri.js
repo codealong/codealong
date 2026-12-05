@@ -1089,7 +1089,8 @@ window.__TAURI_INTERNALS__ = {
     }
     if (cmd === 'bot_op') return Promise.resolve(((args || {}).op || {}).bot || null);
     // The emoji picked for a bot's name (emblems.rs `suggest_for_bot`), likeliest first.
-    if (cmd === 'bot_emoji') return Promise.resolve(['🛡️', '🔐', '🚨', '🧯', '🔒', '🕵️', '🗝️', '🚧', '🧱', '👮', '🦺', '🔍', '📋', '⚖️', '🧭', '🐛']);
+    // `window.__BOT_EMOJI_DELAY__` (ms) holds the answer back, as a decision model takes its time.
+    if (cmd === 'bot_emoji') return new Promise(function (done) { setTimeout(function () { done(['🛡️', '🔐', '🚨', '🧯', '🔒', '🕵️', '🗝️', '🚧', '🧱', '👮', '🦺', '🔍', '📋', '⚖️', '🧭', '🐛']); }, window.__BOT_EMOJI_DELAY__ || 0); });
     if (cmd === 'read_markdown') {
       var mdPath = String((args || {}).path || '');
       if (window.__BOTS__ && /\/bots\/b-[^/]+\/notes\.md$/.test(mdPath)) return Promise.resolve({ kind: 'text', text: BOT_NOTES });
