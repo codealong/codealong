@@ -308,8 +308,11 @@ impl Engine {
             }
         }
 
-        if reload_config {
-            self.reload();
+        // A reload that scanned the sessions again read this batch's records with the rest, and
+        // reads the repos again and runs git in every worktree. One that didn't leaves the batch
+        // to be read as any other is, its records by the accounts matched above: which accounts
+        // are read, and from which folders, is as it was.
+        if reload_config && self.reload() == Reload::Sessions {
             return;
         }
         let look = Self::look(&self.seen, &self.processes);
