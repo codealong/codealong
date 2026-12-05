@@ -22,7 +22,7 @@ pub(super) enum BotCmd {
     Add(BotAddArgs),
     /// Change a bot in place: it keeps its id, its sessions and its notes. Only what's given changes; a yes-or-no option is turned off with `=no` (`--quiet=no`). Prints it.
     Edit(BotEditArgs),
-    /// Remove a bot. It's turned down while a schedule wakes the bot, naming each: remove those, or have them wake something else, first, or give --with-schedules to remove them with it. Its session goes on as one of your user's, and its notes stay in its folder.
+    /// Remove a bot. It's turned down while a schedule wakes the bot, naming each: remove those, or have them wake something else, first, or give --with-schedules to remove them with it. Its session is marked done once its turn is over (closed and archived, as Mark as done does), and its notes stay in its folder.
     Remove {
         bot: String,
         /// Remove the schedules that wake it along with it.
@@ -229,6 +229,11 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         Op::Send { .. } => find_me(c)?.0,
         _ => None,
     };
+    // Whether a bot being removed has a session, for the line that says what becomes of it.
+    let had_session = match &op {
+        Op::Remove { id, .. } => bots::load()?.find(id).is_some_and(|b| schedules::load_runs().is_ok_and(|r| r.of.get(&b.id).is_some_and(|t| t.thread.is_some()))),
+        _ => false,
+    };
     let cfg = c.cfg()?.clone();
     let board = c.board()?.clone();
     let done = bots::apply_op(op, by.as_deref(), Some(&board), &cfg, now)?;
@@ -245,6 +250,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
                 println!("Codealong's server isn't running: bots run in it.");
             }
         }
+        OpResult::Removed { .. } if had_session => println!("Removed. Its session is marked done once its turn is over, and its notes are still in its folder."),
         OpResult::Removed { .. } => println!("Removed. Its notes are still in its folder."),
         OpResult::Sent(f) if c.app.is_none() => println!("{}. Codealong's server isn't running: it goes once the server starts.", if f.fresh { "Asked" } else { "Sent" }),
         OpResult::Sent(f) => println!("{}: it goes within a few seconds. `codealong bot show` has how it went.", if f.fresh { "Asked" } else { "Sent" }),

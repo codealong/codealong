@@ -1,4 +1,4 @@
-// Deleting a bot (bots.ts `deleteBot`): asked first, saying its session goes on and its notes stay,
+// Deleting a bot (bots.ts `deleteBot`): asked first, saying its session is marked done and its notes stay,
 // and naming the schedules that wake it, which go with it, as the board has them now, so what's
 // asked is what's deleted. From its row's menu it stands alone (MainDialogs.tsx `BotDialogHost`);
 // from its settings it shows in their place, which stay as you left them, and Cancel or Escape

@@ -404,6 +404,10 @@ pub struct Runs {
     /// What sessions of bots since deleted kept watch over, by key (bots/mod.rs `watched_of`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub kept_watched: BTreeMap<String, Vec<Option<String>>>,
+    /// The sessions bots since deleted kept going, by key, each to be marked done as Mark as done
+    /// does once its turn is over (bots/mod.rs `Op::Remove`, runner.rs `leaving`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub leaving: Vec<String>,
     /// Runs asked for and not yet taken up, oldest first.
     pub fired: Vec<Fired>,
 }

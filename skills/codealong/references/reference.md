@@ -2447,8 +2447,9 @@ Commands:
           (`--quiet=no`). Prints it
   remove  Remove a bot. It's turned down while a schedule wakes the bot, naming each:
           remove those, or have them wake something else, first, or give
-          --with-schedules to remove them with it. Its session goes on as one of your
-          user's, and its notes stay in its folder
+          --with-schedules to remove them with it. Its session is marked done once its
+          turn is over (closed and archived, as Mark as done does), and its notes stay
+          in its folder
   pause   Pause a bot: the schedules that wake it are skipped until it's resumed. Your
           user and other sessions can still write to it
   resume  Resume a paused bot
@@ -2768,7 +2769,8 @@ Options:
 ```
 Remove a bot. It's turned down while a schedule wakes the bot, naming each: remove
 those, or have them wake something else, first, or give --with-schedules to remove them
-with it. Its session goes on as one of your user's, and its notes stay in its folder
+with it. Its session is marked done once its turn is over (closed and archived, as Mark
+as done does), and its notes stay in its folder
 
 Usage: codealong bot remove [OPTIONS] <BOT>
 

@@ -68,10 +68,11 @@ describe('a bot’s earlier sessions', () => {
 });
 
 describe('deleting a bot', () => {
-  it('says its session and notes stay, and names the schedules that go with it', () => {
+  it('says its session is marked done and its notes stay, and names the schedules that go with it', () => {
     const sched = (id: string, name: string) => ({ id, name }) as unknown as ScheduleItem;
     const schedules = [sched('s-1', 'Weekday sweep'), sched('s-2', 'Watch over Northwind'), sched('s-3', 'Other')];
-    expect(deleteWords(bot('x'), schedules)).toBe('Its session goes on as one of yours, and its notes stay in its folder.');
+    expect(deleteWords(bot('x', { session: 'claude:atlas:s1' }), schedules)).toBe('Its session is marked done once its turn is over, and its notes stay in its folder.');
+    expect(deleteWords(bot('x'), schedules)).toBe('Its notes stay in its folder.');
     expect(deleteWords(bot('x', { triggers: ['s-1'] }), schedules)).toMatch(/The schedule that wakes it, “Weekday sweep”, is deleted with it\.$/);
     expect(deleteWords(bot('x', { triggers: ['s-1', 's-2'] }), schedules)).toMatch(/The 2 schedules that wake it, “Weekday sweep”, “Watch over Northwind”, are deleted with it\.$/);
   });

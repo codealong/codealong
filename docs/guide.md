@@ -6378,7 +6378,9 @@ and reports to it, and while the bot has none, its report goes to the bot, which
 a bot (`bot pause`) has the schedules that wake it skipped; you and other sessions can still write to
 it. Removing one (`bot remove`) is turned down while a schedule wakes it, naming the schedule to
 remove or point elsewhere first, unless you say to remove those with it (`--with-schedules`); once
-removed, its session goes on as one of yours, and its notes stay in its folder. In the app, Delete
+removed, its session is marked done once its turn is over (closed where Codealong can close it,
+marked seen and archived, as Mark as done does), so it doesn't stay behind among yours looking like
+the bot's, and its notes stay in its folder. In the app, Delete
 bot… (in its row's menu, and at the foot of its settings) asks first, naming the schedules that go
 with it, its watch among them.
 
