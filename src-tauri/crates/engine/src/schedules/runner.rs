@@ -100,12 +100,18 @@ pub enum Job {
     /// Mark done the session a bot kept going, as Mark as done does, now that another has taken
     /// its place. Noted once it's done, or once it couldn't be, with why, in its runs.
     Retire { id: String, key: String },
+    /// Mark done the session a bot since deleted kept going (`key`, as `Runs::leaving` has it;
+    /// `session`, where it moved), as Mark as done does, now that its turn is over (`leaving`).
+    /// Let go of once it's done, or once it couldn't be.
+    Leave { key: String, session: String },
 }
 
 impl Job {
     fn id(&self) -> Option<&str> {
         match self {
             Job::Fire { id, .. } | Job::Check { id, .. } | Job::Deliver { id, .. } | Job::Retire { id, .. } => Some(id),
+            // Busy under its key, so it isn't marked done twice while the first is under way.
+            Job::Leave { key, .. } => Some(key),
             Job::Quiet { .. } | Job::Name { .. } => None,
         }
     }
@@ -177,6 +183,9 @@ pub enum Note {
     ClearQueue { id: String, queued: Queued, updated_at: i64 },
     /// What it found that's only to note (`Found::quiet`): seen from now on, without a run.
     Seen { id: String, seen: Vec<String> },
+    /// A deleted bot's session that's archived already, or gone from the board: nothing is left
+    /// to mark done (`Runs::leaving`).
+    Left { key: String },
 }
 
 /// What a run came to, to note.
@@ -546,7 +555,27 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
     if !quiet.is_empty() {
         jobs.push(Job::Quiet { keys: quiet });
     }
+    if !runs.leaving.is_empty() {
+        let origins = crate::origins::current();
+        leaving(board, runs, busy, |k| origins.moved_to(k, |m| board.session(m).is_some()), &mut jobs, &mut notes);
+    }
     (jobs, notes, noticed)
+}
+
+/// The sessions of bots since deleted (`Runs::leaving`), each followed to where it moved
+/// (`moved`): marked done once its turn is over, as its earlier sessions were once another took
+/// over (`Job::Retire`), and let go of once it's archived or gone. One at work is left to finish
+/// its turn, which may be writing its notes, rather than being cut off.
+fn leaving(board: &Board, runs: &Runs, busy: &HashSet<String>, moved: impl Fn(&str) -> Option<String>, jobs: &mut Vec<Job>, notes: &mut Vec<Note>) {
+    for key in runs.leaving.iter().filter(|k| !busy.contains(k.as_str())) {
+        let now_key = moved(key).unwrap_or_else(|| key.clone());
+        match board.session(&now_key).map(|(_, s)| s) {
+            None => notes.push(Note::Left { key: key.clone() }),
+            Some(s) if s.archived => notes.push(Note::Left { key: key.clone() }),
+            Some(s) if s.status == crate::model::Status::Working => {}
+            Some(_) => jobs.push(Job::Leave { key: key.clone(), session: now_key }),
+        }
+    }
 }
 
 /// Why runs asked of a schedule go, for its record and for its prompt: run by hand, fired, or for a
@@ -858,6 +887,7 @@ fn apply_with(runs: &mut Runs, note: &Note, current: Option<&File>) {
             }
         }
         Note::Dropped { fired } => runs.fired.retain(|f| !fired.contains(&f.id)),
+        Note::Left { key } => runs.leaving.retain(|k| k != key),
         Note::Resumed { id, at } => resumed(runs.of.entry(id.clone()).or_default(), *at),
         Note::ClearQueue { id, queued, updated_at } => {
             if let Some(file) = current {
@@ -957,11 +987,22 @@ pub fn run(engine: &Handle, job: Job) {
                 eprintln!("codealong: couldn't note schedule {id}'s retired session: {e:#}");
             }
         }
+        Job::Leave { key, session } => {
+            // One that couldn't be marked done is let go of all the same, so nothing tries again
+            // every few seconds: it's left a session of yours, as a deleted bot's was before, and
+            // the server's log says why (its bot is gone, so it has no runs to say it in).
+            if let Err(why) = mark_done(engine, &session) {
+                eprintln!("codealong: a deleted bot's session {session} couldn't be marked done, so it's left a session of yours: {why}");
+            }
+            if let Err(e) = change_runs(|r| r.leaving.retain(|k| *k != key)) {
+                eprintln!("codealong: couldn't note a deleted bot's session {key} as done: {e:#}");
+            }
+        }
     }
 }
 
 /// Marks a bot's session done as Mark as done does (it closes where Codealong can close it, and is
-/// marked seen and archived), once another has taken its place.
+/// marked seen and archived), once another has taken its place or its bot is deleted.
 fn mark_done(engine: &Handle, key: &str) -> std::result::Result<(), String> {
     let done = codealong_peer::api::params::Done { stop: true, archive: true, ..Default::default() };
     crate::actions::local(engine, &crate::actions::From::Here, codealong_peer::api::SESSION_DONE, key, done).map(|_| ())
@@ -2066,6 +2107,36 @@ mod tests {
         let (jobs, notes) = plan(&File { schedules: vec![s], ..File::default() }, &seen, &board(), &HashSet::new(), now, &z);
         assert!(jobs.is_empty());
         assert_eq!(notes, vec![Note::Dropped { fired: vec!["f1".into()] }]);
+    }
+
+    /// A deleted bot's session is marked done once its turn is over, followed to where it moved,
+    /// and let go of once it's archived or gone; one at work finishes its turn first, and one
+    /// being marked done isn't asked for twice.
+    #[test]
+    fn a_deleted_bots_session_is_marked_done_once_its_turn_is_over() {
+        let on = |key: &str, status: Status, archived: bool| Board { lanes: vec![lane("/r", vec![Session { status, archived, ..session(key) }])], ..board() };
+        let runs = Runs { leaving: vec!["k".into()], ..Runs::default() };
+        let left = |b: &Board, busy: &[&str], moved: Option<&str>| {
+            let (mut jobs, mut notes) = (Vec::new(), Vec::new());
+            leaving(b, &runs, &busy.iter().map(|k| k.to_string()).collect(), |_| moved.map(str::to_string), &mut jobs, &mut notes);
+            (jobs, notes)
+        };
+        let leave = |session: &str| Job::Leave { key: "k".into(), session: session.into() };
+        assert_eq!(left(&on("k", Status::Idle, false), &[], None), (vec![leave("k")], vec![]));
+        assert_eq!(left(&on("k", Status::Needs, false), &[], None), (vec![leave("k")], vec![]), "waiting on you, it's done with all the same");
+        assert_eq!(left(&on("k", Status::Working, false), &[], None), (vec![], vec![]), "at work, it finishes its turn first");
+        assert_eq!(left(&on("k", Status::Idle, false), &["k"], None), (vec![], vec![]), "once is enough");
+        let gone = vec![Note::Left { key: "k".into() }];
+        assert_eq!(left(&on("k", Status::Idle, true), &[], None), (vec![], gone.clone()), "archived already");
+        assert_eq!(left(&board(), &[], None), (vec![], gone), "gone from the board");
+        // Moved to another account: the copy is marked done, under the key it was noted by.
+        assert_eq!(left(&on("k2", Status::Idle, false), &[], Some("k2")), (vec![leave("k2")], vec![]));
+        // The scheduler plans it with the rest, and the note lets it go.
+        let (jobs, _) = plan(&File::default(), &runs, &on("k", Status::Idle, false), &HashSet::new(), 0, &Fake::utc());
+        assert_eq!(jobs, vec![leave("k")]);
+        let mut after = runs.clone();
+        apply_with(&mut after, &Note::Left { key: "k".into() }, None);
+        assert!(after.leaving.is_empty());
     }
 
     #[test]

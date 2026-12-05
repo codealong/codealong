@@ -307,12 +307,14 @@ function op(o: BotOp, report: Report, done?: string): void {
   );
 }
 
-/** What deleting a bot does, said as it's asked: its session goes on and its notes are kept, and
+/** What deleting a bot does, said as it's asked: its session, when it has one, is marked done
+ *  once its turn is over (bots/mod.rs `Op::Remove`, runner.rs `leaving`), its notes are kept, and
  *  the schedules that wake it (its watch among them) go with it. */
-export function deleteWords(b: Pick<BotItem, 'triggers'>, schedules: readonly ScheduleItem[] | undefined): string {
+export function deleteWords(b: Pick<BotItem, 'triggers' | 'session'>, schedules: readonly ScheduleItem[] | undefined): string {
   const names = triggersOf(b, schedules).map((s) => `“${s.name}”`);
   const going = names.length === 0 ? '' : ` ${names.length === 1 ? 'The schedule that wakes it' : `The ${names.length} schedules that wake it`}, ${names.join(', ')}, ${names.length === 1 ? 'is' : 'are'} deleted with it.`;
-  return `Its session goes on as one of yours, and its notes stay in its folder.${going}`;
+  const kept = b.session ? 'Its session is marked done once its turn is over, and its notes stay in its folder.' : 'Its notes stay in its folder.';
+  return `${kept}${going}`;
 }
 
 /** Deletes a bot and the schedules that wake it, those you were shown (`deleteWords`, by the same

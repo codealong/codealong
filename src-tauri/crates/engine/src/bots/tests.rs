@@ -447,4 +447,7 @@ fn a_bots_sessions_keep_what_they_kept_watch_over_even_once_the_bot_is_gone() {
     assert!(!after.of.contains_key("b-1"));
     let of = watched_of(&after);
     assert_eq!((of["now"].clone(), of["then"].clone()), (vec![Some("Docs".to_string())], vec![Some("Web".to_string()), None]));
+    // Its session goes with it, to be marked done once its turn is over (runner.rs `leaving`);
+    // the one before it was marked done as "now" took over.
+    assert_eq!(after.leaving, vec!["now".to_string()]);
 }

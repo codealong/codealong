@@ -1,10 +1,11 @@
 // Checks deleting a bot (bots.ts `deleteWords`, `deleteBot`; MainDialogs.tsx `BotDialogHost`): its
-// row's menu has Delete bot…, which asks first, saying its session goes on and its notes stay, and
-// naming the schedules that wake it, which go with it; Cancel deletes nothing, and Delete bot
-// removes it with them, those it named (bots/mod.rs `Op::Remove`, `with_schedules`, `shown`). A bot
-// whose row is its session's has Delete bot… in that menu, after Edit bot…. Bot settings has Delete
-// bot… too, which asks the same in their place: Cancel goes back to them as they were left. Once
-// Delete bot is pressed, neither Cancel nor Escape puts the question away until it's done.
+// row's menu has Delete bot…, which asks first, saying its notes stay (and its session, where it
+// has one, is marked done once its turn is over), and naming the schedules that wake it, which go
+// with it; Cancel deletes nothing, and Delete bot removes it with them, those it named (bots/mod.rs
+// `Op::Remove`, `with_schedules`, `shown`). A bot whose row is its session's has Delete bot… in that
+// menu, after Edit bot…. Bot settings has Delete bot… too, which asks the same in their place:
+// Cancel goes back to them as they were left. Once Delete bot is pressed, neither Cancel nor Escape
+// puts the question away until it's done.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-delete-check.js
 (function () {
   window.__BOTS__ = {};
@@ -31,7 +32,7 @@
     })
     .then(function (dlg) {
       var said = dlg.textContent;
-      check('it says its session and notes stay', /Its session goes on as one of yours, and its notes stay in its folder/.test(said), said);
+      check('it says its notes stay, with no session to mark done', /Its notes stay in its folder/.test(said) && !/marked done/.test(said), said);
       check('and names the schedule that goes with it', /“Monday release prep”, is deleted with it/.test(said), said);
       buttonOf(dlg, 'Cancel').click();
       return until(function () { return !confirmDialog(); }, 3000, 'put away');
@@ -89,6 +90,7 @@
       return until(function () { return all('.ca-dialog').filter(function (d) { return /^Delete Security obligations\?/.test(d.textContent); })[0]; }, 5000, 'asked about Security obligations');
     })
     .then(function (dlg) {
+      check('saying its session is marked done', /Its session is marked done once its turn is over, and its notes stay in its folder/.test(dlg.textContent), dlg.textContent.slice(0, 300));
       check('naming what goes with it', /schedules that wake it/.test(dlg.textContent), dlg.textContent.slice(0, 300));
       done();
     }, stopped);

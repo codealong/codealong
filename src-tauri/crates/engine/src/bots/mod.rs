@@ -290,8 +290,8 @@ pub fn check(bot: &Bot, cfg: &Config) -> std::result::Result<(), String> {
 pub enum Op {
     /// Adds a bot, or replaces the one with its id.
     Save { bot: Bot },
-    /// Removes a bot: its session goes on as one of yours, and its notes are kept in its folder.
-    /// The schedules that wake it go with it when `with_schedules` says so (Bot settings' Delete
+    /// Removes a bot: its session is marked done once its turn is over (`Runs::leaving`), and its
+    /// notes are kept in its folder. The schedules that wake it go with it when `with_schedules` says so (Bot settings' Delete
     /// bot…, `bot remove --with-schedules`); else it isn't removed while any does.
     Remove {
         id: String,
@@ -372,6 +372,11 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
             schedules::change_runs_in(support, |r| {
                 // What its sessions kept watch over stays theirs, the bot gone (`watched_of`).
                 if let Some(Track { thread, watched, was, .. }) = r.of.remove(&bot.id) {
+                    // Its session goes with it, as its earlier ones went once another took over:
+                    // the scheduler marks it done once its turn is over (runner.rs `leaving`).
+                    if let Some(key) = thread.clone().filter(|k| !r.leaving.contains(k)) {
+                        r.leaving.push(key);
+                    }
                     let own = thread.map(|k| (k, watched));
                     for (key, w) in own.into_iter().chain(was.into_iter().map(|p| (p.key, p.watched))).filter(|(_, w)| !w.is_empty()) {
                         r.kept_watched.insert(key, w);
