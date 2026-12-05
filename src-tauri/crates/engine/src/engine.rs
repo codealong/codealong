@@ -674,6 +674,8 @@ struct Engine {
     jev_todos_failed: Option<Instant>,
     /// Jev's reads of sessions, by the moment each was asked about (insights.rs).
     insights: crate::insights::Store,
+    /// Turns that just ended, waiting with what's working for Jev's read of their reply.
+    read_holds: crate::insights::ReadHolds,
     /// Tracks retry backoff, in-flight archive workers, and unpersisted-move flush pacing for
     /// move handovers (`engine/handover.rs`).
     handovers: handover::HandoverTracker,
@@ -800,6 +802,7 @@ impl Engine {
             jev_todos_loaded: false,
             jev_todos_failed: None,
             insights: crate::insights::Store::load(),
+            read_holds: crate::insights::ReadHolds::default(),
             handovers: handover::HandoverTracker::default(),
             emblems: crate::emblems::Store::load(),
         }
@@ -988,7 +991,7 @@ impl Engine {
                 let due = self.last_publish.map(|t| (t + throttle::GIT_PUBLISH_EVERY).saturating_duration_since(now)).unwrap_or_default();
                 wait = wait.min(due.max(Duration::from_millis(10)));
             }
-            for at in [self.git_queue.next_due(), self.drops.next_due()].into_iter().flatten() {
+            for at in [self.git_queue.next_due(), self.drops.next_due(), self.read_holds.next_due()].into_iter().flatten() {
                 wait = wait.min(at.saturating_duration_since(now).max(Duration::from_millis(10)));
             }
             match rx.recv_timeout(wait) {
@@ -1409,6 +1412,9 @@ impl Engine {
                         self.perf.fs(n, t.elapsed(), at);
                     }
                 }
+            }
+            if self.read_holds.on_tick(Instant::now()) {
+                self.mark_dirty("Jev's read took too long");
             }
             if self.landed_at.is_some_and(|t| t.elapsed() >= LANDED_QUIET) {
                 self.landed_at = None;

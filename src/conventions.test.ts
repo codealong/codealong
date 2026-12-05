@@ -1203,7 +1203,7 @@ describe('no function outgrows what one reading can hold', { timeout: 300_000 },
     const allowed: Record<string, number> = {
       'src/App.tsx::App': 220,
       'src/aheadModel.ts::barMoved': 100,
-      'src/aheadModel.ts::sessionAhead': 90,
+      'src/aheadModel.ts::sessionAhead': 80,
       'src/aheadModel.ts::settled': 100,
       'src/canvas/cardActs.ts::cardActsOf': 110,
       'src/canvas/workingSet.ts::actionOf': 80,

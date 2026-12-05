@@ -21,7 +21,7 @@ vi.mock('./api', () => ({
   windowLabel: () => 'test',
 }));
 
-import { answerAhead, barAhead, boardAhead, boardView, CONFIRM_MS, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
+import { answerAhead, barAhead, boardAhead, boardView, CONFIRM_MS, withLabels, heldWords, inRecord, lanesAhead, logoOf, mergeAhead, mergeDoneAhead, recorded, renameAhead, reviewAhead, sendAhead, sentWorthSaying, settled, snoozeAhead, snoozedFrom, snoozeReviewsAhead, steerAhead, unqueueAhead, type Ahead, type View } from './ahead';
 import { readDraft, writeDraft } from './drafts';
 import { bayOf, stuckMidTurn } from './lanes';
 import * as fx from './testing/fixtures';
@@ -104,9 +104,20 @@ describe('lanesAhead', () => {
     const [l] = lanesAhead(lanes, [going]);
     expect([l.sessions[0].status, l.sessions[0].statusSince, l.sessions[0].lastPromptAt]).toEqual(['working', NOW, NOW]);
     expect([l.bay, l.headline, l.detail]).toEqual(['working', '`claude` · Task a', `{for:${NOW}} · Did it`]);
-    // Once the board shows it, or it lapsed, the board has the say.
-    expect(lanesAhead(lanes, [{ ...going, takenAt: NOW + 1 }])).toBe(lanes);
+    // Once the board shows it working, or at a status it came to since, or it lapsed, the board
+    // has the say.
+    expect(lanesAhead([lane([session('a', 'working', { statusSince: NOW + 300 })])], [going])[0].sessions[0].statusSince).toBe(NOW + 300);
+    const asked = [lane([session('a', 'needs', { statusSince: NOW + 900 })])];
+    expect(lanesAhead(asked, [going])).toBe(asked);
     expect(lanesAhead(lanes, [{ ...going, lapsed: true }])).toBe(lanes);
+  });
+
+  it('keeps a session sent a message working while its record has the prompt and its board doesn’t yet', () => {
+    // A reply that asked you something, and the message to it taken in: the conversation, or the
+    // board's time of the prompt, can show that before the board shows the turn it started.
+    const lanes = [lane([session('a', 'needs', { asks: true, statusSince: NOW - 60_000, lastPromptAt: NOW + 200 })])];
+    const [l] = lanesAhead(lanes, [send('a', { doneAt: NOW + 100, takenAt: NOW + 300 })]);
+    expect([l.sessions[0].status, l.sessions[0].asks, l.bay]).toEqual(['working', false, 'working']);
   });
 
   it('shows a session whose call was answered as working, until it waits on another', () => {
@@ -418,6 +429,24 @@ describe('settled', () => {
     expect(settled(taken!, view(NOW, { status: 'working' }), NOW + 7_000)).toBeNull();
   });
 
+  it('keeps a taken message while the board doesn’t show its session working, a while at most', () => {
+    const a = send('a', { doneAt: NOW + 500 });
+    // The record has the prompt; the board still has the reply it answered.
+    const before = view(NOW, { status: 'needs', statusSince: NOW - 60_000, lastPromptAt: NOW + 700 });
+    const taken = recorded(a, NOW + 1_000);
+    expect(settled(a, before, NOW + 1_000)?.takenAt).toBe(NOW + 1_000);
+    expect(settled(taken, before, NOW + 7_000)).toBe(taken);
+    // Then the board shows the turn, or what came after it, and it goes as a taken one does.
+    expect(settled(taken, view(NOW, { status: 'working', statusSince: NOW + 800 }), NOW + 7_000)).toBeNull();
+    expect(settled(taken, view(NOW, { status: 'unread', statusSince: NOW + 6_000 }), NOW + 7_000)).toBeNull();
+    expect(settled(taken, view(NOW, { status: 'working', statusSince: NOW + 800 }), NOW + 3_000)).toBe(taken);
+    // A board that never shows it gives way once the session would have lapsed.
+    expect(settled(taken, before, NOW + 1_000 + CONFIRM_MS + 1)).toBeNull();
+    // One sent into a turn holds nothing: it goes a moment after it's taken.
+    const into = recorded(send('b', { doneAt: NOW + 500 }, true), NOW + 1_000);
+    expect(settled(into, view(NOW, { status: 'needs', statusSince: NOW - 60_000, stalledSince: NOW - 60_000 }), NOW + 7_000)).toBeNull();
+  });
+
   it('takes a turn started after it as its doing, for a session that wasn’t working', () => {
     const a = send('a', { doneAt: NOW + 500 });
     expect(settled(a, view(NOW, { status: 'needs', statusSince: NOW + 900 }), NOW + 1_000)?.takenAt).toBe(NOW + 1_000);
@@ -537,6 +566,10 @@ describe('barAhead', () => {
     ]);
     expect(f.recent).toEqual([]);
     expect(f.logoStatus).toBe('working');
+    // Taken, it stays on Working until the feed shows it at a status it came to since.
+    const taken = send('n', { doneAt: NOW + 100, takenAt: NOW + 300 });
+    expect(barAhead(feed([item('n', 'needs', NOW - 50, { asks: true })]), [taken]).items.map((i) => i.group)).toEqual(['working']);
+    expect(barAhead(feed([item('n', 'needs', NOW + 900, { asks: true })]), [taken]).items.map((i) => i.group)).toEqual(['needs']);
   });
 
   it('moves a session whose call was answered to Working, but not one asked about since', () => {

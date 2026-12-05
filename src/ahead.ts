@@ -24,7 +24,8 @@
 //
 // A message waits for any other on its way to the same session, so they arrive in order. The box
 // clears as you send, the thread shows the message as sending, then sent, until the session's
-// record has it (SessionThread.tsx), and the session shows as working meanwhile. A message that
+// record has it (SessionThread.tsx), and the session shows as working meanwhile, until the board
+// shows it working or on to what came after (aheadModel.ts `holdsWorking`). A message that
 // doesn't go is back in the box with why, with any sent after it. One that its harness holds
 // until the session's turn ends shows as queued for as long as it waits: while the board lists
 // the id its send said it went under (`Session.queued`, the Codex app's queue), or where the
@@ -39,7 +40,7 @@ import { readDraft, restoreDraft } from './drafts';
 import { nameShown } from './harness';
 import { stuckMidTurn } from './lanes';
 import type { Answers, Label, MergeOp, PrItem, QueuedMessage, ResumeIn, Reviewed, Sent, Session, SnoozeWake, Verdict } from './types';
-import { settled, startsTurn, type Ahead, type Change, type View } from './aheadModel';
+import { recorded, settled, startsTurn, type Ahead, type Change, type View } from './aheadModel';
 
 export * from './aheadModel';
 
@@ -134,9 +135,15 @@ export function observe(v: View): void {
   settle();
 }
 
-/** A message the session's record has now: its thread shows it from there. */
+/** A message the session's record has now: its thread shows it from there. It's taken, not gone:
+ *  it holds the session working until the board shows it so (`settled`), as the record can have
+ *  the prompt before the board has the turn. Each window's thread takes it in for itself. */
 export function delivered(id: string): void {
-  drop(id, true);
+  const a = all.find((x) => x.id === id);
+  if (!a || a.takenAt != null) return;
+  const now = Date.now();
+  publish(all.map((x) => (x === a ? recorded(a, now) : x)));
+  settle(now);
 }
 
 /** A message the thread said it can't see reaching the session, put away. */

@@ -1035,7 +1035,9 @@ its prompt back, so the agent never sees it: the panel shows that prompt faint, 
 and puts it back in the box, as Claude Code does in its own. The next message Codealong types into
 that terminal clears Claude Code's copy first (not in Terminal, which can't press a single key).
 A message you send shows faint at the end of the conversation, Sending… and then Sent, until the
-session's record has it. One its harness holds until the turn that's running ends says Queued until
+session's record has it. Its session shows as working in every window from the moment you send it
+until the board shows the turn it started, or where that turn went since, so its row doesn't go
+back to *Needs you* while the record has your message and the board doesn't yet. One its harness holds until the turn that's running ends says Queued until
 this turn ends for as long as it waits: Antigravity's command line queues what's typed while it works
 (its `Queued Messages` setting, Queue by default), and its record has the message only once the turn
 is over. For a session Codealong runs itself over ACP (Claude Code, Codex, OpenCode or Antigravity
@@ -5060,7 +5062,9 @@ Once per turn, Jev reads the end of the last reply, with the latest prompt it an
 first prompt the session was started on, and the command a session runs or waits on. A reply that
 asks you something it waits on (a question, a choice, a go-ahead, or a sign-in only you can do)
 turns *Your turn* into *Needs you*, with the question; one that offers more work ("say if you
-want…") or leaves you next steps to take yourself stays *Your turn*. A busy session quiet on a
+want…") or leaves you next steps to take yourself stays *Your turn*. A turn that just ended stays
+*Working* while Jev reads its reply, three seconds at most, so it goes straight to where the read
+puts it rather than to *Your turn* and then *Needs you*. A busy session quiet on a
 long build stays *Working* instead of *stuck*; a command left running in the background says
 whether it polls for something, runs a job, is a server or watcher left running (no longer
 *Working*, unless something else the agent started in the background still runs beside it, or the
