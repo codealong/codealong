@@ -9,7 +9,7 @@
 // says how tall it is, and the frame takes that height. A new page (new HTML) is a new frame
 // (`pageVersion`, the key its host gives it); new data alone goes to the page as it is.
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { dashPageUrl } from '../../api';
 import { useLatest } from '../../latest';
 import type { DashSection, JsonValue } from '../../types';
@@ -84,7 +84,9 @@ export function CustomBody({ dashboard, s, html, data, now, onAsk }: { dashboard
   const tellNow = useLatest(tell);
   const askNow = useLatest(onAsk);
 
-  useEffect(() => {
+  // Up as the frame is put in the page, which is when its page starts loading and may speak: a
+  // passive effect comes a task later, and on a busy machine what the page said by then is lost.
+  useLayoutEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
       const m = askOf(e.data);
