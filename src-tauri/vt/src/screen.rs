@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use libghostty_vt::color::{Palette, Rgb};
-use libghostty_vt::effect::ClipboardMime;
+use libghostty_vt::effect::{self, ClipboardMime};
 use libghostty_vt::fmt::{Extras, Format, Formatter};
 use libghostty_vt::key::{self, Mods};
 use libghostty_vt::mode::Mode;
@@ -314,9 +314,70 @@ pub struct Noted {
     pub pwd: bool,
 }
 
+/// What the terminal's program asks of it, answered from what the screen shares with it: libghostty
+/// calls these (its effects) from inside `vt_write`, on the terminal's thread. A query whose
+/// effect isn't registered goes unanswered.
+struct Answers {
+    /// Writes the program's answers (a cursor position asked for, the colors) to its pty.
+    write: Box<dyn Fn(&[u8])>,
+    size: Rc<Cell<Size>>,
+    dark: Rc<Cell<bool>>,
+    noted: Rc<RefCell<Noted>>,
+    hold: Rc<Cell<Option<Instant>>>,
+}
+
+impl effect::OnPtyWrite for Answers {
+    fn on_pty_write<'t>(&mut self, _: &'t Terminal<'_>, data: &'t [u8]) {
+        (self.write)(data);
+    }
+}
+
+impl effect::OnSize for Answers {
+    fn on_size(&mut self, _: &Terminal<'_>) -> Option<SizeReportSize> {
+        let s = self.size.get();
+        Some(SizeReportSize { rows: s.rows, columns: s.cols, cell_width: u32::from(s.cell_width), cell_height: u32::from(s.cell_height) })
+    }
+}
+
+impl effect::OnXtversion for Answers {
+    fn on_xtversion<'t>(&mut self, _: &'t Terminal<'_>) -> Option<&'t [u8]> {
+        Some(b"Codealong")
+    }
+}
+
+impl effect::OnColorScheme for Answers {
+    fn on_color_scheme(&mut self, _: &Terminal<'_>) -> Option<ColorScheme> {
+        Some(if self.dark.get() { ColorScheme::Dark } else { ColorScheme::Light })
+    }
+}
+
+impl effect::OnTitleChanged for Answers {
+    fn on_title_changed(&mut self, _: &Terminal<'_>) {
+        self.noted.borrow_mut().title = true;
+    }
+}
+
+impl effect::OnBell for Answers {
+    fn on_bell(&mut self, _: &Terminal<'_>) {
+        self.noted.borrow_mut().bell = true;
+    }
+}
+
+impl effect::OnPwdChanged for Answers {
+    fn on_pwd_changed(&mut self, _: &Terminal<'_>) {
+        self.noted.borrow_mut().pwd = true;
+    }
+}
+
+impl effect::OnRenderHold for Answers {
+    fn on_render_hold(&mut self, _: &Terminal<'_>, held: bool) {
+        self.hold.set(held.then(Instant::now));
+    }
+}
+
 /// One terminal's emulator and what it encodes input with.
 pub struct Screen {
-    term: Terminal<'static, 'static>,
+    term: Terminal<'static>,
     render: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
@@ -380,7 +441,7 @@ impl Screen {
         self.term.encode_snapshot(&mut out).ok().map(|()| out)
     }
 
-    fn around(mut term: Terminal<'static, 'static>, size: Size, option_consumes_alt: bool, write: impl Fn(&[u8]) + 'static) -> libghostty_vt::error::Result<Screen> {
+    fn around(mut term: Terminal<'static>, size: Size, option_consumes_alt: bool, write: impl Fn(&[u8]) + 'static) -> libghostty_vt::error::Result<Screen> {
         let size_cell = Rc::new(Cell::new(size));
         let dark = Rc::new(Cell::new(false));
         let noted = Rc::new(RefCell::new(Noted::default()));
@@ -388,21 +449,17 @@ impl Screen {
         // A snapshot taken partway through a sequence needs the part already read (`snapshot`).
         term.set_continuation_max_bytes(CONTINUATION_BYTES)?;
         term.resize(size.cols, size.rows, u32::from(size.cell_width), u32::from(size.cell_height))?;
-        let (sizes, scheme) = (size_cell.clone(), dark.clone());
-        let (titles, bells, pwds) = (noted.clone(), noted.clone(), noted.clone());
         let hold = Rc::new(Cell::new(None));
-        let holding = hold.clone();
-        term.on_pty_write(move |_, data| write(data))?
-            .on_size(move |_| {
-                let s = sizes.get();
-                Some(SizeReportSize { rows: s.rows, columns: s.cols, cell_width: u32::from(s.cell_width), cell_height: u32::from(s.cell_height) })
-            })?
-            .on_xtversion(|_| Some("Codealong"))?
-            .on_color_scheme(move |_| Some(if scheme.get() { ColorScheme::Dark } else { ColorScheme::Light }))?
-            .on_title_changed(move |_| titles.borrow_mut().title = true)?
-            .on_bell(move |_| bells.borrow_mut().bell = true)?
-            .on_pwd_changed(move |_| pwds.borrow_mut().pwd = true)?
-            .on_render_hold(move |_, held| holding.set(held.then(Instant::now)))?;
+        let answers = Answers { write: Box::new(write), size: size_cell.clone(), dark: dark.clone(), noted: noted.clone(), hold: hold.clone() };
+        term.register_effects(answers)?
+            .with_on_pty_write()?
+            .with_on_size()?
+            .with_on_xtversion()?
+            .with_on_color_scheme()?
+            .with_on_title_changed()?
+            .with_on_bell()?
+            .with_on_pwd_changed()?
+            .with_on_render_hold()?;
         let mut press = PressEvent::new()?;
         press.set_repeat_interval(CLICK_INTERVAL)?;
         Ok(Screen {
@@ -1359,6 +1416,19 @@ mod tests {
         assert_eq!(s.title(), "building");
         s.feed(b"\x07");
         assert!(s.take_noted().bell);
+        s.feed(b"\x1b]7;file:///tmp\x07");
+        assert!(s.take_noted().pwd);
+    }
+
+    /// Each answer is an effect of its own, which goes unanswered unless it's registered.
+    #[test]
+    fn programs_asking_the_terminals_name_and_size_are_told() {
+        let (mut s, written) = screen();
+        s.feed(b"\x1b[>q");
+        s.feed(b"\x1b[18t");
+        let out = String::from_utf8_lossy(&written.lock().unwrap()).into_owned();
+        assert!(out.contains("\x1bP>|Codealong\x1b\\"), "XTVERSION: {out:?}");
+        assert!(out.contains(&format!("\x1b[8;{};{}t", SIZE.rows, SIZE.cols)), "the size in cells: {out:?}");
     }
 
     #[test]
