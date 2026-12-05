@@ -104,9 +104,14 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     let cause = Cause { why: if count == 1 { q.why.first().cloned().unwrap_or_default() } else { format!("{count} messages that waited") }, codealong: q.codealong, ..Cause::default() };
     let sent = prompt::send(&q.messages);
     let support = crate::config::support_dir();
+    // Dropped after a day, and you're told (schedules/mod.rs `dropped_notices`).
+    let mut dropped = false;
     let step = match runner::step(&board, cfg, s, track, &sent, &[], now) {
         Step::Wait { .. } if now - q.at <= DAY_MS => return back(),
-        Step::Wait { key, .. } => Step::Fail { why: format!("{} was busy for a day, so what waited for it was dropped.", runner::title_of(&board, &key)) },
+        Step::Wait { key, .. } => {
+            dropped = true;
+            Step::Fail { why: format!("{} was busy for a day, so what waited for it was dropped.", runner::title_of(&board, &key)) }
+        }
         Step::Start { mut spec } => {
             spec.prompt = start_prompt(&board, cfg, s, track, &q.messages, &support);
             Step::Start { spec }
@@ -121,6 +126,7 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     }
     runner::retire(engine, s, before.as_deref(), &mut rec);
     rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
+    rec.dropped = dropped;
     Some(Done { record: Some(rec), thread: runner::thread_after(s, &went), delivered: true, ..Done::default() })
 }
 
