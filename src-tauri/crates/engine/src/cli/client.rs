@@ -399,6 +399,10 @@ impl Client {
         for lanes in [self.board.as_mut().map(|b| &mut b.lanes), self.elsewhere.as_mut()].into_iter().flatten() {
             keys.extend(crate::boundary::veil_lanes(&cfg, reader.as_ref(), lanes));
         }
+        // And what was sent to a bot of such a group, waiting for its session.
+        if let Some(b) = self.board.as_mut() {
+            crate::bots::veil(&cfg, reader.as_ref(), &mut b.bots);
+        }
         self.veiled = Some(keys);
         Ok(())
     }

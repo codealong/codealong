@@ -546,6 +546,19 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
         .collect()
 }
 
+/// The bots as a reader its account's boundary group keeps out has them (`boundary::reads_for`):
+/// what was sent to each, waiting for its session (`Item::queued`'s messages, which can carry what
+/// a helper inside the group said), cleared; how many wait, and why each came, kept. Nothing
+/// changes for a person's own terminal (no reader).
+pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut [Item]) {
+    let Some(r) = reader else { return };
+    for i in items.iter_mut().filter(|i| !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies)) {
+        if let Some(q) = i.queued.as_mut() {
+            q.messages.clear();
+        }
+    }
+}
+
 /// Each bot's sessions by their keys, as its runs have them: the one it keeps going and those it
 /// had before, for the engine to mark them its own (engine/sessions.rs `with_bots`).
 pub fn sessions(bots: &File, runs: &Runs) -> HashMap<String, crate::model::SessionBot> {

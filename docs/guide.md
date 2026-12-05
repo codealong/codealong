@@ -3685,7 +3685,9 @@ members = [{ account = "claude-work" }]
   in the group. A session outside it gets the session's title, status, worktree, branch, PR and
   todos: `codealong sessions` and `changes` list it without its words, `sessions find` doesn't
   find it by what it said, and `session transcript`, `session pending` and a side question about
-  it are turned down, as they are when another of your Macs asks for them. An orchestrator that may run outside the group (on an account outside it,
+  it are turned down, as they are when another of your Macs asks for them. What was sent to a bot
+  of the group, waiting for its session, is kept in too: `codealong bot list` and `bot show` give
+  an outside session how many wait and why each came, not their words. An orchestrator that may run outside the group (on an account outside it,
   a group that reaches outside it, or Auto) is told what such a session waits on but not its
   words. A member's message to a session outside the group (`codealong session send`) isn't
   sent: the agent is told to ask you, and you can send it from Codealong's windows. Nor does a

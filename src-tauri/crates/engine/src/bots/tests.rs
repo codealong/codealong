@@ -372,3 +372,30 @@ fn the_windows_have_each_bot_with_its_sessions_triggers_and_what_waits() {
     assert!(item.next_at.is_some_and(|at| at > now));
     assert!(item.notes.ends_with("b-1/notes.md"), "{}", item.notes);
 }
+
+/// What was sent to a bot of a boundary group, waiting for its session, is cut for a reader the
+/// group keeps out: how many wait, and why each came, stay.
+#[test]
+fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
+    use crate::config::{GroupMemberCfg, RoutingGroupCfg};
+    let mut cfg = Config::default();
+    let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+    cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude-work")], boundary: true, ..RoutingGroupCfg::default() }];
+    let queued = schedules::Queued { at: 1, why: vec!["Its helpers".into()], messages: vec!["The key is in vault/prod.".into()], ..schedules::Queued::default() };
+    let item = |account: &str| Item { bot: Bot { id: "b-1".into(), account: account.into(), ..Bot::default() }, waiting: 1, queued: Some(queued.clone()), ..Item::default() };
+    let outside = crate::boundary::Reader { account: "claude".into(), qualifies: true };
+    let inside = crate::boundary::Reader { account: "claude-work".into(), qualifies: true };
+    let mut items = vec![item("authorized"), item("claude-work"), item("claude")];
+    veil(&cfg, Some(&outside), &mut items);
+    for i in &items[..2] {
+        let q = i.queued.as_ref().unwrap();
+        assert!(q.messages.is_empty() && q.why == ["Its helpers"] && i.waiting == 1, "{q:?}");
+    }
+    assert_eq!(items[2].queued.as_ref().unwrap().messages.len(), 1, "a bot outside every boundary keeps its");
+    let mut items = vec![item("authorized")];
+    veil(&cfg, Some(&inside), &mut items);
+    assert_eq!(items[0].queued.as_ref().unwrap().messages.len(), 1, "a reader inside reads it");
+    veil(&cfg, None, &mut items);
+    assert_eq!(items[0].queued.as_ref().unwrap().messages.len(), 1, "your own terminal reads it");
+}
+

@@ -251,12 +251,16 @@ fn no_bot(name: &str) -> anyhow::Error {
     anyhow!("There's no bot named {}. `codealong bot list` lists them.", name.trim())
 }
 
-/// The bots as the windows have them, worked out here from the files and the board.
+/// The bots as the windows have them, worked out here from the files and the board, what was sent
+/// to one cut for a session its boundary group keeps out (`bots::veil`).
 pub(super) fn bot_items(c: &mut Client) -> Result<Vec<bots::Item>> {
     let (file, schedules, runs) = (bots::load()?, schedules::load()?, schedules::load_runs()?);
     let cfg = c.cfg()?.clone();
+    let reader = c.reader()?;
     let board = c.board()?;
-    Ok(bots::items(&file, &schedules, &runs, board, &cfg, now_ms(), &Local))
+    let mut items = bots::items(&file, &schedules, &runs, board, &cfg, now_ms(), &Local);
+    bots::veil(&cfg, reader.as_ref(), &mut items);
+    Ok(items)
 }
 
 fn find_item<'a>(items: &'a [bots::Item], name: &str) -> Result<&'a bots::Item> {
