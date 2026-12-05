@@ -18,7 +18,8 @@
 //! - `engine/reposcan.rs`: the repo scan: checkouts and their worktrees as seeds for lanes,
 //!   and the reads macOS may hold.
 //! - `engine/gitruns.rs`: git in the worktrees: the workers, the queue, what comes back.
-//! - `engine/reload.rs`: what a change to config.toml has read again (`Reload`).
+//! - `engine/reload.rs`: what a change to config.toml has read again (`Reload`), and an
+//!   account's folder as it appears.
 //! - `engine/watch.rs`: the file watcher, and what a batch of changed paths calls for
 //!   (`apply_fs`).
 //! - `engine/records.rs`: what sessions' records show besides the sessions: who worked in a
@@ -1603,10 +1604,7 @@ impl Engine {
                 let _ = tx.send(Msg::ShownUnlocked(why, looked.deferred));
             });
         }
-        // A new account's folder appears when it first signs in; start reading it.
-        if self.missing_homes.iter().any(|p| p.exists()) {
-            self.reload();
-        }
+        self.read_homes_that_appeared();
         // Reads still out after a while are said on the board (held_warning).
         if !self.reads.out_for(HELD_WARN_AFTER).is_empty() {
             self.mark_dirty("reads held");
