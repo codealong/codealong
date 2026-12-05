@@ -9,7 +9,7 @@
 //! (`sample_handover`), that one with the log off too. Off, nothing here costs more than an atomic
 //! load. The log is cut as it passes `CUT_AT` (`keep_bounded`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -473,14 +473,14 @@ pub struct Counters {
 }
 
 impl Counters {
-    /// A file-watcher batch: how many paths, how long they took, and for a big or a small one
-    /// where they were (`batch_at`).
-    pub fn fs(&mut self, paths: usize, took: Duration, at: Option<String>) {
+    /// A file-watcher batch: how many paths, how long they took, and where they were
+    /// (`batch_at`) for a big or a small one, or one that was slow (`SLOW_BATCH`).
+    pub fn fs(&mut self, paths: usize, took: Duration, at: Option<BatchAt>) {
         self.fs_batches += 1;
         self.fs_paths += paths as u32;
         self.fs_ms += took.as_millis();
         if took >= LAG_FLOOR {
-            let at = at.unwrap_or_default();
+            let at = at.as_ref().map_or("", |a| a.said(took));
             log(&format!("fs batch: {paths} paths, {} ms{at}", took.as_millis()));
         }
     }
@@ -586,23 +586,56 @@ const BIG_BATCH: usize = 1000;
 /// nothing said which.
 const FEW_PATHS: usize = 3;
 
-/// Where a batch of changed paths was, for its line in the log when it's slow (said only then):
-/// a small batch's paths by name, and for a big one the folders most of them were in (three
-/// levels under the home folder, four elsewhere), with counts: what a build or an install was
-/// writing to.
-pub fn batch_at(paths: &[PathBuf]) -> Option<String> {
+/// A batch this slow names its paths however many it had (up to `NAMED` of them): on
+/// 2026-12-04 batches of 9 to 11 paths held the engine's thread 4 to 6 s at a load of 9 to 21,
+/// and nothing said which.
+const SLOW_BATCH: Duration = Duration::from_secs(1);
+
+/// How many of a batch's paths are said by name, the rest counted.
+const NAMED: usize = 5;
+
+/// Where a batch of changed paths was, for its line in the log when it's slow (`Counters::fs`).
+pub struct BatchAt {
+    /// What the line says of it.
+    at: String,
+    /// Said however long the batch took, not only when it took `SLOW_BATCH`.
+    always: bool,
+}
+
+impl BatchAt {
+    /// What a batch's line says of where it was, when it took `took`.
+    fn said(&self, took: Duration) -> &str {
+        if self.always || took >= SLOW_BATCH {
+            &self.at
+        } else {
+            ""
+        }
+    }
+}
+
+/// Where a batch of changed paths was: its paths by name (the first `NAMED` different ones,
+/// and how many more), said for a small batch and for one that was slow, and for a big one the
+/// folders most of them were in (three levels under the home folder, four elsewhere), with
+/// counts: what a build or an install was writing to.
+pub fn batch_at(paths: &[PathBuf]) -> Option<BatchAt> {
     if !enabled() {
         return None;
     }
-    batch_at_in(paths, &home())
+    Some(batch_at_in(paths, &home()))
 }
 
-fn batch_at_in(paths: &[PathBuf], home: &std::path::Path) -> Option<String> {
-    if paths.len() <= FEW_PATHS {
-        let named: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-        return Some(format!(", in {}", named.join(", ")));
+fn batch_at_in(paths: &[PathBuf], home: &std::path::Path) -> BatchAt {
+    if paths.len() >= BIG_BATCH {
+        return BatchAt { at: format!(", most in {}", busiest_in(paths, home)), always: true };
     }
-    (paths.len() >= BIG_BATCH).then(|| format!(", most in {}", busiest_in(paths, home)))
+    let mut seen = HashSet::new();
+    let different: Vec<&PathBuf> = paths.iter().filter(|p| seen.insert(*p)).collect();
+    let named: Vec<String> = different.iter().take(NAMED).map(|p| p.display().to_string()).collect();
+    let more = match different.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    BatchAt { at: format!(", in {}{more}", named.join(", ")), always: paths.len() <= FEW_PATHS }
 }
 
 fn busiest_in(paths: &[PathBuf], home: &std::path::Path) -> String {
@@ -850,16 +883,22 @@ Total number in stack (recursive counted multiple, when >=5):
         let (modules, out, src) = (home.join("code").join("app").join("node_modules"), std::path::Path::new("/private/tmp/build/out").components().collect::<PathBuf>(), home.join("code").join("app").join("src"));
         assert_eq!(busiest_in(&paths, home), format!("{} (5), {} (2), {} (1)", modules.display(), out.display(), src.display()));
         let big: Vec<PathBuf> = (0..BIG_BATCH).map(|i| home.join(format!("code/app/node_modules/pkg{i}/index.js"))).collect();
-        assert_eq!(batch_at_in(&big, home), Some(format!(", most in {} ({BIG_BATCH})", modules.display())));
+        assert_eq!(batch_at_in(&big, home).said(Duration::ZERO), format!(", most in {} ({BIG_BATCH})", modules.display()));
     }
 
     #[test]
-    fn a_small_batch_names_its_paths_and_one_in_between_says_nothing() {
+    fn a_small_batch_names_its_paths_and_one_in_between_only_when_slow() {
         let home = std::path::Path::new("/Users/me");
         let (usage, state) = (home.join(".claude/usage.json"), home.join("Library/Codealong/state.json"));
-        assert_eq!(batch_at_in(&[usage.clone(), state.clone()], home), Some(format!(", in {}, {}", usage.display(), state.display())));
+        let quick = LAG_FLOOR;
+        assert_eq!(batch_at_in(&[usage.clone(), state.clone()], home).said(quick), format!(", in {}, {}", usage.display(), state.display()));
+        // The same file twice in a batch is named once.
+        assert_eq!(batch_at_in(&[state.clone(), state.clone()], home).said(quick), format!(", in {}", state.display()));
         let some: Vec<PathBuf> = (0..50).map(|i| home.join(format!("code/app/src/f{i}.ts"))).collect();
-        assert_eq!(batch_at_in(&some, home), None);
+        let some_at = batch_at_in(&some, home);
+        assert_eq!(some_at.said(quick), "");
+        let first: Vec<String> = some[..NAMED].iter().map(|p| p.display().to_string()).collect();
+        assert_eq!(some_at.said(SLOW_BATCH), format!(", in {} and {} more", first.join(", "), 50 - NAMED));
     }
 
     /// What holds the main thread past the moment it counts as stuck, in `a_probe_that_waited_on_a_menu_is_told_from_a_stuck_main_thread`.

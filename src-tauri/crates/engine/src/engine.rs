@@ -18,6 +18,8 @@
 //! - `engine/reposcan.rs`: the repo scan: checkouts and their worktrees as seeds for lanes,
 //!   and the reads macOS may hold.
 //! - `engine/gitruns.rs`: git in the worktrees: the workers, the queue, what comes back.
+//! - `engine/reload.rs`: what a change to config.toml has read again (`Reload`), and an
+//!   account's folder as it appears.
 //! - `engine/watch.rs`: the file watcher, and what a batch of changed paths calls for
 //!   (`apply_fs`).
 //! - `engine/records.rs`: what sessions' records show besides the sessions: who worked in a
@@ -434,6 +436,7 @@ mod polls;
 mod publish;
 mod readers;
 mod records;
+mod reload;
 mod reposcan;
 mod seen;
 mod sessions;
@@ -441,6 +444,7 @@ mod todofile;
 mod trouble;
 mod watch;
 use gitruns::*;
+use reload::Reload;
 pub use handle::*;
 pub use open::*;
 pub use pass::*;
@@ -488,7 +492,7 @@ struct Engine {
     got_going: bool,
     /// config.toml as read is applied whole, with everything that hangs off the settings read
     /// again where it needed to be: false from when `load_config` starts until what called it
-    /// is done (`full_scan`, `reload`, `read_all_again`), and so after a fall partway through,
+    /// is done (`full_scan`, `reload`, `read_again`), and so after a fall partway through,
     /// when what's applied is neither the old settings nor the new.
     config_settled: bool,
     seen: SeenState,
@@ -855,9 +859,10 @@ impl Engine {
         self.config_settled = true;
     }
 
-    /// Everything that depends on config.toml, read again. When nothing but the theme, the
-    /// shortcuts or the accounts' order changed, a new board is enough: reading everything again
-    /// also asks for Claude usage, and the usage endpoint turns away calls that come often.
+    /// What depends on config.toml, read again as far as the change calls for (`Reload::of`):
+    /// when only what's shown changed, a new board is enough, and only a change to which accounts
+    /// are read scans the sessions again. Reading usage again for nothing would also ask Claude's
+    /// usage endpoint, which turns away calls that come often.
     fn reload(&mut self) {
         self.reload_with(false);
     }
@@ -869,48 +874,34 @@ impl Engine {
         if self.remember_accounts() || migrated {
             self.save_state();
         }
-        let mut rest = self.cfg.clone();
-        rest.appearance = before.appearance.clone();
-        rest.shortcuts = before.shortcuts.clone();
-        rest.debug = before.debug.clone();
-        // Accounts put in another order (the usage bar's chips, dragged) are the same accounts:
-        // the board lists them in the new order, and nothing needs reading again.
-        if config::same_accounts(&rest.accounts, &before.accounts) {
-            rest.accounts = before.accounts.clone();
+        match Reload::of(&before, &self.cfg, &crate::util::home()) {
+            Reload::Board => {
+                self.mark_dirty("config");
+                self.config_settled = true;
+            }
+            again => self.read_again(again, sync, false),
         }
-        // The apps are read as the board is composed; nothing to rescan for them either, nor for
-        // which PRs nudge by default.
-        rest.apps = before.apps.clone();
-        rest.pull_requests = before.pull_requests.clone();
-        // Flag protection changes scheduling and delivery, not how any record is read.
-        rest.sessions.block_flagged_sessions = before.sessions.block_flagged_sessions;
-        // Sounds are read as each one plays (sounds.rs).
-        rest.sounds = before.sounds.clone();
-        // Voice is read as a key goes down and as a listening is looked at (dictation.rs,
-        // listen.rs), and the experiments only show and hide what's there.
-        rest.voice = before.voice.clone();
-        rest.experimental = before.experimental.clone();
-        if rest == before {
-            self.mark_dirty("config");
-            self.config_settled = true;
-            return;
-        }
-        self.read_all_again(sync, false);
     }
 
-    /// Everything that hangs off the settings, read again: the sessions and their records, the
-    /// repos, git, GitHub, usage, and what's watched.
-    fn read_all_again(&mut self, sync: bool, visitors_again: bool) {
-        self.scan_sessions();
-        // The readers read their records' ends again, the lines before passed over: every record
-        // is read whole again, off the engine's thread, an account's added since among them.
-        self.scan_pr_marks(false);
-        self.usage.retain(|name, _| self.cfg.accounts.iter().any(|a| &a.name == name));
-        self.usage_inflight = false;
-        self.training.keep_only(&self.cfg.accounts);
-        self.resets.keep_only(&self.cfg.accounts);
-        self.mcp.keep_only(&self.cfg.accounts);
-        self.fetch_usage();
+    /// What hangs off the settings, read again as far as `again` says: the sessions and their
+    /// records, what's kept of each account and its usage, and the repos, git, GitHub and what's
+    /// watched.
+    fn read_again(&mut self, again: Reload, sync: bool, visitors_again: bool) {
+        if again >= Reload::Sessions {
+            self.scan_sessions();
+            // The readers read their records' ends again, the lines before passed over: every
+            // record is read whole again, off the engine's thread, an account's added since among
+            // them.
+            self.scan_pr_marks(false);
+        }
+        if again >= Reload::Accounts {
+            self.usage.retain(|name, _| self.cfg.accounts.iter().any(|a| &a.name == name));
+            self.usage_inflight = false;
+            self.training.keep_only(&self.cfg.accounts);
+            self.resets.keep_only(&self.cfg.accounts);
+            self.mcp.keep_only(&self.cfg.accounts);
+            self.fetch_usage();
+        }
         if sync {
             self.load_repos();
             self.queue_git_all();
@@ -949,7 +940,7 @@ impl Engine {
             if self.remember_accounts() {
                 self.save_state();
             }
-            self.read_all_again(false, true);
+            self.read_again(Reload::Sessions, false, true);
         } else {
             if !scanned {
                 self.scan_sessions();
@@ -1613,10 +1604,7 @@ impl Engine {
                 let _ = tx.send(Msg::ShownUnlocked(why, looked.deferred));
             });
         }
-        // A new account's folder appears when it first signs in; start reading it.
-        if self.missing_homes.iter().any(|p| p.exists()) {
-            self.reload();
-        }
+        self.read_homes_that_appeared();
         // Reads still out after a while are said on the board (held_warning).
         if !self.reads.out_for(HELD_WARN_AFTER).is_empty() {
             self.mark_dirty("reads held");
