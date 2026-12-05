@@ -3,7 +3,8 @@
 // naming the schedules that wake it, which go with it; Cancel deletes nothing, and Delete bot
 // removes it with them, those it named (bots/mod.rs `Op::Remove`, `with_schedules`, `shown`). A bot
 // whose row is its session's has Delete bot… in that menu, after Edit bot…. Bot settings has Delete
-// bot… too, which asks the same in their place: Cancel goes back to them as they were left.
+// bot… too, which asks the same in their place: Cancel goes back to them as they were left. Once
+// Delete bot is pressed, neither Cancel nor Escape puts the question away until it's done.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-delete-check.js
 (function () {
   window.__BOTS__ = {};
@@ -62,8 +63,17 @@
       return until(confirmDialog, 5000, 'asked again');
     })
     .then(function (dlg) {
+      window.__BOT_OP_DELAY__ = 1000;
       buttonOf(dlg, 'Delete bot').click();
-      return until(function () { return removes().length === 1 && !confirmDialog(); }, 5000, 'deleted');
+      return wait(150).then(function () {
+        check('while it deletes, Cancel waits', buttonOf(dlg, 'Cancel').disabled);
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return wait(150);
+      }).then(function () {
+        check('and Escape doesn’t put it away', !!confirmDialog());
+        window.__BOT_OP_DELAY__ = 0;
+        return until(function () { return removes().length === 1 && !confirmDialog(); }, 5000, 'deleted');
+      });
     })
     .then(function () {
       var r = removes()[0];

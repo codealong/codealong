@@ -33,6 +33,7 @@
     input.dispatchEvent(new Event('input', { bubbles: true }));
   };
   var nameField = function () { return q('input.ca-botdlg-name', dialog()); };
+  var pickedHere = '';
   say('bot face check: waiting for Sessions');
   until(function () { return rowOf('claude:claude:api-openapi'); }, 20000, 'the bot’s session’s row')
     .then(function (row) {
@@ -117,6 +118,13 @@
       }).then(function () {
         check('which says who draws it, and as what', /draws a robot from its name and standing prompt/.test(said()), said());
         check('and what it wears until then', /Until then its sessions wear 🚀/.test(said()), said());
+        // Back on Picture, the one drawing is there to pick, unpicked; picked, it's saved with it.
+        var only = all('.ca-facepick-pics [role="option"]', picker());
+        check('the one drawn shows to pick, not picked', only.length === 1 && only[0].getAttribute('aria-selected') === 'false', only.map(function (o) { return o.getAttribute('aria-label') + ':' + o.getAttribute('aria-selected'); }).join(' '));
+        only[0].click();
+        return until(function () { return /\.png/.test(shows()); }, 3000, 'it picked');
+      }).then(function () {
+        pickedHere = shows();
         tile().click();
         all('[role="tab"]', dialog()).filter(function (t) { return /Its work/.test(t.textContent); })[0].click();
         return until(function () { return buttonOf(dialog(), 'Pause its schedules'); }, 3000, 'Pause its schedules under Woken by');
@@ -132,7 +140,9 @@
     })
     .then(function () {
       var bot = saves()[1];
+      var face = sent('bot_op')[1].face;
       check('saved with its face drawn, and paused', bot.id === 'b-rel' && typeof bot.drawn === 'number' && bot.emoji === '🚀' && bot.paused === true, JSON.stringify({ id: bot.id, drawn: bot.drawn, emoji: bot.emoji, paused: bot.paused }));
+      check('wearing the one drawn while it was Emoji, picked after', !!face && pickedHere.indexOf(face.picture) >= 0, JSON.stringify({ face: face, shown: pickedHere }));
       q('.ca-listbar-newbot').click();
       return until(dialog, 5000, 'a new bot’s settings');
     })

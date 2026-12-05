@@ -272,7 +272,8 @@ function PicturePane({ draft, face }: { draft: Bot; face: BotFace }) {
           {face.drawError && <p className="ca-form-error">{face.drawError}</p>}
         </div>
       </div>
-      {pictures.length > 1 && (
+      {/* Any drawn here shows to pick, the one it would wear among them or not. */}
+      {face.drawings.length > 0 && (
         <div className="ca-facepick-grid ca-facepick-pics" role="listbox" aria-label="Pictures drawn for it">
           {pictures.map((p) => (
             <button
