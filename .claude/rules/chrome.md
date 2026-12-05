@@ -12,7 +12,7 @@ paths:
 What Google Chrome and the Claude in Chrome extension keep and answer, as chrome.rs and
 chrometabs.rs read them, moved from CLAUDE.md's Harness facts: Chrome 154 (Chromium's source and
 this Mac, 2026-09-29) and Claude in Chrome 1.0.97, `fcoeoabgfenejglbffodgkkbkcdhcgfn`
-(2026-09-30). Paths are under `src-tauri/src/`.
+(2026-09-30). Paths are under `src-tauri/crates/engine/src/`.
 
 ## Google Chrome
 
@@ -46,6 +46,20 @@ this Mac, 2026-09-29) and Claude in Chrome 1.0.97, `fcoeoabgfenejglbffodgkkbkcdh
 - The extension's storage (LevelDB: `bridgeDeviceId`, `tabGroups`, how soon a gone group's
   record is dropped): `chrometabs.rs` (module header). Not said there: it keeps `displayName`
   too, and rewrites `tabGroups` whole on each change.
+- Claude Code keeps the Claude in Chrome device it talks to as `chromeExtension.pairedDeviceId`
+  (and `pairedDeviceName`) in the account's state file (`claude/trust.rs` `state_file`);
+  Codealong pairs an account whose `chrome_profile` has the extension signed in with that
+  profile's `bridgeDeviceId` (`chrometabs.rs` `profile_bridge_device_in`, 2026-12-03/04).
+- A profile is open when `Local State`'s `profile.last_active_profiles` lists it and its LevelDB
+  `LOCK` is held. The plugin's `PreToolUse` hook for `mcp__claude-in-chrome__*` runs `codealong
+  session hook chrome-ready`, which opens a closed one with `open -g -n` and waits for the lock
+  (`chrometabs.rs` `ensure_chrome_profile_for_home`); a Chrome already running may still bring
+  the window forward.
+- Whether an account's agents can drive Chrome, as its card's Chrome line says: Claude in
+  Chrome's extension and native host (`claude/mod.rs`), Chrome's remote debugging (`chrome.rs`
+  `RemoteDebugging`), Codex's routes, chrome-devtools-mcp, Playwright MCP or the ChatGPT
+  extension with its native host (`codex/mcp.rs`), and Antigravity's `mcp_config.json`
+  (`antigravity/mod.rs` `mcp_config_file`).
 
 ## Chrome DevTools MCP
 

@@ -19,7 +19,7 @@ them, moved from CLAUDE.md's Harness facts: Ghostty 1.3 (its AppleScript diction
 source), iTerm2 3.7.3 and Terminal 2.15 on macOS 26.6 (their dictionaries and a program
 recording its input, 2026-09-29), and launch.rs's starts in iTerm2 and Terminal (checked
 2026-09-29). Rex is in `rex.md`, and a new terminal's module is added to the `paths` of the file
-its facts go in. Paths are under `src-tauri/src/`.
+its facts go in. Paths are under `src-tauri/crates/engine/src/`.
 
 ## Ghostty
 
@@ -156,7 +156,7 @@ its facts go in. Paths are under `src-tauri/src/`.
 ## Codealong's own terminals
 
 `[apps] terminal = "codealong"`: `launch/codealong.rs`, over the terminals the server holds
-(`terminals.rs`, `src-tauri/vt/`; `.claude/rules/libghostty.md` for the emulator).
+(`src-tauri/crates/terminals/`, `src-tauri/vt/`; `.claude/rules/libghostty.md` for the emulator).
 
 - A session's process is known to run in one by its terminal device (`Glance::tty`, `ttyname_r` of
   the terminal's other side as it opens), not by the processes above it, which are the server's

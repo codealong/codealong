@@ -9,7 +9,7 @@ paths:
 
 What the Agent Client Protocol (schema v1) and its adapters take and do, for the sessions
 Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially checked on
-2026-09-27, with `claude-agent-acp` 0.114.0 re-checked on 2026-12-02. Paths are under `src-tauri/src/`.
+2026-09-27, with `claude-agent-acp` 0.114.0 re-checked on 2026-12-02. Paths are under `src-tauri/crates/engine/src/`.
 
 - The protocol as Codealong speaks it: `initialize` (no `fs` or `terminal` offered),
   `session/new`, `session/prompt` and its `stopReason`, `session/cancel`, `session/resume` or
@@ -132,7 +132,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   depends on, with `CODEX_HOME` (`codex/mod.rs`, `acp_command`). It asks for 0.156.1, which
   OpenAI's server doesn't offer GPT-6.2-Astra or -Sol to ("not supported when using Codex with a
   ChatGPT account"), so the adapters' package.json overrides it to 0.169.0, which 1.13.1 runs
-  (`acp.rs` `OVERRIDES`, 2026-11-17). A model Codex's own terminal offers and a session in
+  (`acp/install.rs` `OVERRIDES`, 2026-11-17). A model Codex's own terminal offers and a session in
   Codealong refuses that way wants a newer override. `CODEX_PATH` would run another Codex
   instead, which Codealong doesn't set. The session id is the thread id, and the
   rollout is an ordinary one with `originator: "codealong"`. The board gives such a session no
@@ -154,7 +154,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   turn starts a new turn rather than steering.
 - `opencode acp` (built in) is a client of OpenCode's service; its ids are the `ses_…` rows.
   Where it's installed and the PATH it gets: `acp.rs` (`adapter_path`).
-- `agy acp` (built in, checked on `agy` 1.5.14–1.5.15, 2026-11-22/23; `antigravity.rs`
+- `agy acp` (built in, checked on `agy` 1.5.14–1.5.15, 2026-11-22/23; `antigravity/mod.rs`
   `acp_command`, with `--process-per-session` to isolate workspace roots/rules/hooks per session
   and `--log-file` in Codealong's logs folder) runs Antigravity sessions without a presence lock,
   writing the usual `antigravity-cli` records (`conversation_summaries.db`, `conversations/<id>.db`,
@@ -187,7 +187,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   differ, an idle adapter restarts at once; one with any open turn, pending permission/form, or
   queued work is kept until every hosted session on that account is idle, preserving its original
   stamp/capabilities across further hand-overs too, and then retired cleanly so the next use
-  starts the updated package (`acp/handover.rs` `take_over`, `acp.rs` `retire_if_stale`).
+  starts the updated package (`acp/handover.rs` `take_over` and `retire_if_stale`).
 - Each adapter leads a process group of its own with a watcher in it (`os/procs/lifeline.rs`)
   that ends the group, SIGTERM then SIGKILL five seconds later, when the server goes without
   handing the adapter over, a crash or SIGKILL included: what the adapter started (its `claude`
@@ -203,7 +203,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   `failed to record rollout items: thread … not found` (2026-10-12: a Codex review cut off by a
   relaunch, its `turn_aborted` 1.5 s before the next app's start). So the record can't tell that
   from a Stop: hosted.json notes each turn while it runs, and one still noted at launch was cut off
-  (`acp.rs` `note_turn`, `Hosted::cut_off`, `overlay`). claude-agent-acp 0.81.2's `claude`
+  (`acp/remember.rs` `note_turn`, `Hosted::cut_off`, `overlay`). claude-agent-acp 0.81.2's `claude`
   (2.1.280) ends the call it was making with the result "The user doesn't want to proceed with
   this tool use. The tool use was rejected…" and then "[Request interrupted by user for tool
   use]", as if you had said no (2026-10-15: three relaunches cut one session off, each about 5 s

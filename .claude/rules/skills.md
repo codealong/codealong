@@ -16,7 +16,7 @@ Where each harness reads skills (one folder in the Agent Skills layout, `SKILL.m
 and `description`, optional `references/`, read by all five harnesses), how a prompt runs one
 by name, and how `claude plugin` installs Codealong's plugin, moved from CLAUDE.md's Harness
 facts (from the harnesses' docs, 2026-09-24, and their code and runs on this Mac). Paths are
-under `src-tauri/src/` unless they start with `plugin/`.
+under `src-tauri/crates/engine/src/` unless they start with `plugin/`.
 
 - Each harness's personal skills folder: its adapter's `skills_dir` (`claude/mod.rs`,
   `codex/mod.rs`, `opencode/mod.rs`, `antigravity/mod.rs`, `cursor/mod.rs`). Why the skill is copied rather than linked:

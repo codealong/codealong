@@ -16,7 +16,7 @@ Claude Code does with it: its input box, the socket every live session listens o
 sessions' messages and the ones it holds, the background service's socket, what waits in its
 queue, and `/model` and `/effort`. Found by reading its code and testing on this Mac; read it
 before changing a send (`send.rs`) or one of Claude Code's own ways in (`claude/routes.rs`).
-Paths are under `src-tauri/src/`.
+Paths are under `src-tauri/crates/engine/src/`.
 
 - Clearing the input box from outside (2.1.285, in tmux): Ctrl+C clears it, a key and a paste
   arriving together are one paste: `launch.rs` (`terminal_type_session`). In an empty box Ctrl+C

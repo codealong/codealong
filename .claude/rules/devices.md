@@ -14,7 +14,7 @@ net.rs use them, and how devices are tested, moved from CLAUDE.md. Paths are und
 `src-tauri/`.
 
 - Where the `tailscale` command is, and what `status --json` and `whois --json <ip>` answer:
-  `src/tailnet.rs` (`cli`, `parse_status`, `parse_whois`). `whois` answers for this device's
+  `crates/engine/src/tailnet.rs` (`cli`, `parse_status`, `parse_whois`). `whois` answers for this device's
   own address too.
 - A TCP listener binds to this device's 100.x address without asking anything. A stream
   accepted from a listener that doesn't block doesn't block either: `peer/src/wire.rs`
@@ -38,4 +38,4 @@ net.rs use them, and how devices are tested, moved from CLAUDE.md. Paths are und
   tailnet_here -- --ignored --nocapture` reads this device's tailnet and listens on it.
 - Sends from another device to real sessions are fine to test, with remote control on.
   `CODEALONG_DEVICE_KEY=<hex>` gives a second copy of the app a device key of its own
-  (`src/devicekey.rs`).
+  (`crates/engine/src/devicekey.rs`).

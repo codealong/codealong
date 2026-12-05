@@ -13,7 +13,7 @@ What Claude Code's command line takes to start, resume, copy and move a session,
 or as a background job (`--bg`), the folders an account trusts first, and what it records of
 where a session came from. Found by reading its code and testing on this Mac; read it before
 changing a start (`start.rs`, `claude/start.rs`) or what's noted of one (`origins.rs`). Paths are
-under `src-tauri/src/`.
+under `src-tauri/crates/engine/src/`.
 
 - A background job's record, `<home>/jobs/<job>/state.json` (`sessionId`, `state`, `intent`,
   `name`…), kept after the job ends, and the `forkParentSessionId` a copy names:
