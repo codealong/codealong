@@ -1,6 +1,7 @@
 // Quick confirmation modal when moving or handing off a session to another account or provider:
 // picking any model under another account in the account selector (SessionAgent.tsx), or clicking
-// Move… in a header banner (SessionHeader.tsx), opens `MoveDialog` to briefly explain that the
+// Move… on the card above the reply box that says why a turn stopped (SessionBlocker.tsx), opens
+// `MoveDialog` to briefly explain that the
 // session is moving across accounts and how that works (lossless native copy vs. handoff brief +
 // full transcript file), with a Keep original open toggle and ⏎ to confirm.
 
@@ -15,7 +16,7 @@ import { Button, CheckBox, Dialog, Seg } from './primitives';
 interface MoveDialogProps {
   session: Session;
   moves: AccountMoves;
-  /** The account picked from the account selector, or null when opened from Move… in a header banner. */
+  /** The account picked from the account selector, or null when opened from Move… on the card above the reply box. */
   to: string | null;
   /** Model picked under `to` in the account selector, if any. */
   model?: string | null;

@@ -10,8 +10,9 @@
 //!   was, the newest change winning wherever it was made. One removed, or made one machine's
 //!   again, is listed as gone with when, and every copy from before then goes.
 //! - For one that runs on one of them, each works out by itself which one runs it (`line`): of the
-//!   machines that are around (shared.rs) and can run it, the one it prefers, then first choices
-//!   before backups (`[devices] automations`), then by key. The first in line runs its times, looks
+//!   machines that are around (shared.rs), can run it and aren't set to Never, one that isn't
+//!   strained before one that is, so a busy machine isn't handed more, then the one it prefers,
+//!   then first choices before backups (`[devices] automations`), then the calmer, then by key. The first in line runs its times, looks
 //!   with its watch and runs for what happens on its board; a time another machine took isn't run
 //!   again, and one the first in line doesn't take within `TAKE_OVER_MS` goes to the next. A machine
 //!   that was asleep waits `SETTLE_MS` for the others' feeds before it catches up on a time, so it
