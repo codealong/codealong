@@ -2475,6 +2475,8 @@ mod tests {
     fn reviews_of_your_own_prs_are_a_table_of_their_own_under_reviews() {
         let none = toml::from_str::<Config>("").unwrap().reviews.own;
         assert_eq!(none, OwnReviewsCfg::default());
+        // Three automatic rounds a PR, and three handbacks in a row to one session.
+        assert_eq!(none.max_rounds, 3);
         // Each review goes back to the PR's session unless that's turned off, and drafts wait.
         assert!(none.send && !none.auto && !none.drafts && none.other_harness);
         let old = render(&full());
