@@ -303,9 +303,10 @@ pub struct MoveRequest {
     pub native: bool,
     pub needs_confirm: bool,
     pub at: i64,
-    /// Why Codealong proposes it, said after where it goes: a bot's account at its usage limit.
+    /// Why Codealong proposes it, said after where it goes: a bot's account at its usage limit
+    /// (bots/switch.rs), which only such a move has.
     pub why: Option<String>,
-    /// When it lapses unanswered: as the limit it's proposed for lifts.
+    /// When it lapses unanswered: as the limit it's proposed for lifts, where that's known.
     pub until: Option<i64>,
 }
 
@@ -398,7 +399,7 @@ impl Queue {
 
     /// Notes that you turned down `req`, a move proposed at a usage limit, at `now`.
     pub fn decline(&mut self, req: &MoveRequest, now: i64) {
-        if req.until.is_some() {
+        if req.why.is_some() {
             self.declined.insert(req.session.clone(), now);
         }
     }
@@ -450,7 +451,7 @@ impl Queue {
                 }
                 Phase::Confirming { .. } => {
                     // One proposed at a usage limit lapses as the limit lifts.
-                    let lifted = entry.req.until.is_some_and(|until| until <= now || s.limit.is_none());
+                    let lifted = entry.req.why.is_some() && (entry.req.until.is_some_and(|until| until <= now) || s.limit.is_none());
                     if lifted || now - entry.req.at > CONFIRM_WAIT_MS {
                         self.entries.remove(&key);
                         out.board_changed = true;
@@ -533,8 +534,19 @@ fn revalidate_allow(board: &Board, cfg: &Config, req: &MoveRequest, now: i64, qu
     let Some((_, s)) = board.session(&req.session) else {
         return Err(Revalidate::Reject("That session isn't on the board any more.".into()));
     };
-    if let Some(why) = crate::handoff::deferred_stale_reason(s, req.at) {
-        return Err(Revalidate::Reject(why));
+    // One proposed at a usage limit stopped there, so it's cut short by design; it goes only
+    // where its bot may still go (bots/switch.rs).
+    match &req.why {
+        Some(_) if s.archived => return Err(Revalidate::Reject(format!("“{}” was archived before the move ran.", s.title))),
+        Some(_) if !crate::bots::switch::may_go(board, cfg, &req.session, &req.target_account) => {
+            return Err(Revalidate::Reject(format!("{} isn't in its bot's group any more, so “{}” stays on {}.", req.target_account, s.title, req.source_account)));
+        }
+        Some(_) => {}
+        None => {
+            if let Some(why) = crate::handoff::deferred_stale_reason(s, req.at) {
+                return Err(Revalidate::Reject(why));
+            }
+        }
     }
     let (_, source_acct) = crate::harness::find(board, cfg, &req.session).map_err(|e| Revalidate::Reject(format!("{e:#}")))?;
     source_acct.ensure_on().map_err(|e| Revalidate::Reject(format!("{e:#}")))?;
@@ -615,13 +627,6 @@ fn answer_with(
             let req = take(key, id).ok_or_else(gone)?;
             engine.hosted_changed();
             let cfg = crate::config::current().map_err(|e| format!("{e:#}"))?;
-            // One proposed at a usage limit (bots/switch.rs) moves as Move on its limit's card
-            // does: its session stopped there, it's told to carry on where it stopped.
-            if req.until.is_some() {
-                let to = crate::actions::params::Move { account: req.target_account.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, ..Default::default() };
-                let started = crate::handoff::run_move(engine, &cfg, key, to, &c.from)?;
-                return Ok(serde_json::Value::String(started.message.unwrap_or_else(|| format!("Moved to {}.", req.target_account))));
-            }
             let board = engine.board();
             let now = now_ms();
             match revalidate_allow(&board, &cfg, &req, now, |t| crate::signin::current(t, now, crate::signin::Ask::IfStale).qualifies()) {
@@ -634,6 +639,13 @@ fn answer_with(
                     return Err(why);
                 }
                 Err(Revalidate::Reject(why)) => return Err(why),
+            }
+            // One proposed at a usage limit (bots/switch.rs) moves as Move on its limit's card
+            // does: its session stopped there, it's told to carry on where it stopped.
+            if req.why.is_some() {
+                let to = crate::actions::params::Move { account: req.target_account.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, ..Default::default() };
+                let started = crate::handoff::run_move(engine, &cfg, key, to, &c.from)?;
+                return Ok(serde_json::Value::String(started.message.unwrap_or_else(|| format!("Moved to {}.", req.target_account))));
             }
             let started = crate::handoff::run_deferred_move(engine, &cfg, &req)?;
             Ok(serde_json::Value::String(started.message.unwrap_or_else(|| format!("Moved to {}.", req.target_account))))

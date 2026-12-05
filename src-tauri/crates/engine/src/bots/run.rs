@@ -29,13 +29,16 @@ fn messages_of(cause: &Cause) -> Vec<String> {
 pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: &Track, cause: Cause, support: &Path) -> Option<Done> {
     let now = now_ms();
     let messages = messages_of(&cause);
-    // A session that takes over is still starting: what's sent waits for it to show.
-    if runner::starting(board, s, track) {
+    // A session that takes over is still starting, or you're asked whether to move it to another
+    // account (bots/switch.rs): what's sent waits, rather than resume it where its account is out.
+    let moving = waits_for_a_move(board, s, track, asked_to_move);
+    if runner::starting(board, s, track) || moving {
         if messages.is_empty() {
             return Some(Done { fired: cause.fired.clone(), ..Done::default() });
         }
         let q = waiting(track, &cause, messages, now);
-        return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, "Its new session is still starting: it gets this once it has shown.", None)), queued: Some(Some(q)), fired: cause.fired.clone(), ..Done::default() });
+        let said = if moving { "You're asked whether to move its session to another account: it gets this once you've answered." } else { "Its new session is still starting: it gets this once it has shown." };
+        return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, said, None)), queued: Some(Some(q)), fired: cause.fired.clone(), ..Done::default() });
     }
     // What waited for its session's turn goes first, with this, where this goes now.
     let all = with_waiting(track, &messages);
@@ -76,6 +79,17 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
     Some(Done { thread: runner::thread_after(s, &to), queued, record: Some(rec), fired: cause.fired.clone(), ..Done::default() })
 }
 
+/// Whether you're asked to move the bot's session to another account (bots/switch.rs), as `asked`
+/// says of a session: what's sent to it waits for your answer.
+fn waits_for_a_move(board: &Board, s: &Schedule, track: &Track, asked: impl Fn(&str) -> bool) -> bool {
+    runner::target(board, s, Some(track)).is_some_and(|key| asked(&key))
+}
+
+/// Whether a move waits on you for session `key` (agentmove.rs).
+fn asked_to_move(key: &str) -> bool {
+    crate::agentmove::pending_for(key).is_some()
+}
+
 /// What a bot's session is sent now: what waited for its turn to end, then what's new.
 fn with_waiting(track: &Track, messages: &[String]) -> Vec<String> {
     track.queued.iter().flat_map(|q| q.messages.iter().cloned()).chain(messages.iter().cloned()).collect()
@@ -93,11 +107,15 @@ fn waiting(track: &Track, cause: &Cause, messages: Vec<String>, now: i64) -> Que
 /// Sends what waited for a bot's session, now that it can take it: one message for all of it, or
 /// a new session with it. A session that's busy again by now gets it back, to wait on; one busy
 /// for a day has it dropped, as a schedule's does.
+///
+/// While you're asked whether to move its session to another account (bots/switch.rs), what's
+/// sent to it waits, running or not: a stopped session would otherwise be resumed where its
+/// account is out.
 pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track, q: Queued) -> Option<Done> {
     let back = || Some(Done { queued: Some(Some(q.clone())), ..Done::default() });
     let board = engine.board();
     let now = now_ms();
-    if runner::starting(&board, s, track) {
+    if runner::starting(&board, s, track) || waits_for_a_move(&board, s, track, asked_to_move) {
         return back();
     }
     let count = q.messages.len().max(q.why.len());
@@ -210,6 +228,21 @@ pub(crate) fn post_from(board: &Board, s: &Schedule, bot: &str, prompt: &str, ca
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What's sent to a bot waits while you're asked to move its session, running or stopped: a
+    /// stopped one would otherwise be resumed where its account is out.
+    #[test]
+    fn a_bots_messages_wait_while_a_move_is_asked() {
+        let key = "claude:claude2:s";
+        let stopped = crate::model::Session { status: crate::model::Status::Needs, live: false, ..crate::model::Session::new(crate::model::Harness::Claude, "claude2", "s") };
+        let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![stopped])], ..Board::default() };
+        let bot = super::super::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), ..Default::default() };
+        let s = super::super::schedule(&bot);
+        let track = Track { thread: Some(key.into()), ..Track::default() };
+        assert!(waits_for_a_move(&board, &s, &track, |k| k == key));
+        assert!(!waits_for_a_move(&board, &s, &track, |_| false));
+        assert!(!waits_for_a_move(&board, &s, &Track::default(), |_| true), "no session of its yet: nothing to move");
+    }
 
     #[test]
     fn a_new_session_is_told_only_of_the_helpers_reporting_to_its_bot() {
