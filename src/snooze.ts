@@ -114,9 +114,10 @@ export function snoozedWords(s: { snoozedUntil?: number | null; snoozedForRoom?:
 const WORTH = 5 * MIN;
 
 /**
- * The proactive snooze offer for a session (limit banner in SessionHeader.tsx, or sparkle chip in
- * SnoozeSuggestion.tsx): only fires for explicit usage limits or replies/tags that put work off to
- * a later time, so the banner never nags on ordinary turns.
+ * The proactive snooze offer for a session (Snooze until it lifts on the usage-limit card above the
+ * reply box, SessionBlocker.tsx, or the sparkle line in SnoozeSuggestion.tsx): only fires for
+ * explicit usage limits or replies/tags that put work off to a later time, so it never nags on
+ * ordinary turns.
  */
 export function suggestedSnooze(s: Pick<Session, 'insight' | 'snoozedUntil' | 'archived' | 'limit'> & Partial<Pick<Session, 'status'>>, now: number): SuggestedSnooze | null {
   if (s.snoozedUntil || s.archived) return null;
