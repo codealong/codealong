@@ -1090,7 +1090,7 @@ window.__TAURI_INTERNALS__ = {
       }));
     }
     // A new bot is given an id as the engine gives one (bots/mod.rs `save_in`).
-    if (cmd === 'bot_op') { var b = ((args || {}).op || {}).bot; return Promise.resolve(b ? Object.assign({}, b, { id: b.id || 'b-new' }) : null); }
+    if (cmd === 'bot_op') { var b = ((args || {}).op || {}).bot; var botDone = b ? Object.assign({}, b, { id: b.id || 'b-new' }) : null; return new Promise(function (done) { setTimeout(function () { done(botDone); }, window.__BOT_OP_DELAY__ || 0); }); }
     // What a new bot that keeps watch is made as (orchestrate.rs `bot`).
     if (cmd === 'bot_template') {
       var over = (args || {}).project;
