@@ -70,43 +70,157 @@
   padding: 0;
 }
 
-/* Its face, name and what it's named by on one line: the face an emoji to type, or its picture,
-   with ↻ for another beside it, and what picks it under the line. */
-.ca-botdlg-faceslot {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-height: 32px;
+/* Its face, name and what it's named by on one line (BotFacePicker.tsx): the face a tile as tall
+   as a field with its label, which opens its picker under it. */
+.ca-botdlg-who {
+  align-items: flex-end;
 }
-.ca-botdlg-emoji input {
-  width: 3.5em;
-  text-align: center;
+.ca-botdlg-faceanchor {
+  flex: none;
 }
-.ca-botdlg-again {
+.ca-botdlg-face {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 50px;
+  height: 50px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.ca-botdlg-face:hover,
+.ca-botdlg-face.is-open {
+  background: var(--surface-hover);
+}
+.ca-botdlg-face:focus-visible {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: var(--shadow-focus);
+}
+/* A pencil on its corner, so it reads as one to change. */
+.ca-botdlg-face-edit {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--ink-2);
+}
+.ca-botdlg-face-none {
+  color: var(--ink-3);
+}
+.ca-botdlg-face-none.is-picking {
+  opacity: 0.5;
+}
+/* Its picker: Emoji or Picture, the emoji picked for its name eight to a row, and your own. */
+.ca-menu.ca-facepick {
+  display: grid;
+  gap: var(--space-2);
+  width: 296px;
+  max-width: none;
+  padding: var(--space-2);
+}
+.ca-facepick-kind {
+  justify-self: start;
+}
+.ca-facepick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: var(--type-meta-strong);
+  color: var(--ink-2);
+}
+.ca-facepick-again {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
   color: var(--ink-3);
   cursor: pointer;
 }
-.ca-botdlg-again:hover:not(:disabled) {
+.ca-facepick-again:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--ink);
 }
-.ca-botdlg-again:disabled {
+.ca-facepick-again:disabled {
   opacity: 0.4;
   cursor: default;
 }
-.ca-botdlg-facesaid {
-  margin-top: calc(-1 * var(--space-2));
+.ca-facepick-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+}
+.ca-facepick-emoji {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: pointer;
+}
+.ca-facepick-emoji:hover {
+  background: var(--surface-hover);
+}
+.ca-facepick-emoji.is-on {
+  background: var(--surface-selected);
+  box-shadow: inset 0 0 0 1.5px var(--focus);
+}
+.ca-facepick-emoji:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.ca-facepick-note {
+  margin: 0;
+  font: var(--type-caption);
   color: var(--ink-3);
+}
+.ca-labelpick-input.ca-facepick-own {
+  margin: 0;
+}
+.ca-facepick-picture {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.ca-facepick-big {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 80px;
+  height: 80px;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.ca-facepick-said {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+  font: var(--type-caption);
+  color: var(--ink-2);
+}
+.ca-facepick-said p {
+  margin: 0;
 }
 .ca-botdlg-name {
   flex: 1;
+}
+/* Its name is a name, not code: the fields' size without their monospace, as Rename's. */
+.ca-botdlg-name input {
+  font: var(--type-meta);
 }
 .ca-botdlg-handle {
   display: flex;

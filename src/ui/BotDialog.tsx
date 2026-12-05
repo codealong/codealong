@@ -1,6 +1,5 @@
-// Making a bot, or changing one (bots.ts): its name, its face (the emoji its sessions wear, picked
-// for its name as it's named, emblems.rs `suggest_for_bot`, or a robot an account that draws makes
-// of it, `Store::of_bot`), what it's named by
+// Making a bot, or changing one (bots.ts): its name, its face (the emoji its sessions wear, or a
+// robot an account that draws makes of it: BotFacePicker.tsx), what it's named by
 // (`bot:<slug>`, made from its name for a new one), where its sessions start, on what and with
 // which standing prompt (AgentPromptBox.tsx, as a schedule's dialog has it), how long a session of
 // it goes on before a new one takes over from its notes, and what it may do. An existing bot's
@@ -11,24 +10,21 @@
 // wake it are made in Schedules (Wakes a bot).
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { botEmoji, botOp, getConfig } from '../api';
+import { botOp } from '../api';
 import { BOT_PREFIX } from '../bots';
 import { closeBotDialog } from '../botDialog';
 import { tildePath } from '../format';
-import { draws, HARNESS_WORD } from '../harness';
-import { drawingAccount } from '../setup';
 import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { AccountCfg, Board, Bot, BotItem, Emblem, Harness, StartPlace } from '../types';
-import { useLatest } from '../latest';
-import { errorText } from '../report';
+import type { Board, Bot, BotItem, StartPlace } from '../types';
 import { AgentPromptBox } from './AgentPromptBox';
 import { BotWork } from './BotFace';
+import { FaceButton, useBotFace } from './BotFacePicker';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
 import { chatOption, laneSections } from './pickerOptions';
-import { Button, CheckBox, Dialog, Icon, SessionEmblem, Tabs } from './primitives';
+import { Button, CheckBox, Dialog, Icon, Tabs } from './primitives';
 
 const FRESH: { id: string; label: string }[] = [
   { id: '12h', label: 'Half a day' },
@@ -109,26 +105,8 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => nameRef.current?.focus(), []);
   const slug = slugTouched ? draft.slug : slugOf(draft.name);
-  // Drawn by the account that draws emblems (setup.ts `drawingAccount`), named by its harness
-  // once the settings are read; a face drawn already stays a choice with none.
-  const [drawer, setDrawer] = useState<AccountCfg | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    // Unread, it says only Drawn, offered while any account here draws.
-    getConfig().then(
-      (v) => live && setDrawer(drawingAccount(v.config) ?? null),
-      () => live && setDrawer(undefined),
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  const drawerWord = drawer ? (HARNESS_WORD[drawer.harness as Harness] ?? drawer.harness) : null;
-  const canDraw = drawer === undefined ? accounts.some((a) => draws(a.harness)) : !!drawer;
-  const picture = draft.drawn != null && bot?.face?.picture ? bot.face : null;
-  const redrawn = draft.drawn != null && bot?.drawn != null && draft.drawn !== bot.drawn;
   const [tab, setTab] = useState<'settings' | 'work'>('settings');
-  const face = useFaceIdeas(draft, setDraft, !bot?.emoji);
+  const face = useBotFace(draft, setDraft, bot, accounts);
 
   const save = () => {
     setBusy(true);
@@ -173,8 +151,8 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
           </div>
         ) : (
           <>
-        <div className="ca-scheddlg-row">
-          <FaceSlot draft={draft} setDraft={setDraft} picture={picture} redrawn={redrawn} face={face} />
+        <div className="ca-scheddlg-row ca-botdlg-who">
+          <FaceButton draft={draft} setDraft={setDraft} bot={bot} face={face} />
           <label className="ca-field ca-botdlg-name">
             <span>Name</span>
             <input ref={nameRef} value={draft.name} spellCheck={false} placeholder="Security obligations" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
@@ -196,7 +174,6 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
             </span>
           </label>
         </div>
-        <FaceSaid draft={draft} setDraft={setDraft} bot={bot} drawerWord={drawerWord} canDraw={canDraw} redrawn={redrawn} face={face} />
         <div className="ca-scheddlg-row">
           <FieldPicker
             name="Where its sessions start"
@@ -262,66 +239,6 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
   );
 }
 
-/** Its emoji, picked for its name as it's named (emblems.rs `suggest_for_bot`), once the name has
- *  stood still a moment: while it's one picked for it (`picked`: a new bot's, one with none), a new
- *  name picks again; one you typed, or it had, stays. `another` goes on to the next of what was
- *  picked for it, asking for them where nothing has been. */
-function useFaceIdeas(draft: Bot, setDraft: (f: (d: Bot) => Bot) => void, picks: boolean) {
-  const [picked, setPicked] = useState(picks);
-  const [ideas, setIdeas] = useState<string[] | null>(null);
-  const [picking, setPicking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const latest = useLatest(draft);
-  const askedFor = useRef('');
-  const ask = (): Promise<string[]> => {
-    setPicking(true);
-    setError(null);
-    return botEmoji(latest.current).then(
-      (list) => {
-        setPicking(false);
-        setIdeas(list);
-        return list;
-      },
-      (e: unknown) => {
-        setPicking(false);
-        setError(`Couldn't pick one: ${errorText(e)} `);
-        return [];
-      },
-    );
-  };
-  const name = draft.name.trim();
-  useEffect(() => {
-    if (!picked || draft.drawn != null || !name || name === askedFor.current) return;
-    const t = setTimeout(() => {
-      askedFor.current = name;
-      void ask().then((list) => list[0] && setDraft((d) => ({ ...d, emoji: list[0] })));
-    }, NAME_SETTLES_MS);
-    return () => clearTimeout(t);
-    // `ask` reads the draft as it is then (`latest`).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name, picked, draft.drawn]);
-  const next = (list: string[]) => {
-    const at = list.indexOf(latest.current.emoji ?? '');
-    const e = list[(at + 1) % list.length];
-    if (e) setDraft((d) => ({ ...d, emoji: e }));
-  };
-  return {
-    picking,
-    error,
-    typed: () => setPicked(false),
-    another: () => {
-      setPicked(true);
-      if (ideas?.length) next(ideas);
-      else void ask().then(next);
-    },
-  };
-}
-
-/** How long a name stands still before an emoji is picked for it. */
-const NAME_SETTLES_MS = 700;
-
-type Face = ReturnType<typeof useFaceIdeas>;
-
 /** The dialog's top, for a bot there is: Settings, and Its work, with whether its schedules wake it. */
 function DialogTop({ bot, tab, onTab }: { bot: BotItem; tab: 'settings' | 'work'; onTab: (t: 'settings' | 'work') => void }) {
   return (
@@ -337,66 +254,5 @@ function DialogTop({ bot, tab, onTab }: { bot: BotItem; tab: 'settings' | 'work'
         ]}
       />
     </div>
-  );
-}
-
-/** Its face, first on the name's line: its picture, or the emoji to type, with ↻ for another. */
-function FaceSlot({ draft, setDraft, picture, redrawn, face }: { draft: Bot; setDraft: (f: (d: Bot) => Bot) => void; picture: Emblem | null; redrawn: boolean; face: Face }) {
-  return (
-    <div className="ca-field ca-botdlg-emoji">
-      <span>Face</span>
-      <span className="ca-botdlg-faceslot">
-        {picture ? (
-          <SessionEmblem emblem={picture} of={draft.id} size={20} />
-        ) : (
-          <input
-            aria-label="The emoji its sessions show"
-            value={draft.emoji ?? ''}
-            maxLength={8}
-            placeholder={face.picking ? '…' : '🤖'}
-            onChange={(e) => {
-              face.typed();
-              const emoji = e.target.value;
-              setDraft((d) => ({ ...d, emoji }));
-            }}
-          />
-        )}
-        <button
-          type="button"
-          className="ca-botdlg-again"
-          title={draft.drawn != null ? (picture ? 'Draw another once you save' : 'It’s drawn once you save') : 'Another emoji for its name'}
-          aria-label={draft.drawn != null ? 'Draw another' : 'Another emoji'}
-          disabled={draft.drawn != null ? !picture || redrawn : face.picking || !draft.name.trim()}
-          onClick={() => (draft.drawn != null ? setDraft((d) => ({ ...d, drawn: Date.now() })) : face.another())}
-        >
-          <Icon name="refresh" size={12} />
-        </button>
-      </span>
-    </div>
-  );
-}
-
-/** Under the name's line: what picks its face, and the way to the other kind. */
-function FaceSaid({ draft, setDraft, bot, drawerWord, canDraw, redrawn, face }: { draft: Bot; setDraft: (f: (d: Bot) => Bot) => void; bot: BotItem | null; drawerWord: string | null; canDraw: boolean; redrawn: boolean; face: Face }) {
-  return (
-    <small className="ca-botdlg-facesaid">
-      {draft.drawn != null ? (
-        <>
-          {`${drawerWord ?? 'An account that draws'} draws it as a robot from its name and standing prompt, in the style Settings › Appearance has emblems drawn${redrawn ? ': another once you save' : ''}. Its emoji shows until it's there. `}
-          <button type="button" className="ca-linkbtn" onClick={() => setDraft((d) => ({ ...d, drawn: null }))}>
-            Use its emoji
-          </button>
-        </>
-      ) : (
-        <>
-          {face.error ?? (face.picking ? 'Picking an emoji for its name… ' : 'Its sessions wear it: an emoji picked for its name, ↻ for another, or type your own. ')}
-          {canDraw && (
-            <button type="button" className="ca-linkbtn" onClick={() => setDraft((d) => ({ ...d, drawn: bot?.drawn ?? Date.now() }))}>
-              {`Have ${drawerWord ?? 'an account that draws'} draw it`}
-            </button>
-          )}
-        </>
-      )}
-    </small>
   );
 }

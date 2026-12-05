@@ -1,9 +1,11 @@
-// Checks a bot's face and its settings (BotDialog.tsx; bots/mod.rs `Bot::drawn`, emblems.rs
-// `Store::of_bot`, `suggest_for_bot`): a bot whose face is drawn shows its picture beside its
-// session's title; its session's bot chip opens its settings, which show the picture with ↻, which
-// asks for another once saved; a bot with an emoji can have its face drawn instead, and its
-// schedules paused under Woken by in Its work, which a new bot hasn't; a new bot gets an emoji picked for its name as it's named, ↻ for the
-// next, and one you type stays when the name changes.
+// Checks a bot's face and its settings (BotDialog.tsx, BotFacePicker.tsx; bots/mod.rs `Bot::drawn`,
+// emblems.rs `Store::of_bot`, `suggest_for_bot`): a bot whose face is drawn shows its picture beside
+// its session's title; its session's bot chip opens its settings, whose face tile shows the picture
+// and opens a picker with Draw another, which asks for another once saved; a bot with an emoji
+// shows it on the tile, its picker shows the emoji picked for its name with its own first, and
+// Picture there has its face drawn instead; its schedules are paused under Woken by in Its work,
+// which a new bot hasn't; a new bot gets an emoji picked for its name as it's named, its picker
+// takes another of them without asking again, and one you type stays when the name changes.
 // @fixture-run: PREVIEW_EMBLEMS=drawn scripts/preview.sh sessions '' scripts/preview/bot-face-check.js
 (function () {
   window.__BOTS__ = { drawn: true };
@@ -13,9 +15,13 @@
   var saves = function () { return sent('bot_op').map(function (a) { return a.op; }).filter(function (o) { return o.op === 'save'; }).map(function (o) { return o.bot; }); };
   var buttonOf = function (root, text) { return all('button', root).filter(function (b) { return b.textContent.trim() === text; })[0]; };
   var dialog = function () { return q('.ca-botdlg'); };
-  var emoji = function () { return q('.ca-botdlg-faceslot input', dialog()); };
-  var again = function () { return q('.ca-botdlg-again', dialog()); };
-  var said = function () { return (q('.ca-botdlg-facesaid', dialog()) || {}).textContent || ''; };
+  var tile = function () { return q('.ca-botdlg-face', dialog()); };
+  // What the tile shows: its picture's file, or its emoji.
+  var shows = function () { var e = q('.ca-emblem', tile()); return !e ? '' : e.tagName === 'IMG' ? e.getAttribute('src') : e.textContent; };
+  var picker = function () { return q('.ca-facepick'); };
+  var said = function () { return (picker() || {}).textContent || ''; };
+  var kind = function (text) { return buttonOf(q('.ca-facepick-kind', picker()), text); };
+  var grid = function () { return all('.ca-facepick-emoji', picker()).map(function (b) { return b.getAttribute('aria-label'); }); };
   var type = function (input, text) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -33,12 +39,17 @@
       chip.click();
       return until(dialog, 5000, 'its settings');
     })
-    .then(function (dlg) {
-      check('its face is its picture', /stamp\.png/.test((q('.ca-botdlg-faceslot img.ca-emblem', dlg) || {}).src || ''));
-      check('drawn, as it says', /draws it as a robot/.test(said()), said());
-      check('↻ draws another', !!again() && !again().disabled && /Draw another/.test(again().getAttribute('title') || ''));
-      again().click();
-      return until(function () { return again().disabled && /another once you save/.test(said()); }, 3000, '↻ taken').then(function () {
+    .then(function () {
+      check('its face is its picture', /stamp\.png/.test(shows()), shows());
+      tile().click();
+      return until(picker, 3000, 'its face’s picker');
+    })
+    .then(function () {
+      check('drawn, as it says', /draws a robot/.test(said()) && kind('Picture').getAttribute('aria-checked') === 'true', said());
+      var again = buttonOf(picker(), 'Draw another');
+      check('it draws another', !!again && !again.disabled);
+      again.click();
+      return until(function () { var b = buttonOf(picker(), 'Another is drawn once you save'); return b && b.disabled; }, 3000, 'Draw another taken').then(function () {
         buttonOf(dialog(), 'Save').click();
         return until(function () { return saves().length === 1 && !dialog(); }, 5000, 'the bot saved');
       });
@@ -54,16 +65,23 @@
       return until(dialog, 5000, 'the other bot’s settings');
     })
     .then(function (dlg) {
-      check('a bot with an emoji shows it', emoji() && emoji().value === '🚀', emoji() && emoji().value);
-      check('and no picture', !q('.ca-botdlg-faceslot img', dlg));
+      check('a bot with an emoji shows it', shows() === '🚀', shows());
       check('its emoji isn’t picked again for its name', sent('bot_emoji').length === 0, JSON.stringify(sent('bot_emoji')));
+      tile().click();
+      return until(function () { return picker() && grid().length > 1; }, 5000, 'the emoji picked for its name');
+    })
+    .then(function () {
+      check('its own leads them, marked', grid()[0] === '🚀' && !!q('.ca-facepick-emoji.is-on[aria-label="🚀"]', picker()), grid().join(' '));
+      check('asked for as the picker opened', sent('bot_emoji').length === 1 && sent('bot_emoji')[0].bot.name === 'Release captain', JSON.stringify(sent('bot_emoji')));
       // Named once the settings are read: the account `[emblems]` draws with (setup.ts `drawingAccount`).
-      return until(function () { return all('button', q('.ca-botdlg-facesaid', dialog())).filter(function (b) { return /^Have .* draw it$/.test(b.textContent) && !/an account/.test(b.textContent); })[0]; }, 5000, 'drawing it offered by the account that draws');
+      return until(function () { var p = kind('Picture'); return p && /draws it$/.test(p.title) && !/account/.test(p.title) && p; }, 5000, 'a picture offered by the account that draws');
     })
     .then(function (drawIt) {
       drawIt.click();
       return wait(50).then(function () {
-        check('which says who draws it, and as what', /draws it as a robot from its name and standing prompt/.test(said()), said());
+        check('which says who draws it, and as what', /draws a robot from its name and standing prompt/.test(said()), said());
+        check('and what it wears until then', /Until then its sessions wear 🚀/.test(said()), said());
+        tile().click();
         all('[role="tab"]', dialog()).filter(function (t) { return /Its work/.test(t.textContent); })[0].click();
         return until(function () { return buttonOf(dialog(), 'Pause its schedules'); }, 3000, 'Pause its schedules under Woken by');
       }).then(function (pause) {
@@ -85,22 +103,32 @@
     .then(function (dlg) {
       check('a new bot has no Its work, nor anything to pause', !q('#ca-botdlg-work-tab', dlg) && !buttonOf(dlg, 'Pause its schedules') && !/Paused/.test(dlg.textContent));
       type(nameField(), 'Security obligations');
-      return until(function () { return emoji() && emoji().value === '🛡️'; }, 5000, 'an emoji picked for its name');
+      return until(function () { return shows() === '🛡️'; }, 5000, 'an emoji picked for its name');
     })
     .then(function () {
-      var asked = sent('bot_emoji');
+      var asked = sent('bot_emoji').slice(1);
       check('picked for the name it was given', asked.length === 1 && asked[0].bot.name === 'Security obligations', JSON.stringify(asked));
-      again().click();
-      return until(function () { return emoji().value === '🔐'; }, 3000, '↻ the next one');
+      tile().click();
+      return until(function () { return picker() && grid().length > 1; }, 3000, 'the picker with them');
     })
     .then(function () {
-      check('↻ asks nothing more', sent('bot_emoji').length === 1, JSON.stringify(sent('bot_emoji')));
-      type(emoji(), '🦉');
+      check('the picked one is marked', grid()[0] === '🛡️' && !!q('.ca-facepick-emoji.is-on[aria-label="🛡️"]', picker()), grid().join(' '));
+      q('.ca-facepick-emoji[aria-label="🔐"]', picker()).click();
+      return until(function () { return shows() === '🔐' && !picker(); }, 3000, 'another taken, and the picker closed');
+    })
+    .then(function () {
+      check('taking another asks nothing more', sent('bot_emoji').length === 2, JSON.stringify(sent('bot_emoji')));
+      tile().click();
+      return until(function () { return q('.ca-facepick-own'); }, 3000, 'the field for your own');
+    })
+    .then(function (own) {
+      type(own, '🦉');
+      tile().click();
       type(nameField(), 'Security and compliance');
       return wait(1500);
     })
     .then(function () {
-      check('one you type stays when the name changes', emoji().value === '🦉' && sent('bot_emoji').length === 1, emoji().value);
+      check('one you type stays when the name changes', shows() === '🦉' && sent('bot_emoji').length === 2, shows());
       done();
     }, stopped);
 })();
