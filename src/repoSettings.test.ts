@@ -15,7 +15,7 @@ const file = (over: Partial<TeamFile> = {}): TeamFile => ({ repo: 'acme/web', br
 describe('reviewsFor and pullRequestsFor', () => {
   it('are yours, then your table for the repo; the team only says what a nudge tells about', () => {
     const global = { auto: false, account: 'claude', post: 'draft' as const, submit: 'approve' as const };
-    expect(reviewsFor(global, undefined)).toMatchObject({ auto: false, account: 'claude', post: 'draft', submit: 'approve', drafts: true, own: { auto: false, send: true, drafts: false } });
+    expect(reviewsFor(global, undefined)).toMatchObject({ auto: false, account: 'claude', post: 'draft', submit: 'approve', drafts: true, own: { auto: false, send: true, drafts: false, max_rounds: 3 } });
     const mine: RepoCfg = { reviews: { auto: true, account: ' codex ', drafts: false, own: { send: false, drafts: true } }, pull_requests: { nudge_by_default: true } };
     expect(reviewsFor(global, mine)).toMatchObject({ auto: true, account: 'codex', post: 'draft', submit: 'approve', drafts: false, own: { send: false, drafts: true } });
     expect(pullRequestsFor({ nudge_by_default: false }, team, undefined)).toEqual({ nudge_by_default: false, nudge_about: 'feedback', triage_nudges: true, nudge_bots: [], rerequest_after_fixes: false, reviews_first: false });
