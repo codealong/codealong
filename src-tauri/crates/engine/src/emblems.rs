@@ -493,7 +493,7 @@ pub fn pick_emoji(ranking: &[(String, f64)], taken: &[String]) -> Option<&'stati
 pub fn draw_prompt<'a>(s: impl Into<Subject<'a>>, taken: &[String], style: &str) -> String {
     let s = s.into();
     if s.bot {
-        return bot_draw_prompt(&s, taken, style);
+        return bot_draw_prompt(&s, taken, style, None);
     }
     let mut p = String::from("Draw an emblem for a coding session with your image generation tool: one picture. Use the tool directly; don't read any files or skills, and don't write code.\n\n");
     p.push_str(&format!("The session is called “{}”.", crate::util::clip(s.title, 200)));
@@ -512,10 +512,26 @@ pub fn draw_prompt<'a>(s: impl Into<Subject<'a>>, taken: &[String], style: &str)
     p
 }
 
+/// A picture drawn for a bot in its settings (calls.rs `draw_bot_face`): the kept image's name and
+/// what it shows. Picked, it's its face once the bot is saved (`Store::chosen`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct DrawnFace {
+    pub picture: String,
+    pub name: String,
+}
+
+/// What the account that draws is asked for a bot's face as it's drawn in its settings: as
+/// `bot_draw_prompt`, with what you asked for (`ask`), when you said.
+pub fn bot_face_prompt(bot: &crate::bots::Bot, taken: &[String], style: &str, ask: Option<&str>) -> String {
+    bot_draw_prompt(&Subject::from(bot), taken, style, ask.map(str::trim).filter(|a| !a.is_empty()))
+}
+
 /// What the account that draws is asked for a bot's face: a robot, of whatever shape, that stands
 /// for what the bot looks after, so the bots read as bots beside the sessions' emblems and apart
 /// from each other (`taken`, the other bots' pictures), drawn as `style` says, its name after.
-fn bot_draw_prompt(s: &Subject, taken: &[String], style: &str) -> String {
+/// What you asked for in its settings (`ask`) comes first, a robot where it doesn't say.
+fn bot_draw_prompt(s: &Subject, taken: &[String], style: &str, ask: Option<&str>) -> String {
     let mut p = String::from("Draw a face for a bot with your image generation tool: one picture. Use the tool directly; don't read any files or skills, and don't write code.\n\n");
     p.push_str(&format!("The bot is an agent that's kept going under a name of its own: “{}”.", crate::util::clip(s.title, 200)));
     if let Some(told) = s.prompt.filter(|a| a.trim() != s.title.trim()) {
@@ -524,6 +540,9 @@ fn bot_draw_prompt(s: &Subject, taken: &[String], style: &str) -> String {
     p.push_str("\n\nDraw a robot, of any shape you like (a round droid, a boxy robot, a little drone, a robot animal), that stands for what it looks after: give it one thing that says so, something it holds or wears, or its shape; a pun is welcome. Draw only that robot, big, filling most of a square picture. It's shown at 16 to 20 pixels, so: one bold shape, no text or letters, no fine detail.");
     if !taken.is_empty() {
         p.push_str(&format!(" The other bots are {}, so make it look different from them.", crate::util::listed(taken, "and")));
+    }
+    if let Some(ask) = ask {
+        p.push_str(&format!("\n\nIts user asks for this, which comes before the above: “{}”. Draw it as they ask, a robot where they don't say otherwise, still one bold shape.", crate::util::clip(ask, 600)));
     }
     let style = if style.trim().is_empty() { DRAWN_STYLE } else { style.trim() };
     p.push_str(&format!("\n\nHow to draw it: {style}\n\nOnce it's drawn, answer with only what it is, in a word or two."));
@@ -1078,6 +1097,15 @@ impl Store {
         self.dirty = true;
     }
 
+    /// A picture you picked for a bot in its settings is its face (`DrawnFace`): as one drawn for
+    /// it, now, leaving whatever's being drawn for another to finish.
+    pub fn chosen(&mut self, key: &str, face: DrawnFace, now: i64) {
+        self.failed.remove(key);
+        let m = self.kept.entry(key.to_string()).or_default();
+        (m.picture, m.drawn, m.drawn_at, m.seen_at) = (Some(face.picture), Some(face.name), Some(now), now);
+        self.dirty = true;
+    }
+
     pub fn failed(&mut self, key: &str, now: i64) {
         self.failed.insert(key.to_string(), now);
     }
@@ -1299,6 +1327,25 @@ mod tests {
         let mut none = Store::default();
         assert!(!none.inherit(&[Scheduled { id: "s-2", project: "A", sessions: vec![run.key.clone()], asks: false }], NOW));
         assert_eq!(none.look([("A", &run)], EmblemKind::Emoji, NOW), vec![run.key.clone()]);
+    }
+
+    /// A picture drawn in Bot settings and picked is its face once it's saved: kept as one drawn
+    /// for it now, so it isn't drawn again for what was asked before, with whatever is being
+    /// drawn for another left to finish. Its prompt says what you asked for first, a robot where
+    /// that doesn't say otherwise.
+    #[test]
+    fn a_picture_picked_in_bot_settings_is_its_face_and_isnt_drawn_again() {
+        let mut store = Store::default();
+        let key = bot_key("b-1");
+        store.start_drawing("claude:claude:other".into(), NOW - 50);
+        let bot = crate::bots::Bot { id: "b-1".into(), name: "Security".into(), drawn: Some(NOW - 20), ..Default::default() };
+        store.chosen(&key, DrawnFace { picture: "abc.png".into(), name: "shield robot".into() }, NOW);
+        assert_eq!(store.of_bot(&bot).and_then(|e| e.picture), Some("abc.png".to_string()));
+        assert!(store.bots(&[Botted { id: "b-1", sessions: vec![], face: true, draw: bot.drawn }], NOW).is_empty(), "drawn since it was asked for");
+        assert!(!store.can_draw(NOW), "the other drawing goes on");
+        let asked = bot_face_prompt(&bot, &["a drone".into()], "", Some("  a red shield with eyes  "));
+        assert!(asked.contains("“a red shield with eyes”") && asked.contains("a robot where they don't say otherwise") && asked.contains("The other bots are a drone"), "{asked}");
+        assert!(!bot_face_prompt(&bot, &[], "", Some(" ")).contains("asks for this"));
     }
 
     /// A bot's face is its picture once drawn, its emoji until then; it's drawn when asked for and

@@ -291,7 +291,14 @@ pub enum Op {
     /// Adds a bot, or replaces the one with its id.
     Save { bot: Bot },
     /// Removes a bot: its session goes on as one of yours, and its notes are kept in its folder.
-    Remove { id: String },
+    /// The schedules that wake it go with it when `with_schedules` says so (Bot settings' Delete
+    /// bot…, `bot remove --with-schedules`); else it isn't removed while any does.
+    Remove {
+        id: String,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        with_schedules: bool,
+    },
     /// Pauses a bot, so the schedules that wake it are skipped, or lets them wake it again.
     Pause { id: String, paused: bool },
     /// Starts its session afresh: a new one takes over now, from its notes, and the one it had is
@@ -330,11 +337,24 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
     };
     let out = match op {
         Op::Save { bot } => OpResult::Bot(save_in(support, bot, by, cfg, now)?),
-        Op::Remove { id } => {
+        Op::Remove { id, with_schedules } => {
             let bot = found(&load_in(support)?, &id)?;
-            let wakes: Vec<String> = schedules::load_in(support)?.schedules.iter().filter(|s| s.run.to == To::Bot && s.run.bot == bot.id).map(|s| format!("“{}”", s.name)).collect();
-            if !wakes.is_empty() {
-                bail!("{} {} it: remove {}, or have {} wake something else, first.", wakes.join(", "), if wakes.len() == 1 { "wakes" } else { "wake" }, if wakes.len() == 1 { "it" } else { "them" }, if wakes.len() == 1 { "it" } else { "them" });
+            let waking: Vec<(String, String)> = schedules::load_in(support)?.schedules.iter().filter(|s| s.run.to == To::Bot && s.run.bot == bot.id).map(|s| (s.id.clone(), s.name.clone())).collect();
+            if !waking.is_empty() && !with_schedules {
+                let wakes: Vec<String> = waking.iter().map(|(_, name)| format!("“{name}”")).collect();
+                bail!("{} {} it: remove {}, or have {} wake something else, first (or remove it with them: --with-schedules).", wakes.join(", "), if wakes.len() == 1 { "wakes" } else { "wake" }, if wakes.len() == 1 { "it" } else { "them" }, if wakes.len() == 1 { "it" } else { "them" });
+            }
+            // Its schedules first, so none is left waking a bot that's gone.
+            let gone: Vec<String> = waking.into_iter().map(|(id, _)| id).collect();
+            if !gone.is_empty() {
+                schedules::change_in(support, |file| {
+                    file.schedules.retain(|s| !gone.contains(&s.id));
+                    Ok(())
+                })?;
+                schedules::change_runs_in(support, |r| {
+                    r.of.retain(|id, _| !gone.contains(id));
+                    r.fired.retain(|f| !gone.contains(&f.schedule));
+                })?;
             }
             change_in(support, |file| {
                 file.bots.retain(|b| b.id != bot.id);

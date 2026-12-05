@@ -6367,8 +6367,10 @@ earlier sessions, or to its last once that's marked done, goes to the bot instea
 and reports to it, and while the bot has none, its report goes to the bot, which starts one. Pausing
 a bot (`bot pause`) has the schedules that wake it skipped; you and other sessions can still write to
 it. Removing one (`bot remove`) is turned down while a schedule wakes it, naming the schedule to
-remove or point elsewhere first; once removed, its session goes on as one of yours, and its notes
-stay in its folder.
+remove or point elsewhere first, unless you say to remove those with it (`--with-schedules`); once
+removed, its session goes on as one of yours, and its notes stay in its folder. In the app, Delete
+bot… (in its row's menu, and at the foot of its settings) asks first, naming the schedules that go
+with it, its watch among them.
 
 In the app, the bots lead Sessions under Bots, with the orchestrators: under a project, the bots whose
 sessions start in it; under All projects, every one. A bot's row is its session's, saying what it's
@@ -6388,9 +6390,12 @@ and standing prompt as they are now), and a field for one you type; one you take
 leaves alone. Or a picture (Picture in the picker, offered where an account draws: Codex, or
 Antigravity on a Mac), which the account that draws session emblems (Settings › Appearance) draws from
 its name and standing prompt as a robot of some shape, in the style emblems are drawn in, whatever
-kind of emblem your sessions get; its emoji shows until the picture is there, and Draw another asks for
-another once you save (`codealong bot edit <slug> --drawn` too, `--drawn=no` for its emoji, and
-`--emoji` to give it one). The
+kind of emblem your sessions get. Draw (Draw another, once it has one) draws it there and then, in a
+minute or so, from what you write beside it too if you do ("a red shield with eyes"), as often as
+you like: the pictures drawn line up with the one it had, to pick one, and it wears the one picked
+once you save. Not drawn there, it's drawn once you save, its emoji showing until it is
+(`codealong bot edit <slug> --drawn` too, `--drawn=no` for its emoji, and `--emoji` to give it
+one). The
 settings label none of their fields: each says what it is in its tooltip, and only a new bot's say
 what a bot is. A bot's settings have Its work beside them: the schedules that wake it, with Pause its
 schedules (Resume its schedules once paused, saved with the rest), the start of its notes

@@ -1208,10 +1208,41 @@ calls! {
         Ok(crate::schedules::orchestrate::bot(&scope, "", None, crate::bots::May::default(), &bots))
     }
 
-    /// A change to the bots (bots/mod.rs `Op`): what it came to.
-    fn bot_op(c, op: crate::bots::Op) -> Result<crate::bots::OpResult, String> {
+    /// Draws a bot's face now, as Bot settings asks (Picture, Draw): what the account that draws
+    /// emblems makes of its name and standing prompt, and of what you ask for (`ask`), where its
+    /// account's boundary group lets that account read them. The picture's to pick, and is its face
+    /// once the bot is saved with it (`bot_op`'s `face`). Takes as long as the drawing does.
+    fn draw_bot_face(c, bot: crate::bots::Bot, ask: Option<String>) -> Result<crate::emblems::DrawnFace, String> {
+        let cfg = config::current().map_err(words)?;
+        let account = crate::harness::drawing_account(&cfg).cloned().ok_or("No account can draw: add a Codex or Antigravity account in Settings › Accounts.")?;
+        let now = util::now_ms();
+        if !crate::boundary::reads_for(&cfg, &bot.account, &account.name, crate::signin::current(&account, now, crate::signin::Ask::Never).qualifies()) {
+            return Err(format!("{} draws, and its boundary group keeps what this bot is for from it.", account.name));
+        }
+        let board = c.engine.board();
+        // Apart from the other bots' pictures.
+        let taken: Vec<String> = board.bots.iter().filter(|i| i.bot.id != bot.id).filter_map(|i| i.face.as_ref().filter(|f| f.picture.is_some()).map(|f| f.name.clone())).collect();
+        let prompt = crate::emblems::bot_face_prompt(&bot, &taken, &cfg.emblems.prompt, ask.as_deref());
+        let (picture, name) = crate::emblems::draw(&account, &crate::emblems::drawing_dir(), &prompt).map_err(words)?;
+        Ok(crate::emblems::DrawnFace { picture, name })
+    }
+
+    /// A change to the bots (bots/mod.rs `Op`): what it came to. A bot saved with a picture drawn
+    /// in its settings (`face`) wears it: it's kept as its face before the bot is saved, a new
+    /// bot given its id first, so the bots read back never ask for another to be drawn.
+    fn bot_op(c, op: crate::bots::Op, face: Option<crate::emblems::DrawnFace>) -> Result<crate::bots::OpResult, String> {
         let cfg = config::current().map_err(words)?;
         let board = c.engine.board();
+        let mut op = op;
+        if let (crate::bots::Op::Save { bot }, Some(face)) = (&mut op, face) {
+            // Only a bot that will save wears it.
+            crate::bots::check(bot, &cfg)?;
+            if bot.id.is_empty() {
+                bot.id = crate::bots::new_id();
+            }
+            bot.drawn = Some(util::now_ms());
+            c.engine.bot_face(&bot.id, face);
+        }
         crate::bots::apply_op(op, None, Some(&board), &cfg, util::now_ms()).map_err(words)
     }
 

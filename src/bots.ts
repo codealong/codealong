@@ -159,23 +159,37 @@ function op(o: BotOp, report: Report, done?: string): void {
   );
 }
 
+/** What deleting a bot does, said as it's asked: its session goes on and its notes are kept, and
+ *  the schedules that wake it (its watch among them) go with it. */
+export function deleteWords(b: Pick<BotItem, 'triggers'>, schedules: readonly ScheduleItem[] | undefined): string {
+  const names = triggersOf(b, schedules).map((s) => `“${s.name}”`);
+  const going = names.length === 0 ? '' : ` ${names.length === 1 ? 'The schedule that wakes it' : `The ${names.length} schedules that wake it`}, ${names.join(', ')}, ${names.length === 1 ? 'is' : 'are'} deleted with it.`;
+  return `Its session goes on as one of yours, and its notes stay in its folder.${going}`;
+}
+
+/** Deletes a bot and the schedules that wake it (bots/mod.rs `Op::Remove`), saying so. */
+export function deleteBot(b: Pick<BotItem, 'id' | 'name'>, report: Report): void {
+  op({ op: 'remove', id: b.id, with_schedules: true }, report, `Deleted ${b.name}.`);
+}
+
 /** What's done to a bot from its rows' menus and its panel: start its session afresh, pause it or
- *  let it be woken again, and change it (`onEdit`, its dialog). */
-export function botActions(b: BotItem, report: Report, onEdit?: () => void): { fresh: MenuAction; pause: MenuAction; edit?: MenuAction } {
+ *  let it be woken again, change it (`onEdit`, its dialog) and delete it (`onDelete`, which asks). */
+export function botActions(b: BotItem, report: Report, onEdit?: () => void, onDelete?: () => void): { fresh: MenuAction; pause: MenuAction; edit?: MenuAction; remove?: MenuAction } {
   return {
     fresh: { label: b.session ? 'Start afresh' : 'Wake now', run: () => op({ op: 'fresh', id: b.id }, report, b.session ? `A new session takes over for ${b.name}, going on from its notes.` : `${b.name} starts a session, from its standing prompt and notes.`) },
     pause: b.paused
       ? { label: 'Resume its schedules', run: () => op({ op: 'pause', id: b.id, paused: false }, report, `${b.name}'s schedules wake it again.`) }
       : { label: 'Pause its schedules', run: () => op({ op: 'pause', id: b.id, paused: true }, report, `${b.name}'s schedules are paused: each run is skipped, and what you and other sessions write still reaches it.`) },
     edit: onEdit && { label: 'Edit bot…', run: onEdit },
+    remove: onDelete && { label: 'Delete bot…', run: onDelete },
   };
 }
 
 /** A bot's own menu, where its row is a stand-in (no session to have a session's menu): start one,
- *  pause it or let it be woken, and change it. */
-export function botMenu(b: BotItem, report: Report, onEdit: () => void): MenuSpec {
-  const acts = botActions(b, report, onEdit);
-  return [acts.fresh, acts.pause, 'separator', ...(acts.edit ? [acts.edit] : [])];
+ *  pause it or let it be woken, change it, and delete it. */
+export function botMenu(b: BotItem, report: Report, onEdit: () => void, onDelete?: () => void): MenuSpec {
+  const acts = botActions(b, report, onEdit, onDelete);
+  return [acts.fresh, acts.pause, 'separator', ...(acts.edit ? [acts.edit] : []), ...(acts.remove ? [acts.remove] : [])];
 }
 
 /** Writes to a bot: its session gets it, or a session starts for it. */

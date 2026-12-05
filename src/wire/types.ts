@@ -1490,7 +1490,7 @@ start: boolean,
  */
 wake: boolean, };
 
-export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, };
+export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, with_schedules?: boolean, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, };
 
 export type BotOpResult = Bot | { removed: string, } | ScheduleFired;
 
@@ -2166,6 +2166,8 @@ message: string,
  * session leaving its list says it was done.
  */
 noted: boolean, };
+
+export type DrawnFace = { picture: string, name: string, };
 
 export type EarApp = { bundle: string, name: string, recording: boolean, playing: boolean, };
 

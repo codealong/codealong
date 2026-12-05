@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Bot, BotOp, BotOpResult, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -32,10 +32,18 @@ export async function scheduleOp(op: ScheduleOp): Promise<unknown> {
 }
 
 /** A change to the bots (bots/mod.rs `Op`): what it came to. The board shows it once the engine
- *  reads bots.json again. */
-export async function botOp(op: BotOp): Promise<BotOpResult | null> {
+ *  reads bots.json again. A bot saved with a picture drawn in its settings (`face`) wears it. */
+export async function botOp(op: BotOp, face: DrawnFace | null = null): Promise<BotOpResult | null> {
   if (!inTauri) return null;
-  return serverCall('bot_op', { op });
+  return serverCall('bot_op', { op, face });
+}
+
+/** Draws a bot's face now, from its name and standing prompt and what you ask for (`ask`), by the
+ *  account that draws emblems (calls.rs `draw_bot_face`): the picture, to pick. Takes as long as
+ *  the drawing does, a minute or so. */
+export async function drawBotFace(bot: Bot, ask: string | null): Promise<DrawnFace> {
+  if (!inTauri) throw new Error('Codealong draws it.');
+  return serverCall('draw_bot_face', { bot, ask });
 }
 
 /** The emoji Bot settings offers a bot as it's named, likeliest first, those your other bots

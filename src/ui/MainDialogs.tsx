@@ -18,7 +18,9 @@ import { PreviewDialog } from './PreviewBits';
 import { RenameDialog } from './RenameDialog';
 import { ScheduleDialog } from './ScheduleDialog';
 import { BotDialog } from './BotDialog';
-import { useBotDialog } from '../botDialog';
+import { closeBotDialog, useBotDialog } from '../botDialog';
+import { deleteBot, deleteWords } from '../bots';
+import { ConfirmDialog } from './dashboards/DashDialogs';
 import { SettingsDialog } from './SettingsDialog';
 import { SetupDialog } from './SetupDialog';
 import { SnoozeDialog } from './SnoozeDialog';
@@ -44,10 +46,17 @@ export interface MainDialogsProps {
   setToast: (message: string) => void;
 }
 
-/** The Bot dialog, where something asked for it (botDialog.ts `openBotDialog`). */
-function BotDialogHost({ board, now }: { board: Board | null; now: number }) {
+/** The Bot dialog, where something asked for it (botDialog.ts `openBotDialog`), or the question
+ *  whether to delete a bot (`openBotDelete`). */
+function BotDialogHost({ board, now, setToast }: { board: Board | null; now: number; setToast: (message: string) => void }) {
   const on = useBotDialog();
-  return on && board ? <BotDialog key={on === 'new' ? 'new' : on.id} bot={on === 'new' ? null : on} board={board} now={now} /> : null;
+  if (!on || !board) return null;
+  if (on !== 'new' && 'deleting' in on) {
+    const b = on.deleting;
+    const report = { info: setToast, error: setToast };
+    return <ConfirmDialog title={`Delete ${b.name}?`} lede={deleteWords(b, board.schedules)} done="Delete bot" onClose={closeBotDialog} onDo={() => deleteBot(b, report)} />;
+  }
+  return <BotDialog key={on === 'new' ? 'new' : on.id} bot={on === 'new' ? null : on} board={board} now={now} />;
 }
 
 export function MainDialogs(p: MainDialogsProps) {
@@ -107,7 +116,7 @@ export function MainDialogs(p: MainDialogsProps) {
       {snoozing && <SnoozeDialog ask={snoozing} what={askWords(snoozing, (key) => homeOf([...(board?.lanes ?? []), ...deviceLanes], key)?.session.title)} onClose={() => setSnoozing(null)} onFailed={setToast} />}
       {mergingDialog}
       {helpersDialog}
-      <BotDialogHost board={board} now={now} />
+      <BotDialogHost board={board} now={now} setToast={setToast} />
       {scheduleEdit && board && <ScheduleDialog schedule={scheduleEdit} board={board} devices={devices} now={now} onClose={() => setScheduleEdit(null)} onSaved={setScheduleId} />}
       {boardEdit && <BoardDialog board={boardEdit.board} project={current} onSave={saveBoard} onClose={() => setBoardEdit(null)} {...ruleChoices} />}
       {columnEdit && <ColumnDialog column={columnEdit.column} onSave={saveColumn} onClose={() => setColumnEdit(null)} {...ruleChoices} />}

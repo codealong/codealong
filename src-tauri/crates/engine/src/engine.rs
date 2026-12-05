@@ -266,6 +266,8 @@ pub enum Msg {
     /// A session's emblem was drawn, or why it wasn't (emblems.rs `draw`): the kept picture's
     /// name and what it shows.
     EmblemDrawn(String, std::result::Result<(String, String), String>),
+    /// A picture picked for a bot in its settings is its face (calls.rs `bot_op`), by its id.
+    BotFace(String, crate::emblems::DrawnFace),
     /// A harness's reader has something new that it read off this thread (`harness::Wake`).
     Read,
     /// The full pinned list, in order.
@@ -1245,6 +1247,7 @@ impl Engine {
                 }
                 Ok(Msg::StartAnswered(at)) => self.screens.again(at),
                 Ok(Msg::EmblemDrawn(key, drawn)) => self.on_emblem_drawn(&key, drawn),
+                Ok(Msg::BotFace(id, face)) => self.on_bot_face(&id, face),
                 Ok(Msg::MarkSeen(keys, at, reply)) => {
                     let now = now_ms();
                     let taken_up: Vec<String> = self.published.read().map(|p| keys.iter().filter(|k| p.board.session(k).is_some_and(|(_, s)| board::seen_takes_up(s))).cloned().collect()).unwrap_or_default();

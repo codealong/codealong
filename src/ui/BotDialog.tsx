@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { botOp } from '../api';
 import { BOT_PREFIX } from '../bots';
-import { closeBotDialog } from '../botDialog';
+import { closeBotDialog, openBotDelete } from '../botDialog';
 import { tildePath } from '../format';
 import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
@@ -121,7 +121,8 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
   const save = () => {
     setBusy(true);
     setError(null);
-    botOp({ op: 'save', bot: { ...draft, name: draft.name.trim(), slug } })
+    // A picture drawn here and picked is its face, while its face is a picture.
+    botOp({ op: 'save', bot: { ...draft, name: draft.name.trim(), slug } }, draft.drawn != null ? face.chosen : null)
       // What it keeps watch over follows the bot as it's saved, a new one by the id it was given.
       .then((done) => watch.apply(done && 'slug' in done ? done.id : draft.id))
       .then(
@@ -145,7 +146,16 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
       busy={busy}
       onClose={closeBotDialog}
       onSubmit={save}
-      aside={error ? <span className="ca-form-error">{error}</span> : undefined}
+      aside={
+        error ? (
+          <span className="ca-form-error">{error}</span>
+        ) : bot ? (
+          // Asks first, saying what goes with it (MainDialogs.tsx `BotDialogHost`).
+          <Button variant="ghost" size="sm" onClick={() => openBotDelete(bot)}>
+            Delete bot…
+          </Button>
+        ) : undefined
+      }
       foot={
         <>
           <Button variant="ghost" size="sm" onClick={closeBotDialog}>

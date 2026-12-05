@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { botOfStandIn, botRows, botsIn, earlierSession, endedWords, isStandIn, noSessionWords, standIn, wakeWords } from './bots';
+import { botMenu, botOfStandIn, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
-import type { BotItem } from './types';
+import type { BotItem, ScheduleItem } from './types';
 import type { SessionItem } from './ui/SessionsView';
 
 const NOW = 1_800_000_000_000;
@@ -64,5 +64,22 @@ describe('a bot’s earlier sessions', () => {
     expect(earlierSession([b], { origin: { key: 'old', how: 'started' } })).toEqual({ bot: b, n: 13 });
     expect(earlierSession([b], { origin: { key: 'old', how: 'fork' } })).toBeNull();
     expect(earlierSession([b], { origin: { key: 'new', how: 'started' } })).toBeNull();
+  });
+});
+
+describe('deleting a bot', () => {
+  it('says its session and notes stay, and names the schedules that go with it', () => {
+    const sched = (id: string, name: string) => ({ id, name }) as unknown as ScheduleItem;
+    const schedules = [sched('s-1', 'Weekday sweep'), sched('s-2', 'Watch over Northwind'), sched('s-3', 'Other')];
+    expect(deleteWords(bot('x'), schedules)).toBe('Its session goes on as one of yours, and its notes stay in its folder.');
+    expect(deleteWords(bot('x', { triggers: ['s-1'] }), schedules)).toMatch(/The schedule that wakes it, “Weekday sweep”, is deleted with it\.$/);
+    expect(deleteWords(bot('x', { triggers: ['s-1', 's-2'] }), schedules)).toMatch(/The 2 schedules that wake it, “Weekday sweep”, “Watch over Northwind”, are deleted with it\.$/);
+  });
+
+  it('is offered last in its menu, where the window can ask', () => {
+    const report = { info: () => {}, error: () => {} };
+    const labels = (m: ReturnType<typeof botMenu>) => m.map((i) => (typeof i === 'string' ? i : 'label' in i ? i.label : '?'));
+    expect(labels(botMenu(bot('x'), report, () => {}, () => {}))).toEqual(['Wake now', 'Pause its schedules', 'separator', 'Edit bot…', 'Delete bot…']);
+    expect(labels(botMenu(bot('x'), report, () => {}))).not.toContain('Delete bot…');
   });
 });

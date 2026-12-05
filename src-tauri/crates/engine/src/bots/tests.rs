@@ -150,15 +150,21 @@ fn a_bot_a_schedule_wakes_is_removed_only_once_the_schedule_is_gone() {
         r.fired.push(Fired { id: "f".into(), schedule: "b-1".into(), ..Fired::default() });
     })
     .unwrap();
-    let refused = apply_op_in(&dir, Op::Remove { id: "security".into() }, None, None, &cfg, 1).unwrap_err().to_string();
-    assert!(refused.contains("“Weekday sweep” wakes it"), "{refused}");
+    let refused = apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: false }, None, None, &cfg, 1).unwrap_err().to_string();
+    assert!(refused.contains("“Weekday sweep” wakes it") && refused.contains("--with-schedules"), "{refused}");
+    // Asked to take them along (Delete bot…), they go first, with what they ran, then the bot.
     schedules::change_in(&dir, |f| {
-        f.schedules.clear();
+        f.schedules.push(Schedule { id: "s-2".into(), name: "Nightly".into(), ..Schedule::default() });
         Ok(())
     })
     .unwrap();
-    assert!(matches!(apply_op_in(&dir, Op::Remove { id: "security".into() }, None, None, &cfg, 2).unwrap(), OpResult::Removed { removed } if removed == "b-1"));
+    schedules::change_runs_in(&dir, |r| {
+        r.of.insert("s-1".into(), Track::default());
+    })
+    .unwrap();
+    assert!(matches!(apply_op_in(&dir, Op::Remove { id: "security".into(), with_schedules: true }, None, None, &cfg, 2).unwrap(), OpResult::Removed { removed } if removed == "b-1"));
     assert!(load_in(&dir).unwrap().bots.is_empty());
+    assert_eq!(schedules::load_in(&dir).unwrap().schedules.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), vec!["s-2"], "one that wakes something else stays");
     let runs = schedules::load_runs_in(&dir).unwrap();
     assert!(runs.of.is_empty() && runs.fired.is_empty());
 }
