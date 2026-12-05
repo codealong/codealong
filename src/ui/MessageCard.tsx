@@ -58,7 +58,13 @@ function MessageCard({ item, at, now, icon, says: iconSays, title, closed, whole
     if (closed === 'start' && el.firstElementChild) watch.observe(el.firstElementChild);
     return () => watch.disconnect();
   }, [closed, whole, open, item.text]);
-  const opens = closed === 'line' ? !whole || long : long;
+  // A whole line is plain words, and what the message links to (a page, a file, a session) works
+  // only in the message itself, so a card whose message has a link opens to it.
+  const [links, setLinks] = useState(false);
+  useLayoutEffect(() => {
+    if (whole) setLinks(!!body.current?.querySelector('a, button'));
+  }, [whole, item.text]);
+  const opens = closed === 'line' ? !whole || long || links : long;
   const cut = closed === 'start' && !open;
   // A click anywhere on the line opens it, but on its links, which go where they say, and while
   // the find holds it open, which a click would leave open once the find closes.

@@ -824,7 +824,7 @@ fits, and when, in any harness: one Claude Code took on its cross-session socket
 a session of another harness, without the lines saying whose it is and how to answer, which are
 written for its agent. The button at the end of its line, or a click on the line, opens it to the
 whole message (and closes it again), as does ⌘F finding something in it; one whose line says all it
-does has nothing to open. A file or an image sent with it shows as in a prompt of yours, a chip or
+does, and that links to nothing, has nothing to open. A file or an image sent with it shows as in a prompt of yours, a chip or
 the image in place. One its session still holds shows the same way at the end of the conversation,
 saying Queued where it would say when, with Send now and Remove but not Edit: its words are its
 agent's. A device whose build is from before gets the note

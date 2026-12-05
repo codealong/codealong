@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act, engine, settle } from '../testing/dom';
 import { beingRead, noteSide, showSides } from '../side';
 import type { Glance, PrItem, SideKept, TranscriptItem } from '../types';
+import { Markdown } from './Markdown';
 import { CodealongCard, PeerCard, peerLine } from './MessageCard';
 import { usePrLinks } from './PrLink';
 
@@ -113,6 +114,18 @@ describe('PeerCard on one line', () => {
     expect(host.querySelector('.ca-msgcard-said')?.textContent).toBe('Thanks, that answers it.');
     expect(host.querySelector('.ca-msgcard-open')).toBeNull();
     expect(host.querySelector('.ca-msgcard-fyi')).toBeNull();
+  });
+
+  it('opens to a link its line can only name, a short one too', () => {
+    const text = 'PR is up: https://github.com/o/r/pull/12';
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    roots.push(root);
+    const item = peerItem({ from: 'Review 1021', text });
+    act(() => root.render(createElement(PeerCard, { item, at: 2000, now: 62_000, children: createElement('div', { className: 'ca-thread-said' }, createElement(Markdown, { text })) })));
+    expect(host.querySelector('.ca-msgcard-said')?.textContent).toBe(text);
+    expect(host.querySelector('.ca-msgcard-body a')?.getAttribute('href')).toBe('https://github.com/o/r/pull/12');
+    expect(host.querySelector('.ca-msgcard-open')).not.toBeNull();
   });
 
   it('reads a message as it shows laid out, run onto a line no longer than a card shows', () => {
