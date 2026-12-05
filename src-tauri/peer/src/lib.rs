@@ -5,6 +5,7 @@
 //! - `proto`: the messages, and each side's proof that it holds its device key.
 //! - `feed`: a device's worktrees and sessions as it sends them, and the copy another keeps.
 //! - `model`: the worktrees and sessions themselves, as the board shows them.
+//! - `usage`: an account's plan usage: its limits, how close each is, and who it's signed in as.
 //! - `net`: link codes, and reaching a device anywhere through iroh by its key.
 //! - `wire`: a connection, whatever carries it.
 //! - `api`: what devices ask each other for, and what comes back.
@@ -35,4 +36,5 @@ pub mod net;
 pub mod pr;
 pub mod proto;
 pub mod schedules;
+pub mod usage;
 pub mod wire;
