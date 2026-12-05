@@ -659,7 +659,7 @@ pub trait Own: std::fmt::Debug + Send + Sync {
     /// What goes this way goes in under the dialog of another session's message the session holds
     /// for your OK and leaves it up: no key reaches its terminal, and it won't hold this message
     /// too (`bypasses`: it may claim the session's class, `Delivery::bypasses`). `past_held_routes`.
-    fn goes_past_a_held_message(&self, _bypasses: bool) -> bool {
+    fn goes_past_a_held_message(&self, _session: &Session, _bypasses: bool) -> bool {
         false
     }
 
@@ -1708,7 +1708,7 @@ pub fn shell_way_in(board: &Board, cfg: &Config, key: &str) -> Result<Option<Way
 /// (`Own::goes_past_a_held_message`). Typed into its terminal, the words went to the dialog and
 /// Return denied the message (2.1.337 in tmux, 2026-12-05). None without one: the run waits.
 pub(crate) fn past_held_routes(adapter: &dyn crate::harness::Adapter, account: &AccountCfg, session: &Session, bypasses: bool) -> Option<Vec<Route>> {
-    let past = |r: &Route| matches!(r, Route::Own(own) if own.goes_past_a_held_message(bypasses));
+    let past = |r: &Route| matches!(r, Route::Own(own) if own.goes_past_a_held_message(session, bypasses));
     crate::board::holds_only_a_message(session).then(|| adapter.routes(account, session).into_iter().filter(past).collect::<Vec<_>>()).filter(|r| !r.is_empty())
 }
 
@@ -2262,28 +2262,31 @@ mod tests {
             }
         });
         let heard = || rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-        let send = |s: &Session, held: Held| deliver_with(None, &board_with(s.clone()), &cfg, &s.key, "Look at the open PRs", &Sender::You, false, held, &|| Ok(()));
-        let waits = |s: &Session| send(s, Held::GoesPast).unwrap_err().is::<WaitsOnItsUser>() && !crate::schedules::takes_past_a_held_message(&cfg, s);
+        let say = |s: &Session, text: &str, held: Held| deliver_with(None, &board_with(s.clone()), &cfg, &s.key, text, &Sender::You, false, held, &|| Ok(()));
+        let send = |s: &Session, held: Held| say(s, "Look at the open PRs", held);
+        let waits = |s: &Session, text: &str| say(s, text, Held::GoesPast).unwrap_err().is::<WaitsOnItsUser>() && !crate::schedules::takes_past_a_held_message(&cfg, s, text);
         let held = Session { excerpt: Some(format!("{}“Review 12”", crate::model::HELD_MESSAGE)), turn_ended: Some(1), ..session(Harness::Claude, Surface::Cli, Status::Needs, true, Some(3_999_999)) };
 
         // In Bypass, claiming its class, which it doesn't hold.
         in_mode("bypassPermissions");
-        assert!(crate::schedules::takes_past_a_held_message(&cfg, &held));
+        assert!(crate::schedules::takes_past_a_held_message(&cfg, &held, "Look at the open PRs"));
         assert_eq!(send(&held, Held::GoesPast).unwrap().message, "Sent to “Fix the build”.");
         let content = heard();
         assert!(content.starts_with("<cross-session-message from-name=\"Codealong\" from-mode=\"bypass\">\n") && content.contains("Look at the open PRs"), "{content}");
         // Anything else sent waits for your answer, as at any prompt.
         assert!(send(&held, Held::Waits).unwrap_err().is::<WaitsOnItsUser>());
-        // So does a run to one that waits on more: a call to allow, or a turn under the dialog.
-        assert!(waits(&Session { excerpt: Some("Bash · `make`".into()), ..held.clone() }));
-        assert!(waits(&Session { turn_ended: None, ..held.clone() }));
+        // So does a run to one that waits on more: a call to allow, or a turn under the dialog; and
+        // a command of yours for its shell, which only typing runs there.
+        assert!(waits(&Session { excerpt: Some("Bash · `make`".into()), ..held.clone() }, "Look"));
+        assert!(waits(&Session { turn_ended: None, ..held.clone() }, "Look"));
+        assert!(waits(&held, "! make test"));
         // In Manual, claiming nothing, which it takes unheld too.
         in_mode("default");
         assert!(send(&held, Held::GoesPast).is_ok());
         assert!(heard().starts_with("<cross-session-message from-name=\"Codealong\">\n"));
         // In Plan, entered from Bypass, it would hold the run's message too.
         in_mode("plan");
-        assert!(waits(&held));
+        assert!(waits(&held, "Look"));
     }
 
     #[test]

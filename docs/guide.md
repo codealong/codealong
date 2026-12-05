@@ -2520,9 +2520,9 @@ through it, a form, a command waiting on input), once its turn ends or that's an
 runs' worth in one message. One holding another session's message for your OK, and nothing else
 (its turn over), takes the run past it: the run goes in by Claude Code's way in for messages from
 other sessions, never typed into its terminal, where it would answer the message, and the message
-stays held for you to allow or deny. Where the run can't go that way (no such way in, or a mode
-where the session would hold the run's message too, as Plan entered from Bypass does), it waits for
-your answer. A reply that only reads as asking you something (the decision model's read, an
+stays held for you to allow or deny. Where the run can't go that way (no such way in, a prompt
+that's a `!` command for its shell, a mode where the session would hold the run's message too, as
+Plan entered from Bypass does, or one Codealong has just switched it to), it waits for your answer. A reply that only reads as asking you something (the decision model's read, an
 agent's tag) holds nothing back: its turn has ended, so the run goes, as what you'd type would. What waits shows under the
 session's conversation, over its box, in every window that shows it (the main window, and its card
 in the peek, a kept card, the notch and the waiting window): a card for each schedule or bot it's

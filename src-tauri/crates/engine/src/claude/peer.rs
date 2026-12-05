@@ -153,10 +153,13 @@ impl Own for Message {
     /// Manual, each idle under the dialog). Unless the session would hold it too: it claims
     /// `bypass` only to a session that skips prompts and only for a sender that may (`deliver`),
     /// and a mode nothing says, or `plan`, may hold a message that claims nothing (mod.rs
-    /// `holds_in`).
-    fn goes_past_a_held_message(&self, bypasses: bool) -> bool {
+    /// `holds_in`). Nor while a mode Codealong switched it to isn't in its transcript yet
+    /// (`SessionMode::expected`, written with its next prompt): `mode` is still the one it left,
+    /// whose class the message would claim.
+    fn goes_past_a_held_message(&self, session: &crate::model::Session, bypasses: bool) -> bool {
         let mode = self.mode.as_deref();
-        (mode == Some("bypassPermissions") && bypasses) || !super::holds_in(mode)
+        let switched = session.mode.as_ref().is_some_and(|m| m.expected);
+        !switched && ((mode == Some("bypassPermissions") && bypasses) || !super::holds_in(mode))
     }
 
     fn deliver(&self, d: &Delivery) -> Result<Sent> {
@@ -238,17 +241,23 @@ mod tests {
     /// A run goes past a message the session holds for your OK only as a message it takes unheld:
     /// claiming Bypass where it skips prompts and the sender may, or nothing in a mode that asks.
     /// Plan (entered from Bypass, 2.1.337 held a message claiming nothing there) and a mode nothing
-    /// says could hold it too.
+    /// says could hold it too, as could one Codealong has just switched it to, which its
+    /// transcript doesn't have yet.
     #[test]
     fn goes_past_a_held_message_only_as_one_the_session_takes_unheld() {
         let socket = |mode: Option<&str>| Message { socket: "/tmp/cc-socks/42.sock".into(), session_id: "abc".into(), mode: mode.map(String::from) };
-        assert!(socket(Some("bypassPermissions")).goes_past_a_held_message(true));
-        assert!(!socket(Some("bypassPermissions")).goes_past_a_held_message(false));
+        let s = Session::new(Harness::Claude, "claude", "abc");
+        assert!(socket(Some("bypassPermissions")).goes_past_a_held_message(&s, true));
+        assert!(!socket(Some("bypassPermissions")).goes_past_a_held_message(&s, false));
         for asks in ["default", "acceptEdits", "auto"] {
-            assert!(socket(Some(asks)).goes_past_a_held_message(false), "{asks}");
+            assert!(socket(Some(asks)).goes_past_a_held_message(&s, false), "{asks}");
         }
-        assert!(!socket(Some("plan")).goes_past_a_held_message(true));
-        assert!(!socket(None).goes_past_a_held_message(true));
+        assert!(!socket(Some("plan")).goes_past_a_held_message(&s, true));
+        assert!(!socket(None).goes_past_a_held_message(&s, true));
+        // Switched to Bypass with Shift+Tab, its transcript still says Manual until its next prompt.
+        let bypass = crate::claude::session_mode("bypassPermissions").unwrap();
+        let switched = Session { mode: Some(crate::model::SessionMode { expected: true, ..bypass }), ..s };
+        assert!(!socket(Some("default")).goes_past_a_held_message(&switched, false));
     }
 
     /// What a Claude Code session's socket is written, byte for byte.
