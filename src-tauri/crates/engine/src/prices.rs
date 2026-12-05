@@ -322,16 +322,16 @@ mod tests {
 
     #[test]
     fn a_long_prompt_in_fast_mode_has_its_own_prices() {
-        // GPT-5.6 Sol over 272,000 tokens in priority: $16 in, $60 out a million (OpenAI's
+        // GPT-5.6 Sol over 272,000 tokens in priority: $20 in, $90 out a million (OpenAI's
         // fast-mode pricing).
         let p = price_of("gpt-5.6-sol", &BTreeMap::new()).unwrap();
         let c = cost(&p, &Used { fast: true, ..used(300_000, 0, 0, 0, 1_000) }).unwrap();
-        assert!(near(c, 0.3 * 16.0 + 0.001 * 60.0), "{c}");
+        assert!(near(c, 0.3 * 20.0 + 0.001 * 90.0), "{c}");
         // Without long-prompt priority prices listed, the long prompt's own prices.
         let mut short_only = p.clone();
         short_only.above.as_mut().unwrap().priority = None;
         let c = cost(&short_only, &Used { fast: true, ..used(300_000, 0, 0, 0, 0) }).unwrap();
-        assert!(near(c, 0.3 * 8.0), "{c}");
+        assert!(near(c, 0.3 * 10.0), "{c}");
     }
 
     #[test]
