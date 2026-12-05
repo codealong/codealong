@@ -2421,7 +2421,12 @@ routing group or an account with its model and effort (the menu the reviewers' b
 again at each run, so a round-robin or alternate-harness group spreads the runs over its accounts;
 and where you pick, by default out of sight (Claude Code's background service, else in Codealong,
 else in tmux with no window). A run sent to a session goes at once when it's free; when
-it's at work or waits on you, once its turn ends, several runs' worth in one message; one that
+it's at work, or waits on you for something its harness holds (a call to allow, a question asked
+through it, a form, a command waiting on input), once its turn ends or that's answered, several
+runs' worth in one message. A reply that only reads as asking you something (the decision model's
+read, an agent's tag), or another session's message held for your OK, holds nothing back: its turn
+has ended, so the run goes, as what you'd type would. What waits a day is dropped, and a notice
+says so (A run was dropped) until its schedule or bot runs again. One that
 isn't running goes on out of sight with it, as a PR's news resumes one. Where that goes on as a
 copy (Claude Code copies a session a background job had into a new job), the copy takes its place
 as when you resume or move one: its todos, labels, pin and terminals, and the later runs of every

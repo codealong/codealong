@@ -775,11 +775,12 @@ fn takes_waiting(board: &Board, s: &Schedule, track: &Track, q: &Queued, now: i6
     !starting(board, s, track) && (can_take(board, s, track) || now - q.at > DAY_MS)
 }
 
-/// Whether a waiting run can go to its session: it's there and neither at work nor waiting on
-/// you, or it's gone, as a thread's is once archived (a thread then starts a new one).
+/// Whether a waiting run can go to its session: it's there and doesn't hold it back (at work, or
+/// waiting on you for something its harness holds, `holds_runs`), or it's gone, as a thread's is
+/// once archived (a thread then starts a new one).
 fn can_take(board: &Board, s: &Schedule, track: &Track) -> bool {
     match target(board, s, Some(track)) {
-        Some(key) => !busy(board, &key),
+        Some(key) => !holds_runs(board, &key),
         None => true,
     }
 }
@@ -1288,7 +1289,7 @@ fn runs_today(track: &Track, now: i64, zone: &dyn Zone) -> usize {
 }
 
 pub(crate) fn record(cause: &Cause, outcome: Outcome, said: impl Into<String>, session: Option<String>) -> RunRecord {
-    RunRecord { at: now_ms(), due: cause.due, why: cause.why.clone(), outcome, said: said.into(), session, pending: None, name: None, machine: None, ends: None }
+    RunRecord { at: now_ms(), due: cause.due, why: cause.why.clone(), outcome, said: said.into(), session, ..RunRecord::default() }
 }
 
 /// A run that didn't go, noted as having been handled.
@@ -1363,7 +1364,7 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
     };
     let Some(key) = key else { return start_step(board, cfg, s, prompt, todos, now, home) };
     let Some((_, session)) = board.session(&key) else { return Step::Fail { why: "Its session is gone.".into() } };
-    if busy(board, &key) {
+    if holds_runs(board, &key) {
         return Step::Wait { needs_you: session.status == crate::model::Status::Needs, key };
     }
     if session.live {
@@ -1767,16 +1768,22 @@ fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
     }
     let todos = todos_for(&board, &cause);
     let prompt = prompt_of(&s, &q.why, &q.files, &todos, &board, &crate::config::support_dir(), now);
-    // What waited goes now, or it's dropped after a day: a session busy that long isn't coming back for it.
+    // What waited goes now, or it's dropped after a day, and you're told (`dropped_notices`): a
+    // session that held it that long isn't coming back for it.
+    let mut dropped = false;
     let step = match step(&board, &cfg, &s, &track, &prompt, &todos, now) {
         Step::Wait { .. } if now - q.at <= DAY_MS => return back(),
-        Step::Wait { key, .. } => Step::Fail { why: format!("{} was busy for a day, so what waited for it was dropped.", title_of(&board, &key)) },
+        Step::Wait { key, .. } => {
+            dropped = true;
+            Step::Fail { why: format!("{} was busy for a day, so what waited for it was dropped.", title_of(&board, &key)) }
+        }
         other => other,
     };
     let before = target(&board, &s, Some(&track));
     let (mut rec, went, _) = act(engine, &board, &cfg, &s, &track, step, &prompt, &cause, None, None, &crate::config::support_dir(), None);
     retire(engine, &s, before.as_deref(), &mut rec);
     rec.name = run_name(&s, &cause).filter(|_| rec.outcome == Outcome::Started);
+    rec.dropped = dropped;
     Some(Done { record: Some(rec), thread: thread_after(&s, &went), follows: (s.run.to == To::Session).then(|| s.run.session.trim().to_string()), delivered: true, ..Done::default() })
 }
 
@@ -2059,6 +2066,15 @@ mod tests {
         let free = Board { lanes: vec![lane("/r", vec![Session { status: Status::Idle, ..session("k") }])], ..board() };
         let waited = runs.of["a"].queued.clone().unwrap();
         assert_eq!(plan(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &free, &HashSet::new(), now, &z).0, vec![Job::Deliver { id: "a".into(), queued: waited.clone() }]);
+        // Its turn over, a reply that only reads as asking you something (Jev's read, a tag) or a
+        // message held for your OK holds nothing back; a call to allow or a question its harness
+        // holds does.
+        let needs = |asks: bool, excerpt: &str| Session { status: Status::Needs, asks, excerpt: Some(excerpt.into()), ..session("k") };
+        for (s_, goes) in [(needs(true, "Which one?"), true), (needs(false, &format!("{}another session", crate::model::HELD_MESSAGE)), true), (needs(false, "Bash · rm -rf build"), false), (needs(false, &format!("{} · Which one?", crate::model::ASKS_YOU)), false)] {
+            let at = Board { lanes: vec![lane("/r", vec![s_.clone()])], ..board() };
+            let jobs = plan(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &at, &HashSet::new(), now, &z).0;
+            assert_eq!(!jobs.is_empty(), goes, "{:?}: {jobs:?}", s_.need());
+        }
         // Paused meanwhile, what waited still goes: a run by hand may be among it.
         let paused = Schedule { paused: true, ..s };
         assert_eq!(plan(&File { schedules: vec![paused], ..File::default() }, &runs, &free, &HashSet::new(), now, &z).0, vec![Job::Deliver { id: "a".into(), queued: waited.clone() }]);

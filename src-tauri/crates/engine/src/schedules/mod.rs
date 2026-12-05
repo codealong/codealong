@@ -653,6 +653,11 @@ pub struct RunRecord {
     /// over from, noted once the new one shows (`took_over`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ends: Option<Ended>,
+    /// What waited a day for its session to take it, and was dropped (runner.rs `deliver_queued`),
+    /// which a notice tells you of until it runs again (`dropped_notices`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub dropped: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -1727,9 +1732,43 @@ pub fn times(text: &str, now: i64, zone: &dyn Zone) -> Times {
     }
 }
 
-/// Whether a session is busy with a run: at work, or waiting on you.
+/// What tells you that what waited for a session was dropped after a day (`RunRecord::dropped`):
+/// a notice for each schedule or bot whose latest run was one, under two days old, until it runs
+/// again. `file` is the scheduler's list, the bots among it (`load_all`).
+pub fn dropped_notices(file: &File, runs: &Runs, now: i64) -> Vec<crate::model::Notice> {
+    file.schedules
+        .iter()
+        .filter_map(|s| {
+            let r = runs.of.get(&s.id)?.runs.last().filter(|r| r.dropped && now - r.at < 2 * crate::util::DAY_MS)?;
+            let who = if s.bot.is_some() { format!("The bot “{}”", s.name.trim()) } else { format!("The schedule “{}”", s.name.trim()) };
+            Some(crate::model::Notice { key: format!("dropped:{}", s.id), title: "A run was dropped".into(), text: format!("{who}: {} What it was is in its runs.", r.said), ..Default::default() })
+        })
+        .collect()
+}
+
+/// Whether a session is busy: at work, or waiting on you for anything. A session kept going isn't
+/// taken over from meanwhile, so nothing it asked you is put away unanswered (runner.rs `step`),
+/// and a new run isn't started beside one (`Overlap::Skip`).
 pub fn busy(board: &Board, key: &str) -> bool {
     board.session(key).is_some_and(|(_, s)| s.live && (s.status == Status::Working || s.status == Status::Needs))
+}
+
+/// Whether a session holds a schedule's run back (runner.rs `can_take`, `step`): while its turn goes
+/// on, or while it waits on you for something its harness holds (a call to allow, a question asked
+/// through it, a form, a command waiting on input) or says it's at work and has stopped moving. A
+/// reply that reads as asking you something (Jev's read, an agent's tag) holds nothing, nor does
+/// another session's message held for your OK, nor a helper's start screen: its turn has ended,
+/// and the run goes, as what you'd type would.
+pub fn holds_runs(board: &Board, key: &str) -> bool {
+    use crate::model::Need;
+    board.session(key).is_some_and(|(_, s)| {
+        s.live
+            && match s.status {
+                Status::Working => true,
+                Status::Needs => !matches!(s.need(), Some(Need::Reply | Need::Message | Need::Start)),
+                _ => false,
+            }
+    })
 }
 
 #[cfg(test)]
@@ -2299,5 +2338,25 @@ mod tests {
         assert!(load_runs_in(&support).unwrap().of[&sess.id].queued.is_none());
 
         let _ = std::fs::remove_dir_all(&support);
+    }
+
+    /// What waited a day for a session and was dropped is told in a notice, while it's the latest
+    /// of its schedule's runs and under two days old.
+    #[test]
+    fn a_run_dropped_after_a_day_is_told_until_it_runs_again() {
+        let now = 10 * crate::util::DAY_MS;
+        let thread = Schedule { id: "s-1".into(), name: "Triage".into(), ..Schedule::default() };
+        let bot = crate::bots::schedule(&crate::bots::Bot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), ..Default::default() });
+        let file = File { schedules: vec![thread, bot], ..File::default() };
+        let dropped = RunRecord { at: now - 1000, outcome: Outcome::Failed, said: "“Daily” was busy for a day, so what waited for it was dropped.".into(), dropped: true, ..RunRecord::default() };
+        let track = |runs: Vec<RunRecord>| Track { runs, ..Track::default() };
+        let runs = Runs { of: [("s-1".to_string(), track(vec![dropped.clone()])), ("b-1".to_string(), track(vec![dropped.clone()]))].into(), ..Runs::default() };
+        let told = dropped_notices(&file, &runs, now);
+        assert_eq!(told.iter().map(|n| n.key.as_str()).collect::<Vec<_>>(), ["dropped:s-1", "dropped:b-1"]);
+        assert!(told[0].text.starts_with("The schedule “Triage”: “Daily” was busy for a day") && told[1].text.starts_with("The bot “Security”:"), "{told:?}");
+        // Run again since, or long ago: nothing to tell.
+        let ran = RunRecord { at: now - 10, outcome: Outcome::Sent, ..RunRecord::default() };
+        let runs = Runs { of: [("s-1".to_string(), track(vec![dropped.clone(), ran])), ("b-1".to_string(), track(vec![RunRecord { at: now - 3 * crate::util::DAY_MS, ..dropped }]))].into(), ..Runs::default() };
+        assert!(dropped_notices(&file, &runs, now).is_empty());
     }
 }

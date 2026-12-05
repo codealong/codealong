@@ -5187,7 +5187,12 @@ machine?: string,
  * For a session started to take over the one a schedule kept going: why that one was taken
  * over from, noted once the new one shows (`took_over`).
  */
-ends?: ScheduleEnded, };
+ends?: ScheduleEnded, 
+/**
+ * What waited a day for its session to take it, and was dropped (runner.rs `deliver_queued`),
+ * which a notice tells you of until it runs again (`dropped_notices`).
+ */
+dropped?: boolean, };
 
 export type ScheduleRunsOn = { "kind": "this" } | { "kind": "one", prefer?: string, } | { "kind": "every" };
 
