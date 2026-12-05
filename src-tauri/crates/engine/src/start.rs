@@ -371,9 +371,10 @@ pub fn refused_accounts(sessions: &[Session], now: i64) -> std::collections::Has
 /// (`auto_pick`) among those with room by their meters and that no limit has stopped by what
 /// their sessions say (`refused_accounts`). None when no account has room, or the limit has
 /// lifted, when it can go on where it is. `can_target` says which accounts can start sessions on
-/// this machine. `may_take` says whether a session on one account may go on at another: never out
-/// of its boundary group (boundary.rs), whose conversation would go with it.
-pub fn limit_moves(sessions: &mut [Session], accounts: &[AccountCfg], buffer: Option<u8>, usages: &[Usage], can_target: impl Fn(&AccountCfg) -> bool, may_take: impl Fn(&str, &str) -> bool, now: i64) {
+/// this machine. `may_take` says whether a session on one account may go on at another, given the
+/// bot it's a session of: never out of its boundary group (boundary.rs), whose conversation would
+/// go with it, nor a bot's out of the bot's routing group (bots/switch.rs `in_group`).
+pub fn limit_moves(sessions: &mut [Session], accounts: &[AccountCfg], buffer: Option<u8>, usages: &[Usage], can_target: impl Fn(&AccountCfg) -> bool, may_take: impl Fn(&str, &str, Option<&crate::model::SessionBot>) -> bool, now: i64) {
     let refused = refused_accounts(sessions, now);
     for s in sessions.iter_mut() {
         let Some(limit) = s.limit.as_mut() else { continue };
@@ -392,7 +393,7 @@ pub fn limit_moves(sessions: &mut [Session], accounts: &[AccountCfg], buffer: Op
                         && (Harness::from_config(&a.harness) == s.harness) == same_harness
                         && !refused.contains(&a.name)
                         && can_target(a)
-                        && may_take(&s.account, &a.name)
+                        && may_take(&s.account, &a.name, s.bot.as_ref())
                 })
                 .filter(|a| !usages.iter().any(|u| u.account == a.name && (u.needs_sign_in || near_limit(u, m, a.usage_cap))))
                 .map(|a| Candidate { name: &a.name, preferred: true, model: m, usage_cap: a.usage_cap, buffer })
@@ -2177,7 +2178,7 @@ mod tests {
     }
 
     fn moves_of(sessions: &mut [Session], usages: &[Usage]) -> Vec<Option<String>> {
-        limit_moves(sessions, &claude_accounts(), None, usages, |_| true, |_, _| true, NOW);
+        limit_moves(sessions, &claude_accounts(), None, usages, |_| true, |_, _, _| true, NOW);
         sessions.iter().map(|s| s.limit.as_ref().and_then(|l| l.move_to.clone())).collect()
     }
 
@@ -2648,10 +2649,10 @@ mod tests {
         accounts[2].disabled = true;
         let mut s = [limited("claude:claude:a", NOW - MIN, Some(NOW + HOUR))];
         let usages = [usage("claude", 100.0, 60.0, Some(30)), usage("claude2", 20.0, 40.0, Some(100)), usage("claude3", 10.0, 50.0, Some(20))];
-        limit_moves(&mut s, &accounts, None, &usages, |_| true, |_, _| true, NOW);
+        limit_moves(&mut s, &accounts, None, &usages, |_| true, |_, _, _| true, NOW);
         assert_eq!(s[0].limit.as_ref().and_then(|l| l.move_to.as_deref()), Some("claude2"));
         // A session in a boundary group moves only where its conversation may go (boundary.rs).
-        limit_moves(&mut s, &accounts, None, &usages, |_| true, |_, to| to != "claude2" && to != "codex", NOW);
+        limit_moves(&mut s, &accounts, None, &usages, |_| true, |_, to, _| to != "claude2" && to != "codex", NOW);
         assert_eq!(s[0].limit.as_ref().and_then(|l| l.move_to.as_deref()), None);
 
         let stopped = crate::model::Session { live: false, ..crate::fixtures::session("stopped") };
@@ -2659,6 +2660,20 @@ mod tests {
         let how = ResumeIn { place: Place::Terminal, model: None, effort: None };
         let e = resume(&board, &cfg, "stopped", &how, "", &crate::send::Sender::You).unwrap_err().to_string();
         assert_eq!(e, "claude is turned off in Settings › Accounts.");
+    }
+
+    /// A bot's session goes on only where its bot may (bots/switch.rs `in_group`): `may_take` is
+    /// told whose session it is.
+    #[test]
+    fn a_bots_session_stopped_at_a_limit_is_offered_only_what_its_bot_may_take() {
+        let limited = |id: &str, bot: bool| Session {
+            limit: Some(crate::model::SessionLimit { meter: Some("session".into()), resets_at: Some(NOW + 3_600_000), at: NOW - 60_000, ..Default::default() }),
+            bot: bot.then(|| crate::model::SessionBot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), n: 1, current: true, ..Default::default() }),
+            ..Session::new(Harness::Claude, "claude", id)
+        };
+        let mut s = vec![limited("plain", false), limited("bots", true)];
+        limit_moves(&mut s, &claude_accounts(), None, &[], |_| true, |_, to, bot| bot.is_none() || to == "claude3", NOW);
+        assert_eq!(s.iter().map(|s| s.limit.as_ref().and_then(|l| l.move_to.clone())).collect::<Vec<_>>(), vec![Some("claude2".to_string()), Some("claude3".to_string())]);
     }
 
     #[test]

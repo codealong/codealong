@@ -381,7 +381,10 @@ impl Engine {
             let cfg = &self.cfg;
             let qualifies = |name: &str| cfg.accounts.iter().find(|a| a.name == name).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
             let home = crate::util::home();
-            crate::start::limit_moves(&mut sessions, &cfg.accounts, cfg.routing.buffer, usage, |a| crate::start::places_of(a, &home).is_ok(), |from, to| crate::boundary::may_send(cfg, from, to, qualifies(to)), now);
+            // A bot's session goes on only within its bot's group (bots/switch.rs), as Auto picks
+            // for no project.
+            let in_its_group = |bot: Option<&crate::model::SessionBot>, to: &str| bot.and_then(|b| self.bots.bots.iter().find(|x| x.id == b.id)).is_none_or(|b| crate::bots::switch::in_group(cfg, b, None, to));
+            crate::start::limit_moves(&mut sessions, &cfg.accounts, cfg.routing.buffer, usage, |a| crate::start::places_of(a, &home).is_ok(), |from, to, bot| crate::boundary::may_send(cfg, from, to, qualifies(to)) && in_its_group(bot, to), now);
         }
         let on = self.cfg.limits.continue_when_lifted;
         for s in &mut sessions {

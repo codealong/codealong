@@ -1487,6 +1487,8 @@ mod tests {
             native: true,
             needs_confirm: true,
             at: at - 10_000,
+            why: None,
+            until: None,
         });
         // Transition into confirming once turn ends.
         let mut ended = crate::fixtures::session(key);

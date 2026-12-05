@@ -12,6 +12,11 @@
 //!   to `Phase::Confirming` once the turn ends. The session then shows a confirmation prompt in
 //!   Codealong (via `Pending::move_to`, across every window and iPhone) until you allow or deny it,
 //!   or move on in the session (`board::agent_seen_spent`).
+//!
+//! A bot's session whose account hit a usage limit is proposed a move the same way, straight to
+//! confirmation, to another account of the bot's routing group (bots/switch.rs `proposals`,
+//! asked each tick): it says why (`MoveRequest::why`), lapses once the limit lifts (`until`), and
+//! once denied isn't asked again until its account is refused again (`Queue::declined`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -280,8 +285,9 @@ pub fn account_reaches_mcp(board: &Board, target: &AccountCfg, mcp_name: &str) -
     crate::mcp::read(target).servers.iter().any(|s| crate::mcp::key(&s.name).contains(&want))
 }
 
-/// A deferred self-move request queued by an agent (`codealong session handoff me`).
-#[derive(Debug, Clone, PartialEq)]
+/// A deferred self-move request queued by an agent (`codealong session handoff me`), or a move
+/// Codealong proposes for a bot's session at a usage limit (bots/switch.rs).
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct MoveRequest {
     pub id: String,
     pub session: String,
@@ -297,6 +303,10 @@ pub struct MoveRequest {
     pub native: bool,
     pub needs_confirm: bool,
     pub at: i64,
+    /// Why Codealong proposes it, said after where it goes: a bot's account at its usage limit.
+    pub why: Option<String>,
+    /// When it lapses unanswered: as the limit it's proposed for lifts.
+    pub until: Option<i64>,
 }
 
 impl MoveRequest {
@@ -304,9 +314,10 @@ impl MoveRequest {
     /// and older phone clients that do not read `Pending::move_to`: includes the permission
     /// escalation warning whenever `self.escalates` is true.
     pub fn label(&self) -> String {
-        let base = match &self.mcp {
-            Some(mcp) => format!("Move to {} for {mcp}", self.target_account),
-            None => format!("Move to {} ({})", self.target_account, self.target_harness),
+        let base = match (&self.mcp, &self.why) {
+            (Some(mcp), _) => format!("Move to {} for {mcp}", self.target_account),
+            (None, Some(why)) => format!("Move to {} ({}): {why}", self.target_account, self.target_harness),
+            (None, None) => format!("Move to {} ({})", self.target_account, self.target_harness),
         };
         if self.escalates {
             format!("{base} · skips permission prompts")
@@ -357,6 +368,9 @@ pub struct TickResult {
 #[derive(Debug, Default)]
 pub struct Queue {
     entries: HashMap<String, Entry>,
+    /// When you last turned down a move proposed for a session at a usage limit, by its key: not
+    /// asked again until its account is refused after that.
+    declined: HashMap<String, i64>,
 }
 
 impl Queue {
@@ -370,6 +384,23 @@ impl Queue {
     pub fn hold_for_confirm(&mut self, mut req: MoveRequest, ready_at: i64) {
         req.needs_confirm = true;
         self.entries.insert(req.session.clone(), Entry { req, phase: Phase::Confirming { ready_at } });
+    }
+
+    /// Whether a move waits for `key`'s turn to end or for you.
+    pub fn has(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+
+    /// When you turned down the move proposed for `key` at a usage limit, if you did.
+    pub fn declined_at(&self, key: &str) -> Option<i64> {
+        self.declined.get(key).copied()
+    }
+
+    /// Notes that you turned down `req`, a move proposed at a usage limit, at `now`.
+    pub fn decline(&mut self, req: &MoveRequest, now: i64) {
+        if req.until.is_some() {
+            self.declined.insert(req.session.clone(), now);
+        }
     }
 
     /// Advances queued moves against `board` at `now`.
@@ -418,7 +449,9 @@ impl Queue {
                     }
                 }
                 Phase::Confirming { .. } => {
-                    if now - entry.req.at > CONFIRM_WAIT_MS {
+                    // One proposed at a usage limit lapses as the limit lifts.
+                    let lifted = entry.req.until.is_some_and(|until| until <= now || s.limit.is_none());
+                    if lifted || now - entry.req.at > CONFIRM_WAIT_MS {
                         self.entries.remove(&key);
                         out.board_changed = true;
                     }
@@ -478,7 +511,7 @@ pub fn take(key: &str, id: &str) -> Option<MoveRequest> {
 
 /// Resolves the effective launch place for `target` given `s` and `req`, used to evaluate
 /// place-aware permission escalation.
-fn resolved_place(s: &Session, target: &AccountCfg, req: &MoveRequest, native: bool) -> Place {
+pub(crate) fn resolved_place(s: &Session, target: &AccountCfg, req: &MoveRequest, native: bool) -> Place {
     let home = crate::util::home();
     if native {
         crate::handoff::native_place(s, target, req.place, &home).unwrap_or(Place::Terminal)
@@ -569,6 +602,9 @@ fn answer_with(
         api::Answer::Allow if !matches!(c.from, crate::actions::From::Here | crate::actions::From::Phone) => Err("A session moves on your confirmation only from its machine or your phone.".into()),
         api::Answer::Deny => {
             let req = take(key, id).ok_or_else(gone)?;
+            if let Ok(mut q) = queue().lock() {
+                q.decline(&req, now_ms());
+            }
             engine.hosted_changed();
             if let Some(m) = saying {
                 return send_after(engine, c, key, m, "Declined the move.");
@@ -579,6 +615,13 @@ fn answer_with(
             let req = take(key, id).ok_or_else(gone)?;
             engine.hosted_changed();
             let cfg = crate::config::current().map_err(|e| format!("{e:#}"))?;
+            // One proposed at a usage limit (bots/switch.rs) moves as Move on its limit's card
+            // does: its session stopped there, it's told to carry on where it stopped.
+            if req.until.is_some() {
+                let to = crate::actions::params::Move { account: req.target_account.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, ..Default::default() };
+                let started = crate::handoff::run_move(engine, &cfg, key, to, &c.from)?;
+                return Ok(serde_json::Value::String(started.message.unwrap_or_else(|| format!("Moved to {}.", req.target_account))));
+            }
             let board = engine.board();
             let now = now_ms();
             match revalidate_allow(&board, &cfg, &req, now, |t| crate::signin::current(t, now, crate::signin::Ask::IfStale).qualifies()) {
@@ -617,10 +660,14 @@ pub fn tick(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
 pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
     let result = {
         let mut q = queue.lock().map_err(|_| POISONED_MSG.to_string())?;
+        // A bot's session whose account hit its limit is asked whether to move (bots/switch.rs).
+        let proposed = propose_limit_moves(&mut q, board, now);
         if q.is_empty() {
             return Ok(());
         }
-        q.tick(board, now)
+        let mut result = q.tick(board, now);
+        result.board_changed |= proposed;
+        result
     };
     if result.board_changed {
         engine.hosted_changed();
@@ -630,6 +677,26 @@ pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now:
         std::thread::spawn(move || execute_auto(&engine, req));
     }
     Ok(())
+}
+
+/// Puts the moves proposed for bots' sessions at a usage limit (bots/switch.rs `proposals`) up for
+/// you to confirm; whether any was.
+fn propose_limit_moves(q: &mut Queue, board: &Board, now: i64) -> bool {
+    if board.bots.is_empty() {
+        return false;
+    }
+    let Ok(cfg) = crate::config::current() else { return false };
+    // Whether an account's sign-in qualifies for a boundary group now, as the board says it.
+    let qualifies = |a: &AccountCfg| match board.sign_ins.iter().find(|s| s.account == a.name) {
+        Some(s) => s.qualifies(),
+        None => crate::signin::current(a, now, crate::signin::Ask::Never).qualifies(),
+    };
+    let proposed = crate::bots::switch::proposals(board, &cfg, now, |k| q.has(k), |k| q.declined_at(k), qualifies);
+    let any = !proposed.is_empty();
+    for req in proposed {
+        q.hold_for_confirm(req, now);
+    }
+    any
 }
 
 /// Outcome of checking an automatic deferred move right before execution (`check_auto_ready`).
@@ -796,6 +863,7 @@ mod tests {
             native: true,
             needs_confirm,
             at,
+            ..MoveRequest::default()
         }
     }
 
@@ -897,6 +965,32 @@ mod tests {
         assert!(q.take("me", "move-other").is_none());
         assert!(q.take("me", "move-1").is_some());
         assert!(q.is_empty());
+    }
+
+    /// A move proposed for a bot's session at a usage limit (bots/switch.rs) waits on you with why,
+    /// lapses as the limit lifts, and once turned down is remembered by when; one an agent asked
+    /// for isn't.
+    #[test]
+    fn a_move_proposed_at_a_limit_lapses_as_it_lifts_and_a_denial_is_remembered() {
+        let limited = || {
+            let mut s = session("me", Status::Error);
+            s.limit = Some(crate::model::SessionLimit { resets_at: Some(NOW + 60_000), at: NOW - 60_000, ..Default::default() });
+            s
+        };
+        let proposed = MoveRequest { mcp: None, prompt: String::new(), why: Some("claude is at its 5-hour limit".into()), until: Some(NOW + 60_000), ..req("me", NOW, true, false) };
+        assert_eq!(proposed.label(), "Move to work (Claude Code): claude is at its 5-hour limit");
+        let mut q = Queue::default();
+        q.hold_for_confirm(proposed.clone(), NOW);
+        assert!(q.has("me") && !q.tick(&board_with(vec![limited()]), NOW + 1_000).board_changed && q.confirming_for("me").is_some());
+        // Lifted by the clock, or its session no longer stopped by it: it lapses.
+        assert!(q.tick(&board_with(vec![limited()]), NOW + 60_000).board_changed && !q.has("me"));
+        q.hold_for_confirm(proposed.clone(), NOW);
+        assert!(q.tick(&board_with(vec![session("me", Status::Idle)]), NOW + 1_000).board_changed && !q.has("me"));
+        // Denied, it's remembered; an agent's own move isn't.
+        q.decline(&req("me", NOW, true, false), NOW + 2_000);
+        assert_eq!(q.declined_at("me"), None);
+        q.decline(&proposed, NOW + 3_000);
+        assert_eq!(q.declined_at("me"), Some(NOW + 3_000));
     }
 
     #[test]
@@ -1251,7 +1345,7 @@ mod tests {
         cfg.accounts = vec![acct("claude", "claude")];
 
         let (id, at) = new_id();
-        enqueue(MoveRequest { id: id.clone(), session: key.into(), source_account: "personal".into(), target_account: "work".into(), target_harness: "Claude Code".into(), model: None, effort: None, place: None, prompt: "Check Slack".into(), mcp: Some("Slack".into()), escalates: false, native: true, needs_confirm: true, at: at - 10_000 });
+        enqueue(MoveRequest { id: id.clone(), session: key.into(), source_account: "personal".into(), target_account: "work".into(), target_harness: "Claude Code".into(), model: None, effort: None, place: None, prompt: "Check Slack".into(), mcp: Some("Slack".into()), escalates: false, native: true, needs_confirm: true, at: at - 10_000, why: None, until: None });
         let mut ended = session(key, Status::Unread);
         ended.status_since = Some(at - 1_000);
         // Advance the request into confirming state without a refreshing engine first.

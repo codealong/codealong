@@ -699,6 +699,8 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
             native,
             needs_confirm,
             at,
+            why: None,
+            until: None,
         });
         return Ok(serde_json::json!({
             "deferred": true,

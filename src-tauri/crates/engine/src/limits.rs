@@ -3,7 +3,8 @@
 //! stopped at a limit and have an account to go on in (`SessionLimit::move_to`, from
 //! `start::limit_moves`), and each is moved there once, as Move to in its menu moves it
 //! (actions.rs `session-move`), on a thread of its own: a move opens a terminal, which can take a
-//! minute. Left at `suggest`, nothing here moves anything, and the windows offer the move.
+//! minute. Left at `suggest`, nothing here moves anything, and the windows offer the move. A bot's
+//! session is never moved here: you're asked each time (bots/switch.rs).
 
 use std::collections::HashSet;
 
@@ -43,6 +44,8 @@ impl Mover {
         let mut out = Vec::new();
         for s in board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.visitor.is_none() && !s.archived && s.live && !moved_here(s)) {
             if board.automation_blocked(&s.key) { continue; }
+            // A bot's goes only once you say so (bots/switch.rs).
+            if s.bot.is_some() { continue; }
             if !crate::harness::adapter(s.harness).moves_accounts() { continue; }
             let Some(limit) = &s.limit else { continue };
             let Some(to) = &limit.move_to else { continue };
@@ -117,6 +120,9 @@ mod tests {
         // Stopped again later, it's a new limit.
         let again = board(WhenLimited::Move, vec![limited("claude:claude:a", NOW, Some("claude2"))]);
         assert_eq!(mover.due(&again, NOW).len(), 1);
+        // A bot's session is asked about each time instead (bots/switch.rs).
+        let bots = crate::model::Session { bot: Some(crate::model::SessionBot { id: "b-1".into(), current: true, ..Default::default() }), ..limited("claude:claude:c", NOW, Some("claude2")) };
+        assert!(Mover::default().due(&board(WhenLimited::Move, vec![bots]), NOW).is_empty());
     }
 
     #[test]
