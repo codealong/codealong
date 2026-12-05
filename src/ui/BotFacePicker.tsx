@@ -22,9 +22,10 @@ const NAME_SETTLES_MS = 700;
 const IDEAS_SHOWN = 24;
 
 /** Its face as it's being set: the emoji picked for its name, once the name has stood still a
- *  moment, while it's one picked for it (a new bot's, one with none; a new name picks again, and
- *  one you chose or it had stays); and who draws it, read from the settings. Held by the dialog,
- *  so it outlasts a look at Its work. */
+ *  moment or the picker asks, while it's one picked for it (a new bot's, one with none; a new name
+ *  picks again, and one you chose or it had stays, even when an answer comes after you chose);
+ *  and who draws it, read from the settings. Held by the dialog, so it outlasts a look at Its
+ *  work. */
 export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, bot: BotItem | null, accounts: { harness: Harness | string }[]) {
   const [picked, setPicked] = useState(!bot?.emoji);
   // What was picked, and for what name.
@@ -32,6 +33,8 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest(draft);
+  // Read as an answer comes, which can be after you chose one.
+  const stillPicked = useLatest(picked);
   const askedFor = useRef('');
   const ask = (): Promise<string[]> => {
     setPicking(true);
@@ -42,6 +45,8 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
       (list) => {
         setPicking(false);
         setIdeas({ name: asked, list });
+        // It wears the likeliest while its face is one picked for it, for the name it still has.
+        if (list[0] && stillPicked.current && latest.current.name.trim() === asked) setDraft((d) => ({ ...d, emoji: list[0] }));
         return list;
       },
       (e: unknown) => {
@@ -54,7 +59,8 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
   const name = draft.name.trim();
   useEffect(() => {
     if (!picked || draft.drawn != null || !name || name === askedFor.current) return;
-    const t = setTimeout(() => void ask().then((list) => list[0] && setDraft((d) => ({ ...d, emoji: list[0] }))), NAME_SETTLES_MS);
+    // The picker may have asked for this name while it settled.
+    const t = setTimeout(() => askedFor.current !== name && void ask(), NAME_SETTLES_MS);
     return () => clearTimeout(t);
     // `ask` reads the draft as it is then (`latest`).
     // eslint-disable-next-line react-hooks/exhaustive-deps

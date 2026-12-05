@@ -6,7 +6,8 @@
 // shows it on the tile, its picker shows the emoji picked for its name with its own first, and
 // Picture there has its face drawn instead; its schedules are paused under Woken by in Its work,
 // which a new bot hasn't; a new bot gets an emoji picked for its name as it's named, its picker
-// takes another of them without asking again, and one you type stays when the name changes.
+// takes another of them without asking again, and one you type stays when the name changes or the
+// answer comes after it.
 // @fixture-run: PREVIEW_EMBLEMS=drawn scripts/preview.sh sessions '' scripts/preview/bot-face-check.js
 (function () {
   window.__BOTS__ = { drawn: true };
@@ -134,6 +135,35 @@
     })
     .then(function () {
       check('one you type stays when the name changes', shows() === '🦉' && sent('bot_emoji').length === 2, shows());
+      // A slow answer, and the picker opened while the name settles: one ask, and the one you
+      // choose before it comes stays.
+      buttonOf(dialog(), 'Cancel').click();
+      return until(function () { return !dialog(); }, 3000, 'the new bot put away');
+    })
+    .then(function () {
+      window.__BOT_EMOJI_DELAY__ = 1500;
+      q('.ca-listbar-newbot').click();
+      return until(dialog, 5000, 'another new bot’s settings');
+    })
+    .then(function () {
+      type(nameField(), 'Release notes');
+      tile().click();
+      return until(function () { return q('.ca-facepick-own'); }, 3000, 'the picker, before the name has settled');
+    })
+    .then(function () {
+      // Past the time the name settles in, and before the answer comes.
+      return wait(1000);
+    })
+    .then(function () {
+      check('it says it’s picking', /Picking emoji for its name/.test(said()), said());
+      type(q('.ca-facepick-own'), '🦉');
+      return wait(2500);
+    })
+    .then(function () {
+      var asked = sent('bot_emoji').slice(2);
+      check('asked once for the name, though the picker and the name both asked', asked.length === 1 && asked[0].bot.name === 'Release notes', JSON.stringify(asked));
+      check('the one chosen before the answer stays', shows() === '🦉', shows());
+      check('the answer still shows in the picker', grid().length > 1 && grid()[0] === '🦉', grid().join(' '));
       done();
     }, stopped);
 })();
