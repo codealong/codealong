@@ -1,14 +1,16 @@
-// Writes src-tauri/src/prices.json, the API prices Codealong works out what sessions would have
-// cost from (src-tauri/src/prices.rs), from LiteLLM's list of model prices: the Anthropic, OpenAI
-// and Google Gemini chat models under their own names, in dollars per million tokens. Run it when
-// a new model comes out or prices change; `[prices]` in config.toml covers a model in the meantime.
+// Writes src-tauri/crates/engine/src/prices.json, the API prices Codealong works out what sessions
+// would have cost from (src-tauri/crates/engine/src/prices.rs), from LiteLLM's list of model
+// prices: the Anthropic, OpenAI and Google Gemini chat models under their own names, in dollars
+// per million tokens. Run it when a new model comes out or prices change; `[prices]` in
+// config.toml covers a model in the meantime.
 //
 //   node scripts/prices.mjs [litellm.json]
 //
 // Without a file it downloads the list. Claude's fast mode is a multiple LiteLLM gives as
 // `provider_specific_entry.fast`; FAST has the ones its list lacks, from Anthropic's pricing (6x
-// on Opus 4.6). FIXES is for prices LiteLLM has wrong against the provider's own pricing page
-// (empty as of 2026-11-28: Sonnet 5.5's $0.10 cache read matches Anthropic's 0.05x rate).
+// on Opus 4.6, for the turns it ran fast: as of 2026-12-05 Anthropic runs a fast request to Opus
+// 4.6 at standard speed, which a transcript records as such). FIXES is for prices LiteLLM has
+// wrong against the provider's own pricing page (empty as of 2026-12-05).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 

@@ -81,7 +81,7 @@ SOFTWARE.
 
 ## Model prices
 
-`src-tauri/src/prices.json` is drawn from [LiteLLM](https://github.com/BerriAI/litellm)'s
+`src-tauri/crates/engine/src/prices.json` is drawn from [LiteLLM](https://github.com/BerriAI/litellm)'s
 `model_prices_and_context_window.json` by `scripts/prices.mjs`.
 
 ```text

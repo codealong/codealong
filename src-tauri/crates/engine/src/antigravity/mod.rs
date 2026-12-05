@@ -3518,10 +3518,10 @@ mod tests {
         let caught = crate::ledger::catch_up(&ledger, &[account.clone()]);
         assert!(caught.failed.is_empty(), "{:?}", caught.failed);
         let report = crate::ledger::report_in(&ledger, &crate::config::Config { accounts: vec![account], ..Default::default() }, 7, None, now).unwrap();
-        // p1: 1M input of gemini-4-argon ($2) + s1 (subagent of p1): 1M output of gemini-4-neon ($15) = $17.
+        // p1: 1M input of gemini-4-argon ($4) + s1 (subagent of p1): 1M output of gemini-4-neon ($15) = $19.
         assert!(report.untracked.is_empty(), "{:?}", report.untracked);
         assert!(report.unpriced.is_empty(), "{:?}", report.unpriced);
-        assert!((report.total.api - 17.0).abs() < 1e-9, "{}", report.total.api);
+        assert!((report.total.api - 19.0).abs() < 1e-9, "{}", report.total.api);
         assert_eq!(report.sessions.len(), 1, "subagent calls roll up to parent session");
         assert_eq!(report.sessions[0].key, "antigravity:antigravity:p1");
         assert_eq!(report.folders[0].key, "/work/app");
