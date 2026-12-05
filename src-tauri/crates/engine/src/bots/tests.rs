@@ -346,7 +346,7 @@ fn what_was_sent_to_a_bot_goes_in_one_run_yours_even_while_its_paused() {
         Fired { id: "f1".into(), schedule: "b-1".into(), title: "From you".into(), text: "Hello".into(), by_hand: true, ..Fired::default() },
         Fired { id: "f2".into(), schedule: "b-1".into(), title: "Weekday sweep: 9:00".into(), text: "Sweep.".into(), codealong: true, ..Fired::default() },
     ];
-    let runs = Runs { of: [("b-1".to_string(), Track { armed_at: 1, ..Track::default() })].into(), fired: sent.clone() };
+    let runs = Runs { of: [("b-1".to_string(), Track { armed_at: 1, ..Track::default() })].into(), fired: sent.clone(), ..Runs::default() };
     let file = schedules::File { schedules: vec![s.clone()], ..schedules::File::default() };
     let board = Board { github_polled: true, ..Board::default() };
     let (jobs, _) = runner::plan(&file, &runs, &board, &HashSet::new(), now, &z);
@@ -375,7 +375,7 @@ fn the_windows_have_each_bot_with_its_sessions_triggers_and_what_waits() {
     let other = Schedule { id: "s-2".into(), ..Schedule::default() };
     let file = schedules::File { schedules: vec![trigger, other], ..schedules::File::default() };
     let t = Track { thread: Some("k".into()), thread_since: Some(now - 60_000), n: 2, was: vec![PastSession { key: "a".into(), n: 1, ..Default::default() }], queued: Some(Queued { messages: vec!["one".into(), "two".into()], ..Queued::default() }), ..Track::default() };
-    let runs = Runs { of: [("b-1".to_string(), t)].into(), fired: vec![Fired { schedule: "b-1".into(), ..Fired::default() }, Fired { schedule: "b-1".into(), fresh: true, ..Fired::default() }] };
+    let runs = Runs { of: [("b-1".to_string(), t)].into(), fired: vec![Fired { schedule: "b-1".into(), ..Fired::default() }, Fired { schedule: "b-1".into(), fresh: true, ..Fired::default() }], ..Runs::default() };
     let board = Board { lanes: vec![lane("/r", vec![session("k")])], ..Board::default() };
     let items = items(&bots, &file, &runs, &board, &Config::default(), now, &z);
     let item = &items[0];
@@ -416,21 +416,35 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
 }
 
 
-/// What a bot's sessions kept watch over goes with each, the one it keeps going and those before,
-/// for their words to stay under each project's word (decisions.rs `projects_of`).
+/// What a bot's sessions kept watch over is each session's (`watched_of`): the one it keeps going
+/// and those before, noted once each, a session to come included; and deleting the bot keeps it
+/// theirs.
 #[test]
-fn a_bots_sessions_say_what_they_kept_watch_over() {
-    let file = File { bots: vec![bot("b-1", "ops")] };
+fn a_bots_sessions_keep_what_they_kept_watch_over_even_once_the_bot_is_gone() {
     let mut runs = crate::schedules::Runs::default();
     let t = runs.of.entry("b-1".into()).or_default();
     (t.thread, t.watched) = (Some("now".into()), vec![Some("Docs".into())]);
     t.was = vec![PastSession { key: "then".into(), n: 1, watched: vec![Some("Web".into()), None], ..Default::default() }];
-    let marked = sessions(&file, &runs);
-    assert_eq!(marked["now"].watched, vec![Some("Docs".to_string())]);
-    assert_eq!(marked["then"].watched, vec![Some("Web".to_string()), None]);
-    // Noted once each, and only while it keeps a session going.
+    let of = watched_of(&runs);
+    assert_eq!((of["now"].clone(), of["then"].clone()), (vec![Some("Docs".to_string())], vec![Some("Web".to_string()), None]));
     crate::schedules::watched(&mut runs, "b-1", &crate::schedules::orchestrate::Orchestrates::of(Some("Docs")));
-    assert_eq!(runs.of["b-1"].watched.len(), 1);
+    assert_eq!(runs.of["b-1"].watched.len(), 1, "noted once");
+    // A bot with no session yet: the one it starts has it.
     crate::schedules::watched(&mut runs, "b-2", &crate::schedules::orchestrate::Orchestrates::of(Some("Docs")));
-    assert!(runs.of["b-2"].watched.is_empty(), "no session to say it of");
+    assert_eq!(runs.of["b-2"].watched, vec![Some("Docs".to_string())]);
+
+    // Deleted, its sessions keep it.
+    let dir = support("watched-kept");
+    let cfg = Config::default();
+    change_in(&dir, |f| {
+        f.bots.push(Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), prompt: "x".into(), ..Default::default() });
+        Ok(())
+    })
+    .unwrap();
+    crate::schedules::change_runs_in(&dir, |r| *r = runs.clone()).unwrap();
+    apply_op_in(&dir, Op::Remove { id: "b-1".into(), with_schedules: false, shown: None }, None, None, &cfg, 1).unwrap();
+    let after = crate::schedules::load_runs_in(&dir).unwrap();
+    assert!(!after.of.contains_key("b-1"));
+    let of = watched_of(&after);
+    assert_eq!((of["now"].clone(), of["then"].clone()), (vec![Some("Docs".to_string())], vec![Some("Web".to_string()), None]));
 }

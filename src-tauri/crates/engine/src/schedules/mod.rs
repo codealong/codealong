@@ -401,6 +401,9 @@ pub enum CatchUp {
 pub struct Runs {
     /// Each schedule's, by its id.
     pub of: BTreeMap<String, Track>,
+    /// What sessions of bots since deleted kept watch over, by key (bots/mod.rs `watched_of`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub kept_watched: BTreeMap<String, Vec<Option<String>>>,
     /// Runs asked for and not yet taken up, oldest first.
     pub fired: Vec<Fired>,
 }
@@ -569,11 +572,13 @@ pub fn took_over(t: &mut Track, key: &str, ended: Option<Ended>, now: i64) {
     t.n = t.n.max(t.was.last().map_or(0, |p| p.n)) + 1;
 }
 
-/// Notes that the session bot `bot` keeps going has kept watch over `scope`'s project (None: All
-/// projects): its words of it stay under that project's word, the watch moved or gone.
+/// Notes that the session bot `bot` keeps going, or the one it starts next while it has none,
+/// has kept watch over `scope`'s project (None: All projects): its words of it stay under that
+/// project's word, the watch moved or gone. Noted as a watch's run reaches the bot (bots/run.rs
+/// `post_from`), and as a watch is given, moved or taken away.
 pub fn watched(runs: &mut Runs, bot: &str, scope: &orchestrate::Orchestrates) {
     let t = runs.of.entry(bot.to_string()).or_default();
-    if t.thread.is_some() && !t.watched.contains(&scope.project) {
+    if !t.watched.contains(&scope.project) {
         t.watched.push(scope.project.clone());
     }
 }

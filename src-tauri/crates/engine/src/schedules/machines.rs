@@ -548,7 +548,7 @@ mod tests {
         // goes there until the change comes, and comes back with it, what's noted of it kept
         // throughout (a run waiting for its session, the session it keeps going, what it ran for).
         let noted = Track { armed_at: 1, thread: Some("claude:claude:t".into()), queued: Some(Queued { at: 5, why: vec!["its 9:00 run".into()], ..Queued::default() }), seen: vec!["deploy-41".into()], ..Track::default() };
-        let mut runs = Runs { of: [("s-1".to_string(), noted.clone())].into(), fired: vec![Fired { id: "f-1".into(), schedule: "s-1".into(), ..Fired::default() }] };
+        let mut runs = Runs { of: [("s-1".to_string(), noted.clone())].into(), fired: vec![Fired { id: "f-1".into(), schedule: "s-1".into(), ..Fired::default() }], ..Runs::default() };
         let first = merged(&third, &machines(Rank::Backup, vec![echoed.clone()]), NOW).unwrap();
         assert!(first.file.schedules.is_empty() && first.file.gone.iter().any(|g| g.id == "s-1"));
         assert!(outlived(&runs, &first.file).is_empty());
