@@ -672,6 +672,13 @@ function withBots(out, opts) {
     if (!k.at || k.at.session.key === key) return;
     Object.assign(k.at.session, { title: k.title, status: k.status, live: true, statusSince: now - k.ago * min, lastActivity: now - k.ago * min, helper: { parent: key, report: true }, origin: { key: k.origin || key, how: 'started' }, snoozedUntil: null, asks: false });
   });
+  // With `started`, a session it started as one of yours (`codealong start`, no `--helper`), whose
+  // finished turn waits on you.
+  var started = opts.started && (byKey('claude:claude2:invoice-totals') || others[2]);
+  if (started && started.session.key !== key) {
+    Object.assign(started.session, { title: 'Patch the lodash advisory', status: 'unread', live: false, statusSince: now - 6 * min, lastActivity: now - 6 * min, helper: null, origin: { key: key, how: 'started' }, snoozedUntil: null, asks: false });
+    window.__BOT_STARTED__ = started.session.key;
+  }
   // Release captain starts in another worktree, Kestrel's where there's one.
   var kestrel = (out.lanes || []).filter(function (l) { return l.project === 'Kestrel' && !l.device; })[0] || (out.lanes || []).filter(function (l) { return l.id !== home.lane.id && !l.device; })[0] || home.lane;
   var schedule = function (id, name, when, whenWords, bot, prompt, nextIn, runs) {

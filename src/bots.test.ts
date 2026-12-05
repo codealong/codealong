@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botMenu, botOfStandIn, botPicked, botPlaces, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, wakeWords } from './bots';
+import { botMenu, botOfStandIn, botPicked, botPlaces, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, startedUnderBots, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem } from './types';
@@ -51,6 +51,35 @@ describe('the bots a view lists', () => {
     expect(standIn(bot('x', { emoji: '🚀', face: { emoji: '🚀', name: 'x' } }), lane({ id: '/r', path: '/r' }), NOW).emblem?.emoji).toBe('🚀');
     expect(standIn(bot('x', { emoji: '🚀', face: { emoji: '🚀', picture: 'rocket.png', name: 'x' } }), lane({ id: '/r', path: '/r' }), NOW).emblem?.picture).toBe('rocket.png');
     expect(standIn(bot('x', {}), lane({ id: '/r', path: '/r' }), NOW).emblem).toBeUndefined();
+  });
+});
+
+describe('what goes under a bot’s session', () => {
+  const l = lane({ id: '/r', path: '/r', sessions: [] });
+  const row = (key: string, over: Partial<SessionItem['session']> = {}): SessionItem => ({ kind: 'agent', key: `/r::${key}`, lane: l, session: session({ key, ...over }) });
+  const head = row('bot', { bot: { id: 'b-1', slug: 's', name: 'S', n: 1, current: true } });
+
+  it('takes the sessions it started, whatever they wait on, and what works for them', () => {
+    const started = row('started', { status: 'unread', origin: { key: 'bot', how: 'started' } });
+    const asks = row('asks', { status: 'needs', origin: { key: 'bot', how: 'started' } });
+    const theirs = row('theirs', { status: 'working', helper: { parent: 'started', report: true } });
+    const next = row('next', { origin: { key: 'started', how: 'started' } });
+    expect(startedUnderBots([head], [started, asks, theirs, next]).map((r) => r.session.key)).toEqual(['started', 'asks', 'theirs', 'next']);
+  });
+
+  it('leaves its own helpers, forks, other sessions’ and its own row where they are', () => {
+    const waitingHelper = row('helper', { status: 'needs', helper: { parent: 'bot', report: true } });
+    const helpersOwn = row('helpers-own', { origin: { key: 'helper', how: 'started' }, helper: { parent: 'helper', report: false } });
+    const fork = row('fork', { origin: { key: 'bot', how: 'fork' } });
+    const other = row('other', { origin: { key: 'someone', how: 'started' } });
+    expect(startedUnderBots([head], [head, waitingHelper, helpersOwn, fork, other])).toEqual([]);
+    expect(startedUnderBots([], [row('started', { origin: { key: 'bot', how: 'started' } })])).toEqual([]);
+  });
+
+  it('goes round no loop of sessions that name each other', () => {
+    const a = row('a', { origin: { key: 'b', how: 'started' } });
+    const b = row('b', { origin: { key: 'a', how: 'started' } });
+    expect(startedUnderBots([head], [a, b])).toEqual([]);
   });
 });
 
