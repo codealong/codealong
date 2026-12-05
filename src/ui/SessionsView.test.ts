@@ -73,6 +73,20 @@ describe('sortSessions by status', () => {
       ['Working', ['aside', 'busy']],
     ]);
   });
+
+  it('lists a turn waiting for Jev’s read of its reply with what works, out of Your turn', () => {
+    const now = new Date(2026, 8, 24, 15, 0).getTime();
+    const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
+    const ended = item('ended', at(24, 14), 'unread', at(24, 14), at(24, 14));
+    const rows = [item('done', at(24, 12), 'unread', at(24, 11), at(24, 12)), { ...ended, session: { ...ended.session, reading: at(24, 14) } }, item('busy', at(24, 14), 'working', at(24, 14), at(24, 14))];
+    expect(sessionSections(rows, 'status', now).map((s) => [s.label, keys(s.rows)])).toEqual([
+      ['Your turn', ['done']],
+      ['Working', ['busy', 'ended']],
+    ]);
+    // Marked seen ahead of the engine, it's idle, wherever the read is.
+    const seen = { ...ended, session: { ...ended.session, status: 'idle' as const, reading: at(24, 14) } };
+    expect(sessionSections([seen], 'status', now).map((s) => [s.label, keys(s.rows)])).toEqual([['Idle', ['ended']]]);
+  });
 });
 
 describe('sortSessions by start', () => {

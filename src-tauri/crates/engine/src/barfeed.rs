@@ -331,8 +331,9 @@ pub fn feed(shown: Shown) -> BarFeed {
                 Some(Group::Working) => Group::Working,
                 _ if s.snoozed_until.is_some() => Group::Snoozed,
                 // Set aside, its side conversation is at work for it: with what's working, drawn
-                // waiting, until that's done and it needs you again.
-                _ if s.aside.is_some() => Group::Working,
+                // waiting, until that's done and it needs you again. Waiting for Jev's read of its
+                // reply, it's with what's working for the moment that takes.
+                _ if s.aside.is_some() || s.reading.is_some() => Group::Working,
                 Some(g) => g,
                 None if board.generated_at - s.started_at.unwrap_or(s.last_activity) <= RECENT_MS => Group::Recent,
                 None => continue,
@@ -353,7 +354,7 @@ pub fn feed(shown: Shown) -> BarFeed {
             let item = BarItem {
                 key: s.key.clone(),
                 group,
-                status: if s.aside.is_some() { Status::Working } else { s.status },
+                status: if s.aside.is_some() || s.reading.is_some() { Status::Working } else { s.status },
                 waiting: s.waits_in_background() || s.aside.is_some(),
                 asks: s.asks,
                 cut_off: s.cut_off,
@@ -721,6 +722,22 @@ mod tests {
         let f = feed(Shown::here(&b));
         let got: Vec<(&str, Group, Status, bool, i64)> = f.items.iter().map(|i| (i.key.as_str(), i.group, i.status, i.waiting, i.since)).collect();
         assert_eq!(got, vec![("n", Group::Needs, Status::Needs, false, NOW), ("aside", Group::Working, Status::Working, true, NOW - 60_000)]);
+    }
+
+    /// A turn that just ended, waiting a moment for Jev's read of its reply, is with what's working
+    /// and off the mark meanwhile, drawn working: not on Your turn first and on Needs you after.
+    #[test]
+    fn lists_a_turn_waiting_for_its_read_with_what_works() {
+        let mut reading = session("reading", Status::Unread, NOW - 2_000);
+        reading.reading = Some(NOW - 1_500);
+        let mut b = board(vec![lane("/a", vec![reading, session("u", Status::Unread, NOW)], false)], vec![]);
+        b.generated_at = NOW;
+        let f = feed(Shown::here(&b));
+        let got: Vec<(&str, Group, Status, bool)> = f.items.iter().map(|i| (i.key.as_str(), i.group, i.status, i.waiting)).collect();
+        assert_eq!(got, vec![("u", Group::Unread, Status::Unread, false), ("reading", Group::Working, Status::Working, false)]);
+        let lanes = &b.lanes;
+        assert_eq!(crate::board::logo_status_with(lanes, &[], true, true), LogoStatus::Unread);
+        assert_eq!(crate::board::logo_status_with(&[lane("/a", lanes[0].sessions[..1].to_vec(), false)], &[], true, true), LogoStatus::Working);
     }
 
     /// A worktree of another device's, as peers.rs hands it to the windows.

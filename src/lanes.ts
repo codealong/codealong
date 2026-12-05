@@ -64,15 +64,25 @@ export function setAside(s: Pick<Session, 'status' | 'aside'>): boolean {
   return s.aside != null && s.status === 'needs';
 }
 
-/** Kept out of what waits on you for now, whatever its status: snoozed, or set aside for its side
- *  conversation. The engine's `Session::held_back` says the same. */
-export function heldBack(s: Pick<Session, 'snoozedUntil' | 'aside'>): boolean {
-  return s.snoozedUntil != null || s.aside != null;
+/** Its turn just ended, and Codealong waits a moment for Jev's read of its reply
+ *  (`Session.reading`, board.rs `apply_read_wait`): listed with what's working, out of every queue,
+ *  so it goes straight to where the read puts it rather than to Your turn and then Needs you. Not
+ *  once it's anything but Your turn, as marking it seen here makes it ahead of the engine. */
+export function readingReply(s: Pick<Session, 'status' | 'reading'>): boolean {
+  return s.reading != null && s.status === 'unread';
 }
 
-/** The status a session is listed under: one set aside is with what's working (`setAside`). */
-export function listedStatus(s: Pick<Session, 'status' | 'aside'>): Session['status'] {
-  return setAside(s) ? 'working' : s.status;
+/** Kept out of what waits on you for now, whatever its status: snoozed, set aside for its side
+ *  conversation, or waiting for Jev's read of its reply (`readingReply`). The engine's
+ *  `Session::held_back` says the same. */
+export function heldBack(s: Pick<Session, 'snoozedUntil' | 'aside' | 'status' | 'reading'>): boolean {
+  return s.snoozedUntil != null || s.aside != null || readingReply(s);
+}
+
+/** The status a session is listed under: one set aside, or waiting for Jev's read of its reply, is
+ *  with what's working (`setAside`, `readingReply`). */
+export function listedStatus(s: Pick<Session, 'status' | 'aside' | 'reading'>): Session['status'] {
+  return setAside(s) || readingReply(s) ? 'working' : s.status;
 }
 
 /** Snoozed and not running: it waits apart until its time, out of Needs you and Your turn, as on

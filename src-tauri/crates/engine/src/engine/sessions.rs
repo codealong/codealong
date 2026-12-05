@@ -549,10 +549,9 @@ impl Engine {
         self.with_read_waits(sessions, now)
     }
 
-    /// A turn that just ended, waiting with what's working for Jev's read of its reply
-    /// (`insights::ReadHolds`, `board::apply_read_wait`). Last, as it only says where it's listed
-    /// for a moment: Jev is asked about it as it is (`look_insights`, which reads the moment
-    /// before this), and whether it can be stopped or take a message is as its turn, over, has it.
+    /// A turn that just ended, waiting for Jev's read of its reply (`insights::ReadHolds`,
+    /// `board::apply_read_wait`): listed with what's working, its status its own. Last, once the
+    /// rest has said whether it's still Your turn.
     fn with_read_waits(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
         if self.read_holds.is_empty() {
             return sessions;
@@ -560,8 +559,8 @@ impl Engine {
         let at = Instant::now();
         for s in &mut sessions {
             let moment = crate::insights::ask(s, now).map(|(_, signature)| signature);
-            if self.read_holds.holds(&s.key, moment.as_deref(), at) {
-                board::apply_read_wait(s);
+            if let Some(asked) = self.read_holds.holds(&s.key, moment.as_deref(), at) {
+                board::apply_read_wait(s, asked);
             }
         }
         sessions
@@ -697,10 +696,11 @@ mod tests {
         assert!(as_read.steerable, "worked out after Jev's read of it, not before");
     }
 
-    /// A turn that just ended, whose reply Jev was asked to read, waits with what's working while
-    /// it's read, rather than showing as Your turn and then, the read in, Needs you (2026-12-04).
-    /// Its turn is over for all else: it can't be stopped. A read that couldn't be had, or a wait
-    /// that ran out, lets it go to Your turn; a new moment waits for nothing it wasn't asked of.
+    /// A turn that just ended, whose reply Jev was asked to read, waits listed with what's working
+    /// while it's read, rather than showing as Your turn and then, the read in, Needs you
+    /// (2026-12-04). Its status stays its own, as where a message to it goes is by that: it's
+    /// not mid-turn, and can't be stopped. A read that couldn't be had, or a wait that ran out,
+    /// lets it go to Your turn; a new moment waits for nothing it wasn't asked of.
     #[test]
     fn a_turn_that_just_ended_waits_with_whats_working_for_its_read() {
         use super::*;
@@ -724,23 +724,27 @@ mod tests {
         assert_eq!(laid(&engine, &ended).status, Status::Unread);
 
         let (_, signature) = crate::insights::ask(&ended, now).expect("its reply to read");
-        engine.read_holds.on_asked(&ended.key, &signature, Instant::now() + crate::insights::READ_WAIT);
+        engine.read_holds.on_asked(&ended.key, &signature, now - 200, Instant::now() + crate::insights::READ_WAIT);
         let waiting = laid(&engine, &ended);
-        assert_eq!((waiting.status, waiting.stoppable, waiting.status_since), (Status::Working, false, ended.status_since));
+        assert_eq!((waiting.status, waiting.reading, waiting.stoppable, waiting.status_since), (Status::Unread, Some(now - 200), false, ended.status_since));
+        assert!(waiting.held_back());
+        let account: crate::config::AccountCfg = serde_json::from_value(serde_json::json!({ "name": "kestrel", "harness": "claude", "home": "~/.kestrel" })).unwrap();
+        let delivery = crate::send::Delivery { session: &waiting, account: &account, text: "And the docs", agent: None, bypasses: false, now: false, untyped: None };
+        assert!(!delivery.busy(), "a message to it starts a turn, rather than waiting for one that's over");
         // A reply written again since is another moment, which no one was asked about.
         let again = Session { reply_tail: Some("Built it. Anything else?".into()), ..ended.clone() };
-        assert_eq!(laid(&engine, &again).status, Status::Unread);
+        assert_eq!(laid(&engine, &again).reading, None);
 
         // The read couldn't be had: it waits no more.
         engine.on_jev(format!("insight:{signature}|{}", ended.key), Err("TypeSafe didn't answer".into()));
         assert!(engine.read_holds.is_empty());
-        assert_eq!(laid(&engine, &ended).status, Status::Unread);
+        assert_eq!(laid(&engine, &ended).reading, None);
         // Read, its reply asks you something: it needs you.
         engine.insights.answered(ended.key.clone(), signature.clone(), SessionInsight { asks_you: Some(0.9), ending: Some("question".into()), ..Default::default() }, now);
         assert_eq!(laid(&engine, &ended).status, Status::Needs);
 
         // A wait that runs out lets it go too.
-        engine.read_holds.on_asked(&again.key, "turn-unasked", Instant::now());
+        engine.read_holds.on_asked(&again.key, "turn-unasked", now, Instant::now());
         assert!(engine.read_holds.on_tick(Instant::now()));
         assert!(engine.read_holds.is_empty());
     }

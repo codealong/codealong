@@ -620,13 +620,15 @@ pub const READ_WAIT: Duration = Duration::from_secs(3);
 /// while the engine runs: a wait that outlived it has long run out.
 #[derive(Default)]
 pub struct ReadHolds {
-    held: HashMap<String, (String, Instant)>,
+    /// By session key: the moment asked about, when it was asked (ms), and until when it waits.
+    held: HashMap<String, (String, i64, Instant)>,
 }
 
 impl ReadHolds {
-    /// Jev was just asked to read `key`'s reply at the moment `signature`: it waits until `until`.
-    pub fn on_asked(&mut self, key: &str, signature: &str, until: Instant) {
-        self.held.insert(key.to_string(), (signature.to_string(), until));
+    /// Jev was asked at `asked` (ms) to read `key`'s reply at the moment `signature`: it waits
+    /// until `until`.
+    pub fn on_asked(&mut self, key: &str, signature: &str, asked: i64, until: Instant) {
+        self.held.insert(key.to_string(), (signature.to_string(), asked, until));
     }
 
     /// Jev answered about `key`, or couldn't: it waits no more. Whether it was waiting.
@@ -637,19 +639,19 @@ impl ReadHolds {
     /// Lets go of the waits that ran out by `now`; whether any did.
     pub fn on_tick(&mut self, now: Instant) -> bool {
         let before = self.held.len();
-        self.held.retain(|_, (_, until)| *until > now);
+        self.held.retain(|_, (_, _, until)| *until > now);
         self.held.len() < before
     }
 
-    /// Whether `key` waits for Jev's read at `now`, at the moment `signature` it has now: a new
-    /// prompt, a reply written again, is another moment, which no one was asked about yet.
-    pub fn holds(&self, key: &str, signature: Option<&str>, now: Instant) -> bool {
-        self.held.get(key).is_some_and(|(asked, until)| Some(asked.as_str()) == signature && *until > now)
+    /// When Jev was asked, if `key` waits for its read at `now`, at the moment `signature` it has
+    /// now: a new prompt, a reply written again, is another moment, which no one asked about yet.
+    pub fn holds(&self, key: &str, signature: Option<&str>, now: Instant) -> Option<i64> {
+        self.held.get(key).filter(|(moment, _, until)| Some(moment.as_str()) == signature && *until > now).map(|(_, asked, _)| *asked)
     }
 
     /// When the next wait runs out, for the engine to wake then.
     pub fn next_due(&self) -> Option<Instant> {
-        self.held.values().map(|(_, until)| *until).min()
+        self.held.values().map(|(_, _, until)| *until).min()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1123,23 +1125,23 @@ mod tests {
         let t0 = Instant::now();
         let mut holds = ReadHolds::default();
         assert!(holds.is_empty() && holds.next_due().is_none());
-        holds.on_asked("kestrel", "turn-a", t0 + READ_WAIT);
-        holds.on_asked("atlas", "turn-b", t0 + Duration::from_secs(1));
-        assert!(holds.holds("kestrel", Some("turn-a"), t0));
+        holds.on_asked("kestrel", "turn-a", 1_000, t0 + READ_WAIT);
+        holds.on_asked("atlas", "turn-b", 1_000, t0 + Duration::from_secs(1));
+        assert_eq!(holds.holds("kestrel", Some("turn-a"), t0), Some(1_000));
         // Another moment is another question, and a session asked about nothing doesn't wait.
-        assert!(!holds.holds("kestrel", Some("turn-c"), t0));
-        assert!(!holds.holds("kestrel", None, t0));
-        assert!(!holds.holds("northwind", Some("turn-a"), t0));
+        assert_eq!(holds.holds("kestrel", Some("turn-c"), t0), None);
+        assert_eq!(holds.holds("kestrel", None, t0), None);
+        assert_eq!(holds.holds("northwind", Some("turn-a"), t0), None);
         assert_eq!(holds.next_due(), Some(t0 + Duration::from_secs(1)));
         // Atlas's wait runs out; Kestrel's read comes in.
         assert!(!holds.on_tick(t0 + Duration::from_millis(500)));
         assert!(holds.on_tick(t0 + Duration::from_secs(1)));
-        assert!(!holds.holds("atlas", Some("turn-b"), t0));
+        assert_eq!(holds.holds("atlas", Some("turn-b"), t0), None);
         assert!(holds.on_answered("kestrel"));
         assert!(!holds.on_answered("kestrel"));
         assert!(holds.is_empty());
         // One whose time has passed doesn't wait, even before the engine lets go of it.
-        holds.on_asked("kestrel", "turn-a", t0 + READ_WAIT);
-        assert!(!holds.holds("kestrel", Some("turn-a"), t0 + READ_WAIT));
+        holds.on_asked("kestrel", "turn-a", 1_000, t0 + READ_WAIT);
+        assert_eq!(holds.holds("kestrel", Some("turn-a"), t0 + READ_WAIT), None);
     }
 }
