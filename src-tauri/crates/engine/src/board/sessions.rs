@@ -20,6 +20,15 @@ pub const BACKGROUND_QUIET_MS: i64 = 15 * 60 * 1000;
 /// (`Session::tasks`): long enough to read how it went.
 pub const TASK_ENDED_SHOWN_MS: i64 = 10 * 60 * 1000;
 
+/// Whether all a session waits on you for is another session's message it holds for your OK, its
+/// last turn over (`Session::turn_ended`): no call to allow or question under the dialog, and no
+/// turn going on beneath it, which a held message lets run. A schedule's or a bot's run goes in
+/// past it where its harness has a way that leaves the dialog alone (send.rs `past_held_routes`),
+/// and the message stays held for you. The engine's alone: other devices aren't sent `turn_ended`.
+pub fn holds_only_a_message(s: &Session) -> bool {
+    s.need() == Some(Need::Message) && s.turn_ended.is_some()
+}
+
 /// Neutral status facts gathered by a harness's session builder and resolved into a `Status` by
 /// `resolve_status`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -145,5 +154,17 @@ mod tests {
         assert_eq!(left_running_excerpt(None), "Left a command running");
         assert_eq!(stalled_excerpt(1234, Some("gcloud auth login")), "Stuck on `gcloud auth login` for {for:1234}");
         assert_eq!(stalled_excerpt(1234, None), "No activity for {for:1234}");
+    }
+
+    #[test]
+    fn a_held_message_is_all_it_waits_on_once_its_turn_is_over() {
+        let s = |excerpt: &str, turn_ended: Option<i64>| Session { status: Status::Needs, excerpt: Some(excerpt.into()), turn_ended, ..Session::new(Harness::Claude, "claude", "a") };
+        assert!(holds_only_a_message(&s("Held message from “Review 12”", Some(5))));
+        // A turn going on under the dialog, or a call it asks to allow, is more than the message.
+        assert!(!holds_only_a_message(&s("Held message from “Review 12”", None)));
+        assert!(!holds_only_a_message(&s("Bash · `make`", Some(5))));
+        assert!(!holds_only_a_message(&s("Asks you · Which color?", Some(5))));
+        assert!(!holds_only_a_message(&Session { status: Status::Working, ..s("Held message from “Review 12”", Some(5)) }));
+        assert!(!holds_only_a_message(&Session { stalled_since: Some(1), ..s("Held message from “Review 12”", Some(5)) }));
     }
 }

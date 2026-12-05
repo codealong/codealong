@@ -128,6 +128,23 @@ mod tests {
         assert!(typed_routes(claude_routes(&stopped, None, Path::new("/h"), None, None)).is_empty());
     }
 
+    /// A run past a message the session holds for your OK goes by its socket, whatever kind of
+    /// session it is: never typed into its terminal, where Return denies the message, nor handed
+    /// to a background job's service, whose `reply` went in as a typed prompt (2.1.337, 2026-12-05).
+    #[test]
+    fn goes_past_a_held_message_by_the_socket_alone() {
+        let past = |routes: Vec<Route>| routes.into_iter().filter(|r| matches!(r, Route::Own(own) if own.goes_past_a_held_message(true))).collect::<Vec<_>>();
+        let bypass = Some("bypassPermissions".to_string());
+        let terminal = session(Surface::Cli, Status::Needs, true, Some(42));
+        assert_eq!(past(claude_routes(&terminal, Some(&registry(json!({}))), Path::new("/h"), None, bypass.clone())), vec![socket(Some("bypassPermissions"))]);
+        let job = registry(json!({ "kind": "bg", "jobId": "6e07c149" }));
+        assert_eq!(past(claude_routes(&terminal, Some(&job), Path::new("/h"), Some(Path::new("/tmp/d/control.sock")), bypass.clone())), vec![socket(Some("bypassPermissions"))]);
+        let app = session(Surface::App, Status::Needs, true, Some(42));
+        assert_eq!(past(claude_routes(&app, Some(&registry(json!({ "entrypoint": "claude-desktop" }))), Path::new("/h"), None, bypass)), vec![socket(Some("bypassPermissions"))]);
+        // With no socket it knows, there's no way past it.
+        assert!(past(claude_routes(&terminal, Some(&registry(json!({ "peerProtocol": 2 }))), Path::new("/h"), None, None)).is_empty());
+    }
+
     #[test]
     fn skips_a_socket_of_a_protocol_it_doesnt_know() {
         let s = session(Surface::App, Status::Idle, true, Some(42));

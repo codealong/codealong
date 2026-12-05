@@ -17,7 +17,8 @@
 //! A session that's waiting on you for a permission prompt is never typed into: what's typed
 //! would answer the prompt. One whose last reply asks you something is at its prompt, so what's
 //! typed is its answer. Busy sessions are fine, stuck ones too; each harness queues the prompt
-//! until the agent can take it.
+//! until the agent can take it. A run goes past another session's message held for your OK, by a
+//! way that leaves it held (`send_run`).
 //!
 //! A prompt of yours that starts with `!` is a command for the session's own shell, as Claude
 //! Code's box takes one (bash mode: it runs in the session, and the agent reads what it prints),
@@ -655,6 +656,13 @@ pub trait Own: std::fmt::Debug + Send + Sync {
         false
     }
 
+    /// What goes this way goes in under the dialog of another session's message the session holds
+    /// for your OK and leaves it up: no key reaches its terminal, and it won't hold this message
+    /// too (`bypasses`: it may claim the session's class, `Delivery::bypasses`). `past_held_routes`.
+    fn goes_past_a_held_message(&self, _bypasses: bool) -> bool {
+        false
+    }
+
     /// Sends the message this way, and says how it went.
     fn deliver(&self, d: &Delivery) -> Result<Sent>;
 
@@ -761,7 +769,7 @@ fn send_from<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: im
 }
 
 fn send_from_opts<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: impl Fn() -> B, cfg: &Config, session_key: &str, text: &str, sender: Sender, now: bool, forward_moves: bool) -> Result<Sent> {
-    send_from_opts_with(engine, board, || Ok(crate::origins::current()), cfg, session_key, None, text, sender, now, forward_moves)
+    send_from_opts_with(engine, board, || Ok(crate::origins::current()), cfg, session_key, None, text, sender, now, Held::Waits, forward_moves)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -775,6 +783,7 @@ fn send_from_opts_with<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
     text: &str,
     sender: Sender,
     now: bool,
+    held: Held,
     forward_moves: bool,
 ) -> Result<Sent> {
     let b = board();
@@ -788,7 +797,7 @@ fn send_from_opts_with<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
     if let Some((_, s)) = b.borrow().session(&target) {
         ensure_not_flagged(cfg, s, &sender)?;
     }
-    send_resolved_opts(engine, board, origins, cfg, &target, leg, note, text, sender, now, !forward_moves)
+    send_resolved_opts(engine, board, origins, cfg, &target, leg, note, text, sender, now, held, !forward_moves)
 }
 
 /// After the automation check, or a deliberate Send review click. The click changes only
@@ -799,7 +808,7 @@ fn send_allowed<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board:
 }
 
 fn send_resolved<B: Borrow<Board>>(engine: Option<&crate::engine::Handle>, board: impl Fn() -> B, cfg: &Config, key: &str, note: Option<String>, text: &str, sender: Sender, now: bool) -> Result<Sent> {
-    send_resolved_opts(engine, board, || Ok(crate::origins::current()), cfg, key, None, note, text, sender, now, false)
+    send_resolved_opts(engine, board, || Ok(crate::origins::current()), cfg, key, None, note, text, sender, now, Held::Waits, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -814,10 +823,11 @@ fn send_resolved_opts<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
     text: &str,
     sender: Sender,
     now: bool,
+    held: Held,
     exact_recipient: bool,
 ) -> Result<Sent> {
     let flight_leg = if exact_recipient { leg } else { None };
-    let mut sent = join_with_policy(key, text.trim(), exact_recipient, flight_leg, &sender, now, || {
+    let mut sent = join_with_policy(key, text.trim(), exact_recipient, flight_leg, &sender, now, held, || {
         at_the_box(key, || {
             let b = board();
             // Revalidate exact-recipient dispatch AFTER acquiring the session's input box AND
@@ -831,7 +841,7 @@ fn send_resolved_opts<B: Borrow<Board>, O: Borrow<crate::origins::Store>>(
                 Ok(())
             };
             check_exact()?;
-            deliver_with(engine, b.borrow(), cfg, key, text, &sender, now, &check_exact)
+            deliver_with(engine, b.borrow(), cfg, key, text, &sender, now, held, &check_exact)
         })
     })?;
     if let Some(note) = note {
@@ -953,12 +963,25 @@ pub fn send_here(engine: &crate::engine::Handle, key: &str, text: &str, sender: 
     send_from_opts(Some(engine), || engine.board(), &cfg, key, text, sender, now, true)
 }
 
+/// A schedule's or a bot's run, sent as `send_here` sends, and past another session's message the
+/// session holds for your OK, which stays held for you (`Held::GoesPast`; asked 2026-12-05).
+pub(crate) fn send_run(engine: &crate::engine::Handle, key: &str, text: &str, sender: Sender) -> Result<Sent> {
+    let cfg = crate::config::current()?;
+    send_from_opts_with(Some(engine), || engine.board(), || Ok(crate::origins::current()), &cfg, key, None, text, sender, false, Held::GoesPast, true)
+}
+
+/// Whether a send waits for your answer to another session's message the session holds for your
+/// OK, as for any prompt (`ensure_not_waiting`), or goes past it by the ways that leave it held
+/// (`past_held_routes`), as a run does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Held { Waits, GoesPast }
+
 /// Like `send_here`, bound strictly to `(key, leg)` without forwarding across a session move and
 /// failing closed if `origins.json` cannot be read: used by `outbox.rs` and `use_held` so a move
 /// or round trip after claim acquisition can never forward a held message onto a moved copy.
 pub(crate) fn send_here_exact_from(engine: &crate::engine::Handle, key: &str, leg_id: Option<u64>, text: &str, sender: Sender, now: bool) -> Result<Sent> {
     let cfg = crate::config::current()?;
-    send_from_opts_with(Some(engine), || engine.board(), crate::origins::current_checked, &cfg, key, leg_id, text, sender, now, false)
+    send_from_opts_with(Some(engine), || engine.board(), crate::origins::current_checked, &cfg, key, leg_id, text, sender, now, Held::Waits, false)
 }
 
 /// How a message from you would reach the session with this key, for its box to say before you
@@ -1025,8 +1048,10 @@ struct Flight {
     /// Distinct senders never share a flight so boundary checks, permission class, and attribution
     /// always run under the caller's own identity.
     sender: Sender,
-    /// Immediate steer (`now`) and queued delivery never share a flight.
+    /// Immediate steer (`now`) and queued delivery never share a flight, nor sends that go past a
+    /// message the session holds and ones that wait on it (`held`).
     now: bool,
+    held: Held,
     outcome: Mutex<Option<std::result::Result<Sent, Unsent>>>,
     landed: Condvar,
     /// How many sends joined it.
@@ -1073,14 +1098,15 @@ impl Unsent {
 /// it waits for that one and says how it went.
 #[cfg(test)]
 fn join(key: &str, text: &str, send: impl FnOnce() -> Result<Sent>) -> Result<Sent> {
-    join_with_policy(key, text, false, None, &Sender::You, false, send)
+    join_with_policy(key, text, false, None, &Sender::You, false, Held::Waits, send)
 }
 
 /// Like `join`, isolating flights by exact-recipient policy (`exact`), claimed leg (`leg`), sender
-/// identity (`sender`), and delivery mode (`now`) so two callers with different authorization,
-/// move generation, attribution, or delivery options never share a flight outcome.
-fn join_with_policy(key: &str, text: &str, exact: bool, leg: Option<u64>, sender: &Sender, now: bool, send: impl FnOnce() -> Result<Sent>) -> Result<Sent> {
-    join_with_policy_hook(key, text, exact, leg, sender, now, |_| {}, send)
+/// identity (`sender`), and delivery mode (`now`, `held`) so two callers with different
+/// authorization, move generation, attribution, or delivery options never share a flight outcome.
+#[allow(clippy::too_many_arguments)]
+fn join_with_policy(key: &str, text: &str, exact: bool, leg: Option<u64>, sender: &Sender, now: bool, held: Held, send: impl FnOnce() -> Result<Sent>) -> Result<Sent> {
+    join_with_policy_hook(key, text, exact, leg, sender, now, held, |_| {}, send)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1091,13 +1117,14 @@ fn join_with_policy_hook(
     leg: Option<u64>,
     sender: &Sender,
     now: bool,
+    held: Held,
     on_decision: impl FnOnce(bool),
     send: impl FnOnce() -> Result<Sent>,
 ) -> Result<Sent> {
     let lock = || FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
     let (flight, joined) = {
         let mut all = lock();
-        match all.iter().find(|f| f.key == key && f.text == text && f.exact == exact && f.leg == leg && f.sender == *sender && f.now == now) {
+        match all.iter().find(|f| f.key == key && f.text == text && f.exact == exact && f.leg == leg && f.sender == *sender && f.now == now && f.held == held) {
             Some(f) => (f.clone(), true),
             None => {
                 let f = Arc::new(Flight {
@@ -1107,6 +1134,7 @@ fn join_with_policy_hook(
                     leg,
                     sender: sender.clone(),
                     now,
+                    held,
                     outcome: Mutex::new(None),
                     landed: Condvar::new(),
                     joined: Default::default(),
@@ -1165,11 +1193,11 @@ enum Tried {
 
 #[cfg(test)]
 fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, session_key: &str, text: &str, sender: &Sender, now: bool) -> Result<Sent> {
-    deliver_with(engine, board, cfg, session_key, text, sender, now, &|| Ok(()))
+    deliver_with(engine, board, cfg, session_key, text, sender, now, Held::Waits, &|| Ok(()))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, session_key: &str, text: &str, sender: &Sender, now: bool, check_exact: &dyn Fn() -> Result<()>) -> Result<Sent> {
+fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, session_key: &str, text: &str, sender: &Sender, now: bool, held: Held, check_exact: &dyn Fn() -> Result<()>) -> Result<Sent> {
     let (lane, session) = board.session(session_key).ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
     if text.trim().is_empty() {
         bail!("There's nothing to send.");
@@ -1232,10 +1260,14 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
     if !session.live && session.status != Status::Working {
         account.ensure_on()?;
     }
-    ensure_not_waiting(session, sender)?;
-    // Each harness says which ways reach the session, best first (`harness::Adapter::routes`).
+    // Each harness says which ways reach the session, best first (`harness::Adapter::routes`); a
+    // run past a message it holds for your OK, only those that leave it held (`past_held_routes`).
     let adapter = crate::harness::adapter(session.harness);
-    let mut routes = adapter.routes(&account, session);
+    let past = (held == Held::GoesPast && !for_its_shell).then(|| past_held_routes(adapter, &account, session, msg.bypasses)).flatten();
+    if past.is_none() {
+        ensure_not_waiting(session, sender)?;
+    }
+    let mut routes = past.unwrap_or_else(|| adapter.routes(&account, session));
     if msg.from_agent() {
         let ctx = crate::harness::Ctx { account: &account };
         let holds = || adapter.would_hold_messages(&ctx, session);
@@ -1669,6 +1701,15 @@ pub(crate) fn shell_routes(adapter: &dyn crate::harness::Adapter, routes: Vec<Ro
 /// applies, as `send` tries them. None where there's none, and for a session Codealong runs.
 pub fn shell_way_in(board: &Board, cfg: &Config, key: &str) -> Result<Option<Way>> {
     first_way(board, cfg, key, shell_routes)
+}
+
+/// The ways a run goes into `session` past another session's message it holds for your OK, where
+/// that's all it waits on (`board::holds_only_a_message`): those that leave the dialog alone
+/// (`Own::goes_past_a_held_message`). Typed into its terminal, the words went to the dialog and
+/// Return denied the message (2.1.337 in tmux, 2026-12-05). None without one: the run waits.
+pub(crate) fn past_held_routes(adapter: &dyn crate::harness::Adapter, account: &AccountCfg, session: &Session, bypasses: bool) -> Option<Vec<Route>> {
+    let past = |r: &Route| matches!(r, Route::Own(own) if own.goes_past_a_held_message(bypasses));
+    crate::board::holds_only_a_message(session).then(|| adapter.routes(account, session).into_iter().filter(past).collect::<Vec<_>>()).filter(|r| !r.is_empty())
 }
 
 /// The ways in an agent's message may take, of the session's own. A harness with a way in for
@@ -2191,6 +2232,58 @@ mod tests {
         assert_eq!(serde_json::to_value(Way::Typed { app: "Ghostty".into() }).unwrap(), json!({ "kind": "typed", "app": "Ghostty" }));
         assert_eq!(serde_json::to_value(Way::ClaudeApp).unwrap(), json!({ "kind": "claude-app" }));
         assert_eq!(serde_json::to_value(Way::CodexApp).unwrap(), json!({ "kind": "codex-app" }));
+    }
+
+    /// A run goes into a session that holds only another session's message for your OK by its
+    /// socket for other sessions' messages, never typed, and as a message it won't hold too, so
+    /// the dialog stays up with that message held (2.1.337 in tmux, 2026-12-05). Nothing else
+    /// sent there does, nor a run to one at a real prompt, with a turn going on under the dialog,
+    /// or in a mode where it may hold the run's message too.
+    #[test]
+    fn a_run_goes_past_a_message_held_for_your_ok_by_the_socket_alone() {
+        use std::io::{BufRead, BufReader};
+        let home = crate::fixtures::scratch("held-run");
+        let socket = home.join("m.sock");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        std::fs::create_dir_all(home.join("projects/-tmp")).unwrap();
+        // No process has this pid, so no terminal of one is ever typed into.
+        let registry = json!({ "pid": 3_999_999, "sessionId": "abc", "cwd": "/tmp", "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive", "peerProtocol": 1, "messagingSocketPath": socket.to_string_lossy() });
+        std::fs::write(home.join("sessions/3999999.json"), registry.to_string()).unwrap();
+        let in_mode = |mode: &str| std::fs::write(home.join("projects/-tmp/abc.jsonl"), format!("{}\n", json!({ "type": "user", "permissionMode": mode, "sessionId": "abc", "message": { "role": "user", "content": "Fix the build" } }))).unwrap();
+        let account: AccountCfg = serde_json::from_value(json!({ "name": "claude", "harness": "claude", "home": home.to_string_lossy() })).unwrap();
+        let cfg = Config { accounts: vec![account], ..Config::default() };
+        let listener = crate::os::sock::UnixListener::bind(&socket).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for conn in listener.incoming().take(2) {
+                let mut line = String::new();
+                BufReader::new(conn.unwrap()).read_line(&mut line).unwrap();
+                tx.send(serde_json::from_str::<serde_json::Value>(line.trim()).unwrap()["message"]["content"].as_str().unwrap_or_default().to_string()).unwrap();
+            }
+        });
+        let heard = || rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let send = |s: &Session, held: Held| deliver_with(None, &board_with(s.clone()), &cfg, &s.key, "Look at the open PRs", &Sender::You, false, held, &|| Ok(()));
+        let waits = |s: &Session| send(s, Held::GoesPast).unwrap_err().is::<WaitsOnItsUser>() && !crate::schedules::takes_past_a_held_message(&cfg, s);
+        let held = Session { excerpt: Some(format!("{}“Review 12”", crate::model::HELD_MESSAGE)), turn_ended: Some(1), ..session(Harness::Claude, Surface::Cli, Status::Needs, true, Some(3_999_999)) };
+
+        // In Bypass, claiming its class, which it doesn't hold.
+        in_mode("bypassPermissions");
+        assert!(crate::schedules::takes_past_a_held_message(&cfg, &held));
+        assert_eq!(send(&held, Held::GoesPast).unwrap().message, "Sent to “Fix the build”.");
+        let content = heard();
+        assert!(content.starts_with("<cross-session-message from-name=\"Codealong\" from-mode=\"bypass\">\n") && content.contains("Look at the open PRs"), "{content}");
+        // Anything else sent waits for your answer, as at any prompt.
+        assert!(send(&held, Held::Waits).unwrap_err().is::<WaitsOnItsUser>());
+        // So does a run to one that waits on more: a call to allow, or a turn under the dialog.
+        assert!(waits(&Session { excerpt: Some("Bash · `make`".into()), ..held.clone() }));
+        assert!(waits(&Session { turn_ended: None, ..held.clone() }));
+        // In Manual, claiming nothing, which it takes unheld too.
+        in_mode("default");
+        assert!(send(&held, Held::GoesPast).is_ok());
+        assert!(heard().starts_with("<cross-session-message from-name=\"Codealong\">\n"));
+        // In Plan, entered from Bypass, it would hold the run's message too.
+        in_mode("plan");
+        assert!(waits(&held));
     }
 
     #[test]
@@ -3191,6 +3284,7 @@ mod tests {
                 "Helper note",
                 Sender::Agent(Some("claude:claude:helper".into())),
                 false,
+                Held::Waits,
                 false,
             )
         });
@@ -3233,6 +3327,7 @@ mod tests {
             "Helper note",
             Sender::Agent(Some("claude:claude:helper".into())),
             false,
+            Held::Waits,
             false,
         )
         .unwrap_err();
@@ -3243,7 +3338,7 @@ mod tests {
 
     #[test]
     fn flight_matching_isolates_exact_policy_leg_sender_identity_and_now_option() {
-        let assert_isolated = |case: &str, leader_exact: bool, leader_leg: Option<u64>, leader_sender: Sender, leader_now: bool, second_exact: bool, second_leg: Option<u64>, second_sender: Sender, second_now: bool| {
+        let assert_isolated = |case: &str, leader_exact: bool, leader_leg: Option<u64>, leader_sender: Sender, (leader_now, leader_held): (bool, Held), second_exact: bool, second_leg: Option<u64>, second_sender: Sender, (second_now, second_held): (bool, Held)| {
             let key = format!("claude:claude:flight-isolation-{case}");
             let text = "Same payload";
             let (leader_in_tx, leader_in_rx) = std::sync::mpsc::channel();
@@ -3252,7 +3347,7 @@ mod tests {
 
             let k1 = key.clone();
             let leader = std::thread::spawn(move || {
-                join_with_policy(&k1, text, leader_exact, leader_leg, &leader_sender, leader_now, || {
+                join_with_policy(&k1, text, leader_exact, leader_leg, &leader_sender, leader_now, leader_held, || {
                     at_the_box(&k1, || {
                         leader_in_tx.send(()).unwrap();
                         leader_go_rx.recv().unwrap();
@@ -3274,6 +3369,7 @@ mod tests {
                     second_leg,
                     &second_sender,
                     second_now,
+                    second_held,
                     |joined| {
                         decision_tx.send(joined).unwrap();
                     },
@@ -3294,10 +3390,14 @@ mod tests {
 
         let alice = Sender::Agent(Some("claude:claude:alice".into()));
         let bob = Sender::Agent(Some("claude:claude:bob".into()));
-        assert_isolated("exact", false, None, alice.clone(), false, true, Some(0), alice.clone(), false);
-        assert_isolated("leg", true, Some(0), alice.clone(), false, true, Some(2), alice.clone(), false);
-        assert_isolated("sender", false, None, alice.clone(), false, false, None, bob, false);
-        assert_isolated("now", false, None, alice.clone(), false, false, None, alice, true);
+        let next = (false, Held::Waits);
+        assert_isolated("exact", false, None, alice.clone(), next, true, Some(0), alice.clone(), next);
+        assert_isolated("leg", true, Some(0), alice.clone(), next, true, Some(2), alice.clone(), next);
+        assert_isolated("sender", false, None, alice.clone(), next, false, None, bob, next);
+        assert_isolated("now", false, None, alice.clone(), next, false, None, alice, (true, Held::Waits));
+        // A run that goes past a message the session holds never takes a send's outcome that
+        // waited on it.
+        assert_isolated("held", false, None, Sender::You, next, false, None, Sender::You, (false, Held::GoesPast));
     }
 
     /// An agent in Antigravity or Codex that runs without asking claims that for its message, as

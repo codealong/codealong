@@ -130,6 +130,19 @@ Paths are under `src-tauri/crates/engine/src/`.
   settings may grant bypass mode"), the session starting in Manual. Under the Claude app (stream-json) a hold is only a `{"type":
   "system","subtype":"peer_message_hold","state":"held"}` line to the app, which (2.9939.2) has
   no code for it: the message is never shown or delivered, and the sender never hears.
+- Under a held message's dialog (2.1.337 in tmux, 2026-12-05, a terminal session and a background
+  job, both idle beneath it): a line on the session's socket that it doesn't hold too starts a
+  turn beneath the dialog, the dialog stays up with the message held, and End then Return
+  delivered it afterwards as before; the registry stays `waiting` / `permission prompt`
+  throughout. In Bypass that was a message claiming `bypass`, in Manual one claiming nothing;
+  Auto held none claiming nothing either, and Plan entered from Bypass did. Typed into the
+  terminal, the words went to the dialog and Return denied the held message, nothing reaching
+  the box. A job's daemon `reply` went in beneath it too, but as a typed prompt (`origin: {kind:
+  "human"}`, after an `enqueue` and `dequeue`), which reads as no dialog being up (held.rs
+  `Hold::Typed`). So a schedule's or a bot's run goes past such a message by the socket alone,
+  once the session's turn is over (send.rs `past_held_routes`, claude/peer.rs
+  `goes_past_a_held_message`, board/sessions.rs `holds_only_a_message`). The dialog now also
+  says "ctrl+x a to always deliver" under its choices.
 - Background jobs through the account's daemon, `/tmp/cc-daemon-<uid>/<first 8 hex of
   sha256(config dir)>/control.sock`: `reply` hands a job a prompt (pasted, then Return), and
   `attach` types into its terminal, an Escape that stops its turn included: `claude/daemon.rs`,
