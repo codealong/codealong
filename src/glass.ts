@@ -34,15 +34,17 @@ export function useFullScreen(): boolean {
   const [full, setFull] = useState(false);
   useEffect(() => {
     let heard = false;
-    const stop = onFullScreen((f) => {
+    // Read once listening: asked before, the window could go in (or come out) between the answer
+    // and the listener, and nothing would say so.
+    const read = () =>
+      isFullScreen()
+        .then((f) => heard || setFull(f))
+        // Not knowing, it's taken as not in full screen, as almost every window is.
+        .catch(() => {});
+    return onFullScreen((f) => {
       heard = true;
       setFull(f);
-    });
-    isFullScreen()
-      .then((f) => heard || setFull(f))
-      // Not knowing, it's taken as not in full screen, as almost every window is.
-      .catch(() => {});
-    return stop;
+    }, read);
   }, []);
   useEffect(() => {
     document.documentElement.classList.toggle('is-fullscreen', full);

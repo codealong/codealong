@@ -23,9 +23,11 @@ export async function isFullScreen(): Promise<boolean> {
   return getCurrentWindow().isFullscreen();
 }
 
-/** Calls `cb` as a board window goes into full screen or comes out (glass.rs `on_window_event`). */
-export function onFullScreen(cb: (full: boolean) => void): () => void {
-  return onWindowEvent('full-screen', cb);
+/** Calls `cb` as a board window goes into full screen or comes out (glass.rs `on_window_event`).
+ *  `listening` is called once it hears them, so a read of `isFullScreen` then can't miss one
+ *  that came before. */
+export function onFullScreen(cb: (full: boolean) => void, listening?: () => void): () => void {
+  return onWindowEvent('full-screen', cb, listening);
 }
 
 /** Calls `cb` when File › New window asks this window for another one like it. */

@@ -22,6 +22,11 @@
 //! showed black, and the light theme's see-through chrome went a washed-out gray on it. macOS
 //! sends a window a resize as it goes into full screen and as it comes out (`on_window_event`),
 //! and the page hears `full-screen` to stop drawing see-through (`src/glass.ts`).
+//!
+//! The setting changes on the board publisher's thread and full screen on the main thread, so a
+//! window's glass is only ever set on the main thread, by a step that reads both as it runs
+//! (`apply`): Tauri sets a window's effects at once there and queues them from any other thread,
+//! so a value worked out on the publisher's thread could land after a newer one and stay.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,37 +37,75 @@ use tauri::{Emitter, Manager, Window, WindowEvent};
 
 use crate::os::{self, Os};
 
-/// Whether the board's windows have glass now.
-static SHOWN: AtomicBool = AtomicBool::new(false);
+/// Whether glass is on, and which board windows are in full screen.
+struct State {
+    /// Whether the board's windows have glass now: set from config.toml on the board publisher's
+    /// thread, read on any.
+    shown: AtomicBool,
+    /// The board windows in full screen, by label: noted on the main thread.
+    full_screen: Mutex<BTreeSet<String>>,
+}
 
-/// The board windows in full screen, by label.
-static FULL_SCREEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static STATE: State = State::new();
+
+impl State {
+    const fn new() -> State {
+        State { shown: AtomicBool::new(false), full_screen: Mutex::new(BTreeSet::new()) }
+    }
+
+    /// Turns glass on or off; true when that's a change.
+    fn turn(&self, on: bool) -> bool {
+        self.shown.swap(on, Ordering::AcqRel) != on
+    }
+
+    fn shown(&self) -> bool {
+        self.shown.load(Ordering::Acquire)
+    }
+
+    /// Notes whether a window is in full screen; true when that's a change.
+    fn note(&self, label: &str, full: bool) -> bool {
+        self.full_screen.lock().map(|mut set| note(&mut set, label, full)).unwrap_or(false)
+    }
+
+    /// The glass a board window is to have as things are now: read by the main-thread step that
+    /// sets it, never ahead of it (the module's header).
+    fn glass_for(&self, label: &str) -> bool {
+        let full = self.full_screen.lock().map(|set| set.contains(label)).unwrap_or(false);
+        wanted(self.shown(), full)
+    }
+}
 
 /// Puts glass on every board window, and under the quick panel's card, or takes it off, when they
 /// don't have it that way.
 pub fn follow(app: &tauri::AppHandle, on: bool) {
-    if SHOWN.swap(on, Ordering::AcqRel) == on {
+    if !STATE.turn(on) {
         return;
     }
-    for (label, w) in app.webview_windows() {
-        if crate::shows_board(&label) {
-            set(&w, wanted(on, in_full_screen(&label)));
-        }
-    }
+    let windows: Vec<_> = app.webview_windows().into_iter().filter(|(label, _)| crate::shows_board(label)).map(|(_, w)| w).collect();
+    let _ = app.run_on_main_thread(move || windows.iter().for_each(apply));
     crate::quick::fit_glass(app);
     crate::bar::fit_glass(app);
 }
 
 /// Whether the windows have glass now.
 pub fn shown() -> bool {
-    SHOWN.load(Ordering::Acquire)
+    STATE.shown()
 }
 
 /// Gives a board window just made the glass the others have.
 pub fn fit(window: &tauri::WebviewWindow) {
-    if SHOWN.load(Ordering::Acquire) {
-        set(window, true);
-    }
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        if shown() {
+            apply(&w);
+        }
+    });
+}
+
+/// Sets a board window's glass to what it's to have now. Only on the main thread (the module's
+/// header), where whichever step runs last leaves what the setting and full screen call for.
+fn apply(window: &tauri::WebviewWindow) {
+    set(window, STATE.glass_for(window.label()));
 }
 
 /// Takes a board window's glass off as it goes into full screen, and puts it back as it comes
@@ -77,18 +120,13 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         WindowEvent::Destroyed => false,
         _ => return,
     };
-    let changed = FULL_SCREEN.lock().map(|mut set| note(&mut set, label, full)).unwrap_or(false);
-    if !changed || matches!(event, WindowEvent::Destroyed) {
+    if !STATE.note(label, full) || matches!(event, WindowEvent::Destroyed) {
         return;
     }
     let _ = window.emit_to(label, "full-screen", full);
     if let (true, Some(w)) = (shown(), window.app_handle().get_webview_window(label)) {
-        set(&w, wanted(true, full));
+        apply(&w);
     }
-}
-
-fn in_full_screen(label: &str) -> bool {
-    FULL_SCREEN.lock().map(|set| set.contains(label)).unwrap_or(false)
 }
 
 /// Notes whether a window is in full screen; true when that's a change.
@@ -135,6 +173,28 @@ mod tests {
         assert!(!wanted(true, true));
         assert!(!wanted(false, false));
         assert!(!wanted(false, true));
+    }
+
+    #[test]
+    fn a_window_gets_the_glass_wanted_when_its_step_runs_not_when_it_was_queued() {
+        // Glass off and the window in full screen. Glass is turned on, which queues a step for
+        // the main thread, and the window comes out of full screen before that step runs: the
+        // resize's step gives it glass, and the queued one, run after, must leave it so.
+        let state = State::new();
+        assert!(state.note("main", true));
+        assert!(state.turn(true));
+        assert!(state.note("main", false));
+        assert!(state.glass_for("main"));
+        assert!(state.glass_for("main"));
+        // And the other way: the window goes back into full screen before a step queued while it
+        // was out runs. Neither leaves it glass.
+        assert!(state.note("main", true));
+        assert!(!state.glass_for("main"));
+        // Glass off again while it's in full screen: still none once it comes out.
+        assert!(state.turn(false));
+        assert!(state.note("main", false));
+        assert!(!state.glass_for("main"));
+        assert!(!state.turn(false));
     }
 
     #[test]
