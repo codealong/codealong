@@ -102,8 +102,19 @@
       return until(function () { var p = kind('Picture'); return p && /draws it$/.test(p.title) && !/account/.test(p.title) && p; }, 5000, 'a picture offered by the account that draws');
     })
     .then(function (drawIt) {
+      // A drawing that comes after you went back to Emoji leaves you there.
+      window.__BOT_DRAW_DELAY__ = 800;
       drawIt.click();
       return wait(50).then(function () {
+        buttonOf(picker(), 'Draw').click();
+        kind('Emoji').click();
+        return until(function () { return sent('draw_bot_face').length === 3; }, 3000, 'the slow drawing asked for').then(function () { return wait(1200); });
+      }).then(function () {
+        check('a drawing that came after Emoji was picked leaves it Emoji', kind('Emoji').getAttribute('aria-checked') === 'true' && shows() === '🚀', shows());
+        window.__BOT_DRAW_DELAY__ = 0;
+        kind('Picture').click();
+        return wait(50);
+      }).then(function () {
         check('which says who draws it, and as what', /draws a robot from its name and standing prompt/.test(said()), said());
         check('and what it wears until then', /Until then its sessions wear 🚀/.test(said()), said());
         tile().click();

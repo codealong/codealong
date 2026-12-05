@@ -6,7 +6,7 @@
 
 import type { Dispatch, SetStateAction } from 'react';
 import type { HelperCount, ListRow, RunCount, SideCount } from './boardLists';
-import { openBotDialog } from './botDialog';
+import { openBotDelete, openBotDialog } from './botDialog';
 import type { RefKind } from './canvas/model';
 import type { MenuSpec } from './contextMenu';
 import { forkOriginKeys } from './handoff';
@@ -106,6 +106,10 @@ export function sessionCanOf(has: MainHas, lane: Lane, s: Session, pin: 'session
     editBot: (id) => {
       const bot = board?.bots?.find((b) => b.id === id);
       if (bot) openBotDialog(bot);
+    },
+    deleteBot: (id) => {
+      const bot = board?.bots?.find((b) => b.id === id);
+      if (bot) openBotDelete(bot);
     },
     worktrees: board?.lanes,
     archive: (archived) => {

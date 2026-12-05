@@ -1236,7 +1236,9 @@ calls! {
         let mut op = op;
         if let (crate::bots::Op::Save { bot }, Some(face)) = (&mut op, face) {
             // Only a bot that will save wears it.
-            crate::bots::check(bot, &cfg)?;
+            if let Some(why) = crate::bots::wont_save(bot, &cfg) {
+                return Err(why);
+            }
             if bot.id.is_empty() {
                 bot.id = crate::bots::new_id();
             }

@@ -19,8 +19,7 @@ import { RenameDialog } from './RenameDialog';
 import { ScheduleDialog } from './ScheduleDialog';
 import { BotDialog } from './BotDialog';
 import { closeBotDialog, useBotDialog } from '../botDialog';
-import { deleteBot, deleteWords } from '../bots';
-import { ConfirmDialog } from './dashboards/DashDialogs';
+import { BotDeleteDialog } from './BotDelete';
 import { SettingsDialog } from './SettingsDialog';
 import { SetupDialog } from './SetupDialog';
 import { SnoozeDialog } from './SnoozeDialog';
@@ -52,9 +51,17 @@ function BotDialogHost({ board, now, setToast }: { board: Board | null; now: num
   const on = useBotDialog();
   if (!on || !board) return null;
   if (on !== 'new' && 'deleting' in on) {
-    const b = on.deleting;
-    const report = { info: setToast, error: setToast };
-    return <ConfirmDialog title={`Delete ${b.name}?`} lede={deleteWords(b, board.schedules)} done="Delete bot" onClose={closeBotDialog} onDo={() => deleteBot(b, report)} />;
+    return (
+      <BotDeleteDialog
+        bot={on.deleting}
+        board={board}
+        onBack={closeBotDialog}
+        onDone={(said) => {
+          closeBotDialog();
+          setToast(said);
+        }}
+      />
+    );
   }
   return <BotDialog key={on === 'new' ? 'new' : on.id} bot={on === 'new' ? null : on} board={board} now={now} />;
 }

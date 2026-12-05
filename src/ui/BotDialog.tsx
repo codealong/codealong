@@ -13,13 +13,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { botOp } from '../api';
 import { BOT_PREFIX } from '../bots';
-import { closeBotDialog, openBotDelete } from '../botDialog';
+import { closeBotDialog } from '../botDialog';
 import { tildePath } from '../format';
 import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
 import type { Board, Bot, BotItem, StartPlace } from '../types';
 import { AgentPromptBox } from './AgentPromptBox';
+import { BotDeleteDialog } from './BotDelete';
 import { BotWork } from './BotFace';
 import { FaceButton, useBotFace } from './BotFacePicker';
 import { FieldPicker } from './FieldPicker';
@@ -117,6 +118,8 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
   const [tab, setTab] = useState<'settings' | 'work'>('settings');
   const face = useBotFace(draft, setDraft, bot, accounts);
   const watch = useBotWatch(bot, board, draft, setDraft, face.choose);
+  // Delete bot… asks in their place, these settings kept as they are to go back to.
+  const [deleting, setDeleting] = useState(false);
 
   const save = () => {
     setBusy(true);
@@ -137,6 +140,7 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
       );
   };
 
+  if (deleting && bot) return <BotDeleteDialog bot={bot} board={board} onBack={() => setDeleting(false)} onDone={closeBotDialog} />;
   return (
     <Dialog
       className="ca-scheddlg ca-botdlg"
@@ -150,8 +154,8 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
         error ? (
           <span className="ca-form-error">{error}</span>
         ) : bot ? (
-          // Asks first, saying what goes with it (MainDialogs.tsx `BotDialogHost`).
-          <Button variant="ghost" size="sm" onClick={() => openBotDelete(bot)}>
+          // Asks first, saying what goes with it (BotDelete.tsx).
+          <Button variant="ghost" size="sm" onClick={() => setDeleting(true)}>
             Delete bot…
           </Button>
         ) : undefined
