@@ -472,6 +472,9 @@ pub struct Item {
     pub starting: bool,
     /// Messages waiting for its session's turn to end, or to go.
     pub waiting: usize,
+    /// What waits for its session's turn to end, which shows under its box (`Op::SendWaiting`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued: Option<schedules::Queued>,
     /// The schedules that wake it, by their ids.
     pub triggers: Vec<String>,
     /// When the first of them runs next, for one at times or a watch.
@@ -527,6 +530,7 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
                 since: track.and_then(|t| t.thread_since),
                 starting: track.is_some_and(|t| t.runs.iter().any(|r| r.pending.is_some())),
                 waiting: runs.fired.iter().filter(|f| f.schedule == bot.id && !f.fresh).count() + track.and_then(|t| t.queued.as_ref()).map_or(0, |q| q.messages.len().max(q.why.len())),
+                queued: track.and_then(|t| t.queued.clone()),
                 triggers: triggers.iter().map(|t| t.id.clone()).collect(),
                 next_at,
                 past: track.map(|t| t.was.iter().rev().cloned().collect()).unwrap_or_default(),

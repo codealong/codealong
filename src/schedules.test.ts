@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PROJECTS } from './quick';
-import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, newScheduleFolder, nextWords, preferOptions, runsOnce, scheduleBySession, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, sessionFolder, type ScheduleGrouping, type ScheduleSort } from './schedules';
+import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, newScheduleFolder, nextWords, preferOptions, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, waitingRunsFor } from './schedules';
 import * as fx from './testing/fixtures';
-import type { DevicesView, Schedule, ScheduleItem } from './types';
+import type { BotItem, DevicesView, Schedule, ScheduleItem } from './types';
 
 const NOW = Date.UTC(2026, 9, 20, 12, 0);
 const HOUR = 3_600_000;
@@ -303,3 +303,17 @@ describe('scheduleRowLabel', () => {
     expect(scheduleRowLabel({ name: 'Weekly hygiene' })).toBe('Weekly hygiene');
   });
 });
+
+describe('what waits for a session’s turn to end', () => {
+  it('is its schedules’ waiting runs and its bot’s, the first that waited first', () => {
+    const schedule = (id: string, thread: string, queued?: { at: number; why: string[] }) => ({ id, name: `S ${id}`, thread, queued, run: { prompt: `Look ${id}` } }) as unknown as ScheduleItem;
+    const bot = { id: 'b-1', name: 'Security', session: 'k', queued: { at: 5, why: ['Scan: GHSA-1'], messages: ['Triage it.', 'And this.'] } } as unknown as BotItem;
+    const runs = waitingRunsFor([schedule('s-1', 'k', { at: 9, why: ['9:00'] }), schedule('s-2', 'other', { at: 1, why: ['8:00'] }), schedule('s-3', 'k')], [bot], 'k');
+    expect(runs).toEqual([
+      { id: 'b-1', kind: 'bot', name: 'Security', text: 'Triage it.\n\nAnd this.', why: ['Scan: GHSA-1'], at: 5 },
+      { id: 's-1', kind: 'schedule', name: 'S s-1', text: 'Look s-1', why: ['9:00'], at: 9 },
+    ]);
+    expect(waitingRunsFor(undefined, undefined, 'k')).toEqual([]);
+  });
+});
+

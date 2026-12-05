@@ -622,7 +622,8 @@ function withExperiments(board) {
   // (one an earlier session of its started); Release captain, with no session, in another
   // worktree; and the schedules that wake them. `{ paused: true }` pauses the first, and
   // `{ drawn: true }` has its face drawn (`Bot::drawn`), a picture of scripts/preview/emblems/
-  // (PREVIEW_EMBLEMS=drawn puts them with the kept images).
+  // (PREVIEW_EMBLEMS=drawn puts them with the kept images), and `{ waiting: true }` has an alert
+  // sent to it wait for its session's turn to end (runner.rs `Queued`).
   if (window.__BOTS__) out = withBots(out, window.__BOTS__);
   // The meeting on offer (meetings.rs `Offer`), and the one counted down to before its offer
   // (`counting_down`), when a check or an init script set them.
@@ -679,7 +680,8 @@ function withBots(out, opts) {
     {
       id: sec.id, slug: sec.slug, name: sec.name, emoji: sec.emoji, face: secFace, drawn: opts.drawn ? now - 2 * day : undefined, prompt: 'You keep Northwind’s security obligations: triage new advisories, keep the main checkouts current, and post the monthly alert counts. Start a helper for each item that needs work, and keep your notes current.',
       folder: home.lane.path, account: '', freshAfter: '1d', quiet: true, paused: !!opts.paused, may: { send: true, start: true, wake: false }, createdAt: now - 21 * day, updatedAt: now - day,
-      session: key, n: 14, since: now - 6 * hour, waiting: 0, triggers: ['s-bot-sweep', 's-bot-scan'], nextAt: now + 17 * hour,
+      session: key, n: 14, since: now - 6 * hour, waiting: opts.waiting ? 1 : 0, triggers: ['s-bot-sweep', 's-bot-scan'], nextAt: now + 17 * hour,
+      queued: opts.waiting ? { at: now - 20 * min, why: ['Vulnerability scan: Its watch found: GHSA-9q2x'], files: [], todos: [], messages: ['A new advisory showed up: triage it.'] } : undefined,
       past: [past(13, 30 * hour, 6 * hour, 'stale'), past(12, 50 * hour, 30 * hour, 'fresh')],
       runs: [{ at: now - 14 * min, why: 'Vulnerability scan: Its watch found: GHSA-8m2c', outcome: 'sent', said: 'Sent.', session: key }, { at: now - 6 * hour, why: 'Weekday sweep: 9:00', outcome: 'started', said: 'On claude, opus', session: key }],
       project: home.lane.project, worktree: home.lane.id, notes: notes + 'b-sec/notes.md', notesAt: now - 12 * min,

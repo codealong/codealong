@@ -1,0 +1,52 @@
+/* What waits for a session's turn to end, under its conversation, over its box (WaitingRuns.tsx):
+   a card each, quieter than a message, where it's from and why at its top, what it says cut to a
+   few lines, then when it goes, Send now and Drop. */
+.ca-waitingruns {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 40%;
+  overflow: auto;
+  padding: 0 var(--space-4) var(--space-2);
+}
+.ca-waitingrun {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  color: var(--ink-2);
+}
+.ca-waitingrun-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font: var(--type-meta-strong);
+}
+.ca-waitingrun-why {
+  overflow: hidden;
+  font: var(--type-meta);
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-waitingrun-text {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  font: var(--type-meta);
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.ca-waitingrun-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.ca-waitingrun-foot .ca-meta {
+  margin-right: auto;
+}

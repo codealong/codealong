@@ -395,6 +395,8 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
                 println!("Codealong's server isn't running: schedules run in it.");
             }
         }
+        // Not asked of the command: the windows' Send now and Drop under a session's box.
+        schedules::OpResult::Waiting(_) => println!("Done."),
         schedules::OpResult::Fired(_) | schedules::OpResult::Orchestrated { .. } => {
             println!("{}", saved_line(c, "", false)?);
             if c.app.is_none() {
