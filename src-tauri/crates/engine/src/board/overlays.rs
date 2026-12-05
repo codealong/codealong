@@ -927,23 +927,25 @@ fn stale_background_poll(s: &mut Session, i: &SessionInsight, now: i64) {
     }
 }
 
-/// Whether a session whose reply Jev is being asked to read waits for that read with what's
-/// working (`apply_read_wait`): its turn just ended, the board before showing it working (`was`),
-/// into Your turn, which the read turns into Needs you when the reply asks you something. Shown
-/// at once, such a session went Working, Your turn, then Needs you half a second to a second
-/// later, on every reply that asked (2026-12-04). Not one Codealong saw at its turn's end already,
-/// which only moves once.
+/// Whether a session whose reply Jev is being asked to read waits for that read
+/// (`apply_read_wait`): its turn just ended, the board before showing it working (`was`), into
+/// Your turn, which the read turns into Needs you when the reply asks you something. Shown at
+/// once, such a session went Working, Your turn, then Needs you half a second to a second later,
+/// on every reply that asked (2026-12-04). Not one Codealong saw at its turn's end already, which
+/// only moves once.
 pub fn waits_for_read(s: &Session, was: Option<Status>) -> bool {
     s.status == Status::Unread && was == Some(Status::Working)
 }
 
-/// Lists a session waiting for Jev's read of its reply (`waits_for_read`) with what's working,
-/// while it's still Your turn: not once you've seen it, set it aside, snoozed or archived it.
-/// The engine keeps the wait only until the read is in, or a few seconds
+/// Marks a session waiting for Jev's read of its reply since `asked` (`waits_for_read`), while
+/// it's still Your turn: not once you've seen it, set it aside, snoozed or archived it. It's
+/// listed with what's working and kept out of what waits on you (`Session::reading`,
+/// `held_back`), and its status stays its own: whether it's mid-turn decides where a message
+/// goes. The engine keeps the wait only until the read is in, or a few seconds
 /// (`insights::ReadHolds`).
-pub fn apply_read_wait(s: &mut Session) {
+pub fn apply_read_wait(s: &mut Session, asked: i64) {
     if s.status == Status::Unread && !s.archived && s.snoozed_until.is_none() && s.aside.is_none() {
-        s.status = Status::Working;
+        s.reading = Some(asked);
     }
 }
 
@@ -2242,8 +2244,8 @@ mod tests {
         assert_eq!(h.excerpt.as_deref(), Some("Its agent stopped."));
     }
 
-    /// A turn that just ended waits for Jev's read with what's working, so it doesn't show as Your
-    /// turn and then, the read in, Needs you; one Codealong found ended already moves only once.
+    /// A turn that just ended waits for Jev's read, listed with what's working, so it doesn't show
+    /// as Your turn and then, the read in, Needs you; one Codealong found ended already moves once.
     #[test]
     fn a_turn_that_just_ended_waits_for_its_read_with_whats_working() {
         let mut ended = crate::fixtures::session("kestrel");
@@ -2254,8 +2256,10 @@ mod tests {
         assert!(!waits_for_read(&Session { status: Status::Needs, ..ended.clone() }, Some(Status::Working)));
 
         let mut held = ended.clone();
-        apply_read_wait(&mut held);
-        assert_eq!((held.status, held.status_since), (Status::Working, ended.status_since));
+        apply_read_wait(&mut held, NOW - 900);
+        // Its status stays its own, for where a message to it goes; it's only kept out of the queue.
+        assert_eq!((held.status, held.status_since, held.reading), (Status::Unread, ended.status_since, Some(NOW - 900)));
+        assert!(held.held_back());
         // Not once you've seen it, set it aside, snoozed or archived it.
         for mut s in [
             Session { status: Status::Idle, ..ended.clone() },
@@ -2263,9 +2267,8 @@ mod tests {
             Session { snoozed_until: Some(NOW + 60_000), ..ended.clone() },
             Session { archived: true, ..ended.clone() },
         ] {
-            let was = s.status;
-            apply_read_wait(&mut s);
-            assert_eq!(s.status, was);
+            apply_read_wait(&mut s, NOW - 900);
+            assert_eq!(s.reading, None);
         }
     }
 }

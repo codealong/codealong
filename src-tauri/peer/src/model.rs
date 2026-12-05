@@ -449,6 +449,13 @@ pub struct Session {
     /// answered, and from Macs before 2026-11-10, which show it as needing you.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aside: Option<i64>,
+    /// When Codealong asked Jev to read the reply its turn just ended on, while it waits a moment
+    /// for that read (`board::apply_read_wait`): Your turn still, but listed with what's working,
+    /// in no queue, on no pill and off the mark, so it goes straight to where the read puts it
+    /// rather than to Your turn and then Needs you. A few seconds at most. None from Macs before
+    /// 2026-12-04, which list it as Your turn meanwhile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<i64>,
     /// Replies another session suggested you send it (`codealong session suggest`), shown above
     /// its box to send with a click, while they still answer where it stands
     /// (`board::suggestions_hold`). None from Macs before 2026-10-09.
@@ -778,10 +785,11 @@ impl Session {
         self.status == Status::Working && self.left_running()
     }
 
-    /// Kept out of what waits on you for now, whatever its status: snoozed until a time, or set
-    /// aside until its side conversation answers (`aside`).
+    /// Kept out of what waits on you for now, whatever its status: snoozed until a time, set
+    /// aside until its side conversation answers (`aside`), or waiting a moment for Jev's read of
+    /// its reply (`reading`).
     pub fn held_back(&self) -> bool {
-        self.snoozed_until.is_some() || self.aside.is_some()
+        self.snoozed_until.is_some() || self.aside.is_some() || self.reading.is_some()
     }
 
     /// Where it runs, read once from what says so, in the order that settles a session two of
@@ -965,6 +973,7 @@ impl Session {
             agent_seen: None,
             side_answer: None,
             aside: None,
+            reading: None,
             suggestions: None,
             labels: Vec::new(),
             pin: None,

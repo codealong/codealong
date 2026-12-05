@@ -137,10 +137,12 @@ export function observe(v: View): void {
 
 /** A message the session's record has now: its thread shows it from there. It's taken, not gone:
  *  it holds the session working until the board shows it so (`settled`), as the record can have
- *  the prompt before the board has the turn. Each window's thread takes it in for itself. */
+ *  the prompt before the board has the turn. Each window's thread takes it in for itself. Not one
+ *  the board says its harness still holds (`queued`): what the thread found is a prompt from just
+ *  before it, and taking it would only have `settled` hold it again, and the thread find it again. */
 export function delivered(id: string): void {
   const a = all.find((x) => x.id === id);
-  if (!a || a.takenAt != null) return;
+  if (!a || a.takenAt != null || a.queued) return;
   const now = Date.now();
   publish(all.map((x) => (x === a ? recorded(a, now) : x)));
   settle(now);

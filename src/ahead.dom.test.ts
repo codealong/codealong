@@ -36,3 +36,25 @@ describe('a message the thread finds in its record', () => {
     expect(lanesAhead([lane([working])], changes.current)[0].sessions[0]).toBe(working);
   });
 });
+
+describe('a message its harness holds', () => {
+  it('stays queued when the thread takes a prompt from just before it for it', async () => {
+    const now = Date.now();
+    // Atlas works, and holds what's sent to it until its turn ends.
+    const busy = fx.session({ key: 'claude:claude:atlas', status: 'working', live: true, statusSince: now - 60_000, lastPromptAt: now - 500 });
+    engine.answer('send_to_session', { message: 'Queued: it goes after the current turn.', opened: false, queued: 'q-1' });
+    const changes = mountHook(() => useAhead());
+    await act(async () => {
+      await sendAhead(busy, 'And the docs');
+    });
+    const held = { ...busy, queued: [{ id: 'q-1', at: Date.now(), text: 'And the docs' }], queuedAt: Date.now() };
+    act(() => observe(boardView(Date.now(), [[lane([held])]])));
+    const queued = changes.current.find((a) => a.change.kind === 'send' && a.change.key === busy.key);
+    expect(queued?.queued).toBe(true);
+    // The thread finds your prompt from half a second before it, and says so twice.
+    const before = changes.current;
+    act(() => delivered(queued!.id));
+    act(() => delivered(queued!.id));
+    expect(changes.current).toBe(before);
+  });
+});

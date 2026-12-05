@@ -5531,6 +5531,14 @@ sideAnswer?: SideAnswer,
  */
 aside?: number | null, 
 /**
+ * When Codealong asked Jev to read the reply its turn just ended on, while it waits a moment
+ * for that read (`board::apply_read_wait`): Your turn still, but listed with what's working,
+ * in no queue, on no pill and off the mark, so it goes straight to where the read puts it
+ * rather than to Your turn and then Needs you. A few seconds at most. None from Macs before
+ * 2026-12-04, which list it as Your turn meanwhile.
+ */
+reading?: number | null, 
+/**
  * Replies another session suggested you send it (`codealong session suggest`), shown above
  * its box to send with a click, while they still answer where it stands
  * (`board::suggestions_hold`). None from Macs before 2026-10-09.

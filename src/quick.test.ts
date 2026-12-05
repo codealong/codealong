@@ -55,6 +55,11 @@ describe('queueRows', () => {
     expect(keys(queueRows(board([lane('app2', [aside, session('n', 'needs', NOW - 60)])]), ALL_PROJECTS))).toEqual(['n']);
   });
 
+  it('leaves out a turn that just ended while Jev reads its reply, which may need you once read', () => {
+    const reading = { ...session('r', 'unread', NOW - 2), reading: NOW - 1 };
+    expect(keys(queueRows(board([lane('app2', [reading, session('u', 'unread', NOW - 60)])]), ALL_PROJECTS))).toEqual(['u']);
+  });
+
   it('puts the PRs waiting on your review after what needs you, the longest wait first, snoozed ones left out', () => {
     const review = (number: number, over: Partial<PrItem> = {}) => fx.prItem({ number, key: `acme/app#${number}`, project: 'Acme', state: 'open', reviewRequested: true, updatedAt: NOW - number, ...over });
     // #7 is still being reviewed by Codealong's agent: it waits on you once that's done.

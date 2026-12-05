@@ -196,7 +196,7 @@ impl Engine {
                     _ => None,
                 };
                 if kind == crate::insights::Kind::Turn && board::waits_for_read(s, self.published_status(&s.key)) {
-                    self.read_holds.on_asked(&s.key, &signature, Instant::now() + crate::insights::READ_WAIT);
+                    self.read_holds.on_asked(&s.key, &signature, now, Instant::now() + crate::insights::READ_WAIT);
                     waits = true;
                 }
                 asks.push((id, decider, body, fill));
