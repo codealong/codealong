@@ -4,11 +4,13 @@
 // orchestrators with it (`botRows`); a bot with no session is listed by a stand-in (`standIn`),
 // a session that isn't one, keyed `bot:<id>`, whose panel is the bot's own (BotPanel.tsx) and
 // which nothing sends a session's request for (`isStandIn`). Its earlier sessions are archived,
-// listed only under it. What's done to a bot is a `botOp`.
+// listed only under it; its helpers at work go under its session, and with Started sessions under
+// their session, the sessions it started (`startedUnderBots`). What's done to a bot is a `botOp`.
 
 import { botOp } from './api';
 import type { MenuAction, MenuSpec } from './contextMenu';
 import { resetsPhrase } from './format';
+import { listedUnder } from './lanes';
 import { errorText, type Report } from './report';
 import type { Bot, BotItem, BotOp, Lane, RoutingGroup, ScheduleItem, SchedulePastSession, Session, StartPlace } from './types';
 import type { SessionItem } from './ui/SessionsView';
@@ -64,6 +66,32 @@ export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], 
     if (lane) out.push({ kind: 'agent', key: `${lane.id}::${BOT_PREFIX}${b.id}`, lane, session: standIn(b, lane, now) });
   }
   return out;
+}
+
+/** With Started sessions under their session, the rows that leave the rest of Sessions to go under
+ *  a bot's session (`heads`, its row in Bots): those its agent started (`codealong start`), and what
+ *  works for them, whatever they wait on, as under a pinned session (boardLists.ts `sessionTops`).
+ *  Its own helpers keep their place: one that waits on you is listed with the rest, and the ones
+ *  at work are already under it. */
+export function startedUnderBots(heads: readonly SessionItem[], rows: readonly SessionItem[]): SessionItem[] {
+  if (heads.length === 0) return [];
+  const isHead = new Set(heads.map((r) => r.session.key));
+  const byKey = new Map([...heads, ...rows].map((r) => [r.session.key, r]));
+  // Whether climbing from a row, by helpers only or by the sessions that started them too, comes
+  // to one of the bots' sessions.
+  const reaches = (r: SessionItem, started: boolean): boolean => {
+    const seen = new Set([r.session.key]);
+    for (let at = r; ; ) {
+      const up = listedUnder(at.session, started);
+      if (!up || seen.has(up)) return false;
+      if (isHead.has(up)) return true;
+      const next = byKey.get(up);
+      if (!next) return false;
+      seen.add(up);
+      at = next;
+    }
+  };
+  return rows.filter((r) => !isHead.has(r.session.key) && reaches(r, true) && !reaches(r, false));
 }
 
 /** What a bot with no session is listed as: a session that isn't one, named for it, drawn as one

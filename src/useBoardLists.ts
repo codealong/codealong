@@ -51,7 +51,7 @@ import { needsOn, withDevices, workingOn } from './devices';
 import type { GroupOrders } from './groupPrefs';
 import { groupRows, type ListGroup, type ListGroupBy } from './groups';
 import { filterByAge, inboxCounts, sessionHomes, type Filter, type Placed } from './lanes';
-import { botRows, botsIn } from './bots';
+import { botRows, botsIn, startedUnderBots } from './bots';
 import { leadRows } from './orchestrators';
 import type { Pins } from './pins';
 import { ALL_PROJECTS, inProject } from './quick';
@@ -192,16 +192,24 @@ export function useBoardLists(input: ListsInput) {
   // under it (and the sessions it started when they go under it), not among the rest.
   const tops = useMemo(() => sessionTops(shownSessions, sessionPins, sessionStarted), [shownSessions, sessionPins, sessionStarted]);
   const { listening: listeningRows, pinned: pinnedRows } = tops;
+  // With Started sessions under their session, the sessions a bot started leave the rest for its
+  // row in Bots (bots.ts `startedUnderBots`).
+  const botHeads = useMemo(() => orchestratorRows.filter((r) => r.session.bot?.current), [orchestratorRows]);
+  const underBots = useMemo(() => (sessionStarted === 'under' ? startedUnderBots(botHeads, tops.rest) : []), [botHeads, tops.rest, sessionStarted]);
+  const restRows = useMemo(() => {
+    if (underBots.length === 0) return tops.rest;
+    const taken = new Set(underBots.map((r) => r.session.key));
+    return tops.rest.filter((r) => !taken.has(r.session.key));
+  }, [tops.rest, underBots]);
   // A bot's helpers under its row in Bots: those at work, or all of them where you asked, but one
-  // listed among the rest already (waiting on you, say), each once.
+  // listed among the rest already (waiting on you, say), each once; and the sessions it started.
   const topHelpers = useMemo(() => {
-    const heads = orchestratorRows.filter((r) => r.session.bot?.current);
-    if (heads.length === 0) return tops.under;
+    if (botHeads.length === 0) return tops.under;
     const listed = new Set(shownSessions.map((r) => r.session.key));
     const kids = sessionItemsOf(lanes).filter(({ session: s }) => !listed.has(s.key) && !!s.helper?.parent && (!['idle', 'stopped'].includes(s.status) || helpersShown.has(s.helper.parent)));
-    return new Map([...tops.under, ...helpersUnder([...heads, ...kids], new Set(heads.map((r) => r.session.key)), sessionStarted)]);
-  }, [orchestratorRows, tops.under, shownSessions, lanes, helpersShown, sessionStarted]);
-  const sessionSecs = useMemo(() => sessionSections(tops.rest, sessionSort, now, sessionStarted), [tops.rest, sessionSort, now, sessionStarted]);
+    return new Map([...tops.under, ...helpersUnder([...botHeads, ...kids, ...underBots], new Set(botHeads.map((r) => r.session.key)), sessionStarted)]);
+  }, [botHeads, tops.under, shownSessions, lanes, helpersShown, sessionStarted, underBots]);
+  const sessionSecs = useMemo(() => sessionSections(restRows, sessionSort, now, sessionStarted), [restRows, sessionSort, now, sessionStarted]);
   // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list
   // of groups (custom or alphabetical) with sorting applied underneath each group.
   const groupedSecs = useMemo(

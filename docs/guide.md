@@ -5470,7 +5470,8 @@ In Sessions, Started sessions (in the View menu over the list) picks where a ses
 agent started goes (one started with `codealong start`, from a task the Claude app offered, or a
 thread the Codex app made for an agent). On their own, as it starts, lists it as any other session.
 Under their session lists it under the session that started it, set in as a helper is, with its own
-helpers and the sessions it started in turn, and under a pinned session among the pinned ones. The
+helpers and the sessions it started in turn, under a pinned session among the pinned ones, and under
+a bot's session in Bots. The
 session and what's under it then go where the most urgent of them would: one it started that needs
 you, is your turn or is working takes it up to Needs you, Your turn or Working. A fork stays on its
 own, and so does a session whose starter isn't listed (filtered out, past the age, or archived).
@@ -6385,7 +6386,8 @@ with it, its watch among them.
 In the app, the bots lead Sessions under Bots, with the orchestrators: under a project, the bots whose
 sessions start in it; under All projects, every one. A bot's row is its session's, saying what it's
 doing and where it works, with the helpers at work for it under it (those waiting on you are under
-Needs you instead); a bot with no session has a row of its own all the same, its glyph a dashed ring,
+Needs you instead) and, with Started sessions set to Under their session, the sessions it started as
+yours (`codealong start` without `--helper`), whatever they wait on, as under a pinned session; a bot with no session has a row of its own all the same, its glyph a dashed ring,
 saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its face,
 its name and what it's named by, where its sessions start and on what, where they run (out of
 sight, as a helper's, unless you pick a place; `--in`), its standing prompt, how long a session of
