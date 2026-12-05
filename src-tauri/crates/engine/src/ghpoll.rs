@@ -360,7 +360,7 @@ pub struct GhPoll {
     /// checkout here are left out of `requested` (`not_here`).
     found_in: BTreeSet<String>,
     /// The PRs sessions here made or changed in repos `prs` doesn't read, by the slug they were
-    /// asked for by (`set_marked`, `github::parse_made`).
+    /// asked for by (`set_marked`, codealong-github's `parse_made_with`).
     made: HashMap<String, Vec<PrRaw>>,
     /// Every PR sessions' records show they made or changed, or that's linked to one by hand, as
     /// `owner/name#number`, the latest marked first (`board::worked_prs`).
@@ -960,7 +960,7 @@ impl GhPoll {
     }
 
     /// The PRs sessions made in repos whose PRs aren't read, filed under the repo each was asked
-    /// for by, which is how the sessions' links name it (`github::parse_made`).
+    /// for by, which is how the sessions' links name it (codealong-github's `parse_made_with`).
     fn on_made(&mut self, result: Result<Made, Failure>, now: Now) -> bool {
         let found = match result {
             Ok(found) => found,
