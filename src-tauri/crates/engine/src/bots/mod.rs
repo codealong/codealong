@@ -23,6 +23,7 @@
 //! where its bot lets it (`May`).
 
 pub mod prompt;
+pub mod switch;
 pub(crate) mod run;
 
 use std::collections::HashMap;

@@ -6412,6 +6412,17 @@ May message sessions back on for a bot that has it. Turn it on for a
 bot whose standing prompt you trust with that: what it reads (a pull request's comments, a page)
 can steer what it sends. A bot without it that's refused a resume is told the command to give you.
 
+When a usage limit stops a bot's session and the bot starts on a routing group (or Auto), Codealong
+asks you whether to move the session to another account of that group that has room, its own
+harness first: its card says where and why ("claude2 is at its 5-hour limit, which lifts in 2h, and
+claude3 has room, in the group schedules"), as a session asking to move does (*Move to another
+account or agent*). Move carries it over (the whole conversation, Claude Code to Claude Code; else a
+handoff with a brief), and the bot goes on in it; Deny keeps it where it is, and isn't asked again
+until its account is refused again. It's never moved without you, nor out of its group or a boundary
+group; a bot on one account isn't asked about. Until you answer, its session waits on you, so what's
+sent to it waits, as it would while its account is out; the question lapses once the limit lifts.
+The suggestion on a session a limit stopped (*Usage limits*) keeps to the bot's group too.
+
 ### Coordinating work
 
 An agent can split a piece of work across sessions of its own. Hand a session the work and ask it
