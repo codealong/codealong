@@ -100,6 +100,23 @@ enum RepoEvent {
     Ignore,
 }
 
+/// Whether `rel`, a path in a checkout's `.git`, is a FETCH_HEAD: the checkout's own, or a
+/// linked worktree's in `worktrees/<name>`. Every fetch writes one, whether or not it moved
+/// anything, and a ref it did move is written under `refs` too, which runs git where it should:
+/// so a FETCH_HEAD runs no git. Taken as the refs moving until 2026-12-05, it ran git in every
+/// worktree of the checkout at each fetch: the app's own look for a newer Codealong
+/// (updates.rs `dev_check`) fetches every 15 minutes, and agents' scripts more often still; half
+/// the week's 220,000 git runs to 2026-12-05 were such rounds in one checkout's worktrees, most
+/// of them with no ref moved.
+fn is_fetch_head(rel: &Path) -> bool {
+    let parts: Vec<&std::ffi::OsStr> = rel.components().map(|c| c.as_os_str()).collect();
+    match parts.as_slice() {
+        [file] => *file == "FETCH_HEAD",
+        [folder, _, file] => *folder == "worktrees" && *file == "FETCH_HEAD",
+        _ => false,
+    }
+}
+
 impl Engine {
     /// The watcher dropped events under `roots`, the folders it watches, so what changed there
     /// isn't known; FSEvents says so for every folder of the stream at once. Git runs as often as
@@ -137,6 +154,9 @@ impl Engine {
     fn classify_repo_path(&self, p: &Path, batch: &mut FsBatch) -> RepoEvent {
         for (_, c) in &self.checkouts {
             if let Ok(rel) = p.strip_prefix(&c.git_dir) {
+                if is_fetch_head(rel) {
+                    return RepoEvent::Ignore;
+                }
                 let mut comps = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
                 return match comps.next().as_deref() {
                     Some("worktrees") => match comps.next() {
@@ -152,7 +172,7 @@ impl Engine {
                         }
                         None => RepoEvent::Worktrees,
                     },
-                    Some("refs") | Some("packed-refs") | Some("FETCH_HEAD") => RepoEvent::Checkout(c.root.clone()),
+                    Some("refs") | Some("packed-refs") => RepoEvent::Checkout(c.root.clone()),
                     Some("HEAD") | Some("index") | Some("ORIG_HEAD") | Some("MERGE_HEAD") => RepoEvent::Lane(c.root.clone()),
                     _ => RepoEvent::Ignore,
                 };
@@ -532,6 +552,38 @@ mod tests {
         assert!(matches!(engine.classify_repo_path(&admin, &mut FsBatch::new(&engine.seeds)), RepoEvent::Worktrees), "its folder in .git gone");
         // The main checkout's own changes are still its own.
         assert!(is_lane(engine.classify_repo_path(&root.join("src/lib.rs"), &mut FsBatch::new(&engine.seeds)), &root));
+    }
+
+    /// A ref moving looks at every worktree of the checkout; a fetch's FETCH_HEAD, the checkout's
+    /// or a linked worktree's, which a fetch writes whether or not it moved anything, at none.
+    #[test]
+    fn a_fetch_runs_git_only_for_the_refs_it_moved() {
+        use super::*;
+        let dir = crate::fixtures::scratch("fetch-head");
+        let root = dir.join("repo");
+        let git_dir = root.join(".git");
+        let admin = git_dir.join("worktrees/topic");
+        let wt = dir.join("repo-topic");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let checkout = repos::Checkout { root: root.clone(), git_dir: git_dir.clone(), name: "repo".into(), identity: None, github: None, github_owners: Vec::new() };
+        engine.checkouts = vec![("P".into(), checkout)];
+        engine.gitdir_to_lane.insert(admin.clone(), wt.clone());
+        let seed = |path: &Path, origin: Origin| LaneSeed { origin, ..folder_seed(path.to_path_buf(), "P", "repo", false) };
+        engine.seeds = vec![seed(&root, Origin::Main), seed(&wt, Origin::Other)];
+        let classify = |p: PathBuf| engine.classify_repo_path(&p, &mut FsBatch::new(&engine.seeds));
+
+        for moved in ["refs/remotes/origin/main", "refs/heads/topic", "packed-refs"] {
+            assert!(matches!(classify(git_dir.join(moved)), RepoEvent::Checkout(r) if r == root), "{moved}");
+        }
+        assert!(matches!(classify(git_dir.join("FETCH_HEAD")), RepoEvent::Ignore), "the checkout's FETCH_HEAD");
+        assert!(matches!(classify(admin.join("FETCH_HEAD")), RepoEvent::Ignore), "a linked worktree's FETCH_HEAD");
+        // What else changes in a linked worktree's folder there is still its own.
+        assert!(matches!(classify(admin.join("HEAD")), RepoEvent::WorktreeLane(l, _) if l == wt));
+        // Only a FETCH_HEAD is passed over, not a ref of that name.
+        assert!(matches!(classify(git_dir.join("refs/heads/FETCH_HEAD")), RepoEvent::Checkout(_)));
     }
 
     /// Events the watcher dropped run git where the folder's worktrees are, the checkout's own
