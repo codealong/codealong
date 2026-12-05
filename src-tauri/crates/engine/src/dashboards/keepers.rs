@@ -4,13 +4,15 @@
 //! as Codealong's rather than yours (`Fired::codealong`), asking it to write that section again
 //! (`look_in`, a minute apart while dashboards are on): sections of one dashboard that went out of
 //! date together go in one message. A section is asked for once each time it goes out of date,
-//! known by when it was last written (`Written::at`), which dashboard-asks.json remembers, so a
-//! server that starts again doesn't ask again.
+//! known by when it was last written (`Written::at`) and the bot asked, which dashboard-asks.json
+//! remembers, so a server that starts again doesn't ask again. What's asked is written down before
+//! it's sent: a look that can't write it down sends nothing, and one sent can't be sent twice.
 //!
 //! The notice for such a section says the bot was asked (`standing`, mod.rs `notices_of`), and is
 //! a notice for you again only once the section is still out of date a full `stale_after` after
-//! the bot was asked. A paused bot isn't asked, nor a gone one, nor is a schedule that keeps a
-//! dashboard run: what's out of date on theirs is a notice for you, as it was.
+//! the bot was asked, or when no ask of it was written down. A paused bot isn't asked, nor a gone
+//! one, nor is a schedule that keeps a dashboard run: what's out of date on theirs is a notice for
+//! you, as it was.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -31,6 +33,9 @@ const WHAT: &str = "the asks of dashboards' keepers";
 /// How often the dashboards are looked at for what their bots should write again: staleness is a
 /// matter of hours, and a section a look misses is asked for a minute later.
 const LOOK_EVERY: Duration = Duration::from_secs(60);
+/// How long a section just out of date counts as being asked for before an ask of it is written
+/// down: the next look's, and a little more.
+const PENDING_MS: i64 = 2 * 60_000;
 
 /// A dashboard a bot keeps, as its settings list it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -77,9 +82,10 @@ pub struct Asked {
 }
 
 impl Asks {
-    /// What was asked of a section's keeper since it was last written at `written`.
-    fn of(&self, dashboard: &str, section: &str, written: i64) -> Option<&Asked> {
-        self.asked.iter().find(|a| a.dashboard == dashboard && a.section == section && a.written == written)
+    /// What `bot` was asked of a section since it was last written at `written`: a bot that keeps
+    /// it now is asked whatever one that kept it before was.
+    fn of(&self, dashboard: &str, section: &str, written: i64, bot: &str) -> Option<&Asked> {
+        self.asked.iter().find(|a| a.dashboard == dashboard && a.section == section && a.written == written && a.bot == bot)
     }
 
     /// Keeps what's still asked: of a section not written since, on a dashboard there or one
@@ -92,9 +98,9 @@ impl Asks {
     }
 }
 
-/// What's asked of the keeper bots, or nothing while the file doesn't read (each look says why).
-pub(super) fn asks() -> Asks {
-    store::read(&crate::config::support_dir().join(FILE), WHAT).ok().flatten().unwrap_or_default()
+/// What's asked of the keeper bots, or why the file doesn't read, which the notice says.
+pub(super) fn asks() -> std::result::Result<Asks, String> {
+    store::read(&crate::config::support_dir().join(FILE), WHAT).map(Option::unwrap_or_default).map_err(|e| format!("{e:#}"))
 }
 
 /// The bot that keeps a dashboard, and is there and not paused to be asked.
@@ -111,12 +117,15 @@ struct Due<'a> {
 }
 
 /// What's out of date on the dashboards bots keep and their bots weren't asked about yet: one for
-/// each dashboard, with each of its sections that went out of date since it was last asked.
+/// each dashboard, with each of its sections that went out of date since it was last asked. Only
+/// ids as a write checks them are named in a message: a file copied in by hand isn't checked as
+/// it's read, and an id is what the commands in the message run with.
 fn due<'a>(all: &'a [Dashboard], bots: &'a bots::File, asks: &Asks, now: i64) -> Vec<Due<'a>> {
     all.iter()
+        .filter(|d| super::check::id(&d.id).is_ok())
         .filter_map(|d| {
             let bot = keeper_bot(d.keeper.as_ref(), bots)?;
-            let sections: Vec<&Section> = d.sections.iter().filter(|s| s.stale(now) && asks.of(&d.id, &s.id, s.written.at).is_none()).collect();
+            let sections: Vec<&Section> = d.sections.iter().filter(|s| s.stale(now) && super::check::section_id(&s.id).is_ok() && asks.of(&d.id, &s.id, s.written.at, &bot.id).is_none()).collect();
             (!sections.is_empty()).then_some(Due { d, bot, sections })
         })
         .collect()
@@ -154,61 +163,75 @@ impl Due<'_> {
         }
     }
 
-    /// What's remembered of it once the bot was asked.
+    /// What's written down of it as the bot is asked.
     fn asked(&self, now: i64) -> impl Iterator<Item = Asked> + '_ {
         self.sections.iter().map(move |s| Asked { dashboard: self.d.id.clone(), section: s.id.clone(), written: s.written.at, at: now, bot: self.bot.id.clone() })
+    }
+
+    /// Whether `a` is what was written down of it as it was asked at `now`.
+    fn wrote(&self, a: &Asked, now: i64) -> bool {
+        a.at == now && a.dashboard == self.d.id && a.bot == self.bot.id && self.sections.iter().any(|s| s.id == a.section && s.written.at == a.written)
     }
 }
 
 /// Asks each keeper bot to write again what went out of date on the dashboards it keeps, once each
 /// time, and forgets what was asked of a section written since: how many dashboards it asked
-/// about. A folder that can't be listed is left for the next look, which would otherwise forget
-/// every ask.
+/// about. What's asked is written down first, so a look that can't write it down sends nothing,
+/// and what couldn't be sent is crossed off again, for the next look. A folder that can't be
+/// listed is left for the next look, which would otherwise forget every ask.
 fn look_in(support: &Path, dir: &Path, now: i64) -> Result<usize> {
     let scan = super::scan_in(dir);
     if scan.unread.iter().any(|(file, _)| file.is_empty()) {
         return Ok(0);
     }
     let bots = bots::load_in(support)?;
-    let mut sent = 0;
-    store::change(&support.join(FILE), WHAT, |asks: &mut Asks| {
+    let path = support.join(FILE);
+    let mut asking = Vec::new();
+    store::change(&path, WHAT, |asks: &mut Asks| {
         let before = asks.clone();
         asks.prune(&scan);
-        for due in due(&scan.dashboards, &bots, asks, now) {
-            match bots::post_in(support, due.fired(now)) {
-                Ok(()) => {
-                    asks.asked.extend(due.asked(now));
-                    sent += 1;
-                }
-                Err(e) => eprintln!("codealong: couldn't ask bot:{} to write {} again: {e:#}", due.bot.slug, due.d.id),
-            }
-        }
+        asking = due(&scan.dashboards, &bots, asks, now);
+        asks.asked.extend(asking.iter().flat_map(|d| d.asked(now)));
         *asks != before
     })?;
-    Ok(sent)
+    let mut unsent = Vec::new();
+    for due in &asking {
+        if let Err(e) = bots::post_in(support, due.fired(now)) {
+            eprintln!("codealong: couldn't ask bot:{} to write {} again: {e:#}", due.bot.slug, due.d.id);
+            unsent.push(due);
+        }
+    }
+    if !unsent.is_empty() {
+        store::change(&path, WHAT, |asks: &mut Asks| {
+            asks.asked.retain(|a| !unsent.iter().any(|d| d.wrote(a, now)));
+            true
+        })?;
+    }
+    Ok(asking.len() - unsent.len())
 }
 
 /// Where a section that's out of date stands with its keeper.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Standing {
-    /// Its bot (`bot:<slug>`) was asked to write it again (`at`; none while the next look is
-    /// about to ask), and has had less than a full `stale_after` since.
+    /// Its bot (`bot:<slug>`) was asked to write it again (`at`; none for the moments before the
+    /// next look asks), and has had less than a full `stale_after` since.
     Asked { bot: String, at: Option<i64> },
     /// Its bot was asked, and it's still out of date a full `stale_after` after: yours to look at.
     Lapsed { bot: String, at: i64 },
-    /// Kept by a schedule, by none, or by a bot that's paused or gone: yours to look at.
+    /// Kept by a schedule, by none, or by a bot that's paused or gone, or one no ask of which was
+    /// written down: yours to look at.
     Yours,
 }
 
 /// Where a section that's out of date stands: a bot that keeps it is asked as it goes out of date
-/// (by the next look, when it hasn't been yet), and has a full `stale_after` from then to write it.
+/// (by the next look, moments later), and has a full `stale_after` from then to write it.
 pub(super) fn standing(s: &StaleSection, bots: &bots::File, asks: &Asks, now: i64) -> Standing {
     let Some(bot) = keeper_bot(s.keeper.as_ref(), bots) else { return Standing::Yours };
-    let asked = asks.of(&s.id, &s.section_id, s.written.at);
-    let since = asked.map_or(s.written.at + s.within, |a| a.at);
-    match asked {
-        _ if now - since <= s.within => Standing::Asked { bot: bot.slug.clone(), at: asked.map(|a| a.at) },
-        Some(a) => Standing::Lapsed { bot: bot.slug.clone(), at: a.at },
+    let slug = || bot.slug.clone();
+    match asks.of(&s.id, &s.section_id, s.written.at, &bot.id) {
+        Some(a) if now - a.at <= s.within => Standing::Asked { bot: slug(), at: Some(a.at) },
+        Some(a) => Standing::Lapsed { bot: slug(), at: a.at },
+        None if now - (s.written.at + s.within) <= PENDING_MS => Standing::Asked { bot: slug(), at: None },
         None => Standing::Yours,
     }
 }
@@ -362,19 +385,84 @@ mod tests {
         let s = |keeper: Option<Keeper>| StaleSection { id: "d-1".into(), dashboard: "Security".into(), project: "Northwind".into(), keeper, section_id: "scan".into(), section: "Scan".into(), written: Written { by: Writer::You, at: T0, rev: 1 }, within: 26 * HOUR };
         let none = Asks::default();
         let kept = s(by_bot("b-1"));
-        // Not asked yet: the next look asks, as it went out of date; a full window on, it's yours.
-        assert_eq!(standing(&kept, &bots, &none, T0 + 27 * HOUR), Standing::Asked { bot: "security".into(), at: None });
-        assert_eq!(standing(&kept, &bots, &none, T0 + 53 * HOUR), Standing::Yours);
+        // Not asked yet: the next look asks, moments after it went out of date; once that's past
+        // with nothing written down, nothing asked it, and it's yours.
+        assert_eq!(standing(&kept, &bots, &none, T0 + 26 * HOUR + 60_000), Standing::Asked { bot: "security".into(), at: None });
+        assert_eq!(standing(&kept, &bots, &none, T0 + 26 * HOUR + 3 * 60_000), Standing::Yours);
         // Asked late (the server was off): a full window from then.
         let asks = Asks { asked: vec![Asked { dashboard: "d-1".into(), section: "scan".into(), written: T0, at: T0 + 60 * HOUR, bot: "b-1".into() }] };
         assert_eq!(standing(&kept, &bots, &asks, T0 + 86 * HOUR), Standing::Asked { bot: "security".into(), at: Some(T0 + 60 * HOUR) });
         assert_eq!(standing(&kept, &bots, &asks, T0 + 87 * HOUR), Standing::Lapsed { bot: "security".into(), at: T0 + 60 * HOUR });
-        // An ask about it as it was written before is none about it now.
+        // An ask about it as it was written before is none about it now, nor is one of the bot
+        // that kept it before.
         let older = Asks { asked: vec![Asked { written: T0 - HOUR, ..asks.asked[0].clone() }] };
         assert_eq!(standing(&kept, &bots, &older, T0 + 87 * HOUR), Standing::Yours);
+        let before = Asks { asked: vec![Asked { bot: "b-0".into(), ..asks.asked[0].clone() }] };
+        assert_eq!(standing(&kept, &bots, &before, T0 + 61 * HOUR), Standing::Yours);
         for keeper in [by_bot("b-2"), by_bot("b-gone"), Some(Keeper::Schedule { id: "s-1".into() }), None] {
-            assert_eq!(standing(&s(keeper.clone()), &bots, &none, T0 + 27 * HOUR), Standing::Yours, "{keeper:?}");
+            assert_eq!(standing(&s(keeper.clone()), &bots, &none, T0 + 26 * HOUR + 60_000), Standing::Yours, "{keeper:?}");
         }
+    }
+
+    #[test]
+    fn a_bot_that_takes_over_keeping_a_dashboard_is_asked_too() {
+        let dir = support("taken-over", vec![bot("b-1", "security", false), bot("b-2", "ops", false)]);
+        let id = made(&dir, "Security", by_bot("b-1"));
+        put(&dir, &id, "scan", Some("26h"), T0);
+        assert_eq!(look(&dir, T0 + 27 * HOUR), 1);
+        apply_in(&dir.join("dashboards"), Op::Keeper { id: id.clone(), keeper: by_bot("b-2") }, T0 + 28 * HOUR).unwrap();
+        assert_eq!(look(&dir, T0 + 28 * HOUR), 1, "the bot that keeps it now hasn't been asked");
+        assert_eq!(look(&dir, T0 + 29 * HOUR), 0, "and is asked once");
+        assert_eq!(fired(&dir).iter().map(|f| f.schedule.as_str()).collect::<Vec<_>>(), ["b-1", "b-2"]);
+    }
+
+    #[test]
+    fn ids_a_write_would_turn_down_are_never_put_in_a_message() {
+        let dir = support("ids", vec![bot("b-1", "security", false)]);
+        let id = made(&dir, "Security", by_bot("b-1"));
+        put(&dir, &id, "scan", Some("26h"), T0);
+        // A file edited by hand: a section id no write would take.
+        let path = dir.join("dashboards").join(format!("{id}.json"));
+        let text = std::fs::read_to_string(&path).unwrap().replace("\"id\": \"scan\"", "\"id\": \"scan`; rm -rf ~; `\"");
+        assert!(text.contains("rm -rf"), "the section's id is in the file as written: {text}");
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(look(&dir, T0 + 27 * HOUR), 0);
+        assert!(fired(&dir).is_empty());
+    }
+
+    #[test]
+    fn what_can_t_be_written_down_isn_t_sent_and_what_can_t_be_sent_is_asked_again() {
+        let dir = support("failing", vec![bot("b-1", "security", false)]);
+        let id = made(&dir, "Security", by_bot("b-1"));
+        put(&dir, &id, "scan", Some("26h"), T0);
+        // dashboard-asks.json doesn't read: nothing is sent, however many looks there are.
+        std::fs::write(dir.join(FILE), "{ not json").unwrap();
+        assert!(look_in(&dir, &dir.join("dashboards"), T0 + 27 * HOUR).is_err());
+        assert!(look_in(&dir, &dir.join("dashboards"), T0 + 28 * HOUR).is_err());
+        assert!(fired(&dir).is_empty());
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        // The bot's queue doesn't take it: what was written down is crossed off, for the next look.
+        std::fs::write(dir.join("schedule-runs.json"), "{ not json").unwrap();
+        assert_eq!(look(&dir, T0 + 29 * HOUR), 0);
+        assert!(asked(&dir).asked.is_empty());
+        std::fs::remove_file(dir.join("schedule-runs.json")).unwrap();
+        assert_eq!(look(&dir, T0 + 30 * HOUR), 1);
+        assert_eq!(fired(&dir).len(), 1);
+    }
+
+    #[test]
+    fn the_notice_says_so_when_what_bots_were_asked_doesn_t_read() {
+        let dir = support("asks-unread", vec![bot("b-1", "security", false)]);
+        let id = made(&dir, "Security", by_bot("b-1"));
+        put(&dir, &id, "scan", Some("26h"), T0);
+        let bots = bots::load_in(&dir).unwrap();
+        let n = notices_of(&seen_in(scan_in(&dir.join("dashboards")), Err("it isn't JSON".into()), T0 + HOUR), &bots, T0 + HOUR);
+        assert_eq!(n[0].title, "A dashboard needs a look");
+        assert!(n[0].text.contains("dashboard-asks.json doesn't read (it isn't JSON), so no bot that keeps a dashboard is asked to write it again"), "{}", n[0].text);
+        // Out of date with nothing written down of an ask: yours, not said to be asked.
+        let n = notices_of(&seen_in(scan_in(&dir.join("dashboards")), Err("it isn't JSON".into()), T0 + 27 * HOUR), &bots, T0 + 27 * HOUR);
+        assert_eq!(n[0].title, "2 things on dashboards need a look");
+        assert!(!n[0].text.contains("asked of the bots"), "{}", n[0].text);
     }
 
     #[test]
@@ -385,7 +473,7 @@ mod tests {
         let other = made(&dir, "Release", None);
         put(&dir, &other, "checks", Some("26h"), T0 + 10 * HOUR);
         let bots = bots::load_in(&dir).unwrap();
-        let notice = |now: i64| notices_of(&seen_in(scan_in(&dir.join("dashboards")), asked(&dir), now), &bots, now);
+        let notice = |now: i64| notices_of(&seen_in(scan_in(&dir.join("dashboards")), Ok(asked(&dir)), now), &bots, now);
         assert_eq!(look(&dir, T0 + 27 * HOUR), 1);
         let n = notice(T0 + 28 * HOUR);
         assert_eq!(n[0].title, "A dashboard's bot was asked to write it again");

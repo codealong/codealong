@@ -106,7 +106,7 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
   const showView = () => i.view !== 'dashboards' && i.setView('dashboards');
   const show = (id: string, project: string) => {
     if (!i.on) return;
-    const home = dashboardHome(i.current, project);
+    const home = dashboardHome(i.current, project, projects);
     if (home !== i.current) i.pickProject(home);
     dash.pick(id, home);
     showView();
@@ -193,10 +193,11 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
   };
 }
 
-/** Where a dashboard asked for from elsewhere is shown: in its own project, or under All projects
- *  while the window shows that, which lists every one. */
-export function dashboardHome(current: string, project: string): string {
-  return current === ALL_PROJECTS ? ALL_PROJECTS : project;
+/** Where a dashboard asked for from elsewhere is shown: in its own project, or under All projects,
+ *  which lists every one, while the window shows that or its project isn't one there is (renamed
+ *  or gone since it was moved there, or All projects itself). */
+export function dashboardHome(current: string, project: string, projects: readonly string[]): string {
+  return current === ALL_PROJECTS || !projects.includes(project) ? ALL_PROJECTS : project;
 }
 
 /** The main window's reveal (useMainReveal.ts) with a dashboard's shown in the Dashboards view. */
