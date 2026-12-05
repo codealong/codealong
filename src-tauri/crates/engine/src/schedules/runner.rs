@@ -772,7 +772,14 @@ fn follow_copy(file: &File, runs: &mut Runs, key: &str, copy: &str, moved: impl 
 /// day (to be dropped then), but not while a session taking over is starting, which would only hand
 /// it back (`deliver_queued`), writing the runs twice a look until it shows.
 fn takes_waiting(board: &Board, s: &Schedule, track: &Track, q: &Queued, now: i64) -> bool {
-    !starting(board, s, track) && (can_take(board, s, track) || now - q.at > DAY_MS)
+    !starting(board, s, track) && (sends_now(board, s, track, q) || can_take(board, s, track) || now - q.at > DAY_MS)
+}
+
+/// Whether what waits was sent now from under its session's box (`Queued::now`) and can go into
+/// the session's turn: not while it waits on you at a prompt, which what's sent would answer and
+/// so is never typed into (send.rs `ensure_not_waiting`); it waits for that as any run does.
+pub(crate) fn sends_now(board: &Board, s: &Schedule, track: &Track, q: &Queued) -> bool {
+    q.now && target(board, s, Some(track)).and_then(|k| board.session(&k).map(|(_, x)| !x.waits_at_a_prompt())).unwrap_or(true)
 }
 
 /// Whether a waiting run can go to its session: it's there and doesn't hold it back (at work, or
@@ -1772,6 +1779,8 @@ fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
     // session that held it that long isn't coming back for it.
     let mut dropped = false;
     let step = match step(&board, &cfg, &s, &track, &prompt, &todos, now) {
+        // Sent now from under its session's box: into its turn, as Send now on a message of yours.
+        Step::Wait { key, .. } if sends_now(&board, &s, &track, &q) => Step::Send { key },
         Step::Wait { .. } if now - q.at <= DAY_MS => return back(),
         Step::Wait { key, .. } => {
             dropped = true;
@@ -2063,6 +2072,13 @@ mod tests {
         let runs = Runs { of: [("a".to_string(), queued)].into(), ..Runs::default() };
         let busy_board = Board { lanes: vec![lane("/r", vec![working])], ..board() };
         assert!(plan(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &busy_board, &HashSet::new(), now, &z).0.is_empty());
+        // Sent now from under its session's box, it goes into the turn however busy it is, but
+        // not into a prompt that waits on you, which it would answer.
+        let mut sent_now = runs.clone();
+        sent_now.of.get_mut("a").unwrap().queued.as_mut().unwrap().now = true;
+        assert!(matches!(&plan(&File { schedules: vec![s.clone()], ..File::default() }, &sent_now, &busy_board, &HashSet::new(), now, &z).0[..], [Job::Deliver { .. }]));
+        let at_prompt = Board { lanes: vec![lane("/r", vec![Session { status: Status::Needs, excerpt: Some("Bash · rm -rf build".into()), ..session("k") }])], ..board() };
+        assert!(plan(&File { schedules: vec![s.clone()], ..File::default() }, &sent_now, &at_prompt, &HashSet::new(), now, &z).0.is_empty());
         let free = Board { lanes: vec![lane("/r", vec![Session { status: Status::Idle, ..session("k") }])], ..board() };
         let waited = runs.of["a"].queued.clone().unwrap();
         assert_eq!(plan(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &free, &HashSet::new(), now, &z).0, vec![Job::Deliver { id: "a".into(), queued: waited.clone() }]);

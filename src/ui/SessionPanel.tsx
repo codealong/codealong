@@ -36,11 +36,14 @@ import { runCommand } from '../api';
 import { below, showContextMenu, type MenuAction, type MenuGroup, type MenuSpec } from '../contextMenu';
 import { shortOf } from '../devices';
 import { useKeptSessions } from '../kept';
-import { asideable, seenable } from '../lanes';
+import { asideable, seenable, waitsOnYou } from '../lanes';
 import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '../menus';
 import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
 import type { Question, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
+import type { Report } from '../report';
+import type { WaitingRun } from '../schedules';
+import { WaitingRuns } from './WaitingRuns';
 import { openBotDialog } from '../botDialog';
 import { TerminalDrawer } from './terminal/TerminalDrawer';
 import { FileTerminalSession } from './fileActions';
@@ -111,6 +114,10 @@ export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' 
   /** Active account-level usage limit that a new turn on this session would hit, when this
    *  session's own last turn didn't stop at a limit (accountLimit.ts `accountLimitFor`). */
   accountLimit?: AccountLimit | null;
+  /** What waits for its turn to end (schedules.ts `waitingRunsFor`), under its conversation with
+   *  Send now and Drop (WaitingRuns.tsx), where the window reports what came of them. */
+  waiting?: readonly WaitingRun[];
+  report?: Report;
   /** A panel in the main window, or a card of its own (the bar's peek, the waiting
    *  window), where a right-click anywhere but the box gives the session's menu. */
   variant?: 'panel' | 'card';
@@ -506,7 +513,7 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   );
 }
 
-export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, ...header }: SessionPanelProps) {
+export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, report, ...header }: SessionPanelProps) {
   const { lane, session: s, apps, now, onOpen, onMenu, device, renaming } = header;
   const listening = useListening(s.key);
   // A dialog opened from inside the card, from a PR's card over its conversation, say, covers it.
@@ -603,6 +610,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               ) : null
             }
           />}
+          {!inTerminal && waiting && report && <WaitingRuns runs={waiting} atPrompt={waitsOnYou(s)} report={report} />}
           {!inTerminal && listening && <LiveStrip sessionKey={s.key} listening={listening} />}
           {!copy && <SessionBlocker session={s} now={now} actions={header.actions} onMove={moves && (() => ask(null))} accountLimit={accountLimit} />}
           {inTerminal ? null : device && !device.online ? (

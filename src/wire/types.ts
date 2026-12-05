@@ -1382,6 +1382,10 @@ starting?: boolean,
  */
 waiting: number, 
 /**
+ * What waits for its session's turn to end, which shows under its box (`Op::SendWaiting`).
+ */
+queued?: ScheduleQueued, 
+/**
  * The schedules that wake it, by their ids.
  */
 triggers: Array<string>, 
@@ -5063,7 +5067,7 @@ finishedAt?: number | null,
  */
 orchestrates?: Orchestrates | null, };
 
-export type ScheduleOp = { "op": "save", schedule: Schedule, } | { "op": "remove", id: string, } | { "op": "pause", id: string, paused: boolean, } | { "op": "run", id: string, } | { "op": "fresh", id: string, } | { "op": "fire", id: string, key?: string, title?: string, text?: string, } | { "op": "orchestrate", project?: string | null, account?: string, model?: string | null, 
+export type ScheduleOp = { "op": "save", schedule: Schedule, } | { "op": "remove", id: string, } | { "op": "pause", id: string, paused: boolean, } | { "op": "run", id: string, } | { "op": "fresh", id: string, } | { "op": "fire", id: string, key?: string, title?: string, text?: string, } | { "op": "send-waiting", id: string, } | { "op": "drop-waiting", id: string, } | { "op": "orchestrate", project?: string | null, account?: string, model?: string | null, 
 /**
  * Lets it message sessions, or stops it; as it was when not given.
  */
@@ -5073,7 +5077,7 @@ send?: boolean | null,
  */
 start?: boolean | null, };
 
-export type ScheduleOpResult = Schedule | { removed: string, } | ScheduleFired | { schedule: Schedule, added: boolean, };
+export type ScheduleOpResult = Schedule | { removed: string, } | ScheduleFired | { schedule: Schedule, added: boolean, } | ScheduleQueued;
 
 export type ScheduleOutcome = "started" | "sent" | "resumed" | "ran" | "queued" | "skipped" | "missed" | "failed";
 
@@ -5111,7 +5115,12 @@ messages?: Array<string>,
 /**
  * For a bot: some of what waits is Codealong's, not yours (`Fired::codealong`).
  */
-codealong?: boolean, };
+codealong?: boolean, 
+/**
+ * Sent now, from under its session's box (`Op::SendWaiting`): it goes into the session's turn
+ * at the scheduler's next look, however busy the session is, as Send now on a message of yours.
+ */
+now?: boolean, };
 
 export type ScheduleRun = { to: ScheduleTo, 
 /**

@@ -2425,7 +2425,10 @@ it's at work, or waits on you for something its harness holds (a call to allow, 
 through it, a form, a command waiting on input), once its turn ends or that's answered, several
 runs' worth in one message; so does one holding another session's message for your OK. A reply
 that only reads as asking you something (the decision model's read, an agent's tag) holds nothing
-back: its turn has ended, so the run goes, as what you'd type would. What waits a day is dropped, and a notice
+back: its turn has ended, so the run goes, as what you'd type would. What waits shows under the
+session's conversation, over its box, a card for each schedule or bot it's from (From the schedule
+"…", Sent to …), with why it came and when it goes, and Send now, which sends it into the turn as
+Send now on a message of yours does, and Drop, which its runs note. What waits a day is dropped, and a notice
 says so (A run was dropped) until its schedule or bot runs again. One that
 isn't running goes on out of sight with it, as a PR's news resumes one. Where that goes on as a
 copy (Claude Code copies a session a background job had into a new job), the copy takes its place

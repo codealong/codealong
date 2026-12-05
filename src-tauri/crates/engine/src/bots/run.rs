@@ -107,6 +107,8 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     // Dropped after a day, and you're told (schedules/mod.rs `dropped_notices`).
     let mut dropped = false;
     let step = match runner::step(&board, cfg, s, track, &sent, &[], now) {
+        // Sent now from under its session's box: into its turn, as Send now on a message of yours.
+        Step::Wait { key, .. } if runner::sends_now(&board, s, track, &q) => Step::Send { key },
         Step::Wait { .. } if now - q.at <= DAY_MS => return back(),
         Step::Wait { key, .. } => {
             dropped = true;

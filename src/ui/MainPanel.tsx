@@ -28,7 +28,7 @@ import { sessionPrs, type LaneItem, type Placed } from '../lanes';
 import { lineageOf } from '../lineage';
 import { repoReviews } from '../repoSettings';
 import { errorText, type Report } from '../report';
-import { scheduleBySession } from '../schedules';
+import { scheduleBySession, waitingRunsFor } from '../schedules';
 import type * as menus from '../menus';
 import { sessionItemOf, unarchived, type ListRow } from '../boardLists';
 import type { TodoItem, useTodoStore } from '../todos';
@@ -433,6 +433,7 @@ export function MainPanel(props: MainPanelProps) {
         lane={lane}
         session={session}
         bot={botOf(board?.bots, session)}
+        waiting={waitingRunsFor(board?.schedules, board?.bots, session.key)}
         accountLimit={accountLimit}
         terminals={board?.terminals?.[session.key] ?? NO_TERMINALS}
         apps={board?.apps ?? { terminal: 'Terminal', terminalId: '', editor: 'Editor', editorId: '' }}
@@ -682,6 +683,7 @@ function NamedSessionPanel({ onRenameFailed, report, ...panel }: SessionPanelPro
   return (
     <SessionPanel
       {...panel}
+      report={report}
       actions={actions?.rename ? { ...actions, rename: { ...actions.rename, run: () => setNaming(true) } } : actions}
       renaming={naming}
       onRename={(name) => {

@@ -7,7 +7,7 @@ import { resetsPhrase } from './format';
 import { groupRows, groupsOf, placeIn, type GroupBy, type Grouped, type ListGroupBy, type Place } from './groups';
 import { homeOf, sessionHomes, type Placed } from './lanes';
 import { ALL_PROJECTS, laneGroups } from './quick';
-import type { DevicesView, Lane, Schedule, ScheduleItem, ScheduleOutcome, ScheduleRunsOn, ScheduleWhen } from './types';
+import type { BotItem, DevicesView, Lane, Schedule, ScheduleItem, ScheduleOutcome, ScheduleRunsOn, ScheduleWhen } from './types';
 
 export const OUTCOME_WORD: Record<ScheduleOutcome, string> = {
   started: 'Started',
@@ -359,3 +359,31 @@ export function newScheduleFolder(lanes: Lane[], project: string, selected: Lane
   if (project === ALL_PROJECTS) return '';
   return laneGroups(mine.filter((l) => l.project === project), pinned)[0]?.lanes[0]?.path ?? '';
 }
+
+/** A run waiting for a session's turn to end, which shows under its box (WaitingRuns.tsx): a
+ *  schedule's that keeps the session going or sends to it, or what was sent to a bot whose session
+ *  it is, with why each came and when the first waited from. */
+export interface WaitingRun {
+  /** The schedule's or the bot's id, which Send now and Drop take (`schedule_op`). */
+  id: string;
+  kind: 'schedule' | 'bot';
+  name: string;
+  /** What goes to the session: the schedule's prompt, or what was sent to the bot. */
+  text: string;
+  why: string[];
+  at: number;
+}
+
+/** What waits for a session's turn to end (runner.rs `Queued`), as the board has it: the schedules
+ *  that keep it going or send to it (`ScheduleItem.thread`), and the bot whose session it is. */
+export function waitingRunsFor(schedules: readonly ScheduleItem[] | undefined, bots: readonly BotItem[] | undefined, key: string): WaitingRun[] {
+  const out: WaitingRun[] = [];
+  for (const i of schedules ?? []) {
+    if (i.thread === key && i.queued) out.push({ id: i.id, kind: 'schedule', name: i.name, text: i.run.prompt, why: i.queued.why, at: i.queued.at });
+  }
+  for (const b of bots ?? []) {
+    if (b.session === key && b.queued) out.push({ id: b.id, kind: 'bot', name: b.name, text: (b.queued.messages ?? []).join('\n\n'), why: b.queued.why, at: b.queued.at });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+

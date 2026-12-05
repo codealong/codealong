@@ -603,6 +603,11 @@ pub struct Queued {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub codealong: bool,
+    /// Sent now, from under its session's box (`Op::SendWaiting`): it goes into the session's turn
+    /// at the scheduler's next look, however busy the session is, as Send now on a message of yours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub now: bool,
 }
 
 /// A watch's latest check.
@@ -1348,6 +1353,11 @@ pub enum Op {
     /// Starts an orchestrator for a project, or for All projects with none: resumes the one there
     /// is (on the account and model given, where they're given), else adds it (orchestrate.rs
     /// `schedule`), and runs it now so it takes its first look.
+    /// Sends what waits for its session's turn to end into the session now (under its box, Send
+    /// now), a schedule's or a bot's, by its id.
+    SendWaiting { id: String },
+    /// Drops what waits for its session's turn to end (under its box, Drop), noted in its runs.
+    DropWaiting { id: String },
     Orchestrate {
         #[serde(default)]
         #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
@@ -1412,6 +1422,8 @@ pub enum OpResult {
     Fired(Fired),
     /// `Op::Orchestrate`.
     Orchestrated { schedule: Schedule, added: bool },
+    /// `Op::SendWaiting` and `Op::DropWaiting`: what waited.
+    Waiting(Queued),
 }
 
 /// Makes a change to the schedules. `by` is the session whose agent asked, from the command: a
@@ -1501,6 +1513,8 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
             }
             OpResult::Fired(asked)
         }
+        Op::SendWaiting { id } => waiting(&id, true, now)?,
+        Op::DropWaiting { id } => waiting(&id, false, now)?,
         Op::Orchestrate { project, account, model, send, start } => {
             // As Settings › Projects spells it, so it's listed under that project.
             let scope = orchestrate::Orchestrates::of(orchestrate::spelled(cfg, project.as_deref()).as_deref());
@@ -1552,6 +1566,30 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
     };
     runner::poke();
     Ok(out)
+}
+
+/// What waits for a schedule's or a bot's session, sent into it now (`send`, `Op::SendWaiting`) or
+/// dropped and noted in its runs (`Op::DropWaiting`): what that was.
+fn waiting(id: &str, send: bool, now: i64) -> Result<OpResult> {
+    // A bot's waits on its own track, among the scheduler's list (`load_all`).
+    let all = load_all()?;
+    let Some(s) = all.schedules.iter().find(|s| !id.trim().is_empty() && s.id == id.trim()) else { bail!("There's no schedule or bot named {id}.") };
+    let waited = change_runs(|r| {
+        let t = r.of.get_mut(&s.id)?;
+        if send {
+            let q = t.queued.as_mut()?;
+            q.now = true;
+            return Some(q.clone());
+        }
+        let q = t.queued.take()?;
+        let why = if q.why.len() == 1 { q.why[0].clone() } else { format!("{} runs that waited", q.why.len().max(q.messages.len())) };
+        note_run(t, RunRecord { at: now, why, outcome: Outcome::Skipped, said: "Dropped from under its session's box.".into(), ..RunRecord::default() });
+        Some(q)
+    })?;
+    match waited {
+        Some(q) => Ok(OpResult::Waiting(q)),
+        None => bail!("Nothing waits for {}'s session now.", s.name.trim()),
+    }
 }
 
 /// Saves a schedule under `support`. When editing an existing schedule to `To::Command`, commits
