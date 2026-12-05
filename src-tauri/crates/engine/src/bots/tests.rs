@@ -208,7 +208,7 @@ fn a_new_session_taking_over_puts_the_one_before_on_the_list_and_counts_on() {
     assert_eq!((t.n, t.was.len()), (1, 0), "the session it has already takes nothing over");
     took_over(&mut t, "b", Some(Ended::Stale), 20);
     assert_eq!(t.n, 2);
-    assert_eq!(t.was, vec![PastSession { key: "a".into(), n: 1, from: 10, to: 20, ended: Ended::Stale }]);
+    assert_eq!(t.was, vec![PastSession { key: "a".into(), n: 1, from: 10, to: 20, ended: Ended::Stale, ..Default::default() }]);
     (t.thread, t.thread_since) = (Some("b".into()), Some(20));
     for i in 0..60 {
         let key = format!("k{i}");
@@ -415,3 +415,22 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
     assert_eq!(items[0].queued.as_ref().unwrap().messages.len(), 1, "your own terminal reads it");
 }
 
+
+/// What a bot's sessions kept watch over goes with each, the one it keeps going and those before,
+/// for their words to stay under each project's word (decisions.rs `projects_of`).
+#[test]
+fn a_bots_sessions_say_what_they_kept_watch_over() {
+    let file = File { bots: vec![bot("b-1", "ops")] };
+    let mut runs = crate::schedules::Runs::default();
+    let t = runs.of.entry("b-1".into()).or_default();
+    (t.thread, t.watched) = (Some("now".into()), vec![Some("Docs".into())]);
+    t.was = vec![PastSession { key: "then".into(), n: 1, watched: vec![Some("Web".into()), None], ..Default::default() }];
+    let marked = sessions(&file, &runs);
+    assert_eq!(marked["now"].watched, vec![Some("Docs".to_string())]);
+    assert_eq!(marked["then"].watched, vec![Some("Web".to_string()), None]);
+    // Noted once each, and only while it keeps a session going.
+    crate::schedules::watched(&mut runs, "b-1", &crate::schedules::orchestrate::Orchestrates::of(Some("Docs")));
+    assert_eq!(runs.of["b-1"].watched.len(), 1);
+    crate::schedules::watched(&mut runs, "b-2", &crate::schedules::orchestrate::Orchestrates::of(Some("Docs")));
+    assert!(runs.of["b-2"].watched.is_empty(), "no session to say it of");
+}

@@ -449,6 +449,11 @@ pub struct Track {
     /// the session it sends to went on as (`follows` says which session that was).
     pub thread: Option<String>,
     pub thread_since: Option<i64>,
+    /// What the session it keeps going (a bot's) has kept watch over since it started, each a
+    /// project or None for All projects (`watched`): what it said of each stays under that
+    /// project's word on decision models (decisions.rs `projects_of`), its watch moved or gone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub watched: Vec<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
     /// The session its latest new-session run started: while it works or waits on you, the next
@@ -513,6 +518,9 @@ pub struct PastSession {
     pub from: i64,
     pub to: i64,
     pub ended: Ended,
+    /// What it kept watch over (`Track::watched`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub watched: Vec<Option<String>>,
 }
 
 /// Why a session a schedule kept going was taken over from.
@@ -553,11 +561,20 @@ pub fn took_over(t: &mut Track, key: &str, ended: Option<Ended>, now: i64) {
     }
     if let Some(old) = t.thread.clone() {
         let n = t.n.max(1);
-        t.was.push(PastSession { key: old, n, from: t.thread_since.unwrap_or(now), to: now, ended: ended.unwrap_or_default() });
+        t.was.push(PastSession { key: old, n, from: t.thread_since.unwrap_or(now), to: now, ended: ended.unwrap_or_default(), watched: std::mem::take(&mut t.watched) });
         let extra = t.was.len().saturating_sub(crate::bots::KEEP_PAST);
         t.was.drain(..extra);
     }
     t.n = t.n.max(t.was.last().map_or(0, |p| p.n)) + 1;
+}
+
+/// Notes that the session bot `bot` keeps going has kept watch over `scope`'s project (None: All
+/// projects): its words of it stay under that project's word, the watch moved or gone.
+pub fn watched(runs: &mut Runs, bot: &str, scope: &orchestrate::Orchestrates) {
+    let t = runs.of.entry(bot.to_string()).or_default();
+    if t.thread.is_some() && !t.watched.contains(&scope.project) {
+        t.watched.push(scope.project.clone());
+    }
 }
 
 /// A shared schedule's notes, as they were when this machine last read or wrote them.
@@ -1446,18 +1463,23 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
     let out = match op {
         Op::Save { schedule } => OpResult::Schedule(save_in(&support_dir(), schedule, by, board, cfg, now, zone)?),
         Op::Remove { id } => {
-            let removed = change(|file| {
+            let (removed, watch) = change(|file| {
                 let id = found(file, &id)?;
                 // Your other machines drop their copies of one they share.
                 if file.schedules.iter().any(|s| s.id == id && s.runs_on.shared()) {
                     file.gone.push(codealong_peer::schedules::Gone { id: id.clone(), at: now });
                 }
+                let watch = file.schedules.iter().find(|s| s.id == id && s.run.to == To::Bot).and_then(|s| Some((s.run.bot.clone(), s.orchestrates.clone()?)));
                 file.schedules.retain(|s| s.id != id);
-                Ok(id)
+                Ok((id, watch))
             })?;
             change_runs(|r| {
                 r.of.remove(&removed);
                 r.fired.retain(|f| f.schedule != removed);
+                // A watch gone: what its bot's session said of it stays under its word.
+                if let Some((bot, scope)) = &watch {
+                    watched(r, bot, scope);
+                }
             })?;
             OpResult::Removed { removed }
         }
@@ -1605,22 +1627,34 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
     };
     check(&watch, cfg, now, zone).map_err(|e| anyhow!(e))?;
     // A bot keeps watch over one thing: what else it kept watch over, it stops.
-    if named.is_some() {
-        let others = |o: &Schedule| o.id != watch.id && o.orchestrates.is_some() && o.run.to == To::Bot && o.run.bot == watch.run.bot;
-        let gone: Vec<String> = file.schedules.iter().filter(|o| others(o)).map(|o| o.id.clone()).collect();
-        if !gone.is_empty() {
-            change_in(support, |file| {
-                file.schedules.retain(|o| !gone.contains(&o.id));
-                Ok(())
-            })?;
-            change_runs_in(support, |r| {
-                r.of.retain(|id, _| !gone.contains(id));
-                r.fired.retain(|f| !gone.contains(&f.schedule));
-            })?;
-        }
+    let others = |o: &Schedule| named.is_some() && o.id != watch.id && o.orchestrates.is_some() && o.run.to == To::Bot && o.run.bot == watch.run.bot;
+    let gone: Vec<&Schedule> = file.schedules.iter().filter(|o| others(o)).collect();
+    // Named as another schedule is, it wouldn't save: said before anything goes.
+    if let Some(o) = file.schedules.iter().find(|o| o.id != watch.id && !gone.iter().any(|g| g.id == o.id) && o.name.eq_ignore_ascii_case(&watch.name)) {
+        bail!("There's a schedule named {} already.", o.name);
+    }
+    // Who kept watch over this before, and what this bot kept watch over: their sessions' words
+    // of it stay under its word (`watched`).
+    let before = file.schedules.iter().find(|s| s.id == watch.id).filter(|s| s.run.to == To::Bot && s.run.bot != watch.run.bot).map(|s| s.run.bot.clone());
+    let left: Vec<(String, orchestrate::Orchestrates)> = gone.iter().filter_map(|o| Some((o.run.bot.clone(), o.orchestrates.clone()?))).chain(before.map(|b| (b, scope.clone()))).collect();
+    let gone: Vec<String> = gone.into_iter().map(|o| o.id.clone()).collect();
+    if !gone.is_empty() {
+        change_in(support, |file| {
+            file.schedules.retain(|o| !gone.contains(&o.id));
+            Ok(())
+        })?;
+        change_runs_in(support, |r| {
+            r.of.retain(|id, _| !gone.contains(id));
+            r.fired.retain(|f| !gone.contains(&f.schedule));
+        })?;
     }
     let was = file.schedules.iter().find(|s| s.id == watch.id);
     let schedule = if was != Some(&watch) { save_in(support, watch, None, board, cfg, now, zone)? } else { watch };
+    change_runs_in(support, |r| {
+        for (bot, over) in left.iter().chain([(schedule.run.bot.clone(), scope.clone())].iter()) {
+            watched(r, bot, over);
+        }
+    })?;
     if let Some((_, b)) = keeper.filter(|(had, b)| had != b) {
         crate::bots::save_in(support, b, None, cfg, now)?;
     }

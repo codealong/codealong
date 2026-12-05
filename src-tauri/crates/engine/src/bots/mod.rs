@@ -631,12 +631,12 @@ pub fn sessions(bots: &File, runs: &Runs) -> HashMap<String, crate::model::Sessi
     let mut out = HashMap::new();
     for bot in &bots.bots {
         let Some(t) = runs.of.get(&bot.id) else { continue };
-        let of = |n: u32, current: bool| crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), emoji: Some(bot.emoji.clone()).filter(|e| !e.is_empty()), n, current, paused: bot.paused };
+        let of = |n: u32, current: bool, watched: &[Option<String>]| crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), emoji: Some(bot.emoji.clone()).filter(|e| !e.is_empty()), n, current, paused: bot.paused, watched: watched.to_vec() };
         for past in &t.was {
-            out.insert(past.key.clone(), of(past.n, false));
+            out.insert(past.key.clone(), of(past.n, false, &past.watched));
         }
         if let Some(key) = &t.thread {
-            out.insert(key.clone(), of(t.n.max(1), true));
+            out.insert(key.clone(), of(t.n.max(1), true, &t.watched));
         }
     }
     out
