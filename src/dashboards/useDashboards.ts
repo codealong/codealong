@@ -25,7 +25,8 @@ export interface DashboardsHandle {
   shownId: string | null;
   /** The one shown, whole, once it's read. */
   dashboard: Dashboard | null;
-  pick: (id: string) => void;
+  /** Shows one: in this project, or in `project` when the window is about to show that. */
+  pick: (id: string, project?: string) => void;
   /** Makes a change in the engine, then reads what it kept; rejects with what it said. */
   apply: (op: DashOp) => Promise<DashApplied | null>;
 }
@@ -100,7 +101,7 @@ export function useDashboards(project: string, on: boolean): DashboardsHandle {
     );
   }, [on, project, readList, readWhole, shownNow]);
 
-  const pick = useCallback((id: string) => setPicked((p) => ({ ...p, [project]: id })), [project, setPicked]);
+  const pick = useCallback((id: string, inProject: string = project) => setPicked((p) => ({ ...p, [inProject]: id })), [project, setPicked]);
 
   const apply = useCallback(
     async (op: DashOp) => {

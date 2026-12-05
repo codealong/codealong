@@ -292,6 +292,7 @@ function dashboardOp(op) {
       return { dashboard: null, id: d.id, project: d.project };
     }
     if (op.op === 'rename') d.name = op.name;
+    if (op.op === 'keeper') d.keeper = op.keeper || undefined;
     if (op.op === 'remove') d.sections = d.sections.filter(function (s) { return s.id !== op.section; });
     if (op.op === 'restore') {
       var s = d.sections.filter(function (x) { return x.id === op.section; })[0];
@@ -304,6 +305,17 @@ function dashboardOp(op) {
     }
     d.updatedAt = now;
     return { dashboard: d, id: d.id, project: d.project };
+  });
+}
+// The dashboards each bot keeps (`Item::dashboards`), from the dashboards' keepers, as the engine
+// lists them (dashboards/keepers.rs `kept_by`).
+function withKept(board) {
+  return dashboardsRead().then(function (all) {
+    board.bots.forEach(function (b) {
+      var kept = all.filter(function (d) { return d.keeper && d.keeper.kind === 'bot' && d.keeper.id === b.id; });
+      b.dashboards = kept.length ? kept.map(function (d) { return { id: d.id, name: d.name, project: d.project }; }) : undefined;
+    });
+    return board;
   });
 }
 // A custom section's page, as the app serves it (dashpage.rs), from the sample: its HTML after a
@@ -846,7 +858,8 @@ window.__TAURI_INTERNALS__ = {
         // Terminals of Codealong's own a check opened (`terminal_open`), as terminals.rs lists them.
         if (window.__terminals) board.terminals = window.__terminals;
         if (all[3]) board.decisions = Object.assign({ default: 'jev', quick_panel: false, sessions: false, todos: false, pull_requests: false, prompts: false }, board.decisions, { quick_panel: true });
-        return all[2] ? withUsage(board, all[2]) : board;
+        board = all[2] ? withUsage(board, all[2]) : board;
+        return window.__PREVIEW_DASHBOARDS__ && board.bots ? withKept(board) : board;
       });
     }
     if (cmd === 'token_report') {

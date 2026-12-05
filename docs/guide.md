@@ -2929,7 +2929,17 @@ dashboard a bot keeps, Ask bot:… sends the bot what you write, with the item q
 
 A dashboard can have a keeper, a bot or a schedule, named on its bar and set from the command
 (`codealong dashboard keeper <dashboard> --bot <bot>` or `--schedule <schedule>`, or `new` with
-either): Refresh on its bar wakes the bot, or runs the schedule now. Anyone on this Mac may write any section: a session with `codealong dashboard put`,
+either): Refresh on its bar wakes the bot, or runs the schedule now, and a click on the keeper's chip
+opens the bot's settings (whose Its work lists the dashboards it keeps, *Bots*) or shows the
+schedule in Schedules. A bot that keeps a dashboard owns keeping it current: once a section of it
+is out of date, Codealong sends the bot one message, as Codealong's rather than yours, naming the
+dashboard and the section by their ids and asking it to write the section again (sections that went
+out of date together go in one message). It's asked once each time a section goes out of date, as
+`dashboard-asks.json` next to the config remembers, so the server starting again doesn't ask
+again. The notice then says the bot was asked, and is one for you to look at only once the section
+is still out of date a full `staleAfter` after that. A paused bot isn't asked, nor is a schedule
+that keeps a dashboard run: what's out of date on theirs, or on one with no keeper, is a notice
+for you. Anyone on this Mac may write any section: a session with `codealong dashboard put`,
 `stat` and `log`, a script a schedule runs (as the schedule), or you. A write over a section
 another writer wrote says whose it replaced, and Undo puts it back. Only New dashboard… and `codealong
 dashboard new` make a dashboard, so a misspelled name can't make a second one. Dashboards are kept
@@ -6398,7 +6408,8 @@ once you save. Not drawn there, it's drawn once you save, its emoji showing unti
 one). The
 settings label none of their fields: each says what it is in its tooltip, and only a new bot's say
 what a bot is. A bot's settings have Its work beside them: the schedules that wake it, with Pause its
-schedules (Resume its schedules once paused, saved with the rest), the start of its notes
+schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click
+shows one in Dashboards, *Dashboards*; `bot show` lists them too), the start of its notes
 (Open, Show in Finder), its sessions with why each earlier one was taken over from, and what came of
 what was sent to it lately. A bot's session's panel is a session's, its conversation, with a chip
 first among its header's chips that says whose it is (`bot:<slug>`; its tooltip says which of the

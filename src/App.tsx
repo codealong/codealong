@@ -43,7 +43,7 @@ import { HarnessSchedulePanel, SchedulePanel } from './ui/SchedulePanel';
 import { scheduleOf } from './schedules';
 import { useBoardAsks } from './boards/useBoardAsks';
 import { useBoardEdits } from './boards/useBoardEdits';
-import { useDashboardsView } from './dashboards/useDashboardsView';
+import { useDashboardsView, withDashboards } from './dashboards/useDashboardsView';
 import { useBoards } from './boards/useBoards';
 import { ThemeSwitch } from './ui/ThemeSwitch';
 import { StatusBar } from './ui/StatusBar';
@@ -404,7 +404,7 @@ export function App() {
     reveal,
   });
   // The Dashboards view, and its dashboards in the sidebar (useDashboardsView.ts).
-  const dashView = useDashboardsView({ on: !!board?.experimental?.dashboards, view, setView, current, projects, board, boards: boards.all, subjects: lists.allSubjects, homes: allHomes, reveal, open, setToast, now });
+  const dashView = useDashboardsView({ on: !!board?.experimental?.dashboards, view, setView, current, projects, board, boards: boards.all, subjects: lists.allSubjects, homes: allHomes, reveal, pickProject, open, setToast, now });
 
   // The Todo view's picks and its box, and what's done to todos from here (useTodoView.ts).
   const todoView = useTodoView({
@@ -719,7 +719,7 @@ export function App() {
     setToast,
     takeLink,
   });
-  reveal.current = mainReveal.current;
+  reveal.current = withDashboards((r) => mainReveal.current(r), dashView.show);
 
   useMainKeys({
     view,

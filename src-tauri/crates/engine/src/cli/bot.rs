@@ -309,6 +309,11 @@ pub(super) fn bot_items(c: &mut Client) -> Result<Vec<bots::Item>> {
     let (file, schedules, runs) = (bots::load()?, schedules::load()?, schedules::load_runs()?);
     let cfg = c.cfg()?.clone();
     let mut items = bots::items(&file, &schedules, &runs, c.board()?, &cfg, now_ms(), &Local);
+    // The dashboards each keeps, as the windows have them, while there are dashboards.
+    if cfg.experimental.dashboards {
+        let mut kept = crate::dashboards::keepers::kept_by(&crate::dashboards::all());
+        items.iter_mut().for_each(|i| i.dashboards = kept.remove(&i.bot.id).unwrap_or_default());
+    }
     // Who's reading once the board has loaded, as `Client::veil` asks it: before, a server this
     // command just started may not know yet, and no reader is your own terminal.
     let reader = c.reader()?;
@@ -369,6 +374,9 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
             Some(s) => println!("Woken by: {} ({}){}", s.name, schedules::when_words(&s.when), if s.paused { ", paused" } else { "" }),
             None => println!("Woken by: {id}"),
         }
+    }
+    for d in &item.dashboards {
+        println!("Keeps: the dashboard {} in {} ({})", d.name, d.project, d.id);
     }
     println!("Notes: {}{}", tilde(std::path::Path::new(&item.notes)), item.notes_at.map(|at| format!(" (written {} ago)", ago(now - at))).unwrap_or_else(|| " (none yet)".into()));
     println!("Prompt: {}", b.prompt.trim());

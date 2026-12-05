@@ -6875,8 +6875,9 @@ Commands:
            then the rest as they were
   rename   Rename a dashboard
   project  Move a dashboard to another project, or with `all` to All projects
-  keeper   Set what a dashboard's Refresh wakes or runs: a bot (--bot) or a schedule
-           (--schedule), or with --none nothing
+  keeper   Set who keeps a dashboard: a bot (--bot), which its Refresh wakes and
+           Codealong asks to write a section again once it's out of date, or a schedule
+           (--schedule), which its Refresh runs; --none for neither
   delete   Delete a dashboard and every section of it
   schema   What each kind of section holds, as JSON `put` takes, with an example of each
   help     Print this message or the help of the given subcommand(s)
@@ -6946,7 +6947,8 @@ Options:
           project of the worktree the current folder is in
 
       --bot <BOT>
-          A bot its Refresh wakes: `bot:<slug>`, its slug, its name or its id
+          A bot that keeps it, which its Refresh wakes: `bot:<slug>`, its slug, its name
+          or its id
 
       --table
           Tables, even when piped
@@ -7375,8 +7377,9 @@ Options:
 ## codealong dashboard keeper
 
 ```
-Set what a dashboard's Refresh wakes or runs: a bot (--bot) or a schedule (--schedule),
-or with --none nothing
+Set who keeps a dashboard: a bot (--bot), which its Refresh wakes and Codealong asks to
+write a section again once it's out of date, or a schedule (--schedule), which its
+Refresh runs; --none for neither
 
 Usage: codealong dashboard keeper [OPTIONS] <DASHBOARD>
 
@@ -7386,7 +7389,8 @@ Arguments:
 
 Options:
       --bot <BOT>
-          A bot its Refresh wakes: `bot:<slug>`, its slug, its name or its id
+          A bot that keeps it, which its Refresh wakes: `bot:<slug>`, its slug, its name
+          or its id
 
       --json
           JSON output. The default when stdout isn't a terminal

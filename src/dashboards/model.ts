@@ -1,12 +1,13 @@
 // What the Dashboards view works out from a dashboard (the engine's dashboards/), as pure
 // functions: how wide a section is, how an items section groups its items, how a due date, a
-// writer or a link reads, whether a section is stale, the points of a headline number's line,
-// and the words the item actions write. The engine keeps what was written; this is how it's shown.
+// writer, a link or its keeper reads, whether a section is stale, the points of a headline
+// number's line, and the words the item actions write. The engine keeps what was written; this is
+// how it's shown.
 
 import { daysUntil, dueDate } from '../due';
 import { ago } from '../format';
 import { prRefOf } from '../prLinks';
-import type { DashContent, Dashboard, DashGroupBy, DashItem, DashSection, DashSeverity, DashStat, DashStatus, DashTone, DashWidth, DashWriter } from '../types';
+import type { BotItem, DashContent, Dashboard, DashGroupBy, DashItem, DashKeeper, DashSection, DashSeverity, DashStat, DashStatus, DashTone, DashWidth, DashWriter, ScheduleItem } from '../types';
 
 /** The columns of a dashboard's grid, which each section's width is a share of. */
 export const COLUMNS = 6;
@@ -221,6 +222,27 @@ export function startPrompt(d: Dashboard, s: DashSection, i: DashItem): string {
 /** What Send to the bot sends: what you wrote, then the item quoted. */
 export function botMessage(d: Dashboard, s: DashSection, i: DashItem, ask: string): string {
   return `${ask.trim()}\n\n${itemQuoted(d, s, i)}`;
+}
+
+/** A dashboard's keeper as its bar's chip says it: the bot or the schedule, the chip's words, and
+ *  its tooltip, which says what Refresh does. */
+export type KeeperShown = { kind: 'bot'; bot: BotItem; words: string; title: string } | { kind: 'schedule'; schedule: ScheduleItem; words: string; title: string };
+
+/** The keeper a dashboard names, as the board has it; none for none, or one that's gone. A bot
+ *  that keeps one is also asked to write a section again once it's out of date (the engine's
+ *  dashboards/keepers.rs). */
+export function keeperShown(keeper: DashKeeper | null | undefined, bots: readonly BotItem[], schedules: readonly ScheduleItem[]): KeeperShown | null {
+  if (keeper?.kind === 'bot') {
+    const bot = bots.find((b) => b.id === keeper.id);
+    if (!bot) return null;
+    const words = `bot:${bot.slug}`;
+    return { kind: 'bot', bot, words, title: `Kept by ${words}: Refresh wakes it, and it's asked to write a section again once it's out of date` };
+  }
+  if (keeper?.kind === 'schedule') {
+    const schedule = schedules.find((s) => s.id === keeper.id);
+    return schedule ? { kind: 'schedule', schedule, words: schedule.name, title: `Kept by the schedule ${schedule.name}: Refresh runs it` } : null;
+  }
+  return null;
 }
 
 /** What Refresh sends a dashboard's bot: by its id alone, which is letters, digits and dashes,

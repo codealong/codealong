@@ -14,15 +14,18 @@
 //! written (`stale_after`) and wasn't is stale: the window dims it, and the engine raises a notice
 //! (`stale_notices`).
 //!
-//! A dashboard may have a keeper, a bot or a schedule, which the window's Refresh wakes or runs.
+//! A dashboard may have a keeper, a bot or a schedule, which the window's Refresh wakes or runs. A
+//! bot that keeps one is also asked to write a section of it again once it's out of date, and the
+//! notice says so (keepers.rs).
 //! Each dashboard is a file of its own, `dashboards/<id>.json` next to the config, changed under
 //! its lock (store.rs); one that doesn't parse is an error and is never written over.
 
 pub mod check;
+pub mod keepers;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -697,6 +700,7 @@ pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
     let mut d = read_as(&path)?.ok_or_else(|| anyhow!("There's no dashboard {id}. `codealong dashboard list` lists a project's, and `codealong dashboard new` makes one."))?;
     if let Op::Delete { .. } = op {
         std::fs::remove_file(&path)?;
+        read_again();
         return Ok(Applied { dashboard: None, id, project: d.project, left: None, replaced: None });
     }
     let left = match &op {
@@ -707,8 +711,14 @@ pub(crate) fn apply_in(dir: &Path, op: Op, now: i64) -> Result<Applied> {
         let (name, project) = if matches!(op, Op::Rename { .. }) { (name.as_str(), d.project.as_str()) } else { (d.name.as_str(), name.as_str()) };
         name_free(dir, name, project, &id)?;
     }
+    // Who keeps what, and what's called what, is read again at once: a bot's settings list the
+    // dashboards it keeps. A write of a section waits for the next read, as it always has.
+    let kept = matches!(op, Op::Rename { .. } | Op::Project { .. } | Op::Keeper { .. });
     let replaced = change(&mut d, op, now)?;
     store::save(&path, &d)?;
+    if kept {
+        read_again();
+    }
     Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left, replaced })
 }
 
@@ -726,6 +736,7 @@ fn create_in(dir: &Path, name: &str, project: &str, keeper: Option<Keeper>, now:
     let path = file_in(dir, &id);
     let _lock = store::lock(&path)?;
     store::save(&path, &d)?;
+    read_again();
     Ok(Applied { project: d.project.clone(), dashboard: Some(d), id, left: None, replaced: None })
 }
 
@@ -879,8 +890,13 @@ fn order(d: &mut Dashboard, ids: &[String]) {
 /// What the notices go by: each section that says how often it's written, and the files that
 /// don't read, as the folder held them when it was last read.
 struct StaleSection {
+    /// The dashboard's id, and its name.
+    id: String,
     dashboard: String,
     project: String,
+    keeper: Option<Keeper>,
+    /// The section's id, and its title.
+    section_id: String,
     section: String,
     written: Written,
     within: i64,
@@ -890,6 +906,10 @@ struct Seen {
     at: i64,
     sections: Vec<StaleSection>,
     unread: Vec<String>,
+    /// What the keeper bots were asked (keepers.rs).
+    asks: keepers::Asks,
+    /// The dashboards each bot keeps, by its id.
+    kept: HashMap<String, Vec<keepers::Kept>>,
 }
 
 /// How long the notices go by one read of the folder: staleness is a matter of hours, and a
@@ -898,44 +918,76 @@ const READ_EVERY_MS: i64 = 60_000;
 
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
-fn seen_in(scan: Scan, at: i64) -> Seen {
+fn seen_in(scan: Scan, asks: keepers::Asks, at: i64) -> Seen {
     let sections = scan
         .dashboards
         .iter()
         .flat_map(|d| {
             d.sections.iter().filter_map(move |s| {
                 let within = s.body.stale_after.as_deref().and_then(crate::schedules::duration_ms)?;
-                Some(StaleSection { dashboard: d.name.clone(), project: d.project.clone(), section: s.body.title.clone(), written: s.written.clone(), within })
+                Some(StaleSection { id: d.id.clone(), dashboard: d.name.clone(), project: d.project.clone(), keeper: d.keeper.clone(), section_id: s.id.clone(), section: s.body.title.clone(), written: s.written.clone(), within })
             })
         })
         .collect();
-    Seen { at, sections, unread: scan.unread.into_iter().map(|(f, _)| f).collect() }
+    let kept = keepers::kept_by(&scan.dashboards);
+    Seen { at, sections, unread: scan.unread.into_iter().map(|(f, _)| f).collect(), asks, kept }
+}
+
+/// What the folder held when it was last read, read again when that was over a minute ago.
+fn with_seen<R>(now: i64, f: impl FnOnce(&Seen) -> R) -> Option<R> {
+    let Ok(mut held) = SEEN.lock() else { return None };
+    if held.as_ref().is_none_or(|s| now - s.at > READ_EVERY_MS) {
+        *held = Some(seen_in(scan(), keepers::asks(), now));
+    }
+    held.as_ref().map(f)
+}
+
+/// Has the next look read the folder again, not a minute on: a keeper set, or a bot asked.
+pub(crate) fn read_again() {
+    if let Ok(mut held) = SEEN.lock() {
+        *held = None;
+    }
 }
 
 /// One notice for the sections that went unwritten longer than they say they may, naming each,
-/// and for the files that don't read. The folder is read again a minute on, so a write by any
-/// writer, the command's straight to the file too, is seen.
-pub fn stale_notices(now: i64) -> Vec<Notice> {
-    let Ok(mut held) = SEEN.lock() else { return vec![] };
-    if held.as_ref().is_none_or(|s| now - s.at > READ_EVERY_MS) {
-        *held = Some(seen_in(scan(), now));
-    }
-    held.as_ref().map(|s| notices_of(s, now)).unwrap_or_default()
+/// and for the files that don't read; a section a bot keeps says the bot was asked to write it
+/// again (keepers.rs `standing`). The folder is read again a minute on, so a write by any writer,
+/// the command's straight to the file too, is seen.
+pub fn stale_notices(now: i64, bots: &crate::bots::File) -> Vec<Notice> {
+    with_seen(now, |s| notices_of(s, bots, now)).unwrap_or_default()
 }
 
-fn notices_of(seen: &Seen, now: i64) -> Vec<Notice> {
-    let mut late: Vec<String> = seen
-        .sections
-        .iter()
-        .filter(|s| now - s.written.at > s.within)
-        .map(|s| format!("{} in {} ({}), last written by {} {}", s.section, s.dashboard, s.project, s.written.by.words(), crate::util::ago_words(s.written.at, now)))
-        .collect();
-    late.extend(seen.unread.iter().map(|f| if f.is_empty() { "the dashboards folder can't be listed whole".to_string() } else { format!("dashboards/{f} doesn't read, so it isn't shown") }));
-    if late.is_empty() {
-        return vec![];
+/// The dashboards each bot keeps, by its id, as the folder held them when it was last read.
+pub fn kept_by_bots(now: i64) -> HashMap<String, Vec<keepers::Kept>> {
+    with_seen(now, |s| s.kept.clone()).unwrap_or_default()
+}
+
+fn notices_of(seen: &Seen, bots: &crate::bots::File, now: i64) -> Vec<Notice> {
+    let ago = |at: i64| crate::util::ago_words(at, now);
+    let (mut late, mut asked) = (Vec::new(), Vec::new());
+    for s in seen.sections.iter().filter(|s| now - s.written.at > s.within) {
+        let said = format!("{} in {} ({}), last written by {} {}", s.section, s.dashboard, s.project, s.written.by.words(), ago(s.written.at));
+        match keepers::standing(s, bots, &seen.asks, now) {
+            keepers::Standing::Asked { bot, at: Some(at) } => asked.push(format!("{said}: bot:{bot} was asked to write it again {}", ago(at))),
+            keepers::Standing::Asked { bot, at: None } => asked.push(format!("{said}: bot:{bot} is being asked to write it again")),
+            keepers::Standing::Lapsed { bot, at } => late.push(format!("{said}, though bot:{bot} was asked to write it again {}", ago(at))),
+            keepers::Standing::Yours => late.push(said),
+        }
     }
-    let title = if late.len() == 1 { "A dashboard needs a look".to_string() } else { format!("{} things on dashboards need a look", late.len()) };
-    vec![Notice { key: "dashboards".into(), title, text: format!("Not as they should be: {}.", late.join("; ")), ..Default::default() }]
+    late.extend(seen.unread.iter().map(|f| if f.is_empty() { "the dashboards folder can't be listed whole".to_string() } else { format!("dashboards/{f} doesn't read, so it isn't shown") }));
+    let (title, mut text) = match (late.len(), asked.len()) {
+        (0, 0) => return vec![],
+        // What only waits on the bots that keep it isn't for you to look at yet, but you're told.
+        (0, 1) => ("A dashboard's bot was asked to write it again".to_string(), String::new()),
+        (0, n) => (format!("Bots were asked to write {n} dashboard sections again"), String::new()),
+        (1, _) => ("A dashboard needs a look".to_string(), format!("Not as they should be: {}.", late.join("; "))),
+        (n, _) => (format!("{n} things on dashboards need a look"), format!("Not as they should be: {}.", late.join("; "))),
+    };
+    if !asked.is_empty() {
+        let lead = if text.is_empty() { "Out of date, and asked of the bots that keep them" } else { " Out of date, and asked of the bots that keep them" };
+        text.push_str(&format!("{lead}: {}.", asked.join("; ")));
+    }
+    vec![Notice { key: "dashboards".into(), title, text, ..Default::default() }]
 }
 
 /// Tells the windows of a dashboard's project, and of the project it left, that it changed.

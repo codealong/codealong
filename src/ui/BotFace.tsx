@@ -1,18 +1,19 @@
 // A bot as the windows show it (bots.ts): its work, in its settings (`BotWork`: the schedules that
-// wake it, its notes, its sessions, the one it keeps going and those before it, each with why it
-// was taken over from, and what came of what was sent to it lately); the chip its session's header
-// wears, which opens them (`BotChip`); and its panel while it has no session, a session's panel
-// with nothing said yet, whose box starts its session (`BotPanel`).
+// wake it, the dashboards it keeps, its notes, its sessions, the one it keeps going and those before
+// it, each with why it was taken over from, and what came of what was sent to it lately); the chip
+// its session's header wears, which opens them (`BotChip`); and its panel while it has no session,
+// a session's panel with nothing said yet, whose box starts its session (`BotPanel`).
 
 import { useEffect, useState } from 'react';
-import { editFile, readMarkdown, revealFile } from '../api';
+import { editFile, readMarkdown, revealFile, showMain } from '../api';
+import { closeBotDialog } from '../botDialog';
 import { botActions, botHandle, endedWords, noSessionWords, sendToBot, triggersOf, wakeWords } from '../bots';
 import { below } from '../contextMenu';
 import { absolute, ago, agoPhrase, resetsPhrase, tildePath } from '../format';
 import { errorText, type Report } from '../report';
 import { scopeWords } from '../orchestrators';
 import { OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
-import type { BotItem, Lane, ScheduleItem, Session, SessionBot } from '../types';
+import type { BotItem, DashKept, Lane, ScheduleItem, Session, SessionBot } from '../types';
 import { BoxText, Button, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
 import { QueueStrip, type Hotkeys, type Queue } from './SessionPanel';
 import { SessionLink } from './SessionLink';
@@ -69,12 +70,20 @@ export interface BotPause {
   onPause: (paused: boolean) => void;
 }
 
+/** Shows a dashboard a bot keeps in the main window's Dashboards view, its settings put away. */
+function showKept(d: DashKept): void {
+  closeBotDialog();
+  void showMain({ kind: 'dashboard', id: d.id, project: d.project });
+}
+
 /** What a bot does, past how it's set up: the schedules that wake it (a click shows one), and
- *  with `pause` the way to pause them all; the start of its notes; its sessions, now and before;
- *  and what came of what was sent to it lately: its settings, under Its work (BotDialog.tsx). */
+ *  with `pause` the way to pause them all; the dashboards it keeps (a click shows one); the start
+ *  of its notes; its sessions, now and before; and what came of what was sent to it lately: its
+ *  settings, under Its work (BotDialog.tsx). */
 export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkProps) {
   const notes = useNotes(bot.notes, bot.notesAt);
   const triggers = triggersOf(bot, schedules);
+  const kept = bot.dashboards ?? [];
   const shown = notes?.split('\n').slice(0, NOTES_LINES).join('\n').trimEnd();
   return (
     <>
@@ -96,6 +105,18 @@ export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkP
           </button>
         ))}
       </section>
+      {kept.length > 0 && (
+        <section className="ca-insp-sec">
+          <Head label="Keeps" />
+          {kept.map((d) => (
+            <button key={d.id} type="button" className="ca-sessinsp-kin ca-botface-trigger" title={`${d.name}, in ${d.project}: it's asked to write a section again once it's out of date. Click to show it in Dashboards.`} onClick={() => showKept(d)}>
+              <Icon name="layout-dashboard" size={11} />
+              <span className="ca-sessinsp-kin-title">{d.name}</span>
+              <span className="ca-sessinsp-kin-age">{d.project}</span>
+            </button>
+          ))}
+        </section>
+      )}
       <section className="ca-insp-sec">
         <Head label="Notes" action="Open" onAction={() => void editFile(bot.notes, null)} />
         <p className="ca-schedinsp-line" title={bot.notes}>
