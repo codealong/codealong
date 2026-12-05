@@ -449,5 +449,28 @@ fn a_bots_sessions_keep_what_they_kept_watch_over_even_once_the_bot_is_gone() {
     assert_eq!((of["now"].clone(), of["then"].clone()), (vec![Some("Docs".to_string())], vec![Some("Web".to_string()), None]));
     // Its session goes with it, to be marked done once its turn is over (runner.rs `leaving`);
     // the one before it was marked done as "now" took over.
-    assert_eq!(after.leaving, vec!["now".to_string()]);
+    assert_eq!(after.leaving, vec![Leaving { key: "now".into(), at: 1, ..Leaving::default() }]);
+}
+
+/// Deleted while its next session is starting, one its harness doesn't name as it starts, a bot's
+/// start goes with it as its session does, to be found once it shows (runner.rs `leaving`).
+#[test]
+fn a_bot_deleted_while_its_next_session_starts_takes_that_one_too() {
+    let dir = support("remove-starting");
+    let cfg = Config::default();
+    change_in(&dir, |f| {
+        f.bots.push(Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), prompt: "x".into(), ..Default::default() });
+        Ok(())
+    })
+    .unwrap();
+    let pending = crate::schedules::Pending { lane: "/r".into(), account: "codex".into(), at: 5 };
+    crate::schedules::change_runs_in(&dir, |r| {
+        let t = r.of.entry("b-1".into()).or_default();
+        t.thread = Some("old".into());
+        t.runs = vec![RunRecord { at: 5, pending: Some(pending.clone()), ..Default::default() }];
+    })
+    .unwrap();
+    apply_op_in(&dir, Op::Remove { id: "b-1".into(), with_schedules: false, shown: None }, None, None, &cfg, 7).unwrap();
+    let after = crate::schedules::load_runs_in(&dir).unwrap();
+    assert_eq!(after.leaving, vec![Leaving { key: "old".into(), at: 7, ..Leaving::default() }, Leaving { pending: Some(pending), at: 7, ..Leaving::default() }]);
 }

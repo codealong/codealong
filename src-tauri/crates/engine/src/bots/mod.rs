@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{support_dir, Config};
 use crate::model::Board;
-use crate::schedules::{self, rule::Zone, Fired, PastSession, RunRecord, Runs, Schedule, To, Track, When};
+use crate::schedules::{self, rule::Zone, Fired, Leaving, PastSession, RunRecord, Runs, Schedule, To, Track, When};
 use crate::start::Place;
 
 /// How long a new bot's session goes on before the next message starts another.
@@ -371,11 +371,17 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
             })?;
             schedules::change_runs_in(support, |r| {
                 // What its sessions kept watch over stays theirs, the bot gone (`watched_of`).
-                if let Some(Track { thread, watched, was, .. }) = r.of.remove(&bot.id) {
-                    // Its session goes with it, as its earlier ones went once another took over:
-                    // the scheduler marks it done once its turn is over (runner.rs `leaving`).
-                    if let Some(key) = thread.clone().filter(|k| !r.leaving.contains(k)) {
-                        r.leaving.push(key);
+                if let Some(Track { thread, watched, was, runs, .. }) = r.of.remove(&bot.id) {
+                    // Its session goes with it, as its earlier ones went once another took over,
+                    // and so does one starting for it that its harness didn't name yet (its run's
+                    // `pending`): the scheduler marks each done once its turn is over (runner.rs
+                    // `leaving`).
+                    let kept = thread.iter().map(|k| Leaving { key: k.clone(), at: now, ..Leaving::default() });
+                    let starting = runs.into_iter().filter_map(|run| run.pending).map(|p| Leaving { pending: Some(p), at: now, ..Leaving::default() });
+                    for l in kept.chain(starting) {
+                        if l.key.is_empty() || !r.leaving.iter().any(|x| x.key == l.key) {
+                            r.leaving.push(l);
+                        }
                     }
                     let own = thread.map(|k| (k, watched));
                     for (key, w) in own.into_iter().chain(was.into_iter().map(|p| (p.key, p.watched))).filter(|(_, w)| !w.is_empty()) {

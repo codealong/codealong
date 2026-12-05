@@ -183,9 +183,11 @@ pub enum Note {
     ClearQueue { id: String, queued: Queued, updated_at: i64 },
     /// What it found that's only to note (`Found::quiet`): seen from now on, without a run.
     Seen { id: String, seen: Vec<String> },
-    /// A deleted bot's session that's archived already, or gone from the board: nothing is left
-    /// to mark done (`Runs::leaving`).
-    Left { key: String },
+    /// A deleted bot's session that's archived already, or not on the board for as long as a
+    /// start is waited for: nothing is left to mark done (`Runs::leaving`).
+    Left { leaving: Leaving },
+    /// A deleted bot's start has shown as `key`, to be marked done as its session.
+    LeftShown { leaving: Leaving, key: String },
 }
 
 /// What a run came to, to note.
@@ -557,25 +559,42 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
     }
     if !runs.leaving.is_empty() {
         let origins = crate::origins::current();
-        leaving(board, runs, busy, |k| origins.moved_to(k, |m| board.session(m).is_some()), &mut jobs, &mut notes);
+        let (j, n) = leaving(board, runs, busy, &claimed, now, |k| origins.moved_to(k, |m| board.session(m).is_some()));
+        jobs.extend(j);
+        notes.extend(n);
     }
     (jobs, notes, noticed)
 }
 
 /// The sessions of bots since deleted (`Runs::leaving`), each followed to where it moved
 /// (`moved`): marked done once its turn is over, as its earlier sessions were once another took
-/// over (`Job::Retire`), and let go of once it's archived or gone. One at work is left to finish
-/// its turn, which may be writing its notes, rather than being cut off.
-fn leaving(board: &Board, runs: &Runs, busy: &HashSet<String>, moved: impl Fn(&str) -> Option<String>, jobs: &mut Vec<Job>, notes: &mut Vec<Note>) {
-    for key in runs.leaving.iter().filter(|k| !busy.contains(k.as_str())) {
-        let now_key = moved(key).unwrap_or_else(|| key.clone());
-        match board.session(&now_key).map(|(_, s)| s) {
-            None => notes.push(Note::Left { key: key.clone() }),
-            Some(s) if s.archived => notes.push(Note::Left { key: key.clone() }),
+/// over (`Job::Retire`), and let go of once it's archived. One at work is left to finish its turn,
+/// which may be writing its notes, rather than being cut off. A start that hasn't shown is found as
+/// the scheduler finds its own (`shown`, not one `claimed`). One that isn't on the board may not
+/// have shown yet, or be archived, which the board can't tell apart: it's waited for as a start
+/// is (`PENDING_MS`), then let go of.
+fn leaving(board: &Board, runs: &Runs, busy: &HashSet<String>, claimed: &HashSet<String>, now: i64, moved: impl Fn(&str) -> Option<String>) -> (Vec<Job>, Vec<Note>) {
+    let (mut jobs, mut notes) = (Vec::new(), Vec::new());
+    for l in runs.leaving.iter().filter(|l| !busy.contains(&l.key)) {
+        let given_up = now - l.pending.as_ref().map_or(l.at, |p| p.at) > PENDING_MS;
+        if let Some(p) = l.pending.as_ref().filter(|_| l.key.is_empty()) {
+            match shown(board, p, claimed) {
+                Some(key) => notes.push(Note::LeftShown { leaving: l.clone(), key }),
+                None if given_up => notes.push(Note::Left { leaving: l.clone() }),
+                None => {}
+            }
+            continue;
+        }
+        let key = moved(&l.key).unwrap_or_else(|| l.key.clone());
+        match board.session(&key).map(|(_, s)| s) {
+            None if given_up => notes.push(Note::Left { leaving: l.clone() }),
+            None => {}
+            Some(s) if s.archived => notes.push(Note::Left { leaving: l.clone() }),
             Some(s) if s.status == crate::model::Status::Working => {}
-            Some(_) => jobs.push(Job::Leave { key: key.clone(), session: now_key }),
+            Some(_) => jobs.push(Job::Leave { key: l.key.clone(), session: key }),
         }
     }
+    (jobs, notes)
 }
 
 /// Why runs asked of a schedule go, for its record and for its prompt: run by hand, fired, or for a
@@ -887,7 +906,12 @@ fn apply_with(runs: &mut Runs, note: &Note, current: Option<&File>) {
             }
         }
         Note::Dropped { fired } => runs.fired.retain(|f| !fired.contains(&f.id)),
-        Note::Left { key } => runs.leaving.retain(|k| k != key),
+        Note::Left { leaving } => runs.leaving.retain(|l| l != leaving),
+        Note::LeftShown { leaving, key } => {
+            if let Some(l) = runs.leaving.iter_mut().find(|l| *l == leaving) {
+                (l.key, l.pending) = (key.clone(), None);
+            }
+        }
         Note::Resumed { id, at } => resumed(runs.of.entry(id.clone()).or_default(), *at),
         Note::ClearQueue { id, queued, updated_at } => {
             if let Some(file) = current {
@@ -994,7 +1018,7 @@ pub fn run(engine: &Handle, job: Job) {
             if let Err(why) = mark_done(engine, &session) {
                 eprintln!("codealong: a deleted bot's session {session} couldn't be marked done, so it's left a session of yours: {why}");
             }
-            if let Err(e) = change_runs(|r| r.leaving.retain(|k| *k != key)) {
+            if let Err(e) = change_runs(|r| r.leaving.retain(|l| l.key != key)) {
                 eprintln!("codealong: couldn't note a deleted bot's session {key} as done: {e:#}");
             }
         }
@@ -2110,32 +2134,45 @@ mod tests {
     }
 
     /// A deleted bot's session is marked done once its turn is over, followed to where it moved,
-    /// and let go of once it's archived or gone; one at work finishes its turn first, and one
-    /// being marked done isn't asked for twice.
+    /// and let go of once it's archived; one at work finishes its turn first, and one being marked
+    /// done isn't asked for twice. One not on the board, or a start that hasn't shown, is waited
+    /// for as a start is, then let go of; a start that shows is marked done as its session.
     #[test]
     fn a_deleted_bots_session_is_marked_done_once_its_turn_is_over() {
-        let on = |key: &str, status: Status, archived: bool| Board { lanes: vec![lane("/r", vec![Session { status, archived, ..session(key) }])], ..board() };
-        let runs = Runs { leaving: vec!["k".into()], ..Runs::default() };
-        let left = |b: &Board, busy: &[&str], moved: Option<&str>| {
-            let (mut jobs, mut notes) = (Vec::new(), Vec::new());
-            leaving(b, &runs, &busy.iter().map(|k| k.to_string()).collect(), |_| moved.map(str::to_string), &mut jobs, &mut notes);
-            (jobs, notes)
+        let on = |key: &str, status: Status, archived: bool| Board { lanes: vec![lane("/r", vec![Session { status, archived, started_at: Some(1_000), ..session(key) }])], ..board() };
+        let kept = Leaving { key: "k".into(), at: 0, ..Leaving::default() };
+        let left = |b: &Board, l: &Leaving, busy: &[&str], moved: Option<&str>, now: i64| {
+            let runs = Runs { leaving: vec![l.clone()], ..Runs::default() };
+            leaving(b, &runs, &busy.iter().map(|k| k.to_string()).collect(), &HashSet::new(), now, |_| moved.map(str::to_string))
         };
         let leave = |session: &str| Job::Leave { key: "k".into(), session: session.into() };
-        assert_eq!(left(&on("k", Status::Idle, false), &[], None), (vec![leave("k")], vec![]));
-        assert_eq!(left(&on("k", Status::Needs, false), &[], None), (vec![leave("k")], vec![]), "waiting on you, it's done with all the same");
-        assert_eq!(left(&on("k", Status::Working, false), &[], None), (vec![], vec![]), "at work, it finishes its turn first");
-        assert_eq!(left(&on("k", Status::Idle, false), &["k"], None), (vec![], vec![]), "once is enough");
-        let gone = vec![Note::Left { key: "k".into() }];
-        assert_eq!(left(&on("k", Status::Idle, true), &[], None), (vec![], gone.clone()), "archived already");
-        assert_eq!(left(&board(), &[], None), (vec![], gone), "gone from the board");
+        assert_eq!(left(&on("k", Status::Idle, false), &kept, &[], None, 0), (vec![leave("k")], vec![]));
+        assert_eq!(left(&on("k", Status::Needs, false), &kept, &[], None, 0), (vec![leave("k")], vec![]), "waiting on you, it's done with all the same");
+        assert_eq!(left(&on("k", Status::Working, false), &kept, &[], None, 0), (vec![], vec![]), "at work, it finishes its turn first");
+        assert_eq!(left(&on("k", Status::Idle, false), &kept, &["k"], None, 0), (vec![], vec![]), "once is enough");
+        let gone = vec![Note::Left { leaving: kept.clone() }];
+        assert_eq!(left(&on("k", Status::Idle, true), &kept, &[], None, 0), (vec![], gone.clone()), "archived already");
+        assert_eq!(left(&board(), &kept, &[], None, 0), (vec![], vec![]), "not on the board: it may not have shown yet");
+        assert_eq!(left(&board(), &kept, &[], None, PENDING_MS + 1), (vec![], gone), "nor for as long as a start is waited for");
         // Moved to another account: the copy is marked done, under the key it was noted by.
-        assert_eq!(left(&on("k2", Status::Idle, false), &[], Some("k2")), (vec![leave("k2")], vec![]));
+        assert_eq!(left(&on("k2", Status::Idle, false), &kept, &[], Some("k2"), 0), (vec![leave("k2")], vec![]));
+
+        // A start its harness didn't name: found once it shows, as the scheduler finds its own.
+        let starting = Leaving { pending: Some(Pending { lane: "/r".into(), account: "claude".into(), at: 1_000 }), at: 2_000, ..Leaving::default() };
+        assert_eq!(left(&board(), &starting, &[], None, 2_000), (vec![], vec![]), "not shown yet");
+        assert_eq!(left(&board(), &starting, &[], None, 1_000 + PENDING_MS + 1), (vec![], vec![Note::Left { leaving: starting.clone() }]), "never showed");
+        let shows = left(&on("k", Status::Idle, false), &starting, &[], None, 2_000);
+        assert_eq!(shows, (vec![], vec![Note::LeftShown { leaving: starting.clone(), key: "k".into() }]));
+        let mut after = Runs { leaving: vec![starting.clone()], ..Runs::default() };
+        apply_with(&mut after, &shows.1[0], None);
+        assert_eq!(after.leaving, vec![Leaving { key: "k".into(), at: 2_000, ..Leaving::default() }], "then marked done as its session");
+
         // The scheduler plans it with the rest, and the note lets it go.
+        let runs = Runs { leaving: vec![kept.clone()], ..Runs::default() };
         let (jobs, _) = plan(&File::default(), &runs, &on("k", Status::Idle, false), &HashSet::new(), 0, &Fake::utc());
         assert_eq!(jobs, vec![leave("k")]);
         let mut after = runs.clone();
-        apply_with(&mut after, &Note::Left { key: "k".into() }, None);
+        apply_with(&mut after, &Note::Left { leaving: kept }, None);
         assert!(after.leaving.is_empty());
     }
 
