@@ -7,7 +7,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { editFile, readMarkdown, revealFile, showMain } from '../api';
 import { closeBotDialog } from '../botDialog';
-import { BOT_PLACES, botActions, botHandle, endedWords, noSessionWords, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
+import { botActions, botHandle, botPicked, botPlaces, endedWords, noSessionWords, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
+import { keysIn } from '../platform';
+import { enterEndsTalk } from '../talk';
 import { below } from '../contextMenu';
 import { absolute, ago, agoPhrase, resetsPhrase, tildePath } from '../format';
 import { errorText, type Report } from '../report';
@@ -15,7 +17,7 @@ import { scopeWords } from '../orchestrators';
 import { OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
 import { AUTO, isAuto } from '../start';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { BotItem, DashKept, Lane, ScheduleItem, Session, SessionBot, Usage } from '../types';
+import type { Bot, BotItem, DashKept, Lane, ScheduleItem, Session, SessionBot, Usage } from '../types';
 import { AgentMenu } from './AgentMenu';
 import { BoxMenu } from './ModelMenu';
 import { BoxText, Button, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
@@ -214,7 +216,16 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
   const groups = useStartGroups();
   const autoGroup = useAutoGroupIn(bot.project ?? null);
   const auto = useMemo(() => ({ title: 'An account with room, picked again whenever a session of it starts.', groups, group: groups.find((g) => g.name === autoGroup) ?? null, lanes }), [groups, autoGroup, lanes]);
-  const place = BOT_PLACES.find((p) => p.id === (bot.place ?? '')) ?? BOT_PLACES[0];
+  // What was picked here since the board last showed the bot (`botPicked`).
+  const [picked, setPicked] = useState<Partial<Bot>>({});
+  const shown = { ...bot, ...picked };
+  const [account, placeNow] = [shown.account, shown.place ?? null];
+  const places = useMemo(() => botPlaces({ account, place: placeNow }, accounts), [account, placeNow, accounts]);
+  const place = places.find((p) => p.id === (placeNow ?? '')) ?? places[0];
+  const pick = (change: Partial<Bot>, said: string) => {
+    setBot(botPicked(bot, picked, change), said, report);
+    setPicked((p) => ({ ...p, ...change }));
+  };
   const send = () => {
     const t = text.trim();
     if (!t || sending) return;
@@ -243,26 +254,28 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
           aria-label={`Write to ${bot.name}`}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              send();
-            }
+            if (e.key !== 'Enter' || e.shiftKey) return;
+            // ⏎ ends talking into it first, as a session's box does (talk.ts `enterEndsTalk`).
+            if (enterEndsTalk(e.currentTarget, e.nativeEvent.isComposing, (err) => report.error(errorText(err)))) return void e.preventDefault();
+            if (e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            send();
           }}
         />
         <div className="ca-composer-footrow">
           <div className="ca-composer-tools ca-composer-who">
             <BoxMenu
               kind="place"
-              sections={[{ key: 'places', options: BOT_PLACES.map((p) => ({ id: p.id || OUT_OF_SIGHT, text: p.label, label: p.label, lead: <span className="ca-picker-check">{p.id === place.id ? <Icon name="check" size={14} /> : null}</span> })) }]}
+              sections={[{ key: 'places', options: places.map((p) => ({ id: p.id || OUT_OF_SIGHT, text: p.label, label: p.label, lead: <span className="ca-picker-check">{p.id === place.id ? <Icon name="check" size={14} /> : null}</span> })) }]}
               value={place.id || OUT_OF_SIGHT}
-              icon={bot.place ? placeIcon(bot.place) : 'stack'}
+              icon={place.id ? placeIcon(place.id) : 'stack'}
               iconSize={12}
               label={place.label}
               title="Where its sessions run: a pick is saved to the bot, for each session it starts"
               placeholder="Runs in"
               onPick={(id) => {
-                const to = BOT_PLACES.find((p) => (p.id || OUT_OF_SIGHT) === id) ?? BOT_PLACES[0];
-                setBot(bot, { place: to.id || null }, `${bot.name}’s sessions run ${to.label.toLowerCase()} now.`, report);
+                const to = places.find((p) => (p.id || OUT_OF_SIGHT) === id) ?? places[0];
+                pick({ place: to.id || null }, `${bot.name}’s sessions run ${to.id ? `in ${to.label}` : 'out of sight'} now.`);
               }}
               onDone={() => box.current?.focus()}
             />
@@ -273,18 +286,18 @@ function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage
               accounts={accounts}
               usage={usage}
               now={now}
-              value={{ account: bot.account || AUTO, model: bot.model ?? null, effort: bot.effort ?? null }}
+              value={{ account: shown.account || AUTO, model: shown.model ?? null, effort: shown.effort ?? null }}
               auto={auto}
               title="Which account its sessions start on, on which model and at which effort: a pick is saved to the bot"
               disabled={accounts.length === 0}
               onPick={(p) => {
                 const change = isAuto(p.account) ? { account: '', model: null, effort: null } : { account: p.account, model: p.model ?? null, effort: p.effort ?? null };
-                setBot(bot, change, `${bot.name}’s sessions start on ${change.account || 'Auto'}${change.model ? `, ${change.model}` : ''} now.`, report);
+                pick(change, `${bot.name}’s sessions start on ${change.account || 'Auto'}${change.model ? `, ${change.model}` : ''} now.`);
               }}
               onDone={() => box.current?.focus()}
             />
             <TalkButton box={box} onFailed={(why) => report.error(why)} />
-            <button type="button" className="ca-composer-send" aria-label="Send" title="Send (⏎): a session starts for it, from its standing prompt and notes" disabled={!text.trim() || sending} onClick={send}>
+            <button type="button" className="ca-composer-send" aria-label="Send" title={keysIn('Send (⏎): a session starts for it, from its standing prompt and notes')} disabled={!text.trim() || sending} onClick={send}>
               <Icon name="arrow-up" size={16} stroke={2} />
             </button>
           </div>

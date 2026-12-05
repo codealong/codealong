@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react';
 import { sendAhead, sending, useAhead } from '../ahead';
 import { shortOf } from '../devices';
-import { dismissSuggestions, forkSession, runCommand, sessionAckReturned, sessionCancel, sideAsk, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace, talkTo } from '../api';
+import { dismissSuggestions, forkSession, runCommand, sessionAckReturned, sessionCancel, sideAsk, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { onDraftChange, readDraft, returnQueuedLocked, sideDraft, writeDraft } from '../drafts';
 import { noteDraftTaken } from '../typingTrace';
@@ -43,7 +43,7 @@ import { chordedReply, SuggestedReplies, type Denies, type PickHow } from './Sug
 import { useLatest } from '../latest';
 import { useVoice } from '../listening';
 import { shortcutLabel } from '../quick';
-import { dropBegunIn, goingNow, talkedInto, talkInto, talksHere, useGoing } from '../talk';
+import { dropBegunIn, enterEndsTalk, talkedInto, talkInto, talksHere, useGoing } from '../talk';
 import { Level } from './Said';
 import { REPLY_CHORDS, signInTo, type AccountMoves } from '../menus';
 import { errorText } from '../report';
@@ -840,13 +840,9 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onBlur={() => setEscaped(false)}
           onKeyDown={(e) => {
-            // ⏎ ends a press whose words are this box's, as a second click on the microphone does,
-            // and while its last words settle does nothing: what was said is typed, to read over,
-            // rather than what the box held sent without it.
-            const going = goingNow();
-            if (e.key === 'Enter' && going?.field === e.currentTarget && !e.nativeEvent.isComposing) {
+            // ⏎ ends a press whose words are this box's (talk.ts `enterEndsTalk`).
+            if (e.key === 'Enter' && enterEndsTalk(e.currentTarget, e.nativeEvent.isComposing, (err) => setNote({ text: errorText(err), error: true }))) {
               e.preventDefault();
-              if (going.talk.phase === 'listening') void talkTo(false).catch((err: unknown) => setNote({ text: errorText(err), error: true }));
               return;
             }
             // The list's keys come first while it's up: the arrows choose, ⇥ finishes the name,

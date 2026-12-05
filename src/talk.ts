@@ -170,6 +170,17 @@ export function goingNow(): Going | null {
   return going;
 }
 
+/** What ⏎ in `field` does while a press whose words are its own goes on: it ends one that
+ *  listens, as a second click on the microphone does, and while its last words settle does
+ *  nothing, so what was said is typed to read over rather than what the box held sent without it.
+ *  Whether it did (the box then sends nothing); `failed` hears why ending it didn't go. */
+export function enterEndsTalk(field: HTMLTextAreaElement, composing: boolean, failed: (err: unknown) => void): boolean {
+  const g = going;
+  if (composing || g?.field !== field) return false;
+  if (g.talk.phase === 'listening') void talkTo(false).catch(failed);
+  return true;
+}
+
 /** `goingNow`, drawn again as it changes. */
 export function useGoing(): Going | null {
   return useSyncExternalStore(watchGoing, goingNow);

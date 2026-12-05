@@ -166,10 +166,29 @@ export function botOfItem(b: BotItem): Bot {
   return { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy };
 }
 
-/** Changes a bot's settings from its box (BotFace.tsx `BotBox`): where its sessions run and on
- *  what, saying so. */
-export function setBot(b: BotItem, change: Partial<Bot>, said: string, report: Report): void {
-  op({ op: 'save', bot: { ...botOfItem(b), ...change } }, report, said);
+/** A bot as it's saved from its box (BotFace.tsx `BotBox`): as the board has it, with what was
+ *  picked there since (`picked`, which the board may not show yet) and the pick made now, so two
+ *  picks made before the board shows the first both stay. */
+export function botPicked(b: BotItem, picked: Partial<Bot>, change: Partial<Bot>): Bot {
+  return { ...botOfItem(b), ...picked, ...change };
+}
+
+/** Changes a bot's settings from its box: where its sessions run and on what, saying so. */
+export function setBot(bot: Bot, said: string, report: Report): void {
+  op({ op: 'save', bot }, report, said);
+}
+
+/** The places a bot's sessions may run in, as its box offers them: out of sight (none picked),
+ *  then where its account starts sessions, or for Auto or a routing group, any of the accounts
+ *  (each start picks one that can); with the place it has, named as its account names it, kept
+ *  where it isn't among them. */
+export function botPlaces(b: Pick<BotItem, 'account' | 'place'>, accounts: readonly { name: string; places: { place: StartPlace; label: string }[] }[]): { id: StartPlace | ''; label: string }[] {
+  const own = accounts.find((a) => a.name === b.account);
+  const offered = (own ? [own] : accounts).flatMap((a) => a.places);
+  const places: { id: StartPlace | ''; label: string }[] = [{ id: '', label: 'Out of sight' }];
+  for (const p of offered) if (!places.some((x) => x.id === p.place)) places.push({ id: p.place, label: p.label });
+  if (b.place && !places.some((x) => x.id === b.place)) places.push({ id: b.place, label: accounts.flatMap((a) => a.places).find((p) => p.place === b.place)?.label ?? b.place });
+  return places;
 }
 
 /** Does a change to a bot, saying what came of it. */
