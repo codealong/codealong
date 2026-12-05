@@ -2,8 +2,9 @@
 // `waitingRunsFor`): a schedule's run, or what was sent to a bot whose session it is, which goes
 // once the turn ends or what the session asks is answered (schedules/mod.rs `holds_runs`). Each
 // says where it's from and why it came, and offers Send now, into the turn as Send now on a message
-// of yours, while the session doesn't wait on you at a prompt, which what's sent would answer
-// (runner.rs `sends_now`), and Drop, noted in its runs (`Op::SendWaiting`, `Op::DropWaiting`).
+// of yours, where its turn takes one (`steerable`, as its box's and its conversation's Send now) and
+// it doesn't wait on you at a prompt, which what's sent would answer (runner.rs `sends_now`); and
+// Drop, noted in its runs (`Op::SendWaiting`, `Op::DropWaiting`).
 
 import { useState } from 'react';
 import { scheduleOp } from '../api';
@@ -11,7 +12,7 @@ import { errorText, type Report } from '../report';
 import type { WaitingRun } from '../schedules';
 import { Button, Icon } from './primitives';
 
-export function WaitingRuns({ runs, atPrompt, report }: { runs: readonly WaitingRun[]; atPrompt: boolean; report: Report }) {
+export function WaitingRuns({ runs, atPrompt, steerable, report }: { runs: readonly WaitingRun[]; atPrompt: boolean; steerable: boolean; report: Report }) {
   const [busy, setBusy] = useState<string | null>(null);
   if (runs.length === 0) return null;
   const act = (r: WaitingRun, send: boolean) => {
@@ -40,7 +41,7 @@ export function WaitingRuns({ runs, atPrompt, report }: { runs: readonly Waiting
           {r.text.trim() && <p className="ca-waitingrun-text">{r.text.trim()}</p>}
           <div className="ca-waitingrun-foot">
             <span className="ca-meta">{goes}</span>
-            {!atPrompt && (
+            {!atPrompt && steerable && (
               <Button variant="ghost" size="sm" icon="bolt" title="Send now: into the turn it’s taking, as Send now on a message of yours" disabled={busy === r.id} onClick={() => act(r, true)}>
                 Send now
               </Button>

@@ -195,7 +195,7 @@ export function useLivePr(key: string | null, shown: boolean): LivePr {
   const [told, setTold] = useState<{ key: string; pr: PrItem | null; lanes: Lane[]; apps: Board['apps'] | null } | null>(null);
   const [now, setNow] = useState<{ board: CardBoard; lanes: Lane[]; usage: Usage[]; apps: Board['apps'] } | null>(null);
   const take = useCallback((b: Board) => {
-    setNow((prev) => ({ board: reuse<CardBoard>(prev?.board ?? { prs: [], lanes: [], todos: [] }, { prs: b.prs, lanes: b.lanes, todos: b.todos, labels: b.labels, sides: b.sides, pinned: b.pinned, nudgeAbout: b.nudgeAbout, reviews: b.reviews, repos: b.repos, teamFiles: b.teamFiles, usage: b.usage }), lanes: b.lanes, usage: b.usage, apps: b.apps }));
+    setNow((prev) => ({ board: reuse<CardBoard>(prev?.board ?? { prs: [], lanes: [], todos: [] }, { prs: b.prs, lanes: b.lanes, todos: b.todos, labels: b.labels, sides: b.sides, pinned: b.pinned, nudgeAbout: b.nudgeAbout, reviews: b.reviews, repos: b.repos, teamFiles: b.teamFiles, usage: b.usage, schedules: b.schedules, bots: b.bots }), lanes: b.lanes, usage: b.usage, apps: b.apps }));
   }, []);
 
   useEffect(() => {

@@ -38,9 +38,17 @@ import { useDoneHelpers } from './DoneHelpers';
 import { runFolder } from './RunButton';
 import { SessionPanel, type SessionPanelProps } from './SessionPanel';
 import { StartingPanel, startingMenu } from './StartingPanel';
+import { waitingRunsFor } from '../schedules';
 
 /** What the card reads from the board: what's around the session, and what's pinned in Sessions. */
-export type CardBoard = Pick<Board, 'prs' | 'lanes' | 'todos' | 'sides' | 'starting' | 'nudgeAbout' | 'reviews' | 'repos' | 'teamFiles' | 'terminals'> & { pinned?: string[]; labels?: Board['labels']; usage?: Board['usage'] };
+export type CardBoard = Pick<Board, 'prs' | 'lanes' | 'todos' | 'sides' | 'starting' | 'nudgeAbout' | 'reviews' | 'repos' | 'teamFiles' | 'terminals'> & {
+  pinned?: string[];
+  labels?: Board['labels'];
+  usage?: Board['usage'];
+  /** For what waits for the session's turn to end (schedules.ts `waitingRunsFor`). */
+  schedules?: Board['schedules'];
+  bots?: Board['bots'];
+};
 
 const NO_TERMINALS: TerminalGlance[] = [];
 
@@ -233,6 +241,8 @@ export function SessionCard({ lane, session, apps, now, board, there, can, canFo
       onShowTodo={onShowTodo}
       lineage={context.lineage}
       schedule={context.schedule}
+      waiting={waitingRunsFor(board?.schedules, board?.bots, session.key)}
+      report={report}
       onShowSchedule={(id) => void showMain({ kind: 'schedule', id })}
       onShowSession={onShowSession}
       onSessionMenu={(l, s) => show(menus.sessionMenu(l, s, whole(s, canFor(l, s))))}
