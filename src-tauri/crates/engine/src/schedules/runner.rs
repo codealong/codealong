@@ -1883,7 +1883,7 @@ mod tests {
         let z = Fake::utc();
         let now = ms(&z, 2026, 10, 20, 9, 0);
         let o = Schedule { id: "o".into(), paused: true, ..orchestrate::schedule(orchestrate::Orchestrates::default(), "b-o") };
-        let runs = Runs { of: [("o".to_string(), armed(now - 5000))].into(), fired: vec![Fired { id: "f".into(), schedule: "o".into(), by_hand: true, ..Fired::default() }] };
+        let runs = Runs { of: [("o".to_string(), armed(now - 5000))].into(), fired: vec![Fired { id: "f".into(), schedule: "o".into(), by_hand: true, ..Fired::default() }], ..Runs::default() };
         let (jobs, notes) = plan(&File { schedules: vec![o], ..File::default() }, &runs, &board(), &HashSet::new(), now, &z);
         assert!(jobs.is_empty(), "{jobs:?}");
         assert_eq!(notes, vec![Note::Dropped { fired: vec!["f".into()] }], "Look now on one that's off looks at nothing");
@@ -1925,7 +1925,7 @@ mod tests {
         let z = Fake::utc();
         let now = ms(&z, 2026, 10, 20, 9, 0);
         let o = Schedule { id: "o".into(), when: When::Fired, run: Run { to: To::Thread, ..Run::default() }, ..Schedule::default() };
-        let runs = Runs { of: [("o".to_string(), armed(now - 5000))].into(), fired: vec![Fired { id: "f".into(), schedule: "o".into(), by_hand: true, fresh: true, ..Fired::default() }] };
+        let runs = Runs { of: [("o".to_string(), armed(now - 5000))].into(), fired: vec![Fired { id: "f".into(), schedule: "o".into(), by_hand: true, fresh: true, ..Fired::default() }], ..Runs::default() };
         let (jobs, _) = plan(&File { schedules: vec![o], ..File::default() }, &runs, &board(), &HashSet::new(), now, &z);
         assert!(matches!(&jobs[..], [Job::Fire { cause, .. }] if cause.fresh && cause.by_hand), "{jobs:?}");
     }
@@ -2028,7 +2028,7 @@ mod tests {
         let s = Schedule { paused: true, ..schedule("a", When::Time { rule: "daily 9:00".into() }) };
         let now = ms(&z, 2026, 10, 20, 9, 1);
         let fired = |by_hand| Fired { id: "f1".into(), schedule: "a".into(), at: now, by_hand, ..Fired::default() };
-        let runs = Runs { of: [("a".to_string(), armed(made))].into(), fired: vec![fired(false)] };
+        let runs = Runs { of: [("a".to_string(), armed(made))].into(), fired: vec![fired(false)], ..Runs::default() };
         let (jobs, notes) = plan(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &board(), &HashSet::new(), now, &z);
         assert!(jobs.is_empty());
         assert_eq!(notes, vec![Note::Dropped { fired: vec!["f1".into()] }, Note::Passed { id: "a".into(), due: ms(&z, 2026, 10, 20, 9, 0), missed: false }]);
@@ -2043,11 +2043,11 @@ mod tests {
         let now = ms(&z, 2026, 10, 20, 9, 0);
         let s = schedule("a", When::Fired);
         let f = Fired { id: "f1".into(), schedule: "a".into(), at: now, key: "deploy-41".into(), title: "Deploy 41".into(), ..Fired::default() };
-        let runs = Runs { of: [("a".to_string(), armed(now - 1000))].into(), fired: vec![f.clone()] };
+        let runs = Runs { of: [("a".to_string(), armed(now - 1000))].into(), fired: vec![f.clone()], ..Runs::default() };
         let (jobs, _) = plan(&File { schedules: vec![s.clone()], ..File::default() }, &runs, &board(), &HashSet::new(), now, &z);
         let found = vec![Found { id: "deploy-41".into(), title: "Deploy 41".into(), ..Found::default() }];
         assert_eq!(jobs, vec![Job::Fire { id: "a".into(), cause: Cause { why: "Fired: Deploy 41".into(), said: "fired for “Deploy 41”".into(), found, fired: vec!["f1".into()], ..Cause::default() } }]);
-        let seen = Runs { of: [("a".to_string(), Track { seen: vec!["deploy-41".into()], ..armed(now - 1000) })].into(), fired: vec![f] };
+        let seen = Runs { of: [("a".to_string(), Track { seen: vec!["deploy-41".into()], ..armed(now - 1000) })].into(), fired: vec![f], ..Runs::default() };
         let (jobs, notes) = plan(&File { schedules: vec![s], ..File::default() }, &seen, &board(), &HashSet::new(), now, &z);
         assert!(jobs.is_empty());
         assert_eq!(notes, vec![Note::Dropped { fired: vec!["f1".into()] }]);

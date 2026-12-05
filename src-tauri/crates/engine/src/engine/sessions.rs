@@ -113,17 +113,22 @@ impl Engine {
     /// would be.
     fn with_bots(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         let by = crate::bots::sessions(&self.bots, &self.schedule_runs);
-        if by.is_empty() {
+        // What each kept watch over for a bot, its bot here or deleted (`Session::watched`).
+        let watched = crate::bots::watched_of(&self.schedule_runs);
+        if by.is_empty() && watched.is_empty() {
             return sessions;
         }
         let origins = crate::origins::current();
         let moves = origins.move_index();
-        let by: HashMap<String, crate::model::SessionBot> = if moves.is_empty() {
-            by
-        } else {
-            let keys: HashSet<&str> = sessions.iter().map(|s| s.key.as_str()).collect();
-            by.into_iter().map(|(k, b)| (moves.moved_to(&k, |m| keys.contains(m)).unwrap_or(k), b)).collect()
-        };
+        let keys: HashSet<String> = sessions.iter().map(|s| s.key.clone()).collect();
+        let moved = |k: String| if moves.is_empty() { k } else { moves.moved_to(&k, |m| keys.contains(m)).unwrap_or(k) };
+        let by: HashMap<String, crate::model::SessionBot> = by.into_iter().map(|(k, b)| (moved(k), b)).collect();
+        let watched: HashMap<String, Vec<Option<String>>> = watched.into_iter().map(|(k, w)| (moved(k), w)).collect();
+        for s in &mut sessions {
+            if let Some(w) = watched.get(&s.key) {
+                s.watched = w.clone();
+            }
+        }
         let faces: HashMap<&str, crate::model::Emblem> = self.bots.bots.iter().filter_map(|b| Some((b.id.as_str(), self.emblems.of_bot(b)?))).collect();
         for s in &mut sessions {
             let parent = s.helper.as_ref().and_then(|h| h.parent.as_deref());

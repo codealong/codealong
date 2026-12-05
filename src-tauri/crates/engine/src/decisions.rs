@@ -291,13 +291,13 @@ pub fn for_session_anywhere(cfg: &Config, account: &str) -> Option<Decider> {
 /// as the board shows it (a lane lists it as a visitor), and its `cwd`'s, as what it said in one
 /// came with it to the next; an orchestrator's, the project it keeps watch over, and for All
 /// projects' every one, as it reads them all, with the projects of yours it works in besides, as a
-/// bot that keeps watch from a worktree of its own keeps what it said there. A bot's session goes
-/// by what it kept watch over before too (`SessionBot::watched`), its watch moved or gone. A
+/// bot that keeps watch from a worktree of its own keeps what it said there. A session goes by what
+/// it kept watch over for a bot before too (`Session::watched`), its watch moved or gone. A
 /// session started on an orchestrator's prompt that the board no longer marks as one (an earlier
 /// thread of one) goes as All projects'.
 pub fn projects_of<'a>(cfg: &'a Config, lanes: &'a [Lane], lane: &'a Lane, s: &'a Session) -> Vec<Option<&'a str>> {
     let mut out = projects_now(cfg, lanes, lane, s);
-    for w in s.bot.iter().flat_map(|b| &b.watched) {
+    for w in &s.watched {
         match w {
             None => return every_project(cfg),
             Some(p) if !out.contains(&Some(p.as_str())) => out.push(Some(p.as_str())),
@@ -984,15 +984,16 @@ mod tests {
         assert_eq!(names(of_session(&cfg, &lanes, &lanes[1], &watching)), None);
         // A bot's session among the chats that kept watch over kestrel (none), its watch since
         // moved to atlas or gone: what it said of kestrel stays under kestrel's word.
-        let bot = |watched: Vec<Option<&str>>| crate::model::SessionBot { id: "b-1".into(), current: true, watched: watched.into_iter().map(|w| w.map(str::to_string)).collect(), ..Default::default() };
+        let watched = |w: Vec<Option<&str>>| w.into_iter().map(|w| w.map(str::to_string)).collect::<Vec<_>>();
         let mut moved = session_in("c:moved-watch", "claude", "/chats/w");
         moved.orchestrator = Some(crate::model::Orchestrator { schedule: "o".into(), project: Some("atlas".into()), ..Default::default() });
-        moved.bot = Some(bot(vec![Some("kestrel"), Some("atlas")]));
+        moved.watched = watched(vec![Some("kestrel"), Some("atlas")]);
         assert_eq!(projects_of(&cfg, &lanes, &chats, &moved), [Some("atlas"), Some("kestrel")]);
         assert_eq!(names(of_session(&cfg, &lanes, &chats, &moved)), None);
-        let gone = Session { bot: Some(bot(vec![Some("kestrel")])), ..session_in("c:gone-watch", "claude", "/chats/g") };
+        // Its watch gone, or its bot deleted too: it isn't a plain chat.
+        let gone = Session { watched: watched(vec![Some("kestrel")]), ..session_in("c:gone-watch", "claude", "/chats/g") };
         assert_eq!(names(of_session(&cfg, &lanes, &chats, &gone)), None, "its watch gone, it isn't a plain chat");
-        let all = Session { bot: Some(bot(vec![None])), ..session_in("c:all-watch", "claude", "/chats/a") };
+        let all = Session { watched: watched(vec![None]), ..session_in("c:all-watch", "claude", "/chats/a") };
         assert_eq!(projects_of(&cfg, &lanes, &chats, &all), every_project(&cfg), "All projects' watch: every project's");
         // An earlier thread of one, which no schedule marks, goes as All projects'.
         let earlier = Session { first_prompt: Some("/codealong:orchestrate".into()), ..session_in("c:old", "claude", "/chats/old") };

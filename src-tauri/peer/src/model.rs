@@ -568,6 +568,12 @@ pub struct Session {
     /// 2026-12-04.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<SessionBot>,
+    /// What it has kept watch over for a bot, each a project or None for All projects: what it
+    /// said of each stays under that project's word on decision models, its watch moved or
+    /// gone, or its bot deleted. Only its own Mac goes by it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub watched: Vec<Option<String>>,
     /// A run of its harness that nobody is at: a script or an agent ran it on a prompt and reads
     /// what comes back itself (`claude -p`, `codex exec`), often hundreds at a time. A turn it
     /// ends is idle rather than Your turn, an error and all; while it doesn't need you it's out
@@ -721,12 +727,6 @@ pub struct SessionBot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub paused: bool,
-    /// What this session has kept watch over for its bot, each a project or None for All
-    /// projects: what it said of each stays under that project's word on decision models, its
-    /// watch moved or gone.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub watched: Vec<Option<String>>,
 }
 
 /// What a helper session works for: the session whose agent started it, or the PR it reviews.
@@ -1001,6 +1001,7 @@ impl Session {
             helper: None,
             orchestrator: None,
             bot: None,
+            watched: Vec::new(),
             headless: false,
             listening: false,
             artifacts: Vec::new(),

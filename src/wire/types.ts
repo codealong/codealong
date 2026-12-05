@@ -5729,6 +5729,12 @@ orchestrator?: Orchestrator | null,
  */
 bot?: SessionBot | null, 
 /**
+ * What it has kept watch over for a bot, each a project or None for All projects: what it
+ * said of each stays under that project's word on decision models, its watch moved or
+ * gone, or its bot deleted. Only its own Mac goes by it.
+ */
+watched?: Array<string | null>, 
+/**
  * A run of its harness that nobody is at: a script or an agent ran it on a prompt and reads
  * what comes back itself (`claude -p`, `codex exec`), often hundreds at a time. A turn it
  * ends is idle rather than Your turn, an error and all; while it doesn't need you it's out
@@ -5791,13 +5797,7 @@ current?: boolean,
 /**
  * The bot is paused: the schedules that wake it are skipped.
  */
-paused?: boolean, 
-/**
- * What this session has kept watch over for its bot, each a project or None for All
- * projects: what it said of each stays under that project's word on decision models, its
- * watch moved or gone.
- */
-watched?: Array<string | null>, };
+paused?: boolean, };
 
 export type SessionInsight = { 
 /**

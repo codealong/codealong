@@ -220,7 +220,14 @@ pub(crate) fn post_from(board: &Board, s: &Schedule, bot: &str, prompt: &str, ca
         None => format!("To the bot “{name}”, which starts a session for it."),
     };
     match super::post_in(support, asked) {
-        Ok(()) => (runner::record(cause, Outcome::Sent, said, item.session.clone()), None, None),
+        Ok(()) => {
+            // A watch's look: what it's about stays under that project's word in the session it
+            // reaches (schedules/mod.rs `watched`). Not noted, it's still sent.
+            if let Some(scope) = &s.orchestrates {
+                let _ = schedules::change_runs_in(support, |r| schedules::watched(r, &item.bot.id, scope));
+            }
+            (runner::record(cause, Outcome::Sent, said, item.session.clone()), None, None)
+        }
         Err(e) => (runner::record(cause, Outcome::Failed, crate::util::words(e), None), None, None),
     }
 }
@@ -228,6 +235,24 @@ pub(crate) fn post_from(board: &Board, s: &Schedule, bot: &str, prompt: &str, ca
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A watch's look that reaches a bot notes the project on the session it reaches, or the one
+    /// it starts while it has none, so its words stay under that project's word however the watch
+    /// moves after (decisions.rs `projects_of`).
+    #[test]
+    fn a_watchs_look_reaching_a_bot_notes_what_it_is_about() {
+        let dir = crate::fixtures::scratch("bot-post-watched");
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), ..Default::default() };
+        let board = Board { bots: vec![crate::bots::Item { bot: bot.clone(), ..Default::default() }], ..Board::default() };
+        let watch = Schedule { orchestrates: Some(crate::schedules::orchestrate::Orchestrates::of(Some("Web"))), ..crate::schedules::orchestrate::schedule(crate::schedules::orchestrate::Orchestrates::of(Some("Web")), "b-1") };
+        let (rec, _, _) = post_from(&board, &watch, "b-1", "Run a tick.", &Cause::default(), &dir);
+        assert_eq!(rec.outcome, Outcome::Sent);
+        assert_eq!(schedules::load_runs_in(&dir).unwrap().of["b-1"].watched, vec![Some("Web".to_string())]);
+        // Another schedule's run notes nothing.
+        let plain = Schedule { orchestrates: None, ..watch.clone() };
+        post_from(&board, &plain, "b-1", "Hello.", &Cause::default(), &dir);
+        assert_eq!(schedules::load_runs_in(&dir).unwrap().of["b-1"].watched.len(), 1);
+    }
 
     /// What's sent to a bot waits while you're asked to move its session, running or stopped: a
     /// stopped one would otherwise be resumed where its account is out.

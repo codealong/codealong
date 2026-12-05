@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{support_dir, Config};
 use crate::model::Board;
-use crate::schedules::{self, rule::Zone, Fired, PastSession, RunRecord, Runs, Schedule, To, When};
+use crate::schedules::{self, rule::Zone, Fired, PastSession, RunRecord, Runs, Schedule, To, Track, When};
 use crate::start::Place;
 
 /// How long a new bot's session goes on before the next message starts another.
@@ -370,7 +370,13 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
                 Ok(())
             })?;
             schedules::change_runs_in(support, |r| {
-                r.of.remove(&bot.id);
+                // What its sessions kept watch over stays theirs, the bot gone (`watched_of`).
+                if let Some(Track { thread, watched, was, .. }) = r.of.remove(&bot.id) {
+                    let own = thread.map(|k| (k, watched));
+                    for (key, w) in own.into_iter().chain(was.into_iter().map(|p| (p.key, p.watched))).filter(|(_, w)| !w.is_empty()) {
+                        r.kept_watched.insert(key, w);
+                    }
+                }
                 r.fired.retain(|f| f.schedule != bot.id);
             })?;
             OpResult::Removed { removed: bot.id }
@@ -631,12 +637,26 @@ pub fn sessions(bots: &File, runs: &Runs) -> HashMap<String, crate::model::Sessi
     let mut out = HashMap::new();
     for bot in &bots.bots {
         let Some(t) = runs.of.get(&bot.id) else { continue };
-        let of = |n: u32, current: bool, watched: &[Option<String>]| crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), emoji: Some(bot.emoji.clone()).filter(|e| !e.is_empty()), n, current, paused: bot.paused, watched: watched.to_vec() };
+        let of = |n: u32, current: bool| crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), emoji: Some(bot.emoji.clone()).filter(|e| !e.is_empty()), n, current, paused: bot.paused };
         for past in &t.was {
-            out.insert(past.key.clone(), of(past.n, false, &past.watched));
+            out.insert(past.key.clone(), of(past.n, false));
         }
         if let Some(key) = &t.thread {
-            out.insert(key.clone(), of(t.n.max(1), true, &t.watched));
+            out.insert(key.clone(), of(t.n.max(1), true));
+        }
+    }
+    out
+}
+
+/// What each session has kept watch over for a bot, by key (`Session::watched`): the one a bot
+/// keeps going and those it had (`Track::watched`, `PastSession::watched`), and those of bots
+/// since deleted (`Runs::kept_watched`).
+pub fn watched_of(runs: &Runs) -> HashMap<String, Vec<Option<String>>> {
+    let mut out: HashMap<String, Vec<Option<String>>> = runs.kept_watched.iter().map(|(k, w)| (k.clone(), w.clone())).collect();
+    for t in runs.of.values() {
+        let own = t.thread.iter().map(|k| (k, &t.watched));
+        for (key, w) in own.chain(t.was.iter().map(|p| (&p.key, &p.watched))).filter(|(_, w)| !w.is_empty()) {
+            out.insert(key.clone(), w.clone());
         }
     }
     out
