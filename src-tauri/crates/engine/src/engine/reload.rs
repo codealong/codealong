@@ -8,7 +8,8 @@
 //! reader's scan is given the accounts of its harness and a `Look` (`harness::Reader::scan`),
 //! and of an account it goes by which harness reads it, its name and its folder; the rest of an
 //! account's settings, and every other setting, are read as the board is composed or as they're
-//! used. So only a change to those has the sessions scanned again.
+//! used. So only a change to those has the sessions scanned again, and so does an account's
+//! folder appearing as it first signs in (`read_homes_that_appeared`), config.toml unchanged.
 
 use super::*;
 
@@ -43,6 +44,20 @@ impl Reload {
             Reload::Board
         } else {
             Reload::Repos
+        }
+    }
+}
+
+impl Engine {
+    /// A new account's folder appears when it first signs in, after the watcher was set without
+    /// it (`missing_homes`): its sessions are read, and the watcher set anew to watch it once the
+    /// repos are read again. config.toml is as it was, so a reload would find nothing to read
+    /// again. It's read once: from here it's no longer missing.
+    pub(super) fn read_homes_that_appeared(&mut self) {
+        let missing = self.missing_homes.len();
+        self.missing_homes.retain(|home| !home.exists());
+        if self.missing_homes.len() < missing {
+            self.read_again(Reload::Sessions, false, false);
         }
     }
 }
@@ -171,5 +186,26 @@ mod tests {
         }
         engine.read_again(Reload::Sessions, false, false);
         assert_eq!(*scans.lock().unwrap(), 1);
+    }
+
+    /// An account's folder that wasn't there has its sessions read as it appears, once.
+    #[test]
+    fn a_new_accounts_folder_is_read_as_it_appears() {
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let home = std::env::temp_dir().join(format!("codealong-appeared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        engine.cfg = Config { scan: vec![], accounts: vec![AccountCfg { home: home.to_string_lossy().into_owned(), ..account("claude", "claude") }], ..Config::default() };
+        engine.missing_homes = vec![home.clone()];
+        let scans = Arc::new(Mutex::new(0));
+        engine.readers = vec![Box::new(Counting(scans.clone()))];
+        engine.read_homes_that_appeared();
+        assert_eq!(*scans.lock().unwrap(), 0, "not there yet");
+        std::fs::create_dir_all(&home).unwrap();
+        engine.read_homes_that_appeared();
+        engine.read_homes_that_appeared();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(*scans.lock().unwrap(), 1, "read as it appears, and not again");
+        assert!(engine.missing_homes.is_empty());
     }
 }
