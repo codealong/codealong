@@ -256,9 +256,10 @@ fn no_bot(name: &str) -> anyhow::Error {
 pub(super) fn bot_items(c: &mut Client) -> Result<Vec<bots::Item>> {
     let (file, schedules, runs) = (bots::load()?, schedules::load()?, schedules::load_runs()?);
     let cfg = c.cfg()?.clone();
+    let mut items = bots::items(&file, &schedules, &runs, c.board()?, &cfg, now_ms(), &Local);
+    // Who's reading once the board has loaded, as `Client::veil` asks it: before, a server this
+    // command just started may not know yet, and no reader is your own terminal.
     let reader = c.reader()?;
-    let board = c.board()?;
-    let mut items = bots::items(&file, &schedules, &runs, board, &cfg, now_ms(), &Local);
     bots::veil(&cfg, reader.as_ref(), &mut items);
     Ok(items)
 }
