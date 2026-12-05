@@ -397,13 +397,18 @@ pub fn spelled(cfg: &Config, project: Option<&str>) -> Option<String> {
 }
 
 /// Why another orchestrator can't be saved beside the ones there are: one per project, and one for
-/// All projects.
+/// All projects, and a bot keeps watch over one thing, whichever way it's saved (Bot settings,
+/// the schedule's dialog, `schedule edit --to-bot`).
 pub fn clash(file: &File, s: &Schedule) -> Option<String> {
     let scope = s.orchestrates.as_ref()?;
-    file.schedules
-        .iter()
-        .find(|o| o.id != s.id && o.orchestrates.as_ref().is_some_and(|x| x.same(scope)))
-        .map(|o| format!("{} keeps watch over {} already.", o.name, scope.words()))
+    if let Some(o) = file.schedules.iter().find(|o| o.id != s.id && o.orchestrates.as_ref().is_some_and(|x| x.same(scope))) {
+        return Some(format!("{} keeps watch over {} already.", o.name, scope.words()));
+    }
+    let watches = |o: &&Schedule| o.id != s.id && o.orchestrates.is_some() && s.run.to == To::Bot && o.run.to == To::Bot && o.run.bot == s.run.bot;
+    file.schedules.iter().find(watches).map(|o| {
+        let over = o.orchestrates.as_ref().map(Orchestrates::words).unwrap_or_default();
+        format!("Its bot keeps watch over {over} already (“{}”), and a bot keeps watch over one thing: Keeps watch over, in its settings, moves its watch.", o.name)
+    })
 }
 
 /// A session that an orchestrator's notes and runs aren't about: its own, another orchestrator's,
@@ -886,7 +891,7 @@ mod tests {
         let cfg = Config { projects: vec![project("Web"), project("Docs")], ..Config::default() };
         let zone = crate::schedules::rule::Local;
         let watch = |project: Option<&str>, bot: Option<&str>| super::super::Watch { project: project.map(str::to_string), bot: bot.map(str::to_string), ..Default::default() };
-        let orchestrate = |w, now| match super::super::orchestrate_in(&dir, w, None, &cfg, now, &zone).unwrap() {
+        let orchestrate = |w, now| match super::super::orchestrate_in(&dir, w, None, None, &cfg, now, &zone).unwrap() {
             OpResult::Orchestrated { schedule, added } => (schedule, added),
             other => panic!("{other:?}"),
         };
@@ -940,7 +945,45 @@ mod tests {
         assert!(!added && again.id == all.id && !crate::bots::load_in(&dir).unwrap().find(&mine.id).unwrap().paused);
         assert_eq!(looks(&all.id), 1);
         // A bot that isn't there is said so.
-        assert!(super::super::orchestrate_in(&dir, watch(Some("Web"), Some("bot:nobody")), None, &cfg, 100, &zone).is_err());
+        assert!(super::super::orchestrate_in(&dir, watch(Some("Web"), Some("bot:nobody")), None, None, &cfg, 100, &zone).is_err());
+    }
+
+    /// The watch and its bot are checked before either is saved: an account that isn't one, or
+    /// leave only your user may give, changes nothing. And a bot keeps watch over one thing however
+    /// its watch is saved.
+    #[test]
+    fn a_watch_turned_down_is_left_as_it_was_and_a_bot_keeps_watch_over_one_thing() {
+        let dir = crate::fixtures::scratch("orchestrate-watch-checked");
+        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None };
+        let cfg = Config { projects: vec![project("Web"), project("Docs")], ..Config::default() };
+        let zone = crate::schedules::rule::Local;
+        let ask = |w: super::super::Watch, by: Option<&str>| super::super::orchestrate_in(&dir, w, by, None, &cfg, 10, &zone);
+        let watch = |bot: &str| super::super::Watch { project: Some("Web".into()), bot: Some(bot.into()), ..Default::default() };
+        ask(super::super::Watch { project: Some("Web".into()), ..Default::default() }, None).unwrap();
+        crate::schedules::change_in(&dir, |f| {
+            f.schedules[0].paused = true;
+            Ok(())
+        })
+        .unwrap();
+        let had = crate::schedules::load_in(&dir).unwrap().schedules[0].clone();
+        let mine = crate::bots::save_in(&dir, crate::bots::Bot { name: "Web helper".into(), prompt: "Look after Web.".into(), may: crate::bots::May { send: false, start: true, wake: true }, ..Default::default() }, None, &cfg, 20).unwrap();
+        let unchanged = || {
+            assert_eq!(crate::schedules::load_in(&dir).unwrap().schedules, vec![had.clone()], "the watch as it was: its bot's, paused");
+            assert_eq!(crate::bots::load_in(&dir).unwrap().find(&mine.id), Some(&mine));
+        };
+        assert!(ask(super::super::Watch { account: "nobody".into(), ..watch(&mine.id) }, None).unwrap_err().to_string().contains("nobody isn't one of the accounts"));
+        unchanged();
+        // An agent may not let it message sessions again while it may wake them: that would let its
+        // messages go as your user's (`bots::lets_wake`). Your user may.
+        let err = ask(super::super::Watch { send: Some(true), ..watch(&mine.id) }, Some("claude:claude:agent")).unwrap_err().to_string();
+        assert!(err.contains("Only your user"), "{err}");
+        unchanged();
+        ask(super::super::Watch { send: Some(true), ..watch(&mine.id) }, None).unwrap();
+        assert!(crate::bots::load_in(&dir).unwrap().find(&mine.id).unwrap().wakes());
+        // A second watch for it, saved as a schedule (its dialog, `schedule edit --to-bot`), is turned down.
+        let docs = schedule(Orchestrates::of(Some("Docs")), &mine.id);
+        let err = crate::schedules::save_in(&dir, docs, None, None, &cfg, 30, &zone).unwrap_err().to_string();
+        assert!(err.contains("a bot keeps watch over one thing"), "{err}");
     }
 
     /// An orchestrator from before they woke a bot becomes one that does: its bot has the session

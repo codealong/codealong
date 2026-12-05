@@ -3,8 +3,9 @@
 // offers All projects and each of your projects but Elsewhere; picked and saved, the project's
 // watch wakes that bot (`orchestrate` with its id). A new bot with no standing prompt that's picked
 // a watch is filled in as an orchestrator (calls.rs `bot_template`): its name, a compass, the
-// prompt, and leave only to read, tag and suggest; made, its watch follows it by the id it was
-// given. One whose prompt is written already keeps its name and prompt.
+// prompt, and leave only to read, tag and suggest, and picked again, what was filled in follows;
+// made, its watch follows it by the id it was given. One whose prompt is written already keeps its
+// name and prompt.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-watch-check.js
 (function () {
   window.__BOTS__ = {};
@@ -55,11 +56,16 @@
       return until(function () { return dialog() && watchSelect(); }, 5000, 'a new bot’s settings');
     })
     .then(function () {
-      pick('All projects');
-      return until(function () { return q('input.ca-botdlg-name', dialog()).value === 'Orchestrator' && /orchestrate\.md/.test(prompt().value); }, 5000, 'filled in as an orchestrator');
+      pick(project);
+      return until(function () { return q('input.ca-botdlg-name', dialog()).value === project + ' orchestrator'; }, 5000, 'filled in for ' + project);
     })
     .then(function () {
-      check('asked for All projects’', sent('bot_template').length === 1 && sent('bot_template')[0].project === null, JSON.stringify(sent('bot_template')));
+      // Picked again before it's made: what was filled in follows.
+      pick('All projects');
+      return until(function () { return q('input.ca-botdlg-name', dialog()).value === 'Orchestrator' && /for All projects/.test(prompt().value); }, 5000, 'filled in again for All projects');
+    })
+    .then(function () {
+      check('asked for each it was picked for', sent('bot_template').length === 2 && sent('bot_template')[1].project === null, JSON.stringify(sent('bot_template')));
       check('it wears a compass', shows() === '🧭', shows());
       buttonOf('Make bot').click();
       return until(function () { return saves().length === 2 && watches().length === 2 && !dialog(); }, 5000, 'made, with its watch');
@@ -81,7 +87,7 @@
     })
     .then(function () {
       pick(project);
-      return until(function () { return sent('bot_template').length === 2; }, 5000, 'the template asked for').then(function () { return wait(300); });
+      return until(function () { return sent('bot_template').length === 3; }, 5000, 'the template asked for').then(function () { return wait(300); });
     })
     .then(function () {
       check('one written already keeps its name and prompt', q('input.ca-botdlg-name', dialog()).value === 'Kestrel lookout' && prompt().value === 'Watch Kestrel’s deploys and say what broke.', q('input.ca-botdlg-name', dialog()).value + ' | ' + prompt().value);

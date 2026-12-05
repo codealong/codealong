@@ -510,7 +510,9 @@ pub(super) fn orchestrator(cmd: OrchestratorCmd, c: &mut Client, json: bool) -> 
             let board = c.board()?.clone();
             let by_bot = a.bot.is_some();
             let op = Op::Orchestrate { project: scope.project.clone(), account: a.account.unwrap_or_default(), model: a.model, send: a.may_send, start: a.may_start, bot: a.bot };
-            let done = schedules::apply_op(op, None, Some(&board), &cfg, now, &Local)?;
+            // An agent asking may not let a bot's messages go as your user's.
+            let by = find_me(c)?.0;
+            let done = schedules::apply_op(op, by.as_deref(), Some(&board), &cfg, now, &Local)?;
             if json {
                 return print_json(&done);
             }
