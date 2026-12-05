@@ -303,9 +303,6 @@ export function sortSessions(rows: SessionItem[], sort: SessionSort, now: number
 
 /** Sessions' tools in the bar over the list (ListBar.tsx): how the list is sorted, what groups
  *  it, where a session another one started goes, and how much each row says. */
-/** Sessions' bar: how it's listed, and, while an orchestrator can be started from the view
- *  (orchestrators.ts `freeScopes`), a compass that starts one (StartOrchestrator.tsx), its tooltip
- *  saying what for. */
 export function SessionsBar({ sort, onSort, group, plainGroup, onGroup, started, onStarted, lines, onLines, filters }: { sort: SessionSort; onSort: (sort: SessionSort) => void; group: SessionGroupBy; plainGroup: SessionGroupBy; onGroup: (group: SessionGroupBy) => void; started: StartedPlace; onStarted: (place: StartedPlace) => void; lines: RowLines; onLines: (lines: RowLines) => void; filters?: ReactNode }) {
   return (
     <ListTools label="How Sessions is listed">
@@ -320,16 +317,6 @@ export function SessionsBar({ sort, onSort, group, plainGroup, onGroup, started,
       />
       {filters}
     </ListTools>
-  );
-}
-
-/** Start an orchestrator, at the strip's end: it does something, where the tools at its start
- *  say how the list is shown. Offered while the view's project, or All projects, has none. */
-export function OrchestratorButton({ title, run }: { title: string; run: () => void }) {
-  return (
-    <Button variant="ghost" size="sm" className="ca-listbar-end" icon="compass" title={title} onClick={run}>
-      Orchestrator
-    </Button>
   );
 }
 

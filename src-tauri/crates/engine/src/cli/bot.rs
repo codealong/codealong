@@ -109,6 +109,9 @@ pub(super) struct BotOptions {
     /// Paused: the schedules that wake it are skipped.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
     pub(super) paused: Option<bool>,
+    /// Keep watch over a project's sessions for your user, as an orchestrator does (the codealong skill's references/orchestrate.md): it's woken when something there needs a look (a session newly waiting on them, a PR of theirs waiting with no session told of it, two agents in one worktree), at most every 15 minutes, and its sessions are listed first in that project's Sessions. The project by its name in Settings › Projects, or `all` for All projects: every project without a bot keeping watch of its own, and the sessions in none. One bot keeps watch over a project: this one takes it over from the bot that did, and keeps watch over nothing else. Empty (`--watch ""`) to stop.
+    #[arg(long)]
+    pub(super) watch: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -125,6 +128,8 @@ pub(super) struct BotSendArgs {
 
 pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     let now = now_ms();
+    // What `bot add` or `bot edit` said it keeps watch over, done once it's saved (`keep_watch`).
+    let mut watch = None;
     let op = match cmd {
         BotCmd::List => {
             let items = bot_items(c)?;
@@ -175,11 +180,13 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             return Ok(());
         }
         BotCmd::Add(a) => {
+            watch = a.options.watch.clone();
             let b = with_bot_options(c, Bot { name: a.name, ..Bot::default() }, a.options, true)?;
             only_yours_wakes(c, None, &b)?;
             Op::Save { bot: b }
         }
         BotCmd::Edit(e) => {
+            watch = e.options.watch.clone();
             let was = bots::load()?.find(&e.bot).cloned().ok_or_else(|| no_bot(&e.bot))?;
             let mut b = with_bot_options(c, was.clone(), e.options, false)?;
             only_yours_wakes(c, Some(&was), &b)?;
@@ -187,6 +194,9 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
                 b.name = name;
             }
             if b == was {
+                if let Some(w) = watch {
+                    return keep_watch(c, &was, &w, json);
+                }
                 if json {
                     return print_json(&was);
                 }
@@ -217,6 +227,9 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     let cfg = c.cfg()?.clone();
     let board = c.board()?.clone();
     let done = bots::apply_op(op, by.as_deref(), Some(&board), &cfg, now)?;
+    if let (OpResult::Bot(b), Some(w)) = (&done, watch) {
+        return keep_watch(c, b, &w, json);
+    }
     if json {
         return print_json(&done);
     }
@@ -230,6 +243,40 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         OpResult::Removed { .. } => println!("Removed. Its notes are still in its folder."),
         OpResult::Sent(f) if c.app.is_none() => println!("{}. Codealong's server isn't running: it goes once the server starts.", if f.fresh { "Asked" } else { "Sent" }),
         OpResult::Sent(f) => println!("{}: it goes within a few seconds. `codealong bot show` has how it went.", if f.fresh { "Asked" } else { "Sent" }),
+    }
+    Ok(())
+}
+
+/// What `--watch` says a bot keeps watch over, once it's saved: a project, `all` for All projects
+/// (`schedules::Op::Orchestrate`, which takes the watch over from the bot that kept it), or, empty,
+/// nothing, its watch removed.
+fn keep_watch(c: &mut Client, b: &Bot, watch: &str, json: bool) -> Result<()> {
+    use crate::schedules::{orchestrate, Op as ScheduleOp, OpResult as Done};
+    let cfg = c.cfg()?.clone();
+    let board = c.board()?.clone();
+    let now = now_ms();
+    let watch = watch.trim();
+    if watch.is_empty() {
+        let theirs: Vec<_> = schedules::load()?.schedules.into_iter().filter(|s| s.orchestrates.is_some() && s.run.to == schedules::To::Bot && s.run.bot == b.id).collect();
+        for s in &theirs {
+            schedules::apply_op(ScheduleOp::Remove { id: s.id.clone() }, None, Some(&board), &cfg, now, &Local)?;
+        }
+        if json {
+            return print_json(b);
+        }
+        let said = theirs.iter().filter_map(|s| s.orchestrates.as_ref()).map(orchestrate::Orchestrates::words).collect::<Vec<_>>();
+        println!("{} {}", saved_line(b), if said.is_empty() { "It kept watch over nothing.".to_string() } else { format!("It no longer keeps watch over {}.", said.join(", ")) });
+        return Ok(());
+    }
+    let project = (!watch.eq_ignore_ascii_case("all") && !watch.eq_ignore_ascii_case(orchestrate::ALL)).then(|| watch.to_string());
+    let op = ScheduleOp::Orchestrate { project, account: String::new(), model: None, send: None, start: None, bot: Some(b.id.clone()) };
+    let done = schedules::apply_op(op, None, Some(&board), &cfg, now, &Local)?;
+    if json {
+        return print_json(&done);
+    }
+    if let Done::Orchestrated { schedule, .. } = &done {
+        let over = schedule.orchestrates.as_ref().map(orchestrate::Orchestrates::words).unwrap_or_default();
+        println!("{} It keeps watch over {over}: it's woken whenever something there needs a look{}.", saved_line(b), if b.paused { ", once its schedules are resumed" } else { ", first within a few seconds" });
     }
     Ok(())
 }

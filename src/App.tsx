@@ -152,7 +152,7 @@ export function App() {
   const boardRead = !!board && !board.loading;
 
   const chrome = useMainWindowChrome(board, toasts);
-  const { settings, openSettings, setOrchestratorAsk, usageOf, setUsageOf, setMeetingsOpen, previewFor, setPreviewFor, renaming, setRenaming, setSnoozing, setCleaning, openRepo, zoom, reload, theme, logoStatus, pickTheme, barPlace, pickBarPlace, startSignIn, turnOffTraining, resetLimits, openWindow } = chrome;
+  const { settings, openSettings, usageOf, setUsageOf, setMeetingsOpen, previewFor, setPreviewFor, renaming, setRenaming, setSnoozing, setCleaning, openRepo, zoom, reload, theme, logoStatus, pickTheme, barPlace, pickBarPlace, startSignIn, turnOffTraining, resetLimits, openWindow } = chrome;
   // Merge and done…'s dialog (ui/MergeDone.tsx), over whatever the window shows, so one GitHub
   // refused comes back in front of you.
   const mergingDone = useMergeDone(true);
@@ -1003,7 +1003,6 @@ export function App() {
           reveal={reveal}
           columnOpen={columnOpen}
           toggleColumn={toggleColumn}
-          setOrchestratorAsk={setOrchestratorAsk}
           groupActs={groupActs}
           prGroupActs={prGroupActs}
           todoGroupActs={todoGroupActs}

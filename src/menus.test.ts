@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead } from './ahead';
-import { getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
+import { getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { carryOnIn, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
@@ -17,7 +17,7 @@ import type { Label, Lane, PrItem, Session, Todo } from './types';
 // What the engine says to Mark as done: done, unless a test says otherwise.
 vi.mock('./ahead', async (original) => ({ ...(await original<typeof import('./ahead')>()), doneAhead: vi.fn(), labelAhead: vi.fn(() => Promise.resolve()), quietAhead: vi.fn(() => Promise.resolve()), raiseAhead: vi.fn(() => Promise.resolve()), asideAhead: vi.fn(() => Promise.resolve()), seenAhead: vi.fn(() => Promise.resolve()) }));
 // No accounts to move to, unless a test says otherwise; what a move gives back, as a test says.
-vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), getAccounts: vi.fn(() => Promise.resolve([])), moveSession: vi.fn(), moveSessionTo: vi.fn(), openInChrome: vi.fn(() => Promise.resolve()), openUrl: vi.fn(() => Promise.resolve()), resumeSession: vi.fn(), sendToSession: vi.fn(), setPrPrimary: vi.fn(() => Promise.resolve()) }));
+vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), getAccounts: vi.fn(() => Promise.resolve([])), moveSession: vi.fn(), moveSessionTo: vi.fn(), openInChrome: vi.fn(() => Promise.resolve()), openUrl: vi.fn(() => Promise.resolve()), resumeSession: vi.fn(), scheduleOp: vi.fn(() => Promise.resolve(null)), sendToSession: vi.fn(), setPrPrimary: vi.fn(() => Promise.resolve()) }));
 // No accounts to resume in, unless a test says otherwise.
 vi.mock('./startAccounts', async (original) => ({ ...(await original<typeof import('./startAccounts')>()), startAccountsNow: vi.fn(() => []) }));
 
@@ -217,11 +217,11 @@ describe('sessionMenu', () => {
     expect(plain.pin && plain.snooze && plain.archive).toBeTruthy();
   });
 
-  it('marks an orchestrator’s bot’s session done as a bot’s, and turns the orchestrator off beside Look now', () => {
+  it('marks the session of a bot that keeps watch done as a bot’s, and stops it keeping watch beside Look now', () => {
     const o = session({ orchestrator: { schedule: 'orch-web', project: 'Web' }, bot: { id: 'b-web', slug: 'web-orchestrator', name: 'Web orchestrator', n: 2, current: true, paused: false } });
     const acts = sessionActions(lane(), o, { ...base, pin: { label: 'Pin', run: noop } });
     expect(acts.done?.label).toBe('Mark as done');
-    expect(acts.turnOff?.label).toBe('Turn off orchestrator');
+    expect(acts.turnOff?.label).toBe('Stop keeping watch');
     expect(acts.look?.label).toBe('Look now');
     expect(acts.archive?.label).toBe('Archive');
     expect(acts.pin).toBeUndefined();
@@ -233,14 +233,15 @@ describe('sessionMenu', () => {
     // In its menu's first group, with Look now and Start afresh, once.
     const items = labels(sessionMenu(lane(), o, base));
     expect(items.filter((l) => l === 'Start afresh')).toHaveLength(1);
-    expect(items.indexOf('Turn off orchestrator')).toBeLessThan(items.indexOf('Mark as done'));
+    expect(items.indexOf('Stop keeping watch')).toBeLessThan(items.indexOf('Mark as done'));
     // Picked with others, it's marked done with them.
     const other = { lane: lane(), session: session({ key: 'claude:c:2', id: 'c2' }) };
     expect(sessionsActions([{ lane: lane(), session: o }, other], { report }).takes.done).toBe(2);
-    // Turning it off leaves its session where it is: its bot keeps it.
+    // Stopping leaves its session where it is: its bot keeps it, and its watch is removed.
     const left = vi.fn();
     sessionActions(lane(), o, { ...base, left }).turnOff?.run();
     expect(left).not.toHaveBeenCalled();
+    expect(vi.mocked(scheduleOp)).toHaveBeenCalledWith({ op: 'remove', id: 'orch-web' });
   });
 
   it('opens a bot’s settings from its session’s menu, at its top, where the window has them', () => {

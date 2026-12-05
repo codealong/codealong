@@ -3,7 +3,6 @@
 import { useMemo, type ReactNode } from 'react';
 import { showQuick, windowLabel, type Reveal } from '../api';
 import { homeOf } from '../lanes';
-import { orchestratorOn, startOrchestrator } from '../orchestrators';
 import { askWords } from '../snooze';
 import type { Board, DevicesView, Lane, TeamFile } from '../types';
 import type { useBoardEdits } from '../boards/useBoardEdits';
@@ -23,7 +22,6 @@ import { useBotDialog } from '../botDialog';
 import { SettingsDialog } from './SettingsDialog';
 import { SetupDialog } from './SetupDialog';
 import { SnoozeDialog } from './SnoozeDialog';
-import { StartOrchestratorDialog } from './StartOrchestrator';
 import { UsageDialog } from './UsageDialog';
 
 /** No worktrees yet, as one list, so Settings doesn't see a new one on every render. */
@@ -54,7 +52,7 @@ function BotDialogHost({ board, now }: { board: Board | null; now: number }) {
 
 export function MainDialogs(p: MainDialogsProps) {
   const { board, deviceLanes, devices, current, projectNow, now, chrome, boardEdits, schedView, mergingDialog, helpersDialog, reveal, setToast } = p;
-  const { settings, setSettings, openSettings, closeSettings, editConfig, theme, pickTheme, closeIdle, setCloseIdle, orchestratorAsk, setOrchestratorAsk, closeStale, setCloseStale, setup, setSetup, usageOf, setUsageOf, previewFor, setPreviewFor, cleaning, setCleaning, renaming, setRenaming, snoozing, setSnoozing, meetingsOpen, setMeetingsOpen } = chrome;
+  const { settings, setSettings, openSettings, closeSettings, editConfig, theme, pickTheme, closeIdle, setCloseIdle, closeStale, setCloseStale, setup, setSetup, usageOf, setUsageOf, previewFor, setPreviewFor, cleaning, setCleaning, renaming, setRenaming, snoozing, setSnoozing, meetingsOpen, setMeetingsOpen } = chrome;
   const { boardEdit, setBoardEdit, saveBoard, columnEdit, setColumnEdit, saveColumn, ruleChoices } = boardEdits;
   const { scheduleEdit, setScheduleEdit, setScheduleId } = schedView;
   // The worktree the preview URL sheet is for, as the latest board has it.
@@ -83,14 +81,6 @@ export function MainDialogs(p: MainDialogsProps) {
         />
       )}
       {closeIdle && <CloseIdleDialog onClose={() => setCloseIdle(false)} onDone={setToast} />}
-      {orchestratorAsk && (
-        <StartOrchestratorDialog
-          scopes={orchestratorAsk.scopes}
-          others={(board?.schedules ?? []).filter((i) => orchestratorOn(i) && i.orchestrates?.project).map((i) => i.orchestrates?.project ?? '')}
-          onStart={(project) => startOrchestrator(project)}
-          onClose={() => setOrchestratorAsk(null)}
-        />
-      )}
       {closeStale && <CloseStaleDialog onClose={() => setCloseStale(false)} onDone={setToast} />}
       {setup && <SetupDialog onClose={() => setSetup(false)} onDone={setToast} onSettings={(section) => openSettings(section)} now={now} />}
       {usageOf && board && (

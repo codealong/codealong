@@ -1,5 +1,5 @@
 // Checks an orchestrator's session in Sessions (orchestrators.ts): it leads the list in a section
-// of its own, is listed once, never among the rest, and the bar offers no compass while it runs;
+// of its own, is listed once, never among the rest, and the bar offers no Orchestrator button;
 // selected, its header says it's the orchestrator for its project, and its conversation folds the
 // runs that found nothing (a dash for a reply) into a line each, runs in a row into one
 // (orchestrators.ts `foldQuietRuns`), leaving the run that told you something; its menu looks now, starts it
@@ -20,7 +20,7 @@
       check('its section is called Orchestrator', /Orchestrator/.test(q('.ca-bay', section).textContent), q('.ca-bay', section).textContent);
       var rows = all('[id^="row-"]').filter(function (r) { return keyOf(r) === key; });
       check('it is listed once', rows.length === 1, rows.length + ' rows');
-      check('the bar offers no compass while it runs', !q('.ca-listbar-end'));
+      check('the bar offers no Orchestrator button: a bot keeps watch', !q('.ca-listbar-end'));
       row.click();
       return until(function () { return q('.ca-sessinsp-kin.is-orchestrator'); }, 5000, 'its header’s orchestrator line').then(function (line) { return { row: row, key: key, line: line }; });
     })

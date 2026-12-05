@@ -645,7 +645,8 @@ pub struct ShortcutsCfg {
     /// go (dictation.rs). It does nothing until `[experimental] voice` is on.
     #[serde(default = "default_talk")]
     pub talk: String,
-    /// Held to talk to your orchestrator, whatever you're looking at.
+    /// Held to talk to the bot that keeps watch (an orchestrator: All projects' first, else a
+    /// project's), whatever you're looking at.
     #[serde(default = "default_talk_orchestrator")]
     pub talk_orchestrator: String,
     /// Opens the quick panel set to listen: Codealong hears a meeting from then on, with a

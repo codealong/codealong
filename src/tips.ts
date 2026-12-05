@@ -171,7 +171,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'agents', places: ['board', 'session'], says: says`Agents can run the ${code('codealong')} command to list todos, message other sessions and start work.` },
   { id: 'terminal-run', places: ['board', 'session'], says: says`An agent can ask to run a command in your terminal, as you: a sign-in, say. Allow runs it under the session, and what it prints goes back.` },
   // Not `orchestrate`, which told of /codealong:orchestrate: whoever saw that sees this as new.
-  { id: 'orchestrator', places: ['board', 'session', 'end', 'working'], says: says`Orchestrator, in Sessions' bar, starts an agent that wakes when sessions or PRs need a look, suggests replies and spots conflicts.` },
+  { id: 'orchestrator', places: ['board', 'session', 'end', 'working'], says: says`A bot can keep watch over a project for you: Keeps watch over, in its settings, wakes it when sessions or PRs there need a look.` },
 ];
 
 /** Whether a tip can show: a shortcut it names must be on and readable. */

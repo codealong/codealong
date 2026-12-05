@@ -1089,7 +1089,14 @@ window.__TAURI_INTERNALS__ = {
         return fetch('./files/' + encodeURIComponent(p), { method: 'HEAD' }).then(function (r) { return r.ok ? 'here' : 'gone'; }, function () { return 'gone'; });
       }));
     }
-    if (cmd === 'bot_op') return Promise.resolve(((args || {}).op || {}).bot || null);
+    // A new bot is given an id as the engine gives one (bots/mod.rs `save_in`).
+    if (cmd === 'bot_op') { var b = ((args || {}).op || {}).bot; return Promise.resolve(b ? Object.assign({}, b, { id: b.id || 'b-new' }) : null); }
+    // What a new bot that keeps watch is made as (orchestrate.rs `bot`).
+    if (cmd === 'bot_template') {
+      var over = (args || {}).project;
+      var named = over ? over + ' orchestrator' : 'Orchestrator';
+      return Promise.resolve({ id: '', slug: named.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: named, emoji: '🧭', prompt: "You're Codealong's orchestrator for " + (over || 'All projects') + ': you keep watch over its sessions for your user. Each time you’re woken, run a tick as the codealong skill’s references/orchestrate.md says.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: false, start: false, wake: false }, createdAt: 0, updatedAt: 0 });
+    }
     // The emoji picked for a bot's name (emblems.rs `suggest_for_bot`), likeliest first.
     // `window.__BOT_EMOJI_DELAY__` (ms) holds the answer back, as a decision model takes its time.
     if (cmd === 'bot_emoji') return new Promise(function (done) { setTimeout(function () { done(['🛡️', '🔐', '🚨', '🧯', '🔒', '🕵️', '🗝️', '🚧', '🧱', '👮', '🦺', '🔍', '📋', '⚖️', '🧭', '🐛']); }, window.__BOT_EMOJI_DELAY__ || 0); });

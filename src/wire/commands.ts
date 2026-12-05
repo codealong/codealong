@@ -14,6 +14,7 @@ export interface ServerCommands {
   boards_list: { args: { project: string }; result: Array<BoardDoc> };
   bot_emoji: { args: { bot: Bot }; result: Array<string> };
   bot_op: { args: { op: BotOp }; result: BotOpResult };
+  bot_template: { args: { project?: string | null }; result: Bot };
   calendar_access: { args: Record<string, never>; result: CalendarStatus };
   canvas_load: { args: { board: string }; result: JsonValue };
   canvas_save: { args: { board: string; doc: JsonValue }; result: void };

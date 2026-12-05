@@ -1,10 +1,10 @@
-// Orchestrators in the windows (the engine's schedules/orchestrate.rs): a session Codealong keeps
-// going that keeps watch over a project's sessions, or every project's without one of its own
-// (All projects'), for you. Its session leads the Sessions of what it keeps watch over, under no
-// worktree and never among the sessions it watches; nothing is listed while there's none, and
-// Sessions' bar offers to start one (StartOrchestrator.tsx). Each is a schedule, so starting,
-// looking now, starting afresh and turning one off are schedule changes (`scheduleOp`): its
-// scheduler marks the session it had done (runner.rs `Job::Retire`, `retire`).
+// Orchestrators in the windows (the engine's schedules/orchestrate.rs): a bot that keeps watch over
+// a project's sessions, or every project's without one of its own (All projects'), for you. Any
+// bot can: Keeps watch over, in its settings (BotDialog.tsx, `watchChoices`), has its schedule
+// wake that bot, taking the watch over from the bot that kept it (`keepWatch`); a new bot picking
+// one is filled in as an orchestrator (calls.rs `bot_template`). Its session leads the Sessions of
+// what it keeps watch over, under no worktree and never among the sessions it watches. The watch
+// is a schedule, so looking now and stopping it are schedule changes (`scheduleOp`).
 
 import { scheduleOp } from './api';
 import type { MenuAction } from './contextMenu';
@@ -40,32 +40,6 @@ export function leadRows<T extends { lane: Lane; session: Session }>(bots: reado
   return [...bots, ...orchestratorsIn(rows, current).filter((r) => !listed.some((b) => b.id === r.session.bot?.id))];
 }
 
-/** Whether a view can have an orchestrator of its own: All projects, or a project of yours (the
- *  board's `projects`). Elsewhere, the sessions in none, is All projects' to keep watch over. */
-export function orchestrates(current: string, projects: readonly { name: string }[] | undefined): boolean {
-  return current === ALL_PROJECTS || (current !== ELSEWHERE && !!projects?.some((p) => p.name === current));
-}
-
-/** The sessions in no project, as the engine names them (board.rs `ELSEWHERE`). */
-const ELSEWHERE = 'Elsewhere';
-
-/** What an orchestrator can be started for from a view, of what has none running yet: the view's
- *  project, or under All projects, All projects (null) and then each project of yours, in the
- *  board's order. Empty once every one runs, and for a view that can't have one. */
-export function freeScopes(current: string, projects: readonly { name: string }[] | undefined, items: ScheduleItem[] | undefined): (string | null)[] {
-  if (!orchestrates(current, projects)) return [];
-  const scopes = current === ALL_PROJECTS ? [null, ...(projects ?? []).map((p) => p.name).filter((n) => n !== ELSEWHERE)] : [current];
-  return scopes.filter((p) => !orchestratorOn(orchestratorFor(items, p)));
-}
-
-/** What the compass in Sessions' bar says it starts: one scope by name, or for several, that the
- *  dialog asks which, All projects among them only while it's free. */
-export function compassTitle(scopes: readonly (string | null)[]): string {
-  const what = 'an agent that keeps watch over sessions for you';
-  if (scopes.length === 1) return `Start an orchestrator for ${scopeWords(scopes[0])}: ${what}`;
-  return `Start an orchestrator for ${scopes.includes(null) ? 'All projects or one of your projects' : 'one of your projects'}: ${what}`;
-}
-
 /** The orchestrator for a scope, on or not, as the Schedules view has it. */
 export function orchestratorFor(items: ScheduleItem[] | undefined, project: string | null): ScheduleItem | undefined {
   return items?.find((i) => i.orchestrates && sameProject(i.orchestrates.project, project));
@@ -77,10 +51,46 @@ export function orchestratorOn(item: ScheduleItem | undefined): boolean {
   return !!item && !item.paused && !item.botPaused && item.finished == null;
 }
 
-/** Starts the orchestrator for a scope: the one there is goes on, else one's made; it takes its
- *  first look at once. */
-export function startOrchestrator(project: string | null, account = ''): Promise<unknown> {
-  return scheduleOp({ op: 'orchestrate', project, account });
+/** The watch a bot keeps, on or not: the schedule that wakes it when something it keeps watch over
+ *  needs a look. */
+export function watchOf(items: ScheduleItem[] | undefined, bot: string): ScheduleItem | undefined {
+  return bot ? items?.find((i) => i.orchestrates && i.run.to === 'bot' && i.run.bot === bot) : undefined;
+}
+
+/** What a bot keeps watch over, as Keeps watch over has it: a project's name, All projects, or
+ *  '' for nothing. */
+export function watchValue(item: ScheduleItem | undefined): string {
+  return item?.orchestrates ? scopeWords(item.orchestrates.project) : '';
+}
+
+/** The sessions in no project, as the engine names them (board.rs `ELSEWHERE`): All projects' to
+ *  keep watch over, never one of their own. */
+const ELSEWHERE = 'Elsewhere';
+
+/** What Bot settings offers a bot to keep watch over: nothing, All projects (every project without a
+ *  bot keeping watch of its own, and the sessions in none), and each of your projects, one another
+ *  bot keeps watch over saying which, as this one takes it over from that one. */
+export function watchChoices(projects: readonly { name: string }[] | undefined, items: ScheduleItem[] | undefined, bots: readonly { id: string; name: string }[], bot: string): { id: string; label: string }[] {
+  const keeper = (project: string | null) => {
+    const kept = orchestratorFor(items, project);
+    return kept && kept.run.to === 'bot' && kept.run.bot !== bot ? bots.find((b) => b.id === kept.run.bot)?.name : undefined;
+  };
+  const choice = (project: string | null) => {
+    const other = keeper(project);
+    return { id: scopeWords(project), label: `Keeps watch over ${scopeWords(project)}${other ? ` (${other} does now)` : ''}` };
+  };
+  const mine = (projects ?? []).map((p) => p.name).filter((n) => n !== ELSEWHERE);
+  return [{ id: '', label: 'Keeps watch over no project' }, choice(null), ...mine.map(choice)];
+}
+
+/** Has bot `bot` keep watch over `to` (`watchValue`'s words) where it kept watch over `was`: the
+ *  scope's schedule wakes it, taken over from the bot that kept it (orchestrate.rs `Op::Orchestrate`),
+ *  or, for nothing, the watch it kept is removed. */
+export function keepWatch(bot: string, was: ScheduleItem | undefined, to: string): Promise<unknown> {
+  // With no bot named, the engine would make one of its own to keep watch.
+  if (!bot || to === watchValue(was)) return Promise.resolve();
+  if (!to) return was ? scheduleOp({ op: 'remove', id: was.id }) : Promise.resolve();
+  return scheduleOp({ op: 'orchestrate', project: to === ALL_PROJECTS ? null : to, bot });
 }
 
 /** Whether a session is one an orchestrator keeps going itself, from before orchestrators woke a
@@ -91,10 +101,10 @@ export function keptByOrchestrator(s: Session): boolean {
   return !!s.orchestrator && !s.bot;
 }
 
-/** What a session's menu offers for the orchestrator it's the session of: look now, start its
- *  session afresh, and turn it off: the orchestrator stops waking its bot, whose session and notes
- *  are kept, or for one it keeps going itself (`keptByOrchestrator`), in Mark as done's place
- *  (menus.ts `done`, ⇧⌘E), its session marked done. None for any other session. */
+/** What a session's menu offers for the watch it keeps: look now, start its session afresh, and
+ *  stop: a bot stops keeping watch, its session and notes kept, or for an orchestrator that keeps
+ *  its session going itself (`keptByOrchestrator`), in Mark as done's place (menus.ts `done`,
+ *  ⇧⌘E), its session is marked done. None for any other session. */
 export function orchestratorActions(s: Session, report: Report): { look?: MenuAction; fresh?: MenuAction; turnOff?: MenuAction } {
   const o = s.orchestrator;
   if (!o || s.archived) return {};
@@ -103,14 +113,11 @@ export function orchestratorActions(s: Session, report: Report): { look?: MenuAc
   return {
     look: o.paused ? undefined : { label: 'Look now', run: () => void scheduleOp({ op: 'run', id: o.schedule }).then(() => report.info(`The orchestrator for ${words} looks once its turn has ended.`), fail) },
     fresh: o.paused ? undefined : { label: 'Start afresh', run: () => void scheduleOp({ op: 'fresh', id: o.schedule }).then(() => report.info(`A new session takes over for ${words}, going on from its notes.`), fail) },
-    turnOff: {
-      label: 'Turn off orchestrator',
-      run: () =>
-        void scheduleOp({ op: 'pause', id: o.schedule, paused: true }).then(
-          () => report.info(s.bot ? `The orchestrator for ${words} is off: nothing wakes its bot to look, and its session and notes are kept.` : `The orchestrator for ${words} is off: its session is marked done, and its notes are kept for when it's started again.`),
-          fail,
-        ),
-    },
+    // A bot stops keeping watch, as Keeps watch over in its settings does; one from before bots
+    // is turned off, its session marked done.
+    turnOff: s.bot
+      ? { label: 'Stop keeping watch', run: () => void scheduleOp({ op: 'remove', id: o.schedule }).then(() => report.info(`${s.bot?.name} no longer keeps watch over ${words}. Its session and notes are kept.`), fail) }
+      : { label: 'Turn off orchestrator', run: () => void scheduleOp({ op: 'pause', id: o.schedule, paused: true }).then(() => report.info(`The orchestrator for ${words} is off: its session is marked done, and its notes are kept for when it's started again.`), fail) },
   };
 }
 

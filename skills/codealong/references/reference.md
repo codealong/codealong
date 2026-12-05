@@ -2625,6 +2625,17 @@ Options:
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped
 
+      --watch <WATCH>
+          Keep watch over a project's sessions for your user, as an orchestrator does
+          (the codealong skill's references/orchestrate.md): it's woken when something
+          there needs a look (a session newly waiting on them, a PR of theirs waiting
+          with no session told of it, two agents in one worktree), at most every 15
+          minutes, and its sessions are listed first in that project's Sessions. The
+          project by its name in Settings › Projects, or `all` for All projects: every
+          project without a bot keeping watch of its own, and the sessions in none. One
+          bot keeps watch over a project: this one takes it over from the bot that did,
+          and keeps watch over nothing else. Empty (`--watch ""`) to stop
+
   -h, --help
           Print help (see a summary with '-h')
 ```
@@ -2731,6 +2742,17 @@ Options:
 
       --paused[=<YES|NO>]
           Paused: the schedules that wake it are skipped
+
+      --watch <WATCH>
+          Keep watch over a project's sessions for your user, as an orchestrator does
+          (the codealong skill's references/orchestrate.md): it's woken when something
+          there needs a look (a session newly waiting on them, a PR of theirs waiting
+          with no session told of it, two agents in one worktree), at most every 15
+          minutes, and its sessions are listed first in that project's Sessions. The
+          project by its name in Settings › Projects, or `all` for All projects: every
+          project without a bot keeping watch of its own, and the sessions in none. One
+          bot keeps watch over a project: this one takes it over from the bot that did,
+          and keeps watch over nothing else. Empty (`--watch ""`) to stop
 
   -h, --help
           Print help (see a summary with '-h')
@@ -3006,6 +3028,12 @@ Options:
 
       --may-start[=<YES|NO>]
           Let it start sessions (`codealong start`, a helper) or not (`=no`)
+
+      --bot <BOT>
+          The bot that keeps watch, any of your bots (`bot:<slug>`, its slug, name or
+          id): it takes the watch over from the bot that kept it, and keeps watch over
+          nothing else. Without it, the bot that keeps watch now, or one made for it.
+          `bot edit --watch` does the same from the bot's side
 
   -h, --help
           Print help

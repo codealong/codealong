@@ -35,7 +35,7 @@ pub mod runner;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{support_dir, Config};
@@ -1350,14 +1350,16 @@ pub enum Op {
         #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         text: String,
     },
-    /// Starts an orchestrator for a project, or for All projects with none: resumes the one there
-    /// is (on the account and model given, where they're given), else adds it (orchestrate.rs
-    /// `schedule`), and runs it now so it takes its first look.
     /// Sends what waits for its session's turn to end into the session now (under its box, Send
     /// now), a schedule's or a bot's, by its id.
     SendWaiting { id: String },
     /// Drops what waits for its session's turn to end (under its box, Drop), noted in its runs.
     DropWaiting { id: String },
+    /// Has a bot keep watch over a project, or over All projects with none (`orchestrate_op`): the
+    /// bot named (`bot`), which takes the watch over from the one that kept it and keeps no other,
+    /// else the one that keeps watch now, resumed, else a new one made from the template
+    /// (orchestrate.rs `bot`); the bot on the account and model given, where they're given. It
+    /// takes its first look now.
     Orchestrate {
         #[serde(default)]
         #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
@@ -1376,6 +1378,11 @@ pub enum Op {
         #[serde(default)]
         #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         start: Option<bool>,
+        /// The bot that keeps watch: its id, `bot:<slug>`, slug or name. Without it, the one that
+        /// keeps watch now, or one made for it.
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+        bot: Option<String>,
     },
 }
 
@@ -1515,57 +1522,106 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
         }
         Op::SendWaiting { id } => waiting(&id, true, now)?,
         Op::DropWaiting { id } => waiting(&id, false, now)?,
-        Op::Orchestrate { project, account, model, send, start } => {
-            // As Settings › Projects spells it, so it's listed under that project.
-            let scope = orchestrate::Orchestrates::of(orchestrate::spelled(cfg, project.as_deref()).as_deref());
-            let file = load()?;
-            let bots = crate::bots::load()?;
-            let (schedule, added) = match orchestrate::find(&file, &scope).cloned() {
-                Some(mut s) => {
-                    let was = s.clone();
-                    s.paused = false;
-                    if s != was {
-                        apply_op(Op::Save { schedule: s.clone() }, None, board, cfg, now, zone)?;
-                    }
-                    // What's asked of who keeps watch, its bot: the account it starts on, and what it
-                    // may do; and its schedules wake it again, this one among them.
-                    if let Some(had) = bots.bots.iter().find(|b| s.run.to == To::Bot && b.id == s.run.bot) {
-                        let mut b = had.clone();
-                        b.paused = false;
-                        if !account.trim().is_empty() {
-                            b.account = account.trim().to_string();
-                        }
-                        if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
-                            b.model = Some(m);
-                        }
-                        b.may.send = send.unwrap_or(b.may.send);
-                        b.may.start = start.unwrap_or(b.may.start);
-                        if &b != had {
-                            crate::bots::apply_op(crate::bots::Op::Save { bot: b }, None, board, cfg, now)?;
-                        }
-                    }
-                    (s, false)
-                }
-                // Never an agent's own, though an agent may ask for it: its sessions are yours.
-                None => {
-                    let scope = orchestrate::Orchestrates { send: send.unwrap_or(false), start: start.unwrap_or(false), ..scope };
-                    let bot = match crate::bots::apply_op(crate::bots::Op::Save { bot: orchestrate::bot(&scope, &account, model, &bots) }, None, board, cfg, now)? {
-                        crate::bots::OpResult::Bot(b) => b,
-                        _ => unreachable!("Op::Save always yields OpResult::Bot"),
-                    };
-                    let saved = match apply_op(Op::Save { schedule: orchestrate::schedule(scope, &bot.id) }, None, board, cfg, now, zone)? {
-                        OpResult::Schedule(s) => s,
-                        _ => unreachable!("Op::Save always yields OpResult::Schedule"),
-                    };
-                    (saved, true)
-                }
-            };
-            apply_op(Op::Run { id: schedule.id.clone() }, None, board, cfg, now, zone)?;
-            OpResult::Orchestrated { schedule, added }
-        }
+        Op::Orchestrate { project, account, model, send, start, bot } => orchestrate_in(&support_dir(), Watch { project, account, model, send, start, bot }, board, cfg, now, zone)?,
     };
     runner::poke();
     Ok(out)
+}
+
+/// What `Op::Orchestrate` asks: what to keep watch over, which bot keeps it, and what that bot
+/// starts on and may do, where they're given.
+#[derive(Default)]
+struct Watch {
+    project: Option<String>,
+    account: String,
+    model: Option<String>,
+    send: Option<bool>,
+    start: Option<bool>,
+    bot: Option<String>,
+}
+
+/// `Op::Orchestrate`, under `support`: the scope's schedule (one to a project, and one for All
+/// projects) wakes the bot named, which takes it over with the runs it had and what it has seen, a
+/// name it had as an orchestrator's becoming the watch's (orchestrate.rs `watch_name`), and that
+/// bot keeps no other watch; with no bot named it wakes the one it did, resumed, or one made from
+/// the template. The bot gets the account, model and leave given, and the watch takes its first
+/// look now, unless the bot's schedules are paused. Never an agent's own, though an agent may ask
+/// for it: what it starts is yours.
+fn orchestrate_in(support: &std::path::Path, w: Watch, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<OpResult> {
+    // As Settings › Projects spells it, so it's listed under that project.
+    let scope = orchestrate::Orchestrates::of(orchestrate::spelled(cfg, w.project.as_deref()).as_deref());
+    let bots = crate::bots::load_in(support)?;
+    let named = match w.bot.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        Some(name) => Some(bots.find(name).cloned().ok_or_else(|| anyhow!("There's no bot named {name}. `codealong bot list` lists them."))?),
+        None => None,
+    };
+    let save = |s: Schedule| save_in(support, s, None, board, cfg, now, zone);
+    // What's asked of who keeps watch: the account it starts on and what it may do, and, made or
+    // started as an orchestrator, its schedules wake it again.
+    let fit = |had: &crate::bots::Bot, resume: bool| -> Result<crate::bots::Bot> {
+        let mut b = had.clone();
+        b.paused &= !resume;
+        if !w.account.trim().is_empty() {
+            b.account = w.account.trim().to_string();
+        }
+        if let Some(m) = w.model.clone().filter(|m| !m.trim().is_empty()) {
+            b.model = Some(m);
+        }
+        b.may.send = w.send.unwrap_or(b.may.send);
+        b.may.start = w.start.unwrap_or(b.may.start);
+        if &b == had {
+            return Ok(b);
+        }
+        crate::bots::save_in(support, b, None, cfg, now)
+    };
+    let (schedule, added) = match orchestrate::find(&load_in(support)?, &scope).cloned() {
+        Some(mut s) => {
+            let was = s.clone();
+            s.paused = false;
+            if let Some(b) = named.as_ref().filter(|b| s.run.to != To::Bot || s.run.bot != b.id) {
+                if s.name == orchestrate::name(&scope) {
+                    s.name = orchestrate::watch_name(&scope);
+                }
+                (s.run.to, s.run.bot) = (To::Bot, b.id.clone());
+            }
+            let s = if s != was { save(s)? } else { s };
+            if let Some(had) = bots.bots.iter().find(|b| s.run.to == To::Bot && b.id == s.run.bot) {
+                fit(had, named.is_none())?;
+            }
+            (s, false)
+        }
+        None => {
+            let b = match &named {
+                Some(b) => fit(b, false)?,
+                None => {
+                    let may = crate::bots::May { send: w.send.unwrap_or(false), start: w.start.unwrap_or(false), wake: false };
+                    crate::bots::save_in(support, orchestrate::bot(&scope, &w.account, w.model.clone(), may, &bots), None, cfg, now)?
+                }
+            };
+            (save(orchestrate::schedule(scope, &b.id))?, true)
+        }
+    };
+    // A bot keeps watch over one thing: what else it kept watch over, it stops.
+    if named.is_some() {
+        let others = |o: &Schedule| o.id != schedule.id && o.orchestrates.is_some() && o.run.to == To::Bot && o.run.bot == schedule.run.bot;
+        let gone: Vec<String> = load_in(support)?.schedules.iter().filter(|o| others(o)).map(|o| o.id.clone()).collect();
+        if !gone.is_empty() {
+            change_in(support, |file| {
+                file.schedules.retain(|o| !gone.contains(&o.id));
+                Ok(())
+            })?;
+            change_runs_in(support, |r| {
+                r.of.retain(|id, _| !gone.contains(id));
+                r.fired.retain(|f| !gone.contains(&f.schedule));
+            })?;
+        }
+    }
+    // Its first look, as `Op::Run` asks one.
+    if !crate::bots::load_in(support)?.bots.iter().any(|b| b.id == schedule.run.bot && b.paused) {
+        let asked = Fired { id: fired_id(), schedule: schedule.id.clone(), at: now, by_hand: true, ..Fired::default() };
+        change_runs_in(support, |r| r.fired.push(asked))?;
+    }
+    Ok(OpResult::Orchestrated { schedule, added })
 }
 
 /// What waits for a schedule's or a bot's session, sent into it now (`send`, `Op::SendWaiting`) or

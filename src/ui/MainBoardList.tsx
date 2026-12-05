@@ -17,7 +17,6 @@ import { applyKanbanDrop, kanbanCardId } from '../kanban';
 import { runsShownKey, sidesShownKey, type BoardRow, type Filter } from '../lanes';
 import type { useMainPrefs } from '../mainPrefs';
 import { AGES, FIND_IN, READING, VIEWS } from '../mainViews';
-import { compassTitle, freeScopes } from '../orchestrators';
 import type { SelectHow } from '../picks';
 import type { usePins } from '../pins';
 import { inProject } from '../quick';
@@ -45,7 +44,7 @@ import { ALL_PROJECTS } from './ProjectSwitcher';
 import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
 import { Button, cx, Icon, Tabs } from './primitives';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
-import { NewBotButton, OrchestratorButton, SessionsBar, SessionsView } from './SessionsView';
+import { NewBotButton, SessionsBar, SessionsView } from './SessionsView';
 import { startingMenu } from './StartingPanel';
 import { Reading } from './Tip';
 import type { useToasts } from './Toasts';
@@ -102,7 +101,6 @@ export interface MainBoardListProps {
   reveal: MutableRefObject<(r: Reveal) => void>;
   columnOpen: (c: KanbanColumn) => boolean;
   toggleColumn: (c: { id: string }) => void;
-  setOrchestratorAsk: (a: { scopes: (string | null)[] } | null) => void;
   groupActs: GroupActs;
   prGroupActs: GroupActs;
   todoGroupActs: GroupActs;
@@ -168,7 +166,6 @@ export function MainBoardList(p: MainBoardListProps) {
     reveal,
     columnOpen,
     toggleColumn,
-    setOrchestratorAsk,
     groupActs,
     prGroupActs,
     todoGroupActs,
@@ -280,8 +277,6 @@ export function MainBoardList(p: MainBoardListProps) {
   const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, schedulesAll, setSchedulesAll, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
   const { prMenu, prMenuSpec, lanePrMenu } = prMenus;
 
-  // What an orchestrator can be started for from this view, which Sessions' compass offers.
-  const freeOrchestrators = useMemo(() => freeScopes(current, board?.projects, board?.schedules), [current, board?.projects, board?.schedules]);
 
   // The box that adds a todo: at the top of the Todo view, and of the column of a board's Kanban
   // a new todo lands in. On a board that doesn't take everything, a new todo is put on it.
@@ -410,9 +405,6 @@ export function MainBoardList(p: MainBoardListProps) {
               }}
             />
           )}
-          {/* Offered while `freeScopes` returns at least one eligible scope without a running
-              orchestrator (under All projects, stays visible while any eligible project can still start one). */}
-          {view === 'sessions' && freeOrchestrators.length > 0 && <OrchestratorButton title={compassTitle(freeOrchestrators)} run={() => setOrchestratorAsk({ scopes: freeOrchestrators })} />}
           {view === 'sessions' && <NewBotButton />}
           {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
         </ListBar>
