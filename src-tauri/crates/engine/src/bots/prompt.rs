@@ -1,6 +1,7 @@
 //! What a bot's sessions are told. A new session starts from the bot's standing prompt, then who it
-//! is and how a bot's sessions follow one another, where its notes are, the session it takes over
-//! from and the helpers still at work for it, then what's sent to it (`start`). A session that's
+//! is and how a bot's sessions follow one another, where its notes are, that what it hands off goes
+//! to helpers unless your user will take it up, the session it takes over from and the helpers
+//! still at work for it, then what's sent to it (`start`). A session that's
 //! there already is sent only what's sent to it (`send`): it has the rest.
 //!
 //! What's sent keeps its own words: a schedule's message ends with Codealong's line saying which
@@ -32,7 +33,7 @@ pub fn start(name: &str, slug: &str, standing: &str, notes: &Path, n: u32, befor
         let _ = std::fs::create_dir_all(dir);
     }
     let mut who = format!(
-        "You're “{name}”, one of Codealong's bots (bot:{slug}), in its session {n}. Codealong keeps one session of a bot going: once one has gone on long enough, or is started afresh, the next message starts another, which takes over from it. So what the next session should know goes in your notes, {}: read them first, and keep them up to date as you go. What's sent to you comes from your user, from the schedules that wake you (each says which), and from the helpers you start with `codealong start --helper --report`, whose reports come to whichever session of yours is the bot's then.",
+        "You're “{name}”, one of Codealong's bots (bot:{slug}), in its session {n}. Codealong keeps one session of a bot going: once one has gone on long enough, or is started afresh, the next message starts another, which takes over from it. So what the next session should know goes in your notes, {}: read them first, and keep them up to date as you go. What's sent to you comes from your user, from the schedules that wake you (each says which), and from the helpers you start with `codealong start --helper --report`, whose reports come to whichever session of yours is the bot's then. Work you hand off goes to a helper by default, so its turns come back to you rather than to your user's lists, and they see it only when it needs them; start a session of theirs (`codealong start` without `--helper`) only for work they'll take up or steer themselves, and say in your reply that you did.",
         notes.display()
     );
     if let Some(b) = before {
@@ -70,6 +71,9 @@ mod tests {
         assert_eq!(parts[0], "You keep the security obligations.");
         assert!(parts[1].starts_with("You're “Security obligations”, one of Codealong's bots (bot:security), in its session 14."), "{}", parts[1]);
         assert!(parts[1].contains(&format!("your notes, {}:", notes.display())), "{}", parts[1]);
+        // What it hands off is a helper's, unless its user will take it up.
+        assert!(parts[1].contains("Work you hand off goes to a helper by default"), "{}", parts[1]);
+        assert!(parts[1].contains("only for work they'll take up or steer themselves"), "{}", parts[1]);
         assert!(parts[1].contains("Session 13 came before you (claude:claude:old): its conversation is in /tmp/old.jsonl"), "{}", parts[1]);
         assert!(parts[1].contains("Still at work for you, and reporting to you: “Rotate the keys” (claude:claude:h)."), "{}", parts[1]);
         assert_eq!(parts[2], "Look at the new advisory.");

@@ -393,8 +393,9 @@ a standing prompt, notes kept between its sessions, and schedules that wake it (
 list|show|add|edit|pause|resume|fresh|send|notes|remove`). It has one session at a time, and a new one
 takes over after a day or when started afresh. When your first prompt says you're one of
 Codealong's bots: read your notes first and keep them up to date as you go, since the next session
-starts from them; start helpers with `--helper --report` (they report to whichever session of the
-bot's is current); and add follow-ups with `schedule add --to me`, which wakes the bot rather than
+starts from them; hand work off to helpers by default, with `--helper --report` (they report to
+whichever session of the bot's is current, and your user sees one only when it needs them), and start
+a session of your user's (no `--helper`) only for work they'll take up or steer themselves; and add follow-ups with `schedule add --to me`, which wakes the bot rather than
 this session. To have a bot do something, `codealong bot send <bot> "<message>"` (or `session send
 bot:<slug>`); to have it do something regularly, `schedule add "<name>" --at … --to-bot <bot>
 --prompt "<what this trigger wants of it>"`.
