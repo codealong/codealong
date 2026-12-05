@@ -452,6 +452,13 @@ export const queuedState = (harness: Harness | null) => `Queued until ${heldUnti
 /** A queued message's key among the prompts. */
 export const queuedKey = (m: QueuedMessage) => `queued:${m.id}`;
 
+/** Another session's message its session holds, as the conversation shows it once it goes in
+ *  (engine send.rs `mark_queued`); null for one of yours. */
+export function heldFromAgent(m: QueuedMessage): TranscriptItem | null {
+  if (m.said == null) return null;
+  return { at: m.at, kind: 'peer', text: m.said, from: m.from, fromKey: m.fromKey, fromSide: m.fromSide, fyi: m.fyi, failed: false, cursor: 0, n: 0 };
+}
+
 /** Why a held message can't be edited here: its words can't be had (`heldWords`), or the box below
  *  is a side conversation's, which they'd only reach once it's put away. */
 export const uneditable = (words: string | null, aside: boolean) => (words == null ? 'Edit it where it was written: it has a paste or an image Codealong can’t bring back' : aside ? 'Edit once the side conversation is put away: the box below is its' : null);

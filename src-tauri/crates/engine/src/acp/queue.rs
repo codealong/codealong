@@ -126,11 +126,11 @@ pub(super) struct HeldPrompt {
 
 impl HeldPrompt {
     pub(super) fn into_wire(self) -> QueuedMessage {
-        QueuedMessage { id: self.id, at: self.at, text: self.text }
+        QueuedMessage::new(self.id, self.at, self.text)
     }
 
     pub(super) fn to_wire(&self) -> QueuedMessage {
-        QueuedMessage { id: self.id.clone(), at: self.at, text: self.text.clone() }
+        QueuedMessage::new(self.id.clone(), self.at, self.text.clone())
     }
 }
 
@@ -1345,13 +1345,13 @@ pub(super) fn return_on_error(h: &mut Hosted) -> bool {
 /// references for display and reply-box restoration.
 pub(super) fn shown(list: &[QueuedMessage]) -> Vec<QueuedMessage> {
     list.iter()
-        .map(|m| QueuedMessage { id: m.id.clone(), at: m.at, text: crate::attachments::shorten(&m.text) })
+        .map(|m| QueuedMessage::new(m.id.clone(), m.at, crate::attachments::shorten(&m.text)))
         .collect()
 }
 
 /// Projects `h.queue` and `h.returned` onto `s` for the board.
 pub(super) fn overlay(h: &Hosted, s: &mut Session) {
-    s.queued = h.queue.iter().map(|m| QueuedMessage { id: m.id.clone(), at: m.at, text: crate::attachments::shorten(&m.text) }).collect();
+    s.queued = h.queue.iter().map(|m| QueuedMessage::new(m.id.clone(), m.at, crate::attachments::shorten(&m.text))).collect();
     s.queued_at = h.queue.iter().map(|m| m.at).max();
     s.returned_queued = shown(&h.returned);
 }

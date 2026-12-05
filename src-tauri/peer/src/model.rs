@@ -1087,6 +1087,31 @@ pub struct QueuedMessage {
     pub at: i64,
     /// What it says, each image in it as `[Image #n]`.
     pub text: String,
+    /// Another session's message (`codealong session send`): what its agent wrote, without the
+    /// byline it starts with for the session that gets it, which a window shows as that agent's
+    /// message rather than as yours. None for anything else, and from Macs before 2026-12-04.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+    /// Who sent it, as `api::Item::from` says for one in the conversation, where `said` is set
+    /// and its byline names a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The sending session's key, as `api::Item::from_key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_key: Option<String>,
+    /// The side conversation that sent it, as `api::Item::from_side`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_side: Option<String>,
+    /// Sent as an FYI, as `api::Item::fyi`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fyi: bool,
+}
+
+impl QueuedMessage {
+    /// One its harness holds, saying only what it says.
+    pub fn new(id: impl Into<String>, at: i64, text: impl Into<String>) -> QueuedMessage {
+        QueuedMessage { id: id.into(), at, text: text.into(), said: None, from: None, from_key: None, from_side: None, fyi: false }
+    }
 }
 
 /// The usage limit a session's last turn ended on, as its harness recorded it.

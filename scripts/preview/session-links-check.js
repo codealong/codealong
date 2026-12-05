@@ -103,8 +103,9 @@
       check('one that names no session is its words', gone.textContent === 'An old one is gone, and so is ' + GONE + '.' && !gone.querySelector('a'), gone.textContent);
       var h = heads();
       var from = h[0] && h[0].querySelector('a.ca-sesslink');
-      check('a message from another session names its sender as a link to it', h.length === 2 && h[0].textContent === 'From “' + other.title + '”' && !!from && from.getAttribute('href') === 'codealong://session/' + other.key, h.map(function (x) { return x.textContent; }).join(' | '));
-      check('and one from a session the board doesn’t list by its name', h[1] && h[1].textContent === 'From “A session long gone”' && !h[1].querySelector('a'), h[1] && h[1].textContent);
+      var gonesName = h[1] && h[1].querySelector('.ca-msgcard-named');
+      check('a message from another session names its sender as a link to it', h.length === 2 && !!from && from.textContent === other.title && from.getAttribute('href') === 'codealong://session/' + other.key, h.map(function (x) { return x.textContent; }).join(' | '));
+      check('and one from a session the board doesn’t list by its name', !!gonesName && gonesName.textContent === 'A session long gone' && !h[1].querySelector('a'), h[1] && h[1].textContent);
       hover(s[0]);
       check('no card at once', !card());
       return until(card, 3000);

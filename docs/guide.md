@@ -817,14 +817,17 @@ in a bubble, so a block of commands in a reply doesn't read as a prompt of yours
 fence names its language (```` ```ts ````, ```` ```rust ````, ```` ```bash ````) is in that language's
 colors, as a PR's files are, once the agent has finished writing it; one with no language, or
 longer than 10,000 characters, stays plain.
-Another session's message (an agent's, sent with `codealong session send`) is a card, as
-Codealong's own messages are: a line saying who it's from, the sender a link to its session (or to
-the side conversation it came from), and
-when, with the message whole under it, in any harness: one Claude Code took on its cross-session
-socket, and one typed into a session of another harness, without the line saying whose it is. A
-file or an image sent with it shows as in a prompt of yours, a chip or the image in place. A long
-one shows its first ten lines, fading out, until the button at the end of its line, or a click on
-the line, opens it (and closes it again), and shows whole while ⌘F finds something in it. A device whose build is from before gets the note
+Another session's message (an agent's, sent with `codealong session send`) is a card on one line, as
+Codealong's own messages are: who it's from, a link to its session (or to the side conversation it
+came from), FYI where it was sent with `--fyi` (it waits on no answer), as much of the message as
+fits, and when, in any harness: one Claude Code took on its cross-session socket, and one typed into
+a session of another harness, without the lines saying whose it is and how to answer, which are
+written for its agent. The button at the end of its line, or a click on the line, opens it to the
+whole message (and closes it again), as does ⌘F finding something in it; one whose line says all it
+does has nothing to open. A file or an image sent with it shows as in a prompt of yours, a chip or
+the image in place. One its session still holds shows the same way at the end of the conversation,
+saying Queued where it would say when, with Send now and Remove but not Edit: its words are its
+agent's. A device whose build is from before gets the note
 it showed, the message's first line under who it's from; so does the phone, as a note. An artifact Claude Code published shows under its call as its title, a link that opens it,
 with what the call did (Published · version 3), and stays out of a fold; web links in a tool's
 output open too. A right-click on a web link anywhere in a conversation (a reply's, a tool's output,

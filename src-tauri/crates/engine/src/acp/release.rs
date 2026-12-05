@@ -1016,7 +1016,7 @@ mod tests {
         // Case 2: stopped session holds unacknowledged returned prompts before any composer opens.
         let r_key = key_of(Harness::Claude, account, "s-returned");
         let mut r_ret = Remembered::new(Harness::Claude, account.into(), "s-returned".into(), work_s.clone());
-        let ret_msg = crate::model::QueuedMessage { id: "acp-q-2".into(), at: 1002, text: "Save before moving".into() };
+        let ret_msg = crate::model::QueuedMessage::new("acp-q-2", 1002, "Save before moving");
         r_ret.returned.push(ret_msg.clone());
         super::super::remember_in(&hosted_path, r_ret).unwrap();
         state().sessions.insert(

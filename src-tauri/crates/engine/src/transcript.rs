@@ -112,6 +112,10 @@ pub struct Item {
     /// `sender_side_of`): a window links the sender to that side conversation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from_side: Option<String>,
+    /// A `peer` message sent as an FYI, where its byline says so (send.rs `is_fyi`): a window
+    /// marks it as one that waits on no answer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fyi: bool,
     /// What a `codealong` message comes to in a line (glance.rs), for its card, which a click
     /// opens to the whole of it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -282,6 +286,7 @@ fn shown_in(mut page: Page, images: &Path, files: &Path) -> Page {
             let from = crate::send::sender_of(&it.text).map(String::from);
             let from_key = crate::send::sender_key_of(&it.text).map(String::from);
             let from_side = crate::send::sender_side_of(&it.text).map(String::from);
+            it.fyi = crate::send::is_fyi(&it.text);
             it.text = attachments::written_in(said, images, files);
             it.from = from;
             it.from_key = from_key;
@@ -445,7 +450,7 @@ fn items_of(line: &[u8], parse: Parse, cursor: u64) -> Vec<Item> {
 }
 
 pub fn item(at: i64, kind: &'static str, text: impl Into<String>) -> Item {
-    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, glance: None, id: None, input: None, output: None, failed: false, shell: false, cwd: None, withdrawn: false, stop: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), cursor: 0, n: 0 }
+    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, failed: false, shell: false, cwd: None, withdrawn: false, stop: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), cursor: 0, n: 0 }
 }
 
 /// A file a call names (`Item::file`), as a full path: one named from the folder the call worked
@@ -559,6 +564,12 @@ mod tests {
         assert_eq!(said, [("peer", "Which test fails?\n\nThe parser's, I think.", Some("Review the parser")), ("peer", "Reap the Chrome helpers.", Some("Side conversation")), ("you", "Thanks, merge it.", None)]);
         // With the sender's key or side id, for a window to name it as a link.
         assert_eq!(shown.items.iter().map(|i| i.from_key.as_deref()).collect::<Vec<_>>(), [Some("claude:claude2:k"), None, None]);
+        // None of them was sent as an FYI; one that was says so.
+        assert!(shown.items.iter().all(|i| !i.fyi));
+        let fyi = byline.replace("sent with `codealong session send`; it isn't from your user.", "sent with `codealong session send --fyi`; it isn't from your user. This is an FYI; do not reply unless something is blocked.");
+        let page = Page { items: vec![item(4, "you", format!("{fyi}\n\nI'm on BotDialog.tsx."))], before: None, after: 0 };
+        let fyis = shown_in(page, &dir.join("images"), &dir.join("files"));
+        assert_eq!((fyis.items[0].kind, fyis.items[0].text.as_str(), fyis.items[0].fyi), ("peer", "I'm on BotDialog.tsx.", true));
         assert_eq!(shown.items.iter().map(|i| i.from_side.as_deref()).collect::<Vec<_>>(), [None, Some("1790199940000-1"), None]);
     }
     use std::path::PathBuf;
@@ -566,7 +577,7 @@ mod tests {
     /// A page goes to other devices as it is; the phone app reads it with codealong-peer's `Page`.
     #[test]
     fn pages_read_back_on_other_devices() {
-        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), output: output.map(String::from), failed: kind == "result", shell: false, cwd: None, withdrawn: false, stop: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), cursor: 40, n: 2 };
+        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), output: output.map(String::from), failed: kind == "result", shell: false, cwd: None, withdrawn: false, stop: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), cursor: 40, n: 2 };
         let page = Page { items: vec![Item { withdrawn: true, ..item("you", None, None) }, item("agent", None, None), item("tool", Some("t1"), None), item("result", Some("t1"), Some("ok")), item("note", None, None), Item { from: Some("Review the parser".into()), ..item("peer", None, None) }], before: Some(12), after: 900 };
         let theirs: codealong_peer::api::Page = serde_json::from_value(serde_json::to_value(&page).unwrap()).unwrap();
         assert_eq!((theirs.before, theirs.after, theirs.items.len()), (Some(12), 900, 6));
@@ -1015,6 +1026,7 @@ mod tests {
             from: Some("Other".into()),
             from_key: Some("claude:a:other".into()),
             from_side: Some("side-1".into()),
+            fyi: true,
             glance: Some(crate::glance::line(crate::glance::About::CarryOn, "Looks good")),
             id: Some("call-1".into()),
             input: Some("cargo test".into()),

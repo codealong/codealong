@@ -61,3 +61,16 @@
   padding-left: 0;
   border-left: 0;
 }
+/* Another session's message on its line (PeerCard): its sender, FYI where it was sent as one, and
+   as much of it as fits, quieter; once it's open, the whole message under it says it instead. */
+.ca-msgcard-fyi {
+  margin-left: var(--space-2);
+  vertical-align: middle;
+}
+.ca-msgcard-said {
+  margin-left: var(--space-2);
+  color: var(--ink-3);
+}
+.ca-msgcard.is-open .ca-msgcard-said {
+  display: none;
+}

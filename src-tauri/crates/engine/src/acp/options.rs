@@ -4949,7 +4949,7 @@ done
 
         // Disk still has a stale transient `returned` draft for an already-delivered prompt.
         let mut r = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
-        let stale_draft = crate::model::QueuedMessage { id: "delivered-1".into(), at: 1500, text: "Already delivered prompt".into() };
+        let stale_draft = crate::model::QueuedMessage::new("delivered-1", 1500, "Already delivered prompt");
         r.returned = vec![stale_draft.clone()];
         remember_in(&hosted_path, r).unwrap();
 

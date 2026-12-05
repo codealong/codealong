@@ -251,4 +251,56 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
     act(() => root.unmount());
     host.remove();
   });
+
+  it('shows another session’s held message as its card on one line, queued, with Send now and Remove but no Edit', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Start work.')], before: null, after: 10 }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 10 }));
+    engine.answer('session_stream', () => ({ key: 'claude:claude:h2', text: '', tool: null }));
+    const byline = 'This message is from another agent, “Bot settings” (Claude Code on claude, session claude:claude:boss), sent with `codealong session send --fyi`; it isn’t from your user.';
+    const said = 'Heads-up: I’m on `BotDialog.tsx`.\n\n- The face row loses its labels.';
+    const working = session({
+      key: 'claude:claude:h2',
+      harness: 'claude',
+      account: 'claude',
+      status: 'working',
+      hosted: true,
+      steerable: true,
+      queuedAt: 1_700_000_400_000,
+      queued: [
+        { id: 'acp-q-7', at: 1_700_000_400_000, text: `${byline}\n\n${said}`, said, from: 'Bot settings', fromKey: 'claude:claude:boss', fyi: true },
+        { id: 'acp-q-8', at: 1_700_000_400_001, text: 'Use the dropdown instead.' },
+      ],
+    });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => {
+      root.render(createElement(SessionThread, { session: working, now: 1_700_000_500_000, onOpen: () => {}, fallback: null, answeredBelow: true }));
+    });
+    for (let i = 0; i < 6; i++) await settle();
+
+    // Not a bubble of yours, nor its byline anywhere.
+    expect(host.querySelector('[data-prompt="queued:acp-q-7"]')).toBeNull();
+    expect(host.textContent).not.toContain('This message is from another agent');
+    const card = host.querySelector('.ca-msgcard');
+    expect(card?.querySelector('.ca-msgcard-named, .ca-sesslink')?.textContent).toBe('Bot settings');
+    expect(card?.querySelector('.ca-msgcard-fyi')?.textContent).toBe('FYI');
+    expect(card?.querySelector('.ca-msgcard-said')?.textContent).toBe('Heads-up: I’m on BotDialog.tsx. - The face row loses its labels.');
+    // Closed, the whole of it waits under its line; a click on the line opens it.
+    expect(card?.querySelector<HTMLElement>('.ca-msgcard-body')?.hidden).toBe(true);
+    const state = card?.querySelector<HTMLElement>('.ca-msgcard-head > .ca-meta');
+    expect(state?.textContent).toBe('Queued');
+    expect(state?.title).toBe('Queued until this turn ends');
+    expect(card?.querySelector('.ca-thread-sendnow')).not.toBeNull();
+    expect(card?.querySelector('.ca-thread-unqueue')).not.toBeNull();
+    expect(card?.querySelector('.ca-thread-editheld')).toBeNull();
+    act(() => card?.querySelector<HTMLElement>('.ca-msgcard-head')?.click());
+    expect(card?.querySelector<HTMLElement>('.ca-msgcard-body')?.hidden).toBe(false);
+    expect(card?.querySelector('.ca-msgcard-body')?.textContent).toContain('The face row loses its labels.');
+    // Yours after it is still yours, with Edit.
+    const yours = host.querySelector('.ca-thread-said.is-ahead[data-prompt="queued:acp-q-8"]');
+    expect(yours?.querySelector('.ca-thread-editheld')).not.toBeNull();
+
+    act(() => root.unmount());
+    host.remove();
+  });
 });

@@ -243,7 +243,7 @@ mod tests {
     }
 
     fn held(texts: &[&str]) -> Fake {
-        let held = texts.iter().enumerate().map(|(i, t)| QueuedMessage { id: format!("q{i}"), at: i as i64, text: t.to_string() }).collect();
+        let held = texts.iter().enumerate().map(|(i, t)| QueuedMessage::new(format!("q{i}"), i as i64, t.to_string())).collect();
         Fake { held, cleared: false, taken: false, back: Vec::new(), pressed: 0, typed: Vec::new(), fails_at: None, unsure_at: None, older: Vec::new() }
     }
 
@@ -273,7 +273,7 @@ mod tests {
             }
             self.typed.push(text.to_string());
             let n = self.held.len();
-            self.held.push(QueuedMessage { id: format!("new{n}"), at: 9, text: text.to_string() });
+            self.held.push(QueuedMessage::new(format!("new{n}"), 9, text.to_string()));
             Ok(())
         }
         fn held_as(&self, text: &str, _: i64) -> Option<String> {

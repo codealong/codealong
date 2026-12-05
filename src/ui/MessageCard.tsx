@@ -1,11 +1,14 @@
 // A message in a session's conversation that's neither yours nor its agent's (SessionThread.tsx):
 // one Codealong sent by itself, or another session's (its side conversation's among them). Each is
 // a quiet card, a line at its head saying what it is and who it's from, the sender a link, and
-// when, then the message:
-// - Codealong's is its line alone, what the message comes to in a few words (glance.rs, from the
-//   engine), the PR and each helper it names a link, until a click opens it to the whole message,
-//   which is written for the agent: session keys, commands to run, what not to do.
-// - Another session's shows its first lines under its line, a long one cut until it's opened.
+// when (or, while its session holds it, that it's queued), until a click opens it to the whole
+// message:
+// - Codealong's line is what the message comes to in a few words (glance.rs, from the engine),
+//   the PR and each helper it names a link; the whole is written for the agent: session keys,
+//   commands to run, what not to do.
+// - Another session's is its sender, FYI where it was sent as one, and as much of the message as
+//   fits, as it reads laid out (asked 2026-12-04). One that says all it does on that line has
+//   nothing to open.
 // While ⌘F finds something in the whole message it shows open, so the find can show it. Whether
 // it does goes by the words the message shows as the find reads them (ThreadFind.tsx `wordsIn`),
 // drawn since the card's first render (hidden or cut) and read in the render that brings the
@@ -24,34 +27,38 @@ import { SessionLink } from './SessionLink';
 import { wordsIn } from './ThreadFind';
 import { FindContext } from './WindowFind';
 
-/** What a card shows closed: its line alone (Codealong's), or the message's first lines too. */
+/** What a card shows closed: its line alone, or the message's first lines too (Codealong's, from
+ *  an engine that gave it no line). */
 type Closed = 'line' | 'start';
 
-/** The card: `title` after `icon` at its head, then when (`at`), then the button that opens it
- *  where there's more to show; `children`, the whole message as the conversation draws it, under
- *  it. A right-click on its line is one on the message: its menu (Copy message), but on a link,
- *  which has its own. */
-function MessageCard({ item, at, now, icon, says: iconSays, title, closed, children }: { item: TranscriptItem; at: number; now: number; icon: string; says: string; title: ReactNode; closed: Closed; children: ReactNode }) {
+/** The card: `title` after `icon` at its head, then when (`at`) or `side` in its place, then the
+ *  button that opens it where there's more to show; `children`, the whole message as the
+ *  conversation draws it, under it. A `whole` line says all the message does, so it opens only
+ *  where the card's width cuts it. A right-click on its line is one on the message: its menu (Copy
+ *  message), but on a link, which has its own. */
+function MessageCard({ item, at, now, icon, says: iconSays, title, closed, whole = false, side, children }: { item: TranscriptItem; at: number; now: number; icon: string; says: string; title: ReactNode; closed: Closed; whole?: boolean; side?: ReactNode; children: ReactNode }) {
   const [opened, setOpened] = useState(false);
   const finding = useContext(FindContext);
   // Its first render, with nothing drawn yet, goes by its text.
   const body = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLSpanElement>(null);
   const found = !!finding && says(finding, body.current ? wordsIn(body.current).text : shownText(item));
   const open = opened || found;
-  // Whether there's more than its first lines, measured while it's cut, as the panel's width lays
-  // it out: its width, and its text's height as images in it come in.
+  // Whether there's more than it shows closed, measured while it's closed, as the panel's width
+  // lays it out: first lines whose text is taller (as images in it come in), or a whole line
+  // wider.
   const [long, setLong] = useState(false);
   useLayoutEffect(() => {
-    const el = body.current;
-    if (closed !== 'start' || !el || open) return;
-    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    const el = closed === 'start' ? body.current : whole ? line.current : null;
+    if (!el || open) return;
+    const measure = closed === 'start' ? () => setLong(el.scrollHeight > el.clientHeight + 1) : () => setLong(el.scrollWidth > el.clientWidth + 1);
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(el);
-    if (el.firstElementChild) watch.observe(el.firstElementChild);
+    if (closed === 'start' && el.firstElementChild) watch.observe(el.firstElementChild);
     return () => watch.disconnect();
-  }, [closed, open, item.text]);
-  const opens = closed === 'line' || long;
+  }, [closed, whole, open, item.text]);
+  const opens = closed === 'line' ? !whole || long : long;
   const cut = closed === 'start' && !open;
   // A click anywhere on the line opens it, but on its links, which go where they say, and while
   // the find holds it open, which a click would leave open once the find closes.
@@ -72,12 +79,15 @@ function MessageCard({ item, at, now, icon, says: iconSays, title, closed, child
         <span className="ca-msgcard-icon" title={iconSays} role="img" aria-label={iconSays}>
           <Icon name={icon} size={13} />
         </span>
-        <span className="ca-msgcard-title">{title}</span>
-        {at > 0 && (
-          <span className="ca-meta" title={absolute(at)}>
-            {ago(at, now)}
-          </span>
-        )}
+        <span ref={line} className="ca-msgcard-title">
+          {title}
+        </span>
+        {side ??
+          (at > 0 && (
+            <span className="ca-meta" title={absolute(at)}>
+              {ago(at, now)}
+            </span>
+          ))}
         {/* While the find is in it, it stays open: closing it would hide what the find shows. */}
         {opens && (
           <Button
@@ -214,49 +224,71 @@ function GlanceLine({ glance: g }: { glance: Glance }) {
   );
 }
 
-/** Another session's message (its side conversation's among them): who it's from, then its
- *  first lines, a long one cut until it's opened. */
-export function PeerCard({ item, at, now, sessionKey, children }: { item: TranscriptItem; at: number; now: number; sessionKey?: string; children: ReactNode }) {
+/** Another session's message (its side conversation's among them), on one line: who it's from,
+ *  FYI where it was sent as one, and as much of it as fits; `side` in place of when, for one its
+ *  session still holds. */
+export function PeerCard({ item, at, now, sessionKey, side, children }: { item: TranscriptItem; at: number; now: number; sessionKey?: string; side?: ReactNode; children: ReactNode }) {
+  const said = peerLine(item.text);
+  const title = (
+    <>
+      <PeerLabel item={item} sessionKey={sessionKey} at={at} />
+      {item.fyi && (
+        <span className="ca-tag ca-msgcard-fyi" title="Sent as an FYI: it doesn’t wait on an answer">
+          FYI
+        </span>
+      )}
+      <span className="ca-msgcard-said">{said}</span>
+    </>
+  );
   return (
-    <MessageCard item={item} at={at} now={now} icon="message-circle" says="Another session sent this" title={<PeerLabel item={item} sessionKey={sessionKey} at={at} />} closed="start">
+    <MessageCard item={item} at={at} now={now} icon="message-circle" says="Another session sent this" title={title} closed="line" whole={said === item.text.trim()} side={side}>
       {children}
     </MessageCard>
   );
 }
+
+/** Another session's message on a line, as it reads laid out (threadFind.ts `plainOf`): its marks
+ *  and its links' targets left out, its lines run together, and no longer than a line could show. */
+export function peerLine(text: string): string {
+  const line = shownText({ kind: 'peer', text, at: 0, failed: false, cursor: 0, n: 0 })
+    .replace(/\s+/g, ' ')
+    .trim();
+  return line.length > LINE_MAX ? `${line.slice(0, LINE_MAX - 1)}…` : line;
+}
+
+/** Longer than any card's line shows. */
+const LINE_MAX = 400;
 
 /** Who another session's message is from, as its card says. */
 export function peerLabel(it: TranscriptItem): string {
   return it.from ? `From “${it.from}”` : 'From another session';
 }
 
-/** Who another session's message is from, the sender a link to its session where the message said
- *  which one sent it (SessionLink.tsx), or to the session's side conversation where it came from
- *  one (side.ts). One this window doesn't list is its name, as before. */
+/** Who another session's message is from, by the name it goes by: a link to its session where the
+ *  message said which one sent it (SessionLink.tsx), or to the session's side conversation where it
+ *  came from one (side.ts). One this window doesn't list is its name, as before. */
 function PeerLabel({ item, sessionKey, at }: { item: TranscriptItem; sessionKey?: string; at: number }) {
+  const name = <span className="ca-msgcard-named">{item.from || 'Another session'}</span>;
   if (item.fromKey) {
-    const name = item.from ? `“${item.from}”` : 'another session';
     return (
-      <>
-        From{' '}
-        <SessionLink name={item.fromKey} unknown={name}>
-          {name}
-        </SessionLink>
-      </>
+      <SessionLink name={item.fromKey} unknown={name}>
+        {item.from || 'Another session'}
+      </SessionLink>
     );
   }
   if (sessionKey && (item.fromSide || item.from === 'Side conversation')) {
-    return <SidePeerLabel sessionKey={sessionKey} item={item} at={at} />;
+    return <SidePeerLabel sessionKey={sessionKey} item={item} at={at} name={name} />;
   }
-  return <>{peerLabel(item)}</>;
+  return name;
 }
 
-/** Links `From “Side conversation”` to the side conversation it came from (or the session's side
- *  conversations list for older messages without an id when more than one could match). */
-function SidePeerLabel({ sessionKey, item, at }: { sessionKey: string; item: TranscriptItem; at: number }) {
+/** Links `Side conversation` to the side conversation it came from (or the session's side
+ *  conversations list for older messages without an id when more than one could match); `name`
+ *  where it's neither. */
+function SidePeerLabel({ sessionKey, item, at, name }: { sessionKey: string; item: TranscriptItem; at: number; name: ReactNode }) {
   const { open, kept } = useKnownSides(sessionKey);
   const target = sideForMessage(open, kept, item.fromSide ?? undefined, at);
-  if (!target) return <>{peerLabel(item)}</>;
-  const name = item.from ? `“${item.from}”` : 'Side conversation';
+  if (!target) return name;
   const title =
     target.kind === 'side'
       ? target.question
@@ -264,20 +296,17 @@ function SidePeerLabel({ sessionKey, item, at }: { sessionKey: string; item: Tra
         : 'Click to show this side conversation above the box.'
       : 'Click to show this session’s side conversations above the box.';
   return (
-    <>
-      From{' '}
-      <button
-        type="button"
-        className="ca-sidelink"
-        title={title}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (target.kind === 'side') showSide(sessionKey, target);
-          else showSides(sessionKey, { kind: 'list' });
-        }}
-      >
-        {name}
-      </button>
-    </>
+    <button
+      type="button"
+      className="ca-sidelink"
+      title={title}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (target.kind === 'side') showSide(sessionKey, target);
+        else showSides(sessionKey, { kind: 'list' });
+      }}
+    >
+      {item.from || 'Side conversation'}
+    </button>
   );
 }

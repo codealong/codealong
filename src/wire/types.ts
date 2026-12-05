@@ -4449,7 +4449,30 @@ at: number,
 /**
  * What it says, each image in it as `[Image #n]`.
  */
-text: string, };
+text: string, 
+/**
+ * Another session's message (`codealong session send`): what its agent wrote, without the
+ * byline it starts with for the session that gets it, which a window shows as that agent's
+ * message rather than as yours. None for anything else, and from Macs before 2026-12-04.
+ */
+said?: string | null, 
+/**
+ * Who sent it, as `api::Item::from` says for one in the conversation, where `said` is set
+ * and its byline names a session.
+ */
+from?: string | null, 
+/**
+ * The sending session's key, as `api::Item::from_key`.
+ */
+fromKey?: string | null, 
+/**
+ * The side conversation that sent it, as `api::Item::from_side`.
+ */
+fromSide?: string | null, 
+/**
+ * Sent as an FYI, as `api::Item::fyi`.
+ */
+fyi?: boolean, };
 
 export type Raised = { 
 /**
@@ -7202,6 +7225,11 @@ fromKey?: string | null,
  * its byline gave it: a window links the sender to that side conversation.
  */
 fromSide?: string | null, 
+/**
+ * A `peer` message its sender sent as an FYI (`codealong session send --fyi`), which waits
+ * on no answer: a window marks it so. Macs before 2026-12-04 sent none.
+ */
+fyi?: boolean, 
 /**
  * What a `codealong` message comes to in a line (`glance`), for its card, which opens to the
  * whole of it. Macs before 2026-11-18 sent none, and one doesn't come with every message.

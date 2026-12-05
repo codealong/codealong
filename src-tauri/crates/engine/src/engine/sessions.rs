@@ -489,6 +489,8 @@ impl Engine {
             crate::terminal::overlay(s);
             crate::agentmove::overlay(s);
             crate::outbox::overlay(s);
+            // Another session's message it holds says whose it is, as the conversation will.
+            s.queued.iter_mut().for_each(crate::send::mark_queued);
         }
         out
     }
