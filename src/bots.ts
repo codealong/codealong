@@ -10,7 +10,7 @@ import { botOp } from './api';
 import type { MenuAction, MenuSpec } from './contextMenu';
 import { resetsPhrase } from './format';
 import { errorText, type Report } from './report';
-import type { Bot, BotItem, BotOp, Lane, ScheduleItem, SchedulePastSession, Session, StartPlace } from './types';
+import type { Bot, BotItem, BotOp, Lane, RoutingGroup, ScheduleItem, SchedulePastSession, Session, StartPlace } from './types';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
 
@@ -199,8 +199,8 @@ export function picksSaved(p: BoxPicks, at: number | null): BoxPicks {
 
 /** An account picked in a bot's box, with the place its sessions run in: the one it has while
  *  the account can start sessions there, or out of sight (null) when it can't (`botPlaces`). */
-export function placeFor(account: string, place: StartPlace | null, accounts: Parameters<typeof botPlaces>[1]): StartPlace | null {
-  return place && botPlaces({ account, place: null }, accounts).some((p) => p.id === place) ? place : null;
+export function placeFor(account: string, place: StartPlace | null, accounts: readonly PlacesOf[], routing: Routing = NO_ROUTING): StartPlace | null {
+  return place && botPlaces({ account, place: null }, accounts, routing).some((p) => p.id === place) ? place : null;
 }
 
 /** Changes a bot's settings from its box: where its sessions run and on what, saying so. What
@@ -218,13 +218,30 @@ export function setBot(bot: Bot, said: string, report: Report): Promise<number |
   );
 }
 
+/** An account as a bot's place menu reads it: its name and where it starts sessions. */
+type PlacesOf = { name: string; places: { place: StartPlace; label: string }[] };
+
+/** This Mac's routing groups, and the one Auto goes through (`[routing] auto`, empty for none). */
+export type Routing = { groups: readonly RoutingGroup[]; auto: string };
+const NO_ROUTING: Routing = { groups: [], auto: '' };
+
+/** The accounts a bot's sessions may start on, as a start picks one (start.rs `resolve_group`):
+ *  its account; a routing group's members, or every account for a group that names none; on
+ *  Auto (''), those of the group Auto goes through, or every account. */
+function botAccounts(account: string, accounts: readonly PlacesOf[], routing: Routing): readonly PlacesOf[] {
+  const own = accounts.find((a) => a.name === account);
+  if (own) return [own];
+  const group = routing.groups.find((g) => g.name === (account || routing.auto));
+  const names = group?.members.map((m) => m.account.trim()) ?? [];
+  return names.length === 0 ? accounts : accounts.filter((a) => names.includes(a.name));
+}
+
 /** The places a bot's sessions may run in, as its box offers them: out of sight (none picked),
- *  then where its account starts sessions, or for Auto or a routing group, any of the accounts
- *  (each start picks one that can); with the place it has, named as its account names it, kept
- *  where it isn't among them. */
-export function botPlaces(b: Pick<BotItem, 'account' | 'place'>, accounts: readonly { name: string; places: { place: StartPlace; label: string }[] }[]): { id: StartPlace | ''; label: string }[] {
-  const own = accounts.find((a) => a.name === b.account);
-  const offered = (own ? [own] : accounts).flatMap((a) => a.places);
+ *  then where its account starts sessions, or for Auto or a routing group, any of the accounts it
+ *  starts on (each start picks one that can, `botAccounts`); with the place it has, named as its
+ *  account names it, kept where it isn't among them. */
+export function botPlaces(b: Pick<BotItem, 'account' | 'place'>, accounts: readonly PlacesOf[], routing: Routing = NO_ROUTING): { id: StartPlace | ''; label: string }[] {
+  const offered = botAccounts(b.account, accounts, routing).flatMap((a) => a.places);
   const places: { id: StartPlace | ''; label: string }[] = [{ id: '', label: 'Out of sight' }];
   for (const p of offered) if (!places.some((x) => x.id === p.place)) places.push({ id: p.place, label: p.label });
   if (b.place && !places.some((x) => x.id === b.place)) places.push({ id: b.place, label: accounts.flatMap((a) => a.places).find((p) => p.place === b.place)?.label ?? b.place });
