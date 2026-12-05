@@ -38,9 +38,6 @@ export const HANDS: Series[] = [
   { id: '', label: 'Not known', color: 'var(--line-strong)', about: 'Its record doesn’t say' },
 ];
 
-/** Who something that came in was from, as its record says: the session's own doing apart. */
-export const SOURCES: Series[] = [HANDS[0], HANDS[1], HANDS[2], { id: 'itself', label: 'The session itself', color: 'var(--chart-4)', about: 'A background task reporting back, or a wakeup it set' }];
-
 /** How a session began (began.rs `Began::word`), each led by who began it in the words of a
  *  turn's: you, Delegated, Automation (the command's `began_words` says the same). */
 export const BEGAN: Series[] = [
