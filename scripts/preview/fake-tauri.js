@@ -1099,6 +1099,14 @@ window.__TAURI_INTERNALS__ = {
     }
     // The emoji picked for a bot's name (emblems.rs `suggest_for_bot`), likeliest first.
     // `window.__BOT_EMOJI_DELAY__` (ms) holds the answer back, as a decision model takes its time.
+    // A bot's face drawn now (calls.rs `draw_bot_face`): one of the pictures PREVIEW_EMBLEMS=drawn
+    // keeps, a different one each time, after `__BOT_DRAW_DELAY__`.
+    if (cmd === 'draw_bot_face') {
+      window.__BOT_DRAWN__ = (window.__BOT_DRAWN__ || 0) + 1;
+      var drawnPics = ['moon.png', 'spool.png', 'tree.png'];
+      var drawnPic = drawnPics[(window.__BOT_DRAWN__ - 1) % drawnPics.length];
+      return new Promise(function (done) { setTimeout(function () { done({ picture: drawnPic, name: drawnPic.replace('.png', '') }); }, window.__BOT_DRAW_DELAY__ || 0); });
+    }
     if (cmd === 'bot_emoji') return new Promise(function (done) { setTimeout(function () { done(['🛡️', '🔐', '🚨', '🧯', '🔒', '🕵️', '🗝️', '🚧', '🧱', '👮', '🦺', '🔍', '📋', '⚖️', '🧭', '🐛']); }, window.__BOT_EMOJI_DELAY__ || 0); });
     if (cmd === 'read_markdown') {
       var mdPath = String((args || {}).path || '');

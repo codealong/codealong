@@ -2,7 +2,9 @@
 // emblems.rs `Store::of_bot`, `suggest_for_bot`): a bot whose face is drawn shows its picture beside
 // its session's title; its session's bot chip opens its settings, which don't say what a bot is (a
 // new bot's do) nor label their fields (tooltips do), and whose face tile shows the picture
-// and opens a picker with Draw another, which asks for another once saved; a bot with an emoji
+// and opens a picker with Draw another, which draws one now (calls.rs `draw_bot_face`) from what
+// you ask for, as often as you like, the pictures side by side to pick one, which it's saved
+// wearing; a bot with an emoji
 // shows it on the tile, its picker shows the emoji picked for its name with its own first, and
 // Picture there has its face drawn instead; its schedules are paused under Woken by in Its work,
 // which a new bot hasn't; a new bot gets an emoji picked for its name as it's named, its picker
@@ -24,6 +26,8 @@
   var said = function () { return (picker() || {}).textContent || ''; };
   var kind = function (text) { return buttonOf(q('.ca-facepick-kind', picker()), text); };
   var grid = function () { return all('.ca-facepick-emoji', picker()).map(function (b) { return b.getAttribute('aria-label'); }); };
+  // The pictures drawn here and the one it has, by their files.
+  var pictures = function () { return all('.ca-facepick-pics img', picker()).map(function (i) { return i.getAttribute('src'); }); };
   var type = function (input, text) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -53,15 +57,31 @@
       check('drawn, as it says', /draws a robot/.test(said()) && kind('Picture').getAttribute('aria-checked') === 'true', said());
       var again = buttonOf(picker(), 'Draw another');
       check('it draws another', !!again && !again.disabled);
+      type(q('.ca-facepick-ask', picker()), 'a red shield with eyes');
       again.click();
-      return until(function () { var b = buttonOf(picker(), 'Another is drawn once you save'); return b && b.disabled; }, 3000, 'Draw another taken').then(function () {
-        buttonOf(dialog(), 'Save').click();
-        return until(function () { return saves().length === 1 && !dialog(); }, 5000, 'the bot saved');
-      });
+      return until(function () { return pictures().length === 2 && /moon\.png/.test(shows()); }, 5000, 'one drawn now, worn as it’s picked');
+    })
+    .then(function () {
+      check('drawn from what you asked for', sent('draw_bot_face').length === 1 && sent('draw_bot_face')[0].ask === 'a red shield with eyes' && sent('draw_bot_face')[0].bot.id === 'b-sec', JSON.stringify(sent('draw_bot_face')));
+      check('beside the one it has', /stamp\.png/.test(pictures()[1]), pictures().join(' '));
+      type(q('.ca-facepick-ask', picker()), '');
+      buttonOf(picker(), 'Draw another').click();
+      return until(function () { return pictures().length === 3; }, 5000, 'another drawn');
+    })
+    .then(function () {
+      check('drawn again with nothing asked', sent('draw_bot_face')[1].ask === null, JSON.stringify(sent('draw_bot_face')[1]));
+      // The first drawn, picked again.
+      q('.ca-facepick-pics [aria-label="Drawn: moon"]', picker()).click();
+      return until(function () { return /moon\.png/.test(shows()); }, 3000, 'the first picked again');
+    })
+    .then(function () {
+      buttonOf(dialog(), 'Save').click();
+      return until(function () { return saves().length === 1 && !dialog(); }, 5000, 'the bot saved');
     })
     .then(function () {
       var bot = saves()[0];
-      check('saved asking for another picture', bot.id === 'b-sec' && typeof bot.drawn === 'number' && Date.now() - bot.drawn < 60e3, JSON.stringify({ id: bot.id, drawn: bot.drawn }));
+      var face = sent('bot_op')[0].face;
+      check('saved wearing the one picked', bot.id === 'b-sec' && bot.drawn != null && !!face && face.picture === 'moon.png', JSON.stringify({ id: bot.id, drawn: bot.drawn, face: face }));
       rightClick(rowOf('bot:b-rel'));
       return wait(100);
     })

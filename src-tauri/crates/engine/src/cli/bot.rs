@@ -22,8 +22,13 @@ pub(super) enum BotCmd {
     Add(BotAddArgs),
     /// Change a bot in place: it keeps its id, its sessions and its notes. Only what's given changes; a yes-or-no option is turned off with `=no` (`--quiet=no`). Prints it.
     Edit(BotEditArgs),
-    /// Remove a bot. It's turned down while a schedule wakes the bot, naming each: remove those, or have them wake something else, first. Its session goes on as one of your user's, and its notes stay in its folder.
-    Remove { bot: String },
+    /// Remove a bot. It's turned down while a schedule wakes the bot, naming each: remove those, or have them wake something else, first, or give --with-schedules to remove them with it. Its session goes on as one of your user's, and its notes stay in its folder.
+    Remove {
+        bot: String,
+        /// Remove the schedules that wake it along with it.
+        #[arg(long)]
+        with_schedules: bool,
+    },
     /// Pause a bot: the schedules that wake it are skipped until it's resumed. Your user and other sessions can still write to it.
     Pause { bot: String },
     /// Resume a paused bot.
@@ -205,7 +210,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             }
             Op::Save { bot: b }
         }
-        BotCmd::Remove { bot } => Op::Remove { id: bot },
+        BotCmd::Remove { bot, with_schedules } => Op::Remove { id: bot, with_schedules },
         BotCmd::Pause { bot } => Op::Pause { id: bot, paused: true },
         BotCmd::Resume { bot } => Op::Pause { id: bot, paused: false },
         BotCmd::Fresh { bot } => Op::Fresh { id: bot },

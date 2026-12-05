@@ -3,17 +3,19 @@
 // picked for its name (emblems.rs `suggest_for_bot`: likeliest first, those your other bots wear
 // last) side by side to take one of, and a field for one of your own; or, where an account draws
 // (setup.ts `drawingAccount`), a picture of it that account draws (`Bot::drawn`, emblems.rs
-// `Store::of_bot`), with Draw another. A new bot gets the likeliest emoji as it's named.
+// `Store::of_bot`): drawn now, as often as you like and from what you ask for if you say (calls.rs
+// `draw_bot_face`), the pictures drawn side by side to pick one, which it wears once it's saved;
+// or, not drawn here, once it's saved. A new bot gets the likeliest emoji as it's named.
 
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { botEmoji, getConfig } from '../api';
+import { botEmoji, drawBotFace, getConfig } from '../api';
 import { draws, HARNESS_WORD } from '../harness';
 import { useLatest } from '../latest';
 import { errorText } from '../report';
 import { drawingAccount } from '../setup';
-import type { AccountCfg, Bot, BotItem, Emblem, Harness } from '../types';
+import type { AccountCfg, Bot, BotItem, DrawnFace, Emblem, Harness } from '../types';
 import { PickerBox } from './LabelPicker';
-import { cx, Icon, Seg, SessionEmblem } from './primitives';
+import { Button, cx, Icon, Seg, SessionEmblem } from './primitives';
 
 /** How long a name stands still before an emoji is picked for it. */
 const NAME_SETTLES_MS = 700;
@@ -57,6 +59,8 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
     );
   };
   const name = draft.name.trim();
+  const drawn = useDrawn(latest, setDraft);
+  const saved: Emblem | null = bot?.face?.picture ? bot.face : null;
   useEffect(() => {
     if (!picked || draft.drawn != null || !name || name === askedFor.current) return;
     // The picker may have asked for this name while it settled.
@@ -93,10 +97,45 @@ export function useBotFace(draft: Bot, setDraft: Dispatch<SetStateAction<Bot>>, 
     drawerWord: drawer ? (HARNESS_WORD[drawer.harness as Harness] ?? drawer.harness) : null,
     // One drawn already can go back to its emoji with none.
     canDraw: (drawer === undefined ? accounts.some((a) => draws(a.harness)) : !!drawer) || draft.drawn != null || bot?.drawn != null,
-    /** Its picture, while it's drawn and has one. */
-    picture: draft.drawn != null && bot?.face?.picture ? bot.face : null,
-    /** Asked to draw another, once it's saved. */
-    redrawn: draft.drawn != null && bot?.drawn != null && draft.drawn !== bot.drawn,
+    ...drawn,
+    /** Its picture, while it's drawn and has one: the one picked here, else the one it has. */
+    picture: draft.drawn == null ? null : drawn.chosen ? { picture: drawn.chosen.picture, name: drawn.chosen.name } : saved,
+    /** The picture it has, to go back to. */
+    saved,
+  };
+}
+
+/** The pictures drawn for it here (`draw_bot_face`), the latest first, and the one picked, which
+ *  it wears once it's saved; drawing one picks it, and makes its face a picture. */
+function useDrawn(latest: { current: Bot }, setDraft: Dispatch<SetStateAction<Bot>>) {
+  const [drawings, setDrawings] = useState<DrawnFace[]>([]);
+  const [chosen, setChosen] = useState<DrawnFace | null>(null);
+  const [drawing, setDrawing] = useState(false);
+  const [drawError, setDrawError] = useState<string | null>(null);
+  return {
+    drawings,
+    chosen,
+    drawing,
+    drawError,
+    /** Draws one now, from what you ask for, if anything. */
+    draw: (ask: string) => {
+      setDrawing(true);
+      setDrawError(null);
+      drawBotFace(latest.current, ask.trim() || null).then(
+        (f) => {
+          setDrawing(false);
+          setDrawings((l) => [f, ...l]);
+          setChosen(f);
+          setDraft((d) => ({ ...d, drawn: d.drawn ?? Date.now() }));
+        },
+        (e: unknown) => {
+          setDrawing(false);
+          setDrawError(`Couldn't draw it: ${errorText(e)}`);
+        },
+      );
+    },
+    /** Picks one drawn here, or none to go back to the one it has. */
+    pick: setChosen,
   };
 }
 
@@ -142,7 +181,7 @@ function FacePicker({ draft, setDraft, bot, face, onClose }: { draft: Bot; setDr
           onPick={(v) => setDraft((d) => ({ ...d, drawn: v === 'picture' ? (bot?.drawn ?? Date.now()) : null }))}
         />
       )}
-      {drawn ? <PicturePane draft={draft} setDraft={setDraft} face={face} /> : <EmojiPane draft={draft} face={face} onClose={onClose} />}
+      {drawn ? <PicturePane draft={draft} face={face} /> : <EmojiPane draft={draft} face={face} onClose={onClose} />}
     </PickerBox>
   );
 }
@@ -212,22 +251,59 @@ function EmojiPane({ draft, face, onClose }: { draft: Bot; face: BotFace; onClos
   );
 }
 
-/** Its picture, large, what draws it, and Draw another; what it wears until it's drawn. */
-function PicturePane({ draft, setDraft, face }: { draft: Bot; setDraft: Dispatch<SetStateAction<Bot>>; face: BotFace }) {
+/** Its picture, large, and what draws it; Draw (Draw another, once there's one), from what you
+ *  ask for if you say; the pictures drawn here side by side, with the one it has, to pick; and
+ *  what it wears until it has one. */
+function PicturePane({ draft, face }: { draft: Bot; face: BotFace }) {
+  const [ask, setAsk] = useState('');
+  // The ones drawn here, then the one it has, to go back to.
+  const pictures: { face: DrawnFace | null; emblem: Emblem }[] = [...face.drawings.map((f) => ({ face: f, emblem: { picture: f.picture, name: f.name } })), ...(face.saved ? [{ face: null, emblem: face.saved }] : [])];
+  const said = face.drawing ? 'Drawing it: a minute or so.' : face.drawError ? null : !face.picture ? "Draw it now, or it's drawn once you save." : null;
+  const draw = () => draft.name.trim() && !face.drawing && face.draw(ask);
   return (
     <>
       <div className="ca-facepick-picture">
-        <span className="ca-facepick-big">{face.picture ? <SessionEmblem emblem={face.picture} of={draft.id} size={72} /> : <Icon name="photo" size={24} className="ca-botdlg-face-none" />}</span>
+        <span className={cx('ca-facepick-big', face.drawing && 'is-drawing')}>{face.picture ? <SessionEmblem emblem={face.picture} of={draft.id} size={72} /> : <Icon name="photo" size={24} className="ca-botdlg-face-none" />}</span>
         <div className="ca-facepick-said">
-          <p>{`${face.drawerWord ?? 'An account that draws'} draws a robot from its name and standing prompt, in the style Settings › Appearance gives drawn emblems.`}</p>
-          {face.picture ? (
-            <button type="button" className="ca-linkbtn" disabled={face.redrawn} onClick={() => setDraft((d) => ({ ...d, drawn: Date.now() }))}>
-              {face.redrawn ? 'Another is drawn once you save' : 'Draw another'}
-            </button>
-          ) : (
-            <p>It's drawn once you save.</p>
-          )}
+          <p>{`${face.drawerWord ?? 'An account that draws'} draws a robot from its name and standing prompt, in the style Settings › Appearance gives drawn emblems, and from what you ask for below.`}</p>
+          {said && <p>{said}</p>}
+          {face.drawError && <p className="ca-form-error">{face.drawError}</p>}
         </div>
+      </div>
+      {pictures.length > 1 && (
+        <div className="ca-facepick-grid ca-facepick-pics" role="listbox" aria-label="Pictures drawn for it">
+          {pictures.map((p) => (
+            <button
+              key={p.emblem.picture}
+              type="button"
+              role="option"
+              aria-label={p.face ? `Drawn: ${p.emblem.name}` : `Its own: ${p.emblem.name}`}
+              aria-selected={face.chosen === p.face}
+              className={cx('ca-facepick-emoji', face.chosen === p.face && 'is-on')}
+              onClick={() => face.pick(p.face)}
+            >
+              <SessionEmblem emblem={p.emblem} of={draft.id} size={32} />
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="ca-facepick-drawrow">
+        <input
+          className="ca-labelpick-input ca-facepick-ask"
+          aria-label="What to draw"
+          value={ask}
+          placeholder="What to draw, if you like"
+          onChange={(e) => setAsk(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            // Return draws, and doesn't save the bot under the picker.
+            e.preventDefault();
+            draw();
+          }}
+        />
+        <Button variant="secondary" size="sm" disabled={face.drawing || !draft.name.trim()} title={draft.name.trim() ? 'Draw it now, from its name, its standing prompt and what you ask for' : 'Name it first'} onClick={draw}>
+          {face.picture || face.drawings.length ? 'Draw another' : 'Draw'}
+        </Button>
       </div>
       {draft.emoji && !face.picture && <p className="ca-facepick-note">{`Until then its sessions wear ${draft.emoji}.`}</p>}
     </>

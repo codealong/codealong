@@ -2446,8 +2446,9 @@ Commands:
           what's given changes; a yes-or-no option is turned off with `=no`
           (`--quiet=no`). Prints it
   remove  Remove a bot. It's turned down while a schedule wakes the bot, naming each:
-          remove those, or have them wake something else, first. Its session goes on as
-          one of your user's, and its notes stay in its folder
+          remove those, or have them wake something else, first, or give
+          --with-schedules to remove them with it. Its session goes on as one of your
+          user's, and its notes stay in its folder
   pause   Pause a bot: the schedules that wake it are skipped until it's resumed. Your
           user and other sessions can still write to it
   resume  Resume a paused bot
@@ -2766,8 +2767,8 @@ Options:
 
 ```
 Remove a bot. It's turned down while a schedule wakes the bot, naming each: remove
-those, or have them wake something else, first. Its session goes on as one of your
-user's, and its notes stay in its folder
+those, or have them wake something else, first, or give --with-schedules to remove them
+with it. Its session goes on as one of your user's, and its notes stay in its folder
 
 Usage: codealong bot remove [OPTIONS] <BOT>
 
@@ -2778,6 +2779,9 @@ Arguments:
 Options:
       --json
           JSON output. The default when stdout isn't a terminal
+
+      --with-schedules
+          Remove the schedules that wake it along with it
 
       --table
           Tables, even when piped

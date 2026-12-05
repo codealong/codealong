@@ -475,6 +475,12 @@ impl Handle {
         let _ = self.tx.send(Msg::Hosted);
     }
 
+    /// A picture picked for bot `id` in its settings is its face (`Store::chosen`). Sent before the
+    /// bot is saved, so the bots read back never ask for another to be drawn.
+    pub fn bot_face(&self, id: &str, face: crate::emblems::DrawnFace) {
+        let _ = self.tx.send(Msg::BotFace(id.to_string(), face));
+    }
+
     /// What the board lists of the side conversations may have changed (side.rs `init`).
     pub fn sides_changed(&self) {
         let _ = self.tx.send(Msg::Sides);

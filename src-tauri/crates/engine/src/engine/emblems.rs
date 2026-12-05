@@ -152,6 +152,14 @@ impl Engine {
         self.emblems.save(now);
     }
 
+    /// A picture picked for a bot in its settings is its face (`Store::chosen`).
+    pub(super) fn on_bot_face(&mut self, id: &str, face: crate::emblems::DrawnFace) {
+        let now = now_ms();
+        self.emblems.chosen(&crate::emblems::bot_key(id), face, now);
+        self.mark_dirty("a bot's face");
+        self.emblems.save(now);
+    }
+
     /// The emoji Jev ranked for a session's emblem.
     pub(super) fn on_emblem(&mut self, key: &str, answer: std::result::Result<serde_json::Value, String>) {
         let now = now_ms();
