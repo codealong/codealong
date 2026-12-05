@@ -299,6 +299,9 @@ pub fn start() -> Result<Ctx, String> {
     listen::spawn(engine.clone());
     // The meetings in your calendar (meetings.rs): one about to start is offered, to take its notes.
     meetings::spawn(engine.clone());
+    // The dashboards bots keep (dashboards/keepers.rs): a section out of date is asked of its bot,
+    // on a clock of its own, since time passing is what makes one so.
+    crate::dashboards::keepers::spawn();
     // Sessions Codealong runs itself: a turn's start and end recompose the board, and the reply as
     // it streams goes to the apps, which hand it to whichever windows show the session.
     {

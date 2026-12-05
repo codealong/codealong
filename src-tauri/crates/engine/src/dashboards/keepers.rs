@@ -1,0 +1,403 @@
+//! A dashboard a bot keeps (mod.rs `Keeper::Bot`) is the bot's to keep current. Its settings list
+//! the dashboards it keeps (`kept_by`, bots/mod.rs `Item::dashboards`), and once a section of one
+//! goes out of date (`stale_after` passed, `Section::stale`), Codealong sends the bot one message,
+//! as Codealong's rather than yours (`Fired::codealong`), asking it to write that section again
+//! (`look_in`, a minute apart while dashboards are on): sections of one dashboard that went out of
+//! date together go in one message. A section is asked for once each time it goes out of date,
+//! known by when it was last written (`Written::at`), which dashboard-asks.json remembers, so a
+//! server that starts again doesn't ask again.
+//!
+//! The notice for such a section says the bot was asked (`standing`, mod.rs `notices_of`), and is
+//! a notice for you again only once the section is still out of date a full `stale_after` after
+//! the bot was asked. A paused bot isn't asked, nor a gone one, nor is a schedule that keeps a
+//! dashboard run: what's out of date on theirs is a notice for you, as it was.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use super::{Dashboard, Keeper, Scan, Section, StaleSection};
+use crate::bots::{self, Bot};
+use crate::schedules::{self, Fired};
+use crate::store;
+
+/// What each keeper bot was asked, next to the config.
+pub const FILE: &str = "dashboard-asks.json";
+const WHAT: &str = "the asks of dashboards' keepers";
+
+/// How often the dashboards are looked at for what their bots should write again: staleness is a
+/// matter of hours, and a section a look misses is asked for a minute later.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
+
+/// A dashboard a bot keeps, as its settings list it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DashKept"))]
+pub struct Kept {
+    pub id: String,
+    pub name: String,
+    /// The project it's in, as the app names it, or All projects.
+    pub project: String,
+}
+
+/// The dashboards each bot keeps, by the bot's id, as they were made.
+pub fn kept_by(all: &[Dashboard]) -> HashMap<String, Vec<Kept>> {
+    let mut out: HashMap<String, Vec<Kept>> = HashMap::new();
+    for d in all {
+        if let Some(Keeper::Bot { id }) = &d.keeper {
+            out.entry(id.clone()).or_default().push(Kept { id: d.id.clone(), name: d.name.clone(), project: d.project.clone() });
+        }
+    }
+    out
+}
+
+/// What the keeper bots were asked, as dashboard-asks.json keeps it.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct Asks {
+    pub asked: Vec<Asked>,
+}
+
+/// A section a bot was asked to write again.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Asked {
+    pub dashboard: String,
+    pub section: String,
+    /// When the section had last been written as it went out of date: it's asked for again only
+    /// once it's written again and goes out of date once more.
+    pub written: i64,
+    /// When the bot was asked.
+    pub at: i64,
+    /// The bot asked, by its id.
+    pub bot: String,
+}
+
+impl Asks {
+    /// What was asked of a section's keeper since it was last written at `written`.
+    fn of(&self, dashboard: &str, section: &str, written: i64) -> Option<&Asked> {
+        self.asked.iter().find(|a| a.dashboard == dashboard && a.section == section && a.written == written)
+    }
+
+    /// Keeps what's still asked: of a section not written since, on a dashboard there or one
+    /// whose file doesn't read just now (forgetting it would ask again once it reads).
+    fn prune(&mut self, scan: &Scan) {
+        self.asked.retain(|a| match scan.dashboards.iter().find(|d| d.id == a.dashboard) {
+            Some(d) => d.section(&a.section).is_some_and(|s| s.written.at == a.written),
+            None => scan.unread.iter().any(|(file, _)| *file == format!("{}.json", a.dashboard)),
+        });
+    }
+}
+
+/// What's asked of the keeper bots, or nothing while the file doesn't read (each look says why).
+pub(super) fn asks() -> Asks {
+    store::read(&crate::config::support_dir().join(FILE), WHAT).ok().flatten().unwrap_or_default()
+}
+
+/// The bot that keeps a dashboard, and is there and not paused to be asked.
+fn keeper_bot<'a>(keeper: Option<&Keeper>, bots: &'a bots::File) -> Option<&'a Bot> {
+    let Some(Keeper::Bot { id }) = keeper else { return None };
+    bots.bots.iter().find(|b| &b.id == id && !b.paused)
+}
+
+/// The sections of a dashboard its bot is to be asked to write again.
+struct Due<'a> {
+    pub d: &'a Dashboard,
+    pub bot: &'a Bot,
+    pub sections: Vec<&'a Section>,
+}
+
+/// What's out of date on the dashboards bots keep and their bots weren't asked about yet: one for
+/// each dashboard, with each of its sections that went out of date since it was last asked.
+fn due<'a>(all: &'a [Dashboard], bots: &'a bots::File, asks: &Asks, now: i64) -> Vec<Due<'a>> {
+    all.iter()
+        .filter_map(|d| {
+            let bot = keeper_bot(d.keeper.as_ref(), bots)?;
+            let sections: Vec<&Section> = d.sections.iter().filter(|s| s.stale(now) && asks.of(&d.id, &s.id, s.written.at).is_none()).collect();
+            (!sections.is_empty()).then_some(Due { d, bot, sections })
+        })
+        .collect()
+}
+
+impl Due<'_> {
+    /// The message that asks the bot, as Codealong's. The dashboard and its sections are named by
+    /// their ids alone, which are letters, digits and dashes, so the commands it names run as
+    /// written whatever their writers called them.
+    pub fn fired(&self, now: i64) -> Fired {
+        let one = self.sections.len() == 1;
+        let id = &self.d.id;
+        let each: Vec<String> = self
+            .sections
+            .iter()
+            .map(|s| format!("`{}` (to be written every {}, last written {})", s.id, s.body.stale_after.as_deref().unwrap_or_default().trim(), crate::util::ago_words(s.written.at, now)))
+            .collect();
+        let text = format!(
+            "From Codealong: you keep the dashboard {id}, and {} {} out of date. Write {} again from where {} from: `codealong dashboard show {id}` shows {}, and `codealong dashboard put {id} <section>` writes one.",
+            if one { format!("its section {}", each[0]) } else { format!("its sections {}", each.join(", ")) },
+            if one { "is" } else { "are" },
+            if one { "it" } else { "them" },
+            if one { "it comes" } else { "they come" },
+            if one { "it" } else { "them" },
+        );
+        let titles: Vec<&str> = self.sections.iter().map(|s| s.body.title.as_str()).collect();
+        Fired {
+            id: schedules::fired_id(),
+            schedule: self.bot.id.clone(),
+            at: now,
+            title: format!("Out of date on {}: {}", self.d.name, titles.join(", ")),
+            text,
+            codealong: true,
+            ..Fired::default()
+        }
+    }
+
+    /// What's remembered of it once the bot was asked.
+    fn asked(&self, now: i64) -> impl Iterator<Item = Asked> + '_ {
+        self.sections.iter().map(move |s| Asked { dashboard: self.d.id.clone(), section: s.id.clone(), written: s.written.at, at: now, bot: self.bot.id.clone() })
+    }
+}
+
+/// Asks each keeper bot to write again what went out of date on the dashboards it keeps, once each
+/// time, and forgets what was asked of a section written since: how many dashboards it asked
+/// about. A folder that can't be listed is left for the next look, which would otherwise forget
+/// every ask.
+fn look_in(support: &Path, dir: &Path, now: i64) -> Result<usize> {
+    let scan = super::scan_in(dir);
+    if scan.unread.iter().any(|(file, _)| file.is_empty()) {
+        return Ok(0);
+    }
+    let bots = bots::load_in(support)?;
+    let mut sent = 0;
+    store::change(&support.join(FILE), WHAT, |asks: &mut Asks| {
+        let before = asks.clone();
+        asks.prune(&scan);
+        for due in due(&scan.dashboards, &bots, asks, now) {
+            match bots::post_in(support, due.fired(now)) {
+                Ok(()) => {
+                    asks.asked.extend(due.asked(now));
+                    sent += 1;
+                }
+                Err(e) => eprintln!("codealong: couldn't ask bot:{} to write {} again: {e:#}", due.bot.slug, due.d.id),
+            }
+        }
+        *asks != before
+    })?;
+    Ok(sent)
+}
+
+/// Where a section that's out of date stands with its keeper.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Standing {
+    /// Its bot (`bot:<slug>`) was asked to write it again (`at`; none while the next look is
+    /// about to ask), and has had less than a full `stale_after` since.
+    Asked { bot: String, at: Option<i64> },
+    /// Its bot was asked, and it's still out of date a full `stale_after` after: yours to look at.
+    Lapsed { bot: String, at: i64 },
+    /// Kept by a schedule, by none, or by a bot that's paused or gone: yours to look at.
+    Yours,
+}
+
+/// Where a section that's out of date stands: a bot that keeps it is asked as it goes out of date
+/// (by the next look, when it hasn't been yet), and has a full `stale_after` from then to write it.
+pub(super) fn standing(s: &StaleSection, bots: &bots::File, asks: &Asks, now: i64) -> Standing {
+    let Some(bot) = keeper_bot(s.keeper.as_ref(), bots) else { return Standing::Yours };
+    let asked = asks.of(&s.id, &s.section_id, s.written.at);
+    let since = asked.map_or(s.written.at + s.within, |a| a.at);
+    match asked {
+        _ if now - since <= s.within => Standing::Asked { bot: bot.slug.clone(), at: asked.map(|a| a.at) },
+        Some(a) => Standing::Lapsed { bot: bot.slug.clone(), at: a.at },
+        None => Standing::Yours,
+    }
+}
+
+/// Asks the keeper bots, a minute apart, for the life of the server, while dashboards are on.
+pub fn spawn() {
+    let started = std::thread::Builder::new().name("codealong-dashboard-keepers".into()).spawn(|| loop {
+        std::thread::sleep(LOOK_EVERY);
+        if !crate::config::current().is_ok_and(|c| c.experimental.dashboards) {
+            continue;
+        }
+        let support = crate::config::support_dir();
+        // One look that goes wrong doesn't stop the next.
+        match std::panic::catch_unwind(|| look_in(&support, &super::folder(), crate::util::now_ms())) {
+            Ok(Ok(0)) => {}
+            // The notices say the bots were asked from the next board on.
+            Ok(Ok(_)) => super::read_again(),
+            Ok(Err(e)) => eprintln!("codealong: dashboards' keepers weren't asked: {e:#}"),
+            Err(_) => eprintln!("codealong: asking dashboards' keepers stopped partway."),
+        }
+    });
+    if let Err(e) = started {
+        eprintln!("codealong: dashboards' keepers won't be asked: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{apply_in, notices_of, scan_in, seen_in, Body, Content, Op, Width, Writer, Written};
+    use super::*;
+
+    const T0: i64 = 1_765_000_000_000;
+    const HOUR: i64 = 60 * 60_000;
+
+    fn bot(id: &str, slug: &str, paused: bool) -> Bot {
+        Bot { id: id.into(), slug: slug.into(), name: format!("Bot {slug}"), prompt: "Keep it.".into(), paused, ..Bot::default() }
+    }
+
+    /// A folder of its own for bots.json (with `bots`), schedule-runs.json, dashboard-asks.json
+    /// and the dashboards, in `dashboards/`.
+    fn support(name: &str, bots: Vec<Bot>) -> crate::fixtures::Scratch {
+        let dir = crate::fixtures::scratch(&format!("keepers-{name}"));
+        bots::change_in(&dir, |f| {
+            f.bots = bots;
+            Ok(())
+        })
+        .unwrap();
+        dir
+    }
+
+    fn made(support: &Path, name: &str, keeper: Option<Keeper>) -> String {
+        apply_in(&support.join("dashboards"), Op::Create { name: name.into(), project: "Northwind".into(), keeper }, T0).unwrap().id
+    }
+
+    fn by_bot(id: &str) -> Option<Keeper> {
+        Some(Keeper::Bot { id: id.into() })
+    }
+
+    /// Writes a section that says it's written every `stale_after`, or one never out of date.
+    fn put(support: &Path, id: &str, section: &str, stale_after: Option<&str>, at: i64) {
+        let body = Body { title: String::new(), width: Width::Auto, source: None, stale_after: stale_after.map(str::to_string), content: Content::Note { text: "x".into() } };
+        apply_in(&support.join("dashboards"), Op::Put { id: id.into(), section: section.into(), body, by: Writer::You }, at).unwrap();
+    }
+
+    fn look(support: &Path, now: i64) -> usize {
+        look_in(support, &support.join("dashboards"), now).unwrap()
+    }
+
+    fn fired(support: &Path) -> Vec<Fired> {
+        schedules::load_runs_in(support).unwrap().fired
+    }
+
+    fn asked(support: &Path) -> Asks {
+        store::read(&support.join(FILE), WHAT).unwrap().unwrap_or_default()
+    }
+
+    #[test]
+    fn each_bot_lists_the_dashboards_it_keeps_and_no_others() {
+        let dir = support("kept", vec![]);
+        let a = made(&dir, "Security", by_bot("b-1"));
+        made(&dir, "Release", Some(Keeper::Schedule { id: "s-1".into() }));
+        made(&dir, "Notes", None);
+        let b = made(&dir, "Uptime", by_bot("b-1"));
+        let c = made(&dir, "Costs", by_bot("b-2"));
+        let kept = kept_by(&scan_in(&dir.join("dashboards")).dashboards);
+        let ids = |bot: &str| kept.get(bot).map(|k| k.iter().map(|d| d.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+        let mut one = ids("b-1");
+        one.sort();
+        let mut both = vec![a.clone(), b];
+        both.sort();
+        assert_eq!((one, ids("b-2")), (both, vec![c]));
+        assert_eq!(kept.len(), 2, "a schedule keeps none for a bot, and nor does no keeper");
+        assert!(kept["b-1"].contains(&Kept { id: a, name: "Security".into(), project: "Northwind".into() }));
+    }
+
+    #[test]
+    fn a_bot_is_asked_once_each_time_a_section_it_keeps_goes_out_of_date() {
+        let dir = support("asked", vec![bot("b-1", "security", false)]);
+        let id = made(&dir, "Security", by_bot("b-1"));
+        put(&dir, &id, "scan", Some("26h"), T0);
+        put(&dir, &id, "notes", None, T0);
+        assert_eq!(look(&dir, T0 + HOUR), 0, "nothing's out of date yet");
+        assert_eq!(look(&dir, T0 + 27 * HOUR), 1);
+        let sent = fired(&dir);
+        assert_eq!(sent.len(), 1);
+        let f = &sent[0];
+        assert_eq!(f.schedule, "b-1");
+        assert!(f.codealong && !f.by_hand && !f.fresh, "Codealong's message, which a paused bot drops: {f:?}");
+        assert!(f.text.starts_with(&format!("From Codealong: you keep the dashboard {id}, and its section `scan` (to be written every 26h, last written yesterday) is out of date. Write it again")), "{}", f.text);
+        assert!(f.text.contains(&format!("`codealong dashboard show {id}`")), "{}", f.text);
+        assert_eq!(f.title, "Out of date on Security: Scan");
+        assert_eq!(asked(&dir).asked, vec![Asked { dashboard: id.clone(), section: "scan".into(), written: T0, at: T0 + 27 * HOUR, bot: "b-1".into() }]);
+        // Asked once: a later look, as one by a server started again, reads what was asked.
+        assert_eq!(look(&dir, T0 + 28 * HOUR), 0);
+        assert_eq!(look(&dir, T0 + 80 * HOUR), 0, "however long it stays out of date");
+        assert_eq!(fired(&dir).len(), 1);
+        // Written again, what was asked is forgotten, and once it's out of date again it's asked again.
+        put(&dir, &id, "scan", Some("26h"), T0 + 81 * HOUR);
+        assert_eq!(look(&dir, T0 + 82 * HOUR), 0);
+        assert!(asked(&dir).asked.is_empty());
+        assert_eq!(look(&dir, T0 + 108 * HOUR), 1);
+        assert_eq!(fired(&dir).len(), 2);
+    }
+
+    #[test]
+    fn sections_out_of_date_together_go_to_their_bot_in_one_message() {
+        let dir = support("together", vec![bot("b-1", "security", false)]);
+        let id = made(&dir, "Security", by_bot("b-1"));
+        put(&dir, &id, "headline", Some("26h"), T0);
+        put(&dir, &id, "vulnerabilities", Some("26h"), T0);
+        assert_eq!(look(&dir, T0 + 27 * HOUR), 1);
+        let f = &fired(&dir)[0];
+        assert!(f.text.contains("its sections `headline` (to be written every 26h, last written yesterday), `vulnerabilities` (to be written every 26h, last written yesterday) are out of date. Write them again from where they come from"), "{}", f.text);
+        assert_eq!(asked(&dir).asked.len(), 2);
+    }
+
+    #[test]
+    fn a_paused_or_gone_bot_isnt_asked_nor_a_schedule_run() {
+        let dir = support("not-asked", vec![bot("b-1", "security", true)]);
+        for (name, keeper) in [("Paused", by_bot("b-1")), ("Gone", by_bot("b-gone")), ("Scheduled", Some(Keeper::Schedule { id: "s-1".into() })), ("Nobody's", None)] {
+            let id = made(&dir, name, keeper);
+            put(&dir, &id, "scan", Some("26h"), T0);
+        }
+        assert_eq!(look(&dir, T0 + 27 * HOUR), 0);
+        assert!(fired(&dir).is_empty() && asked(&dir).asked.is_empty());
+    }
+
+    #[test]
+    fn a_section_its_bot_was_asked_for_is_yours_again_a_full_stale_after_on() {
+        let bots = bots::File { bots: vec![bot("b-1", "security", false), bot("b-2", "paused", true)] };
+        let s = |keeper: Option<Keeper>| StaleSection { id: "d-1".into(), dashboard: "Security".into(), project: "Northwind".into(), keeper, section_id: "scan".into(), section: "Scan".into(), written: Written { by: Writer::You, at: T0, rev: 1 }, within: 26 * HOUR };
+        let none = Asks::default();
+        let kept = s(by_bot("b-1"));
+        // Not asked yet: the next look asks, as it went out of date; a full window on, it's yours.
+        assert_eq!(standing(&kept, &bots, &none, T0 + 27 * HOUR), Standing::Asked { bot: "security".into(), at: None });
+        assert_eq!(standing(&kept, &bots, &none, T0 + 53 * HOUR), Standing::Yours);
+        // Asked late (the server was off): a full window from then.
+        let asks = Asks { asked: vec![Asked { dashboard: "d-1".into(), section: "scan".into(), written: T0, at: T0 + 60 * HOUR, bot: "b-1".into() }] };
+        assert_eq!(standing(&kept, &bots, &asks, T0 + 86 * HOUR), Standing::Asked { bot: "security".into(), at: Some(T0 + 60 * HOUR) });
+        assert_eq!(standing(&kept, &bots, &asks, T0 + 87 * HOUR), Standing::Lapsed { bot: "security".into(), at: T0 + 60 * HOUR });
+        // An ask about it as it was written before is none about it now.
+        let older = Asks { asked: vec![Asked { written: T0 - HOUR, ..asks.asked[0].clone() }] };
+        assert_eq!(standing(&kept, &bots, &older, T0 + 87 * HOUR), Standing::Yours);
+        for keeper in [by_bot("b-2"), by_bot("b-gone"), Some(Keeper::Schedule { id: "s-1".into() }), None] {
+            assert_eq!(standing(&s(keeper.clone()), &bots, &none, T0 + 27 * HOUR), Standing::Yours, "{keeper:?}");
+        }
+    }
+
+    #[test]
+    fn the_notice_says_the_bot_was_asked_and_needs_a_look_once_that_lapses() {
+        let dir = support("notice", vec![bot("b-1", "security", false)]);
+        let id = made(&dir, "Security", by_bot("b-1"));
+        put(&dir, &id, "scan", Some("26h"), T0);
+        let other = made(&dir, "Release", None);
+        put(&dir, &other, "checks", Some("26h"), T0 + 10 * HOUR);
+        let bots = bots::load_in(&dir).unwrap();
+        let notice = |now: i64| notices_of(&seen_in(scan_in(&dir.join("dashboards")), asked(&dir), now), &bots, now);
+        assert_eq!(look(&dir, T0 + 27 * HOUR), 1);
+        let n = notice(T0 + 28 * HOUR);
+        assert_eq!(n[0].title, "A dashboard's bot was asked to write it again");
+        assert_eq!(n[0].text, "Out of date, and asked of the bots that keep them: Scan in Security (Northwind), last written by you yesterday: bot:security was asked to write it again an hour ago.");
+        // Another section out of date that no bot keeps is yours, with what was asked after it.
+        let n = notice(T0 + 37 * HOUR);
+        assert_eq!(n[0].title, "A dashboard needs a look");
+        assert!(n[0].text.starts_with("Not as they should be: Checks in Release (Northwind)") && n[0].text.contains(". Out of date, and asked of the bots that keep them: Scan in Security"), "{}", n[0].text);
+        // Still out of date a full window after its bot was asked: a notice for you again.
+        let n = notice(T0 + 54 * HOUR);
+        assert_eq!(n[0].title, "2 things on dashboards need a look");
+        assert!(n[0].text.contains("Scan in Security (Northwind), last written by you 2 days ago, though bot:security was asked to write it again yesterday"), "{}", n[0].text);
+        assert!(!n[0].text.contains("asked of the bots"), "{}", n[0].text);
+    }
+}

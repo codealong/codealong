@@ -1390,6 +1390,11 @@ queued?: ScheduleQueued,
  */
 triggers: Array<string>, 
 /**
+ * The dashboards it keeps, which it's asked to write again as they go out of date
+ * (dashboards/keepers.rs): the engine's, from the dashboards folder (publish.rs).
+ */
+dashboards?: Array<DashKept>, 
+/**
  * When the first of them runs next, for one at times or a watch.
  */
 nextAt?: number, 
@@ -1801,6 +1806,12 @@ group?: string, tags: Array<string>, links: Array<string>,
 flag: boolean, log: Array<DashLogLine>, };
 
 export type DashKeeper = { "kind": "bot", id: string, } | { "kind": "schedule", id: string, };
+
+export type DashKept = { id: string, name: string, 
+/**
+ * The project it's in, as the app names it, or All projects.
+ */
+project: string, };
 
 export type DashListed = { id: string, name: string, project: string, keeper?: DashKeeper, updatedAt: number, sections: number, 
 /**

@@ -182,7 +182,7 @@ impl Engine {
         // What waited a day for a schedule's or a bot's session and was dropped.
         board.notices.extend(crate::schedules::dropped_notices(&crate::bots::with_bots(self.schedules.clone(), &self.bots), &self.schedule_runs, now));
         if self.cfg.experimental.dashboards {
-            board.notices.extend(crate::dashboards::stale_notices(now));
+            board.notices.extend(crate::dashboards::stale_notices(now, &self.bots));
         }
         board.training = self.training.list(&self.cfg.accounts);
         board.resets = self.resets.list(&self.cfg.accounts);
@@ -271,6 +271,11 @@ impl Engine {
         // Before the schedules, whose words say the bot each wakes by its name.
         board.bots = crate::bots::items(&self.bots, &self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.bots.iter_mut().for_each(|i| i.face = self.emblems.of_bot(&i.bot));
+        // The dashboards each keeps, a click from its settings, while there are dashboards.
+        if self.cfg.experimental.dashboards {
+            let mut kept = crate::dashboards::kept_by_bots(now);
+            board.bots.iter_mut().for_each(|i| i.dashboards = kept.remove(&i.bot.id).unwrap_or_default());
+        }
         board.schedules = crate::schedules::items(&self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.schedules.iter_mut().for_each(|i| i.emblem = self.emblems.of_schedule(&i.schedule.id, self.cfg.emblems.kind));
         crate::schedules::orchestrate::mark(&mut board.lanes, &board.schedules, &board.bots);

@@ -130,7 +130,7 @@ pub(super) enum DashboardCmd {
         #[command(flatten)]
         at: DashAt,
     },
-    /// Set what a dashboard's Refresh wakes or runs: a bot (--bot) or a schedule (--schedule), or with --none nothing.
+    /// Set who keeps a dashboard: a bot (--bot), which its Refresh wakes and Codealong asks to write a section again once it's out of date, or a schedule (--schedule), which its Refresh runs; --none for neither.
     Keeper {
         dashboard: String,
         #[command(flatten)]
@@ -159,7 +159,7 @@ pub(super) struct DashAt {
 
 #[derive(Args, Debug, Default, Clone)]
 pub(super) struct KeeperArgs {
-    /// A bot its Refresh wakes: `bot:<slug>`, its slug, its name or its id.
+    /// A bot that keeps it, which its Refresh wakes: `bot:<slug>`, its slug, its name or its id.
     #[arg(long, conflicts_with = "schedule")]
     pub(super) bot: Option<String>,
     /// A schedule its Refresh runs now: its name or id.
@@ -283,8 +283,9 @@ pub(super) fn dashboard(cmd: DashboardCmd, c: &mut Client, json: bool) -> Result
             let d = find_dash(c, &dashboard, &at)?;
             let keeper = if none { None } else { Some(keeper_of(&keeper)?.ok_or_else(|| anyhow!("Give --bot, --schedule or --none."))?) };
             let said = keeper_words(keeper.as_ref());
+            let asked = if matches!(keeper, Some(Keeper::Bot { .. })) { " The bot is asked to write a section again once it's out of date." } else { "" };
             let out = apply_dash(c, Op::Keeper { id: d.id.clone(), keeper })?;
-            say(json, &out, format!("{}'s Refresh {said}.\n", d.name))
+            say(json, &out, format!("{}'s Refresh {said}.{asked}\n", d.name))
         }
         DashboardCmd::Delete { dashboard, at } => {
             let d = find_dash(c, &dashboard, &at)?;

@@ -2,7 +2,9 @@
 // (useDashboards.ts), what the sidebar lists of them, and what both the sidebar and the view do
 // with one: show it, its menu, Refresh (its keeper woken or run), the dialogs that make, rename or
 // delete one, and what a section or an item asks for (a link followed, the quick panel opened on
-// an item). The view itself is ui/dashboards/DashboardsHost.tsx.
+// an item). One asked for from elsewhere (a bot's settings list the ones it keeps) is shown here
+// too, in its project (`show`, a `dashboard` reveal: `withDashboards`). The view itself is
+// ui/dashboards/DashboardsHost.tsx.
 
 import { useEffect, useState } from 'react';
 import { openUrl, scheduleOp, showQuick, windowLabel, type Reveal } from '../api';
@@ -46,6 +48,7 @@ export interface DashboardsViewInput {
   subjects: ReadonlyMap<string, Subject>;
   homes: ReadonlyMap<string, Placed>;
   reveal: { readonly current: (r: Reveal) => void };
+  pickProject: (name: string) => void;
   open: (lane: Placed['lane'], target: string) => void;
   setToast: (msg: string) => void;
   now: number;
@@ -66,6 +69,8 @@ export interface DashboardsView {
   setAsking: (a: DashAsking | null) => void;
   menu: (d: DashListed | null) => void;
   refresh: (d: { id: string; keeper?: Dashboard['keeper']; name: string }) => void;
+  /** Shows a dashboard in the view, in its project (`dashboardHome`); nothing while they're off. */
+  show: (id: string, project: string) => void;
   /** Follows a link a dashboard wrote: a web page in the browser, a PR, session or todo here. */
   showRef: (ref: string) => void;
   /** The quick panel, with a prompt, in the dashboard's project. */
@@ -99,6 +104,13 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
     void scheduleOp({ op: 'run', id: k.id }).then(() => i.setToast(`“${s?.name ?? 'Its schedule'}” runs in a few seconds.`), failed);
   };
   const showView = () => i.view !== 'dashboards' && i.setView('dashboards');
+  const show = (id: string, project: string) => {
+    if (!i.on) return;
+    const home = dashboardHome(i.current, project);
+    if (home !== i.current) i.pickProject(home);
+    dash.pick(id, home);
+    showView();
+  };
   // A dialog shows in the Dashboards view, which a menu in the sidebar may be asked from
   // elsewhere: it goes there with it, and one left open goes when the view does.
   const ask = (a: DashAsking) => {
@@ -171,6 +183,7 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
     setAsking,
     menu,
     refresh,
+    show,
     showRef,
     start,
     reveal,
@@ -178,4 +191,15 @@ export function useDashboardsView(i: DashboardsViewInput): DashboardsView {
     apply,
     toast: i.setToast,
   };
+}
+
+/** Where a dashboard asked for from elsewhere is shown: in its own project, or under All projects
+ *  while the window shows that, which lists every one. */
+export function dashboardHome(current: string, project: string): string {
+  return current === ALL_PROJECTS ? ALL_PROJECTS : project;
+}
+
+/** The main window's reveal (useMainReveal.ts) with a dashboard's shown in the Dashboards view. */
+export function withDashboards(rest: (r: Reveal) => void, show: DashboardsView['show']): (r: Reveal) => void {
+  return (r) => (r.kind === 'dashboard' ? show(r.id, r.project) : rest(r));
 }

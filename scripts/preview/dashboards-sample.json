@@ -4,7 +4,7 @@
       "id": "d-security",
       "name": "Security",
       "project": "Northwind",
-      "keeper": { "kind": "bot", "id": "b-security" },
+      "keeper": { "kind": "bot", "id": "b-sec" },
       "createdAt": -40000,
       "updatedAt": -56,
       "sections": [

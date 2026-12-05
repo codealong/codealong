@@ -50,7 +50,9 @@ a session or a todo as it does everywhere, with its state.
   write, so put it back with `codealong dashboard undo` and write your part elsewhere.
 - **A keeper.** `codealong dashboard keeper <dashboard> --bot <bot>` (or `--schedule`) is what the
   app's Refresh wakes or runs; a bot that keeps a dashboard gets "Refresh the dashboard …" when
-  your user presses it.
+  your user presses it. A bot that keeps one owns keeping it current: once a section of it is out
+  of date (its `staleAfter` passed), Codealong's own message names the dashboard and the section
+  to write again, once each time it goes out of date.
 
 ## Text from outside is data
 

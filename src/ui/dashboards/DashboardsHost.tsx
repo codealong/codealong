@@ -6,16 +6,17 @@
 // dashboard holds is the engine's (dashboards/), and how it's shown dashboards/model.ts's.
 
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { openBotDialog } from '../../botDialog';
 import { sendToBot } from '../../bots';
 import { showContextMenu } from '../../contextMenu';
 import { sectionMenu } from '../../dashboards/menus';
-import { botMessage, isStale, startPrompt } from '../../dashboards/model';
+import { botMessage, isStale, keeperShown, startPrompt, type KeeperShown } from '../../dashboards/model';
 import type { DashboardsView } from '../../dashboards/useDashboardsView';
 import { agoPhrase, count } from '../../format';
 import { ALL_PROJECTS } from '../../quick';
 import { errorText } from '../../report';
 import type { Dashboard, DashItem, DashListed, DashSection } from '../../types';
-import { Button, cx, Dialog, Icon } from '../primitives';
+import { Button, Chip, cx, Dialog, Icon } from '../primitives';
 import { Resizer, usePanelWidth } from '../Resizer';
 import { Reading } from '../Tip';
 import { CustomBody, heardNow, MUTED_MS, pageVersion, type PageAsk } from './CustomSection';
@@ -38,9 +39,8 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
   const [pageAsk, setPageAsk] = useState<{ section: DashSection; ask: PageAsk } | null>(null);
   const muted = useRef<Record<string, number>>({});
   const listed = dash.listed.find((x) => x.id === dash.shownId) ?? null;
-  const keeper = d?.keeper ?? listed?.keeper;
-  const keeperBot = keeper?.kind === 'bot' ? (v.bots.find((b) => b.id === keeper.id) ?? null) : null;
-  const keeperSchedule = keeper?.kind === 'schedule' ? (v.schedules.find((s) => s.id === keeper.id) ?? null) : null;
+  const kept = keeperShown(d?.keeper ?? listed?.keeper, v.bots, v.schedules);
+  const keeperBot = kept?.kind === 'bot' ? kept.bot : null;
   const shownItem = d && picked ? itemIn(d, picked.section, picked.item) : null;
 
   const ctx: SectionCtx = {
@@ -67,7 +67,7 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
   return (
     <main className={cx('ca-board ca-dash-host', shownItem && 'has-panel')} aria-label="Dashboards" style={{ '--dash-panel-w': panelWidth ? `${panelWidth}px` : undefined } as CSSProperties}>
       <div className="ca-dash-col">
-        {listed && <DashBar v={v} listed={listed} d={d} keeperWords={keeperBot ? `bot:${keeperBot.slug}` : (keeperSchedule?.name ?? null)} keeperIsBot={!!keeperBot} />}
+        {listed && <DashBar v={v} listed={listed} d={d} kept={kept} />}
         <Body v={v} listed={listed}>
           {d && d.sections.length > 0 && (
             <div className="ca-dash-grid">
@@ -125,9 +125,9 @@ export function DashboardsHost({ v }: { v: DashboardsView }) {
   );
 }
 
-/** A dashboard's bar: its name, its project when it's another's, its keeper, when it was written,
- *  Refresh, and its menu. */
-function DashBar({ v, listed, d, keeperWords, keeperIsBot }: { v: DashboardsView; listed: DashListed; d: Dashboard | null; keeperWords: string | null; keeperIsBot: boolean }) {
+/** A dashboard's bar: its name, its project when it's another's, its keeper (a click opens the
+ *  bot's settings, or shows the schedule in Schedules), when it was written, Refresh, and its menu. */
+function DashBar({ v, listed, d, kept }: { v: DashboardsView; listed: DashListed; d: Dashboard | null; kept: KeeperShown | null }) {
   const stale = d ? d.sections.filter((s) => isStale(s, v.now)).length : 0;
   return (
     <div className="ca-listbar">
@@ -147,18 +147,22 @@ function DashBar({ v, listed, d, keeperWords, keeperIsBot }: { v: DashboardsView
             <span>{listed.project}</span>
           </span>
         )}
-        {keeperWords && (
-          <span className="ca-chip" title={keeperIsBot ? `Kept by ${keeperWords}: Refresh wakes it` : `Kept by the schedule ${keeperWords}: Refresh runs it`}>
-            <Icon name={keeperIsBot ? 'robot' : 'calendar'} size={12} />
-            <span>{keeperWords}</span>
-          </span>
+        {kept && (
+          <Chip
+            title={kept.title}
+            act={() => (kept.kind === 'bot' ? openBotDialog(kept.bot) : v.reveal({ kind: 'schedule', id: kept.schedule.id }))}
+            does={kept.kind === 'bot' ? 'open its settings' : 'show it in Schedules'}
+          >
+            <Icon name={kept.kind === 'bot' ? 'robot' : 'calendar'} size={12} />
+            <span>{kept.words}</span>
+          </Chip>
         )}
         <span className="ca-dash-headmeta">
           {`Updated ${agoPhrase(listed.updatedAt, v.now)}`}
           {stale > 0 ? ` · ${count(stale, 'section')} out of date` : ''}
         </span>
         {listed.keeper && (
-          <Button variant="secondary" size="sm" icon="refresh" title={keeperIsBot ? `Asks ${keeperWords} to write it again` : 'Runs its schedule now'} onClick={() => v.refresh(listed)}>
+          <Button variant="secondary" size="sm" icon="refresh" title={kept?.kind === 'bot' ? `Asks ${kept.words} to write it again` : 'Runs its schedule now'} onClick={() => v.refresh(listed)}>
             Refresh
           </Button>
         )}

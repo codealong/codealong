@@ -478,6 +478,11 @@ pub struct Item {
     pub queued: Option<schedules::Queued>,
     /// The schedules that wake it, by their ids.
     pub triggers: Vec<String>,
+    /// The dashboards it keeps, which it's asked to write again as they go out of date
+    /// (dashboards/keepers.rs): the engine's, from the dashboards folder (publish.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub dashboards: Vec<crate::dashboards::keepers::Kept>,
     /// When the first of them runs next, for one at times or a watch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_at: Option<i64>,
@@ -533,6 +538,8 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
                 waiting: runs.fired.iter().filter(|f| f.schedule == bot.id && !f.fresh).count() + track.and_then(|t| t.queued.as_ref()).map_or(0, |q| q.messages.len().max(q.why.len())),
                 queued: track.and_then(|t| t.queued.clone()),
                 triggers: triggers.iter().map(|t| t.id.clone()).collect(),
+                // The engine's, from the dashboards folder (publish.rs).
+                dashboards: Vec::new(),
                 next_at,
                 past: track.map(|t| t.was.iter().rev().cloned().collect()).unwrap_or_default(),
                 runs: track.map(|t| t.runs.iter().rev().take(20).cloned().collect()).unwrap_or_default(),
