@@ -6109,9 +6109,10 @@ schedules (Resume its schedules once paused, saved with the rest), the start of 
 what was sent to it lately. A bot's session's panel is a session's, its conversation, with a chip
 first among its header's chips that says whose it is (`bot:<slug>`; its tooltip says which of the
 bot's sessions it is, and for an orchestrator's what it keeps watch over), which opens the bot's
-settings. A bot with no session opens on its face (its standing prompt, its work and how it's set
-up), under a strip with Wake now, Pause its schedules and Edit, over a box that writes to it, which starts its
-session; its row's menu has the same. A bot's session's menu, right-click or its header's …, has
+settings. A bot with no session opens as its session would: its face, its name, where it works and its chip
+(which opens its settings) over an empty conversation that says what wakes it next, under a strip
+with Wake now, Pause its schedules and Edit, over its box, which starts its session with what you
+write; its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
 Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
 or has no session; while the bot's schedules are paused, each of its runs is skipped, its runs saying
