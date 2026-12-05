@@ -102,8 +102,8 @@ enum RepoEvent {
 
 /// Whether `rel`, a path in a checkout's `.git`, is a FETCH_HEAD: the checkout's own, or a
 /// linked worktree's in `worktrees/<name>`. Every fetch writes one, whether or not it moved
-/// anything, and a ref it did move is written under `refs` too, which runs git where it should:
-/// so a FETCH_HEAD runs no git. Taken as the refs moving until 2026-12-05, it ran git in every
+/// anything, and what it did move is written where the refs are too (`refs`, `packed-refs`, a
+/// reftable's tables, `shallow`), which runs git where it should: so a FETCH_HEAD runs no git. Taken as the refs moving until 2026-12-05, it ran git in every
 /// worktree of the checkout at each fetch: the app's own look for a newer Codealong
 /// (updates.rs `dev_check`) fetches every 15 minutes, and agents' scripts more often still; half
 /// the week's 220,000 git runs to 2026-12-05 were such rounds in one checkout's worktrees, most
@@ -172,7 +172,10 @@ impl Engine {
                         }
                         None => RepoEvent::Worktrees,
                     },
-                    Some("refs") | Some("packed-refs") => RepoEvent::Checkout(c.root.clone()),
+                    // What git.rs `refs_stamp` reads: the refs, loose, packed or in a reftable's
+                    // tables, and `shallow`, which a deepened or unshallowed clone's history
+                    // changes with no ref moving.
+                    Some("refs") | Some("packed-refs") | Some("reftable") | Some("shallow") => RepoEvent::Checkout(c.root.clone()),
                     Some("HEAD") | Some("index") | Some("ORIG_HEAD") | Some("MERGE_HEAD") => RepoEvent::Lane(c.root.clone()),
                     _ => RepoEvent::Ignore,
                 };
@@ -575,7 +578,7 @@ mod tests {
         engine.seeds = vec![seed(&root, Origin::Main), seed(&wt, Origin::Other)];
         let classify = |p: PathBuf| engine.classify_repo_path(&p, &mut FsBatch::new(&engine.seeds));
 
-        for moved in ["refs/remotes/origin/main", "refs/heads/topic", "packed-refs"] {
+        for moved in ["refs/remotes/origin/main", "refs/heads/topic", "packed-refs", "reftable/tables.list", "shallow"] {
             assert!(matches!(classify(git_dir.join(moved)), RepoEvent::Checkout(r) if r == root), "{moved}");
         }
         assert!(matches!(classify(git_dir.join("FETCH_HEAD")), RepoEvent::Ignore), "the checkout's FETCH_HEAD");
