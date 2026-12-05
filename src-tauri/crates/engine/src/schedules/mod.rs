@@ -1668,23 +1668,26 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
     let before = file.schedules.iter().find(|s| s.id == watch.id).filter(|s| s.run.to == To::Bot && s.run.bot != watch.run.bot).map(|s| s.run.bot.clone());
     let left: Vec<(String, orchestrate::Orchestrates)> = gone.iter().filter_map(|o| Some((o.run.bot.clone(), o.orchestrates.clone()?))).chain(before.map(|b| (b, scope.clone()))).collect();
     let gone: Vec<String> = gone.into_iter().map(|o| o.id.clone()).collect();
-    // Noted before the watch changes hands, so a runs file that can't be written stops the move
-    // with no session's word of what it watched left unnoted.
-    change_runs_in(support, |r| {
-        for (bot, over) in left.iter().chain([(watch.run.bot.clone(), scope.clone())].iter()) {
-            watched(r, bot, over);
-        }
-    })?;
+    // What the bots it leaves watched is noted before the watch changes hands, so a runs file that
+    // can't be written stops the move with no session's word of it left unnoted.
+    if !left.is_empty() {
+        change_runs_in(support, |r| {
+            for (bot, over) in &left {
+                watched(r, bot, over);
+            }
+        })?;
+    }
     // What it stops watching goes as its new watch is saved, in one change.
     let was = file.schedules.iter().find(|s| s.id == watch.id);
     let schedule = if was != Some(&watch) || !gone.is_empty() { save_replacing_in(support, watch, &gone, None, board, cfg, now, zone)? } else { watch };
-    if !gone.is_empty() {
-        // Their runs go with them; the scheduler drops them itself where this can't (`outlived`).
-        let _ = change_runs_in(support, |r| {
-            r.of.retain(|id, _| !gone.contains(id));
-            r.fired.retain(|f| !gone.contains(&f.schedule));
-        });
-    }
+    // The bot that keeps it is noted once it does (and as each look reaches it, bots/run.rs
+    // `post_from`); the runs of what it stopped watching go, which the scheduler does itself where
+    // this can't (`outlived`).
+    change_runs_in(support, |r| {
+        watched(r, &schedule.run.bot, &scope);
+        r.of.retain(|id, _| !gone.contains(id));
+        r.fired.retain(|f| !gone.contains(&f.schedule));
+    })?;
     if let Some((_, b)) = keeper.filter(|(had, b)| had != b) {
         crate::bots::save_in(support, b, None, cfg, now)?;
     }
