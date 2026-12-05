@@ -7,9 +7,9 @@ paths:
 
 What Antigravity's hub app 2.17.0 and its command line, `agy` 1.2.14, record and accept, moved
 from CLAUDE.md's Harness facts, which came from the app bundle, the command line's binary and
-runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
+runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
 
-- Two programs on one sign-in: `antigravity.rs` (header, `APP_BUNDLE_ID`, `is_app_agent`,
+- Two programs on one sign-in: `antigravity/mod.rs` (header, `APP_BUNDLE_ID`, `processes.rs` `is_app_agent`,
   `cli_installed`). The hub app is Electron (`/Applications/Antigravity.app`), not the earlier
   VS Code fork; its agent, `Contents/Resources/bin/language_server` (Go; "gemini_coder"
   protos), serves the UI on random local ports (logged in
@@ -17,17 +17,17 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   command line's flags. `agy` is a Go binary signed by Google that updates itself; its
   installer puts it in `~/.local/bin` and adds that to the PATH in `~/.zshrc`.
 - The two folders under `~/.gemini`, read as one account, and the shared sign-in:
-  `antigravity.rs` (`folders`, `signed_in`). A separately installed IDE uses
+  `antigravity/mod.rs` (`folders`, `signed_in`). A separately installed IDE uses
   `antigravity-ide`. The sign-in was a token file (mode 600) until `agy` 1.3.4 moved it into the
   login keychain (service `gemini`, account `antigravity`; go-keyring, whose item `security
   find-generic-password` without `-w` finds without a prompt) and deleted the file, on a sign-in
   on 2026-10-13. `~/.gemini/config` holds the skills, plugins and MCP servers both share (`mcp_config.json`, which
-  was in the app's own folder before; `antigravity.rs` `Antigravity::mcp`). Checked with `agy mcp list`
+  was in the app's own folder before; `antigravity/mod.rs` `Antigravity::mcp`). Checked with `agy mcp list`
   (2026-12-04): `agy` only loads `~/.gemini/config/mcp_config.json` and does not fall back to
   `<account_home>/mcp_config.json` even when `~/.gemini/config` has no `mcp_config.json` yet. The
   command line can't go on with one of the app's conversations ("trajectory not found").
 - `conversation_summaries.db` (SQLite in WAL mode, written by gorm), its columns, statuses and
-  times, and each folder's table listing the other's conversations: `antigravity.rs`
+  times, and each folder's table listing the other's conversations: `antigravity/mod.rs`
   (`read_from`, `Conversation`, `timestamp`). `title` was empty in every row seen until `agy`
   1.4.2, which gives a conversation a title of its own ("Review Pull Request 56") and writes it as
   the `preview` too, where rows before had an empty preview (every row of 2026-10-18), so what a
@@ -99,7 +99,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   (7) hands its error to the model, which goes on (19 of 19 here); a canceled one (6) ended its
   turn every time (`STEP_CANCELED`). No step was ever interrupted (12).
 - Why a turn failed, from its note's payload (the error, Google's `google.rpc` details as JSON,
-  the HTTP status): `antigravity.rs` (`ERROR_SAID`, `ERROR_DETAILS`, `failed_of`, `FailedOn`),
+  the HTTP status): `antigravity/mod.rs` (`ERROR_SAID`, `ERROR_DETAILS`, `failed_of`, `FailedOn`),
   and what the board makes of it, `board/sessions.rs` (`antigravity_session`). Every turn that stopped
   partway in two days of use here (2026-10-14 and 15) ended on such a note, never by the model's
   own choice: four on `write: broken pipe`, sent on a connection the network dropped while the
@@ -112,7 +112,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
 - The transcript (`brain/<id>/.system_generated/logs/transcript_full.jsonl`, and
   `transcript.jsonl` with each argument a string of JSON), its fields, the `<USER_REQUEST>`
   wrapping, results as steps of their own in the calls' order, lines out of step order, and a
-  result's text: `antigravity.rs` (`transcript_file`, `step`, `request_of`, `Call`, `tail_of`,
+  result's text: `antigravity/transcript.rs` (`transcript_file`, `step`, `request_of`, `Call`, `tail_of`,
   `result_of`). Steps are written as they finish, `created_at` to the second, so a step that
   waits on you isn't there until it's answered: the planner's call is the last line. Images sent
   with a prompt (including ACP `image` blocks, which strip `![…](images/…)` out of the text) are
@@ -120,7 +120,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   `media` array (`{mime_type, uri}`), read by `user_media` into `Item::images` so `transcript::shown`
   keeps and renders them in place.
 - Tool arguments (`toolAction`, `toolSummary`, `CommandLine`, `Cwd`, `AbsolutePath`,
-  `TargetFile`): `antigravity.rs` (`call`). `run_command` runs in a PTY and writes its result in a
+  `TargetFile`): `antigravity/transcript.rs` (`call`). `run_command` runs in a PTY and writes its result in a
   separate `GENERIC` line (or `SYSTEM_MESSAGE` on background task completion, referencing its call
   step as `task-<step_index>`) under `Command exited with code …` / `Command output:` (older `agy`:
   `The command exited with code …` / `Output:`). `antigravity/records.rs` pairs each candidate
@@ -128,14 +128,14 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   shell command actually executed `gh pr create` or `git push` (not a script or inspection command
   printing another session's records), alongside `Reader::logs()` and incremental `Applied::lines`
   / `Applied::found`. A subagent's transcript (a conversation whose summary row has a
-  `parent_conversation_id`) counts for its root session (`antigravity.rs` `logs`).
+  `parent_conversation_id`) counts for its root session (`antigravity/mod.rs` `logs`).
   `write_file` / `edit_file` name their file in `Path` as well as `TargetFile`; one written for the
   user carries `ArtifactMetadata: {UserFacing: true, Summary}`, an object in `transcript_full.jsonl`
   and a JSON string in `transcript.jsonl` (`antigravity/artifacts.rs`), and an artifact writes a
   slide carousel as a `carousel` fence with `<!-- slide -->` lines between slides
   (`src/ui/Markdown.tsx`).
 - `agy` opens its terminal UI: `-i <prompt>`, `--conversation <id>`, `--model` with what `agy
-  models` lists, and `--add-dir` are in `antigravity.rs` (`Antigravity::start_in_terminal`,
+  models` lists, and `--add-dir` are in `antigravity/mod.rs` (`Antigravity::start_in_terminal`,
   `Antigravity::resume`, `models`, `listed_models`, `cli_args`). `agy models` asks Google and
   answered in 4 s at a load near 900 (1.3.5, 2026-10-14), so its list is read in the background,
   kept an hour, asked again a minute after a read that got none, and kept in
@@ -173,7 +173,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   steps, a couple of seconds in, seen once on 2026-12-01). The terminal UI writes its row as a turn
   starts (running, the time and step count as they were), when a step waits on you, as a
   command's step starts (running, counting that step; 1.3.5) and as the turn ends (idle, with
-  the time and count of its latest step), not at each step: `antigravity.rs` (`started`),
+  the time and count of its latest step), not at each step: `antigravity/transcript.rs` (`started`),
   `board/sessions.rs` (`antigravity_session`). A command that runs long goes to the background on its
   own: the turn ends with the agent saying it waits, the row idle with `not_fully_idle` 1, the
   command's step running (2); its result comes back as a `SYSTEM_MESSAGE` step (type 101) that
@@ -193,8 +193,8 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   presence lock, and its row has gorm's zero for every time, no steps, and status idle. A slash
   command (`/model`) writes no input line to its log. One left so from one evening to the next
   read as working, at the time of each read, until its rows were read whatever their time
-  while a process holds them (1.5.12, 2026-11-19): `antigravity.rs` (`Reader::reread`,
-  `Process::started`), `board/sessions.rs` (`antigravity_session`).
+  while a process holds them (1.5.12, 2026-11-19): `antigravity/mod.rs` (`Reader::reread`),
+  `antigravity/transcript.rs` (`started`), `board/sessions.rs` (`antigravity_session`).
 - Every `agy` that starts, print runs too (Codealong's usage read every couple of minutes among
   them), writes every conversation it doesn't run itself back to the command line's table as
   idle (`IDLE`, `not_fully_idle` 0; "summary store: starting background reconciliation
@@ -205,7 +205,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   ("[Summaries] reconcile checked 33 conversations, restored 1", at 17:28, 17:34 and 17:38
   during that turn). So a turn in a
   terminal UI reads idle, with an older time and count, until that UI writes its row again,
-  which can be minutes: `antigravity.rs` (`idled_by_another`), `board/sessions.rs`
+  which can be minutes: `antigravity/mod.rs` (`idled_by_another`), `board/sessions.rs`
   (`antigravity_session`). A row's step count matches its database's steps after its own UI's
   turn end, but a finished one's can be put back too, so a count short of the steps doesn't by
   itself say a turn is under way. The copy can be from a conversation's start: two `agy acp`
@@ -215,7 +215,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   Neither `ANTIGRAVITY_APP_DATA_DIR` nor `JETSKI_APP_DATA_DIR`
   moves a run to another folder, and another `HOME` loses the sign-in, so a usage read can't
   keep out of the table (1.3.4, 2026-10-13).
-- Which `agy` has which conversation, by the `presence/<id>.lock` it holds open: `antigravity.rs`
+- Which `agy` has which conversation, by the `presence/<id>.lock` it holds open: `antigravity/processes.rs`
   (header, `held_conversation`, `processes`). The lock files stay behind after. The lock and its
   logs are open descriptors, so the kernel's list of them (`procs::open_files`) has them as
   `lsof` does, in milliseconds where an `lsof` took half a second at a load of 500 (2026-10-16).
@@ -256,7 +256,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   ("Interrupted · What should Antigravity CLI do instead?"). Codealong answers a prompt with 1 or
   Escape (`Antigravity::answer`) and doesn't stop its turns.
 - Questions (`ask_question`, 1.3.5, in tmux, 2026-10-14): the call's arguments, the dialog's keys
-  and the result's `A1: …` lines are in `antigravity.rs` (`questions_of`, `question_keys`,
+  and the result's `A1: …` lines are in `antigravity/transcript.rs` (`questions_of`, `question_keys`,
   `answers_of`). Its step waits (9) while the dialog is up, under `always-proceed` too, and the
   transcript has the call but no result until it's answered, so its questions show at once.
   Not said there: the dialog asks one question at a time ("Question 1/3"), ↑/↓ and → move,
@@ -266,7 +266,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   as tmux sends them, a paste among them, are taken in order. The binary also names "auto-answer
   ask_question" (`skipped=true`) and "user cancelled ask_question", which nothing seen did.
 - Workspace trust: which folders count, how the path is taken, and trusting one before a start:
-  `antigravity.rs` (`TRUSTED_WORKSPACES`, `trust_folder`, `Antigravity::before_start`). The
+  `antigravity/mod.rs` (`TRUSTED_WORKSPACES`, `trust_folder`, `Antigravity::before_start`). The
   settings are `settings.json` in the command line's folder, written by agy indented by two
   spaces with a newline at the end, mode 600. A signed-out agy shows its sign-in before the trust
   question; a hub project's `folderUri` (`~/.gemini/config/projects/<id>.json`) is trusted too.
@@ -275,7 +275,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   in a folder trusted from outside went straight in (1.3.4, in tmux). In a home of its own agy
   is signed out: it reads the keychain through `/usr/bin/security`, which follows `HOME`.
 - The permissions a turn ran with, in its prompt's step (`steps.step_payload`, a
-  `gemini_coder.Step`; step type 14 is a prompt): `antigravity.rs` (`turn_mode`, `TOOL_CONFIG`,
+  `gemini_coder.Step`; step type 14 is a prompt): `antigravity/mod.rs` (`turn_mode`, `TOOL_CONFIG`,
   `policy_mode`, `proto_at`). The settings' keys (`/config` writes them, a default removes its
   key): `agentMode` (`accept-edits`, `auto`, `plan`), `toolPermission` (`strict`, `always-proceed`,
   `proceed-in-sandbox`; `request-review` when absent), `enableTerminalSandbox`,
@@ -292,7 +292,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   auto-approving file write" followed in the same turn), and isn't saved. The log says
   `SetCycleMode called: <mode>` as it starts in the settings' `agentMode` (nothing when the
   settings have none) and at every switch, Shift+Tab or `/config`, the default written as
-  nothing: `antigravity.rs` (`AGENT_MODES`, `Said::agent_mode`, `session_mode`), switched by
+  nothing: `antigravity/mod.rs` (`AGENT_MODES`, `Said::agent_mode`, `session_mode`), switched by
   cycle.rs. The binary also has `SetCycleMode(%q) ignored: agent mode is overridden by remote
   agent` (unseen). The agent mode goes into a turn's policy: a turn in Auto ran with AUTO (2)
   where the one before, in the default, ran with OFF (1), so only the log says the default's own
@@ -301,10 +301,10 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   The hub app's own settings are `userSettings` in `~/.gemini/config/config.json`, per project
   under `settings` in `projects/<id>.json`; its conversations seen had only the model per turn.
 - The model a turn ran on, its level in its name as `--model` takes it, is in the
-  conversation's `executor_metadata`, the command line's and the app's alike: `antigravity.rs`
+  conversation's `executor_metadata`, the command line's and the app's alike: `antigravity/mod.rs`
   (`turn_model`, `TURN_MODEL`). Not in the steps. A conversation that went from
   `gemini-3.8-flash-high` to `-low` between turns had a row for each (2026-10-15).
-- What each call used, for the token ledger: `antigravity.rs` (`token_files_for`, `token_use`,
+- What each call used, for the token ledger: `antigravity/transcript.rs` (`token_files_for`, `token_use`,
   `token_model_for`). Since 2026-10-08 `agy` writes `input_tokens` (uncached: each step's
   `cache_read_tokens` equals the previous step's `input_tokens + cache_read_tokens`),
   `cache_read_tokens` and `output_tokens` (thinking included) on every `PLANNER_RESPONSE` and
@@ -400,7 +400,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
 - Plan usage is the command line's `/usage` (or `/quota`, the same) in a print run, `agy -p
   /usage --output-format json`, which since 1.1.11 answers without a turn, spends no quota and
   leaves no conversation (its changelog, `~/.gemini/antigravity-cli/cache/CHANGELOG.md`; the
-  conversation count held): `antigravity.rs` (`read_usage`, `usage_answer`, `usage_meters`).
+  conversation count held): `antigravity/usage.rs` (`read_usage`, `usage_answer`, `usage_meters`).
   The answer's `command.data.groups` are groups of models that share a limit, each with
   `buckets` of `{id, name, window, remaining_fraction, reset_time}`; on 1.3.4 (2026-10-13) two
   weekly ones, "Gemini Models" and "Claude and GPT models", "tied directly to your individual
@@ -419,7 +419,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   command line there's nothing Codealong reads (`Antigravity::no_limits`).
 - Enable Telemetry (whether Google collects interactions to improve its models) is the
   account's on Google's servers, which the app and `agy` read as they start and change in their
-  settings: `antigravity.rs` (Enable Telemetry section). `agy` never writes it to its
+  settings: `antigravity/usage.rs` (Enable Telemetry section). `agy` never writes it to its
   `settings.json`, whatever the docs list there (its field is `json:"-"`), and reads it as off
   when the read fails. Google turns away a call whose User-Agent doesn't say Antigravity. Gemini
   Code Assist for individuals has an opt-out of its own on the same backend

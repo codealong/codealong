@@ -9,7 +9,7 @@ paths:
 How something is asked beside a Claude Code session without telling it: `/btw` and why it's no
 use from outside, the headless fork that keeps no record, and a conversation of its own about a
 PR, with what each may run unasked. Found by reading its code and testing on this Mac; read it
-before changing `side.rs` or `claude/side.rs`. Paths are under `src-tauri/src/`.
+before changing `side.rs` or `claude/side.rs`. Paths are under `src-tauri/crates/engine/src/`.
 
 - `/btw <question>` in a session asks a separate call over the conversation's context that has
   no tools and answers once; the answer shows in that terminal only and isn't written to the

@@ -372,7 +372,7 @@ outside `os/`, file length, cognitive complexity), in their plain form: its list
 - What the window system is told about the windows that float goes through
   `src-tauri/src/panel.rs` (AppKit's side of it is `os/windows/macos.rs`) and nowhere else;
   rectangles, the flip between AppKit's y and a page's, and which screen a thing is on are
-  `src-tauri/src/geometry.rs`, not arithmetic where they're used.
+  `crates/sys/src/geometry.rs`, not arithmetic where they're used.
 - A session's, worktree's, PR's or todo's right-click menu is defined once, in `src/menus.ts`,
   and every window builds it from there, from the row it's for, never from the selection. A
   right-click on a row opens its menu and doesn't select it.

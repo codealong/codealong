@@ -12,7 +12,9 @@ paths:
 
 What Linux, its desktops and the harnesses there turned out to need, found in the VM
 `scripts/linux-vm.sh` makes (Ubuntu 24.04 arm64, WebKitGTK 2.52, tmux 3.4, Claude Code 2.1.301,
-2026-10-16). Paths are under `src-tauri/src/`.
+2026-10-16). Paths are under
+`src-tauri/crates/engine/src/`, or `src-tauri/crates/sys/src/` for `os/`, `procs.rs`, `rpc.rs`,
+`store.rs` and `util.rs`, and `src-tauri/src/` for `os/windows/`, the app's windows and `updates.rs`.
 
 - tmux renames its processes there: the kernel names the server `tmux: server` and a client
   `tmux: client` (macOS keeps `tmux`), so a session under tmux is found by that name

@@ -6,7 +6,7 @@ paths:
 # Aside
 
 What Aside Browser (`1.0.1125.1` / Aside CLI `1.26.1126.1735`) records and accepts on macOS and
-Windows. Paths are under `src-tauri/src/`.
+Windows. Paths are under `src-tauri/crates/engine/src/`.
 
 - **App and bundle:** Chromium-based browser (`Aside.app`, bundle ID `at.studio.AsideBrowser`),
   with Chromium's `scripting.sdef` (`NSAppleScriptEnabled = true`). `CFBundleURLTypes` only
@@ -63,7 +63,8 @@ Windows. Paths are under `src-tauri/src/`.
 - **Reply, steer, queue, stop & archive (`aside/send.rs`, `Way::Aside`):**
   - Busy session: `aside session steer --host local --account u<id> --json <id> -- <prompt>`
     when `now == true`, else `aside session queue ...` (runs after the current step, so
-    `TAKES_BETWEEN_STEPS` includes `'aside'`).
+    its adapter's `takes_between_steps` is true, which `src/harness.ts` `TAKES_BETWEEN_STEPS`
+    reads from the generated harness table).
   - Idle session: `aside session resume --host local --account u<id> --timeout 2s --json <id> -- <prompt>`.
     When the turn runs past `--timeout`, the CLI exits `1` with stdout JSON `{"outcome":"timed_out",...}`
     while the turn keeps running in `Aside Daemon`; Codealong treats `timed_out` (and other

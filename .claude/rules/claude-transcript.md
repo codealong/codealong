@@ -14,7 +14,7 @@ What Claude Code writes in a session's transcript, line by line, and what its re
 which lines are prompts you typed, what began each turn and how it ended, the errors and limits
 a turn stops at, what a call used, compaction, names and wakeups. Found by reading its code and
 this Mac's transcripts; read it before changing how a transcript is read (`claude/transcript.rs`,
-`claude/turns.rs`, `claude/names.rs`, `claude/wakeups.rs`). Paths are under `src-tauri/src/`.
+`claude/turns.rs`, `claude/names.rs`, `claude/wakeups.rs`). Paths are under `src-tauri/crates/engine/src/`.
 
 - Transcripts, `<home>/projects/<encoded cwd>/<session>.jsonl`, subagents' logs,
   `<session>/subagents/agent-*.jsonl` (the same format, every line `isSidechain: true`, with an

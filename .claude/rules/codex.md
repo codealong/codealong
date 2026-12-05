@@ -7,7 +7,7 @@ paths:
 
 What Codex's app and CLI record and accept, moved from CLAUDE.md's Harness facts, which were
 checked on this Mac, most of them by reading the apps' own bundles and files. Paths are under
-`src-tauri/src/`.
+`src-tauri/crates/engine/src/`.
 
 - Rollouts, `archived_sessions/` and the thread index (`session_index.jsonl`):
   `codex/rollout.rs` (header, `archived_rollout_files`). Codex's shared state is in
@@ -89,7 +89,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   question's id; its terminal UI steers that into the live turn and lets an unanswered question
   expire after 30 s. codex-acp 1.13.1 passes none of it on: `codex/aside.rs` (module header),
   `codex/rollout.rs` (`ThreadInfo::asked_aside`), `board/sessions.rs` (`codex_session`), and for
-  a session Codealong runs `acp.rs` (`overlay`), `acp/steer.rs`, actions.rs (`answer_aside`).
+  a session Codealong runs `acp.rs` (`overlay`), `acp/steer.rs`, `actions/aside.rs` (`answer`).
 - Commands (`CommandExecution`, with the folder the agent chose as a `file://` URL), file edits
   (`FileChange`) and the PRs a thread made: `codex/rollout.rs` (`work_of`, `file_path_of`,
   `pr_made`). Scripts don't `cd`, and many run outside the thread's own folder.

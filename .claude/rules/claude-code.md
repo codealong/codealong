@@ -17,7 +17,7 @@ paths:
 # Claude Code and the Claude app
 
 What Claude Code and the Claude app record and accept, found by reading their code and testing
-on this Mac; read it before changing the Claude adapter (paths are under `src-tauri/src/`).
+on this Mac; read it before changing the Claude adapter (paths are under `src-tauri/crates/engine/src/`).
 
 This file has Claude Code's live sessions and its background service, a Claude account, and the
 Claude app's records. The rest is a file a subject, each loading for the code that relies on it

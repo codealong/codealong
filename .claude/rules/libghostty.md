@@ -25,7 +25,7 @@ and `cargo test -p codealong-terminals` (2026-11-28). How to take a newer revisi
   `effect` (`ClipboardMime`), and `scroll_viewport` is a `Result`.
 
 - Nothing in the library is thread-safe and every type is `!Send`: a terminal's emulator, render
-  state, iterators and encoders are made and used on its own thread (`terminals.rs` `run`), and
+  state, iterators and encoders are made and used on its own thread (codealong-terminals' `lib.rs` `run`), and
   everything else reaches them as messages. Callbacks (`on_pty_write`, `on_title_changed`, …) run
   inside `vt_write` on that thread.
 - `RenderState::update` takes the screen as it is; `Snapshot::dirty` says Clean, Partial or Full,
@@ -89,7 +89,7 @@ and `cargo test -p codealong-terminals` (2026-11-28). How to take a newer revisi
   (0 for an empty cell, `OutOfSpace` for a buffer too small): `vt/src/screen.rs` `before_cursor`.
 - Whether a program is reading its terminal can't be asked on macOS without root: `ps -o wchan`
   shows `-` for a process blocked in a tty read, as for any other (macOS 26, 2026-11-12), and
-  `proc_pidinfo`'s thread info has no wait reason. So `terminals.rs` `Asking` reads a question from
+  `proc_pidinfo`'s thread info has no wait reason. So codealong-terminals' `Asking` reads a question from
   what shows (quiet, the cursor after text) and from the process tree being at rest
   (`proc_listchildpids`, `proc_pid_rusage`, whose CPU times arm64 counts in clock ticks:
   `mach_timebase_info`, os/procs/macos.rs `tree`). A run's terminal is raw throughout: `script`

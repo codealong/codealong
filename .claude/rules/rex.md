@@ -8,7 +8,7 @@ paths:
 
 What Rex's server and app take from a script, and how Codealong starts, shows, types into and
 closes a session there, moved from `terminals.md`, which has the other terminals and what they
-all share; read it before changing `launch/rex.rs`. Paths are under `src-tauri/src/`.
+all share; read it before changing `launch/rex.rs`. Paths are under `src-tauri/crates/engine/src/`.
 
 Rex Beta 0.1.0 (1497), its `rex` 0.0.1793047680 at API revision 7, on macOS 26.6 (2026-10-26).
 Its docs are markdown at `https://www.superlogical.com/rex/docs.md` (every page in one file at

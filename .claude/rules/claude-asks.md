@@ -17,7 +17,7 @@ Codealong plugin's hooks (`PermissionRequest`, `MessageDisplay`), a question's d
 permission mode a session runs in, and the dialog `/exit` brings up over a worktree the session
 made, with how that worktree is removed. Found by reading its code and testing on this Mac; read
 it before changing how Codealong answers a session, or ends one that holds a worktree. Paths are
-under `src-tauri/src/`.
+under `src-tauri/crates/engine/src/`.
 
 ## Prompts, questions and modes
 

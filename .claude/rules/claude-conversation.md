@@ -13,7 +13,7 @@ them and as Codealong keeps them: a prompt taken back, the images a prompt came 
 answers to a question, an artifact, the files handed to you, the PR a call made, and how its
 terminal draws a reply's links. Found by reading its code and this Mac's transcripts; read it
 before changing how a conversation reads (`claude/conversation.rs`) or what's kept from one
-(`attachments.rs`, `prlinks.rs`). Paths are under `src-tauri/src/`.
+(`attachments.rs`, `prlinks.rs`). Paths are under `src-tauri/crates/engine/src/`.
 
 - Escape before the agent has written anything back, with the input box empty, takes the prompt
   back instead of interrupting the turn, and nothing in the transcript says so (2.1.285's
