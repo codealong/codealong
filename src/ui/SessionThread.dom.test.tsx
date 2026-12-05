@@ -300,6 +300,23 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
     const yours = host.querySelector('.ca-thread-said.is-ahead[data-prompt="queued:acp-q-8"]');
     expect(yours?.querySelector('.ca-thread-editheld')).not.toBeNull();
 
+    // Sent into the turn, it stays that agent's card on its way, never a bubble of yours.
+    let steer: (said: string) => void = () => {};
+    engine.answer('session_steer', () => new Promise<string>((r) => (steer = r)));
+    act(() => card?.querySelector<HTMLButtonElement>('.ca-thread-sendnow')?.click());
+    await settle();
+    const going = [...host.querySelectorAll('.ca-msgcard')];
+    expect(going).toHaveLength(1);
+    expect(going[0].querySelector('.ca-msgcard-head > .ca-meta')?.textContent).toBe('Sending…');
+    expect(going[0].querySelector('.ca-msgcard-fyi')?.textContent).toBe('FYI');
+    expect(host.querySelectorAll('.ca-thread-said.is-ahead.is-you')).toHaveLength(1);
+    expect(host.textContent).not.toContain('This message is from another agent');
+    await act(async () => {
+      steer('Sent into the turn it’s taking.');
+      await settle();
+    });
+    expect(host.querySelector('.ca-msgcard .ca-msgcard-head > .ca-meta')?.textContent).toBe('Sent');
+
     act(() => root.unmount());
     host.remove();
   });

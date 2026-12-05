@@ -77,6 +77,9 @@ export type Change =
       /** A message its harness held, by its id in `Session.queued`, sent into the turn now
        *  (`steerAhead`): its thread shows this in its place. */
       steers?: string;
+      /** That held message, where it's another session's (`QueuedMessage.said`): its thread shows
+       *  it as that session's, as it did while it was held. */
+      held?: QueuedMessage;
     };
 
 export interface Ahead {

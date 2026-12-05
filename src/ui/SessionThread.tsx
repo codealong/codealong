@@ -959,7 +959,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               {loaded && before != null && <div className="ca-thread-start">Loading earlier…</div>}
               {rows.map(renderRow)}
               {showing.map((a) => (
-                <Unsaid key={a.id} ahead={a} onOpen={onOpen} />
+                <Unsaid key={a.id} ahead={a} sessionKey={s.key} onOpen={onOpen} />
               ))}
               <Writing
                 reply={reply}
