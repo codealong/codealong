@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botMenu, botOfStandIn, botPicked, botPlaces, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, wakeWords } from './bots';
+import { botMenu, botOfStandIn, botPicked, botPlaces, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem } from './types';
@@ -90,6 +90,38 @@ describe('a bot’s box', () => {
     const first = botPicked(b, {}, { place: 'terminal' });
     const second = botPicked(b, { place: 'terminal' }, { account: 'codex', model: null, effort: null });
     expect([first.place, second.place, second.account]).toEqual(['terminal', 'terminal', 'codex']);
+  });
+
+  it('shows its picks until the board shows their last save, then what the board has, and drops them when a save fails', () => {
+    const at = (updatedAt: number) => ({ updatedAt });
+    let p = picksMade(NO_PICKS, at(100), { place: 'terminal' });
+    p = picksMade(p, at(100), { account: 'codex' });
+    expect(picksShown(p, at(100))).toEqual({ place: 'terminal', account: 'codex' });
+    // The first save shows on the board while the second is still under way: both picks stay.
+    p = picksSaved(p, 200);
+    expect(picksShown(p, at(200))).toEqual({ place: 'terminal', account: 'codex' });
+    p = picksSaved(p, 300);
+    expect(picksShown(p, at(200))).toEqual({ place: 'terminal', account: 'codex' });
+    // Once the board shows the last save, or a later change from its settings, it has the word.
+    expect(picksShown(p, at(300))).toEqual({});
+    expect(picksShown(p, at(400))).toEqual({});
+    // A pick after that starts from the board's bot, not the picks it already shows.
+    expect(picksMade(p, at(400), { effort: 'high' }).change).toEqual({ effort: 'high' });
+    // A save that fails drops the picks, so the box shows the bot as it's saved.
+    const failed = picksSaved(picksMade(NO_PICKS, at(100), { place: 'terminal' }), null);
+    expect(picksShown(failed, at(100))).toEqual({});
+  });
+
+  it('runs a bot’s sessions out of sight when the account picked can’t start them where they run', () => {
+    const accounts = [
+      { name: 'claude', places: [{ place: 'background' as const, label: 'Background' }, { place: 'codealong' as const, label: 'Codealong' }] },
+      { name: 'codex', places: [{ place: 'terminal' as const, label: 'Ghostty' }, { place: 'codex-app' as const, label: 'Codex app' }] },
+    ];
+    expect(placeFor('codex', 'codealong', accounts)).toBeNull();
+    expect(placeFor('claude', 'codealong', accounts)).toBe('codealong');
+    // Auto starts each session on an account that can, so any account's place stays.
+    expect(placeFor('', 'codex-app', accounts)).toBe('codex-app');
+    expect(placeFor('codex', null, accounts)).toBeNull();
   });
 
   it('offers out of sight and where its account starts sessions, any account’s on Auto, naming a place it has as its account does', () => {

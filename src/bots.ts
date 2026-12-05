@@ -173,9 +173,49 @@ export function botPicked(b: BotItem, picked: Partial<Bot>, change: Partial<Bot>
   return { ...botOfItem(b), ...picked, ...change };
 }
 
-/** Changes a bot's settings from its box: where its sessions run and on what, saying so. */
-export function setBot(bot: Bot, said: string, report: Report): void {
-  op({ op: 'save', bot }, report, said);
+/** What was picked in a bot's box that the board may not show yet: the picks, how many saves of
+ *  them are under way, and when the last one done was saved (the engine stamps `updatedAt`). */
+export type BoxPicks = { change: Partial<Bot>; saving: number; savedAt: number };
+export const NO_PICKS: BoxPicks = { change: {}, saving: 0, savedAt: 0 };
+
+/** The picks to show over the board's bot: none once every save of them is done and the board
+ *  shows the last or something later (a change in its settings, say), which then has the word,
+ *  so a pick never stands over what was saved after it. */
+export function picksShown(p: BoxPicks, b: Pick<BotItem, 'updatedAt'>): Partial<Bot> {
+  return p.saving === 0 && b.updatedAt >= p.savedAt ? {} : p.change;
+}
+
+/** A pick made, its save under way. */
+export function picksMade(p: BoxPicks, b: Pick<BotItem, 'updatedAt'>, change: Partial<Bot>): BoxPicks {
+  return { ...p, change: { ...picksShown(p, b), ...change }, saving: p.saving + 1 };
+}
+
+/** A save done, at the time it was stamped with; or failed (`at` null), which drops the picks:
+ *  the board's bot is what holds then. */
+export function picksSaved(p: BoxPicks, at: number | null): BoxPicks {
+  const saving = Math.max(0, p.saving - 1);
+  return at == null ? { change: {}, saving, savedAt: p.savedAt } : { ...p, saving, savedAt: Math.max(p.savedAt, at) };
+}
+
+/** An account picked in a bot's box, with the place its sessions run in: the one it has while
+ *  the account can start sessions there, or out of sight (null) when it can't (`botPlaces`). */
+export function placeFor(account: string, place: StartPlace | null, accounts: Parameters<typeof botPlaces>[1]): StartPlace | null {
+  return place && botPlaces({ account, place: null }, accounts).some((p) => p.id === place) ? place : null;
+}
+
+/** Changes a bot's settings from its box: where its sessions run and on what, saying so. What
+ *  it comes to is when the save was stamped, or null when it failed (and said why). */
+export function setBot(bot: Bot, said: string, report: Report): Promise<number | null> {
+  return botOp({ op: 'save', bot }).then(
+    (r) => {
+      report.info(said);
+      return r && 'updatedAt' in r ? r.updatedAt : bot.updatedAt;
+    },
+    (e: unknown) => {
+      report.error(errorText(e));
+      return null;
+    },
+  );
 }
 
 /** The places a bot's sessions may run in, as its box offers them: out of sight (none picked),
