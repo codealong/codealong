@@ -32,7 +32,11 @@ import { scheduleBySession, waitingRunsFor } from '../schedules';
 import type * as menus from '../menus';
 import { sessionItemOf, unarchived, type ListRow } from '../boardLists';
 import type { TodoItem, useTodoStore } from '../todos';
-import type { Board, DevicesView, Lane, Pr, PrItem, ScheduleItem, Session, Starting, TerminalGlance, Todo } from '../types';
+import type { Board, DevicesView, Lane, Pr, PrItem, ScheduleItem, Session, Starting, TerminalGlance, Todo, Usage } from '../types';
+
+/** Nothing yet, the same each render, for a panel's memos. */
+const NO_USAGE: Usage[] = [];
+const NO_LANES: Lane[] = [];
 import type { WaitingQueue } from '../useWaitingQueue';
 import type { ListPicksKeys, useListPicks } from '../useListPicks';
 import type { useTodoView } from '../useTodoView';
@@ -430,6 +434,8 @@ export function MainPanel(props: MainPanelProps) {
     return (
       <NamedSessionPanel
         key={session.key}
+        usage={board?.usage ?? NO_USAGE}
+        lanes={board?.lanes ?? NO_LANES}
         lane={lane}
         session={session}
         bot={botOf(board?.bots, session)}
@@ -675,11 +681,11 @@ export function MainPanel(props: MainPanelProps) {
  *  open the sheet (RenameDialog.tsx), which serves rows whose session the panel isn't showing too.
  *  Whether its name is a field is the panel's own, keyed by its session: one that went with its
  *  name still a field (⌘E went on to the next) heard no blur, and isn't a field when it's back. */
-function NamedSessionPanel({ onRenameFailed, report, ...panel }: SessionPanelProps & { onRenameFailed: (why: string) => void; report: Report }) {
+function NamedSessionPanel({ onRenameFailed, report, usage, lanes, ...panel }: SessionPanelProps & { onRenameFailed: (why: string) => void; report: Report; usage: Usage[]; lanes: Lane[] }) {
   const [naming, setNaming] = useState(false);
   const { session, actions, bot } = panel;
   // A bot with no session (bots.ts `standIn`) has its own panel, which writes to it.
-  if (isStandIn(session)) return bot ? <BotPanel bot={bot} session={session} lane={panel.lane} now={panel.now} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} /> : null;
+  if (isStandIn(session)) return bot ? <BotPanel bot={bot} session={session} lane={panel.lane} now={panel.now} usage={usage} lanes={lanes} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} /> : null;
   return (
     <SessionPanel
       {...panel}

@@ -1,8 +1,8 @@
 // Checks Send now in a session's reply box (SessionReply.tsx), in the floating bar's peek: while
-// its turn runs and the engine says it can take a message at once (`steerable`), the bolt beside
-// Send and ⌃⏎ (and ⌃⌥⏎, as it always has) send with `now`, ⏎ sends as usual, and the bolt's tooltip says the key, which the
-// peek, with no strip to say keys on, doesn't say under the box; with nothing typed there's no
-// bolt. sessions-says-check.js checks the strip saying it.
+// its turn runs and the engine says it can take a message at once (`steerable`), ⌃⏎ (and ⌃⌥⏎, as
+// it always has) sends with `now`, ⏎ sends as usual, and Send's tooltip says the key (`sendTitle`),
+// which nothing under the box says, and there's no button of its own for it (asked 2026-12-05).
+// sessions-says-check.js checks the strip saying it.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/send-now-check.js
 (function () {
   // This runs before the app's script: pick a session that doesn't wait on you, with no draft,
@@ -41,7 +41,8 @@
 
   var box = function () { return document.querySelector('.ca-peek .ca-composer textarea'); };
   var note = function () { var n = document.querySelector('.ca-peek .ca-composer-note'); return n ? n.textContent : ''; };
-  var bolt = function () { return document.querySelector('.ca-peek .ca-composer-send.is-now'); };
+  var bolt = function () { return document.querySelector('.ca-peek .ca-composer-send.is-now, .ca-peek .ca-composer-send[aria-label="Send now"]'); };
+  var sendButton = function () { return document.querySelector('.ca-peek .ca-composer-send[aria-label="Send"]'); };
   var type = function (el, text) {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, text);
     el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -64,16 +65,17 @@
       check('no bolt with nothing typed, where Stop is', !bolt() && !!document.querySelector('.ca-peek .ca-composer-send.is-stop'));
       check('nothing under the box says the key', note() === '', note());
       type(box(), 'Also check the docs');
-      return until(function () { return !!bolt(); }, 2000).catch(function () {});
+      return until(function () { return !!sendButton(); }, 2000).catch(function () {});
     })
     .then(function () {
-      check('the bolt shows beside Send once something is typed', !!bolt() && !!document.querySelector('.ca-peek .ca-composer-send[aria-label="Send"]'));
-      check('its tooltip says the key', !!bolt() && bolt().title.indexOf('⌃⏎') >= 0, bolt() && bolt().title);
-      bolt().click();
+      check('no Send now button beside Send once something is typed', !bolt() && !!sendButton());
+      check('Send’s tooltip says ⌃⏎ sends it now', /Send now, into the turn it’s taking \(⌃⏎\)/.test(sendButton().title), sendButton().title);
+      check('nor anything under the box', !/send now/i.test(note()), note());
+      enter(box(), true);
       return until(function () { return sends().length === 1; }, 5000);
     })
     .then(function () {
-      check('the bolt sends it now', last().text === 'Also check the docs' && last().now === true, JSON.stringify(last()));
+      check('⌃⏎ sends it now', last().text === 'Also check the docs' && last().now === true, JSON.stringify(last()));
       return hide().then(show);
     })
     .then(function () {

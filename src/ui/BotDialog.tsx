@@ -12,7 +12,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { botOp } from '../api';
-import { BOT_PREFIX } from '../bots';
+import { BOT_PLACES as PLACES, BOT_PREFIX, botOfItem } from '../bots';
 import { closeBotDialog } from '../botDialog';
 import { tildePath } from '../format';
 import { laneBranch, laneGroups } from '../quick';
@@ -44,13 +44,6 @@ const NEVER = 'Whatever it may do, a bot never merges, reviews or approves a PR,
 /** What keeping watch is, said where it's picked. */
 const WATCH = "What it keeps watch over for you, as an orchestrator: it's woken when something there needs a look (a session newly waiting on you, a PR of yours waiting with no session told of it, two agents in one worktree), at most every 15 minutes, and tags and suggests replies for what waits on you. One bot keeps watch over a project: one another bot keeps watch over now is taken from it.";
 
-const PLACES: { id: StartPlace | ''; label: string }[] = [
-  { id: '', label: 'Out of sight' },
-  { id: 'background', label: 'Background' },
-  { id: 'terminal', label: 'Terminal' },
-  { id: 'codealong', label: 'In Codealong' },
-];
-
 /** A select drawn as the start menus' are, which says what it chooses as its tooltip. */
 function Select<T extends string>({ label, title, value, options, onPick }: { label: string; title?: string; value: T; options: { id: T; label: string }[]; onPick: (v: T) => void }) {
   return (
@@ -65,12 +58,6 @@ function Select<T extends string>({ label, title, value, options, onPick }: { la
       <Icon name="chevron-down" size={12} />
     </div>
   );
-}
-
-/** A bot as it's saved, from what the windows have of it. */
-export function botOfItem(b: BotItem): Bot {
-  const { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy } = b;
-  return { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy };
 }
 
 /** A new bot's draft, starting in `folder`. */

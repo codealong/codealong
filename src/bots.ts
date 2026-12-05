@@ -10,7 +10,7 @@ import { botOp } from './api';
 import type { MenuAction, MenuSpec } from './contextMenu';
 import { resetsPhrase } from './format';
 import { errorText, type Report } from './report';
-import type { BotItem, BotOp, Lane, ScheduleItem, SchedulePastSession, Session } from './types';
+import type { Bot, BotItem, BotOp, Lane, ScheduleItem, SchedulePastSession, Session, StartPlace } from './types';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
 
@@ -149,6 +149,27 @@ export function earlierSession(bots: readonly BotItem[] | undefined, s: Pick<Ses
 /** The schedules that wake a bot, as the Schedules view has them. */
 export function triggersOf(b: Pick<BotItem, 'triggers'>, schedules: readonly ScheduleItem[] | undefined): ScheduleItem[] {
   return b.triggers.map((id) => schedules?.find((s) => s.id === id)).filter((s): s is ScheduleItem => !!s);
+}
+
+/** Where a bot's sessions run, as its settings and its box offer it: out of sight (as a helper's)
+ *  unless one's picked. */
+export const BOT_PLACES: { id: StartPlace | ''; label: string }[] = [
+  { id: '', label: 'Out of sight' },
+  { id: 'background', label: 'Background' },
+  { id: 'terminal', label: 'Terminal' },
+  { id: 'codealong', label: 'In Codealong' },
+];
+
+/** A bot as it's saved, from what the windows have of it. */
+export function botOfItem(b: BotItem): Bot {
+  const { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy } = b;
+  return { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy };
+}
+
+/** Changes a bot's settings from its box (BotFace.tsx `BotBox`): where its sessions run and on
+ *  what, saying so. */
+export function setBot(b: BotItem, change: Partial<Bot>, said: string, report: Report): void {
+  op({ op: 'save', bot: { ...botOfItem(b), ...change } }, report, said);
 }
 
 /** Does a change to a bot, saying what came of it. */

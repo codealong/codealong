@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as fx from '../testing/fixtures';
 import { setPlatform } from '../platform';
 import type { Question, Session } from '../types';
-import { bangSays, bangTitle, boxAnswers, boxPlace, remoteAnswerWhere, replyPlaceholder, stopTimedOutNote, takesReply, typesCommands } from './SessionReply';
-import { boundedSet } from './replyWays';
+import { bangSays, bangTitle, boxAnswers, boxPlace, remoteAnswerWhere, replyPlaceholder, sendTitle, stopTimedOutNote, takesReply, typesCommands } from './SessionReply';
+import { boundedSet, hint } from './replyWays';
 import { givenBack, stillOffered } from './QuestionList';
 
 const session = (over: Partial<Session> = {}): Session => fx.session({ live: true, asks: false, hosted: false, ...over });
@@ -188,5 +188,16 @@ describe('boundedSet', () => {
       ['a', 10],
       ['c', 3],
     ]);
+  });
+});
+
+describe('Send now', () => {
+  afterEach(() => setPlatform(null));
+  it('is said on Send, never under the box: ⌃⏎ sends into the turn it’s taking where it can', () => {
+    setPlatform('mac');
+    expect(sendTitle(true)).toBe('Send (⏎) · Send now, into the turn it’s taking (⌃⏎)');
+    expect(sendTitle(false)).toBe('Send (⏎)');
+    expect(hint(false, false, false)).toBe('');
+    expect(hint(false, true, false)).toBe('⌘⏎ send + next');
   });
 });

@@ -120,7 +120,7 @@
       type('! echo from the box');
       return until(function () { return sendButton() && sendButton().getAttribute('aria-label') === 'Run in your terminal'; }, 3000).then(function () {
         check('the box’s button runs it', /^Run it (in a terminal under the session|in a new .+ tab), as you \(⏎\)/.test(sendButton().title), sendButton().title);
-        check('no Send now beside it, which would send it into the turn', !document.querySelector('.ca-sessinsp .ca-composer-send.is-now'));
+        check('its button doesn’t offer to send it now, into the turn', !/Send now/.test(sendButton().title), sendButton().title);
         check('the box’s foot says what happens', /⏎ runs it (in a terminal under the session|in a new .+ tab)(, as you; .+ is told what it prints once it ends| · ⌥⏎ in .+’s own shell)/.test(under()), under());
         var before = calls('run_command').length;
         // ⏎ runs it, as the button does.
@@ -159,7 +159,7 @@
       type('![shot](images/ab12.png) what is this?');
       return wait(200).then(function () {
         check('an image’s ! sends as a message', sendButton().getAttribute('aria-label') === 'Send', sendButton().getAttribute('aria-label'));
-        check('with Send now beside it, as a message has', !!document.querySelector('.ca-sessinsp .ca-composer-send.is-now'));
+        check('Send says ⌃⏎ sends it now, as a message’s does', /Send now, into the turn it’s taking/.test(sendButton().title), sendButton().title);
         type('');
       });
     })
