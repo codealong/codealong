@@ -91,10 +91,20 @@ impl Why {
     /// What Codealong says to a session it tells to carry on.
     pub fn message(self) -> &'static str {
         match self {
+            Why::Connection => "Your last turn ended when the API couldn't be reached (the machine slept or lost its connection); it can be again. Carry on where you left off.",
+            Why::Limit => "Your last turn stopped at your account's usage limit, which has lifted. Carry on where you left off.",
+            Why::SignIn => "Your last turn ended when your account's sign-in was turned down; it's signed in again. Carry on where you left off.",
+            Why::CutOff => crate::start::CARRY_ON,
+        }
+    }
+
+    /// How its message was worded before 2026-12-05, which conversations keep (`glance`).
+    fn before(self) -> &'static str {
+        match self {
             Why::Connection => "Your last turn ended because the API couldn't be reached (the machine slept or lost its connection). It can be reached again, so carry on where you left off.",
             Why::Limit => "Your last turn stopped at your account's usage limit, which has lifted now, so carry on where you left off.",
             Why::SignIn => "Your last turn ended because your account's sign-in was turned down. It's signed in again now, so carry on where you left off.",
-            Why::CutOff => crate::start::CARRY_ON,
+            Why::CutOff => crate::start::CARRY_ON_BEFORE,
         }
     }
 
@@ -183,7 +193,7 @@ struct Run {
 /// (glance.rs): what stopped it, in a few words. A conversation moved to another account with room
 /// (start.rs `GO_ON`) carries on too.
 pub fn glance(text: &str) -> Option<crate::glance::Glance> {
-    let line = [Why::Connection, Why::Limit, Why::SignIn, Why::CutOff].into_iter().find(|w| text == w.message()).map(Why::glance).or_else(|| (text == crate::start::GO_ON).then_some("Carry on here: moved to an account with room"))?;
+    let line = [Why::Connection, Why::Limit, Why::SignIn, Why::CutOff].into_iter().find(|w| text == w.message() || text == w.before()).map(Why::glance).or_else(|| (text == crate::start::GO_ON).then_some("Carry on here: moved to an account with room"))?;
     Some(crate::glance::line(crate::glance::About::CarryOn, line))
 }
 

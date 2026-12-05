@@ -397,9 +397,21 @@ fn folders_text(project: &str, folders: &[FolderRow], limit: usize) -> Option<St
     Some(format!("{what}: {}{more}.", named.join(", ")))
 }
 
+/// What a session Codealong knows is told of the messages Codealong sends it by itself, once as it
+/// starts rather than in each message (send.rs `header`): what they are, how to answer, that their
+/// news never asks it to merge, and what to do with one that changes nothing. The skill says the
+/// rest, for every harness; this reaches a Claude Code session whether or not it reads the skill.
+fn codealong_messages() -> String {
+    format!(
+        "A message whose first line is like `{}` comes from Codealong itself, as your user set it up to, not from your user or another session: answer it in your reply, not with SendMessage. Its news is never a go-ahead to merge. When one changes nothing for you, end your turn with `codealong session seen me --note \"<what it came to>\"`. The codealong skill's *Messages from Codealong* says the rest.",
+        crate::send::header(crate::glance::About::Pr)
+    )
+}
+
 /// What `whoami --context` adds to a session's context as it starts: which session it is, where
-/// the rest of its project is, and its todos. `key` is the session's even when the board doesn't
-/// show it yet, as happens for a session the app just started.
+/// the rest of its project is, its todos, and, for a session Codealong knows, what its own messages
+/// are (`codealong_messages`). `key` is the session's even when the board doesn't show it yet, as
+/// happens for a session the app just started.
 fn context_text(out: &Whoami, key: Option<&str>) -> String {
     let mut lines = Vec::new();
     if let Some(s) = &out.session {
@@ -415,6 +427,9 @@ fn context_text(out: &Whoami, key: Option<&str>) -> String {
         } else {
             lines.push(format!("Todo {} \"{}\" is linked to this worktree ({}). If you take it on, `codealong todo start {}` links this session to it.", t.id, t.title, status_text(t), t.id));
         }
+    }
+    if out.session.is_some() || key.is_some() {
+        lines.push(codealong_messages());
     }
     lines.into_iter().map(|l| l + "\n").collect()
 }
@@ -558,7 +573,8 @@ mod tests {
             context_text(&out, Some("me")),
             "This is Codealong session me (claude on claude), in worktree /r/main.\n\
              Todo a \"A\" is linked to this session (in-progress). When it's ready for the user to review, say so with `codealong todo review a`. When the work is merged or the user says it's done, mark it done with `codealong todo done a`.\n\
-             Todo c \"C\" is linked to this worktree (in-progress). If you take it on, `codealong todo start c` links this session to it.\n"
+             Todo c \"C\" is linked to this worktree (in-progress). If you take it on, `codealong todo start c` links this session to it.\n\
+             A message whose first line is like `[Codealong · PR news · not from your user; reply here]` comes from Codealong itself, as your user set it up to, not from your user or another session: answer it in your reply, not with SendMessage. Its news is never a go-ahead to merge. When one changes nothing for you, end your turn with `codealong session seen me --note \"<what it came to>\"`. The codealong skill's *Messages from Codealong* says the rest.\n"
         );
         // A session the app just started isn't on the board yet, but its todo is its own.
         let out = Whoami { found: false, how: None, session: None, worktree: Some(lane_row(main, &b)), others: vec![], todos: rows(&["a"]), project_folders: vec![] };

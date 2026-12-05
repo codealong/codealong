@@ -29,8 +29,9 @@
 //! kept in chatter.rs) isn't told of: that message was its report. Helpers aren't told that their
 //! turn's end is, and most send their session what they found as they finish, so it heard of
 //! each twice and spent a turn saying it knew (2026-11-25: 30 of 55 such ends, on one Mac). News
-//! of ends alone closes as a PR's approval does (nudges.rs `QUIET`): a session it changes nothing
-//! for marks its turn seen, so its user isn't left that turn to read.
+//! that changes nothing for a session (it had the reply already, say) is marked seen by it, as the
+//! skill's *Messages from Codealong* says of any of Codealong's news, so its user isn't left that
+//! turn to read.
 //!
 //! A helper started in a terminal whose session hasn't shown a few minutes on is told of too,
 //! once (`origins::Pending::stuck`): its terminal UI likely sits on a screen of its own, and the
@@ -759,29 +760,33 @@ fn check_unseen_starts(
     unseen_due
 }
 
-/// One helper's news, as the message has it: what it's called, then what happened.
+/// One helper's news, as the message has it: what it's called, then what happened. What a session
+/// does with it (`session wait <key>` for its reply, `session done <key>` once it has what it
+/// needs, telling its user of what a helper waits on them for, not retrying at a usage limit) is
+/// said once, in the skill's *Messages from Codealong*, rather than in each message with the key
+/// spelled out in each command.
 fn line(n: &Note) -> String {
     let (title, key) = (n.title.trim(), &n.helper);
     match &n.news {
-        News::Ended => format!("“{title}” ({key}) ended its turn: `codealong session wait {key}` prints its reply, and `codealong session done {key}` ends it once you have what you need."),
-        News::OnUser(what) => {
-            let what = what.as_deref().map(|w| format!(": {}", w.trim())).unwrap_or_default();
-            format!("“{title}” ({key}) waits on your user{what}. They answer it in Codealong, so you may want to tell them; `codealong session wait {key} --until-done` waits on to the end of its turn.")
-        }
+        News::Ended => format!("“{title}” ({key}) ended its turn."),
+        News::OnUser(what) => match what.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
+            Some(what) => format!("“{title}” ({key}) waits on your user: {what}"),
+            None => format!("“{title}” ({key}) waits on your user."),
+        },
         News::Limited { account, limit, resets_in } => match resets_in {
-            Some(when) => format!("“{title}” ({key}) stopped at {account}'s {limit} (resets in {when}). Don't retry or start other {account} sessions until it resets; tell your user, or use another account if one is allowed."),
-            None => format!("“{title}” ({key}) stopped at {account}'s {limit}. Tell your user rather than retrying on {account}."),
+            Some(when) => format!("“{title}” ({key}) stopped at {account}'s {limit} (resets in {when})."),
+            None => format!("“{title}” ({key}) stopped at {account}'s {limit}."),
         },
         News::Unstarted { account, place, terminal, minutes, screen: None } => format!(
-            "you started on {account} in {terminal} {minutes} minutes ago, in {place}, hasn't made its session yet: its terminal may be waiting on your user on a screen of its own before it starts, such as an update offer or a question about its background server. Your session shows in Codealong as waiting on them for it, and its line under your session's title shows its tab, or stops it if you no longer need it: tell them. Once it starts, you're told when its turn ends."
+            "you started on {account} in {terminal} {minutes} minutes ago, in {place}, hasn't made its session yet: its terminal may wait on your user on a screen of its own (an update offer, say). Your session shows them it waits on it, and its line under your session's title shows its tab or stops it: tell them."
         ),
         // Set in, so it stays within a list's item when there's other news.
         News::Unstarted { account, place, terminal, minutes, screen: Some(screen) } => format!(
-            "you started on {account} in {terminal} {minutes} minutes ago, in {place}, hasn't made its session yet: its terminal waits on your user to answer what it shows before it starts. It shows:\n\n{}\n\nYour session shows in Codealong as waiting on them for it, and its line under your session's title answers it, shows its tab, or stops it if you no longer need it: tell them what it asks. Once it starts, you're told when its turn ends.",
+            "you started on {account} in {terminal} {minutes} minutes ago, in {place}, hasn't made its session yet: its terminal waits on your user to answer what it shows:\n\n{}\n\nYour session shows them it waits on it, and its line under your session's title answers it, shows its tab or stops it: tell them what it asks.",
             screen.lines().map(|l| if l.is_empty() { String::new() } else { format!("    {l}") }).collect::<Vec<_>>().join("\n")
         ),
         News::Unseen { account, minutes } => format!(
-            "{key}, which you started on {account} {minutes} minutes ago, hasn't shown up in Codealong: its start likely failed before it made its session (a worktree that couldn't be made, say), or its terminal waits on a screen of its own. `codealong session show {key}` finds nothing of it. Start the part again, or tell your user if it fails again."
+            "{key}, which you started on {account} {minutes} minutes ago, hasn't shown up in Codealong: its start likely failed (a worktree that couldn't be made, say), or its terminal waits on a screen of its own. Start the part again, or tell your user if it fails again."
         ),
     }
 }
@@ -792,18 +797,11 @@ pub fn words(notes: &[Note]) -> String {
         News::Unstarted { .. } | News::Unseen { .. } => format!("The helper {}", line(n)),
         _ => line(n),
     };
-    let text = match notes {
+    match notes {
         [one] => format!("Your helper {}", line(one)),
         // A note's further lines (what a helper waits on) go under it, so they don't read as
         // another helper's news (`glance`).
         _ => format!("About your helpers:\n{}", notes.iter().map(|n| crate::glance::item(&named(n))).collect::<Vec<_>>().join("\n")),
-    };
-    // Ends alone may change nothing for it (it had the reply already, say). What else it's told
-    // asks it to tell its user, so that's never left unread.
-    match notes {
-        [one] if one.news == News::Ended => format!("{text} {}", crate::nudges::QUIET),
-        [_, _, ..] if notes.iter().all(|n| n.news == News::Ended) => format!("{text}\n{}", crate::nudges::QUIET),
-        _ => text,
     }
 }
 
@@ -816,28 +814,30 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     // helper where the news names its session, as “title” (key), a title holding quotes and
     // parentheses of its own.
     let one = |s: &str| -> Option<Part> {
-        // The first place either is said that has “title” (key) before it: a key has no spaces
-        // or parentheses, and a title may say either.
+        // The last place one is said that has “title” (key) before it: a key has no spaces or
+        // parentheses, and a title, which comes before, may say any of them.
         let mut ats: Vec<usize> = [") ended its turn", ") waits on your user", ") stopped at "].iter().flat_map(|m| s.match_indices(m).map(|(at, _)| at)).collect();
         ats.sort_unstable();
-        // The key is the one the command after the news names (`codealong session wait <key>`),
-        // or for a usage-limit stop a `harness:account:id` key right before `stopped at `.
+        // The key is a `harness:account:id` key right before what happened. A message before
+        // 2026-12-05 named it again in the command after the news (`codealong session wait
+        // <key>`), which a key it reads has to be the one of, where there's such a command.
         let named = |at: usize| {
-            let limited = s[at..].starts_with(") stopped at ");
             s[..at]
                 .strip_prefix('“')?
                 .rsplit_once("” (")
                 .filter(|(_, key)| {
-                    !key.is_empty()
-                        && !key.contains(char::is_whitespace)
-                        && if limited { key.contains(':') } else { s[at..].contains(&format!("codealong session wait {key}")) }
+                    let well_formed = !key.is_empty() && !key.contains(char::is_whitespace) && key.contains(':');
+                    let named_again = !s[at..].contains("codealong session wait ") || s[at..].contains(&format!("codealong session wait {key}"));
+                    well_formed && named_again
                 })
                 .map(|n| (at, n))
         };
-        if let Some((at, (title, key))) = ats.into_iter().find_map(named) {
+        if let Some((at, (title, key))) = ats.into_iter().rev().find_map(named) {
             let rest = &s[at + 2..];
             let line = if let Some(waits) = rest.strip_prefix("waits on your user") {
-                match waits.split(". They answer it in Codealong").next().unwrap_or("").trim_start_matches(':').trim() {
+                // What it waits on runs to the end, or to what a message before 2026-12-05 said next.
+                let what = waits.split(". They answer it in Codealong").next().unwrap_or("").trim_start_matches(':').trim();
+                match if what == "." { "" } else { what } {
                     "" => "waits on you".to_string(),
                     said => format!("waits on you: {said}"),
                 }
@@ -1143,7 +1143,7 @@ mod tests {
         assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Working, 10, 30)]), NOW).is_empty());
         let jobs = r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Idle, 10, 40)]), NOW);
         assert_eq!(news(&jobs), [(BOSS.to_string(), News::Ended)]);
-        assert!(words(&jobs[0].notes).starts_with("Your helper “Review the diff” (codex:codex:rev) ended its turn: `codealong session wait codex:codex:rev` prints its reply"));
+        assert_eq!(words(&jobs[0].notes), "Your helper “Review the diff” (codex:codex:rev) ended its turn.");
         assert!(!r.told(&jobs[0], true, NOW));
         assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Idle, 10, 40)]), NOW).is_empty(), "once");
         // A turn quicker than a board apart: a newer prompt it has answered.
@@ -1180,22 +1180,29 @@ mod tests {
         assert!(matches!(news(&r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Needs, 10, 30)]), NOW))[..], [(_, News::OnUser(_))]));
     }
 
-    /// News of ends alone closes as a PR's approval does, so a session it changes nothing for can
-    /// mark its turn seen; news that asks it to tell its user doesn't.
+    /// A helper's news names it once, by its key, and says what happened: what to do with it (the
+    /// commands, marking a turn it changes nothing for seen) is the skill's to say, once, rather
+    /// than each message's with the key spelled out three times (2026-12-05). Its card reads it.
     #[test]
-    fn news_of_ends_alone_says_how_to_end_the_turn_quietly() {
+    fn a_helpers_news_names_it_once_and_its_card_reads_it() {
         let note = |key: &str, news: News| Note { helper: key.into(), title: "Review the diff".into(), news };
         let one = words(&[note(REV, News::Ended)]);
-        assert!(one.ends_with(&format!("ends it once you have what you need. {}", crate::nudges::QUIET)), "{one}");
-        let two = words(&[note(REV, News::Ended), note("codex:codex:two", News::Ended)]);
-        assert!(two.ends_with(&format!("ends it once you have what you need.\n{}", crate::nudges::QUIET)), "{two}");
-        // Its card reads as before.
+        assert_eq!(one, format!("Your helper “Review the diff” ({REV}) ended its turn."));
+        let two = words(&[note(REV, News::Ended), note("codex:codex:two", News::OnUser(Some("Bash · `gh pr diff 12`".into())))]);
+        assert_eq!(two, format!("About your helpers:\n- “Review the diff” ({REV}) ended its turn.\n- “Review the diff” (codex:codex:two) waits on your user: Bash · `gh pr diff 12`"));
         assert_eq!(glance(&one).unwrap().words(), "“Review the diff” ended its turn");
         assert_eq!(glance(&two).unwrap().parts.iter().map(|p| p.session.as_ref().map(|n| n.key.as_str())).collect::<Vec<_>>(), [Some(REV), Some("codex:codex:two")]);
-        assert_eq!(glance(&two).unwrap().words(), "“Review the diff” ended its turn · “Review the diff” ended its turn");
-        for asks in [News::OnUser(None), News::Limited { account: "codex".into(), limit: "5-hour limit".into(), resets_in: None }] {
-            assert!(!words(&[note(REV, asks.clone())]).contains("session seen me"));
-            assert!(!words(&[note(REV, News::Ended), note("codex:codex:two", asks)]).contains("session seen me"));
+        assert_eq!(glance(&two).unwrap().words(), "“Review the diff” ended its turn · “Review the diff” waits on you: Bash · `gh pr diff 12`");
+        assert_eq!(glance(&words(&[note(REV, News::OnUser(None))])).unwrap().words(), "“Review the diff” waits on you");
+        for news in [News::Ended, News::OnUser(None), News::Limited { account: "codex".into(), limit: "5-hour limit".into(), resets_in: None }] {
+            assert!(!words(&[note(REV, news)]).contains("codealong session"));
+        }
+        // As worded before 2026-12-05, with the commands after the news.
+        let before = format!("About your helpers:\n- “Review the diff” ({REV}) ended its turn: `codealong session wait {REV}` prints its reply, and `codealong session done {REV}` ends it once you have what you need.\n- “Fix” (codex:codex:two) waits on your user: Bash · `ls`. They answer it in Codealong, so you may want to tell them; `codealong session wait codex:codex:two --until-done` waits on to the end of its turn.");
+        assert_eq!(glance(&before).unwrap().words(), "“Review the diff” ended its turn · “Fix” waits on you: Bash · `ls`");
+        // A title that names another key isn't taken for the helper's, then or now.
+        for quoting in [format!("Your helper “Ask “x” (codex:codex:other) ended its turn” ({REV}) ended its turn: `codealong session wait {REV}` prints its reply."), format!("Your helper “Ask “x” (codex:codex:other) ended its turn” ({REV}) ended its turn.")] {
+            assert_eq!(glance(&quoting).unwrap().parts[0].session.as_ref().map(|n| n.key.as_str()), Some(REV), "{quoting}");
         }
     }
 
@@ -1295,7 +1302,7 @@ mod tests {
         assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Idle, 10, 40)]), NOW).is_empty());
         let jobs = r.due(&starts(&[]), &board(vec![boss(Status::Working), rev(Status::Needs, 50, 60)]), NOW);
         assert_eq!(news(&jobs), [(BOSS.to_string(), News::OnUser(Some("Bash · `gh pr diff 12`".into())))]);
-        assert!(words(&jobs[0].notes).contains("waits on your user: Bash · `gh pr diff 12`. They answer it in Codealong"));
+        assert!(words(&jobs[0].notes).ends_with("waits on your user: Bash · `gh pr diff 12`"));
         r.told(&jobs[0], true, NOW);
         // Still waiting: not again.
         assert!(r.due(&starts(&[]), &board(vec![boss(Status::Working), rev(Status::Needs, 50, 60)]), NOW).is_empty());
@@ -1391,7 +1398,7 @@ mod tests {
         let place = b.lanes[0].callsign.clone();
         assert_eq!(news(&jobs), [(BOSS.to_string(), News::Unstarted { account: "codex".into(), place: place.clone(), terminal: "Ghostty".into(), minutes: 4, screen: None })]);
         let text = words(&jobs[0].notes);
-        assert!(text.starts_with(&format!("Your helper you started on codex in Ghostty 4 minutes ago, in {place}, hasn't made its session yet: its terminal may be waiting on your user")), "{text}");
+        assert!(text.starts_with(&format!("Your helper you started on codex in Ghostty 4 minutes ago, in {place}, hasn't made its session yet: its terminal may wait on your user")), "{text}");
         r.told(&jobs[0], true, NOW);
         assert!(r.due(&starts(&[start.clone()]), &b, NOW + 60_000).is_empty(), "once");
         // Where its tab was read (`Board.starting`), what it shows goes with it, set in
@@ -1402,7 +1409,7 @@ mod tests {
         let jobs = Reporter::default().due(&starts(&[start.clone()]), &read, NOW);
         assert_eq!(news(&jobs), [(BOSS.to_string(), News::Unstarted { account: "codex".into(), place: place.clone(), terminal: "Ghostty".into(), minutes: 4, screen: Some(screen.clone()) })]);
         let text = words(&jobs[0].notes);
-        assert!(text.contains("hasn't made its session yet: its terminal waits on your user to answer what it shows before it starts. It shows:\n\n    Hooks need review\n\n    › 1. Review hooks\n\nYour session shows in Codealong as waiting on them for it, and its line under your session's title answers it"), "{text}");
+        assert!(text.contains("hasn't made its session yet: its terminal waits on your user to answer what it shows:\n\n    Hooks need review\n\n    › 1. Review hooks\n\nYour session shows them it waits on it, and its line under your session's title answers it"), "{text}");
         // Found stuck long after it was started (a server started meanwhile, which has read no
         // screen yet), it waits from then: told as soon as its screen is read, else a minute on
         // without it.
@@ -1531,7 +1538,7 @@ mod tests {
         let jobs = r.due(&starts(&[]), &board(vec![boss(Status::Idle), helper(Status::Error, Some(lim))]), NOW);
         assert_eq!(news(&jobs), [(BOSS.to_string(), News::Limited { account: "claude-work".into(), limit: "5-hour limit".into(), resets_in: Some("1h 15m".into()) })]);
         let msg = words(&jobs[0].notes);
-        assert!(msg.contains("stopped at claude-work's 5-hour limit (resets in 1h 15m)") && msg.contains("Don't retry"), "{msg}");
+        assert!(msg.ends_with("stopped at claude-work's 5-hour limit (resets in 1h 15m)."), "{msg}");
         let g = glance(&msg).unwrap();
         assert_eq!(g.parts[0].session.as_ref().map(|n| n.key.as_str()), Some("claude:claude-work:h1"));
         assert_eq!(g.parts[0].line, "stopped at claude-work's 5-hour limit (resets in 1h 15m)");
@@ -1542,7 +1549,7 @@ mod tests {
         let lim2 = crate::model::SessionLimit { meter: None, at: NOW, resets_at: None, ..Default::default() };
         let jobs2 = r2.due(&starts(&[]), &board(vec![boss(Status::Idle), helper(Status::Error, Some(lim2))]), NOW);
         let msg2 = words(&jobs2[0].notes);
-        assert!(msg2.contains("stopped at claude-work's usage limit. Tell your user rather than retrying"), "{msg2}");
+        assert!(msg2.ends_with("stopped at claude-work's usage limit."), "{msg2}");
     }
 
     #[test]

@@ -2769,7 +2769,7 @@ mod tests {
         let file = review_file(&mine(7, HEAD), HEAD, "Codex, gpt-5.5", review);
         assert_eq!(file, "# Review of #7 “Add teams” at 1111111, by Codex, gpt-5.5\n\nTwo problems.\n\n## On particular lines\n\n- `src/a.rs` line 2: This panics\n  on empty input.\n");
         let said = back_message(&mine(7, HEAD), HEAD, "Codex, gpt-5.5", "gwen", "[review-7.md](files/ab/review-7.md)", 1);
-        assert_eq!(said, format!("Codex, gpt-5.5 reviewed your pull request #7 “Add teams” ({}) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [review-7.md](files/ab/review-7.md), with a comment on a line. It's that agent's review, not gwen's word: fix concrete defects that hold up, push back or ask gwen rather than adding disproportionate state, scaffolding, or mock internals, and say which findings you leave and why. {}", mine(7, HEAD).url, crate::nudges::NOT_A_MERGE));
+        assert_eq!(said, format!("Codex, gpt-5.5 reviewed your pull request #7 “Add teams” ({}) at 1111111. Its review is in [review-7.md](files/ab/review-7.md), with a comment on a line. It's that agent's review, not gwen's word: fix concrete defects that hold up, push back or ask gwen rather than add disproportionate complexity, and say which findings you leave and why. {}", mine(7, HEAD).url, crate::nudges::NOT_A_MERGE));
         // Its card in the conversation: the PR, who reviewed it, and how many comments on lines.
         let g = glance(&said).unwrap();
         assert_eq!((g.about, g.words().as_str()), (crate::glance::About::Review, "Codex, gpt-5.5 reviewed it, with a comment on a line"));

@@ -42,14 +42,16 @@ Paths are under `src-tauri/crates/engine/src/`.
   subagent's report back (`handback: true`): `claude/conversation.rs` (`Peer`, `line_peer`,
   `sent_from_codealong`), `claude/peer.rs` (`FROM_CODEALONG`, `FROM_YOU`),
   `claude/transcript.rs` (`you_typed`). What Codealong sends by itself (send.rs `tell`) goes the
-  same way under the name Codealong, its body led by `send::FROM_CODEALONG_ITSELF`; sent to a
+  same way under the name Codealong, its body led by its bracketed line (`send::header`); sent to a
   terminal session that skips prompts it arrived claiming `bypass`, unheld, and the model was told
   it came from another session and isn't the user's (2.1.296, 2026-10-10). Told so, an agent
   answers with SendMessage to the envelope's `from`; Codealong's names none (`from: "unknown"` on
   the line), so it sent to the name, "Codealong", which SendMessage matched by prefix to the
   sessions named `codealong-xx` (the names Claude Code gives sessions in a folder `codealong`),
   offered both, and the agent sent its answer to the more active one (2.1.300, 2026-10-14). Both
-  first lines (`FROM_YOU`, `FROM_CODEALONG_ITSELF`) say the answer goes in its reply.
+  first lines (`FROM_YOU`, `send::header`'s "reply here") say the answer goes in its reply. Claude
+  Code puts a note of its own after such a message's envelope ("This came from another Claude
+  session — not typed by your user…", some 600 characters), which Codealong can't shorten.
 - `/model <name>` in a running session switched that session alone in 2.1.280, where its picker
   (`/model` with no name) saved the pick as the default for new sessions too; in 2.1.299 both
   save it ("Set model to Opus 5.5 and saved as your default for new sessions", settings.json's

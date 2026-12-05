@@ -43,8 +43,8 @@
 //!
 //! What Codealong sends by itself, as you set it up to (a PR's news, a review handed back, a
 //! helper's news, carrying on after a lost connection or at another account; `tell`), isn't
-//! yours either: it starts with a line saying Codealong sent it and that it isn't its user's
-//! words (`FROM_CODEALONG_ITSELF`), and goes first by the ways an agent's message takes, under
+//! yours either: it starts with a bracketed line saying Codealong sent it, what about, and that
+//! it isn't its user's words (`header`), and goes first by the ways an agent's message takes, under
 //! the name Codealong, so Claude Code shows it as a message from Codealong and not as a prompt;
 //! typed into its terminal only where there's no such way, the line saying whose it is. It
 //! claims the session's own permission class, as what you send does, since it's your setting
@@ -118,32 +118,15 @@ impl Sender {
     }
 }
 
-/// The line what Codealong sends by itself starts with (`Sender::Codealong`), as the session
-/// reads it and as its conversation is told apart from yours. It says that what the session has
-/// to say goes in its reply, as yours does (claude/peer.rs `FROM_YOU`): no session sent it.
-pub const FROM_CODEALONG_ITSELF: &str = "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote. No session sent it either: anything you'd say about it goes in your reply here, where your user reads it.";
-
-/// How that line was worded until 2026-10-14, which older records start with. The line now
-/// starts with it, so it's looked for second.
-const FROM_CODEALONG_ITSELF_BEFORE: &str = "Codealong sent this by itself, as your user set it up to; it isn't something your user wrote.";
-
-/// Text Codealong sends by itself as a session gets it: after the line that says so. For what goes
-/// in some other way than a send (a resume's or a start's prompt).
-pub fn by_codealong(text: &str) -> String {
-    format!("{FROM_CODEALONG_ITSELF}\n\n{}", text.trim())
-}
+/// The line what Codealong sends by itself starts with (`Sender::Codealong`), and reading it:
+/// glance.rs, since it names what the message's card reads it as.
+pub use crate::glance::{by_codealong, from_codealong, header};
 
 /// The line a message starts with where it resumed the session it's for (`wake`), ahead of the
 /// agent's byline: the session had stopped and goes on for another session's message, which isn't
 /// its user's. A resume's prompt reads as typed, so the line says so where a message's way in
 /// would (claude/peer.rs). Recognized ahead of a byline (`past_resumed`).
 pub const RESUMED_FOR_A_MESSAGE: &str = "You had stopped, and Codealong resumed you for this message from another session, as your user set it up to; your user didn't write it.";
-
-/// Text that `by_codealong` led, without its line: what Codealong said.
-pub fn from_codealong(text: &str) -> Option<&str> {
-    let t = text.trim_start();
-    [FROM_CODEALONG_ITSELF, FROM_CODEALONG_ITSELF_BEFORE].iter().find_map(|first| t.strip_prefix(first)).map(str::trim)
-}
 
 /// Sends a session what Codealong has to tell it by itself (`Sender::Codealong`), the way its
 /// harness takes a message from outside. Every one of Codealong's own messages goes this way.
@@ -389,8 +372,11 @@ const AGENT_BYLINES: [&str; 3] = ["This message is from another agent, ", "This 
 /// which the conversation says already.
 pub fn without_byline(text: &str) -> &str {
     let t = text.trim();
+    if let Some(said) = from_codealong(t) {
+        return said;
+    }
     match t.split_once("\n\n") {
-        Some((intro, rest)) if AGENT_BYLINES.iter().chain([&FROM_CODEALONG_ITSELF, &FROM_CODEALONG_ITSELF_BEFORE]).any(|s| intro.starts_with(s)) => rest.trim(),
+        Some((intro, rest)) if AGENT_BYLINES.iter().any(|s| intro.starts_with(s)) => rest.trim(),
         _ => t,
     }
 }
@@ -490,8 +476,9 @@ fn attributed_text<'a>(board: &Board, origins: Option<&crate::origins::Store>, t
             (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
         }
         Sender::Codealong => {
-            let b = Byline { intro: FROM_CODEALONG_ITSELF.into(), name: "Codealong".into() };
-            (Cow::Owned(by_codealong(text)), Some(b))
+            let text = by_codealong(text);
+            let b = Byline { intro: text.lines().next().unwrap_or_default().to_string(), name: "Codealong".into() };
+            (Cow::Owned(text), Some(b))
         }
         _ => (Cow::Borrowed(text), None),
     }
@@ -2077,7 +2064,7 @@ mod tests {
         // check; no real route is run. Its author and routes stay Codealong's.
         assert!(send_allowed(None, || &b, &cfg, &s.key, "Review findings", Sender::Codealong, false).unwrap_err().to_string().contains("no account named"));
         let message = Message::new(&b, &cfg, "Review findings", &Sender::Codealong, false);
-        assert!(message.text.starts_with(FROM_CODEALONG_ITSELF));
+        assert!(message.text.starts_with(&header(crate::glance::About::Other)));
         assert_eq!(message.byline.as_ref().map(|b| b.name.as_str()), Some("Codealong"));
         cfg.sessions.block_flagged_sessions = false;
         assert!(ensure_not_flagged(&cfg, &s, &Sender::Codealong).is_ok());
@@ -2464,16 +2451,18 @@ mod tests {
         let s = session(Harness::Claude, Surface::Cli, Status::Unread, true, Some(42));
         static CODEALONG: Sender = Sender::Codealong;
         let msg = Message::new(&board, &cfg, " On your PR #7: ken approved it. ", &CODEALONG, false);
-        assert_eq!(msg.text, format!("{FROM_CODEALONG_ITSELF}\n\nOn your PR #7: ken approved it."));
+        assert_eq!(msg.text, "[Codealong · not from your user; reply here]\nOn your PR #7: ken approved it.");
         let d = msg.delivery(&s, &account, None);
         assert_eq!((d.agent, d.bypasses), (Some("Codealong"), true));
         assert_eq!(from_codealong(&msg.text), Some("On your PR #7: ken approved it."));
         assert_eq!(from_codealong("On your PR #7"), None);
-        // As it was worded before, too.
-        let before = format!("{FROM_CODEALONG_ITSELF_BEFORE}\n\nOn your PR #7: ken approved it.");
-        assert_eq!((from_codealong(&before), without_byline(&before)), (Some("On your PR #7: ken approved it."), "On your PR #7: ken approved it."));
+        // As it was worded before, both ways, too.
+        for line in crate::glance::FROM_CODEALONG_ITSELF_BEFORE {
+            let before = format!("{line}\n\nOn your PR #7: ken approved it.");
+            assert_eq!((from_codealong(&before), without_byline(&before)), (Some("On your PR #7: ken approved it."), "On your PR #7: ken approved it."));
+        }
         assert_eq!(without_byline(&msg.text), "On your PR #7: ken approved it.");
-        assert_eq!(by_codealong(" Carry on. "), format!("{FROM_CODEALONG_ITSELF}\n\nCarry on."));
+        assert_eq!(by_codealong(" Carry on. "), "[Codealong · not from your user; reply here]\nCarry on.");
 
         #[derive(Debug)]
         struct Socket;
@@ -2734,13 +2723,13 @@ mod tests {
     fn what_a_message_asks_is_past_the_lines_that_say_who_sent_it() {
         let news = "On your PR #7: ken approved it.";
         assert_eq!(past_sender_lines(&by_codealong(news)), news);
-        assert_eq!(past_sender_lines(&format!("{FROM_CODEALONG_ITSELF_BEFORE}\n\n{news}")), news);
+        assert_eq!(past_sender_lines(&format!("{}\n\n{news}", crate::glance::FROM_CODEALONG_ITSELF_BEFORE[0])), news);
         assert_eq!(past_sender_lines(&by_codealong(&format!("{RESUMED_TO_TELL}\n\n{news}"))), news);
         let intro = byline(&Board::default(), Some("claude:claude2:boss"), false).intro;
         assert_eq!(past_sender_lines(&format!("{intro}\n\nPR #1199 is open.")), "PR #1199 is open.");
         assert_eq!(past_sender_lines(&format!("{RESUMED_FOR_A_MESSAGE}\n\n{intro}\n\nPR #1199 is open.")), "PR #1199 is open.");
         // Yours, as it is, even when it quotes Codealong further on.
-        let yours = format!("Why does this say {FROM_CODEALONG_ITSELF}?");
+        let yours = format!("Why does this say {}?", header(crate::glance::About::Pr));
         assert_eq!(past_sender_lines(&yours), yours);
     }
 
