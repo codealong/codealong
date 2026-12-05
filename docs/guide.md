@@ -6357,8 +6357,10 @@ it stopped), and once that session has gone on long enough (a day, for a new
 bot; `--fresh-after`, or empty for never), is started afresh (`bot fresh`), or is marked done, the
 next message starts another. A new session starts from the standing prompt, then is told what it is
 (a bot's session that a later one takes over from), where its notes are (`bots/<id>/notes.md`, to
-read first and keep up to date), the session before it and where that one's conversation is, and the
-helpers still at work for it, then what was sent to it (with nothing sent, to go on from its notes).
+read first and keep up to date), that what it hands off goes to helpers (`codealong start --helper
+--report`) unless you'll take it up or steer it yourself, when it starts a session of yours and says so,
+the session before it and where that one's conversation is, and the helpers still at work for it,
+then what was sent to it (with nothing sent, to go on from its notes).
 One at work or waiting on you isn't taken over from until its turn has ended, however long it has
 gone on (an orchestrator's and a thread schedule's sessions likewise); what comes meanwhile waits
 for it. The one a
