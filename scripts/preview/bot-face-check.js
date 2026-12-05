@@ -27,7 +27,7 @@
       var img = q('img.ca-emblem', row);
       check('its session shows the bot’s picture', !!img && /stamp\.png/.test(img.getAttribute('src') || ''), (q('.ca-agentline-text', row) || row).innerHTML.slice(0, 400));
       press(row);
-      return until(function () { return q('.ca-sessinsp-head .ca-botchip'); }, 5000, 'its bot chip');
+      return until(function () { return all('.ca-sessinsp-head .ca-botchip').filter(function (c) { return /bot:security/.test(c.textContent) && /Session/.test(c.getAttribute('title') || ''); })[0]; }, 5000, 'its bot chip');
     })
     .then(function (chip) {
       chip.click();

@@ -15,7 +15,7 @@
       var listed = all('[id^="row-"]').filter(function (r) { return keyOf(r) === key; });
       check('its session is listed once', listed.length === 1, listed.map(function (r) { return r.id; }).join(' '));
       press(row);
-      return until(function () { return q('.ca-sessinsp-head .ca-botchip'); }, 5000, 'its header’s bot chip').then(function (chip) { return { row: row, chip: chip }; });
+      return until(function () { return all('.ca-sessinsp-head .ca-botchip').filter(function (c) { return /Session/.test(c.getAttribute('title') || ''); })[0]; }, 5000, 'its header’s bot chip').then(function (chip) { return { row: row, chip: chip }; });
     })
     .then(function (it) {
       var row = it.row;

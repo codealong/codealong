@@ -112,6 +112,14 @@ export function noSessionWords(b: Pick<BotItem, 'paused' | 'nextAt' | 'starting'
   return b.triggers.length > 0 ? 'No session · wakes when its schedules say' : 'No session · writing to it starts one';
 }
 
+/** What wakes a bot with no session next, in a sentence, under its panel's empty conversation. */
+export function wakeWords(b: Pick<BotItem, 'paused' | 'nextAt' | 'waiting' | 'triggers'>, now: number): string {
+  if (b.waiting > 0) return `${b.waiting} ${b.waiting === 1 ? 'message waits' : 'messages wait'} for it.`;
+  if (b.paused) return 'Its schedules are paused.';
+  if (b.nextAt != null) return `Its schedules wake it ${resetsPhrase(b.nextAt, now)}.`;
+  return b.triggers.length > 0 ? 'Its schedules wake it when they say.' : 'Nothing wakes it yet: a schedule can (Wakes a bot).';
+}
+
 /** Why one of a bot's sessions was taken over from, in a few words. */
 export function endedWords(p: Pick<SchedulePastSession, 'ended'>): string {
   switch (p.ended) {

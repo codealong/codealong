@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botOfStandIn, botRows, botsIn, earlierSession, endedWords, isStandIn, noSessionWords, standIn } from './bots';
+import { botOfStandIn, botRows, botsIn, earlierSession, endedWords, isStandIn, noSessionWords, standIn, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { BotItem } from './types';
@@ -31,6 +31,14 @@ describe('the bots a view lists', () => {
     // An earlier session of its, or one in a worktree the board doesn't have, isn't its row.
     const earlier: SessionItem = { ...own, session: { ...own.session, bot: { ...own.session.bot!, current: false } } };
     expect(botRows([bot('b-1', { worktree: '/gone' })], [earlier], [l], NOW)).toEqual([]);
+  });
+
+  it('says under its empty conversation what wakes it next', () => {
+    expect(wakeWords(bot('x', { waiting: 2, nextAt: NOW + 3_600_000 }), NOW)).toBe('2 messages wait for it.');
+    expect(wakeWords(bot('x', { paused: true, nextAt: NOW + 3_600_000, triggers: ['s-1'] }), NOW)).toBe('Its schedules are paused.');
+    expect(wakeWords(bot('x', { nextAt: NOW + 3_600_000, triggers: ['s-1'] }), NOW)).toMatch(/^Its schedules wake it /);
+    expect(wakeWords(bot('x', { triggers: ['s-1'] }), NOW)).toBe('Its schedules wake it when they say.');
+    expect(wakeWords(bot('x', {}), NOW)).toMatch(/^Nothing wakes it yet/);
   });
 
   it('says what wakes one with no session next', () => {

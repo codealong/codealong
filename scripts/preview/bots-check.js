@@ -1,7 +1,8 @@
 // Checks bots in Sessions (bots.ts, BotFace.tsx): they lead the list under Bots, a bot's session
 // with its helpers under it and a bot with no session as a stand-in, which is no session; the
-// stand-in's panel is the bot's (its standing prompt, what wakes it, its notes and its earlier
-// sessions), its box writes to the bot, and its menu is the bot's (Wake now, Pause its schedules, Edit bot…),
+// stand-in's panel is a session's with nothing said yet (its face, its name, its bot chip, which
+// opens its settings, whose Its work has what wakes it, its notes and its earlier sessions; an
+// empty conversation saying what starts one), its box writes to the bot, and its menu is the bot's (Wake now, Pause its schedules, Edit bot…),
 // asking nothing of a session; a bot's session's header has a chip that says whose it is, with no
 // lines over its title and no switch from its conversation, and opens the bot's settings, where Its
 // work has what wakes it and its earlier sessions; its menu starts it afresh as the bot's, and
@@ -30,13 +31,26 @@
       return until(function () { return q('.ca-botinsp'); }, 5000, 'the bot’s own panel');
     })
     .then(function (panel) {
-      check('its panel says what it’s named by', /bot:release/.test(panel.textContent), panel.textContent.slice(0, 200));
-      check('it has its standing prompt', /release captain/.test(q('.ca-schedinsp-prompt', panel).textContent));
-      check('it lists the schedules that wake it', /Monday release prep/.test(panel.textContent));
-      check('it shows its earlier sessions', /Session 6/.test(panel.textContent) && /marked done/.test(panel.textContent));
+      var chip = q('.ca-sessinsp-head .ca-botchip', panel);
+      check('its panel is a session’s, its title the bot’s name', /Release captain/.test((q('.ca-sessinsp-title', panel) || {}).textContent || ''));
+      check('its chip says what it’s named by', !!chip && /bot:release/.test(chip.textContent), panel.textContent.slice(0, 200));
+      check('its conversation says what starts one', /No session yet: what you write below starts one/.test((q('.ca-botinsp-empty', panel) || {}).textContent || ''));
+      check('and its standing prompt is in its settings, not here', !q('.ca-schedinsp-prompt', panel) && !/release captain\. When/.test(panel.textContent));
       check('no session’s conversation is asked for', sent('session_page').every(function (a) { return !/^bot:/.test(a.key); }), JSON.stringify(sent('session_page').map(function (a) { return a.key; })));
-      return until(function () { return all('.ca-botface-notes', panel)[0]; }, 5000, 'its notes').then(function (notes) {
-        check('it shows the start of its notes', /Staging API keys/.test(notes.textContent), notes.textContent);
+      chip.click();
+      return until(function () { return q('.ca-botdlg'); }, 5000, 'its settings, from its chip').then(function (dlg) {
+        all('[role="tab"]', dlg).filter(function (t) { return /Its work/.test(t.textContent); })[0].click();
+        return until(function () { return all('.ca-botdlg-work .ca-botface-notes')[0]; }, 5000, 'its work, with its notes');
+      });
+    })
+    .then(function (notes) {
+      var work = q('.ca-botdlg-work');
+      check('its work lists the schedules that wake it', /Monday release prep/.test(work.textContent));
+      check('and its earlier sessions', /Session 6/.test(work.textContent) && /marked done/.test(work.textContent));
+      check('and the start of its notes', /Staging API keys/.test(notes.textContent), notes.textContent);
+      all('button', q('.ca-botdlg')).filter(function (b) { return b.textContent.trim() === 'Cancel'; })[0].click();
+      return until(function () { return !q('.ca-botdlg'); }, 3000, 'its settings closed').then(function () {
+        var panel = q('.ca-botinsp');
         var box = q('.ca-botbox-text', panel);
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'Draft the notes for v2.15');
         box.dispatchEvent(new Event('input', { bubbles: true }));
@@ -61,7 +75,7 @@
     })
     .then(function () {
       press(rowOf('claude:claude:api-openapi'));
-      return until(function () { return q('.ca-sessinsp-head .ca-botchip'); }, 5000, 'its session’s bot chip');
+      return until(function () { return all('.ca-sessinsp-head .ca-botchip').filter(function (c) { return /bot:security/.test(c.textContent) && /Session/.test(c.getAttribute('title') || ''); })[0]; }, 5000, 'its session’s bot chip');
     })
     .then(function (chip) {
       check('its session’s chip says whose it is', /bot:security/.test(chip.textContent) && /Session 14/.test(chip.getAttribute('title') || ''), chip.textContent + ' / ' + chip.getAttribute('title'));

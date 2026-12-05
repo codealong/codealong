@@ -433,7 +433,6 @@ export function MainPanel(props: MainPanelProps) {
         lane={lane}
         session={session}
         bot={botOf(board?.bots, session)}
-        schedules={board?.schedules}
         accountLimit={accountLimit}
         terminals={board?.terminals?.[session.key] ?? NO_TERMINALS}
         apps={board?.apps ?? { terminal: 'Terminal', terminalId: '', editor: 'Editor', editorId: '' }}
@@ -679,7 +678,7 @@ function NamedSessionPanel({ onRenameFailed, report, ...panel }: SessionPanelPro
   const [naming, setNaming] = useState(false);
   const { session, actions, bot } = panel;
   // A bot with no session (bots.ts `standIn`) has its own panel, which writes to it.
-  if (isStandIn(session)) return bot ? <BotPanel bot={bot} schedules={panel.schedules} now={panel.now} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onShowSchedule={panel.onShowSchedule} onEdit={() => openBotDialog(bot)} /> : null;
+  if (isStandIn(session)) return bot ? <BotPanel bot={bot} session={session} lane={panel.lane} now={panel.now} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} /> : null;
   return (
     <SessionPanel
       {...panel}

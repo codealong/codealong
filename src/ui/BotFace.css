@@ -37,28 +37,27 @@
   font: var(--type-code-caption);
 }
 
-/* The panel of a bot with no session: its face over a box that writes to it. */
+/* The panel of a bot with no session, a session's with nothing said yet: what starts one, in the
+   conversation's place, over a box that writes to it. */
+.ca-botinsp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-5);
+  text-align: center;
+}
+.ca-botinsp-said {
+  margin: 0;
+  font: var(--type-body);
+  color: var(--ink-2);
+}
 .ca-botbox {
   flex: none;
 }
-.ca-botbox-text {
-  width: 100%;
-  min-height: 2.5em;
-  resize: none;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: var(--type-body);
-  outline: none;
-}
-.ca-botbox .ca-composer-footrow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
 .ca-botbox-who {
   font: var(--type-code-caption);
-  color: var(--ink-3);
 }
 
 /* The dialog's tabs, for a bot there is, at its top. */

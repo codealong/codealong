@@ -13,7 +13,7 @@
       row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
       step = 1;
     } else if (step === 1) {
-      var chip = document.querySelector('.ca-sessinsp-head .ca-botchip');
+      var chip = Array.prototype.filter.call(document.querySelectorAll('.ca-sessinsp-head .ca-botchip'), function (c) { return /bot:security/.test(c.textContent) && /Session/.test(c.getAttribute('title') || ''); })[0];
       if (!chip) return;
       chip.click();
       step = 2;

@@ -40,7 +40,7 @@ import { asideable, seenable } from '../lanes';
 import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '../menus';
 import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
-import type { Question, ScheduleItem, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
+import type { Question, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
 import { openBotDialog } from '../botDialog';
 import { TerminalDrawer } from './terminal/TerminalDrawer';
 import { FileTerminalSession } from './fileActions';
@@ -111,9 +111,6 @@ export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' 
   /** Active account-level usage limit that a new turn on this session would hit, when this
    *  session's own last turn didn't stop at a limit (accountLimit.ts `accountLimitFor`). */
   accountLimit?: AccountLimit | null;
-  /** The schedules, for the ones that wake a bot with no session, whose panel is its own
-   *  (MainPanel.tsx `NamedSessionPanel`, BotFace.tsx `BotPanel`). */
-  schedules?: readonly ScheduleItem[];
   /** A panel in the main window, or a card of its own (the bar's peek, the waiting
    *  window), where a right-click anywhere but the box gives the session's menu. */
   variant?: 'panel' | 'card';
