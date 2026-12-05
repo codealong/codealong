@@ -1032,11 +1032,24 @@ mod tests {
         ask("Docs", &theirs.id).unwrap();
         assert_eq!(track(&theirs.id).watched, vec![Some("Docs".to_string())]);
         assert_eq!(track(&mine.id).watched.len(), 2);
-        // A new session of its takes over: what the old one watched goes with it, and the new one
-        // starts with none.
-        crate::schedules::change_runs_in(&dir, |r| crate::schedules::took_over(r.of.get_mut(&mine.id).unwrap(), "claude:claude:next", None, 20)).unwrap();
+        // A new session of its takes over: the old one keeps what it watched, and the new one,
+        // which goes on from its notes and gets the look queued for it, has it too.
+        crate::schedules::change_runs_in(&dir, |r| {
+            let t = r.of.get_mut(&mine.id).unwrap();
+            crate::schedules::took_over(t, "claude:claude:next", None, 20);
+            t.thread = Some("claude:claude:next".into());
+        })
+        .unwrap();
         let t = track(&mine.id);
-        assert!(t.watched.is_empty() && t.was.last().is_some_and(|p| p.watched.len() == 2), "{t:?}");
+        assert!(t.watched.len() == 2 && t.was.last().is_some_and(|p| p.watched.len() == 2), "{t:?}");
+        let of = crate::bots::watched_of(&crate::schedules::load_runs_in(&dir).unwrap());
+        assert_eq!(of["claude:claude:next"], vec![Some("Web".to_string()), Some("Docs".to_string())], "the session that takes over");
+        // With its runs file unreadable, moving its watch changes nothing: Docs stays watched.
+        let docs = crate::schedules::load_in(&dir).unwrap().schedules.iter().find(|s| s.name == "Watch over Docs").unwrap().id.clone();
+        std::fs::write(dir.join("schedule-runs.json"), "{ not json").unwrap();
+        assert!(ask("Web", &theirs.id).is_err());
+        let left = crate::schedules::load_in(&dir).unwrap().schedules;
+        assert!(left.iter().any(|s| s.id == docs) && !left.iter().any(|s| s.name == "Watch over Web"), "{left:?}");
     }
 
     /// An orchestrator from before they woke a bot becomes one that does: its bot has the session

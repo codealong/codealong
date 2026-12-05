@@ -452,9 +452,11 @@ pub struct Track {
     /// the session it sends to went on as (`follows` says which session that was).
     pub thread: Option<String>,
     pub thread_since: Option<i64>,
-    /// What the session it keeps going (a bot's) has kept watch over since it started, each a
-    /// project or None for All projects (`watched`): what it said of each stays under that
-    /// project's word on decision models (decisions.rs `projects_of`), its watch moved or gone.
+    /// What the session it keeps going (a bot's) has kept watch over, each a project or None for
+    /// All projects (`watched`): what it said of each stays under that project's word on decision
+    /// models (decisions.rs `projects_of`), its watch moved or gone. A session that takes over
+    /// keeps it too (`took_over`): it goes on from the notes of the one before, and may be the
+    /// one a look queued for that one reaches.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub watched: Vec<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -565,7 +567,7 @@ pub fn took_over(t: &mut Track, key: &str, ended: Option<Ended>, now: i64) {
     }
     if let Some(old) = t.thread.clone() {
         let n = t.n.max(1);
-        t.was.push(PastSession { key: old, n, from: t.thread_since.unwrap_or(now), to: now, ended: ended.unwrap_or_default(), watched: std::mem::take(&mut t.watched) });
+        t.was.push(PastSession { key: old, n, from: t.thread_since.unwrap_or(now), to: now, ended: ended.unwrap_or_default(), watched: t.watched.clone() });
         let extra = t.was.len().saturating_sub(crate::bots::KEEP_PAST);
         t.was.drain(..extra);
     }
@@ -1605,6 +1607,9 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
         Ok(b)
     };
     let file = load_in(support)?;
+    // Its runs are noted as it's moved: a runs file that can't be read is said before anything
+    // changes, so a move never leaves a bot with neither watch.
+    load_runs_in(support)?;
     let (watch, keeper, added) = match (orchestrate::find(&file, &scope).cloned(), &named) {
         (Some(mut s), _) => {
             s.paused = false;
@@ -1644,19 +1649,12 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
     let before = file.schedules.iter().find(|s| s.id == watch.id).filter(|s| s.run.to == To::Bot && s.run.bot != watch.run.bot).map(|s| s.run.bot.clone());
     let left: Vec<(String, orchestrate::Orchestrates)> = gone.iter().filter_map(|o| Some((o.run.bot.clone(), o.orchestrates.clone()?))).chain(before.map(|b| (b, scope.clone()))).collect();
     let gone: Vec<String> = gone.into_iter().map(|o| o.id.clone()).collect();
-    if !gone.is_empty() {
-        change_in(support, |file| {
-            file.schedules.retain(|o| !gone.contains(&o.id));
-            Ok(())
-        })?;
-        change_runs_in(support, |r| {
-            r.of.retain(|id, _| !gone.contains(id));
-            r.fired.retain(|f| !gone.contains(&f.schedule));
-        })?;
-    }
+    // What it stops watching goes as its new watch is saved, in one change.
     let was = file.schedules.iter().find(|s| s.id == watch.id);
-    let schedule = if was != Some(&watch) { save_in(support, watch, None, board, cfg, now, zone)? } else { watch };
+    let schedule = if was != Some(&watch) || !gone.is_empty() { save_replacing_in(support, watch, &gone, None, board, cfg, now, zone)? } else { watch };
     change_runs_in(support, |r| {
+        r.of.retain(|id, _| !gone.contains(id));
+        r.fired.retain(|f| !gone.contains(&f.schedule));
         for (bot, over) in left.iter().chain([(schedule.run.bot.clone(), scope.clone())].iter()) {
             watched(r, bot, over);
         }
@@ -1703,7 +1701,14 @@ fn waiting(id: &str, send: bool, now: i64) -> Result<OpResult> {
 /// failing the already-committed save because the scheduler (`Note::ClearQueue` and
 /// `deliver_queued`) recovers automatically from the committed schedule state.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn save_in(support: &std::path::Path, mut schedule: Schedule, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<Schedule> {
+pub(crate) fn save_in(support: &std::path::Path, schedule: Schedule, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<Schedule> {
+    save_replacing_in(support, schedule, &[], by, board, cfg, now, zone)
+}
+
+/// Saves a schedule as `save_in` does, taking out the schedules `gone` names in the same change:
+/// both happen, or neither does.
+#[allow(clippy::too_many_arguments)]
+fn save_replacing_in(support: &std::path::Path, mut schedule: Schedule, gone: &[String], by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<Schedule> {
     schedule.name = schedule.name.trim().to_string();
     // The bot it wakes, by its id, however it was named (`bot:security`, its name).
     if schedule.run.to == To::Bot {
@@ -1717,6 +1722,7 @@ pub(crate) fn save_in(support: &std::path::Path, mut schedule: Schedule, by: Opt
         schedule.run.bot.clear();
     }
     let (saved, was_existing) = change_in(support, |file| {
+        file.schedules.retain(|o| !gone.contains(&o.id));
         let old = file.schedules.iter().position(|s| !schedule.id.is_empty() && s.id == schedule.id);
         if file.schedules.iter().any(|s| s.id != schedule.id && s.name.eq_ignore_ascii_case(&schedule.name)) {
             bail!("There's a schedule named {} already.", schedule.name);
