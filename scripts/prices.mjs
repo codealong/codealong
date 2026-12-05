@@ -7,17 +7,19 @@
 //   node scripts/prices.mjs [litellm.json]
 //
 // Without a file it downloads the list. Claude's fast mode is a multiple LiteLLM gives as
-// `provider_specific_entry.fast`; FAST has the ones its list lacks, from Anthropic's pricing (6x
-// on Opus 4.6, for the turns it ran fast: as of 2026-12-05 Anthropic runs a fast request to Opus
-// 4.6 at standard speed, which a transcript records as such). FIXES is for prices LiteLLM has
-// wrong against the provider's own pricing page (empty as of 2026-12-05).
+// `provider_specific_entry.fast`; FAST has the ones its list lacks, from Anthropic's pricing: 6x
+// on Opus 4.6, and 2x on Opus 4.8 ($10/$50, its launch post). Neither has fast mode any more (as
+// of 2026-12-05 Anthropic's pages list it on neither, and a fast request to Opus 4.6 runs at
+// standard speed), but a turn either ran fast before is in its transcript as fast, and the
+// multiple is only ever applied to such a turn. FIXES is for prices LiteLLM has wrong against the
+// provider's own pricing page (empty as of 2026-12-05).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const SOURCE = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
 const PROVIDERS = new Set(['anthropic', 'openai', 'gemini']);
-const FAST = { 'claude-opus-4-6': 6 };
+const FAST = { 'claude-opus-4-6': 6, 'claude-opus-4-8': 2 };
 const FIXES = {};
 // Models a harness records under a name of its own: Codex's automatic approval reviews name the
 // server's alias, which has run GPT-5.6 Luna since 2026-07-30 (as ccusage's Codex notes have it).
