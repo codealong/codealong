@@ -162,14 +162,6 @@
 .ca-composer-send.is-stop .ca-icon path {
   fill: currentColor;
 }
-.ca-composer-send.is-now {
-  background: var(--surface-sunken);
-  color: var(--ink-2);
-}
-.ca-composer-send.is-now:hover {
-  color: var(--ink);
-  opacity: 1;
-}
 /* The microphone (`TalkButton`): quiet beside Send, as the quick panel's is beside its box, and
    tinted while it listens, its bars showing how loud. */
 .ca-composer-mic {

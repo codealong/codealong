@@ -236,15 +236,16 @@ export function subscribeLanded(key: string, hear: (note: Note) => void): () => 
 /** What the box has to say when nothing's happened: only the keys that aren't a chat box's usual
  *  ones. ⏎ sends and ⇧⏎ starts a new line, as everywhere, and the placeholder says Escape twice
  *  and ⌘. stop a turn while it can. */
-export function hint(waiting: boolean | undefined, next: boolean, allow: boolean, sendNow = false, denies?: Denies, written = false, suggested = false): string {
-  const keys = hintKeys(waiting, next, allow, sendNow, denies, written);
+export function hint(waiting: boolean | undefined, next: boolean, allow: boolean, denies?: Denies, written = false, suggested = false): string {
+  const keys = hintKeys(waiting, next, allow, denies, written);
   return suggested ? [keys, '↑ suggested replies'].filter(Boolean).join(' · ') : keys;
 }
 
-function hintKeys(waiting: boolean | undefined, next: boolean, allow: boolean, sendNow: boolean, denies: Denies | undefined, written: boolean): string {
+function hintKeys(waiting: boolean | undefined, next: boolean, allow: boolean, denies: Denies | undefined, written: boolean): string {
   const does = denies === 'question' ? 'declines' : 'denies';
   if (waiting && denies && written) return keysIn(`⏎ ${does} it and sends this instead${next ? ' · ⌘⏎ + next' : ''}`);
   if (waiting && denies) return keysIn(allow ? `⌘⏎ allow${next ? ' + next' : ''} · ⏎ ${does} it and sends what you write instead` : `⏎ ${does} it and sends what you write instead`);
   if (waiting) return allow ? keysIn(`⌘⏎ allow${next ? ' + next' : ''} · send this once it isn’t waiting on you`) : 'Send this once it isn’t waiting on you';
-  return [next && keysIn('⌘⏎ send + next'), sendNow && keysIn('⌃⏎ send now, into the turn it’s taking')].filter(Boolean).join(' · ');
+  // ⌃⏎ sending into the turn it's taking is said on Send, not here (SessionReply.tsx `sendTitle`).
+  return next ? keysIn('⌘⏎ send + next') : '';
 }

@@ -4,18 +4,24 @@
 // its session's header wears, which opens them (`BotChip`); and its panel while it has no session,
 // a session's panel with nothing said yet, whose box starts its session (`BotPanel`).
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { editFile, readMarkdown, revealFile, showMain } from '../api';
 import { closeBotDialog } from '../botDialog';
-import { botActions, botHandle, endedWords, noSessionWords, sendToBot, triggersOf, wakeWords } from '../bots';
+import { BOT_PLACES, botActions, botHandle, endedWords, noSessionWords, sendToBot, setBot, triggersOf, wakeWords } from '../bots';
 import { below } from '../contextMenu';
 import { absolute, ago, agoPhrase, resetsPhrase, tildePath } from '../format';
 import { errorText, type Report } from '../report';
 import { scopeWords } from '../orchestrators';
 import { OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
-import type { BotItem, DashKept, Lane, ScheduleItem, Session, SessionBot } from '../types';
+import { AUTO, isAuto } from '../start';
+import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
+import type { BotItem, DashKept, Lane, ScheduleItem, Session, SessionBot, Usage } from '../types';
+import { AgentMenu } from './AgentMenu';
+import { BoxMenu } from './ModelMenu';
 import { BoxText, Button, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
 import { QueueStrip, type Hotkeys, type Queue } from './SessionPanel';
+import { TalkButton } from './SessionReply';
+import { placeIcon } from './StartControls';
 import { SessionLink } from './SessionLink';
 
 /** The first lines of a bot's notes, read again when it writes them. */
@@ -195,10 +201,20 @@ export function BotChip({ bot, orchestrator, now, onOpen, none = false }: { bot:
   );
 }
 
-/** What writes to a bot with no session: what's sent starts one, from its standing prompt and notes. */
-function BotBox({ bot, report }: { bot: BotItem; report: Report }) {
+/** The box of a bot with no session, drawn as a session's box is (SessionReply.tsx): what's
+ *  written, then where its sessions run and its `bot:` handle, and at the right the account,
+ *  model and effort they start on (AgentMenu.tsx), with its usage, the microphone and Send, which
+ *  starts its session. Where they run and on what are the bot's own settings, which each of its
+ *  sessions starts from, so a pick here is saved to it (bots.ts `setBot`), as its settings would. */
+function BotBox({ bot, usage, lanes, now, report }: { bot: BotItem; usage: Usage[]; lanes: Lane[]; now: number; report: Report }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const accounts = useStartAccounts();
+  const groups = useStartGroups();
+  const autoGroup = useAutoGroupIn(bot.project ?? null);
+  const auto = useMemo(() => ({ title: 'An account with room, picked again whenever a session of it starts.', groups, group: groups.find((g) => g.name === autoGroup) ?? null, lanes }), [groups, autoGroup, lanes]);
+  const place = BOT_PLACES.find((p) => p.id === (bot.place ?? '')) ?? BOT_PLACES[0];
   const send = () => {
     const t = text.trim();
     if (!t || sending) return;
@@ -215,11 +231,11 @@ function BotBox({ bot, report }: { bot: BotItem; report: Report }) {
       },
     );
   };
-  // As a session's box is drawn (SessionReply.tsx): the text, then who it goes to and Send.
   return (
     <div className="ca-composer ca-botbox">
       <div className="ca-composer-field">
         <BoxText
+          ref={box}
           className="ca-botbox-text"
           lines={8}
           value={text}
@@ -235,10 +251,42 @@ function BotBox({ bot, report }: { bot: BotItem; report: Report }) {
         />
         <div className="ca-composer-footrow">
           <div className="ca-composer-tools ca-composer-who">
+            <BoxMenu
+              kind="place"
+              sections={[{ key: 'places', options: BOT_PLACES.map((p) => ({ id: p.id || OUT_OF_SIGHT, text: p.label, label: p.label, lead: <span className="ca-picker-check">{p.id === place.id ? <Icon name="check" size={14} /> : null}</span> })) }]}
+              value={place.id || OUT_OF_SIGHT}
+              icon={bot.place ? placeIcon(bot.place) : 'stack'}
+              iconSize={12}
+              label={place.label}
+              title="Where its sessions run: a pick is saved to the bot, for each session it starts"
+              placeholder="Runs in"
+              onPick={(id) => {
+                const to = BOT_PLACES.find((p) => (p.id || OUT_OF_SIGHT) === id) ?? BOT_PLACES[0];
+                setBot(bot, { place: to.id || null }, `${bot.name}’s sessions run ${to.label.toLowerCase()} now.`, report);
+              }}
+              onDone={() => box.current?.focus()}
+            />
             <span className="ca-boxplace ca-botbox-who">{botHandle(bot)}</span>
           </div>
           <div className="ca-composer-buttons">
-            <Button size="sm" icon="arrow-up" aria-label="Send" title="Send: a session starts for it, from its standing prompt and notes" disabled={!text.trim() || sending} onClick={send} />
+            <AgentMenu
+              accounts={accounts}
+              usage={usage}
+              now={now}
+              value={{ account: bot.account || AUTO, model: bot.model ?? null, effort: bot.effort ?? null }}
+              auto={auto}
+              title="Which account its sessions start on, on which model and at which effort: a pick is saved to the bot"
+              disabled={accounts.length === 0}
+              onPick={(p) => {
+                const change = isAuto(p.account) ? { account: '', model: null, effort: null } : { account: p.account, model: p.model ?? null, effort: p.effort ?? null };
+                setBot(bot, change, `${bot.name}’s sessions start on ${change.account || 'Auto'}${change.model ? `, ${change.model}` : ''} now.`, report);
+              }}
+              onDone={() => box.current?.focus()}
+            />
+            <TalkButton box={box} onFailed={(why) => report.error(why)} />
+            <button type="button" className="ca-composer-send" aria-label="Send" title="Send (⏎): a session starts for it, from its standing prompt and notes" disabled={!text.trim() || sending} onClick={send}>
+              <Icon name="arrow-up" size={16} stroke={2} />
+            </button>
           </div>
         </div>
       </div>
@@ -246,12 +294,19 @@ function BotBox({ bot, report }: { bot: BotItem; report: Report }) {
   );
 }
 
+/** Where a bot's sessions run when none is picked, as its place menu names it. */
+const OUT_OF_SIGHT = 'out-of-sight';
+
 export interface BotPanelProps {
   bot: BotItem;
   /** Its row's stand-in (bots.ts `standIn`), whose glyph its header wears, in its lane. */
   session: Session;
   lane: Lane;
   now: number;
+  /** The accounts' usage, for the chip its box says its account on, and the board's worktrees,
+   *  which Auto's groups pick by. */
+  usage: Usage[];
+  lanes: Lane[];
   onEdit: () => void;
   /** Its menu, as its row's (bots.ts `botMenu`), at the header's … or a right-click on it. */
   onMenu?: (at?: { x: number; y: number }) => void;
@@ -264,7 +319,7 @@ export interface BotPanelProps {
  *  to it, a header with its face, its name, where it works and its `bot:` chip, which opens its
  *  settings (where its standing prompt and its work are), an empty conversation that says what
  *  wakes it next, and the box, which starts its session with what's written. */
-export function BotPanel({ bot, session, lane, now, onEdit, onMenu, report, queue, hotkeys }: BotPanelProps) {
+export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys }: BotPanelProps) {
   const acts = botActions(bot, report, onEdit);
   const said = noSessionWords(bot, now);
   return (
@@ -306,7 +361,7 @@ export function BotPanel({ bot, session, lane, now, onEdit, onMenu, report, queu
         <p className="ca-botinsp-said">{bot.starting ? 'Its session is starting.' : 'No session yet: what you write below starts one, from its standing prompt and notes.'}</p>
         {!bot.starting && <p className="ca-empty">{wakeWords(bot, now)}</p>}
       </div>
-      <BotBox bot={bot} report={report} />
+      <BotBox bot={bot} usage={usage} lanes={lanes} now={now} report={report} />
     </aside>
   );
 }

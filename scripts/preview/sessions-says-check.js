@@ -1,7 +1,8 @@
 // Checks that what a session's box has to say is in the box's own foot in the Sessions view's
 // panel (SessionReply.tsx `BoxSays`), between who it goes to and the buttons, on one line, and not
 // on the strip over its header (SessionPanel.tsx `QueueStrip`) nor under the box: with nothing else
-// waiting on you and its turn running where it can take a message at once, it says ⌃⏎ sends now;
+// waiting on you and its turn running where it can take a message at once, it says nothing of ⌃⏎,
+// which Send's tooltip says (SessionReply.tsx `sendTitle`);
 // a command led by `!` says what ⏎ does with it, cut short where the foot is too narrow for it
 // and whole under the pointer (primitives.tsx `OneLine`); a message on its way says Sending…, then
 // how it went; one that didn't go says why, in the alert color, and is back in the box. The box's
@@ -82,9 +83,9 @@
       row().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       return until(function () { return title() === 'Says A' && !!box(); }, 5000, 'its panel');
     })
-    .then(function () { return says(/send now/, 'the box’s foot saying the key'); })
+    .then(function () { return until(function () { var b = q('.ca-sessinsp .ca-composer-send[aria-label="Send"], .ca-sessinsp .ca-composer-send.is-stop'); return b && b; }, 3000, 'its Send or Stop'); })
     .then(function () {
-      check('the box’s foot says ⌃⏎ sends now, into the turn it’s taking', note() === '⌃⏎ send now, into the turn it’s taking', note());
+      check('the box’s foot says nothing of ⌃⏎', !/send now/i.test(note()), note());
       check('and the strip says none of it', stripNote() === '', stripNote());
       check('nothing is said under the box', !under(), under() && under().textContent);
       check('the strip counts nothing of what’s left', !q('.ca-sessinsp .ca-reply-queue .ca-chip'));
@@ -105,14 +106,18 @@
       check('at the left, under where you write', w.left - f.left < 16 && w.top >= t.bottom - 1, Math.round(w.left - f.left) + ' in, ' + Math.round(w.top - t.bottom) + ' under');
       check('level with the buttons at the right', Math.abs((w.top + w.bottom) / 2 - (b.top + b.bottom) / 2) <= 2 && w.right <= b.left, Math.round(w.top) + '–' + Math.round(w.bottom) + ' beside ' + Math.round(b.top) + '–' + Math.round(b.bottom));
       check('inside the box', w.bottom <= f.bottom && b.bottom <= f.bottom, Math.round(Math.max(w.bottom, b.bottom)) + ' in ' + Math.round(f.bottom));
-      var n = noteEl().getBoundingClientRect();
-      check('what it says is between them, level with them', n.left >= w.right - 1 && n.right <= b.left + 1 && Math.abs((n.top + n.bottom) / 2 - (w.top + w.bottom) / 2) <= 2, Math.round(n.left) + '–' + Math.round(n.right) + ' between ' + Math.round(w.right) + ' and ' + Math.round(b.left));
 
       type(box(), '!ls');
       return says(/runs it (in a terminal under the session|in a new )/, 'what ⏎ does with a command');
     })
     .then(function () {
       check('a command led by ! says what ⏎ does with it', /^⏎ runs it (in a terminal under the session|in a new .+ tab)(, as you; .+ is told what it prints once it ends\.| · ⌥⏎ in .+’s own shell)$/.test(note()), note());
+      // What the foot says sits between where it runs and the buttons, level with them.
+      var field = q('.ca-sessinsp .ca-composer-field');
+      var w = q('.ca-composer-who', field).getBoundingClientRect();
+      var b = q('.ca-composer-buttons', field).getBoundingClientRect();
+      var n = noteEl().getBoundingClientRect();
+      check('what it says is between them, level with them', n.left >= w.right - 1 && n.right <= b.left + 1 && Math.abs((n.top + n.bottom) / 2 - (w.top + w.bottom) / 2) <= 2, Math.round(n.left) + '–' + Math.round(n.right) + ' between ' + Math.round(w.right) + ' and ' + Math.round(b.left));
       // Narrowed so it can't fit, it's cut on its one line, and has all of it to show under the
       // pointer.
       var el = noteEl();

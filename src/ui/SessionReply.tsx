@@ -757,7 +757,7 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
   // Into the turn it's taking at once, where it can be reached that way.
   const canSendNow = !!s.steerable && !waiting && !aside;
   const said = (text: string, keys = false, keysOnly = keys): BoxSays => ({ text, error: false, keys, keysOnly });
-  const keys = hint(waiting, !!onNext, !!onAllow, canSendNow, denies, !empty, !!suggested && !text);
+  const keys = hint(waiting, !!onNext, !!onAllow, denies, !empty, !!suggested && !text);
   const says: BoxSays | null = stopsAgain
     ? { text: 'Esc again stops its turn', error: false, keys: false, attn: true }
     : note?.error
@@ -1005,12 +1005,6 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
               />
             )}
             <TalkButton box={box} onFailed={(text) => setNote({ text, error: true })} />
-            {/* A command, `/fork` or one led by `!`, runs here rather than going into the turn. */}
-            {canSendNow && !empty && !command && !runs && (
-              <button type="button" className="ca-composer-send is-now" aria-label="Send now" title={keysIn('Send now (⌃⏎), into the turn it’s taking')} onClick={() => send(true)}>
-                <Icon name="bolt" size={14} stroke={2} />
-              </button>
-            )}
             {stopButton ? (
               <button type="button" className="ca-composer-send is-stop" aria-label={stopping ? 'Stopping' : 'Stop'} title={keysIn('Stop its turn (⌘., or esc twice)')} disabled={stopping} onClick={stop}>
                 <Icon name="player-stop" size={12} stroke={2} />
@@ -1020,7 +1014,7 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
                 type="button"
                 className="ca-composer-send"
                 aria-label={runs ? 'Run in your terminal' : command ? `Run /${command.command.name}` : aside ? 'Ask on the side' : 'Send'}
-                title={runs ? bangTitle(s, terminal, runsUnder, shellWay ?? null) : keysIn(command ? `Run /${command.command.name} (⏎)` : aside ? 'Ask the side conversation (⏎)' : waiting ? (denies === 'question' ? 'Decline it, and send this instead (⏎)' : denies ? 'Deny it, and send this instead (⏎)' : 'Send this once it isn’t waiting on you') : 'Send (⏎)')}
+                title={runs ? bangTitle(s, terminal, runsUnder, shellWay ?? null) : keysIn(command ? `Run /${command.command.name} (⏎)` : aside ? 'Ask the side conversation (⏎)' : waiting ? (denies === 'question' ? 'Decline it, and send this instead (⏎)' : denies ? 'Deny it, and send this instead (⏎)' : 'Send this once it isn’t waiting on you') : sendTitle(canSendNow))}
                 disabled={empty || (waiting && !command && !runs && !aside && !onDenySaying) || ((!!command || aside) && (forking || asking)) || (runs && starting)}
                 // ⌥-click hands a command led by `!` to its own shell, as ⌥⏎ does.
                 onClick={(e) => (runs && e.altKey ? handOver() : submit())}
@@ -1040,7 +1034,14 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
  *  shows listening, and how loud, for a press whose words are this box's, begun by it or by the
  *  key held to talk while the box had the keyboard (talk.ts `useGoing`), and drops one it began
  *  as the box goes. */
-function TalkButton({ box, onFailed }: { box: RefObject<HTMLTextAreaElement | null>; onFailed: (text: string) => void }) {
+/** What Send says on hover: ⏎ sends, and where the turn it's taking can take a message at once,
+ *  ⌃⏎ (and ⌃⌥⏎) sends it into that turn now, which the box has no button for (asked
+ *  2026-12-05: the key alone, said here). */
+export function sendTitle(sendsNow: boolean): string {
+  return sendsNow ? 'Send (⏎) · Send now, into the turn it’s taking (⌃⏎)' : 'Send (⏎)';
+}
+
+export function TalkButton({ box, onFailed }: { box: RefObject<HTMLTextAreaElement | null>; onFailed: (text: string) => void }) {
   const voice = useVoice();
   const going = useGoing();
   // A press it began is dropped as the box goes (talk.ts `dropBegunIn`).

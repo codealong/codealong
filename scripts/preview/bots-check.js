@@ -51,12 +51,29 @@
       all('button', q('.ca-botdlg')).filter(function (b) { return b.textContent.trim() === 'Cancel'; })[0].click();
       return until(function () { return !q('.ca-botdlg'); }, 3000, 'its settings closed').then(function () {
         var panel = q('.ca-botinsp');
+        // Its box has a session's: where its sessions run, the account they start on, and Send.
+        var placeChip = q('.ca-botbox .ca-composer-who .ca-boxplace .ca-modemenu-chip', panel);
+        check('its box says where its sessions run', !!placeChip && /Out of sight|Background|Terminal|In Codealong/.test(placeChip.textContent), placeChip && placeChip.textContent);
+        check('and the account they start on', !!q('.ca-botbox .ca-composer-buttons .ca-modelmenu-chip', panel));
+        check('and Send', !!q('.ca-botbox .ca-composer-send[aria-label="Send"]', panel));
+        placeChip.click();
+        return until(function () { return all('.ca-botbox .ca-boxplace .ca-picker .ca-picker-opt', panel).length > 0; }, 3000, 'its place menu').then(function () {
+          var lines = all('.ca-botbox .ca-boxplace .ca-picker .ca-picker-opt', panel);
+          var terminal = lines.filter(function (o) { return /Terminal/.test(o.textContent); })[0];
+          check('it offers where its sessions may run', lines.length === 4 && !!terminal, lines.map(function (o) { return o.textContent.trim(); }).join(' | '));
+          terminal.click();
+          return until(function () { return botOps().some(function (o) { return o.op === 'save' && o.bot.id === 'b-rel'; }); }, 5000, 'its place saved');
+        }).then(function () {
+          var saved = botOps().filter(function (o) { return o.op === 'save'; })[0].bot;
+          check('a place picked is saved to the bot', saved.place === 'terminal' && saved.prompt.length > 0, JSON.stringify({ place: saved.place, prompt: saved.prompt.slice(0, 30) }));
+        }).then(function () {
         var box = q('.ca-botbox-text', panel);
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'Draft the notes for v2.15');
         box.dispatchEvent(new Event('input', { bubbles: true }));
         return wait(50).then(function () {
           box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
           return until(function () { return botOps().some(function (o) { return o.op === 'send'; }); }, 5000, 'a message sent to it');
+        });
         });
       });
     })
