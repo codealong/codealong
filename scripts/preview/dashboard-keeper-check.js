@@ -1,10 +1,12 @@
 // Checks a dashboard's keeper (ui/dashboards/DashboardsHost.tsx `DashBar`, the engine's
-// dashboards/keepers.rs): the bar names the bot that keeps it as a chip whose tooltip says what
-// Refresh does and that the bot is asked to write a section again once it's out of date, and a
-// click on it opens the bot's settings, whose Its work lists the dashboards it keeps (BotFace.tsx
-// `BotWork`); a click on one there puts the settings away and asks the main window to show it,
-// which shows it in the Dashboards view (useMainReveal.ts); and a dashboard a schedule keeps names
-// the schedule, a click showing it in Schedules.
+// dashboards/keepers.rs): the bar names the bot that keeps it with the unified BotChip wearing its
+// face, whose tooltip says what Refresh does and that the bot is asked to write a section again
+// once it's out of date; a click on it shows the bot's session in Sessions (or its stand-in panel
+// when it has none yet); clicking the session header's BotChip opens the bot's settings, whose Its
+// work lists the dashboards it keeps (BotFace.tsx `BotWork`); a click on one there puts the
+// settings away and asks the main window to show it, which shows it in the Dashboards view
+// (useMainReveal.ts); and a dashboard a schedule keeps names the schedule, a click showing it in
+// Schedules.
 // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DASHBOARDS=scripts/preview/dashboards-sample.json PREVIEW_BOARDS=scripts/preview/dashboards-boards.json scripts/preview.sh dashboards '' scripts/preview/dashboard-keeper-check.js
 (function () {
   window.__BOTS__ = {};
@@ -19,14 +21,22 @@
   // The first page after a build is slow to start on a busy Mac: its own budget is a minute.
   until(function () { return keeper('bot:security'); }, 45000, 'the Security dashboard’s keeper chip')
     .then(function (chip) {
-      check('the bar names the bot that keeps it, as a chip a click acts on', chip.tagName === 'BUTTON' && !!chip.querySelector('svg'), chip.outerHTML.slice(0, 200));
-      check('whose tooltip says what Refresh does, that the bot is asked once a section is out of date, and what a click does', /Refresh wakes it/.test(chip.title) && /asked to write a section again once it's out of date/.test(chip.title) && /Click to open its settings/.test(chip.title), chip.title);
+      check('the bar names the bot that keeps it with BotChip and its face or icon', chip.tagName === 'BUTTON' && chip.classList.contains('ca-botchip') && !!(chip.querySelector('.ca-emblem') || chip.querySelector('svg')), chip.outerHTML.slice(0, 240));
+      check('whose tooltip says what Refresh does, that the bot is asked once a section is out of date, and that a click shows its session', /Refresh wakes it/.test(chip.title) && /asked to write a section again once it's out of date/.test(chip.title) && /Click to show its session/.test(chip.title), chip.title);
       chip.click();
-      return until(function () { return q('.ca-botdlg'); }, 5000, 'the bot’s settings');
+      return until(function () { return all('.ca-sessinsp-head .ca-botchip').filter(function (c) { return /bot:security/.test(c.textContent); })[0]; }, 5000, 'the bot’s live session in Sessions');
+    })
+    .then(function (sessionChip) {
+      check('a click shows the bot’s session in Sessions', /Security obligations/.test((q('.ca-sessinsp-title') || {}).textContent || '') && !q('.ca-botdlg'), (q('.ca-sessinsp-title') || {}).textContent);
+      // Its conversation header already shows its emblem next to the title, so BotChip omits the robot icon.
+      var hasHeaderEmblem = !!q('.ca-sessinsp-top .ca-emblem');
+      check('its session header BotChip omits the robot icon when the header already wears its face', !hasHeaderEmblem || (!sessionChip.querySelector('svg') && sessionChip.classList.contains('is-plain')), sessionChip.outerHTML.slice(0, 200));
+      sessionChip.click();
+      return until(function () { return q('.ca-botdlg'); }, 5000, 'the bot’s settings from its session chip');
     })
     .then(function (dlg) {
       var name = q('.ca-botdlg-name');
-      check('a click opens the bot’s settings', /Bot settings/.test(dlg.textContent) && !!name && name.value === 'Security obligations', name ? name.value : dlg.textContent.slice(0, 200));
+      check('clicking the session chip opens the bot’s settings', /Bot settings/.test(dlg.textContent) && !!name && name.value === 'Security obligations', name ? name.value : dlg.textContent.slice(0, 200));
       var work = all('.ca-botdlg [role="tab"]').filter(function (t) { return /Its work/.test(t.textContent); })[0];
       work.click();
       return until(keeps, 5000, 'Keeps, under Its work');
@@ -42,18 +52,31 @@
     .then(function () {
       var reveal = last('show_main').reveal;
       check('a click on it asks the main window to show that dashboard', !!reveal && reveal.kind === 'dashboard' && reveal.id === 'd-security' && reveal.project === 'Northwind', JSON.stringify(reveal));
-      // Another one first, so what the ask does is seen.
-      nav('Release health').click();
-      return until(function () { return q('.ca-dash-empty'); }, 5000, 'the other dashboard').then(function () { return reveal; });
-    })
-    .then(function (reveal) {
-      // As the app hands it on (front.rs `show_main`): the main window hears it.
+      // As the app hands it on (front.rs `show_main`): the main window hears it from Sessions and returns to Dashboards.
       window.__emit('reveal', reveal);
       return until(function () { return keeper('bot:security'); }, 5000, 'the Security dashboard shown again');
     })
     .then(function () {
       check('and the main window shows it in the Dashboards view', /Security/.test(q('.ca-dash-title').textContent) && navs('Security').some(function (n) { return n.classList.contains('is-active'); }), q('.ca-dash-title').textContent);
-      // A schedule keeps it now, as `codealong dashboard keeper` would have it.
+      // A bot with no live session keeps it now: clicking its chip reveals its stand-in panel in Sessions.
+      return window.__TAURI_INTERNALS__.invoke('dashboard_op', { op: { op: 'keeper', id: 'd-security', keeper: { kind: 'bot', id: 'b-rel' } } });
+    })
+    .then(function () {
+      window.__emit('dashboards-changed', { project: 'Northwind', id: 'd-security', from: null });
+      return until(function () { return keeper('bot:release'); }, 5000, 'the no-session bot’s chip');
+    })
+    .then(function (chip) {
+      check('a bot with no live session says a click shows it in Sessions', /Click to show it in Sessions/.test(chip.title), chip.title);
+      chip.click();
+      return until(function () { return q('.ca-botinsp'); }, 5000, 'the bot’s stand-in panel in Sessions');
+    })
+    .then(function (panel) {
+      check('clicking a no-session bot chip reveals its stand-in panel', /Release captain/.test((q('.ca-sessinsp-title', panel) || {}).textContent || ''), panel.textContent.slice(0, 200));
+      // Return to Dashboards and switch the keeper to a schedule.
+      window.__emit('reveal', { kind: 'dashboard', id: 'd-security', project: 'Northwind' });
+      return until(function () { return keeper('bot:release'); }, 5000, 'back on the Security dashboard');
+    })
+    .then(function () {
       return window.__TAURI_INTERNALS__.invoke('dashboard_op', { op: { op: 'keeper', id: 'd-security', keeper: { kind: 'schedule', id: 's-bot-sweep' } } });
     })
     .then(function () {

@@ -2935,8 +2935,8 @@ dashboard a bot keeps, Ask bot:… sends the bot what you write, with the item q
 A dashboard can have a keeper, a bot or a schedule, named on its bar and set from the command
 (`codealong dashboard keeper <dashboard> --bot <bot>` or `--schedule <schedule>`, or `new` with
 either): Refresh on its bar wakes the bot, or runs the schedule now, and a click on the keeper's chip
-opens the bot's settings (whose Its work lists the dashboards it keeps, *Bots*) or shows the
-schedule in Schedules. A bot that keeps a dashboard owns keeping it current: once a section of it
+shows the bot's session in Sessions (or its panel when it has none yet; its settings' Its work lists
+the dashboards it keeps, *Bots*) or shows the schedule in Schedules. A bot that keeps a dashboard owns keeping it current: once a section of it
 is out of date, Codealong sends the bot one message, as Codealong's rather than yours, naming the
 dashboard and the section by their ids and asking it to write the section again (sections that went
 out of date together go in one message). It's asked once each time a section goes out of date, as

@@ -17,7 +17,7 @@ import { scopeWords } from '../orchestrators';
 import { OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
 import { AUTO, isAuto } from '../start';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { Bot, BotItem, DashKept, Lane, ScheduleItem, Session, SessionBot, Usage } from '../types';
+import type { Bot, BotItem, DashKept, Emblem, Lane, ScheduleItem, Session, SessionBot, Usage } from '../types';
 import { AgentMenu } from './AgentMenu';
 import { BoxMenu } from './ModelMenu';
 import { BoxText, Button, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
@@ -189,16 +189,41 @@ export function BotWork({ bot, schedules, now, onShowSchedule, pause }: BotWorkP
   );
 }
 
-/** The chip a bot's session wears first among its header's chips: that it's the bot's, which, and
- *  what it keeps watch over, where it does; a click opens the bot's settings, where what wakes it,
- *  its notes and its earlier sessions are too (BotDialog.tsx). */
-export function BotChip({ bot, orchestrator, now, onOpen, none = false }: { bot: SessionBot; orchestrator?: Session['orchestrator']; now: number; onOpen?: () => void; none?: boolean }) {
-  const watches = orchestrator ? `, which keeps watch over ${scopeWords(orchestrator.project)}${orchestrator.paused ? ' (paused)' : orchestrator.lookedAt ? ` and looked ${agoPhrase(orchestrator.lookedAt, now)}` : ''}` : '';
-  const which = none ? `The bot ${bot.name}, with no session now` : bot.current ? `Session ${bot.n} of the bot ${bot.name}` : `An earlier session (${bot.n}) of the bot ${bot.name}, which another has taken over from`;
+/** A bot's chip (`bot:security`): in its session's header and panel (opening its settings, where
+ *  what wakes it, its notes and its earlier sessions are: BotDialog.tsx), and on a dashboard it
+ *  keeps (DashboardsHost.tsx, showing its session or panel in Sessions). Shows its face when given
+ *  (falling back to a robot icon), or no icon when its header already wears its face (`showIcon`). */
+export function BotChip({
+  bot,
+  face,
+  showIcon = true,
+  orchestrator,
+  now,
+  title,
+  does,
+  onOpen,
+  none = false,
+}: {
+  bot: Pick<SessionBot, 'id' | 'slug' | 'name'> & Partial<Pick<SessionBot, 'n' | 'current' | 'paused'>>;
+  face?: Emblem;
+  showIcon?: boolean;
+  orchestrator?: Session['orchestrator'];
+  now?: number;
+  title?: string;
+  does?: string;
+  onOpen?: () => void;
+  none?: boolean;
+}) {
+  const watches =
+    orchestrator && now != null
+      ? `, which keeps watch over ${scopeWords(orchestrator.project)}${orchestrator.paused ? ' (paused)' : orchestrator.lookedAt ? ` and looked ${agoPhrase(orchestrator.lookedAt, now)}` : ''}`
+      : '';
+  const which = none ? `The bot ${bot.name}, with no session now` : bot.current ? `Session ${bot.n ?? 0} of the bot ${bot.name}` : `An earlier session (${bot.n ?? 0}) of the bot ${bot.name}, which another has taken over from`;
+  const hasFace = !!(face?.picture || face?.emoji);
   return (
-    <Chip className="ca-botchip" title={`${which}${watches}`} act={onOpen} does={onOpen ? 'open its settings' : undefined}>
-      <Icon name="robot" size={12} />
-      <span className="ca-botline-handle">{botHandle(bot)}</span>
+    <Chip className={cx('ca-botchip', !showIcon && 'is-plain')} title={title ?? `${which}${watches}`} act={onOpen} does={onOpen ? (does ?? 'open its settings') : undefined}>
+      {showIcon && (hasFace ? <SessionEmblem emblem={face} of={bot.id} size={14} /> : <Icon name="robot" size={12} />)}
+      <span>{botHandle(bot)}</span>
     </Chip>
   );
 }
@@ -372,7 +397,7 @@ export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu
           </span>
         </div>
         <div className="ca-sessinsp-links">
-          <BotChip bot={session.bot ?? { id: bot.id, slug: bot.slug, name: bot.name, n: bot.n, current: false, paused: bot.paused }} none now={now} onOpen={onEdit} />
+          <BotChip bot={session.bot ?? { id: bot.id, slug: bot.slug, name: bot.name, n: bot.n, current: false, paused: bot.paused }} showIcon={!(bot.face?.picture || bot.face?.emoji)} none now={now} onOpen={onEdit} />
         </div>
       </header>
       <div className="ca-thread ca-botinsp-empty">

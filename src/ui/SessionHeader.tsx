@@ -646,7 +646,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
       </div>
       {/* Hidden when it has nothing to show (SessionHeader.css), Jev's chip included. */}
       <div className="ca-sessinsp-links">
-        {s.bot && <BotChip bot={s.bot} orchestrator={s.orchestrator} now={now} onOpen={bot ? onBot : undefined} />}
+        {s.bot && <BotChip bot={s.bot} showIcon={!(s.emblem?.picture || s.emblem?.emoji)} orchestrator={s.orchestrator} now={now} onOpen={bot ? onBot : undefined} />}
         {(allPrs ? prs : prs.slice(0, CHIPS_SHOWN)).map((pr) => (
           <PrChipCard key={pr.url} pr={pr} onShow={onShowPr && (() => onShowPr(pr))} onOpen={onOpenPr && (() => onOpenPr(pr))} onMenu={onPrMenu && (() => onPrMenu(pr))} />
         ))}

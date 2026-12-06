@@ -32,9 +32,9 @@
   margin-top: 4px;
   font: var(--type-meta);
 }
-/* What it's named by: `bot:security`, as a command takes it, in its session's chip. */
-.ca-botline-handle {
-  font: var(--type-code-caption);
+/* Symmetric padding when a bot chip omits its leading icon (its header already wears its face). */
+.ca-chip.ca-botchip.is-plain {
+  padding: 0 8px;
 }
 
 /* The panel of a bot with no session, a session's with nothing said yet: what starts one, in the

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botMenu, botOfStandIn, botPicked, botPlaces, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, startedUnderBots, unlistedUnderBots, wakeWords } from './bots';
+import { botMenu, botOfStandIn, botPicked, botPlaces, botRowTarget, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, startedUnderBots, unlistedUnderBots, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem } from './types';
@@ -31,6 +31,19 @@ describe('the bots a view lists', () => {
     // An earlier session of its, or one in a worktree the board doesn't have, isn't its row.
     const earlier: SessionItem = { ...own, session: { ...own.session, bot: { ...own.session.bot!, current: false } } };
     expect(botRows([bot('b-1', { worktree: '/gone' })], [earlier], [l], NOW)).toEqual([]);
+  });
+
+  it('finds a bot’s row target for revealing: its live session, or its stand-in when it has none', () => {
+    const live = session({ key: 'k-live', status: 'working', bot: { id: 'b-1', slug: 'sec', name: 'Sec', n: 2, current: true } });
+    const archived = session({ key: 'k-old', archived: true, bot: { id: 'b-2', slug: 'rel', name: 'Rel', n: 1, current: true } });
+    const orch = session({ key: 'k-orch', status: 'idle', bot: { id: 'b-3', slug: 'watch', name: 'Watch', n: 1, current: true }, orchestrator: { schedule: 's-watch', project: 'Atlas', paused: false } });
+    const work = lane({ id: '/r', path: '/r', project: 'Northwind', sessions: [live, archived] });
+    const chats = lane({ id: '/chats', path: '/chats', project: '', startsChats: true, sessions: [orch] });
+    expect(botRowTarget(bot('b-1', { project: 'Northwind', worktree: '/r', session: 'k-live' }), [work, chats])).toEqual({ key: '/r::k-live', laneId: '/r', project: 'Northwind' });
+    expect(botRowTarget(bot('b-2', { project: 'Northwind', worktree: '/r' }), [work, chats])).toEqual({ key: '/r::bot:b-2', laneId: '/r', project: 'Northwind' });
+    expect(botRowTarget(bot('b-chat'), [work, chats])).toEqual({ key: '/chats::bot:b-chat', laneId: '/chats', project: ALL_PROJECTS });
+    expect(botRowTarget(bot('b-3'), [work, chats])).toEqual({ key: '/chats::k-orch', laneId: '/chats', project: 'Atlas' });
+    expect(botRowTarget(bot('b-gone', { worktree: '/missing' }), [work, chats])).toBeNull();
   });
 
   it('says under its empty conversation what wakes it next', () => {

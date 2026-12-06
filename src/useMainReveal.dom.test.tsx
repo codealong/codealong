@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Reveal } from './api';
 import { act, engine, settle } from './testing/dom';
 import * as fx from './testing/fixtures';
-import type { ArchivedEntry, ArchivedPage, ArchivedQuery } from './types';
+import type { ArchivedEntry, ArchivedPage, ArchivedQuery, BotItem } from './types';
 import { useMainReveal, type MainRevealDeps } from './useMainReveal';
 
 let root: Root | null = null;
@@ -312,5 +312,116 @@ describe('useMainReveal archived sessions', () => {
     rejectArchived(new Error('Stale failure'));
     await settle();
     expect(setToast).toHaveBeenCalledTimes(1);
+  });
+});
+
+function botItem(id: string, over: Partial<BotItem> = {}): BotItem {
+  return { id, slug: id, name: `Bot ${id}`, prompt: 'Keep watch.', folder: '', account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', ...over };
+}
+
+describe('useMainReveal bots', () => {
+  it('reveals a bot’s live session in Sessions, switching project and clearing filters', async () => {
+    const live = fx.session({ key: 'claude:claude:bot-sec', title: 'Security', bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true } });
+    const lane = fx.lane({ id: '/p/northwind', project: 'Northwind', sessions: [live] });
+    const bot = botItem('b-sec', { slug: 'security', project: 'Northwind', worktree: lane.id, session: live.key, n: 3 });
+
+    const pickProject = vi.fn();
+    const setView = vi.fn();
+    const setSelectedKey = vi.fn();
+    const clearFilters = vi.fn();
+    const setQuery = vi.fn();
+    const setDrill = vi.fn();
+    const setDeviceFilter = vi.fn();
+    const unfoldSessionRow = vi.fn(() => true);
+
+    let callReveal: (r: Reveal) => void = () => {};
+    function Harness() {
+      const { reveal } = useMainReveal(
+        depsFor({
+          board: fx.board({ lanes: [lane], bots: [bot] }),
+          lists: {
+            rawLanes: [],
+            lanes: [],
+            current: 'Atlas',
+            homes: new Map(),
+            groupedSecs: null,
+            groupedPrs: null,
+            groupedTodos: null,
+          } as unknown as MainRevealDeps['lists'],
+          prefs: { ...depsFor().prefs, setView },
+          pickProject,
+          setSelectedKey,
+          clearFilters,
+          setQuery,
+          setDrill,
+          setDeviceFilter,
+          unfoldSessionRow,
+        }),
+      );
+      callReveal = (r) => reveal.current(r);
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+
+    act(() => callReveal({ kind: 'bot', id: 'b-sec' }));
+    await settle();
+
+    expect(pickProject).toHaveBeenCalledWith('Northwind');
+    expect(setDeviceFilter).toHaveBeenCalledWith([]);
+    expect(setQuery).toHaveBeenCalledWith('');
+    expect(setDrill).toHaveBeenCalledWith(null);
+    expect(setView).toHaveBeenCalledWith('sessions');
+    expect(clearFilters).toHaveBeenCalled();
+    expect(unfoldSessionRow).toHaveBeenCalledWith('/p/northwind::claude:claude:bot-sec');
+    expect(setSelectedKey).toHaveBeenCalledWith('/p/northwind::claude:claude:bot-sec');
+  });
+
+  it('reveals a bot’s stand-in panel in Sessions when it has no live session', async () => {
+    const lane = fx.lane({ id: '/p/northwind', project: 'Northwind', sessions: [] });
+    const bot = botItem('b-rel', { slug: 'release', project: 'Northwind', worktree: lane.id });
+
+    const pickProject = vi.fn();
+    const setView = vi.fn();
+    const setSelectedKey = vi.fn();
+    const unfoldSessionRow = vi.fn(() => true);
+
+    let callReveal: (r: Reveal) => void = () => {};
+    function Harness() {
+      const { reveal } = useMainReveal(
+        depsFor({
+          board: fx.board({ lanes: [lane], bots: [bot] }),
+          lists: {
+            rawLanes: [lane],
+            lanes: [lane],
+            current: 'Northwind',
+            homes: new Map(),
+            groupedSecs: null,
+            groupedPrs: null,
+            groupedTodos: null,
+          } as unknown as MainRevealDeps['lists'],
+          prefs: { ...depsFor().prefs, setView },
+          pickProject,
+          setSelectedKey,
+          unfoldSessionRow,
+        }),
+      );
+      callReveal = (r) => reveal.current(r);
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+
+    act(() => callReveal({ kind: 'bot', id: 'b-rel' }));
+    await settle();
+
+    expect(pickProject).not.toHaveBeenCalled();
+    expect(setView).toHaveBeenCalledWith('sessions');
+    expect(unfoldSessionRow).toHaveBeenCalledWith('/p/northwind::bot:b-rel');
+    expect(setSelectedKey).toHaveBeenCalledWith('/p/northwind::bot:b-rel');
   });
 });
