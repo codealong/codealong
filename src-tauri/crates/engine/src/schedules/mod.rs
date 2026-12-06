@@ -1652,7 +1652,7 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
             let made = orchestrate::bot(&scope, &w.account, w.model.clone(), may, &bots);
             crate::bots::check(&made, cfg).map_err(|e| anyhow!(e))?;
             // Its id now, kept as it's saved (bots.rs `save_in`), so its watch can name it.
-            let made = crate::bots::Bot { id: crate::bots::new_id(), ..made };
+            let made = crate::bots::Bot { id: crate::bots::unused_id(&bots, crate::bots::new_id), ..made };
             (orchestrate::schedule(scope.clone(), &made.id), None, true, Some(made))
         }
     };
@@ -1677,12 +1677,27 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
             watched(r, bot, over);
         }
     })?;
-    if let Some(b) = made {
-        crate::bots::save_in(support, b, None, cfg, now)?;
-    }
+    let made = match made {
+        Some(b) => Some(crate::bots::save_in(support, b, None, cfg, now)?.id),
+        None => None,
+    };
     // What it stops watching goes as its new watch is saved, in one change.
     let was = file.schedules.iter().find(|s| s.id == watch.id);
-    let schedule = if was != Some(&watch) || !gone.is_empty() { save_replacing_in(support, watch, &gone, None, board, cfg, now, zone)? } else { watch };
+    let saved = if was != Some(&watch) || !gone.is_empty() { save_replacing_in(support, watch, &gone, None, board, cfg, now, zone) } else { Ok(watch) };
+    let schedule = match saved {
+        Ok(s) => s,
+        Err(e) => {
+            // The bot made for it goes with it. Where that can't be done either, it's left, and
+            // what stopped the watch is what's said.
+            if let Some(id) = &made {
+                let _ = crate::bots::change_in(support, |f| {
+                    f.bots.retain(|b| &b.id != id);
+                    Ok(())
+                });
+            }
+            return Err(e);
+        }
+    };
     // The bot that keeps it is noted once it does (and as each look reaches it, bots/run.rs
     // `post_from`); the runs of what it stopped watching go, which the scheduler does itself where
     // this can't (`outlived`).

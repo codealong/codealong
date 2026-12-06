@@ -474,3 +474,13 @@ fn a_bot_deleted_while_its_next_session_starts_takes_that_one_too() {
     let after = crate::schedules::load_runs_in(&dir).unwrap();
     assert_eq!(after.leaving, vec![Leaving { key: "old".into(), at: 7, ..Leaving::default() }, Leaving { pending: Some(pending), at: 7, ..Leaving::default() }]);
 }
+
+/// A bot given its id before it's saved gets one no bot has: one taken would make its save an edit
+/// of that bot.
+#[test]
+fn a_new_bot_is_given_an_id_no_bot_has() {
+    let file = File { bots: vec![Bot { id: "b-1".into(), ..Default::default() }], ..Default::default() };
+    let mut made = ["b-1", "b-1", "b-2"].into_iter().map(String::from);
+    assert_eq!(unused_id(&file, || made.next().unwrap()), "b-2");
+    assert!(unused_id(&file, new_id).starts_with("b-"));
+}
