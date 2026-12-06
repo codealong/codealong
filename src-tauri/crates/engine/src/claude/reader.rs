@@ -488,7 +488,12 @@ pub(super) fn records_in(account: &AccountCfg, s: &Session, home_of: impl Fn(&st
     from.filter(|from| *from != account.name).and_then(home_of).map(|home| transcripts_named(&home, id)).unwrap_or_default()
 }
 
+/// A session's transcripts by its id. An id can come from what a transcript says (`copied_from`),
+/// so one that isn't a plain file name finds none rather than a file outside the account's.
 pub(super) fn transcripts_named(home: &Path, id: &str) -> Vec<PathBuf> {
+    if !crate::util::is_file_name(id) {
+        return Vec::new();
+    }
     let Ok(dirs) = std::fs::read_dir(home.join("projects")) else { return Vec::new() };
     dirs.flatten().map(|d| d.path().join(format!("{id}.jsonl"))).filter(|p| p.is_file()).collect()
 }

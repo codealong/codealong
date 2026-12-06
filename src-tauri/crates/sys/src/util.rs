@@ -669,6 +669,15 @@ pub fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// Whether `name` is one file's name and nothing more: no folder in it, no `..`, nothing absolute,
+/// so joined to a folder it names something in that folder. For a name read from a record, which
+/// whoever wrote the record chose.
+pub fn is_file_name(name: &str) -> bool {
+    use std::path::Component;
+    let mut parts = Path::new(name).components();
+    matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None)) && !name.contains(['/', '\\'])
+}
+
 /// `path` against `base`, with `~` expanded and `.` and `..` folded, without touching the disk:
 /// the folder may be gone by the time a log is read. A path written the POSIX way (a record made
 /// on macOS or Linux, a POSIX shell's) resolves that way on every OS, where Windows' own would
@@ -988,6 +997,14 @@ pub fn write_whole(file: &Path, text: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_name_names_nothing_outside_its_folder() {
+        assert!(is_file_name("0f3c9a2e-5b1d-4c7a-9e8f-2a6b4d1c7e90") && is_file_name("notes.v2"));
+        for name in ["", ".", "..", "../x", "a/../b", "a/b", "a/", "/x", "\\x", "a\\b"] {
+            assert!(!is_file_name(name), "{name:?}");
+        }
+    }
 
     #[test]
     fn a_terminals_text_is_as_it_last_showed() {
