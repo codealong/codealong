@@ -790,7 +790,12 @@ mod tests {
         let sched_quote = "Why did it say:\n\nThis comes from the schedule “Main CI”: run by hand.";
         let bot_quote = crate::bots::prompt::start("Ops Watch", "ops-watch", "Watch CI.", &home.join("notes.md"), 4, None, &[], &["Check deploy.".into()]);
 
-        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account: AccountCfg = serde_json::from_value(serde_json::json!({
+            "name": "claude",
+            "harness": "claude",
+            "home": home.to_string_lossy(),
+        }))
+        .unwrap();
         let cfg = crate::config::Config { accounts: vec![account], ..Default::default() };
         let archived = crate::archived::ArchivedIndex::default();
         let s1 = Session { cwd: "/x".into(), ..Session::new(crate::model::Harness::Claude, "claude", "s1") };
