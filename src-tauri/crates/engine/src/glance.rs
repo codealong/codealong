@@ -64,10 +64,12 @@ pub fn from_codealong(text: &str) -> Option<&str> {
 /// card says and its text past the line it starts with, as the conversation will once it goes in
 /// (transcript.rs `shown_in`): a window shows it as Codealong's card, not as a bubble of yours,
 /// which is how a PR's news waiting for a turn's end looked on the Mac and the phone (2026-12-05).
+/// One a queue lists by its first line alone (Aside's) has its header and nothing to show, so it
+/// shows as listed, as another session's does (send.rs `mark_queued`). Not in `said`, which a Mac
+/// before 2026-12-05 reads as another session's message.
 pub fn mark_held(m: &mut crate::model::QueuedMessage) {
-    if let Some(said) = from_codealong(&m.text) {
-        m.glance = Some(of(said));
-        m.said = Some(said.to_string());
+    if let Some(said) = from_codealong(&m.text).filter(|s| !s.is_empty()) {
+        m.own = Some(crate::model::OwnMessage { glance: of(said), said: said.to_string() });
     }
 }
 
@@ -176,11 +178,19 @@ mod tests {
         for text in [by_codealong(news), format!("{}\n\n{news}", FROM_CODEALONG_ITSELF_BEFORE[0])] {
             let mut m = crate::model::QueuedMessage::new("q1", 1, text);
             mark_held(&mut m);
-            assert_eq!((m.said.as_deref(), m.glance.as_ref().map(|g| g.words())), (Some(news), Some("ken approved it".to_string())));
-            assert_eq!(m.glance.map(|g| g.about), Some(About::Pr));
+            let own = m.own.clone().unwrap();
+            assert_eq!((own.said.as_str(), own.glance.words(), own.glance.about), (news, "ken approved it".to_string(), About::Pr));
+            // Not as another session's message, which a Mac before 2026-12-05 would take it for
+            // (review of #604).
+            assert_eq!(m.said, None);
+            assert!(serde_json::to_value(&m).unwrap().get("said").is_none());
         }
         let mut yours = crate::model::QueuedMessage::new("q2", 2, "On your PR #7 rename the flag.");
         mark_held(&mut yours);
-        assert_eq!((yours.said, yours.glance), (None, None));
+        assert_eq!(yours.own, None);
+        // Listed by its first line alone (Aside's), it has nothing past its header to show.
+        let mut listed = crate::model::QueuedMessage::new("q3", 3, header(About::Pr));
+        mark_held(&mut listed);
+        assert_eq!(listed.own, None);
     }
 }

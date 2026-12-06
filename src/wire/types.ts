@@ -3693,6 +3693,16 @@ export type Origin = "main" | "script" | "codex" | "claude-app" | "scratchpad" |
 
 export type OriginHow = "fork" | "started";
 
+export type OwnMessage = { 
+/**
+ * What its card says in a line, as `api::Item::glance` does once it goes in.
+ */
+glance: Glance, 
+/**
+ * Its text past the line it starts with.
+ */
+said: string, };
+
 export type OwnReviewsCfg = { 
 /**
  * Review each open PR of yours that a session here opened, and again when new commits come in.
@@ -4493,12 +4503,12 @@ fromSide?: string | null,
  */
 fyi?: boolean, 
 /**
- * One of Codealong's own messages (a PR's news, a helper's): what its card says in a line,
- * as `api::Item::glance` does once it goes in, with `said` its text past the line it starts
- * with. A window shows it as Codealong's card, not as yours. None for anything else, and from
- * Macs before 2026-12-05.
+ * One of Codealong's own messages (a PR's news, a helper's): what its card says, and what it
+ * says past the line it starts with, which a window shows as Codealong's card, not as yours.
+ * Apart from `said`, which a Mac before 2026-12-05 reads as another session's. None for
+ * anything else, one listed by its first line alone (Aside's), and from Macs before then.
  */
-glance?: Glance | null, };
+own?: OwnMessage | null, };
 
 export type Raised = { 
 /**

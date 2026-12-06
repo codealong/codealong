@@ -268,7 +268,7 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
       hosted: true,
       steerable: true,
       queuedAt: 1_700_000_400_000,
-      queued: [{ id: 'acp-q-5', at: 1_700_000_400_000, text: `[Codealong · PR news · not from your user; reply here]\n${said}`, said, glance }],
+      queued: [{ id: 'acp-q-5', at: 1_700_000_400_000, text: `[Codealong · PR news · not from your user; reply here]\n${said}`, own: { said, glance } }],
     });
     const host = document.body.appendChild(document.createElement('div'));
     const root = createRoot(host);

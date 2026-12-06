@@ -457,8 +457,8 @@ export const queuedKey = (m: QueuedMessage) => `queued:${m.id}`;
  *  Codealong's own (engine glance.rs `mark_held`), or another session's (send.rs `mark_queued`);
  *  null for one of yours. */
 export function heldItem(m: QueuedMessage): TranscriptItem | null {
+  if (m.own) return { at: m.at, kind: 'codealong', text: m.own.said, glance: m.own.glance, failed: false, cursor: 0, n: 0 };
   if (m.said == null) return null;
-  if (m.glance) return { at: m.at, kind: 'codealong', text: m.said, glance: m.glance, failed: false, cursor: 0, n: 0 };
   return { at: m.at, kind: 'peer', text: m.said, from: m.from, fromKey: m.fromKey, fromSide: m.fromSide, fyi: m.fyi, failed: false, cursor: 0, n: 0 };
 }
 
