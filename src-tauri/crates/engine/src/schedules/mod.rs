@@ -1669,14 +1669,13 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
     let left: Vec<(String, orchestrate::Orchestrates)> = gone.iter().filter_map(|o| Some((o.run.bot.clone(), o.orchestrates.clone()?))).chain(before.map(|b| (b, scope.clone()))).collect();
     let gone: Vec<String> = gone.into_iter().map(|o| o.id.clone()).collect();
     // What the bots it leaves watched is noted before the watch changes hands, so a runs file that
-    // can't be written stops the move with no session's word of it left unnoted.
-    if !left.is_empty() {
-        change_runs_in(support, |r| {
-            for (bot, over) in &left {
-                watched(r, bot, over);
-            }
-        })?;
-    }
+    // can't be written stops the move, a first watch too, before anything changes: no session's
+    // word of it left unnoted, nor a watch saved without the settings asked of its bot.
+    change_runs_in(support, |r| {
+        for (bot, over) in &left {
+            watched(r, bot, over);
+        }
+    })?;
     // What it stops watching goes as its new watch is saved, in one change.
     let was = file.schedules.iter().find(|s| s.id == watch.id);
     let schedule = if was != Some(&watch) || !gone.is_empty() { save_replacing_in(support, watch, &gone, None, board, cfg, now, zone)? } else { watch };
