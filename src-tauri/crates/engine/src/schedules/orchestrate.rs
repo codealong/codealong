@@ -1077,6 +1077,46 @@ mod tests {
         assert!(left.iter().any(|s| s.id == docs) && !left.iter().any(|s| s.name == "Watch over Web"), "{left:?}");
     }
 
+    /// A watch asked for with no bot named makes one only once it's taken: refused (named as
+    /// another schedule is, or its runs file can't be written), it leaves no bot behind, and
+    /// asked again it's the one bot, by its own name, that keeps it.
+    #[test]
+    fn a_watch_refused_leaves_no_bot_made_for_it() {
+        let dir = crate::fixtures::scratch("orchestrate-made");
+        let project = |name: &str| crate::config::ProjectCfg { name: name.into(), repos: Vec::new(), folders: Vec::new(), chrome_profile: None, default: None, decisions: None, routing_prompt: None };
+        let cfg = Config { projects: vec![project("Web")], ..Config::default() };
+        let zone = crate::schedules::rule::Local;
+        let ask = || super::super::orchestrate_in(&dir, super::super::Watch { project: Some("Web".into()), ..Default::default() }, None, None, &cfg, 10, &zone);
+        let bots = || crate::bots::load_in(&dir).unwrap().bots;
+        // Another schedule has the name its watch would take.
+        crate::schedules::change_in(&dir, |f| {
+            f.schedules.push(Schedule { id: "s-x".into(), name: "Watch over Web".into(), ..Schedule::default() });
+            Ok(())
+        })
+        .unwrap();
+        assert!(ask().unwrap_err().to_string().contains("There's a schedule named Watch over Web already"));
+        assert!(bots().is_empty(), "{:?}", bots());
+        crate::schedules::change_in(&dir, |f| {
+            f.schedules.clear();
+            Ok(())
+        })
+        .unwrap();
+        // Its runs file can be read but not written.
+        crate::schedules::change_runs_in(&dir, |_| ()).unwrap();
+        let lock = dir.join("schedule-runs.json.lock");
+        let _ = std::fs::remove_file(&lock);
+        std::fs::create_dir(&lock).unwrap();
+        assert!(ask().is_err());
+        assert!(bots().is_empty(), "{:?}", bots());
+        std::fs::remove_dir(&lock).unwrap();
+        // Asked again, one bot keeps it, by its own name.
+        ask().unwrap();
+        let made = bots();
+        assert_eq!(made.iter().map(|b| b.slug.as_str()).collect::<Vec<_>>(), vec!["web-orchestrator"]);
+        let watch = crate::schedules::load_in(&dir).unwrap().schedules.into_iter().find(|s| s.name == "Watch over Web").unwrap();
+        assert_eq!((watch.run.to, watch.run.bot), (To::Bot, made[0].id.clone()));
+    }
+
     /// An orchestrator from before they woke a bot becomes one that does: its bot has the session
     /// it kept going, its earlier ones, its notes, its model and what it may do; its schedule wakes
     /// the bot and keeps its own runs; and once done, or done partway, it's done once.

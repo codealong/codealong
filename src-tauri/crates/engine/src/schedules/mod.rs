@@ -1629,7 +1629,9 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
     // Its runs are noted as it's moved: a runs file that can't be read is said before anything
     // changes, so a move never leaves a bot with neither watch.
     load_runs_in(support)?;
-    let (watch, keeper, added) = match (orchestrate::find(&file, &scope).cloned(), &named) {
+    // With no bot named, one is made to keep it (`made`), saved only once nothing below turns the
+    // watch down, so a watch refused leaves no bot behind without one.
+    let (watch, keeper, added, made) = match (orchestrate::find(&file, &scope).cloned(), &named) {
         (Some(mut s), _) => {
             s.paused = false;
             if let Some(b) = named.as_ref().filter(|b| s.run.to != To::Bot || s.run.bot != b.id) {
@@ -1642,17 +1644,16 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
                 Some(had) => Some((had.clone(), fit(had, named.is_none())?)),
                 None => None,
             };
-            (s, keeper, false)
+            (s, keeper, false, None)
         }
-        (None, Some(b)) => (orchestrate::schedule(scope.clone(), &b.id), Some((b.clone(), fit(b, false)?)), true),
+        (None, Some(b)) => (orchestrate::schedule(scope.clone(), &b.id), Some((b.clone(), fit(b, false)?)), true, None),
         (None, None) => {
             let may = crate::bots::May { send: w.send.unwrap_or(false), start: w.start.unwrap_or(false), wake: false };
             let made = orchestrate::bot(&scope, &w.account, w.model.clone(), may, &bots);
             crate::bots::check(&made, cfg).map_err(|e| anyhow!(e))?;
-            // Its watch as it will be, checked before its bot is made.
-            check(&orchestrate::schedule(scope.clone(), "b-new"), cfg, now, zone).map_err(|e| anyhow!(e))?;
-            let made = crate::bots::save_in(support, made, None, cfg, now)?;
-            (orchestrate::schedule(scope.clone(), &made.id), None, true)
+            // Its id now, kept as it's saved (bots.rs `save_in`), so its watch can name it.
+            let made = crate::bots::Bot { id: crate::bots::new_id(), ..made };
+            (orchestrate::schedule(scope.clone(), &made.id), None, true, Some(made))
         }
     };
     check(&watch, cfg, now, zone).map_err(|e| anyhow!(e))?;
@@ -1676,6 +1677,9 @@ fn orchestrate_in(support: &std::path::Path, w: Watch, by: Option<&str>, board: 
             watched(r, bot, over);
         }
     })?;
+    if let Some(b) = made {
+        crate::bots::save_in(support, b, None, cfg, now)?;
+    }
     // What it stops watching goes as its new watch is saved, in one change.
     let was = file.schedules.iter().find(|s| s.id == watch.id);
     let schedule = if was != Some(&watch) || !gone.is_empty() { save_replacing_in(support, watch, &gone, None, board, cfg, now, zone)? } else { watch };
