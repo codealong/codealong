@@ -7250,7 +7250,7 @@ stale?: string | null, };
 
 export type TrainingState = "on" | "off" | "unset" | "unknown";
 
-export type TranscriptItem = { shell?: boolean, cwd?: string | null, file?: string | null, earlier?: boolean, at: number, 
+export type TranscriptItem = { shell?: boolean, cwd?: string | null, file?: string | null, at: number, 
 /**
  * `you`, `agent`, `tool` (a call, with its output when the record has it there), `result`
  * (a call's output, by `id`), `codealong` (what Codealong sent by itself), `peer` (another
@@ -7319,6 +7319,13 @@ link?: Link | null,
  * The files a call handed you to look at (Claude Code's `SendUserFile`), on the call.
  */
 sent?: SentFiles | null, 
+/**
+ * Said in the session this one was copied from, read on back into past where the copy
+ * starts: its `cursor` is a place in that session's record, so a device offers nothing that
+ * goes by its place in this one's (Edit from here, Rewind, putting it back). Macs before
+ * 2026-12-06 sent none.
+ */
+earlier?: boolean, 
 /**
  * Where its line starts in the record (or its message number); with `n`, unique in the session.
  */

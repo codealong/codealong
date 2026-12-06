@@ -189,7 +189,7 @@ pub struct Item {
 
 /// A conversation item as a window receives it (`calls::session_page`, `calls::session_newer`):
 /// the cross-device wire shape (`codealong_peer::api::Item`) plus the local-only fields
-/// (`shell`, `cwd`, `file`, `earlier`) that other devices ignore.
+/// (`shell`, `cwd`, `file`) that other devices ignore.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "TranscriptItem"))]
@@ -203,8 +203,6 @@ pub struct WireItem {
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub earlier: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -733,6 +731,13 @@ mod tests {
         let g = theirs.items[2].glance.as_ref().unwrap();
         assert_eq!((g.about, g.parts[0].session.as_ref().map(|n| n.key.as_str())), (crate::glance::About::Helper, Some("codex:codex:f")));
         assert_eq!(serde_json::to_value(&theirs).unwrap(), serde_json::to_value(&page).unwrap());
+        // What was said in the session a copy was copied from, which isn't the copy's to edit
+        // from or rewind to on any device.
+        let back = Item { earlier: true, cursor: EARLIER + 40, ..item("you", None, None) };
+        let page = Page { items: vec![back], before: None, after: 0 };
+        let theirs: codealong_peer::api::Page = serde_json::from_value(serde_json::to_value(&page).unwrap()).unwrap();
+        assert!(theirs.items[0].earlier);
+        assert_eq!(serde_json::to_value(&theirs).unwrap(), serde_json::to_value(&page).unwrap());
         // And where a turn was stopped, and who stopped it.
         let page = Page { items: vec![Item { text: "Stopped from Codealong (your phone)".into(), ..stopped(8) }], before: None, after: 0 };
         let theirs: codealong_peer::api::Page = serde_json::from_value(serde_json::to_value(&page).unwrap()).unwrap();
@@ -1159,7 +1164,7 @@ mod tests {
     }
 
     /// `WirePage` (returned by `calls::session_page` and `calls::session_newer`) preserves every
-    /// field serialized by `transcript::Page`, including local-only `shell`, `cwd`, `file` and `earlier`,
+    /// field serialized by `transcript::Page`, including local-only `shell`, `cwd` and `file`,
     /// while still reading pages from older peers that omit optional fields.
     #[test]
     fn wire_page_preserves_every_field_of_transcript_item() {
