@@ -598,6 +598,19 @@ impl Nudger {
     }
 }
 
+/// An approval the board saw without its review among what's new (one given before the nudge or
+/// the watch began, or the PR's `updatedAt` not moved yet): who approved it, as the detail's
+/// standing reviews say, whoever signs in to `gh` among them, since an approval is news whoever
+/// gave it; in the board's words where the detail wasn't read or lists none yet.
+fn approved_line(detail: Option<&PrDetail>) -> String {
+    let by: Vec<&str> = detail.map(|d| d.reviews.iter().filter(|r| r.state == "APPROVED").map(|r| r.author.as_str()).collect()).unwrap_or_default();
+    match by.as_slice() {
+        [] => "It was approved.".into(),
+        [one] => format!("{one} approved it."),
+        [rest @ .., last] => format!("{} and {last} approved it.", rest.join(", ")),
+    }
+}
+
 /// How much of what someone wrote goes in.
 const BODY_CHARS: usize = 600;
 
@@ -786,7 +799,7 @@ fn news_filtered(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Optio
         }
     }
     if why.approved && !approved_said && approval_told.is_none() && pr.state.is_open() {
-        items.push("It was approved.".into());
+        items.push(approved_line(detail));
         approval = true;
     }
     if why.changes && !changes_said {
@@ -924,7 +937,8 @@ fn message_news(job: &Job, detail: Option<Result<&PrDetail, &str>>, login: Optio
 /// `message_news`, with bot allowlisting and `prasks.rs` non-actionable comment filtering.
 fn message_news_filtered(job: &Job, detail: Option<Result<&PrDetail, &str>>, login: Option<&str>, allowed_bots: &[String], ignored_comments: &HashSet<String>) -> Result<Option<(String, bool)>, String> {
     let detail = match detail {
-        Some(Err(e)) if !job.last => return Err(format!("What's new on {} couldn't be read: {e}", job.pr.key)),
+        // Read only for who approved it, it isn't waited for: the approval goes without their names.
+        Some(Err(e)) if !job.last && job.why.since.is_some() => return Err(format!("What's new on {} couldn't be read: {e}", job.pr.key)),
         Some(Ok(d)) => Some(d),
         _ => None,
     };
@@ -1041,8 +1055,10 @@ fn send_all_with(
                 if job.why == Why::default() {
                     return Ok(None);
                 }
-                let detail = job.why.since.map(|since| details.entry((job.pr.key.clone(), since)).or_insert_with(|| read(&job.pr)).as_ref().map_err(String::as_str));
-                read_to = detail.and_then(|r| r.ok()).and_then(|d| d.reviews.iter().filter_map(|r| r.at).chain(d.comments.iter().filter_map(|c| c.at)).max());
+                // Read for what's new since, or only for who approved it (`approved_line`), where an
+                // approval is all there is to tell: then nothing in it is told but their names.
+                let detail = job.why.since.or(job.why.approved.then_some(job.pr.updated_at)).map(|since| details.entry((job.pr.key.clone(), since)).or_insert_with(|| read(&job.pr)).as_ref().map_err(String::as_str));
+                read_to = detail.filter(|_| job.why.since.is_some()).and_then(|r| r.ok()).and_then(|d| d.reviews.iter().filter_map(|r| r.at).chain(d.comments.iter().filter_map(|c| c.at)).max());
                 let (allowed_bots, ignored_comments) = filter_for(&job, detail.and_then(|r| r.ok()));
                 message_news_filtered(&job, detail, login.as_deref(), &allowed_bots, &ignored_comments).and_then(|news| match news {
                     Some((text, approval)) => match triage(&job, text) {
@@ -1747,6 +1763,35 @@ mod tests {
         }, |_, _, _| Ok(()), || at)
         .unwrap();
         went
+    }
+
+    /// An approval the board sees with nothing new to read (given before the watch or the nudge
+    /// began, or before the PR's `updatedAt` moved) says who gave it, whoever signs in to `gh`
+    /// among them; what the detail was read for that alone isn't taken as told.
+    #[test]
+    fn an_approval_with_nothing_new_says_who_gave_it() {
+        let open = pr("o/r#1", PrState::Open, &[A]);
+        let at = |state: PrState, updated_at: i64| board(vec![PrItem { state, updated_at, merge: Merge::Clean, ..open.clone() }], vec![live(A)]);
+        let review = |author: &str, state: &str| PrReview { author: author.into(), state: state.into(), at: Some(UPDATED - 50_000), mine: author == "me", bot: false };
+        let read = detail(vec![review("ken", "APPROVED")], vec![comment("c1", "ana", "One more thing.", UPDATED + 3_000, None, false)]);
+        let nudger = Mutex::new(Nudger::default());
+        sent_through(&nudger, at(PrState::Open, UPDATED), &read, NOW);
+        let went = sent_through(&nudger, at(PrState::Approved, UPDATED), &read, NOW);
+        assert!(went.len() == 1 && went[0].contains("- ken approved it.\n") && !went[0].contains("ana"), "{went:?}");
+        // Read for the approval alone, ana's comment is still news once the PR moves.
+        let went = sent_through(&nudger, at(PrState::Approved, UPDATED + 5_000), &read, NOW + 60_000);
+        assert!(went.len() == 1 && went[0].contains("- ana commented: “One more thing.”"), "{went:?}");
+
+        let approved = Job { pr: PrItem { state: PrState::Approved, ..open.clone() }, why: Why { approved: true, ..Why::default() }, session: A.into(), last: false, about: NudgeAbout::Everything, runs_about: NudgeAbout::Everything, stopped: false, user_merged: false, approval_told: None };
+        let said = |reviews: Vec<PrReview>| message(&approved, Some(Ok(&detail(reviews, vec![]))), Some("me")).unwrap().unwrap();
+        // Yours too, and a comment or a request for changes isn't an approval.
+        assert!(said(vec![review("ana", "APPROVED"), review("me", "APPROVED"), review("bo", "COMMENTED")]).contains("- ana and me approved it.\n"));
+        assert!(said(vec![review("ana", "APPROVED"), review("bo", "APPROVED"), review("me", "APPROVED"), review("cy", "CHANGES_REQUESTED")]).contains("- ana, bo and me approved it.\n"));
+        assert!(said(vec![]).contains("- It was approved.\n"), "none listed yet");
+        // Read only for the names, a read that fails isn't waited for.
+        let text = message(&approved, Some(Err("gh timed out after 30s")), Some("me")).unwrap().unwrap();
+        assert!(text.contains("- It was approved.\n"), "{text}");
+        assert_eq!(glance("On your PR #1 “Fix it” (https://github.com/o/r/pull/1):\n- ana and me approved it.\nReady to merge.").unwrap().words(), "ana and me approved it");
     }
 
     /// GitHub says a PR is approved and lists the review that approved it a board or two apart,

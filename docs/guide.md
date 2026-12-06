@@ -1627,7 +1627,8 @@ stands (ready to merge, its checks are still running), so it takes it from there
 told once, and again only if it comes back after it was resolved; one resolved before the
 message could go isn't told. So is an approval: GitHub says a PR is approved and lists the review
 that approved it a little apart, and whichever comes first is told, until changes are asked for
-or new commits take the approval back. An approval on a PR that has merged or closed by the time
+or new commits take the approval back. An approval says who gave it, you included, even one given
+before the nudge or watch began, when GitHub could be read for it. An approval on a PR that has merged or closed by the time
 it's told isn't news (what the reviewer wrote with it still is). The message never asks
 it to merge, an approval included: an open PR's ends "Not a go-ahead to merge.", and the agent
 merges only if you asked it to. A session whose news changes nothing for it ends its turn with
