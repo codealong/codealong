@@ -134,14 +134,16 @@ fn due<'a>(all: &'a [Dashboard], bots: &'a bots::File, asks: &Asks, now: i64) ->
 impl Due<'_> {
     /// The message that asks the bot, as Codealong's. The dashboard and its sections are named by
     /// their ids alone, which are letters, digits and dashes, so the commands it names run as
-    /// written whatever their writers called them.
+    /// written whatever their writers called them. Each section's `stale_after` is said as the limit
+    /// it's past, not as how often it's written: it's how long the section may go unwritten, and its
+    /// writer may well write it far more often.
     pub fn fired(&self, now: i64) -> Fired {
         let one = self.sections.len() == 1;
         let id = &self.d.id;
         let each: Vec<String> = self
             .sections
             .iter()
-            .map(|s| format!("`{}` (to be written every {}, last written {})", s.id, s.body.stale_after.as_deref().unwrap_or_default().trim(), crate::util::ago_words(s.written.at, now)))
+            .map(|s| format!("`{}` (last written {}, past its {} limit)", s.id, crate::util::ago_words(s.written.at, now), s.body.stale_after.as_deref().unwrap_or_default().trim()))
             .collect();
         let text = format!(
             "From Codealong: you keep the dashboard {id}, and {} {} out of date. Write {} again from where {} from: `codealong dashboard show {id}` shows {}, and `codealong dashboard put {id} <section>` writes one.",
@@ -340,7 +342,7 @@ mod tests {
         let f = &sent[0];
         assert_eq!(f.schedule, "b-1");
         assert!(f.codealong && !f.by_hand && !f.fresh, "Codealong's message, which a paused bot drops: {f:?}");
-        assert!(f.text.starts_with(&format!("From Codealong: you keep the dashboard {id}, and its section `scan` (to be written every 26h, last written yesterday) is out of date. Write it again")), "{}", f.text);
+        assert!(f.text.starts_with(&format!("From Codealong: you keep the dashboard {id}, and its section `scan` (last written yesterday, past its 26h limit) is out of date. Write it again")), "{}", f.text);
         assert!(f.text.contains(&format!("`codealong dashboard show {id}`")), "{}", f.text);
         assert_eq!(f.title, "Out of date on Security: Scan");
         assert_eq!(asked(&dir).asked, vec![Asked { dashboard: id.clone(), section: "scan".into(), written: T0, at: T0 + 27 * HOUR, bot: "b-1".into() }]);
@@ -364,7 +366,7 @@ mod tests {
         put(&dir, &id, "vulnerabilities", Some("26h"), T0);
         assert_eq!(look(&dir, T0 + 27 * HOUR), 1);
         let f = &fired(&dir)[0];
-        assert!(f.text.contains("its sections `headline` (to be written every 26h, last written yesterday), `vulnerabilities` (to be written every 26h, last written yesterday) are out of date. Write them again from where they come from"), "{}", f.text);
+        assert!(f.text.contains("its sections `headline` (last written yesterday, past its 26h limit), `vulnerabilities` (last written yesterday, past its 26h limit) are out of date. Write them again from where they come from"), "{}", f.text);
         assert_eq!(asked(&dir).asked.len(), 2);
     }
 
