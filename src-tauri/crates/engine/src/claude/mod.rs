@@ -276,6 +276,14 @@ impl crate::harness::Adapter for ClaudeCode {
         }
     }
 
+    fn copy_starts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<String> {
+        conversation::copy_starts(&record(self, ctx, s).ok()?)
+    }
+
+    fn before_copy(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, mark: &str) -> Option<u64> {
+        conversation::before_copy(&record(self, ctx, s).ok()?, mark)
+    }
+
     fn routes(&self, account: &crate::config::AccountCfg, s: &crate::model::Session) -> Vec<crate::send::Route> {
         let home = account.home_path();
         // One that isn't running has no registry entry or socket to read: it's resumed, or goes on
@@ -1816,6 +1824,89 @@ mod tests {
         assert!(t(&[r#"{"showClearContextOnPlanAccept":true}"#]));
         assert!(!t(&[r#"{"showClearContextOnPlanAccept":true}"#, r#"{"showClearContextOnPlanAccept":false}"#]));
         assert!(t(&[r#"{"showClearContextOnPlanAccept":false}"#, "not json", r#"{"showClearContextOnPlanAccept":true}"#]));
+    }
+
+    /// A copy Claude Code wrote from a compaction on (a background job resumed after the service
+    /// retired it, here twice over) reads on back, past its start, into what the sessions it was
+    /// copied from said before it: each a page further back, its places told apart from the
+    /// copy's (transcript.rs `EARLIER`), its messages marked as theirs, and the messages the
+    /// compaction kept, which both transcripts have, shown once.
+    #[test]
+    fn a_copy_from_a_compaction_reads_on_back_into_the_sessions_it_was_copied_from() {
+        use crate::transcript::{page_back, Page, EARLIER};
+        use std::borrow::Cow;
+        let home = crate::fixtures::scratch("copied-back");
+        let dir = home.join("projects").join("-x");
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = |kind: &str, uuid: &str, parent: Option<&str>, rest: Value| {
+            let mut v = serde_json::json!({ "type": kind, "uuid": uuid, "parentUuid": parent, "timestamp": "2026-12-05T19:44:00Z" });
+            v.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+            v.to_string()
+        };
+        let title = || r#"{"type":"custom-title","customTitle":"Security","sessionId":"s"}"#.to_string();
+        let prompt = |uuid: &str, parent: Option<&str>, text: &str| line("user", uuid, parent, serde_json::json!({ "origin": { "kind": "human" }, "message": { "role": "user", "content": text } }));
+        let reply = |uuid: &str, parent: &str, text: &str| line("assistant", uuid, Some(parent), serde_json::json!({ "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] } }));
+        let call = |uuid: &str, parent: &str| line("assistant", uuid, Some(parent), serde_json::json!({ "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "gh api alerts" } }] } }));
+        let result = |uuid: &str, parent: &str| line("user", uuid, Some(parent), serde_json::json!({ "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "2 alerts" }] } }));
+        let boundary = |uuid: &str, kept: Option<(&str, &str)>| {
+            let mut meta = serde_json::json!({ "trigger": "auto", "preTokens": 369303, "postTokens": 18849 });
+            if let Some((head, tail)) = kept {
+                meta["preservedSegment"] = serde_json::json!({ "headUuid": head, "anchorUuid": "s1", "tailUuid": tail });
+            }
+            line("system", uuid, None, serde_json::json!({ "subtype": "compact_boundary", "compactMetadata": meta }))
+        };
+        let summary = |uuid: &str, parent: &str| line("user", uuid, Some(parent), serde_json::json!({ "isCompactSummary": true, "message": { "role": "user", "content": "This session is being continued from a previous conversation." } }));
+        // The original keeps the messages its compaction kept whole ahead of the boundary, and its
+        // copy has them after the summary.
+        let original = [title(), prompt("p1", None, "Check the guard"), reply("a1", "p1", "The guard holds."), prompt("p2", Some("a1"), "Now the alerts"), call("a2", "p2"), result("r2", "a2"), title(), boundary("c1", Some(("a2", "r2"))), summary("s1", "c1"), reply("a3", "s1", "Two alerts, both handled.")];
+        let copy = [title(), boundary("c1", Some(("a2", "r2"))), summary("s1", "c1"), call("a2", "s1"), result("r2", "a2"), reply("a3", "r2", "Two alerts, both handled."), prompt("p3", Some("a3"), "Anything new?"), reply("a4", "p3", "Nothing new."), boundary("c2", None), summary("s2", "c2"), reply("a5", "s2", "Still nothing.")];
+        let again = [title(), boundary("c2", None), summary("s2", "c2"), reply("a5", "s2", "Still nothing."), prompt("p4", Some("a5"), "And now?"), reply("a6", "p4", "One new alert.")];
+        for (id, lines) in [("o1", &original[..]), ("k1", &copy[..]), ("k2", &again[..])] {
+            std::fs::write(dir.join(format!("{id}.jsonl")), lines.join("\n") + "\n").unwrap();
+        }
+        let at = |lines: &[String], n: usize| lines[..n].iter().map(|l| l.len() as u64 + 1).sum::<u64>();
+
+        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let from = |key: &str| Some(SessionOrigin { key: format!("claude:claude:{key}"), how: OriginHow::Fork });
+        let sessions = [("o1", None), ("k1", from("o1")), ("k2", from("k1"))].map(|(id, origin)| Session { cwd: "/x".into(), origin, ..Session::new(Harness::Claude, "claude", id) });
+        let find = |key: &str| sessions.iter().find(|s| s.key == key).map(|s| (s, Cow::Borrowed(&account))).ok_or_else(|| anyhow::anyhow!("That session isn't on the board any more."));
+        let copied = |s: &Session| s.origin.as_ref().filter(|o| o.how == OriginHow::Fork).map(|o| o.key.clone());
+        let page = |before: Option<u64>| page_back(&find, &copied, "claude:claude:k2", before, 50).unwrap();
+        let said = |p: &Page| p.items.iter().map(|i| (i.kind, i.text.clone(), i.earlier)).collect::<Vec<_>>();
+
+        // Its own, from the compaction it was copied at, and on back in the copy before it.
+        let newest = page(None);
+        assert_eq!(said(&newest), [("note", "The conversation was compacted here".to_string(), false), ("agent", "Still nothing.".into(), false), ("you", "And now?".into(), false), ("agent", "One new alert.".into(), false)]);
+        assert_eq!(newest.before, Some(EARLIER + at(&copy, 8)), "back from that compaction's boundary, which kept nothing whole");
+        // That copy's, to the messages its compaction kept, and on back in the original.
+        let back = page(newest.before);
+        let kinds: Vec<&str> = back.items.iter().map(|i| i.kind).collect();
+        assert_eq!(kinds, ["note", "tool", "result", "agent", "you", "agent"]);
+        assert!(back.items.iter().all(|i| i.earlier && i.cursor >= EARLIER && i.cursor < 2 * EARLIER), "{:?}", back.items);
+        assert_eq!(back.items[3].cursor, EARLIER + at(&copy, 5));
+        assert_eq!(back.before, Some(2 * EARLIER + at(&original, 4)), "back from the first message the compaction kept");
+        // The original's, up to those messages, which the copy has: the call shows once.
+        let first = page(back.before);
+        assert_eq!(said(&first), [("you", "Check the guard".to_string(), true), ("agent", "The guard holds.".into(), true), ("you", "Now the alerts".into(), true)]);
+        assert_eq!(first.items[0].cursor, 2 * EARLIER + at(&original, 1));
+        assert_eq!(first.before, None, "the original holds its conversation from the start");
+        // A job that hasn't written its own record yet shows the one it continues, whole.
+        let mut waiting = sessions.clone();
+        waiting[2].continues = Some("k1".into());
+        let find_waiting = |key: &str| waiting.iter().find(|s| s.key == key).map(|s| (s, Cow::Borrowed(&account))).ok_or_else(|| anyhow::anyhow!("That session isn't on the board any more."));
+        let whole = page_back(&find_waiting, &copied, "claude:claude:k2", None, 50).unwrap();
+        assert_eq!((whole.items.len(), whole.before), (8, None), "{:?}", whole.items);
+
+        // Where a copy starts: a compaction's boundary first, not a prompt; for one the Agent SDK
+        // wrote, the line its own was copied from.
+        let starts = |id: &str| conversation::copy_starts(&dir.join(format!("{id}.jsonl")));
+        assert_eq!((starts("o1"), starts("k1").as_deref(), starts("k2").as_deref()), (None, Some("c1"), Some("c2")));
+        let sdk = line("system", "n1", None, serde_json::json!({ "subtype": "compact_boundary", "forkedFrom": { "sessionId": "k1", "messageUuid": "c2" } }));
+        std::fs::write(dir.join("f1.jsonl"), format!("{}\n{sdk}\n", title())).unwrap();
+        assert_eq!(starts("f1").as_deref(), Some("c2"));
+        // A mark the original doesn't have leaves nothing to read back.
+        assert_eq!(conversation::before_copy(&dir.join("o1.jsonl"), "c9"), None);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

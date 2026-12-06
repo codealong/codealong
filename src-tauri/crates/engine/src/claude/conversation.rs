@@ -363,6 +363,67 @@ pub(super) fn idle_since(home: &Path, s: &crate::model::Session) -> Option<i64> 
     reg.status_updated_at
 }
 
+/* ---- Where a copy starts ---- */
+
+/// How far into a transcript its first conversation line is looked for: ahead of it are only a
+/// few short lines of titles and modes.
+const HEAD_SCAN: u64 = 256 * 1024;
+
+/// Where a copy's transcript starts, when it holds only part of its original's conversation
+/// (`Adapter::copy_starts`). Claude Code writes a copy (`--fork-session`, a background job
+/// resumed after the service retired it, a move to another account) from the conversation's
+/// last compaction on, so the copy of one its original had compacted starts with that
+/// compaction's boundary: the original's own line, its uuid and all, ahead of every other line
+/// of the conversation. That uuid, which `before_copy` finds in the original's transcript; for a
+/// copy the Agent SDK wrote with lines of its own, the line it was copied from
+/// (`forkedFrom.messageUuid`). None for a transcript that starts where its conversation did.
+pub fn copy_starts(path: &Path) -> Option<String> {
+    use std::io::{BufRead, Read};
+    let head = std::io::BufReader::new(std::fs::File::open(path).ok()?.take(HEAD_SCAN));
+    // A line cut off where the read ends doesn't parse, and says nothing.
+    let first = head.lines().map_while(Result::ok).filter(|l| l.contains("\"parentUuid\"")).find_map(|l| serde_json::from_str::<Value>(&l).ok().filter(|v| v.get("parentUuid").is_some()))?;
+    let boundary = first.get("subtype").and_then(Value::as_str) == Some("compact_boundary") && first.get("parentUuid").is_some_and(Value::is_null);
+    if !boundary {
+        return None;
+    }
+    first.pointer("/forkedFrom/messageUuid").or_else(|| first.get("uuid")).and_then(Value::as_str).map(String::from)
+}
+
+/// Where the conversation a copy of this transcript starts with begins in it (`copy_starts`'
+/// `mark`, a compaction's boundary): at the first of the messages that compaction kept whole
+/// (`compactMetadata.preservedSegment.headUuid`), which this transcript has just ahead of the
+/// boundary and the copy just after the compaction's summary, else at the boundary. So what's
+/// before it is what the copy leaves out, and nothing shows twice. Read back from the end, where
+/// the last compaction is. None when the mark isn't here.
+pub fn before_copy(path: &Path, mark: &str) -> Option<u64> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    // Whole lines only, so where each starts is counted back from where it ends.
+    let end = crate::util::whole_end(&mut f, 0, len).ok()?;
+    // A line by its uuid: what it says, and the line itself when that's it.
+    let needle = |id: &str| (id.to_string(), format!("\"uuid\":\"{id}\""));
+    let line_is = |line: &str, (id, says): &(String, String)| line.contains(says.as_str()).then(|| serde_json::from_str::<Value>(line).ok()).flatten().filter(|v| v.get("uuid").and_then(Value::as_str) == Some(id.as_str()));
+    let boundary = needle(mark);
+    let (mut start, mut found) = (end, None);
+    // Once the boundary is found, the first of the messages it kept, if it says.
+    let mut kept: Option<(String, String)> = None;
+    scan_lines_back(path, 0, end, |line| {
+        start -= line.len() as u64 + 1;
+        if let Some(head) = &kept {
+            if line_is(line, head).is_some() {
+                found = Some(start);
+                return true;
+            }
+            return false;
+        }
+        let Some(v) = line_is(line, &boundary) else { return false };
+        found = Some(start);
+        kept = v.pointer("/compactMetadata/preservedSegment/headUuid").and_then(Value::as_str).map(needle);
+        kept.is_none()
+    });
+    found
+}
+
 /* ---- Where a fork from before a prompt ends ---- */
 
 /// The longest prompt line read: one with pasted images runs to megabytes.

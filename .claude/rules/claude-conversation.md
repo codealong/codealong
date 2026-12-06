@@ -81,6 +81,21 @@ before changing how a conversation reads (`claude/conversation.rs`) or what's ke
   read with `tmux capture-pane -e`), so a terminal that opens hyperlinks hands a click on them
   to macOS, which opens Codealong's with Codealong (`front.rs` `open_links`). Not read: what
   Codex's and the other harnesses' terminals draw, and a click in a real terminal.
+- A copy of a conversation its original had compacted, and where its panel reads on back into the
+  original: `claude/conversation.rs` (`copy_starts`, `before_copy`), `transcript.rs` (`EARLIER`).
+  Seen on a bot's background job that the service retired after an hour idle and Codealong's next
+  message took up again (`--resume <id> --bg` made a new job, the roster's `dispatch.launch`
+  `{mode: "resume", fork: true}`; 2.1.337, 2026-12-05). After its titles and modes, the copy
+  starts with the original's `compact_boundary` line as it was, uuid and all (`parentUuid` null,
+  `logicalParentUuid` the original's last chain line before it), then the original's
+  attachments and summary (`isCompactSummary`), then the messages the compaction kept whole,
+  relinked after the summary, then the turns since. The original has those kept messages just
+  ahead of its boundary, followed by a run of re-stamped titles and modes, and no copy of them
+  after it. The boundary's `compactMetadata` names them: `preservedSegment` `{headUuid,
+  anchorUuid` (the summary)`, tailUuid}` and `preservedMessages` `{anchorUuid, uuids, allUuids}`.
+  It also has `trigger`, `preTokens`, `postTokens`, `cumulativeDroppedTokens`, `durationMs`,
+  `preCompactOrganizations` and `preCompactOrganizationsCoverStart`, which aren't read. A copy
+  of a conversation that was never compacted holds all of it, the original's first prompt first.
 
 ## Elsewhere
 

@@ -100,6 +100,20 @@ pub trait Adapter: Sync {
         bail!("Codealong can't read {} conversations yet.", self.harness().word())
     }
 
+    /// Where the session's record starts, when it's a copy that holds only part of the
+    /// conversation of the session it was copied from (`Session::origin`): a mark that session's
+    /// adapter finds in its own record (`before_copy`), so its panel reads on back there
+    /// (transcript.rs `EARLIER`). None for a record that holds its conversation from the start.
+    fn copy_starts(&self, _ctx: &Ctx, _session: &Session) -> Option<String> {
+        None
+    }
+
+    /// Where in the session's record the conversation that a copy of it starts with begins
+    /// (`copy_starts`' `mark`): what comes before it is what the copy leaves out.
+    fn before_copy(&self, _ctx: &Ctx, _session: &Session, _mark: &str) -> Option<u64> {
+        None
+    }
+
     /// What the session said and did after `after`.
     fn conversation_after(&self, _ctx: &Ctx, _session: &Session, _after: u64) -> Result<Page> {
         bail!("Codealong can't read {} conversations yet.", self.harness().word())

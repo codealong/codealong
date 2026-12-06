@@ -7250,7 +7250,7 @@ stale?: string | null, };
 
 export type TrainingState = "on" | "off" | "unset" | "unknown";
 
-export type TranscriptItem = { shell?: boolean, cwd?: string | null, file?: string | null, at: number, 
+export type TranscriptItem = { shell?: boolean, cwd?: string | null, file?: string | null, earlier?: boolean, at: number, 
 /**
  * `you`, `agent`, `tool` (a call, with its output when the record has it there), `result`
  * (a call's output, by `id`), `codealong` (what Codealong sent by itself), `peer` (another

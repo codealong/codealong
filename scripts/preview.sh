@@ -133,6 +133,9 @@
 # newest page, from --snapshot --transcript) and what it waits on you to allow (--pending);
 # other sessions show their title and excerpt there. PREVIEW_BEFORE=<cursor> shows the page
 # before that place in its record (a byte offset at a line's start) in place of the newest.
+# PREVIEW_PAGES=<n> snapshots the n pages before that one too, for scrolling up to (a copy's
+# reading on back into the session it was copied from, transcript.rs `EARLIER`); without it the
+# pages before the first are empty.
 # The pictures, films and recordings its calls sent you show from where they are on this Mac.
 # PREVIEW_TOKENS=<file> answers the Analytics window with the token report in it (`codealong --snapshot
 # --tokens [days] > file` prints this Mac's); without one it gets a report made up from the board.
@@ -338,11 +341,19 @@ fixture resets "${PREVIEW_RESETS:-}"
 fixture mcp "${PREVIEW_MCP:-}"
 fixture skills "${PREVIEW_SKILLS:-}"
 fixture tokens "${PREVIEW_TOKENS:-}"
-rm -f "$dir/transcript.json" "$dir/transcript-key.json" "$dir/pending.json"
+rm -f "$dir/transcript.json" "$dir/transcript-key.json" "$dir/pending.json" "$dir"/transcript-before-*.json
 if [ -n "${PREVIEW_TRANSCRIPT:-}" ]; then
   "$bin" "${snap[@]}" "${mode}transcript" "$PREVIEW_TRANSCRIPT" ${PREVIEW_BEFORE:+--before "$PREVIEW_BEFORE"} >"$dir/transcript.json" 2>/dev/null
   "$bin" "${snap[@]}" "${mode}pending" "$PREVIEW_TRANSCRIPT" >"$dir/pending.json" 2>/dev/null
   echo "{\"key\": \"$PREVIEW_TRANSCRIPT\"}" >"$dir/transcript-key.json"
+  # The pages before it, each named by the place it was read before, as the stub asks for them.
+  ends() { python3 -c 'import json, sys; b = json.load(open(sys.argv[1])).get("before"); print("" if b is None else b)' "$1" 2>/dev/null; }
+  at=$(ends "$dir/transcript.json")
+  for _ in $(seq 1 "${PREVIEW_PAGES:-0}"); do
+    [ -n "$at" ] || break
+    "$bin" "${snap[@]}" "${mode}transcript" "$PREVIEW_TRANSCRIPT" --before "$at" >"$dir/transcript-before-$at.json" 2>/dev/null
+    at=$(ends "$dir/transcript-before-$at.json")
+  done
 fi
 # The files its calls sent you, which the page loads from ./files as the app loads them from
 # where they are (api.ts `sentFileUrl`): linked there by their full paths, not copied, as a film

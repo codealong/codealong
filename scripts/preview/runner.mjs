@@ -322,6 +322,43 @@ export function createPreviewHandler({ dir, repo, fixture, bin, runs }) {
     return promise;
   };
 
+  // PREVIEW_PAGES: the pages before the first, read as the page asks for them (fake-tauri.js asks
+  // for `transcript-before-<cursor>.json`), as many back as it says, as preview.sh snapshots them.
+  const pageCache = new Map();
+  const pageBefore = (key, at) => {
+    const cacheKey = `${key}\0${at}`;
+    if (!pageCache.has(cacheKey)) {
+      const snap = fixture ? ['--snapshot', '--fixture'] : ['--snapshot'];
+      const mode = fixture ? '' : '--';
+      const read = execFileAsync(bin, [...snap, `${mode}transcript`, key, '--before', String(at)], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 }).then(
+        (res) => res.stdout,
+        () => null,
+      );
+      pageCache.set(cacheKey, read);
+    }
+    return pageCache.get(cacheKey);
+  };
+  const endsAt = (page) => {
+    try {
+      return JSON.parse(page.toString('utf8')).before ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const getEarlier = async (vars, at) => {
+    const pages = Number(vars.PREVIEW_PAGES || 0);
+    const tr = await getTranscript(vars);
+    if (!tr || !(pages > 0)) return null;
+    let before = endsAt(tr.transcript);
+    for (let i = 0; i < pages && before != null; i++) {
+      const page = await pageBefore(vars.PREVIEW_TRANSCRIPT, before);
+      if (!page) return null;
+      if (String(before) === at) return page;
+      before = endsAt(page);
+    }
+    return null;
+  };
+
   const defaultImages = fixture ? null : join(homedir(), 'Library/Application Support/Codealong/images');
 
   const resolveRunPath = async (runEntry, rawRelPath) => {
@@ -355,6 +392,12 @@ export function createPreviewHandler({ dir, repo, fixture, bin, runs }) {
       if (relPath === 'transcript.json') return { body: tr.transcript, type: MIME['.json'] };
       if (relPath === 'pending.json') return { body: tr.pending, type: MIME['.json'] };
       return { body: tr.keyJson, type: MIME['.json'] };
+    }
+
+    const earlier = /^transcript-before-(\d+)\.json$/.exec(relPath);
+    if (earlier) {
+      const body = await getEarlier(vars, earlier[1]);
+      return body ? { body, type: MIME['.json'] } : null;
     }
 
     if (relPath.startsWith('files/')) {

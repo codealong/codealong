@@ -57,6 +57,12 @@
 // so when the first page doesn't start with a prompt, the pages before it are read (and kept for
 // scrolling up) until one does: it's pinned from the start.
 //
+// A copy that holds only part of its conversation (Claude Code writes one from the last
+// compaction on: a background job resumed, a fork, a move) reads on back, past the compaction it
+// starts at, into the session it was copied from (transcript.rs `EARLIER`), as one record: what
+// was said before the copy stays in view. What's done to a message by its place in this
+// session's record, Edit from here and Rewind, isn't offered on what's read there (`earlier`).
+//
 // ⌘F finds words in it as in the rest of the window (WindowFind.tsx, ThreadFind.tsx): what
 // `FIND_IN` names is what's searched, the whole conversation's pages read for it, and a run of
 // calls opens to show the ones it finds.
@@ -136,13 +142,14 @@ export function heads(last: Speaker, kind: 'you' | 'agent' | 'codealong' | 'peer
 
 /** Your prompts Edit from here can go back to (`SessionThreadProps.onEdit`), by key: ones you
  *  wrote, not commands you ran nor prompts the session took back, with something of the agent's
- *  before them, which there may be above a page that doesn't begin at the session's start. */
+ *  before them, which there may be above a page that doesn't begin at the session's start. Not
+ *  one said in a session this one was copied from (`earlier`), whose place is in that one's record. */
 export function editablePrompts(items: TranscriptItem[], fromStart: boolean): Set<string> {
   const out = new Set<string>();
   let answered = !fromStart;
   for (const it of items) {
     if (it.kind === 'agent' || it.kind === 'tool') answered = true;
-    else if (it.kind === 'you' && answered && !it.withdrawn && it.input == null && it.text.trim()) out.add(keyOf(it));
+    else if (it.kind === 'you' && answered && !it.earlier && !it.withdrawn && it.input == null && it.text.trim()) out.add(keyOf(it));
   }
   return out;
 }
@@ -872,7 +879,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     if (r.kind === 'turn') return <TurnFoldView key={r.id} row={r} renderRow={renderRow} />;
     if (r.kind === 'tools') return <ToolRun key={keyOf(r.calls[0].item)} calls={r.calls} stateOf={stateOf} inBox={inBox} compact={compactTools} onOpen={askHere} />;
     if (r.kind === 'answers') {
-      const rewind = onRewind && r.questions.length > 0 ? () => onRewind(r.result, r.questions) : undefined;
+      const rewind = onRewind && r.questions.length > 0 && !r.result.earlier ? () => onRewind(r.result, r.questions) : undefined;
       const head = headings.headed.get(keyOf(r.result));
       const foot = headings.footed.get(keyOf(r.result));
       return <Said key={keyOf(r.result)} item={r.result} asked={r.questions} now={foot === undefined ? 0 : now} who="You" head={head} foot={foot} onMenu={onMenu} onEdit={rewind} />;
@@ -893,7 +900,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     if (heard) return <Told key={keyOf(it)} told={heard} />;
     if (undrawn(it)) return null;
     const shown = told.size > 0 && it.kind === 'agent' ? { ...it, text: asCue(it.text) } : it;
-    const again = it.withdrawn && answeredBelow ? () => putBack(s.key, keyOf(it), it.text, true) : undefined;
+    const again = it.withdrawn && answeredBelow && !it.earlier ? () => putBack(s.key, keyOf(it), it.text, true) : undefined;
     // What Codealong or another session sent says who sent it. Yours and the agent's
     // say nothing: your bubble says it's yours, and the header names its account.
     const label = it.kind === 'codealong' ? 'Codealong' : it.kind === 'peer' ? peerLabel(it) : undefined;
