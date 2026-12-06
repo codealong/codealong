@@ -5498,9 +5498,12 @@ Nor again within two minutes of resuming it for another message, while the board
 stopped: the sender is told to send it again once it runs. In the conversation, the message shows
 as the sending session's.
 
-An agent's message asks the session to reply only to a question or a decision, not to acknowledge
-it, and `codealong session send --fyi` sends news that needs no reply: the session is told not to
-answer unless something is blocked. Two sessions that aren't a helper and its session, and keep
+An agent's message starts with one bracketed line naming the session it's from and the command that
+answers it (`[Codealong · message from “Review the parser” (Claude Code on claude2), not your user ·
+answer only what it asks: …]`), so the session replies only to a question or a decision, not to
+acknowledge it, and `codealong session send --fyi` sends news that needs no reply: its line says
+`FYI from` and not to answer unless something is blocked. The rest (naming that session to you as a
+link, no courtesy replies) is the codealong skill's to say, once. Two sessions that aren't a helper and its session, and keep
 messaging each other (four messages or more in two hours, changing direction at least twice), are
 warned as they send, the sender's answer asking it to keep one owner per branch, PR or deliverable;
 their chips say so too (*The session panel*), and so does `codealong changes`.
