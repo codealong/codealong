@@ -1047,18 +1047,21 @@ mod tests {
         // A runs file that can't be written stops a watch changing hands before it does, so what
         // the bot that had it watched is noted once it goes (here, a session from before notes).
         crate::schedules::change_runs_in(&dir, |r| r.of.get_mut(&theirs.id).unwrap().watched.clear()).unwrap();
+        let third = save("Third");
         let lock = dir.join("schedule-runs.json.lock");
         let _ = std::fs::remove_file(&lock);
         std::fs::create_dir(&lock).unwrap();
         assert!(ask("Docs", &mine.id).is_err());
         let docs_of = || crate::schedules::load_in(&dir).unwrap().schedules.iter().find(|s| s.name == "Watch over Docs").map(|s| s.run.bot.clone());
         assert_eq!(docs_of(), Some(theirs.id.clone()), "the watch stays where it was");
+        // A first watch, over a project nobody watches, isn't saved either.
+        assert!(ask("Web", &third.id).is_err());
+        assert!(!crate::schedules::load_in(&dir).unwrap().schedules.iter().any(|s| s.name == "Watch over Web"), "no watch over Web");
         std::fs::remove_dir(&lock).unwrap();
         ask("Docs", &mine.id).unwrap();
         assert_eq!(docs_of(), Some(mine.id.clone()));
         assert_eq!(track(&theirs.id).watched, vec![Some("Docs".to_string())], "noted on the one it left");
         // Schedules that can't be written stop it too, with nothing noted on the bot it'd go to.
-        let third = save("Third");
         let lock = dir.join("schedules.json.lock");
         let _ = std::fs::remove_file(&lock);
         std::fs::create_dir(&lock).unwrap();
