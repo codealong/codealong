@@ -293,7 +293,8 @@ fn byline_with_origins(board: &Board, origins: Option<&crate::origins::Store>, f
     let orig_author = board.session(key).map(|(_, s)| s);
     let reply_author = board.session(&reply_key).map(|(_, s)| s);
     let who = match orig_author {
-        Some(s) => format!("{} ({} on {})", quoted(&s.title), s.harness.word(), s.account),
+        // On one line, whatever lines its title has (Codex takes a thread's name as written).
+        Some(s) => format!("{} ({} on {})", quoted(&s.title.split_whitespace().collect::<Vec<_>>().join(" ")), s.harness.word(), s.account),
         None => "another session".into(),
     };
     // The answer's command comes last: `sender_key_of` reads the key from the last `codealong
@@ -2908,6 +2909,12 @@ mod tests {
         assert_eq!((from_an_agent(before), sender_of(before), sender_key_of(before), is_fyi(before)), (Some("Merged #12."), Some("Review the parser"), Some("claude:claude2:me"), true));
         // Never taken for Codealong's own message, whose line it opens as.
         assert_eq!(from_codealong(&format!("{}\n\nHi", fyi.intro)), None);
+        // A title with lines of its own stays on the byline's one line (review of #603).
+        let mut lined = session(Harness::Codex, Surface::Cli, Status::Working, true, Some(8));
+        lined.key = "codex:codex:lined".into();
+        lined.title = "Parser\n\nfollow-up".into();
+        let text = format!("{}\n\nHi", byline(&board_with(lined), Some("codex:codex:lined"), false).intro);
+        assert_eq!((sender_key_of(&text), without_byline(&text), sender_of(&text)), (Some("codex:codex:lined"), "Hi", Some("Parser follow-up")));
         // The text starts with the byline, whichever way it goes; yours goes as it is.
         let agent = Sender::Agent(Some("claude:claude2:me".into()));
         let msg = Message::new(&board, &Config::default(), "  Which test fails?\n", &agent, false);
