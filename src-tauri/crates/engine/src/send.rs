@@ -282,12 +282,10 @@ fn byline(board: &Board, from: Option<&str>, fyi: bool) -> Byline {
 }
 
 fn byline_with_origins(board: &Board, origins: Option<&crate::origins::Store>, from: Option<&str>, fyi: bool) -> Byline {
+    let opens = if fyi { FYI_FROM } else { FROM_AN_AGENT };
     let Some(key) = from else {
-        let tail = if fyi { format!(" {FYI_SAYS}.") } else { " Reply only if it asks a question or needs a decision; don't send acknowledgements.".to_string() };
-        return Byline {
-            intro: format!("This message was sent with `codealong session send`{} from a command line that isn't a session Codealong knows, so it may be an agent's rather than your user's.{tail}", if fyi { " (--fyi)" } else { "" }),
-            name: "codealong".into(),
-        };
+        let tail = if fyi { "; no reply unless blocked" } else { "" };
+        return Byline { intro: format!("{opens}a command line, not a session Codealong knows: maybe an agent's, not your user's{tail}]"), name: "codealong".into() };
     };
     let reply_key = origins.map(|o| o.follow_move(key, |k| board.session(k).is_some())).unwrap_or_else(|| key.to_string());
     // Keep attribution strictly on the original sender record (or bare original key when archived
@@ -295,29 +293,26 @@ fn byline_with_origins(board: &Board, origins: Option<&crate::origins::Store>, f
     let orig_author = board.session(key).map(|(_, s)| s);
     let reply_author = board.session(&reply_key).map(|(_, s)| s);
     let who = match orig_author {
-        Some(s) => format!("{} ({} on {}, session {key})", quoted(&s.title), s.harness.word(), s.account),
-        None => format!("session {key}"),
+        Some(s) => format!("{} ({} on {})", quoted(&s.title), s.harness.word(), s.account),
+        None => "another session".into(),
     };
     // The answer's command comes last: `sender_key_of` reads the key from the last `codealong
-    // session send` in the line, and a title, which `who` and the link both have, can name one.
-    let link = session_link(reply_author.or(orig_author).map(|s| s.title.as_str()), &reply_key);
-    let intro = if fyi {
-        format!("This message is from another agent, {who}, sent with `codealong session send --fyi`; it isn't from your user. Name that session to your user as `{link}`. {FYI_SAYS} (if blocked, run `codealong session send {reply_key} \"<your answer>\"`).")
-    } else {
-        format!("This message is from another agent, {who}, sent with `codealong session send`; it isn't from your user. Name that session to your user as `{link}`. Reply only if it asks a question or needs a decision; don't send acknowledgements. To answer it, run `codealong session send {reply_key} \"<your answer>\"`.")
-    };
+    // session send` in the line, and a title can name one. It's the only place the key is: the
+    // skill says to name the session to your user as a link with it (*Naming a session*).
+    let answer = if fyi { "no reply unless blocked" } else { "answer only what it asks" };
+    let intro = format!("{opens}{who}, not your user · {answer}: `codealong session send {reply_key} \"<answer>\"`]");
     Byline { intro, name: orig_author.or(reply_author).map(|s| s.title.clone()).unwrap_or_else(|| key.to_string()) }
 }
 
-/// What an agent's byline says of a message sent with `--fyi`: it waits on no answer. `is_fyi`
-/// reads it back.
+/// What an agent's byline said of a message sent with `--fyi` before 2026-12-05 (`FYI_FROM` now):
+/// it waits on no answer. `is_fyi` reads it back.
 const FYI_SAYS: &str = "This is an FYI; do not reply unless something is blocked";
 
 /// Whether an agent's message was sent as an FYI (`--fyi`), as its byline says: a window marks it
 /// as one that waits on no answer.
 pub fn is_fyi(text: &str) -> bool {
     let intro = past_resumed(text).split("\n\n").next().unwrap_or_default();
-    AGENT_BYLINES[..2].iter().any(|s| intro.starts_with(s)) && intro.contains(FYI_SAYS)
+    intro.starts_with(FYI_FROM) || (BYLINES_BEFORE[..2].iter().any(|s| intro.starts_with(s)) && intro.contains(FYI_SAYS))
 }
 
 /// Says of a message its session holds (`Session::queued`) whether it's another session's, and
@@ -337,35 +332,48 @@ pub fn mark_queued(m: &mut crate::model::QueuedMessage) {
     m.fyi = is_fyi(&m.text);
 }
 
-/// A link to a session as the codealong skill has an agent name one to its user, which Codealong
-/// draws as the session (`[its title](codealong://session/<key>)`, src/codealongLinks.ts). A
-/// session the board has no title for, or a title with a bracket that would end the link's words
-/// early or a `|` that would end a table's cell, gets the bare link, which Codealong reads as the
-/// session's title.
-fn session_link(title: Option<&str>, key: &str) -> String {
-    let url = format!("{}://session/{key}", crate::build_info::LINK_SCHEME);
-    match title.map(str::trim) {
-        Some(t) if !t.is_empty() && !t.contains(['[', ']', '|']) => format!("[{t}]({url})"),
-        _ => url,
-    }
-}
-
 /// How a Mac before 2026-10-14 began its note of another session's message, which another
 /// device may still send (changes.rs `texts`, and the windows' ahead.ts `inRecord`), and which a
 /// device from before still gets (peerfeed.rs `peer_items_as_notes`); a Mac since sends the
 /// message whole, as a `peer` item.
 pub const FROM_ANOTHER_SESSION: &str = "From another session";
 
+/// How an agent's message begins (`byline`): a bracketed line, as Codealong's own begin
+/// (glance.rs `header`), saying whose it is and the command that answers it. What to do with one
+/// (answer only a question or a decision, no acknowledgements, name its session to your user as a
+/// link) is the skill's to say once, not each message's (2026-12-05).
+const FROM_AN_AGENT: &str = "[Codealong · message from ";
+const FYI_FROM: &str = "[Codealong · FYI from ";
+
 /// How a message from a session's side conversation begins (`Sender::Side`): what it is, that
 /// the copy wrote it, and that an answer goes in the session's reply, there being no session to
 /// send one to.
-const FROM_ITS_SIDE: &str = "This message is from your side conversation: a copy of this conversation that your user asked questions on the side in Codealong, which you never saw. It's told to tell you something only when your user asks it to there, and it wrote these words, so they aren't your user's own. Anything you'd say about it goes in your reply here, where your user reads it.";
+const FROM_ITS_SIDE: &str = "[Codealong · from your side conversation";
+const SIDE_SAYS: &str = ": a copy of this conversation your user asked questions in, which wrote these words when they asked it to tell you; not your user's own · reply here]";
+
+/// How those began before 2026-12-05, which records keep: an agent's from a session, one from a
+/// command line, and a side conversation's (each read as the line now is).
+const BYLINES_BEFORE: [&str; 3] = ["This message is from another agent, ", "This message was sent with `codealong session send`", "This message is from your side conversation: "];
 
 /// The name a side conversation's message goes by (`Sender::Side`).
 const SIDE_NAME: &str = "Side conversation";
 
-/// How an agent's message begins, for each way `byline` words it, and a side conversation's.
-const AGENT_BYLINES: [&str; 3] = ["This message is from another agent, ", "This message was sent with `codealong session send`", "This message is from your side conversation: "];
+/// How an agent's message begins, for each way `byline` words it now and did before, and a side
+/// conversation's.
+const AGENT_BYLINES: [&str; 6] = [FROM_AN_AGENT, FYI_FROM, FROM_ITS_SIDE, BYLINES_BEFORE[0], BYLINES_BEFORE[1], BYLINES_BEFORE[2]];
+
+/// The rest of an agent's byline past where it begins, for one from a session (`byline` with a
+/// key), as worded now or before.
+fn past_agent_opening(text: &str) -> Option<&str> {
+    let t = past_resumed(text);
+    [FROM_AN_AGENT, FYI_FROM, BYLINES_BEFORE[0]].iter().find_map(|p| t.strip_prefix(p))
+}
+
+/// Whether a message is a side conversation's (`Sender::Side`), as worded now or before.
+fn from_its_side(text: &str) -> bool {
+    let t = past_resumed(text);
+    t.starts_with(FROM_ITS_SIDE) || t.starts_with(BYLINES_BEFORE[2])
+}
 
 /// An agent's message without the byline it starts with, as the conversation shows it
 /// (claude/conversation.rs `peer_item`, transcript.rs `shown`): the byline says whose it is,
@@ -410,17 +418,17 @@ fn past_resumed(text: &str) -> &str {
 /// The session an agent's message is from, by the title its byline quotes; None where the byline
 /// names no session the board knew.
 pub fn sender_of(text: &str) -> Option<&str> {
-    if past_resumed(text).starts_with(AGENT_BYLINES[2]) {
+    if from_its_side(text) {
         return Some(SIDE_NAME);
     }
-    let who = past_resumed(text).strip_prefix(AGENT_BYLINES[0])?.strip_prefix('“')?;
+    let who = past_agent_opening(text)?.strip_prefix('“')?;
     who.split_once('”').map(|(title, _)| title.trim()).filter(|t| !t.is_empty())
 }
 
 /// The key of the session an agent's message is from, as its byline says where an answer goes;
 /// None where the byline gives none (a command line's, a side conversation's).
 pub fn sender_key_of(text: &str) -> Option<&str> {
-    let intro = past_resumed(text).strip_prefix(AGENT_BYLINES[0])?.split("\n\n").next()?;
+    let intro = past_agent_opening(text)?.split("\n\n").next()?;
     let (_, answer) = intro.rsplit_once("`codealong session send ")?;
     answer.split(' ').next().filter(|key| !key.is_empty())
 }
@@ -429,10 +437,13 @@ pub fn sender_key_of(text: &str) -> Option<&str> {
 /// sent before it did, or any other message.
 pub fn sender_side_of(text: &str) -> Option<&str> {
     let intro = past_resumed(text).split("\n\n").next()?;
-    if !intro.starts_with(AGENT_BYLINES[2]) {
+    if !from_its_side(intro) {
         return None;
     }
-    let id = intro.strip_suffix(')')?.rsplit_once(" (side ")?.1;
+    let id = match intro.strip_prefix(FROM_ITS_SIDE) {
+        Some(rest) => rest.strip_prefix(" (side ")?.split_once(')')?.0,
+        None => intro.strip_suffix(')')?.rsplit_once(" (side ")?.1,
+    };
     (!id.is_empty() && !id.chars().any(char::is_whitespace)).then_some(id)
 }
 
@@ -469,8 +480,8 @@ fn attributed_text<'a>(board: &Board, origins: Option<&crate::origins::Store>, t
         }
         Sender::Side(side) => {
             let intro = match side.as_deref().filter(|id| !id.is_empty()) {
-                Some(id) => format!("{FROM_ITS_SIDE} (side {id})"),
-                None => FROM_ITS_SIDE.into(),
+                Some(id) => format!("{FROM_ITS_SIDE} (side {id}){SIDE_SAYS}"),
+                None => format!("{FROM_ITS_SIDE}{SIDE_SAYS}"),
             };
             let b = Byline { intro, name: SIDE_NAME.into() };
             (Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), Some(b))
@@ -2422,7 +2433,7 @@ mod tests {
         let s = session(Harness::Claude, Surface::Cli, Status::Unread, true, Some(42));
         let side = Sender::Side(Some("1790199940000-1".into()));
         let msg = Message::new(&board, &cfg, " ! Go with option 2. ", &side, false);
-        assert_eq!(msg.text, format!("{FROM_ITS_SIDE} (side 1790199940000-1)\n\n! Go with option 2."));
+        assert_eq!(msg.text, format!("{FROM_ITS_SIDE} (side 1790199940000-1){SIDE_SAYS}\n\n! Go with option 2."));
         let d = msg.delivery(&s, &account, None);
         assert_eq!((d.agent, d.bypasses, d.from_agent()), (Some(SIDE_NAME), true, true));
         assert_eq!((from_an_agent(&msg.text), without_byline(&msg.text), sender_of(&msg.text), sender_side_of(&msg.text)), (Some("! Go with option 2."), "! Go with option 2.", Some(SIDE_NAME), Some("1790199940000-1")));
@@ -2431,7 +2442,7 @@ mod tests {
         // Without a side id (messages from before, or held without one), the byline has none.
         let bare = Sender::Side(None);
         let plain = Message::new(&board, &cfg, "Go with option 2.", &bare, false);
-        assert_eq!(plain.text, format!("{FROM_ITS_SIDE}\n\nGo with option 2."));
+        assert_eq!(plain.text, format!("{FROM_ITS_SIDE}{SIDE_SAYS}\n\nGo with option 2."));
         assert_eq!((sender_of(&plain.text), sender_side_of(&plain.text)), (Some(SIDE_NAME), None));
         // A message led by `!` that an agent wrote is words, never a command in its shell.
         assert!(msg.from_agent());
@@ -2679,7 +2690,7 @@ mod tests {
         let mut agents = crate::model::QueuedMessage::new("q1", 1, format!("{}\n\nHeads-up: I'm on BotDialog.tsx.", byline(&board, Some("claude:claude2:boss"), true).intro));
         mark_queued(&mut agents);
         assert_eq!((agents.said.as_deref(), agents.from.as_deref(), agents.from_key.as_deref(), agents.from_side.as_deref(), agents.fyi), (Some("Heads-up: I'm on BotDialog.tsx."), Some("Bot settings"), Some("claude:claude2:boss"), None, true));
-        let mut sides = crate::model::QueuedMessage::new("q2", 2, format!("{FROM_ITS_SIDE} (side 1790199940000-1)\n\nGo with option 2."));
+        let mut sides = crate::model::QueuedMessage::new("q2", 2, format!("{FROM_ITS_SIDE} (side 1790199940000-1){SIDE_SAYS}\n\nGo with option 2."));
         mark_queued(&mut sides);
         assert_eq!((sides.said.as_deref(), sides.from.as_deref(), sides.from_side.as_deref(), sides.fyi), (Some("Go with option 2."), Some(SIDE_NAME), Some("1790199940000-1"), false));
         let mut yours = crate::model::QueuedMessage::new("q3", 3, "Also check the docs");
@@ -2862,16 +2873,20 @@ mod tests {
         me.title = "Review the parser".into();
         let board = board_with(me);
         let b = byline(&board, Some("claude:claude2:me"), false);
+        // One bracketed line, the key once, in the command that answers it (2026-12-05): what else
+        // to do with it is the skill's to say.
         assert_eq!(
             b.intro,
-            "This message is from another agent, “Review the parser” (Claude Code on claude2, session claude:claude2:me), sent with `codealong session send`; it isn't from your user. Name that session to your user as `[Review the parser](codealong://session/claude:claude2:me)`. Reply only if it asks a question or needs a decision; don't send acknowledgements. To answer it, run `codealong session send claude:claude2:me \"<your answer>\"`."
+            "[Codealong · message from “Review the parser” (Claude Code on claude2), not your user · answer only what it asks: `codealong session send claude:claude2:me \"<answer>\"`]"
         );
         assert_eq!(b.name, "Review the parser");
         assert_eq!(sender_key_of(&format!("{}\n\nHi", b.intro)), Some("claude:claude2:me"));
+        assert!(!is_fyi(&format!("{}\n\nHi", b.intro)));
         // An FYI message tells the receiver not to reply unless blocked, while still keeping the
         // sender key readable by `sender_key_of` and `from_an_agent`.
         let fyi = byline(&board, Some("claude:claude2:me"), true);
-        assert!(fyi.intro.contains("This is an FYI; do not reply unless something is blocked"), "{}", fyi.intro);
+        assert_eq!(fyi.intro, "[Codealong · FYI from “Review the parser” (Claude Code on claude2), not your user · no reply unless blocked: `codealong session send claude:claude2:me \"<answer>\"`]");
+        assert!(is_fyi(&format!("{}\n\nMerged #12.", fyi.intro)));
         assert_eq!(sender_key_of(&format!("{}\n\nMerged #12.", fyi.intro)), Some("claude:claude2:me"));
         assert_eq!(from_an_agent(&format!("{}\n\nMerged #12.", fyi.intro)), Some("Merged #12."));
         let fyi_sender = Sender::AgentFyi(Some("claude:claude2:me".into()));
@@ -2880,18 +2895,19 @@ mod tests {
         assert_eq!(sender_of(&fyi_msg.text), Some("Review the parser"));
         let fyi_cli = byline(&board, None, true);
         assert_eq!(from_an_agent(&format!("{}\n\nDone.", fyi_cli.intro)), Some("Done."));
-        // A session the board doesn't show yet is named by its key, and its link is bare.
+        // A session the board doesn't show yet is another session, its key in the command alone.
         let b = byline(&board, Some("codex:codex:new"), false);
-        assert!(b.intro.starts_with("This message is from another agent, session codex:codex:new, sent with") && b.name == "codex:codex:new", "{b:?}");
-        assert!(b.intro.contains("Name that session to your user as `codealong://session/codex:codex:new`."), "{b:?}");
-        // A bracket in a title would end a link's words early, and a `|` a table's cell, so those
-        // are bare too.
-        assert_eq!(session_link(Some("Fix [WIP] parser"), "claude:claude2:me"), "codealong://session/claude:claude2:me");
-        assert_eq!(session_link(Some("Build | test"), "claude:claude2:me"), "codealong://session/claude:claude2:me");
-        assert_eq!(session_link(Some("  "), "claude:claude2:me"), "codealong://session/claude:claude2:me");
+        assert!(b.intro.starts_with("[Codealong · message from another session, not your user") && b.name == "codex:codex:new", "{b:?}");
+        assert_eq!((sender_of(&format!("{}\n\nHi", b.intro)), sender_key_of(&format!("{}\n\nHi", b.intro))), (None, Some("codex:codex:new")));
         // From a command line no session runs, it may be a person's or an agent's.
         let b = byline(&board, None, false);
-        assert!(b.intro.contains("may be an agent's rather than your user's") && b.name == "codealong", "{b:?}");
+        assert!(b.intro.contains("maybe an agent's, not your user's") && b.name == "codealong", "{b:?}");
+        assert_eq!(sender_key_of(&format!("{}\n\nHi", b.intro)), None);
+        // As worded before 2026-12-05, each is read as it was.
+        let before = "This message is from another agent, “Review the parser” (Claude Code on claude2, session claude:claude2:me), sent with `codealong session send --fyi`; it isn't from your user. Name that session to your user as `[Review the parser](codealong://session/claude:claude2:me)`. This is an FYI; do not reply unless something is blocked (if blocked, run `codealong session send claude:claude2:me \"<your answer>\"`).\n\nMerged #12.";
+        assert_eq!((from_an_agent(before), sender_of(before), sender_key_of(before), is_fyi(before)), (Some("Merged #12."), Some("Review the parser"), Some("claude:claude2:me"), true));
+        // Never taken for Codealong's own message, whose line it opens as.
+        assert_eq!(from_codealong(&format!("{}\n\nHi", fyi.intro)), None);
         // The text starts with the byline, whichever way it goes; yours goes as it is.
         let agent = Sender::Agent(Some("claude:claude2:me".into()));
         let msg = Message::new(&board, &Config::default(), "  Which test fails?\n", &agent, false);
@@ -3458,9 +3474,8 @@ mod tests {
         let sender = Sender::Agent(Some(from_orig.key.clone()));
         let msg = Message::new_with_origins(&board, Some(&origins), &cfg, "Finished the audit.", &sender, false);
         assert!(!msg.bypasses, "moving sender to a bypass copy must not grant bypass authorization to a message sent by the original session");
-        assert!(msg.text.contains(&format!("session {}", from_orig.key)), "attribution keeps original sender identity: {}", msg.text);
+        assert!(msg.text.contains("“Original helper” (Claude Code on regular)") && !msg.text.contains("on bypass"), "attribution keeps original sender identity: {}", msg.text);
         assert_eq!(sender_key_of(&msg.text), Some(from_bypass.key.as_str()), "reply command must point to current active copy");
-        assert!(msg.text.contains(&format!("codealong://session/{}", from_bypass.key)), "session link must point to current active copy: {}", msg.text);
 
         let fyi_sender = Sender::AgentFyi(Some(from_orig.key.clone()));
         let fyi_msg = Message::new_with_origins(&board, Some(&origins), &cfg, "FYI only.", &fyi_sender, false);
@@ -3481,9 +3496,8 @@ mod tests {
         cross_origins.record_move(&from_orig.key, &codex_copy.key, 100, None);
         let cross_msg = Message::new_with_origins(&archived_src_board, Some(&cross_origins), &cfg, "Cross-provider update.", &sender, false);
         assert!(!cross_msg.bypasses);
-        assert!(cross_msg.text.contains(&format!("another agent, session {},", from_orig.key)), "archived source attribution must use bare original key: {}", cross_msg.text);
-        assert!(!cross_msg.text.contains("Codex on personal"), "must not mix destination harness/account with original key: {}", cross_msg.text);
+        assert!(cross_msg.text.starts_with("[Codealong · message from another session, not your user"), "archived source attribution names no harness or account: {}", cross_msg.text);
+        assert!(!cross_msg.text.contains("Codex on personal"), "must not mix destination harness/account into the original's attribution: {}", cross_msg.text);
         assert_eq!(sender_key_of(&cross_msg.text), Some(codex_copy.key.as_str()));
-        assert!(cross_msg.text.contains(&format!("codealong://session/{}", codex_copy.key)));
     }
 }
