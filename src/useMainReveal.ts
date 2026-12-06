@@ -61,6 +61,7 @@ export interface MainRevealDeps {
   prPins: ReturnType<typeof usePins>;
   selectedKey: string | null;
   setSelectedKey: Dispatch<SetStateAction<string | null>>;
+  unpick?: () => void;
   visible: readonly Row[];
   setDeviceFilter: Dispatch<SetStateAction<DeviceFilter>>;
   setQuery: (q: string) => void;
@@ -384,7 +385,7 @@ function revealBot(
   setPendingUnfold: Dispatch<SetStateAction<string | null>>,
   setScrollTo: Dispatch<SetStateAction<string | null>>,
 ): void {
-  const { board, prefs, lists, setSelectedKey, setDeviceFilter, setQuery, clearFilters, setDrill, setRevealFind, pickProject, unfoldSessionRow } = deps;
+  const { board, prefs, lists, setSelectedKey, unpick, setDeviceFilter, setQuery, clearFilters, setDrill, setRevealFind, pickProject, unfoldSessionRow } = deps;
   const bot = board?.bots?.find((b) => b.id === id);
   const target = bot && botRowTarget(bot, unarchived(board?.lanes ?? []));
   if (!target) return;
@@ -396,6 +397,7 @@ function revealBot(
   setDrill(null);
   prefs.setView('sessions');
   clearFilters();
+  unpick?.();
   unfoldSessionRow(target.key);
   setPendingUnfold(target.key);
   setSelectedKey(target.key);

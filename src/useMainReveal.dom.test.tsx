@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Reveal } from './api';
+import { usePicks } from './picks';
 import { act, engine, settle } from './testing/dom';
 import * as fx from './testing/fixtures';
 import type { ArchivedEntry, ArchivedPage, ArchivedQuery, BotItem } from './types';
@@ -423,5 +424,70 @@ describe('useMainReveal bots', () => {
     expect(setView).toHaveBeenCalledWith('sessions');
     expect(unfoldSessionRow).toHaveBeenCalledWith('/p/northwind::bot:b-rel');
     expect(setSelectedKey).toHaveBeenCalledWith('/p/northwind::bot:b-rel');
+  });
+
+  it('clears session multi-selection when revealing a bot that was the focused row before leaving Sessions', async () => {
+    const live = fx.session({ key: 'claude:claude:bot-sec', title: 'Security', bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true } });
+    const other = fx.session({ key: 'claude:claude:other', title: 'Other work' });
+    const lane = fx.lane({ id: '/p/northwind', project: 'Northwind', sessions: [live, other] });
+    const bot = botItem('b-sec', { slug: 'security', project: 'Northwind', worktree: lane.id, session: live.key, n: 3 });
+    const rows = [
+      { key: `${lane.id}::${live.key}` },
+      { key: `${lane.id}::${other.key}` },
+    ];
+
+    let state!: { view: string; selectedKey: string | null; pickedKeys: string[] };
+    let selectRow!: (row: { key: string }, how: 'one' | 'toggle') => void;
+    let switchView!: (v: 'sessions' | 'dashboards') => void;
+    let callReveal!: (r: Reveal) => void;
+
+    function Harness() {
+      const [view, setView] = useState<'sessions' | 'dashboards'>('sessions');
+      const [selectedKey, setSelectedKey] = useState<string | null>(null);
+      const picks = usePicks(view === 'sessions' ? rows : null, selectedKey, setSelectedKey);
+      const { reveal } = useMainReveal(
+        depsFor({
+          board: fx.board({ lanes: [lane], bots: [bot] }),
+          lists: {
+            rawLanes: [lane],
+            lanes: [lane],
+            current: 'Northwind',
+            homes: new Map(),
+            groupedSecs: null,
+            groupedPrs: null,
+            groupedTodos: null,
+          } as unknown as MainRevealDeps['lists'],
+          prefs: { ...depsFor().prefs, view, setView: setView as MainRevealDeps['prefs']['setView'] },
+          selectedKey,
+          setSelectedKey,
+          unpick: picks.clear,
+        }),
+      );
+      state = { view, selectedKey, pickedKeys: picks.picked.map((r) => r.key) };
+      selectRow = picks.select;
+      switchView = setView;
+      callReveal = (r) => reveal.current(r);
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+
+    // Multi-select with the bot row as focus, switch to Dashboards, then reveal the bot.
+    act(() => selectRow(rows[1], 'one'));
+    act(() => selectRow(rows[0], 'toggle'));
+    expect(state.selectedKey).toBe(rows[0].key);
+    expect(state.pickedKeys).toEqual([rows[0].key, rows[1].key]);
+
+    act(() => switchView('dashboards'));
+    expect(state.view).toBe('dashboards');
+
+    act(() => callReveal({ kind: 'bot', id: 'b-sec' }));
+    await settle();
+
+    expect(state.view).toBe('sessions');
+    expect(state.selectedKey).toBe(rows[0].key);
+    expect(state.pickedKeys).toEqual([]);
   });
 });

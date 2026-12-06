@@ -73,7 +73,7 @@ export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], 
  *  Codealong's chats are, for one in no project). Null when its worktree isn't on the board. */
 export function botRowTarget(b: BotItem, lanes: readonly Lane[]): { key: string; laneId: string; project: string } | null {
   for (const lane of lanes) {
-    const own = lane.sessions.find((s) => !s.archived && ((s.bot?.id === b.id && s.bot.current) || (!!b.session && s.key === b.session)));
+    const own = lane.sessions.find((s) => !s.visitor && !s.archived && ((s.bot?.id === b.id && s.bot.current) || (!!b.session && s.key === b.session)));
     if (own) return { key: `${lane.id}::${own.key}`, laneId: lane.id, project: b.project ?? own.orchestrator?.project ?? ALL_PROJECTS };
   }
   const lane = lanes.find((l) => l.id === b.worktree) ?? (b.worktree ? undefined : lanes.find((l) => l.startsChats));
