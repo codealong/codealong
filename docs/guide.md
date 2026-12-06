@@ -5554,7 +5554,10 @@ agent started through Aside's command line or its MCP server, kept ten minutes a
 it. Nobody is expected to talk to it,
 so a turn it ends is idle rather than Your turn, and while it doesn't need you it's out of its
 worktree's status, the floating bar, the notch, the waiting window, the quick panel's lists and the
-mark. Started without `--in`, it runs out of sight, as automatic reviews do.
+mark. Started without `--in`, it runs out of sight, as automatic reviews do, and as a schedule's
+run with no place does; an account with nowhere out of sight to start (its command line isn't on
+this Mac, nor an adapter for it in Codealong) isn't started in its app instead, where the prompt
+would wait for someone to send it: the start fails, saying so.
 
 In Sessions a helper is listed under the session it works for while it works or waits on you: on
 one line, set in, joined to the session by a thread from the session's status, and naming its
