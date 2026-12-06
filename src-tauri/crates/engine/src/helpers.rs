@@ -820,15 +820,17 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
         ats.sort_unstable();
         // The key is a `harness:account:id` key right before what happened. A message before
         // 2026-12-05 named it again in the command after the news (`codealong session wait
-        // <key>`), which a key it reads has to be the one of, where there's such a command.
+        // <key>`), which a key it reads has to be the one of. Only its own wording is held to
+        // that: what a helper waits on now may name another session's (review of #599).
         let named = |at: usize| {
+            let rest = &s[at..];
+            let before = rest.starts_with(") ended its turn: `codealong session wait ") || rest.contains(". They answer it in Codealong");
             s[..at]
                 .strip_prefix('“')?
                 .rsplit_once("” (")
                 .filter(|(_, key)| {
                     let well_formed = !key.is_empty() && !key.contains(char::is_whitespace) && key.contains(':');
-                    let named_again = !s[at..].contains("codealong session wait ") || s[at..].contains(&format!("codealong session wait {key}"));
-                    well_formed && named_again
+                    well_formed && (!before || rest.contains(&format!("codealong session wait {key}")))
                 })
                 .map(|n| (at, n))
         };
@@ -1200,6 +1202,10 @@ mod tests {
         // As worded before 2026-12-05, with the commands after the news.
         let before = format!("About your helpers:\n- “Review the diff” ({REV}) ended its turn: `codealong session wait {REV}` prints its reply, and `codealong session done {REV}` ends it once you have what you need.\n- “Fix” (codex:codex:two) waits on your user: Bash · `ls`. They answer it in Codealong, so you may want to tell them; `codealong session wait codex:codex:two --until-done` waits on to the end of its turn.");
         assert_eq!(glance(&before).unwrap().words(), "“Review the diff” ended its turn · “Fix” waits on you: Bash · `ls`");
+        // What a helper waits on may name another session's wait: still that helper's (review of #599).
+        let waits = words(&[note(REV, News::Ended), note("codex:codex:two", News::OnUser(Some("Bash · `codealong session wait codex:work:child`".into())))]);
+        assert_eq!(glance(&waits).unwrap().parts.iter().map(|p| p.session.as_ref().map(|n| n.key.as_str())).collect::<Vec<_>>(), [Some(REV), Some("codex:codex:two")]);
+        assert_eq!(glance(&words(&[note("codex:codex:two", News::OnUser(Some("Bash · `codealong session wait codex:work:child`".into())))])).unwrap().about, crate::glance::About::Helper);
         // A title that names another key isn't taken for the helper's, then or now.
         for quoting in [format!("Your helper “Ask “x” (codex:codex:other) ended its turn” ({REV}) ended its turn: `codealong session wait {REV}` prints its reply."), format!("Your helper “Ask “x” (codex:codex:other) ended its turn” ({REV}) ended its turn.")] {
             assert_eq!(glance(&quoting).unwrap().parts[0].session.as_ref().map(|n| n.key.as_str()), Some(REV), "{quoting}");
