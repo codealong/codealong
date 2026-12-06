@@ -1576,6 +1576,17 @@ pub struct StartAccount {
     pub unavailable: Option<String>,
     /// The model a session starts on without `--model`: the account's settings.json `model`.
     pub default_model: Option<String>,
+    /// The effort level a start without `--effort` resolves to: the account's own `effort`,
+    /// else `[harnesses.<harness>] effort`, else the harness's own config (`settings.json`'s
+    /// `effortLevel`, `config.toml`'s `model_reasoning_effort`). Missing from Macs before 2026-12-06.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub default_effort: Option<String>,
+    /// Where `default_effort` comes from: `"account"` (`[[accounts]] effort`), `"harness"`
+    /// (`[harnesses.<harness>] effort`), or `"native"` (the harness's own config file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub default_effort_from: Option<String>,
     /// Kept for peers of older builds that read `preferred` on `StartAccount`.
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]

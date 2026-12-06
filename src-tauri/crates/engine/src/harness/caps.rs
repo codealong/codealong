@@ -59,6 +59,8 @@ pub struct HarnessCaps {
     pub takes_between_steps: bool,
     /// Its accounts can be signed in from another device (`Adapter::remote_sign_in`).
     pub signs_in_elsewhere: bool,
+    /// Effort levels its command line and adapter take, lowest first (`Adapter::efforts`).
+    pub efforts: &'static [(&'static str, &'static str)],
 }
 
 /// Static capability table for every registered harness, in UI display order (`ADAPTERS`).
@@ -79,6 +81,7 @@ pub fn caps() -> Vec<HarnessCaps> {
             edits: a.supports_edit_from(),
             takes_between_steps: a.takes_between_steps(),
             signs_in_elsewhere: a.remote_sign_in().is_some(),
+            efforts: a.efforts(),
         })
         .collect()
 }

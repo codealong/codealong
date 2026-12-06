@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn what_a_start_on_a_group_is_given_is_read_inside_its_boundary() {
         let mut c = cfg();
-        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         c.accounts = ["claude", "claude-work", "codex", "codex-work"].into_iter().map(account).collect();
         // A bot on the boundary group's own name, or on a group of its members.
         for on in ["authorized", "work-only", "codex-work"] {
@@ -328,7 +328,7 @@ mod tests {
     #[test]
     fn config_check_names_members_whose_sign_in_doesnt_qualify() {
         let mut cfg = cfg();
-        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         cfg.accounts = vec![account("claude-work"), account("codex-work")];
         let said = |a: &crate::config::AccountCfg| match a.name.as_str() {
             "claude-work" => crate::signin::SignIn { account: a.name.clone(), plan: Some("team".into()), commercial: true, verified: true, ..Default::default() },

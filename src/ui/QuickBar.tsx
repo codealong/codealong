@@ -282,7 +282,17 @@ export function QuickBar(props: QuickBarProps) {
   const keepers = choice && placeNow && !deviceNow ? keepPlaceFor(choice, accounts, placeNow, routingGroups, autoGroupIn(optionsForStart, lane?.project)) : [];
   const agentFoot = (
     <AgentFoot
-      effort={{ efforts, value: effortShown, onPick: pickEffort, harness, model: effortModel, takesEffort: (accountInfo?.efforts?.length ?? 0) > 0 }}
+      effort={{
+        efforts,
+        value: effortShown,
+        onPick: pickEffort,
+        harness,
+        model: effortModel,
+        defaultEffort: accountInfo?.defaultEffort,
+        defaultEffortFrom: accountInfo?.defaultEffortFrom,
+        accountName: accountInfo?.name,
+        takesEffort: (accountInfo?.efforts?.length ?? 0) > 0,
+      }}
       place={{
         places,
         value: placeNow,

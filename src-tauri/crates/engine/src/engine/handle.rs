@@ -782,7 +782,7 @@ impl Handle {
 
     /// Saves the account list to config.toml. The watcher sees the change and reloads.
     pub fn save_accounts(&self, accounts: Vec<AccountCfg>) -> Result<()> {
-        config::save_accounts(&accounts)?;
+        config::save_accounts_with(&accounts, crate::harness::efforts_of)?;
         if !crate::os::in_tests() {
             harness::schedule_chrome_profile_sync(accounts);
         }

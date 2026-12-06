@@ -243,7 +243,7 @@ mod tests {
     /// a use naming none is turned down before Codex is asked.
     #[test]
     fn only_a_named_reset_is_used() {
-        let acct = AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let acct = AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let counted = named_only(Resets::held(&acct, Vec::new(), 2, 1));
         assert_eq!((counted.available, counted.can_use, counted.note.as_deref()), (2, false, Some(UNNAMED)));
         let named = named_only(Resets::held(&acct, credits_of(&serde_json::from_str(READ_ANSWER).unwrap()).unwrap().0, 3, 1));

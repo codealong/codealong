@@ -918,9 +918,40 @@ export function effortNote(harness: Harness | null, model: string | null, takesE
   return modelFamily(model) === 'haiku' ? 'Haiku takes none' : null;
 }
 
-/** What the effort row's Default says it is: where the account's own level is set. */
-export function effortDefaultTitle(harness: Harness | null): string {
-  return harness === 'codex' ? 'The account’s own: config.toml’s model_reasoning_effort, else the model’s' : 'The account’s own: settings.json’s effortLevel, else the model’s';
+/** An effort level's display label among `efforts` (`xhigh` → `Extra`), else the id as written. */
+export function effortLabel(efforts: readonly { id: string; label: string }[], id: string | null | undefined): string | null {
+  const level = id?.trim();
+  if (!level) return null;
+  return efforts.find((e) => e.id === level)?.label ?? level;
+}
+
+/** What the effort row's Default option says: `Default (Extra)` when the resolved default is
+ *  known, else `Default`. */
+export function effortDefaultLabel(efforts: readonly { id: string; label: string }[], defaultEffort: string | null | undefined): string {
+  const label = effortLabel(efforts, defaultEffort);
+  return label ? `Default (${label})` : 'Default';
+}
+
+/** What the effort row's Default says it is: where the account's default level comes from. */
+export function effortDefaultTitle(
+  harness: Harness | null,
+  defaultEffort?: string | null,
+  defaultEffortFrom?: string | null,
+  accountName?: string | null,
+  efforts: readonly { id: string; label: string }[] = [],
+): string {
+  const label = effortLabel(efforts, defaultEffort);
+  if (label && defaultEffortFrom === 'account') {
+    return `${accountName ?? 'This account'}’s default effort in Codealong (${label})`;
+  }
+  if (label && defaultEffortFrom === 'harness') {
+    return `${harness ? HARNESS_WORD[harness] : 'Harness'}’s default effort in Codealong (${label})`;
+  }
+  const native = harness === 'codex' ? 'config.toml’s model_reasoning_effort' : 'settings.json’s effortLevel';
+  if (label && defaultEffortFrom === 'native') {
+    return `The account’s own: ${native} (${label})`;
+  }
+  return `The account’s own: ${native}, else the model’s`;
 }
 
 /** Whether a start at `place` can create a new worktree (everything except the desktop apps, which

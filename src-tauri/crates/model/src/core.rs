@@ -162,6 +162,20 @@ pub struct AccountInfo {
     /// make open in.
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "chrome_profile")]
     pub chrome_profile: Option<String>,
+    /// config.toml's `effort`, named as there: per-account default effort override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub effort: Option<String>,
+    /// The effort level the harness's own config file sets (`settings.json`'s `effortLevel`,
+    /// `config.toml`'s `model_reasoning_effort`), when read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub native_effort: Option<String>,
+    /// The harness's native settings file or folder (`Adapter::settings_path`), shown as a tilde
+    /// path in Settings › Accounts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub settings_path: Option<String>,
     /// Whether Chrome browser automation is configured and ready for this account, or how to set
     /// it up; `None` for harnesses without Chrome browser-control integration.
     #[serde(default, skip_serializing_if = "Option::is_none")]

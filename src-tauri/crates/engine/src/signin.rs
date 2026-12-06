@@ -303,7 +303,7 @@ mod tests {
     use super::*;
 
     fn account(name: &str) -> AccountCfg {
-        AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.signin-test-{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+        AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.signin-test-{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
     }
 
     fn said(org: &str, plan: &str, commercial: bool) -> Said {

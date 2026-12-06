@@ -10,6 +10,12 @@ export async function openConfig(): Promise<void> {
   await appCall('open_config');
 }
 
+/** Opens an account's native harness settings file (or config folder) in your editor. */
+export async function openAccountSettings(account: string): Promise<void> {
+  if (!inTauri) return;
+  await appCall('open_account_settings', { account });
+}
+
 export async function refreshUsage(): Promise<void> {
   if (!inTauri) return;
   await serverCall('refresh_usage');

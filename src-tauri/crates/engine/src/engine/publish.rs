@@ -725,6 +725,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         });
         config::write(&cfg).unwrap();
 

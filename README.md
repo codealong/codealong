@@ -1023,6 +1023,10 @@ monthly = 200                  # what its plan costs you a month, in dollars: Pa
 # per_token = true             # it pays by the token (an API key): what its work cost at API prices was paid
 # disabled = true              # turned off: Codealong starts nothing on it and leaves it out of the usage bar; its sessions still show
 # chrome_profile = "Work"      # the browser profile signed in to it ("aside:Work" for Aside's): the pages its sessions make (Claude's artifacts) open there, and Claude in Chrome pairs with it; without it, [apps] browser
+# effort = "max"               # default effort for sessions started on this account, overriding [harnesses.<harness>] effort and the harness's own config
+
+# [harnesses.claude]           # per-harness defaults inherited by accounts of that harness unless an account sets its own override
+# effort = "high"              # Claude Code: low, medium, high, xhigh, max; Codex: low, medium, high, xhigh, max, ultra
 
 [[accounts]]
 name = "codex"

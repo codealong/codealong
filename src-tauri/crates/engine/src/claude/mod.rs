@@ -72,7 +72,7 @@ use names::name_transcript;
 use registry::{read_registry, registry_of, session_entry, Forks, INPUT_NEEDED, PERMISSION_PROMPT};
 use routes::claude_routes;
 use side::{pr_lookups_allowed, pr_lookups_said, side_mode, SideCopy};
-use start::{background_args, claude_resume_input, default_model, fork_args, fork_as, fork_command, move_name, resume_job_command, start_background, stop_command, EFFORTS, MODELS};
+use start::{background_args, claude_resume_input, default_effort, default_model, fork_args, fork_as, fork_command, move_name, resume_job_command, start_background, stop_command, EFFORTS, MODELS};
 use transcript::{parse_transcript, reply_text, tool_request, transcript_cwd, transcript_files, typed_text, PLAN, Parsed};
 use trust::{state_file, trust_folder};
 
@@ -1180,6 +1180,14 @@ impl crate::harness::Adapter for ClaudeCode {
         default_model(account)
     }
 
+    fn default_effort(&self, account: &AccountCfg) -> Option<String> {
+        default_effort(account)
+    }
+
+    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
+        Some(account.home_path().join("settings.json"))
+    }
+
     /// `-w/--worktree` makes one and chooses its folder, branch and base itself (or a repo's
     /// WorktreeCreate hook does).
     fn makes_worktrees(&self) -> bool {
@@ -1873,7 +1881,7 @@ mod tests {
         }
         let at = |lines: &[String], n: usize| lines[..n].iter().map(|l| l.len() as u64 + 1).sum::<u64>();
 
-        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let cfg = crate::config::Config { accounts: vec![account], ..Default::default() };
         let archived = crate::archived::ArchivedIndex::default();
         let from = |key: &str| Some(SessionOrigin { key: format!("claude:claude:{key}"), how: OriginHow::Fork });
@@ -1963,7 +1971,7 @@ mod tests {
         let ask = r#"{"type":"assistant","timestamp":"2026-09-30T20:33:55Z","message":{"content":[{"type":"tool_use","id":"toolu_q","name":"AskUserQuestion","input":{"questions":[{"question":"Which limit?","header":"Limit","multiSelect":false,"options":[{"label":"100 days (Recommended)","description":"A quarter and a bit."},{"label":"45 days"}]},{"question":"Which days?","multiSelect":true,"options":[{"label":"Mon"},{"label":"Tue"}]}]}}]}}"#;
         let answered = r#"{"type":"user","timestamp":"2026-09-30T20:40:10Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_q","content":"Your questions have been answered"}]},"toolUseResult":{"questions":[],"answers":{"Which limit?":"100 days (Recommended)","Which days?":["Mon","Tue"],"Blank":" "},"annotations":{}}}"#;
         std::fs::write(dir.join(format!("{id}.jsonl")), format!("{ask}\n")).unwrap();
-        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let ctx = crate::harness::Ctx { account: &account };
         let session = Session { status: crate::model::Status::Needs, live: true, pid: Some(4242), title: "Limits".into(), cwd: "/x".into(), ..Session::new(Harness::Claude, "claude", id) };
         let registry = |waiting_for: &str| std::fs::write(home.join("sessions/4242.json"), serde_json::json!({ "pid": 4242, "sessionId": id, "cwd": "/x", "status": "waiting", "waitingFor": waiting_for }).to_string()).unwrap();
@@ -2032,7 +2040,7 @@ mod tests {
         let blocked = |questions: &str| std::fs::write(home.join("jobs/1a2b3c4d/state.json"), format!(r#"{{"state":"working","tempo":"blocked","block":{{"questions":[{questions}]}}}}"#)).unwrap();
         let fruit = r#"{"question":"Which fruit?","options":[{"label":"Apple","description":"A red fruit"},{"label":"Pear","description":"A green fruit"}]}"#;
         blocked(fruit);
-        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let ctx = crate::harness::Ctx { account: &account };
         let session = Session { status: crate::model::Status::Needs, live: true, pid: Some(4242), title: "Fruit".into(), cwd: "/x".into(), ..Session::new(Harness::Claude, "claude", id) };
 
@@ -2195,7 +2203,7 @@ mod tests {
     fn a_copy_moved_from_another_account_goes_on_from_its_transcript_there_until_it_has_its_own() {
         use crate::harness::Reader as _;
         let (old_home, new_home) = (crate::fixtures::scratch("moved-from"), crate::fixtures::scratch("moved-to"));
-        let account = |name: &str, home: &Path| AccountCfg { name: name.into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = |name: &str, home: &Path| AccountCfg { name: name.into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let (from, to) = (account("claude", &old_home), account("claude2", &new_home));
         let project = old_home.join("projects").join("-Users-me-app");
         std::fs::create_dir_all(&project).unwrap();
@@ -2242,7 +2250,7 @@ mod tests {
     fn the_claude_apps_forks_and_the_tasks_it_starts_come_from_their_sessions() {
         use crate::harness::Reader as _;
         let home = crate::fixtures::scratch("app-forks");
-        let account = AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let project = home.join("projects").join("-Users-me-app");
         std::fs::create_dir_all(&project).unwrap();
         let line = |session: &str, at: &str, text: &str| serde_json::json!({ "type": "user", "sessionId": session, "cwd": "/Users/me/app", "entrypoint": "claude-desktop", "timestamp": at, "origin": { "kind": "human" }, "message": { "role": "user", "content": text } }).to_string() + "\n";
@@ -2285,7 +2293,7 @@ mod tests {
         use crate::harness::Reader as _;
         use crate::origins::{Entry, Store};
         let (old_home, new_home) = (crate::fixtures::scratch("closed-copy-from"), crate::fixtures::scratch("closed-copy-to"));
-        let account = |name: &str, home: &Path| AccountCfg { name: name.into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = |name: &str, home: &Path| AccountCfg { name: name.into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let (from, to) = (account("claude", &old_home), account("claude2", &new_home));
         let project = old_home.join("projects").join("-Users-me-app");
         std::fs::create_dir_all(&project).unwrap();
@@ -2372,7 +2380,7 @@ mod tests {
     fn signing_in_runs_auth_login_with_the_email_it_last_signed_in_with() {
         use crate::harness::Adapter as _;
         let home = crate::fixtures::scratch("sign-in");
-        let account = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert_eq!(ClaudeCode.sign_in_command(&account), "claude2 auth login");
         std::fs::write(home.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"sam@example.com"}}"#).unwrap();
         assert_eq!(ClaudeCode.sign_in_command(&account), "claude2 auth login --email 'sam@example.com'");
@@ -2386,7 +2394,7 @@ mod tests {
         let home = crate::fixtures::scratch("claude-reader");
         let project = home.join("projects").join("-Users-me-app");
         std::fs::create_dir_all(project.join("s1/subagents")).unwrap();
-        let account = AccountCfg { name: "claude9".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "claude9".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-09-23T16:00:00.000Z").unwrap();
         let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
@@ -2460,7 +2468,7 @@ mod tests {
         let project = home.join("projects").join("-Users-me-app");
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(home.join("sessions")).unwrap();
-        let account = AccountCfg { name: "claude9".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "claude9".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
 
         let now = parse_rfc3339_ms("2026-11-30T12:00:00.000Z").unwrap();
         let mtime = std::time::UNIX_EPOCH + std::time::Duration::from_millis(now as u64);
@@ -2517,7 +2525,7 @@ mod tests {
         let project = home.join("projects").join("-Users-me-app");
         let sub_dir = project.join("s1/subagents");
         std::fs::create_dir_all(&sub_dir).unwrap();
-        let account = AccountCfg { name: "claude9".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "claude9".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-09-23T16:00:00.000Z").unwrap();
         let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
@@ -2570,7 +2578,7 @@ mod tests {
         )
         .unwrap();
 
-        let from = AccountCfg { name: "claude-move-from".into(), harness: "claude".into(), home: from_home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let from = AccountCfg { name: "claude-move-from".into(), harness: "claude".into(), home: from_home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mut s = crate::fixtures::session("claude:claude-move-from:src-1");
         s.id = "src-1".into();
         s.cwd = work_dir.to_string_lossy().into_owned();
@@ -2595,7 +2603,7 @@ done
 "#,
         )
         .unwrap();
-        let to_fail = AccountCfg { name: "claude-move-to-fail".into(), harness: "claude".into(), home: to_home.to_string_lossy().into_owned(), command: None, start: None, acp: Some(format!("sh '{}'", fail_script.display())), monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let to_fail = AccountCfg { name: "claude-move-to-fail".into(), harness: "claude".into(), home: to_home.to_string_lossy().into_owned(), command: None, start: None, acp: Some(format!("sh '{}'", fail_script.display())), monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let err = ClaudeCode.move_to_codealong(&ctx, &s, &to_fail, &work_dir, "Carry on", None, None, Some(crate::acp::QueueAuthor::Codealong)).unwrap_err().to_string();
         assert!(err.contains("resume rejected"), "{err}");
         assert!(list_dests().is_empty(), "pre-pickup failure must delete copied transcript: {:?}", list_dests());
@@ -2626,7 +2634,7 @@ done
             ),
         )
         .unwrap();
-        let to_stop = AccountCfg { name: "claude-move-to-stop".into(), harness: "claude".into(), home: to_home.to_string_lossy().into_owned(), command: None, start: None, acp: Some(format!("sh '{}'", stop_script.display())), monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let to_stop = AccountCfg { name: "claude-move-to-stop".into(), harness: "claude".into(), home: to_home.to_string_lossy().into_owned(), command: None, start: None, acp: Some(format!("sh '{}'", stop_script.display())), monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let from_bg = from.clone();
         let s_bg = s.clone();
         let to_bg = to_stop.clone();

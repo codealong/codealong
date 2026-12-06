@@ -125,6 +125,17 @@ pub(crate) fn describe_with(a: &AccountCfg, home: &Path, chrome_env: Option<&cra
         }
     }
     let chrome_status = chrome_env.and_then(|env| harness.and_then(|h| h.chrome_status(a, home, env)));
+    let native_effort = harness.and_then(|h| h.default_effort(a));
+    let settings_path = harness.and_then(|h| h.settings_path(a)).map(|p| {
+        let shown = if p.exists() {
+            p
+        } else if let Some(parent) = p.parent().filter(|d| d.is_dir()) {
+            parent.to_path_buf()
+        } else {
+            p
+        };
+        crate::util::tilde_in(&shown, home)
+    });
     AccountInfo {
         name: a.name.clone(),
         harness: a.harness.clone(),
@@ -138,6 +149,9 @@ pub(crate) fn describe_with(a: &AccountCfg, home: &Path, chrome_env: Option<&cra
         usage_cap: a.usage_cap,
         disabled: a.disabled,
         chrome_profile: a.chrome_profile.clone(),
+        effort: a.effort.as_deref().map(str::trim).filter(|e| !e.is_empty()).map(str::to_string),
+        native_effort,
+        settings_path,
         chrome_status,
         makes_pages: harness.is_some_and(|h| !h.artifact_needles().is_empty()),
         copies_settings: harness.is_some_and(|h| h.copies_settings()),
@@ -184,7 +198,7 @@ mod tests {
     }
 
     fn account(name: &str) -> AccountCfg {
-        AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+        AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
     }
 
     #[test]
@@ -267,5 +281,37 @@ mod tests {
             "linux default codex home must include CodexApp: {:?}",
             info.start_places
         );
+    }
+
+    #[test]
+    fn describe_reports_effort_native_effort_and_settings_path() {
+        let home = crate::store::test_dir("usage-describe-effort");
+        let claude_dir = home.join(".claude-test");
+        std::fs::create_dir_all(&claude_dir).unwrap();
+        std::fs::write(claude_dir.join("settings.json"), r#"{"effortLevel":"xhigh"}"#).unwrap();
+        let a = AccountCfg {
+            name: "claude-test".into(),
+            harness: "claude".into(),
+            home: claude_dir.to_string_lossy().into_owned(),
+            effort: Some("max".into()),
+            ..account("claude-test")
+        };
+        let info = describe_in(&a, &home);
+        assert_eq!(info.effort.as_deref(), Some("max"));
+        assert_eq!(info.native_effort.as_deref(), Some("xhigh"));
+        assert_eq!(info.settings_path.as_deref(), Some("~/.claude-test/settings.json"));
+
+        // When settings.json does not exist yet but the folder does, settings_path falls back to the folder.
+        let empty_dir = home.join(".claude-empty");
+        std::fs::create_dir_all(&empty_dir).unwrap();
+        let b = AccountCfg {
+            name: "claude-empty".into(),
+            harness: "claude".into(),
+            home: empty_dir.to_string_lossy().into_owned(),
+            ..account("claude-empty")
+        };
+        let empty_info = describe_in(&b, &home);
+        assert_eq!(empty_info.native_effort, None);
+        assert_eq!(empty_info.settings_path.as_deref(), Some("~/.claude-empty"));
     }
 }

@@ -2353,7 +2353,7 @@ mod tests {
         let copy = Session { title: "Northwind deploy plan".into(), live: true, hosted: true, status: Status::Needs, need: Some(Need::Question), ..Session::new(Harness::Claude, "two", "move-auth-copy") };
         let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![old.clone(), copy.clone()])], ..Board::default() };
         let mut cfg = Config::default();
-        cfg.accounts.push(crate::config::AccountCfg { name: "two".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+        cfg.accounts.push(crate::config::AccountCfg { name: "two".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
         let mut origins = crate::origins::Store::default();
         origins.chains.push(crate::origins::MoveChain {
             legs: vec![

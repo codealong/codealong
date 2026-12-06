@@ -210,6 +210,7 @@ export interface AppCommands {
   notch_drag: { args: { dx: number }; result: boolean };
   notch_keys: { args: { on: boolean }; result: void };
   notch_shape: { args: { x: number; y: number; w: number; h: number }; result: void };
+  open_account_settings: { args: { account: string }; result: void };
   open_at_login: { args: Record<string, never>; result: AtLogin };
   open_attachment: { args: { path: string }; result: void };
   open_config: { args: Record<string, never>; result: void };

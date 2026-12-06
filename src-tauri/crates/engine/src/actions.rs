@@ -1620,6 +1620,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let mut cfg = config::Config {
             accounts: vec![account("work"), account("personal")],
@@ -1723,6 +1724,7 @@ mod tests {
                 usage_cap: None,
                 disabled: false,
                 chrome_profile: None,
+                effort: None,
             }],
             ..Default::default()
         };
@@ -1813,6 +1815,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         });
         cfg.routing.groups.push(config::RoutingGroupCfg {
             name: "Work".into(),
@@ -2160,6 +2163,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         });
         let cx_sess = Session {
             hosted: true,

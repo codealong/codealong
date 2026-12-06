@@ -1415,6 +1415,13 @@ impl crate::harness::Adapter for Antigravity {
         true
     }
 
+    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
+        let home = account.home_path();
+        cli_settings(&home)
+            .or_else(|| folders(&home).into_iter().find(|f| f.cli).map(|f| f.path.join("settings.json")))
+            .or(Some(home))
+    }
+
     /// `agy -i <prompt>` opens its terminal UI on a prompt (checked on 1.2.14); it names the
     /// conversation itself. Attachments go as paths, their folders added (`--add-dir`, once
     /// each) so it reads them without asking.
@@ -2304,7 +2311,7 @@ mod tests {
         steps.execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0); INSERT INTO steps VALUES (0, 14, 3), (6, 132, 9);").unwrap();
         drop(steps);
 
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join("antigravity").to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join("antigravity").to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-01T16:56:00Z").unwrap(), ps: Default::default() };
         let mut reader = Reader::default();
@@ -2415,7 +2422,7 @@ mod tests {
         let steps = Connection::open(dir.join("conversations/c1.db")).unwrap();
         steps.execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0); INSERT INTO steps VALUES (0, 14, 3), (1, 15, 3), (2, 132, 2);").unwrap();
 
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-01T16:56:00Z").unwrap(), ps: Default::default() };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
@@ -2472,7 +2479,7 @@ mod tests {
         summaries.execute_batch(SCHEMA).unwrap();
         Connection::open(dir.join("conversations/c1.db")).unwrap().execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0);").unwrap();
 
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let now = on_14th("18:00:00.000");
         let opened = now - 16 * 3_600_000;
@@ -2611,7 +2618,7 @@ mod tests {
     /// turn when that went in the default mode; and from the latest turn alone otherwise.
     #[test]
     fn the_board_says_the_mode_its_terminal_ui_is_in() {
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "/h/.gemini/antigravity-cli".into(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "/h/.gemini/antigravity-cli".into(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let ui = Process { pid: 41, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None };
         let said = |lines: &[&str]| {
             let mut said = Said { agent_mode: Some("default".into()), ..Said::default() };
@@ -2744,7 +2751,7 @@ mod tests {
         // SQLite on Windows can't have a file it holds open renamed, as the test does below.
         drop(steps);
 
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: at + 60_000, ps: Default::default() };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
@@ -2800,7 +2807,7 @@ mod tests {
             .unwrap();
         // c1 has no database of its own yet; c2's has no steps.
         Connection::open(dir.join("conversations/c2.db")).unwrap().execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, step_payload BLOB);").unwrap();
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-15T01:00:00Z").unwrap(), ps: Default::default() };
         let mut reader = Reader { looked_at: Some(Instant::now()), ..Reader::default() };
@@ -2838,7 +2845,7 @@ mod tests {
             std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(format!("{l}\n").as_bytes()).unwrap();
         };
 
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: on_14th("17:50:00.000"), ps: Default::default() };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: vec![log.clone()], started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
@@ -2919,7 +2926,7 @@ mod tests {
         step(2, STEP_USER_INPUT, second);
         step(3, 15, second + 20_000);
 
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: on_14th("18:00:00.000"), ps: Default::default() };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: vec![log.clone()], started: None }], ..Reader::default() };
@@ -3010,7 +3017,7 @@ mod tests {
         steps.execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, step_payload BLOB);").unwrap();
         steps.execute("INSERT INTO steps VALUES (0, 14, 3, ?1)", [began(prompt)]).unwrap();
 
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: dir.to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: prompt + 60_000, ps: Default::default() };
         let mut reader = Reader { processes: vec![Process { pid: 999_999, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
@@ -3022,7 +3029,7 @@ mod tests {
     #[test]
     fn starts_and_resumes_in_its_terminal_ui() {
         use crate::harness::Adapter as _;
-        let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let ask = |prompt: &'static str, model: Option<&'static str>| crate::harness::StartAsk { prompt, session_id: "unused", model, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f") };
         // With nothing to say it only opens; it names the conversation itself.
         let bare = Antigravity.start_in_terminal(&a, &ask("", None));
@@ -3183,7 +3190,7 @@ mod tests {
     #[test]
     fn an_account_with_a_command_of_its_own_has_its_quotas_read() {
         use crate::harness::Adapter as _;
-        let account = AccountCfg { name: "agy".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: Some("/opt/agy/bin/agy".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "agy".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: Some("/opt/agy/bin/agy".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert!(Antigravity.polls_usage(&account) && Antigravity.no_limits(&account).is_none());
         // And it signs in with that command, whatever's installed.
         assert_eq!(Antigravity.sign_in_command(&account), "/opt/agy/bin/agy");
@@ -3193,7 +3200,7 @@ mod tests {
     fn a_prompt_reaches_a_conversation_where_it_runs() {
         use crate::harness::Adapter as _;
         use crate::send::Route;
-        let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let c = Conversation { id: "c1".into(), cli: true, preview: Some("Check logs".into()), ..Default::default() };
         let ui = Process { pid: 41, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None };
         let session = |c: &Conversation, p: Option<&Process>| session::antigravity_session(&a, c, p, true, 0, 0).unwrap();
@@ -3217,7 +3224,7 @@ mod tests {
         let name = format!("codealong-agy-live-{}", std::process::id());
         let folder = std::env::temp_dir().join(&name);
         std::fs::create_dir_all(&folder).unwrap();
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let accounts = std::slice::from_ref(&account);
         let seen = crate::state::SeenState::default();
         let look = || {
@@ -3303,7 +3310,7 @@ mod tests {
     #[test]
     fn reads_enable_telemetry_as_whether_google_trains_on_the_account() {
         use crate::training::State;
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let read = |v: Value| telemetry_training(&account, &v);
         let off = read(serde_json::json!({"userSettings": {}, "regionCode": "US"}));
         assert_eq!((off.state, off.can_stop), (State::Off, false));
@@ -3413,7 +3420,7 @@ mod tests {
         std::fs::write(logs.join("transcript_full.jsonl"), format!("{}\n{}\n", LINES[0], ASKED[0])).unwrap();
         let steps = Connection::open(dir.join("conversations/c1.db")).unwrap();
         steps.execute_batch("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0); INSERT INTO steps VALUES (0, 14, 3), (5, 15, 3), (6, 132, 9);").unwrap();
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join("antigravity").to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join("antigravity").to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let ctx = Ctx { account: &account };
         let session = Session { surface: Surface::Cli, pid: Some(999_999), cwd: "/r/app".into(), ..Session::new(Harness::Antigravity, "antigravity", "c1") };
         use crate::harness::{Adapter as _, Answer};
@@ -3510,7 +3517,7 @@ mod tests {
         conv_db.execute_batch("CREATE TABLE executor_metadata (idx INTEGER PRIMARY KEY, data BLOB);").unwrap();
         conv_db.execute("INSERT INTO executor_metadata VALUES (0, ?1)", [blob]).unwrap();
 
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join("antigravity").to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join("antigravity").to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let listed = token_files_for(&account);
         // `other` belongs to another folder and `unlisted` has no summary row yet; `scratch1` gets the CLI scratch folder.
         assert_eq!(listed.len(), 3);
@@ -3549,7 +3556,7 @@ mod tests {
             std::fs::write(dir.join(format!("brain/{id}/.system_generated/logs/transcript_full.jsonl")), "{}\n").unwrap();
         }
         side::hide("side1");
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join(APP_DIR).to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join(APP_DIR).to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
 
         let mut reader = Reader::default();
         let seen = crate::state::SeenState::default();
@@ -3619,7 +3626,7 @@ mod tests {
         conv_db.execute("INSERT INTO executor_metadata VALUES (0, ?1)", [model_row]).unwrap();
         drop(conv_db);
 
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join(APP_DIR).to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: root.join(APP_DIR).to_string_lossy().into_owned(), command: None, start: None, usage_cap: None, acp: None, monthly: None, per_token: false, disabled: false, chrome_profile: None, effort: None };
         let seen = crate::state::SeenState::default();
         let look = Look { since: 0, now, seen: &seen, ps: Default::default() };
 

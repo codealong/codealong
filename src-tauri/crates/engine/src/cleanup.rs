@@ -1195,6 +1195,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let seen = crate::state::SeenState::default();
         let look = crate::harness::Look { seen: &seen, since: now - 3_600_000, now, ps: Default::default() };

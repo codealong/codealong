@@ -36,6 +36,28 @@ pub fn default_model(a: &AccountCfg) -> Option<String> {
     v.get("model").and_then(serde_json::Value::as_str).map(str::trim).filter(|m| !m.is_empty()).map(str::to_string)
 }
 
+/// The effort level an account's settings.json starts Claude Code on without `--effort`:
+/// `env.CLAUDE_CODE_EFFORT_LEVEL`, else `modelSettings.<default_model>.effortLevel`, else
+/// top-level `effortLevel`. A repo's `.claude/settings.json` or shell env can still override it.
+pub fn default_effort(a: &AccountCfg) -> Option<String> {
+    let bytes = std::fs::read(a.home_path().join("settings.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let clean = |val: Option<&serde_json::Value>| -> Option<String> {
+        val.and_then(serde_json::Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|e| !e.is_empty() && EFFORTS.iter().any(|(id, _)| id == e))
+    };
+    if let Some(e) = clean(v.pointer("/env/CLAUDE_CODE_EFFORT_LEVEL")) {
+        return Some(e);
+    }
+    if let Some(model) = v.get("model").and_then(serde_json::Value::as_str).map(str::trim).filter(|m| !m.is_empty()) {
+        if let Some(e) = clean(v.get("modelSettings").and_then(|ms| ms.get(model)).and_then(|m| m.get("effortLevel"))) {
+            return Some(e);
+        }
+    }
+    clean(v.get("effortLevel"))
+}
+
 /// Whether a background job of the account whose folder is `home`, started in the checkout
 /// `folder`, moves into a worktree of its own before it edits anything (2.1.325's code, the
 /// setting's description and the job's own prompt). Such a job is told to call EnterWorktree
@@ -415,7 +437,7 @@ mod tests {
 
     #[test]
     fn stops_a_job_by_the_id_it_attaches_to() {
-        let a = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert_eq!(stop_command(&a, "claude2 attach 6e07c149").as_deref(), Some("claude2 stop 6e07c149"));
         assert_eq!(stop_command(&a, "claude2 attach 6e07c149; rm -rf ~"), None);
         assert_eq!(stop_command(&a, "claude2 --resume 6e07c149"), None);
@@ -423,7 +445,7 @@ mod tests {
 
     #[test]
     fn forks_under_an_id_it_picks() {
-        let a = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let f = fork_as(&a, "4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f", "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a", "", None, None, None);
         assert_eq!(f.input, "claude2 --resume 4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f --fork-session --session-id 9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a\n");
         assert_eq!(f.key.as_deref(), Some("claude:claude2:9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"));
@@ -431,11 +453,30 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_effort_a_claude_account_starts_on() {
+        let home = crate::fixtures::scratch("claude-default-effort");
+        let a = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        assert_eq!(default_effort(&a), None);
+        std::fs::write(home.join("settings.json"), r#"{"model":"opus","effortLevel":"xhigh"}"#).unwrap();
+        assert_eq!(default_effort(&a).as_deref(), Some("xhigh"));
+        // Per-model modelSettings.<default_model>.effortLevel takes precedence over top-level effortLevel.
+        std::fs::write(home.join("settings.json"), r#"{"model":"opus","effortLevel":"medium","modelSettings":{"opus":{"effortLevel":"high"}}}"#).unwrap();
+        assert_eq!(default_effort(&a).as_deref(), Some("high"));
+        // env.CLAUDE_CODE_EFFORT_LEVEL overrides both.
+        std::fs::write(home.join("settings.json"), r#"{"model":"opus","effortLevel":"medium","modelSettings":{"opus":{"effortLevel":"high"}},"env":{"CLAUDE_CODE_EFFORT_LEVEL":"max"}}"#).unwrap();
+        assert_eq!(default_effort(&a).as_deref(), Some("max"));
+        // Unknown levels are ignored.
+        std::fs::write(home.join("settings.json"), r#"{"effortLevel":"turbo"}"#).unwrap();
+        assert_eq!(default_effort(&a), None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn moves_a_session_to_another_folder_as_itself() {
         use crate::harness::Adapter;
         let id = "4f1c2a9e-0b7d-4e21-9c55-1a2b3c4d5e6f";
         let home = crate::fixtures::scratch("move-folder");
-        let a = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let ctx = crate::harness::Ctx { account: &a };
         let s = Session::new(Harness::Claude, "claude2", id);
         // It resumes by its own ID wherever the terminal opens, so its key stays.
@@ -462,8 +503,8 @@ mod tests {
         }
         let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         std::fs::File::options().write(true).open(old.join(format!("{id}.jsonl"))).unwrap().set_modified(earlier).unwrap();
-        let from = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
-        let to = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let from = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let to = crate::config::AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let ctx = crate::harness::Ctx { account: &from };
         let moved = super::super::ClaudeCode.move_to(&ctx, &Session::new(Harness::Claude, "claude", id), &to, "", None, None).unwrap();
         let path = new.join(format!("{id}.jsonl")).to_string_lossy().replace('\'', "'\\''");
@@ -532,7 +573,7 @@ mod tests {
 
     #[test]
     fn forks_into_the_background_with_the_prompt_quoted_last() {
-        let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let dirs = (Path::new("/i"), Path::new("/f"));
         let id = "3628c9e6-0309-4a30-aed9-3e68d0e66b7e";
         assert_eq!(fork_command_in(&a, id, "", None, None, None, dirs), format!("claude2 --resume {id} --fork-session --bg"));
@@ -549,7 +590,7 @@ mod tests {
 
     #[test]
     fn resumes_in_the_background_with_the_previous_name() {
-        let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let id = "5a8b7c6d-1234-4e56-9abc-def012345678";
         assert_eq!(
             resume_job_command(&a, id, Some("northwind release pipeline"), None, "check build", None, None),
@@ -588,7 +629,7 @@ mod tests {
     #[ignore]
     fn background_round_trip() {
         let folder = PathBuf::from(std::env::var("CODEALONG_TEST_FOLDER").expect("CODEALONG_TEST_FOLDER"));
-        let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let prompt = "Reply with just ok. Don't expand $HOME or `this` or $(say nope) -v";
         let crate::start::Plan::Background { cwd, command } = crate::start::plan(&a, crate::start::Place::Background, &folder, prompt, "unused", Some("haiku"), None, false) else { panic!() };
         let (job, id) = start_background(&a, &cwd, &command).unwrap();

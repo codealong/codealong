@@ -3,15 +3,53 @@
 use crate::util::expand;
 
 use super::{
-    valid_reviewer, AccountCfg, Config, ProjectCfg, QueueCfg, SoundsCfg,
+    valid_reviewer, AccountCfg, Config, HarnessCfg, ProjectCfg, QueueCfg, SoundsCfg,
     ALWAYS_WAITS, DEFAULT_DEVICES_PORT, DUE_WITHIN_MAX, MAX_SEARCH_DAYS, MEETING_COUNTDOWN_MAX,
     MEETING_LEAD_MAX, QUEUE_KINDS, TELL_EVERY_MIN,
 };
 
 pub const HARNESSES: [&str; 6] = ["claude", "codex", "opencode", "antigravity", "cursor", "aside"];
 
-/// Why a list of accounts can't be saved, in words.
+/// Why a list of accounts can't be saved, in words. Callers that validate per-account effort
+/// against each harness's own levels pass `efforts_of` via `check_accounts_with`.
 pub fn check_accounts(accounts: &[AccountCfg]) -> std::result::Result<(), String> {
+    check_accounts_with(accounts, |_| &[])
+        .or_else(|_| check_accounts_basic(accounts))
+}
+
+fn check_accounts_basic(accounts: &[AccountCfg]) -> std::result::Result<(), String> {
+    let all = crate::start::effort_levels();
+    for a in accounts {
+        if let Some(raw) = a.effort.as_deref() {
+            let e = raw.trim();
+            if e.is_empty() {
+                return Err(format!("{}'s effort is empty; take the line out to inherit the harness default.", a.name));
+            }
+            if !all.contains(&e) {
+                return Err(format!("{}'s effort is {e:?}; use one of {}.", a.name, all.join(", ")));
+            }
+        }
+    }
+    let stripped: Vec<AccountCfg> = accounts.iter().map(|a| AccountCfg { effort: None, ..a.clone() }).collect();
+    check_accounts_with(&stripped, |_| &[])
+}
+
+/// Validates an effort value against a harness's allowed effort levels.
+fn check_effort_level(owner: &str, subject: &str, effort: &str, levels: &[(&str, &str)]) -> std::result::Result<(), String> {
+    if levels.iter().any(|(id, _)| *id == effort) {
+        return Ok(());
+    }
+    let takes = levels.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(", ");
+    Err(if takes.is_empty() {
+        format!("{owner} effort is {effort:?}, but {subject} takes no effort level.")
+    } else {
+        format!("{owner} effort is {effort:?}; {subject} takes {takes}.")
+    })
+}
+
+/// Why a list of accounts can't be saved, in words, using `efforts_of` for each account's allowed
+/// effort levels.
+pub fn check_accounts_with(accounts: &[AccountCfg], efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> std::result::Result<(), String> {
     let mut names = std::collections::HashSet::new();
     let mut homes = std::collections::HashSet::new();
     for a in accounts {
@@ -40,6 +78,32 @@ pub fn check_accounts(accounts: &[AccountCfg]) -> std::result::Result<(), String
         }
         if a.chrome_profile.as_deref().is_some_and(|c| c.trim().is_empty()) {
             return Err(format!("{}'s chrome_profile is empty; take the line out to open its pages in the default browser.", a.name));
+        }
+        if let Some(raw) = a.effort.as_deref() {
+            let e = raw.trim();
+            if e.is_empty() {
+                return Err(format!("{}'s effort is empty; take the line out to inherit the harness default.", a.name));
+            }
+            check_effort_level(&format!("{}'s", a.name), &a.name, e, efforts_of(a))?;
+        }
+    }
+    Ok(())
+}
+
+/// Why the `[harnesses.<harness>]` tables can't be saved, in words.
+pub fn check_harnesses_with(harnesses: &std::collections::BTreeMap<String, HarnessCfg>, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> std::result::Result<(), String> {
+    for (key, h) in harnesses {
+        let name = key.trim();
+        if !HARNESSES.contains(&name) {
+            return Err(format!("[harnesses.{key}] isn't a harness; use claude, codex, opencode, antigravity, cursor or aside."));
+        }
+        if let Some(raw) = h.effort.as_deref() {
+            let e = raw.trim();
+            if e.is_empty() {
+                return Err(format!("[harnesses.{name}] effort is empty; take the line out to use the harness's own."));
+            }
+            let probe = AccountCfg { name: name.into(), harness: name.into(), home: String::new(), command: None, start: None, acp: None, monthly: None, per_token: false, disabled: false, usage_cap: None, chrome_profile: None, effort: None };
+            check_effort_level(&format!("[harnesses.{name}]"), name, e, efforts_of(&probe))?;
         }
     }
     Ok(())
@@ -172,8 +236,9 @@ pub fn check_projects(projects: &[ProjectCfg]) -> std::result::Result<(), String
 /// Why the whole config can't be saved, in words. Callers pass `efforts_of` so `config` has no
 /// direct `crate::harness` dependency; most callers use `harness::check_config`.
 pub fn check_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> std::result::Result<(), String> {
-    check_accounts(&cfg.accounts)?;
-    check_routing_with(cfg, efforts_of)?;
+    check_accounts_with(&cfg.accounts, &efforts_of)?;
+    check_harnesses_with(&cfg.harnesses, &efforts_of)?;
+    check_routing_with(cfg, &efforts_of)?;
     check_projects(&cfg.projects)?;
     check_repos(cfg)?;
     if cfg.scan.iter().any(|s| s.trim().is_empty()) {

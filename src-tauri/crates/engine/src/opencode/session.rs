@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn maps_opencode_statuses() {
-        let a = AccountCfg { name: "opencode".into(), harness: "opencode".into(), home: "~/.local/share/opencode".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = AccountCfg { name: "opencode".into(), harness: "opencode".into(), home: "~/.local/share/opencode".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mut row = SessionRow {
             id: "ses_abc1234567".into(),
             directory: "/r".into(),
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn zero_turn_opencode_sessions_stay_off_the_board() {
-        let a = AccountCfg { name: "opencode".into(), harness: "opencode".into(), home: "~/.local/share/opencode".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = AccountCfg { name: "opencode".into(), harness: "opencode".into(), home: "~/.local/share/opencode".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let empty = SessionRow {
             id: "ses_empty00001".into(),
             directory: "/r/meadow".into(),

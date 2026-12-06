@@ -33,6 +33,8 @@ struct Cached {
     #[serde(default)]
     priority: i64,
     #[serde(default)]
+    default_reasoning_level: Option<String>,
+    #[serde(default)]
     supported_reasoning_levels: Vec<Level>,
 }
 
@@ -81,6 +83,32 @@ pub fn default_model(home: &Path) -> Option<String> {
     let config: toml::Table = toml::from_str(&text).ok()?;
     let profiled = config.get("profile").and_then(|p| p.as_str()).and_then(|p| config.get("profiles")?.get(p)?.get("model"));
     profiled.or_else(|| config.get("model"))?.as_str().map(str::trim).filter(|m| !m.is_empty()).map(str::to_string)
+}
+
+/// The reasoning effort the account's config.toml starts Codex on without `-c model_reasoning_effort=...`:
+/// its active `profile`'s `model_reasoning_effort`, else top-level `model_reasoning_effort`,
+/// else the default model's `default_reasoning_level` from `models_cache.json`.
+pub fn default_effort(home: &Path) -> Option<String> {
+    let clean = |val: Option<&str>| -> Option<String> {
+        val.map(|s| s.trim().to_ascii_lowercase())
+            .filter(|e| !e.is_empty() && EFFORTS.iter().any(|(id, _)| id == e))
+    };
+    if let Ok(text) = std::fs::read_to_string(home.join("config.toml")) {
+        if let Ok(config) = toml::from_str::<toml::Table>(&text) {
+            let profiled = config
+                .get("profile")
+                .and_then(|p| p.as_str())
+                .and_then(|p| config.get("profiles")?.get(p)?.get("model_reasoning_effort"));
+            if let Some(e) = clean(profiled.or_else(|| config.get("model_reasoning_effort")).and_then(|v| v.as_str())) {
+                return Some(e);
+            }
+        }
+    }
+    let model = default_model(home)?;
+    cached(home)
+        .into_iter()
+        .find(|m| m.slug == model)
+        .and_then(|m| clean(m.default_reasoning_level.as_deref()))
 }
 
 #[cfg(test)]
@@ -151,6 +179,22 @@ mod tests {
         assert_eq!(default_model(&home).as_deref(), Some("gpt-6-luna"));
         std::fs::write(home.join("config.toml"), "model = \"gpt-6-astra\"\nprofile = \"plain\"\n\n[profiles.plain]\napproval_policy = \"never\"\n").unwrap();
         assert_eq!(default_model(&home).as_deref(), Some("gpt-6-astra"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn reads_the_effort_a_codex_account_starts_on() {
+        let home = scratch("codex-default-effort");
+        assert_eq!(default_effort(&home), None);
+        std::fs::write(home.join("config.toml"), "model = \"gpt-6-astra\"\nmodel_reasoning_effort = \"xhigh\"\n").unwrap();
+        assert_eq!(default_effort(&home).as_deref(), Some("xhigh"));
+        // Active profile's model_reasoning_effort wins over top-level.
+        std::fs::write(home.join("config.toml"), "model = \"gpt-6-astra\"\nmodel_reasoning_effort = \"xhigh\"\nprofile = \"fast\"\n\n[profiles.fast]\nmodel_reasoning_effort = \"low\"\n").unwrap();
+        assert_eq!(default_effort(&home).as_deref(), Some("low"));
+        // Falls back to the default model's default_reasoning_level in models_cache.json when config.toml sets none.
+        std::fs::write(home.join("config.toml"), "model = \"gpt-6-luna\"\n").unwrap();
+        std::fs::write(home.join("models_cache.json"), r#"{"models":[{"slug":"gpt-6-luna","default_reasoning_level":"high"}]}"#).unwrap();
+        assert_eq!(default_effort(&home).as_deref(), Some("high"));
         let _ = std::fs::remove_dir_all(&home);
     }
 }

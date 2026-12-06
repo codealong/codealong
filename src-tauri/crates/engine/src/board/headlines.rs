@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(t[0].label, "Respond in Rex");
         assert!(t.iter().all(|x| !x.id.ends_with("|claude-app")), "claude2 isn't the Claude app's account");
         assert!(t.iter().any(|x| x.label == "Open in Cursor"));
-        let main = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let main = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mine = claude_session(&main, Some(&reg("waiting", NOW)), Some(&tr()), 0, NOW, &Quiet::default()).unwrap();
         let (t, _) = targets(&seed("/r/spark-portal", "portal"), &[mine], None, None, &apps);
         let app = |t: &[Target]| t.iter().find(|x| x.id.ends_with("|claude-app")).map(|x| (x.label.clone(), x.detail.clone().unwrap_or_default(), x.disabled));

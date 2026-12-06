@@ -144,7 +144,22 @@ export function SettingsDialog({ section, onSection, focus, usage, training, mcp
   // of sight, and nothing in it takes the keyboard from the search.
   const aim = searching ? null : focus;
   const paneOf = (s: SettingsSection): React.ReactNode => {
-    if (s === 'accounts') return <AccountsSection focus={aim} usage={usage} training={training} mcp={mcp} terminal={apps.terminal} now={now} onSaved={() => void load()} />;
+    if (s === 'accounts')
+      return (
+        <AccountsSection
+          focus={aim}
+          usage={usage}
+          training={training}
+          mcp={mcp}
+          terminal={apps.terminal}
+          editor={apps.editor}
+          cfg={cfg}
+          cfgDisabled={!!broken}
+          onSaveConfig={save}
+          now={now}
+          onSaved={() => void load()}
+        />
+      );
     if (s === 'agents') return <AgentsSection cfg={cfg} disabled={!!broken} onSave={save} />;
     if (view === null) return error ? <p className="ca-form-error">{error}</p> : <p className="ca-empty">Reading settings…</p>;
     if (s === 'file') return <FilePane view={view} draft={fileDraft} onDraft={setFileDraft} editor={apps.editor} onOpenConfig={onOpenConfig} onSaved={() => void load()} />;

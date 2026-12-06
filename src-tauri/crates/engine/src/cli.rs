@@ -1734,7 +1734,7 @@ mod tests {
     }
 
     pub(super) fn boundary_cfg() -> Config {
-        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mut cfg = Config { accounts: vec![account("claude-work"), account("claude")], ..Config::default() };
         let member = crate::config::GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() };
         cfg.routing.groups = vec![crate::config::RoutingGroupCfg { name: "authorized".into(), boundary: true, members: vec![member], ..Default::default() }];

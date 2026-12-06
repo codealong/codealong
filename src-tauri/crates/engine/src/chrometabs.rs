@@ -2500,6 +2500,7 @@ pub(crate) mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: Some("Work".into()),
+            effort: None,
         });
         cfg.accounts.push(crate::config::AccountCfg {
             name: "b".into(),
@@ -2513,6 +2514,7 @@ pub(crate) mod tests {
             usage_cap: None,
             disabled: true,
             chrome_profile: Some("Personal".into()),
+            effort: None,
         });
         assert_eq!(profile_for_home(&cfg, &home_a), Some("Work"));
         assert_eq!(profile_for_home(&cfg, &home_b), None);

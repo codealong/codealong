@@ -789,6 +789,20 @@ pub fn accounts() -> Vec<AccountInfo> {
             usage_cap: a.usage_cap,
             disabled: a.disabled,
             chrome_profile: a.chrome_profile.clone(),
+            effort: a.effort.clone(),
+            native_effort: match a.harness.as_str() {
+                "claude" => Some("xhigh".into()),
+                "codex" => Some("high".into()),
+                _ => None,
+            },
+            settings_path: match a.harness.as_str() {
+                "claude" => Some(format!("{}/settings.json", a.home.trim_end_matches('/'))),
+                "codex" => Some(format!("{}/config.toml", a.home.trim_end_matches('/'))),
+                "antigravity" => Some("~/.gemini/antigravity-cli/settings.json".into()),
+                "opencode" => Some("~/.config/opencode/opencode.json".into()),
+                "cursor" => Some(format!("{}/cli-config.json", a.home.trim_end_matches('/'))),
+                _ => Some(a.home.clone()),
+            },
             chrome_status: chrome_for(&a.name),
             makes_pages: crate::harness::of(a).is_some_and(|h| !h.artifact_needles().is_empty()),
             copies_settings: crate::harness::of(a).is_some_and(|h| h.copies_settings()),
@@ -833,6 +847,16 @@ pub fn start_options(board: &Board) -> StartOptions {
             let models = models_of(&a.name);
             let mut account = crate::start::account_options(a, places, &terminal, || models.first().map(|m| m.id.clone()), || models.clone());
             account.buffer = cfg.routing.buffer;
+            if !account.efforts.is_empty() {
+                let native = match a.harness.as_str() {
+                    "claude" => Some("xhigh".into()),
+                    "codex" => Some("high".into()),
+                    _ => None,
+                };
+                let (level, from) = cfg.resolved_default_effort(a, native);
+                account.default_effort = level;
+                account.default_effort_from = from;
+            }
             for place in account.places.iter_mut().filter(|p| p.service) {
                 place.isolates_in = mains.clone();
             }

@@ -3703,7 +3703,7 @@ control on over there).
 
 Your terminal (Ghostty, iTerm2, Terminal or Rex) starts Claude Code on your prompt, on the account's
 default model or the one you picked (Fable, Opus, Sonnet, Haiku, 1M context, Opus Plan Mode) at the
-effort you picked (`--effort`; Haiku takes none, and Default is the account's `effortLevel`), and with New worktree Claude Code and Cursor make a fresh worktree themselves (`--worktree`), while
+effort you picked (`--effort`; Haiku takes none, and Default resolves from the account's `effort` override, else `[harnesses.<harness>] effort`, else the harness's own `effortLevel` or `model_reasoning_effort` — configured under Settings › Accounts, where each account card also has **Open settings** to open its native config file in your editor), and with New worktree Claude Code and Cursor make a fresh worktree themselves (`--worktree`), while
 for other harnesses (Antigravity, Codex, OpenCode) and hosted Codealong sessions Codealong creates
 one in `<main>/.codealong/worktrees/` (running the repo's trusted `WorktreeCreate` hook when one is
 declared, otherwise `git worktree add --no-track` from the default branch, with `.codealong/worktrees/`
