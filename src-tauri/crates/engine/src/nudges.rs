@@ -601,14 +601,32 @@ impl Nudger {
 /// An approval the board saw without its review among what's new (one given before the nudge or
 /// the watch began, or the PR's `updatedAt` not moved yet): who approved it, as the detail's
 /// standing reviews say, whoever signs in to `gh` among them, since an approval is news whoever
-/// gave it; in the board's words where the detail wasn't read or lists none yet.
+/// gave it; in the board's words where the detail wasn't read or lists none yet. An approval with
+/// an agent's review in it says so, as a new one does (`told`), since a merge may wait on a
+/// person's approval; what the review said isn't told again.
 fn approved_line(detail: Option<&PrDetail>) -> String {
-    let by: Vec<&str> = detail.map(|d| d.reviews.iter().filter(|r| r.state == "APPROVED").map(|r| r.author.as_str()).collect()).unwrap_or_default();
-    match by.as_slice() {
-        [] => "It was approved.".into(),
-        [one] => format!("{one} approved it."),
-        [rest @ .., last] => format!("{} and {last} approved it.", rest.join(", ")),
+    let Some(d) = detail else { return "It was approved.".into() };
+    let by: Vec<(&str, Vec<String>)> = d
+        .reviews
+        .iter()
+        .filter(|r| r.state == "APPROVED")
+        .map(|r| {
+            let body = d.comments.iter().find(|c| c.author == r.author && c.at == r.at && c.path.is_none());
+            (r.author.as_str(), body.map(|c| agents_in(&c.body).0).unwrap_or_default())
+        })
+        .collect();
+    let names: Vec<&str> = by.iter().map(|(who, _)| *who).collect();
+    let mut line = match names.as_slice() {
+        [] => return "It was approved.".into(),
+        [one] => format!("{one} approved it"),
+        [rest @ .., last] => format!("{} and {last} approved it", rest.join(", ")),
+    };
+    for (who, agents) in by.iter().filter(|(_, agents)| !agents.is_empty()) {
+        let whose = if names.len() == 1 { "their".to_string() } else { format!("{who}'s") };
+        line.push_str(&format!(", with {whose} agent's review ({}) in it", agents.join(" and ")));
     }
+    line.push('.');
+    line
 }
 
 /// How much of what someone wrote goes in.
@@ -1792,6 +1810,18 @@ mod tests {
         let text = message(&approved, Some(Err("gh timed out after 30s")), Some("me")).unwrap().unwrap();
         assert!(text.contains("- It was approved.\n"), "{text}");
         assert_eq!(glance("On your PR #1 “Fix it” (https://github.com/o/r/pull/1):\n- ana and me approved it.\nReady to merge.").unwrap().words(), "ana and me approved it");
+        // An agent's review in an approval is said, as a new one's is, without its words again.
+        let signed = |author: &str| comment("r1", author, "Looks right.\n\n<sub>Reviewed 3af044a with Codex · posted via Codealong</sub>\n<!-- codealong-review o/r#1 3af044a -->", UPDATED - 50_000, None, false);
+        let with_agent = |reviews: Vec<PrReview>, comments: Vec<PrComment>| message(&approved, Some(Ok(&detail(reviews, comments))), Some("me")).unwrap().unwrap();
+        let text = with_agent(vec![review("ana", "APPROVED")], vec![signed("ana")]);
+        assert!(text.contains("- ana approved it, with their agent's review (Codex) in it.\n") && !text.contains("Looks right"), "{text}");
+        // Its card's line stays brief, as a new one's does.
+        assert_eq!(glance(&text).unwrap().words(), "ana approved it");
+        let text = with_agent(vec![review("ken", "APPROVED"), review("ana", "APPROVED")], vec![signed("ana")]);
+        assert!(text.contains("- ken and ana approved it, with ana's agent's review (Codex) in it.\n"), "{text}");
+        // A comment of theirs at another time isn't their approval's.
+        let text = with_agent(vec![review("ana", "APPROVED")], vec![comment("r2", "ana", "<sub>Reviewed 3af044a with Codex · posted via Codealong</sub>\n<!-- codealong-review o/r#1 3af044a -->", UPDATED, None, false)]);
+        assert!(text.contains("- ana approved it.\n"), "{text}");
     }
 
     /// GitHub says a PR is approved and lists the review that approved it a board or two apart,
