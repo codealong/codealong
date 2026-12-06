@@ -181,6 +181,7 @@ describe('CodealongCard PR glance', () => {
       [prGlance(['Codex, gpt-5.5 reviewed it · 2 comments'], { number: 7 }, 'review'), 'Codex, gpt-5.5 reviewed #7 · 2 comments'],
       [prGlance(['Codex, gpt-5.5 reviewed it, with a comment on a line'], { number: 7 }, 'review'), 'Codex, gpt-5.5 reviewed #7 · 1 comment'],
       [prGlance(['Codex, gpt-5.5 reviewed it, with 2 comments on lines'], { number: 7 }, 'review'), 'Codex, gpt-5.5 reviewed #7 · 2 comments'],
+      [prGlance(['ana and me approved it']), 'ana and me approved #430'],
       [prGlance(['approved']), '#430 approved'],
       [prGlance(['It was approved']), '#430 approved'],
       [prGlance(['merged']), '#430 merged'],
