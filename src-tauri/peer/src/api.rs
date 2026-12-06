@@ -1826,7 +1826,8 @@ mod tests {
                     glance: Some(crate::glance::Glance {
                         about: crate::glance::About::Helper,
                         pr: Some(crate::glance::Pr { number: 7, title: "Add teams".into(), url: Some("https://github.com/acme/web/pull/7".into()) }),
-                        parts: vec![crate::glance::Part { session: Some(crate::glance::Named { key: "claude:work:k".into(), title: "Check staging".into() }), line: "ended its turn".into() }],
+                        parts: vec![crate::glance::Part { session: Some(crate::glance::Named { key: "claude:work:k".into(), title: "Check staging".into() }), line: "ended its turn".into(), ..Default::default() }],
+                        ..Default::default()
                     }),
                     id: None,
                     input: None,

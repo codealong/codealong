@@ -55,7 +55,7 @@ export function useRevealAsks({ board, devices, deviceLanes, reveal, setToast, t
   // they come, and said to be missing only once they have, or haven't for a while.
   useEffect(() => {
     if (!openedLink || !board || board.loading) return;
-    const went = opened(openedLink, linkHost.sessions(), todoStore.todos);
+    const went = opened(openedLink, linkHost.sessions(), todoStore.todos, board.schedules ?? [], board.bots ?? []);
     if ('none' in went && went.awaits !== null && mayYetCome(went.awaits, devices)) {
       linkWaits.current ||= Date.now() + DEVICES_WAIT_MS;
       const left = linkWaits.current - Date.now();
@@ -68,6 +68,8 @@ export function useRevealAsks({ board, devices, deviceLanes, reveal, setToast, t
     setOpenedLink(null);
     if ('session' in went) reveal.current({ kind: 'session', laneId: went.session.lane.id, key: went.session.session.key });
     else if ('todo' in went) reveal.current({ kind: 'todo', id: went.todo.id });
+    else if ('schedule' in went) reveal.current({ kind: 'schedule', id: went.schedule.id });
+    else if ('bot' in went) reveal.current({ kind: 'bot', id: went.bot.id });
     else setToast(went.none);
   }, [openedLink, board, devices, deviceLanes, linkWaited, reveal, setToast, todoStore.todos]);
 

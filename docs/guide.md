@@ -951,17 +951,21 @@ Reviews for one to a review or a comment. ⌘-click, or Open on GitHub in its ca
 GitHub instead. A PR the board doesn't list (an older one, another repo's) is asked of GitHub when
 its card first shows, and has no panel here, so a click opens it on GitHub. A link to a PR in a
 PR's description shows it the same way.
-A link to a session or a todo, as the codealong skill has an agent write one when it names them to
-you (`[its title](codealong://session/<key>)`, `codealong://todo/<id>`), is that session or todo:
-a session's wears its status and emblem as they are now, a todo's its box, and a bare one reads as
-its title. Hovering a session's shows its card, with who runs it, what it's doing and its
-worktree; a click shows the session here, with the way back, ⌘-click opens it where it runs, and a
-right-click has its menu. A click on a todo's shows the todo. A session's key or a todo's id
+A link to a session, todo, schedule or bot, as the codealong skill has an agent write one when it
+names them to you (`[its title](codealong://session/<key>)`, `codealong://todo/<id>`,
+`codealong://schedule/<id>`, `codealong://bot/<slug>`), is that entity:
+a session's wears its status and emblem as they are now, a todo's its box, a schedule's its
+calendar icon, a bot's its face or robot icon, and a bare one reads as its title. Hovering a
+session's shows its card, with who runs it, what it's doing and its worktree; a click shows the
+session here, with the way back, ⌘-click opens it where it runs, and a right-click has its menu.
+A click on a todo's shows the todo, a schedule's shows it in Schedules, and a bot's shows its
+session or panel. A session's key, a todo's or schedule's id, or a bot's handle (`bot:<slug>`)
 written as code is a link the same way, and so is the sender named over a message another session
-sent. A link only shows what it names, and one that names nothing Codealong lists is its words.
+sent or the schedule named on a schedule run's card. A link only shows what it names, and one that
+names nothing Codealong lists is its words.
 On macOS a click on one outside Codealong opens it here too: in a terminal that opens links
 (Claude Code's replies carry them under their words), a note or a chat, the main window comes
-forward on the session or todo it names, and says so when there's none. Not yet on Linux.
+forward on the session, todo, schedule or bot it names, and says so when there's none. Not yet on Linux.
 What Codex's app draws in a reply is drawn here too, near enough. A writing block, a finished piece
 of writing such as an email, a message to paste elsewhere or a document, is a card named for its
 kind, with Copy, which copies the writing without the lines around it. An email shows its recipients

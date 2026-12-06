@@ -289,6 +289,14 @@ export function useCardHost({ sessionKey, anchor, beside, live, apps, terminal, 
     away();
     void showMain({ kind: 'todo', id: t.id });
   };
+  const showSchedule = (s: { id: string }) => {
+    away();
+    void showMain({ kind: 'schedule', id: s.id });
+  };
+  const showBot = (b: { id: string }) => {
+    away();
+    void showMain({ kind: 'bot', id: b.id });
+  };
   const open = (l: Lane, target: string) => openWhere(where(l, target), { report, from: 'panel', before: away });
   usePrLinks(live.board?.prs, live.board?.lanes, {
     report,
@@ -296,6 +304,8 @@ export function useCardHost({ sessionKey, anchor, beside, live, apps, terminal, 
     followPr,
     showSession,
     showTodo,
+    showSchedule,
+    showBot,
     openSession: (l, s) => open(l, s.openTarget),
     sessionMenu: (l, s) => {
       const can: menus.SessionCan = { report, open, terminal, reveal: () => showSession(l, s), editors: apps ? { apps, icons } : undefined, desktop: onDesktop, left: away, labels: live.board?.labels } satisfies menus.CanIn<'link'>;

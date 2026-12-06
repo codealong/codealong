@@ -847,6 +847,8 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
         let s = item[..cut].trim().trim_end_matches('.');
         if let Some(base) = s.strip_prefix("Its branch now conflicts with ").and_then(|r| r.strip_suffix(", its base")) {
             format!("conflicts with {base}")
+        } else if s == "Its branch now conflicts with its base" {
+            "conflicts".to_string()
         } else if let Some(rest) = s.strip_prefix("Its branch now ") {
             rest.to_string()
         } else if let Some(rest) = s.strip_prefix("Its ") {
@@ -856,7 +858,11 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
         } else if let Some(rest) = s.strip_prefix("It was ") {
             rest.to_string()
         } else if s == "Changes were asked for" {
-            "changes asked for".to_string()
+            "changes requested".to_string()
+        } else if let Some(who) = s.strip_suffix(" asked for changes") {
+            format!("{who} requested changes")
+        } else if let Some(who) = s.strip_suffix(" had a review dismissed") {
+            format!("{who}'s review dismissed")
         } else {
             s.to_string()
         }
@@ -883,7 +889,8 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     Some(crate::glance::Glance {
         about: crate::glance::About::Pr,
         pr: Some(crate::glance::Pr { number: number.parse().ok()?, title: title.trim().to_string(), url: Some(url.to_string()) }),
-        parts: parts.map(|line| crate::glance::Part { session: None, line: crate::glance::cut(&line) }).collect(),
+        parts: parts.map(|line| crate::glance::Part { line: crate::glance::cut(&line), ..crate::glance::Part::default() }).collect(),
+        ..crate::glance::Glance::default()
     })
 }
 
@@ -1660,7 +1667,7 @@ mod tests {
         let g = glance(&text).unwrap();
         assert_eq!(g.about, crate::glance::About::Pr);
         assert_eq!(g.pr, Some(crate::glance::Pr { number: 1, title: "Let the agent add photos".into(), url: Some("https://github.com/o/r/pull/1".into()) }));
-        assert_eq!(g.words(), "ana asked for changes · ana commented on src/a.ts");
+        assert_eq!(g.words(), "ana requested changes · ana commented on src/a.ts");
         assert_eq!(crate::glance::of(&text), g);
         // A comment with a list in it: its lines go under it, and none reads as a happening.
         let listed = detail(vec![PrReview { author: "ana".into(), state: "COMMENTED".into(), at: Some(UPDATED + 10), mine: false, bot: false }], vec![comment("c1", "ana", "Two things:\n- It was merged.\n- Its checks failed.", UPDATED + 10, None, false)]);
@@ -1686,7 +1693,7 @@ mod tests {
         let taken = PrItem { primary: Some("lead".into()), taken_over: true, ..p.clone() };
         let text = words(&taken, &why, Some(&d), Some("me"), NudgeAbout::Everything).unwrap();
         assert!(text.ends_with("\nAnother session did its work (a helper of yours, say); `codealong pr show o/r#1` names it. Not a go-ahead to merge."), "{text}");
-        assert_eq!(glance(&text).unwrap().words(), "ana asked for changes · ana commented on src/a.ts");
+        assert_eq!(glance(&text).unwrap().words(), "ana requested changes · ana commented on src/a.ts");
     }
 
     #[test]
@@ -1708,9 +1715,9 @@ mod tests {
         let conflicted = "On your PR #430 “Severity floor” (https://github.com/o/r/pull/430):\n- whather approved it.\n- Its branch now conflicts with main, its base.\nTake it from there.";
         assert_eq!(glance(conflicted).unwrap().words(), "whather approved it · conflicts with main");
         let base_only = "On your PR #430 “Severity floor” (https://github.com/o/r/pull/430):\n- Its branch now conflicts with its base.\nTake it from there.";
-        assert_eq!(glance(base_only).unwrap().words(), "conflicts with its base");
-        let board_only = "On your PR #1 “Fix” (https://github.com/o/r/pull/1):\n- It was approved.\n- Changes were asked for.\n- It was merged.\n- It was closed without being merged.\nNothing more.";
-        assert_eq!(glance(board_only).unwrap().words(), "approved · changes asked for · merged · closed");
+        assert_eq!(glance(base_only).unwrap().words(), "conflicts");
+        let board_only = "On your PR #1 “Fix” (https://github.com/o/r/pull/1):\n- It was approved.\n- Changes were asked for.\n- ana had a review dismissed.\n- It was merged.\n- It was closed without being merged.\nNothing more.";
+        assert_eq!(glance(board_only).unwrap().words(), "approved · changes requested · ana's review dismissed · merged · closed");
         // Turned on for one approved already, with nothing read: said in the board's words.
         assert!(words(&approved, &Why { approved: true, ..Why::default() }, None, None, NudgeAbout::Everything).unwrap().contains("- It was approved.\n"));
         let merged = off(PrItem { state: PrState::Merged, mine: false, ..pr("o/r#1", PrState::Open, &[A]) });

@@ -113,6 +113,25 @@ fn withdrew_note(waited: &str) -> String {
     WITHDREW.replace("{waited}", waited)
 }
 
+/// What a handoff's withdrawn-prompt notice (`withdrew_note`) comes to on its card in the
+/// conversation (glance.rs).
+pub fn glance(text: &str) -> Option<crate::glance::Glance> {
+    const OPEN: &str = "This conversation moved here while it waited for your user ";
+    const CLOSE: &str = ", and the move withdrew that request unanswered";
+    let rest = text.strip_prefix(OPEN)?;
+    let (waited, _) = rest.split_once(CLOSE)?;
+    let line = if waited == "to approve its plan" {
+        "Moved · withdrew plan approval".to_string()
+    } else if let Some(tool) = waited.strip_prefix("to allow ") {
+        format!("Moved · withdrew “allow {tool}”")
+    } else if let Some(q) = waited.strip_prefix("to answer ") {
+        format!("Moved · withdrew {q}")
+    } else {
+        "Moved · withdrew pending prompt".to_string()
+    };
+    Some(crate::glance::line(crate::glance::About::CarryOn, &line))
+}
+
 /// What a session waits on you for, as words that follow "waited for you".
 fn waited_for(p: &crate::harness::Pending) -> String {
     if !p.questions.is_empty() {
@@ -1372,7 +1391,8 @@ fn render_anchor(items: &[Item], budget: usize) -> (Option<String>, HashSet<usiz
         return (None, indices);
     }
     let mut parts = Vec::new();
-    if let Some((i, first)) = items.iter().enumerate().find(|(_, it)| it.kind == "you" && !it.text.trim().is_empty()) {
+    let first = items.iter().enumerate().find(|(_, it)| it.kind == "you" && !it.text.trim().is_empty()).or_else(|| items.iter().enumerate().find(|(_, it)| it.kind == "codealong" && !it.text.trim().is_empty()));
+    if let Some((i, first)) = first {
         indices.insert(i);
         let goal_budget = (budget * 2 / 3).min(1_600);
         parts.push(format!("**Original request:**\n{}", clip_chars(first.text.trim(), goal_budget)));
@@ -1952,5 +1972,14 @@ mod tests {
         assert!(fresh.is_file());
         assert!(!stale.exists(), "files older than 30 days are pruned");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn withdrew_note_reads_back_concisely_for_its_card() {
+        assert_eq!(glance(&withdrew_note("to approve its plan")).unwrap().words(), "Moved · withdrew plan approval");
+        assert_eq!(glance(&withdrew_note("to allow Bash")).unwrap().words(), "Moved · withdrew “allow Bash”");
+        assert_eq!(glance(&withdrew_note("to answer “Pick one”")).unwrap().words(), "Moved · withdrew “Pick one”");
+        assert_eq!(glance(&withdrew_note("to allow Bash")).unwrap().about, crate::glance::About::CarryOn);
+        assert_eq!(glance("Unrelated message"), None);
     }
 }

@@ -1895,7 +1895,7 @@ mod tests {
 
         // Its own, from the compaction it was copied at, and on back in the copy before it.
         let newest = page(None);
-        assert_eq!(said(&newest), [("note", "The conversation was compacted here".to_string(), false), ("agent", "Still nothing.".into(), false), ("you", "And now?".into(), false), ("agent", "One new alert.".into(), false)]);
+        assert_eq!(said(&newest), [("note", "Compacted".to_string(), false), ("agent", "Still nothing.".into(), false), ("you", "And now?".into(), false), ("agent", "One new alert.".into(), false)]);
         assert_eq!(newest.before, Some(EARLIER + at(&copy, 8)), "back from that compaction's boundary, which kept nothing whole");
         // That copy's, to the messages its compaction kept, and on back in the original.
         let back = page(newest.before);

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, engine, mountHook, settle } from './testing/dom';
 import type { Reveal } from './api';
-import { sessionLink, todoLink } from './codealongLinks';
+import { botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
 import * as fx from './testing/fixtures';
 import type { Board, DevicesView, Lane, Todo } from './types';
 import { usePrLinks } from './ui/PrLink';
@@ -14,7 +14,9 @@ import { DEVICES_WAIT_MS, useRevealAsks, type RevealAsksInput } from './useRevea
 const kestrel = fx.session({ key: 'claude:northwind:kestrel' });
 const app = fx.lane({ id: '/r/northwind/app', sessions: [kestrel] });
 const todo = fx.todo({ id: 't-importer' });
-const read = (over: Partial<Board> = {}): Board => fx.board({ lanes: [app], todos: [todo], ...over });
+const sched = { id: 's-ops12345', name: 'Ops alerts' } as unknown as NonNullable<Board['schedules']>[number];
+const bot = { id: 'b-ops12345', slug: 'ops-watch', name: 'Ops Watch' } as unknown as NonNullable<Board['bots']>[number];
+const read = (over: Partial<Board> = {}): Board => fx.board({ lanes: [app], todos: [todo], schedules: [sched], bots: [bot], ...over });
 /** A session on another of your devices, in a worktree of its own there. */
 const farKey = '@m1:claude:atlas:far';
 const far: Lane = fx.lane({ id: '@m1:/r/atlas/site', sessions: [fx.session({ key: farKey })] });
@@ -121,6 +123,21 @@ describe('a link macOS opened', () => {
     opened(todoLink('t-gone'));
     await mount();
     expect(did).toEqual(['say “There’s no todo t-gone here.”']);
+  });
+
+  it('shows the schedule or bot it names, or says there’s none', async () => {
+    opened(scheduleLink('s-ops12345'));
+    await mount();
+    expect(revealed).toEqual([{ kind: 'schedule', id: 's-ops12345' }]);
+    opened(botLink('ops-watch'));
+    await mount();
+    expect(revealed).toEqual([
+      { kind: 'schedule', id: 's-ops12345' },
+      { kind: 'bot', id: 'b-ops12345' },
+    ]);
+    opened(botLink('no-such-bot'));
+    await mount();
+    expect(did).toEqual(['say “There’s no bot no-such-bot here.”']);
   });
 
   it('is taken again when the app says there’s one, as the window’s `reveal` asks', async () => {

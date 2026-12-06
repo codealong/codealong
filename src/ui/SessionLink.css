@@ -6,6 +6,8 @@
    message's heading, which names its sender (MessageCard.tsx `PeerLabel`). */
 .ca-sesslink,
 .ca-todolink,
+.ca-schedlink,
+.ca-botlink,
 .ca-sidelink {
   color: inherit;
   text-decoration: underline;
@@ -22,6 +24,8 @@
 }
 .ca-sesslink:hover,
 .ca-todolink:hover,
+.ca-schedlink:hover,
+.ca-botlink:hover,
 .ca-sidelink:hover {
   text-decoration-color: currentColor;
 }
@@ -32,15 +36,24 @@
   margin-right: 3px;
   vertical-align: -2px;
 }
-.ca-todolink .ca-todoglyph {
+.ca-todolink .ca-todoglyph,
+.ca-schedlink .ca-schedlink-icon {
   margin-right: 3px;
   vertical-align: -1px;
+}
+.ca-botlink .ca-botlink-icon {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 3px;
+  vertical-align: -2px;
 }
 
 /* A key or an id written as code: the code as written, underlined as a path that opens is
    (Markdown.css `.ca-ic-path`), so the link draws no line of its own under it. */
 .ca-sesslink.is-plain,
-.ca-todolink.is-plain {
+.ca-todolink.is-plain,
+.ca-schedlink.is-plain,
+.ca-botlink.is-plain {
   text-decoration: none;
 }
 

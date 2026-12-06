@@ -260,7 +260,7 @@ mod tests {
         assert_eq!((h.count, h.at), (1, parse_rfc3339_ms("2026-10-07T16:27:04.328Z").unwrap()));
         // The conversation shows where it was held.
         let said = crate::claude::conversation_items(&serde_json::from_str(&line).unwrap(), 0);
-        assert_eq!(said.iter().map(|i| (&*i.kind, &*i.text)).collect::<Vec<(&str, &str)>>(), [("note", "Held a message from “Scratch sender one” for you to allow")]);
+        assert_eq!(said.iter().map(|i| (&*i.kind, &*i.text)).collect::<Vec<(&str, &str)>>(), [("note", "Held message from “Scratch sender one”")]);
         // A sender that gave no name is said as Claude Code says it.
         let bare = serde_json::json!({ "type": "system", "content": "Held peer message — from an unidentified session — not delivered to Claude (1 held). It is being reviewed before delivery." });
         let Some(Hold::Held(h)) = hold_of(&bare) else { panic!("not read") };

@@ -17,7 +17,7 @@
 
 import { useContext, useSyncExternalStore, type ReactNode } from 'react';
 import { showMain } from '../api';
-import { sessionLink, sessionNamed, todoLink, todoNamed } from '../codealongLinks';
+import { botLink, botNamed, scheduleLink, scheduleNamed, sessionLink, sessionNamed, todoLink, todoNamed } from '../codealongLinks';
 import { cmd } from '../platform';
 import { STATUS_WORD } from '../todos';
 import type { Lane, Session } from '../types';
@@ -25,7 +25,7 @@ import { ImagesFrom } from './DescriptionEditor';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { PanelSession } from './PanelSession';
 import { linkHost, type PrLinkActions } from './PrLink';
-import { SessionEmblem, SessionGlyph, WorktreeChip } from './primitives';
+import { Icon, SessionEmblem, SessionGlyph, WorktreeChip } from './primitives';
 import { TodoGlyph } from './TodoBits';
 
 interface LinkProps {
@@ -142,6 +142,61 @@ export function TodoLink({ id, children, unknown, plain }: LinkProps & { id: str
     >
       {!plain && <TodoGlyph status={todo.status} size={10} />}
       {children ?? title}
+    </a>
+  );
+}
+
+/** `id`: the schedule's id (or empty for older messages without one), with optional `name`
+ *  fallback to match unique schedule names on the board. `icon` (default `!plain`) draws the
+ *  leading calendar glyph; card headings pass `icon={false}` so they don't double the card icon. */
+export function ScheduleLink({ id, name, children, unknown, plain, icon = !plain }: LinkProps & { id: string; name?: string; icon?: boolean }) {
+  const schedule = useLinked(() => scheduleNamed(linkHost.schedules(), id, name));
+  if (!schedule) return <>{unknown}</>;
+  const label = schedule.name || schedule.id;
+  const info = [schedule.whenWords, schedule.paused ? 'paused' : ''].filter(Boolean).join(' · ');
+  return (
+    <a
+      className={plain ? 'ca-schedlink is-plain' : 'ca-md-a ca-schedlink'}
+      href={scheduleLink(schedule.id)}
+      title={`Schedule · ${label}${info ? ` (${info})` : ''}\nClick to show in Schedules`}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const show = linkHost.actions()?.showSchedule;
+        if (show) show(schedule);
+        else void showMain({ kind: 'schedule', id: schedule.id });
+      }}
+    >
+      {icon && <Icon name="calendar" size={11} className="ca-schedlink-icon" />}
+      {children ?? label}
+    </a>
+  );
+}
+
+/** `name`: the bot's id, slug (with or without `bot:`), or name. */
+export function BotLink({ name, children, unknown, plain, icon = !plain }: LinkProps & { name: string; icon?: boolean }) {
+  const bot = useLinked(() => botNamed(linkHost.bots(), name));
+  if (!bot) return <>{unknown}</>;
+  const label = bot.name || `bot:${bot.slug}`;
+  return (
+    <a
+      className={plain ? 'ca-botlink is-plain' : 'ca-md-a ca-botlink'}
+      href={botLink(bot.slug)}
+      title={`Bot · ${label} (bot:${bot.slug})${bot.paused ? ' · paused' : ''}\nClick to show`}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const show = linkHost.actions()?.showBot;
+        if (show) show(bot);
+        else void showMain({ kind: 'bot', id: bot.id });
+      }}
+    >
+      {icon && (
+        <span className="ca-botlink-icon">
+          {bot.face ? <SessionEmblem emblem={bot.face} of={bot.id} size={13} /> : <Icon name="robot" size={11} />}
+        </span>
+      )}
+      {children ?? label}
     </a>
   );
 }

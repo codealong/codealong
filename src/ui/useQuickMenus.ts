@@ -184,6 +184,14 @@ export function useQuickMenus(args: QuickMenusArgs) {
         void hideQuick();
         void showMain({ kind: 'todo', id: todo.id });
       },
+      showSchedule: (schedule) => {
+        void hideQuick();
+        void showMain({ kind: 'schedule', id: schedule.id });
+      },
+      showBot: (bot) => {
+        void hideQuick();
+        void showMain({ kind: 'bot', id: bot.id });
+      },
       openSession,
       sessionMenu: (lane, s) => void showContextMenu(sessionMenuSpec(lane, s)).catch((e: unknown) => setError(errorText(e))),
       prMenu: (url, pr) => {

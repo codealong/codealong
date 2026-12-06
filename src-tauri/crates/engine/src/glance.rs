@@ -78,7 +78,7 @@ const MOST: usize = 200;
 
 /// A glance of `about` with one part, `line`, about no session.
 pub fn line(about: About, line: &str) -> Glance {
-    Glance { about, pr: None, parts: vec![Part { session: None, line: cut(line) }] }
+    Glance { about, parts: vec![Part { line: cut(line), ..Part::default() }], ..Glance::default() }
 }
 
 /// What a message Codealong sent by itself (its text past the line that says so) comes to. One
@@ -96,17 +96,108 @@ pub(crate) fn of_single(text: &str) -> Glance {
     // A schedule's run first: Codealong's line is its last paragraph, where none of the others'
     // is, and its prompt, before that, may start as any of theirs does.
     crate::schedules::runner::glance(text)
+        .or_else(|| crate::bots::prompt::glance(text))
         .or_else(|| crate::nudges::glance(text))
         .or_else(|| crate::helpers::glance(text))
         .or_else(|| crate::autoreview::glance(text))
         .or_else(|| crate::reconnect::glance(text))
+        .or_else(|| crate::handoff::glance(text))
+        .or_else(|| crate::outbox::glance(text))
         .unwrap_or_else(|| line(About::Other, first_sentence(text)))
 }
 
 /// The first sentence of `text`'s first line with words on it.
-fn first_sentence(text: &str) -> &str {
+pub(crate) fn first_sentence(text: &str) -> &str {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     line.find(". ").map_or(line, |at| &line[..=at])
+}
+
+/// Extracts a schedule id from `schedules::runner::prompt_of`'s findings attachment
+/// (`[schedule-<id>.md]`) or notes path (`/schedules/<id>/notes.md`), when present.
+fn schedule_id_in(rest: &str) -> String {
+    if let Some(after) = rest.split_once(". What it found is in ").map(|(_, r)| r) {
+        if let Some(id) = after.split_once("[schedule-").and_then(|(_, r)| r.split_once(".md]")).map(|(id, _)| id) {
+            if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return id.to_string();
+            }
+        }
+    }
+    if let Some(after) = rest.split_once(". Its notes are in ").map(|(_, r)| r) {
+        if let Some(id) = after.split_once("/schedules/").and_then(|(_, r)| r.split_once("/notes.md")).map(|(id, _)| id) {
+            if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return id.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+/// Shortens one `Cause::said` reason from a schedule run into concise card wording.
+fn concise_one_why(w: &str) -> String {
+    let w = w.trim().trim_end_matches('.');
+    if w == "run because its watch printed something new" {
+        return "new output".into();
+    }
+    if w == "run because its watch's output changed" {
+        return "changed".into();
+    }
+    if let Some(n) = w.strip_prefix("run because its watch printed ").and_then(|r| r.strip_suffix(" new lines")) {
+        return format!("{n} new");
+    }
+    if w == "run by hand" {
+        return "manual".into();
+    }
+    if w == "fired by a script" {
+        return "fired".into();
+    }
+    if let Some(n) = w.strip_prefix("fired ").and_then(|r| r.strip_suffix(" times")) {
+        return format!("fired {n}×");
+    }
+    if let Some(title) = w.strip_prefix("fired for “").and_then(|r| r.strip_suffix('”')) {
+        return title.to_string();
+    }
+    if let Some(what) = w.strip_prefix("run for ") {
+        return what.to_string();
+    }
+    if let Some(rest) = w.strip_prefix("its ") {
+        let (base, from) = rest.split_once(", here as ").map_or((rest, None), |(b, f)| (b, f.strip_suffix(" didn't take it")));
+        let (at, late) = base.split_once(" run, late:").map_or_else(|| (base.strip_suffix(" run"), false), |(a, _)| (Some(a), true));
+        if let Some(at) = at.filter(|a| !a.is_empty()) {
+            return match (late, from) {
+                (false, None) => at.to_string(),
+                (true, None) => format!("{at} (late)"),
+                (false, Some(other)) => format!("{at} (from {other})"),
+                (true, Some(other)) => format!("{at} (late, from {other})"),
+            };
+        }
+    }
+    w.to_string()
+}
+
+/// Parses a schedule run's message (`schedules::runner::prompt_of`) into its card glance:
+/// the schedule (as a clickable `Glance::schedule` link) and its concise trigger reason.
+pub(crate) fn schedule(text: &str) -> Option<Glance> {
+    const FROM: &str = "This comes from the schedule “";
+    // Codealong's paragraph is the message's last: another message, or the schedule's own
+    // prompt, may quote its words.
+    // It's one line: one that starts as it does and goes on is someone else's words.
+    let line = text.rsplit_once("\n\n").map_or(text, |(_, last)| last).strip_prefix(FROM).filter(|l| !l.contains('\n'))?;
+    // The name ends at the first closing quote that what Codealong says after it follows, a name
+    // holding quotes of its own.
+    const WAITED: &str = ", for runs that waited for your turn to end";
+    let after = |rest: &str| {
+        rest == "." || rest.starts_with(": ") || rest.starts_with(&format!("{WAITED}: ")) || rest.starts_with(". What it found is in ") || rest.starts_with(". Its notes are in ")
+    };
+    let end = line.match_indices('”').map(|(at, _)| at).find(|&at| after(&line[at + "”".len()..]))?;
+    let (name, rest) = (&line[..end], &line[end + "”".len()..]);
+    let id = schedule_id_in(rest);
+    // Why it ran, up to what Codealong says of its files and notes.
+    let why = rest.trim_start_matches(WAITED).strip_prefix(": ").map(|w| {
+        let end = [". What it found is in ", ". Its notes are in "].iter().filter_map(|m| w.find(m)).min().unwrap_or(w.len());
+        w[..end].trim().trim_end_matches('.').split("; ").map(concise_one_why).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
+    });
+    let parts = why.filter(|w| !w.is_empty()).map(|w| Part { line: cut(&w), ..Part::default() }).into_iter().collect();
+    Some(Glance { about: About::Schedule, schedule: Some(Named { key: id, title: name.trim().to_string() }), parts, ..Glance::default() })
 }
 
 /// `s` on one line, cut short past `MOST` characters.

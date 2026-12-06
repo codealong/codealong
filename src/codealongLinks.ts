@@ -1,36 +1,45 @@
 // Links to what Codealong shows, as an agent writes them in a reply (the codealong skill says
-// how): `[its title](codealong://session/<key>)` for a session and `codealong://todo/<id>` for a
-// todo. Which session or todo a link names, how one is written, and the sessions a window lists
-// by what a link may name one by, as the command does (cli/lookup.rs `named`): its key or id, or
-// the start of only one's. The command takes the same links where it takes a key or an id
+// how): `[its title](codealong://session/<key>)` for a session, `codealong://todo/<id>` for a
+// todo, `codealong://schedule/<id>` for a schedule, and `codealong://bot/<slug>` for a bot.
+// Which entity a link names, how one is written, and the sessions a window lists by what a link
+// may name one by, as the command does (cli/lookup.rs `named`): its key or id, or the start of
+// only one's. The command takes the same links where it takes a key or an id
 // (cli/lookup.rs `named_by`). A link only ever shows what it names: nothing here sends, answers,
 // stops or starts.
 
 import { shortOf } from './devices';
 import { sessionHomes, type Placed } from './lanes';
-import type { DevicesView, Lane, Todo } from './types';
+import type { BotItem, DevicesView, Lane, ScheduleItem, Todo } from './types';
 
-const SCHEME = /^codealong:\/\/(session|todo)\/([^?#\s]+)/i;
+const SCHEME = /^codealong:\/\/(session|todo|schedule|bot)\/([^?#\s]+)/i;
 
 /** A bare link in text, without the punctuation that ends a sentence around it. */
-export const BARE_SOURCE = String.raw`codealong:\/\/(?:session|todo)\/[^\s<>()\`]*[^\s<>()\`.,;:!?'"*_]`;
+export const BARE_SOURCE = String.raw`codealong:\/\/(?:session|todo|schedule|bot)\/[^\s<>()\`]*[^\s<>()\`.,;:!?'"*_]`;
 
 /** A session's key as the board writes one, alone: harness, account and id, after its device's
  *  short name for one on another of your Macs. */
 const KEY_SHAPE = /^(?:@[\w-]+:)?[a-z][\w-]*:[\w.-]+:[\w.-]+$/;
 /** A todo's id as Codealong makes one, alone. */
 const TODO_SHAPE = /^t-[a-z0-9]{8,}$/;
+/** A schedule's id as Codealong makes one, alone. */
+const SCHEDULE_SHAPE = /^s-[a-z0-9]{8,}$/;
+/** A bot's handle (`bot:<slug>`) or id (`b-…`), alone. */
+const BOT_HANDLE_SHAPE = /^bot:[a-z0-9][a-z0-9-]*$/;
+const BOT_ID_SHAPE = /^b-[a-z0-9]{8,}$/;
 
-/** What a piece of code names when it's a session's key or a todo's id and nothing else, as an
- *  agent writes one it got from the command; null for any other code. Whether there's such a
- *  session or todo is the board's to say. */
+/** What a piece of code names when it's a session's key, a todo's or schedule's id, or a bot's
+ *  handle/id and nothing else, as an agent writes one it got from the command; null for any other
+ *  code. Whether there's such a session, todo, schedule or bot is the board's to say. */
 export function codealongNameOf(code: string): CodealongLink | null {
   if (KEY_SHAPE.test(code)) return { kind: 'session', name: code };
   if (TODO_SHAPE.test(code)) return { kind: 'todo', id: code };
+  if (SCHEDULE_SHAPE.test(code)) return { kind: 'schedule', id: code };
+  if (BOT_HANDLE_SHAPE.test(code)) return { kind: 'bot', name: code.slice(4) };
+  if (BOT_ID_SHAPE.test(code)) return { kind: 'bot', name: code };
   return null;
 }
 
-export type CodealongLink = { kind: 'session'; name: string } | { kind: 'todo'; id: string };
+export type CodealongLink = { kind: 'session'; name: string } | { kind: 'todo'; id: string } | { kind: 'schedule'; id: string } | { kind: 'bot'; name: string };
 
 /** What a link goes to; null for any other link, and for one of Codealong's that names nothing a
  *  window shows (a device's link code, `codealong://link/…`). */
@@ -39,7 +48,11 @@ export function codealongLinkOf(url: string): CodealongLink | null {
   if (!m) return null;
   const named = m[2].replace(/\/+$/, '');
   if (!named) return null;
-  return m[1].toLowerCase() === 'session' ? { kind: 'session', name: named } : { kind: 'todo', id: named };
+  const kind = m[1].toLowerCase();
+  if (kind === 'session') return { kind: 'session', name: named };
+  if (kind === 'todo') return { kind: 'todo', id: named };
+  if (kind === 'schedule') return { kind: 'schedule', id: named };
+  return { kind: 'bot', name: named };
 }
 
 /** A session's link, by its key. */
@@ -47,6 +60,12 @@ export const sessionLink = (key: string) => `codealong://session/${key}`;
 
 /** A todo's link. */
 export const todoLink = (id: string) => `codealong://todo/${id}`;
+
+/** A schedule's link. */
+export const scheduleLink = (id: string) => `codealong://schedule/${id}`;
+
+/** A bot's link, by its slug (or id). */
+export const botLink = (slugOrId: string) => `codealong://bot/${slugOrId}`;
 
 /** A window's sessions by key, each where it lives (lanes.ts `Placed`). */
 export type SessionNames = Map<string, Placed>;
@@ -95,13 +114,13 @@ export function sessionNamed(names: SessionNames, name: string, away: string | n
   return here !== undefined ? here : (namedOn(names, name, '@') ?? null);
 }
 
-/** What a link macOS opened names in a window: the session, where it lives, or the todo; or
- *  what to say when there's none. `awaits`: the session a link names that the window doesn't
- *  list, which may be on another of your devices it hasn't heard from yet (`mayYetCome`); null
- *  for anything else that's missing. */
-export type Opened = { session: Placed } | { todo: Todo } | { none: string; awaits: string | null };
+/** What a link macOS opened names in a window: the session, where it lives, the todo, the
+ *  schedule, or the bot; or what to say when there's none. `awaits`: the session a link names
+ *  that the window doesn't list, which may be on another of your devices it hasn't heard from yet
+ *  (`mayYetCome`); null for anything else that's missing. */
+export type Opened = { session: Placed } | { todo: Todo } | { schedule: ScheduleItem } | { bot: BotItem } | { none: string; awaits: string | null };
 
-export function opened(url: string, names: SessionNames, todos: readonly Todo[]): Opened {
+export function opened(url: string, names: SessionNames, todos: readonly Todo[], schedules: readonly ScheduleItem[] = [], bots: readonly BotItem[] = []): Opened {
   const to = codealongLinkOf(url);
   if (to?.kind === 'session') {
     const session = sessionNamed(names, to.name);
@@ -110,6 +129,14 @@ export function opened(url: string, names: SessionNames, todos: readonly Todo[])
   if (to?.kind === 'todo') {
     const todo = todoNamed(todos, to.id);
     return todo ? { todo } : { none: `There’s no todo ${to.id} here.`, awaits: null };
+  }
+  if (to?.kind === 'schedule') {
+    const schedule = scheduleNamed(schedules, to.id);
+    return schedule ? { schedule } : { none: `There’s no schedule ${to.id} here.`, awaits: null };
+  }
+  if (to?.kind === 'bot') {
+    const bot = botNamed(bots, to.name);
+    return bot ? { bot } : { none: `There’s no bot ${to.name} here.`, awaits: null };
   }
   return { none: 'That link names nothing Codealong shows.', awaits: null };
 }
@@ -131,4 +158,35 @@ export function todoNamed(todos: readonly Todo[], id: string): Todo | null {
   if (exact) return exact;
   const hits = todos.filter((t) => t.id.startsWith(id));
   return hits.length === 1 ? hits[0] : null;
+}
+
+/** The schedule `id` (or `name`, for older messages without an id) names: exact id, else unique
+ *  id prefix, else unique case-insensitive name. */
+export function scheduleNamed(schedules: readonly ScheduleItem[], id: string, name?: string): ScheduleItem | null {
+  const key = id.trim();
+  if (key) {
+    const exact = schedules.find((s) => s.id === key);
+    if (exact) return exact;
+    const prefix = schedules.filter((s) => s.id.startsWith(key));
+    if (prefix.length === 1) return prefix[0];
+  }
+  const wanted = (name?.trim() || key).toLowerCase();
+  if (!wanted) return null;
+  const byName = schedules.filter((s) => s.name.trim().toLowerCase() === wanted);
+  return byName.length === 1 ? byName[0] : null;
+}
+
+/** The bot `name` names: exact id, exact slug (with or without `bot:`), unique id/slug prefix, or
+ *  unique case-insensitive name. */
+export function botNamed(bots: readonly BotItem[], name: string): BotItem | null {
+  const raw = name.trim();
+  if (!raw) return null;
+  const stripped = raw.replace(/^bot:/i, '');
+  const low = stripped.toLowerCase();
+  const exact = bots.find((b) => b.id === raw || b.id === stripped || b.slug.toLowerCase() === low);
+  if (exact) return exact;
+  const prefix = bots.filter((b) => b.id.startsWith(stripped) || b.slug.toLowerCase().startsWith(low));
+  if (prefix.length === 1) return prefix[0];
+  const byName = bots.filter((b) => b.name.trim().toLowerCase() === low);
+  return byName.length === 1 ? byName[0] : null;
 }

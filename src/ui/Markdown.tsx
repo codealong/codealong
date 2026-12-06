@@ -41,7 +41,7 @@ import { LocalImage } from './LocalImage';
 import { MarkdownPreviewDialog } from './MarkdownPreview';
 import { PrLink } from './PrLink';
 import { Button, cx, Icon, Seg } from './primitives';
-import { SessionLink, TodoLink } from './SessionLink';
+import { BotLink, ScheduleLink, SessionLink, TodoLink } from './SessionLink';
 
 export { FileWhy, useFileActions } from './fileActions';
 
@@ -56,18 +56,35 @@ const BARE_OR_OWN = new RegExp(`${BARE.source}|${BARE_SOURCE}`, 'g');
  *  backslash too. */
 const IN_OUTPUT = /https?:\/\/[^\s<>()`"'\\]+[^\s<>()`"'\\.,;:!?*_]/g;
 
-/** A link to a session or a todo, as SessionLink.tsx draws one. `words` left out, it reads as the
- *  session's title or the todo's; `unknown` is what shows where the window knows no such session
- *  or todo, and `plain` keeps the words as they are, with nothing ahead of them. */
+/** A link to a session, todo, schedule, or bot, as SessionLink.tsx draws one. `words` left out,
+ *  it reads as the entity's title/name; `unknown` is what shows where the window knows no such
+ *  entity, and `plain` keeps the words as they are, with nothing ahead of them. */
 function OwnLink({ to, words, unknown, plain }: { to: CodealongLink; words?: ReactNode; unknown: ReactNode; plain?: boolean }) {
-  return to.kind === 'session' ? (
-    <SessionLink name={to.name} unknown={unknown} plain={plain}>
+  if (to.kind === 'session') {
+    return (
+      <SessionLink name={to.name} unknown={unknown} plain={plain}>
+        {words}
+      </SessionLink>
+    );
+  }
+  if (to.kind === 'todo') {
+    return (
+      <TodoLink id={to.id} unknown={unknown} plain={plain}>
+        {words}
+      </TodoLink>
+    );
+  }
+  if (to.kind === 'schedule') {
+    return (
+      <ScheduleLink id={to.id} unknown={unknown} plain={plain}>
+        {words}
+      </ScheduleLink>
+    );
+  }
+  return (
+    <BotLink name={to.name} unknown={unknown} plain={plain}>
       {words}
-    </SessionLink>
-  ) : (
-    <TodoLink id={to.id} unknown={unknown} plain={plain}>
-      {words}
-    </TodoLink>
+    </BotLink>
   );
 }
 

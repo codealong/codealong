@@ -388,6 +388,8 @@ export function Waiting() {
     showPr: revealPr,
     followPr: replying ? followPr : undefined,
     showSession: (_lane, s) => show(s.key),
+    showSchedule: (s) => void showMain({ kind: 'schedule', id: s.id }),
+    showBot: (b) => void showMain({ kind: 'bot', id: b.id }),
     openSession,
     sessionMenu: (lane, s) => showMenu(sessionMenu(lane, s)),
     prMenu: (url, pr) => {

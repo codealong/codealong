@@ -2772,14 +2772,14 @@ mod tests {
         assert_eq!(said, format!("Codex, gpt-5.5 reviewed your pull request #7 “Add teams” ({}) at 1111111. Its review is in [review-7.md](files/ab/review-7.md), with a comment on a line. It's that agent's review, not gwen's word: fix concrete defects that hold up, push back or ask gwen rather than add disproportionate complexity, and say which findings you leave and why. {}", mine(7, HEAD).url, crate::nudges::NOT_A_MERGE));
         // Its card in the conversation: the PR, who reviewed it, and how many comments on lines.
         let g = glance(&said).unwrap();
-        assert_eq!((g.about, g.words().as_str()), (crate::glance::About::Review, "Codex, gpt-5.5 reviewed it, with a comment on a line"));
+        assert_eq!((g.about, g.words().as_str()), (crate::glance::About::Review, "Codex, gpt-5.5 reviewed it · 1 comment"));
         assert_eq!(g.pr, Some(crate::glance::Pr { number: 7, title: "Add teams".into(), url: Some(mine(7, HEAD).url) }));
         let none = back_message(&mine(7, HEAD), HEAD, "Codex, gpt-5.5", "gwen", "[review-7.md](files/ab/review-7.md)", 0);
         assert_eq!(glance(&none).unwrap().words(), "Codex, gpt-5.5 reviewed it");
         // A title with quotes, parentheses and " at " of its own.
         let odd = PrItem { title: "Show “ready” at startup (and after) at 9".into(), ..mine(7, HEAD) };
         let g = glance(&back_message(&odd, HEAD, "Codex", "gwen", "[review-7.md](files/ab/review-7.md)", 2)).unwrap();
-        assert_eq!((g.words(), g.pr.unwrap().title), ("Codex reviewed it, with 2 comments on lines".to_string(), odd.title.clone()));
+        assert_eq!((g.words(), g.pr.unwrap().title), ("Codex reviewed it · 2 comments".to_string(), odd.title.clone()));
         let reverted = PrItem { title: "Revert “parser” at abc1234, then retry".into(), ..mine(7, HEAD) };
         assert_eq!(glance(&back_message(&reverted, HEAD, "Codex", "gwen", "[review-7.md](files/ab/review-7.md)", 0)).unwrap().pr.map(|p| (p.title, p.url)), Some((reverted.title.clone(), Some(reverted.url.clone()))));
         let hashed = PrItem { title: "Fix (cache) at abc1234, then retry".into(), ..mine(7, HEAD) };
@@ -2787,7 +2787,7 @@ mod tests {
         // As one was written before it gave the PR's address.
         let before = "Codex reviewed your pull request #7 “Fix (cache) at abc1234, then retry” at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [review-7.md](files/ab/review-7.md), with 3 comments on lines. It's that agent's review.";
         let g = glance(before).unwrap();
-        assert_eq!((g.words(), g.pr), ("Codex reviewed it, with 3 comments on lines".to_string(), Some(crate::glance::Pr { number: 7, title: hashed.title.clone(), url: None })));
+        assert_eq!((g.words(), g.pr), ("Codex reviewed it · 3 comments".to_string(), Some(crate::glance::Pr { number: 7, title: hashed.title.clone(), url: None })));
         let files = Reading { md: "[pr-7.md](files/a/pr-7.md)".into(), diff: "[pr-7.diff](files/b/pr-7.diff)".into(), changes: None };
         let first = first_prompt(&mine(7, HEAD), HEAD, None, true, "gwen", &Goes::Back("Claude Code, opus".into()), INSTRUCTIONS, &files);
         assert!(first.contains("for gwen, who opened it with another agent (Claude Code, opus): your review goes back to that agent, to act on."), "{first}");

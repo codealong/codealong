@@ -20,7 +20,7 @@
 //! (and on disk in `hosted.json`) until `session/prompt` is actually written, so a Stop or crash
 //! during `ready_model` still recovers it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 use std::sync::Arc;
@@ -1113,69 +1113,41 @@ pub(super) fn resolve_starting_failed(key: &str, turn: &Claim) {
     }
 }
 
-/// Extracts `owner/repo` from a GitHub-style PR URL (`https://host/owner/repo/pull/123`).
-fn pr_repo_slug(url: &str) -> Option<&str> {
-    let after = url.split("://").nth(1)?;
-    let path = after.split_once('/')?.1;
-    let (repo, _) = path.rsplit_once("/pull/")?;
-    (!repo.is_empty()).then_some(repo)
-}
-
-/// Formats a PR label as `#N`, qualifying with `owner/repo#N` when `ambiguous` contains `N`
-/// (multiple repositories share `#N` in the same batch).
-fn pr_label(pr: &crate::glance::Pr, ambiguous: &HashSet<u64>) -> String {
-    if ambiguous.contains(&pr.number) {
-        if let Some(repo) = pr.url.as_deref().and_then(pr_repo_slug) {
-            return format!("{repo}#{}", pr.number);
-        }
-    }
-    format!("#{}", pr.number)
-}
-
 /// What a coalesced batch (`format_batch`) comes to on its card in the conversation (glance.rs).
-/// Preserves structured helper session links (`Part::session`) and disambiguates same-number PRs
-/// from different repositories.
+/// Preserves structured helper session links (`Part::session`), schedule links (`Part::schedule`),
+/// and PR links (`Part::pr`).
 pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     let items = parse_batch_items(text)?;
     let n = items.len();
     let parsed: Vec<crate::glance::Glance> = items.iter().map(|body| crate::glance::of_single(body)).collect();
-    let mut urls_by_num: HashMap<u64, HashSet<Option<&str>>> = HashMap::new();
-    for g in &parsed {
-        if let Some(p) = &g.pr {
-            urls_by_num.entry(p.number).or_default().insert(p.url.as_deref());
-        }
-    }
-    let ambiguous: HashSet<u64> = urls_by_num.into_iter().filter(|(_, urls)| urls.len() > 1).map(|(num, _)| num).collect();
-
     let first_about = parsed[0].about;
     let about = if parsed.iter().all(|g| g.about == first_about) { first_about } else { crate::glance::About::Other };
     if about == crate::glance::About::Review && parsed.iter().all(|g| g.pr.is_some()) {
-        let prs: Vec<String> = parsed.iter().filter_map(|g| g.pr.as_ref().map(|p| pr_label(p, &ambiguous))).collect();
-        return Some(crate::glance::line(about, &format!("{n} reviews: {}", prs.join(", "))));
+        let parts = parsed.into_iter().filter_map(|g| g.pr.map(|pr| crate::glance::Part { pr: Some(pr), ..crate::glance::Part::default() })).collect();
+        return Some(crate::glance::Glance { about, parts, ..crate::glance::Glance::default() });
     }
     let mut parts: Vec<crate::glance::Part> = Vec::with_capacity(n);
-    for g in &parsed {
-        if g.parts.iter().any(|p| p.session.is_some()) {
-            for (idx, p) in g.parts.iter().enumerate() {
-                let line = if idx == 0 {
-                    match &g.pr {
-                        Some(pr) => format!("{} {}", pr_label(pr, &ambiguous), p.line),
-                        None => p.line.clone(),
-                    }
-                } else {
-                    p.line.clone()
-                };
-                parts.push(crate::glance::Part { session: p.session.clone(), line: crate::glance::cut(&line) });
+    for g in parsed {
+        if g.parts.is_empty() {
+            parts.push(crate::glance::Part { schedule: g.schedule, pr: g.pr, line: String::new(), ..crate::glance::Part::default() });
+        } else if g.parts.iter().any(|p| p.session.is_some() || p.schedule.is_some() || p.pr.is_some()) {
+            let mut pr = g.pr;
+            let mut schedule = g.schedule;
+            for mut p in g.parts {
+                if p.pr.is_none() {
+                    p.pr = pr.take();
+                }
+                if p.schedule.is_none() {
+                    p.schedule = schedule.take();
+                }
+                parts.push(p);
             }
         } else {
-            let line = match &g.pr {
-                Some(pr) => format!("{} {}", pr_label(pr, &ambiguous), g.words()),
-                None => g.words(),
-            };
-            parts.push(crate::glance::Part { session: None, line: crate::glance::cut(&line) });
+            let line = g.parts.iter().map(|p| p.line.as_str()).collect::<Vec<_>>().join(" · ");
+            parts.push(crate::glance::Part { schedule: g.schedule, pr: g.pr, line: crate::glance::cut(&line), ..crate::glance::Part::default() });
         }
     }
-    Some(crate::glance::Glance { about, pr: None, parts })
+    Some(crate::glance::Glance { about, parts, ..crate::glance::Glance::default() })
 }
 
 /// Whether `text` is a prompt the user wrote, rather than a bylined message from Codealong itself
@@ -1812,9 +1784,10 @@ mod tests {
         let mg = crate::glance::of(crate::send::from_codealong(&mixed).unwrap());
         assert_eq!(mg.about, crate::glance::About::Other);
         assert_eq!(mg.parts.len(), 3);
-        assert!(mg.parts[0].line.starts_with("#309 "), "got: {:?}", mg.parts[0]);
+        assert_eq!(mg.parts[0].pr.as_ref().map(|p| p.number), Some(309));
         assert_eq!(mg.parts[1].session.as_ref().map(|s| s.key.as_str()), Some("codex:codex:h1"));
-        assert!(mg.parts[2].line.contains("“Morning”: daily"), "got: {:?}", mg.parts[2]);
+        assert_eq!(mg.parts[2].schedule.as_ref().map(|s| s.title.as_str()), Some("Morning"));
+        assert_eq!(mg.parts[2].line, "daily");
 
         // Out-of-range counts (including usize::MAX) must reject before allocating and fall back.
         for bad in [1usize, MAX_BATCH_ITEMS + 1, usize::MAX] {
