@@ -207,23 +207,48 @@ function batchPrLabel(pr: GlancePr, all: GlancePr[]): string {
   return `#${pr.number}`;
 }
 
+function stripScheduleLead(line: string, title: string): string {
+  if (!title) return line;
+  if (line === title) return '';
+  if (line.startsWith(`${title} · `)) return line.slice(title.length + 3);
+  if (line.startsWith(`${title}: `)) return line.slice(title.length + 2);
+  return line;
+}
+
+function stripPrLead(line: string, label: string): string {
+  if (!label) return line;
+  if (line === label) return '';
+  if (line.startsWith(`${label} · `)) return line.slice(label.length + 3);
+  if (line.startsWith(`${label} `)) return line.slice(label.length + 1);
+  return line;
+}
+
+function isReviewBatchPart(p: GlancePart, all: GlancePr[]): boolean {
+  if (!p.pr) return false;
+  if (!p.line) return true;
+  const label = batchPrLabel(p.pr, all);
+  return p.line === label || p.line === `Review ${label}`;
+}
+
 function renderPart(p: GlancePart, batchPrs: GlancePr[], concisePr: boolean): ReactNode {
   if (p.schedule) {
+    const tail = stripScheduleLead(p.line, p.schedule.title);
     return (
       <>
         {renderScheduleNode(p.schedule)}
-        {p.line && (
+        {tail && (
           <>
             {' · '}
-            <span className="ca-msgcard-line">{p.line}</span>
+            <span className="ca-msgcard-line">{tail}</span>
           </>
         )}
       </>
     );
   }
   if (p.pr) {
-    const node = renderPrNode(p.pr, batchPrLabel(p.pr, batchPrs));
-    const text = concisePrPart(p.line);
+    const label = batchPrLabel(p.pr, batchPrs);
+    const node = renderPrNode(p.pr, label);
+    const text = concisePrPart(stripPrLead(p.line, label));
     return (
       <>
         {node}
@@ -265,7 +290,7 @@ function legacySchedule(g: Glance): Glance {
 function GlanceLine({ glance }: { glance: Glance }) {
   const g = legacySchedule(glance);
   const batchPrs = g.parts.map((p) => p.pr).filter((p): p is GlancePr => !!p);
-  if (g.about === 'review' && !g.pr && g.parts.length > 1 && batchPrs.length === g.parts.length && g.parts.every((p) => !p.line)) {
+  if (g.about === 'review' && !g.pr && g.parts.length > 1 && batchPrs.length === g.parts.length && g.parts.every((p) => isReviewBatchPart(p, batchPrs))) {
     return (
       <>
         <span className="ca-msgcard-line">{batchPrs.length} reviews: </span>
@@ -304,11 +329,18 @@ function GlanceLine({ glance }: { glance: Glance }) {
 
   const schedNode = g.schedule && renderScheduleNode(g.schedule);
   const head = prNode ?? schedNode;
+  const parts =
+    g.schedule && g.parts.length > 0 && !g.parts[0].session && !g.parts[0].schedule && !g.parts[0].pr
+      ? (() => {
+          const tail = stripScheduleLead(g.parts[0].line, g.schedule.title);
+          return tail ? [{ ...g.parts[0], line: tail }, ...g.parts.slice(1)] : g.parts.slice(1);
+        })()
+      : g.parts;
   return (
     <>
       {head}
-      {head && g.parts.length > 0 && ' · '}
-      {g.parts.map((p, i) => (
+      {head && parts.length > 0 && ' · '}
+      {parts.map((p, i) => (
         <Fragment key={i}>
           {i > 0 && ' · '}
           {renderPart(p, batchPrs, false)}

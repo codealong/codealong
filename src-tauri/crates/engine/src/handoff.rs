@@ -1383,15 +1383,15 @@ fn render_footprint(files: &[String], failures: &[String], budget: usize) -> Opt
     }
 }
 
-/// Extracts the anchor: the session's opening user prompt and the latest compaction summary note
-/// (when the source harness compacted earlier context).
+/// Extracts the anchor: the session's opening prompt (user prompt or collapsed schedule/bot
+/// opener) and the latest compaction summary note (when the source harness compacted context).
 fn render_anchor(items: &[Item], budget: usize) -> (Option<String>, HashSet<usize>) {
     let mut indices = HashSet::new();
     if budget < 200 {
         return (None, indices);
     }
     let mut parts = Vec::new();
-    let first = items.iter().enumerate().find(|(_, it)| it.kind == "you" && !it.text.trim().is_empty()).or_else(|| items.iter().enumerate().find(|(_, it)| it.kind == "codealong" && !it.text.trim().is_empty()));
+    let first = items.iter().enumerate().find(|(_, it)| matches!(it.kind, "you" | "codealong") && !it.text.trim().is_empty());
     if let Some((i, first)) = first {
         indices.insert(i);
         let goal_budget = (budget * 2 / 3).min(1_600);
@@ -1843,6 +1843,24 @@ mod tests {
         // Full markdown transcript retains every turn, including step 0 and step 79.
         assert!(packet.transcript_markdown.contains("Step 0:"));
         assert!(packet.transcript_markdown.contains("Step 79:"));
+    }
+
+    #[test]
+    fn long_scheduled_session_keeps_codealong_opener_as_original_request() {
+        let mut items = vec![
+            transcript::item(1, "codealong", "Audit nightly deploy failures and file issues.\n\nThis comes from the schedule “Nightly”: its 2:00 run."),
+        ];
+        for i in 0..80 {
+            items.push(transcript::item(10 + i * 2, "agent", format!("Step {i}: inspected deploy logs and checked service health. {}", "detail ".repeat(40))));
+            items.push(transcript::item(11 + i * 2, "you", "continue"));
+        }
+        let path = PathBuf::from("/tmp/handoffs/sched-long.md");
+        let input = sample_input(Some(&path), 4_500, "Finish auditing the remaining services.");
+        let packet = build_packet(&input, &items);
+
+        let anchor = packet.prompt.split("**Original request:**\n").nth(1).and_then(|s| s.split("\n\n").next()).unwrap_or("");
+        assert!(anchor.contains("Audit nightly deploy failures"), "expected schedule opener in anchor, got: {anchor:?}");
+        assert_ne!(anchor.trim(), "continue", "later user follow-up must not replace schedule opener");
     }
 
     #[test]

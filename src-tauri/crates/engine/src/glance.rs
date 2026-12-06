@@ -196,8 +196,13 @@ pub(crate) fn schedule(text: &str) -> Option<Glance> {
         let end = [". What it found is in ", ". Its notes are in "].iter().filter_map(|m| w.find(m)).min().unwrap_or(w.len());
         w[..end].trim().trim_end_matches('.').split("; ").map(concise_one_why).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
     });
-    let parts = why.filter(|w| !w.is_empty()).map(|w| Part { line: cut(&w), ..Part::default() }).into_iter().collect();
-    Some(Glance { about: About::Schedule, schedule: Some(Named { key: id, title: name.trim().to_string() }), parts, ..Glance::default() })
+    let title = cut(name);
+    let line = match why.filter(|w| !w.is_empty()) {
+        Some(w) => cut(&format!("{title} · {w}")),
+        None => title.clone(),
+    };
+    let parts = vec![Part { line, ..Part::default() }];
+    Some(Glance { about: About::Schedule, schedule: Some(Named { key: id, title }), parts, ..Glance::default() })
 }
 
 /// `s` on one line, cut short past `MOST` characters.

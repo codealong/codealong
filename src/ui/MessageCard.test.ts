@@ -221,7 +221,7 @@ describe('CodealongCard PR glance', () => {
 
   it('renders schedule cards concisely with a clickable schedule link and no duplicate calendar icon', () => {
     const shown: string[] = [];
-    const glance: Glance = { about: 'schedule', schedule: { key: 's-ops12345', title: 'Ops alerts' }, parts: [{ line: 'new output' }] };
+    const glance: Glance = { about: 'schedule', schedule: { key: 's-ops12345', title: 'Ops alerts' }, parts: [{ line: 'Ops alerts · new output' }] };
     const host = mountCodealong(glance, undefined, {
       schedules: [{ id: 's-ops12345', name: 'Ops alerts', whenWords: 'Every 15m' }],
       onShowSchedule: (s) => shown.push(s.id),
@@ -234,6 +234,24 @@ describe('CodealongCard PR glance', () => {
     expect(shown).toEqual(['s-ops12345']);
     // Clicking the link must not expand the card body.
     expect(host.querySelector<HTMLElement>('.ca-msgcard-body')?.hidden).toBe(true);
+
+    // Bare schedule (v0.41.0-compatible line repeating just the title) leaves no trailing separator.
+    const bare = mountCodealong({ about: 'schedule', schedule: { key: 's-ops12345', title: 'Ops alerts' }, parts: [{ line: 'Ops alerts' }] }, undefined, {
+      schedules: [{ id: 's-ops12345', name: 'Ops alerts' }],
+    });
+    expect(bare.querySelector('.ca-msgcard-title')?.textContent).toBe('Ops alerts');
+  });
+
+  it('leaves a stale schedule id as plain text instead of linking a replacement with the same name', () => {
+    const shown: string[] = [];
+    const stale: Glance = { about: 'schedule', schedule: { key: 's-deleted1', title: 'Deploys' }, parts: [{ line: 'Deploys · 9:00' }] };
+    const host = mountCodealong(stale, undefined, {
+      schedules: [{ id: 's-replace2', name: 'Deploys' }],
+      onShowSchedule: (s) => shown.push(s.id),
+    });
+    expect(host.querySelector('.ca-msgcard-title')?.textContent).toBe('Deploys · 9:00');
+    expect(host.querySelector('.ca-msgcard-title a.ca-schedlink')).toBeNull();
+    expect(shown).toEqual([]);
   });
 
   it('matches schedule cards by name when no id was present and supports legacy remote schedule glances', () => {
@@ -252,12 +270,28 @@ describe('CodealongCard PR glance', () => {
     const glance: Glance = {
       about: 'review',
       parts: [
-        { pr: { number: 7, title: 'API', url: 'https://github.com/acme/api/pull/7' }, line: '' },
-        { pr: { number: 7, title: 'Web', url: 'https://github.com/acme/web/pull/7' }, line: '' },
+        { pr: { number: 7, title: 'API', url: 'https://github.com/acme/api/pull/7' }, line: 'Review acme/api#7' },
+        { pr: { number: 7, title: 'Web', url: 'https://github.com/acme/web/pull/7' }, line: 'Review acme/web#7' },
       ],
     };
     const host = mountCodealong(glance);
     expect(host.querySelector('.ca-msgcard-title')?.textContent).toBe('2 reviews: acme/api#7, acme/web#7');
     expect(host.querySelectorAll('.ca-msgcard-title a.ca-prlink').length).toBe(2);
+  });
+
+  it('strips v0.41.0-compatible schedule and PR prefixes on mixed batch parts', () => {
+    const glance: Glance = {
+      about: 'other',
+      parts: [
+        { pr: { number: 309, title: 'Fix', url: 'https://github.com/acme/web/pull/309' }, line: '#309 ana approved it' },
+        { schedule: { key: 's-ops12345', title: 'Morning' }, line: 'Morning · daily' },
+      ],
+    };
+    const host = mountCodealong(glance, undefined, {
+      schedules: [{ id: 's-ops12345', name: 'Morning' }],
+    });
+    expect(host.querySelector('.ca-msgcard-title')?.textContent).toBe('#309 ana approved it · Morning · daily');
+    expect(host.querySelectorAll('.ca-msgcard-title a.ca-prlink').length).toBe(1);
+    expect(host.querySelectorAll('.ca-msgcard-title a.ca-schedlink').length).toBe(1);
   });
 });

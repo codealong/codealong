@@ -231,9 +231,12 @@ pub type Parse = fn(&Value, i64) -> Vec<Item>;
 /// Up to about `limit` items of a session's conversation before `before` (from the newest when none).
 pub fn page(board: &Board, cfg: &Config, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
     let (s, account) = find(board, cfg, key)?;
-    let mut page = adapter(s.harness).conversation(&Ctx { account: &account }, s, before, limit)?;
+    let ctx = Ctx { account: &account };
+    let a = adapter(s.harness);
+    let mut page = a.conversation(&ctx, s, before, limit)?;
+    let from_start = page.before.is_none() && a.copies().and_then(|c| c.copy_starts(&ctx, s)).is_none();
     files_from(&mut page, &s.cwd);
-    Ok(shown(page, key))
+    Ok(shown(page, key, from_start))
 }
 
 /// Where the places in the records a copy was made from begin. A copy that holds only part of
@@ -296,15 +299,17 @@ fn page_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session) -> 
         (s, account) = find(&from)?;
     }
     let ctx = Ctx { account: &account };
-    let mut page = adapter(s.harness).conversation(&ctx, &s, before.map(|b| b % EARLIER), limit)?;
+    let a = adapter(s.harness);
+    let mut page = a.conversation(&ctx, &s, before.map(|b| b % EARLIER), limit)?;
     files_from(&mut page, &s.cwd);
-    let mut page = shown(page, if back == 0 { key } else { &s.key });
     page.before = match page.before {
         Some(at) => Some(back * EARLIER + at),
         // At the start of its record: on back, in the one it was copied from.
         None if back < MAX_BACK => copy_starts_in(&find, &copied, &s, &ctx).map(|at| (back + 1) * EARLIER + at),
         None => None,
     };
+    let from_start = page.before.is_none() && a.copies().and_then(|c| c.copy_starts(&ctx, &s)).is_none();
+    let mut page = shown(page, if back == 0 { key } else { &s.key }, from_start);
     if back > 0 {
         for it in page.items.iter_mut() {
             it.cursor += back * EARLIER;
@@ -334,12 +339,52 @@ fn copy_starts_in<'a>(find: &impl Fn(&str) -> Found<'a>, copied: &impl Fn(&Sessi
     adapter(from.harness).copies()?.before_copy(&Ctx { account: &account }, &from, &mark).filter(|&at| at > 0 && at < EARLIER)
 }
 
+/// Whether a raw `you` prompt (not already led by Codealong or another agent) looks like a bot or
+/// schedule opening prompt that collapses into a Codealong card when it actually opens the session.
+fn is_opening_candidate(text: &str) -> bool {
+    crate::send::from_codealong(text).is_none()
+        && crate::send::from_an_agent(text).is_none()
+        && (crate::bots::prompt::glance(text).is_some() || crate::schedules::runner::glance(text).is_some())
+}
+
+/// Whether an incremental `conversation_after` read begins at the true opening of the session.
+/// Only consults the record when the first returned item is a bot/schedule opening candidate,
+/// avoiding extra reads on normal turns while preventing follow-ups that quote a schedule footer
+/// or bot prompt from being misclassified on live tailing (`file_newer` always sets `before: None`).
+fn at_opening_for_newer(a: &dyn crate::harness::Adapter, ctx: &Ctx, s: &Session, after: u64, page: &Page) -> bool {
+    let Some(first) = page.items.iter().find(|it| it.kind != IMAGES) else { return false };
+    if first.kind != "you" || !is_opening_candidate(&first.text) {
+        return false;
+    }
+    if a.copies().and_then(|c| c.copy_starts(ctx, s)).is_some() {
+        return false;
+    }
+    if after == 0 {
+        return true;
+    }
+    let has_earlier = |before: u64| match a.conversation(ctx, s, Some(before), 1) {
+        Ok(prev) => prev.items.iter().any(|it| it.cursor < first.cursor),
+        // Fail closed on read error so a follow-up is never misattributed as a Codealong card.
+        Err(_) => true,
+    };
+    if has_earlier(first.cursor) {
+        return false;
+    }
+    if first.cursor > after && has_earlier(after) {
+        return false;
+    }
+    true
+}
+
 /// What came after `after`, oldest first, falling back to the on-demand archived session index.
 pub fn newer_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, after: u64) -> Result<Page> {
     let (s, account) = find_with(board, archived, cfg, key)?;
-    let mut page = adapter(s.harness).conversation_after(&Ctx { account: &account }, s, after)?;
+    let ctx = Ctx { account: &account };
+    let a = adapter(s.harness);
+    let mut page = a.conversation_after(&ctx, s, after)?;
+    let from_start = at_opening_for_newer(a, &ctx, s, after, &page);
     files_from(&mut page, &s.cwd);
-    Ok(shown(page, key))
+    Ok(shown(page, key, from_start))
 }
 
 /// What a stop note says when nothing here says who stopped the turn (stops.rs `attribute`).
@@ -355,23 +400,30 @@ pub fn stopped(at: i64) -> Item {
 /// where the session had no other way to take it, as Codealong's (`codealong`) or that agent's
 /// (`peer`), not yours; and where the session `key`'s turn was stopped, who stopped it when it
 /// was Codealong.
-fn shown(page: Page, key: &str) -> Page {
-    let mut page = shown_in(page, &attachments::images_dir(), &attachments::files_dir());
+fn shown(page: Page, key: &str, from_start: bool) -> Page {
+    let mut page = shown_in_at(page, &attachments::images_dir(), &attachments::files_dir(), from_start);
     crate::stops::attribute(&mut page, key);
     page
 }
 
-fn shown_in(mut page: Page, images: &Path, files: &Path) -> Page {
+#[cfg(test)]
+fn shown_in(page: Page, images: &Path, files: &Path) -> Page {
+    let from_start = page.before.is_none();
+    shown_in_at(page, images, files, from_start)
+}
+
+fn shown_in_at(mut page: Page, images: &Path, files: &Path, from_start: bool) -> Page {
     // Images on a line of their own are the next prompt's.
     let mut carried: Vec<Image> = Vec::new();
-    let from_start = page.before.is_none();
-    let mut first_you = true;
+    let mut at_opening = from_start;
     for it in page.items.iter_mut() {
         let before = std::mem::take(&mut carried);
         if it.kind == IMAGES {
             carried = std::mem::take(&mut it.images);
             continue;
         }
+        let is_opening = at_opening;
+        at_opening = false;
         // Codealong's, as a harness's reader found it (Claude Code's cross-session socket), has its
         // line for its card as one typed in does.
         if it.kind == "codealong" {
@@ -381,8 +433,6 @@ fn shown_in(mut page: Page, images: &Path, files: &Path) -> Page {
         if it.kind != "you" {
             continue;
         }
-        let is_opening = from_start && first_you;
-        first_you = false;
         if let Some(said) = crate::send::from_codealong(&it.text) {
             it.glance = Some(crate::glance::of(said));
             it.text = attachments::written_in(said, images, files);
@@ -402,12 +452,14 @@ fn shown_in(mut page: Page, images: &Path, files: &Path) -> Page {
             continue;
         }
         // Opening prompt of a bot session or a schedule-started session: started without a
-        // `by_codealong` header, so collapse it into a Codealong card here too.
-        if let Some(g) = crate::bots::prompt::glance(&it.text).or_else(|| is_opening.then(|| crate::schedules::runner::glance(&it.text)).flatten()) {
-            it.glance = Some(g);
-            it.text = attachments::written_in(&it.text, images, files);
-            it.kind = "codealong";
-            continue;
+        // `by_codealong` header, so collapse it into a Codealong card only at the actual opening.
+        if is_opening {
+            if let Some(g) = crate::bots::prompt::glance(&it.text).or_else(|| crate::schedules::runner::glance(&it.text)) {
+                it.glance = Some(g);
+                it.text = attachments::written_in(&it.text, images, files);
+                it.kind = "codealong";
+                continue;
+            }
         }
         let own = std::mem::take(&mut it.images);
         let with = if before.is_empty() { own } else { before };
@@ -698,6 +750,75 @@ mod tests {
         assert_eq!(shown.items[0].glance.as_ref().map(|g| g.words()), Some("Main CI · new output".into()));
         assert_eq!(shown.items[2].kind, "you");
         assert_eq!(shown.items[2].glance, None);
+
+        // Mid-conversation user prompt quoting a bot opening prompt stays yours too (both when
+        // later in a page and when `from_start` is false).
+        let bot_quote = crate::bots::prompt::start("Ops Watch", "ops-watch", "Watch CI.", &dir.join("notes.md"), 4, None, &[], &["Check deploy.".into()]);
+        let mid_bot = Page { items: vec![item(1, "you", "Normal opener"), item(2, "agent", "Done."), item(3, "you", bot_quote.clone())], before: None, after: 0 };
+        let shown = shown_in(mid_bot, &images, &files);
+        assert_eq!(shown.items[2].kind, "you");
+        assert_eq!(shown.items[2].glance, None);
+        let tail_only = shown_in_at(Page { items: vec![item(3, "you", bot_quote)], before: None, after: 0 }, &images, &files, false);
+        assert_eq!(tail_only.items[0].kind, "you");
+        assert_eq!(tail_only.items[0].glance, None);
+    }
+
+    #[test]
+    fn incremental_and_full_reads_agree_on_opening_vs_quoted_followups() {
+        let home = crate::fixtures::scratch("opening-incremental");
+        let dir = home.join("projects").join("-x");
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = |kind: &str, text: &str| {
+            serde_json::json!({
+                "type": kind,
+                "timestamp": "2026-12-06T12:00:00Z",
+                "message": { "role": if kind == "user" { "user" } else { "assistant" }, "content": [{ "type": "text", "text": text }] }
+            })
+            .to_string()
+        };
+        let meta = serde_json::json!({ "type": "custom-title", "customTitle": "Ops" }).to_string();
+        let sched_quote = "Why did it say:\n\nThis comes from the schedule “Main CI”: run by hand.";
+        let bot_quote = crate::bots::prompt::start("Ops Watch", "ops-watch", "Watch CI.", &home.join("notes.md"), 4, None, &[], &["Check deploy.".into()]);
+
+        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let cfg = crate::config::Config { accounts: vec![account], ..Default::default() };
+        let archived = crate::archived::ArchivedIndex::default();
+        let s1 = Session { cwd: "/x".into(), ..Session::new(crate::model::Harness::Claude, "claude", "s1") };
+        let s2 = Session { cwd: "/x".into(), ..Session::new(crate::model::Harness::Claude, "claude", "s2") };
+        let board = Board { lanes: vec![crate::fixtures::lane("/x", vec![s1, s2])], ..Default::default() };
+
+        // 1. Normal session: follow-ups quoting a schedule footer or bot opening prompt stay `you`
+        //    on both live incremental `newer_with` reads and full `page_with` reloads.
+        let p1 = dir.join("s1.jsonl");
+        let initial = format!("{}\n{}\n", line("user", "Investigate alerts"), line("assistant", "Looking."));
+        std::fs::write(&p1, &initial).unwrap();
+        let first = page_with(&board, &archived, &cfg, "claude:claude:s1", None, 50, |_| Ok(())).unwrap();
+        assert_eq!(first.items.len(), 2);
+
+        let appended = format!("{initial}{}\n{}\n", line("user", sched_quote), line("user", &bot_quote));
+        std::fs::write(&p1, &appended).unwrap();
+        let live = newer_with(&board, &archived, &cfg, "claude:claude:s1", first.after).unwrap();
+        assert_eq!(live.items.len(), 2);
+        assert!(live.items.iter().all(|it| it.kind == "you" && it.glance.is_none()), "live follow-ups must stay you: {:?}", live.items);
+        let full = page_with(&board, &archived, &cfg, "claude:claude:s1", None, 50, |_| Ok(())).unwrap();
+        assert_eq!(full.items.len(), 4);
+        assert!(full.items[2..].iter().all(|it| it.kind == "you" && it.glance.is_none()), "reloaded follow-ups must stay you: {:?}", full.items);
+
+        // 2. Brand-new bot session with a leading metadata line: opening prompt arrives after a
+        //    non-zero cursor with zero prior items and collapses on BOTH live and full reads.
+        let p2 = dir.join("s2.jsonl");
+        std::fs::write(&p2, format!("{meta}\n")).unwrap();
+        let before_open = page_with(&board, &archived, &cfg, "claude:claude:s2", None, 50, |_| Ok(())).unwrap();
+        assert!(before_open.items.is_empty() && before_open.after > 0);
+        std::fs::write(&p2, format!("{meta}\n{}\n", line("user", &bot_quote))).unwrap();
+        let live_open = newer_with(&board, &archived, &cfg, "claude:claude:s2", before_open.after).unwrap();
+        assert_eq!(live_open.items.len(), 1);
+        assert_eq!(live_open.items[0].kind, "codealong");
+        let full_open = page_with(&board, &archived, &cfg, "claude:claude:s2", None, 50, |_| Ok(())).unwrap();
+        assert_eq!(full_open.items[0].kind, "codealong");
+        assert_eq!(live_open.items[0].glance, full_open.items[0].glance);
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

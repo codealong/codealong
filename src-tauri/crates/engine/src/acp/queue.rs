@@ -1113,23 +1113,50 @@ pub(super) fn resolve_starting_failed(key: &str, turn: &Claim) {
     }
 }
 
+/// Formats a batch part's `line` so older v0.41.0 peers (which ignore `Part::pr` and
+/// `Part::schedule` and render `Part::line` directly) still display the schedule name or PR number,
+/// while newer readers strip the leading label (`strip_schedule_lead` / `strip_pr_lead`) next to
+/// the structured link.
+fn compat_batch_line(pr: Option<&crate::glance::Pr>, schedule: Option<&crate::glance::Named>, line: &str, all_prs: &[&crate::glance::Pr]) -> String {
+    if let Some(s) = schedule {
+        let tail = codealong_peer::glance::strip_schedule_lead(line, &s.title);
+        return if tail.is_empty() { s.title.clone() } else { crate::glance::cut(&format!("{} · {tail}", s.title)) };
+    }
+    if let Some(pr) = pr {
+        let label = codealong_peer::glance::pr_label(pr, all_prs);
+        let tail = codealong_peer::glance::strip_pr_lead(line, &label);
+        return if tail.is_empty() { label } else { crate::glance::cut(&format!("{label} {tail}")) };
+    }
+    crate::glance::cut(line)
+}
+
 /// What a coalesced batch (`format_batch`) comes to on its card in the conversation (glance.rs).
 /// Preserves structured helper session links (`Part::session`), schedule links (`Part::schedule`),
-/// and PR links (`Part::pr`).
+/// and PR links (`Part::pr`), while keeping `Part::line` readable for v0.41.0 peers.
 pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     let items = parse_batch_items(text)?;
     let n = items.len();
     let parsed: Vec<crate::glance::Glance> = items.iter().map(|body| crate::glance::of_single(body)).collect();
     let first_about = parsed[0].about;
     let about = if parsed.iter().all(|g| g.about == first_about) { first_about } else { crate::glance::About::Other };
+    let all_prs: Vec<crate::glance::Pr> = parsed.iter().flat_map(|g| g.pr.iter().chain(g.parts.iter().filter_map(|p| p.pr.as_ref()))).cloned().collect();
+    let pr_refs: Vec<&crate::glance::Pr> = all_prs.iter().collect();
     if about == crate::glance::About::Review && parsed.iter().all(|g| g.pr.is_some()) {
-        let parts = parsed.into_iter().filter_map(|g| g.pr.map(|pr| crate::glance::Part { pr: Some(pr), ..crate::glance::Part::default() })).collect();
+        let parts = parsed
+            .into_iter()
+            .filter_map(|g| {
+                let pr = g.pr?;
+                let label = codealong_peer::glance::pr_label(&pr, &pr_refs);
+                Some(crate::glance::Part { pr: Some(pr), line: format!("Review {label}"), ..crate::glance::Part::default() })
+            })
+            .collect();
         return Some(crate::glance::Glance { about, parts, ..crate::glance::Glance::default() });
     }
     let mut parts: Vec<crate::glance::Part> = Vec::with_capacity(n);
     for g in parsed {
         if g.parts.is_empty() {
-            parts.push(crate::glance::Part { schedule: g.schedule, pr: g.pr, line: String::new(), ..crate::glance::Part::default() });
+            let line = compat_batch_line(g.pr.as_ref(), g.schedule.as_ref(), "", &pr_refs);
+            parts.push(crate::glance::Part { schedule: g.schedule, pr: g.pr, line, ..crate::glance::Part::default() });
         } else if g.parts.iter().any(|p| p.session.is_some() || p.schedule.is_some() || p.pr.is_some()) {
             let mut pr = g.pr;
             let mut schedule = g.schedule;
@@ -1140,11 +1167,13 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
                 if p.schedule.is_none() {
                     p.schedule = schedule.take();
                 }
+                p.line = compat_batch_line(p.pr.as_ref(), p.schedule.as_ref(), &p.line, &pr_refs);
                 parts.push(p);
             }
         } else {
-            let line = g.parts.iter().map(|p| p.line.as_str()).collect::<Vec<_>>().join(" · ");
-            parts.push(crate::glance::Part { schedule: g.schedule, pr: g.pr, line: crate::glance::cut(&line), ..crate::glance::Part::default() });
+            let raw = g.parts.iter().map(|p| p.line.as_str()).collect::<Vec<_>>().join(" · ");
+            let line = compat_batch_line(g.pr.as_ref(), g.schedule.as_ref(), &raw, &pr_refs);
+            parts.push(crate::glance::Part { schedule: g.schedule, pr: g.pr, line, ..crate::glance::Part::default() });
         }
     }
     Some(crate::glance::Glance { about, parts, ..crate::glance::Glance::default() })
@@ -1787,7 +1816,35 @@ mod tests {
         assert_eq!(mg.parts[0].pr.as_ref().map(|p| p.number), Some(309));
         assert_eq!(mg.parts[1].session.as_ref().map(|s| s.key.as_str()), Some("codex:codex:h1"));
         assert_eq!(mg.parts[2].schedule.as_ref().map(|s| s.title.as_str()), Some("Morning"));
-        assert_eq!(mg.parts[2].line, "daily");
+        assert_eq!(mg.parts[2].line, "Morning · daily");
+        assert_eq!(mg.words(), "#309 Codex, gpt-6.2-astra reviewed it · 2 comments · “Review diff” finished · Morning · daily");
+
+        // Older v0.41.0 peers only know `Glance { about, pr, parts: [{ session, line }] }`:
+        // verify batched reviews, schedules, and mixed batches remain readable to v0.41.0.
+        #[derive(serde::Deserialize)]
+        struct V041Part {
+            session: Option<crate::glance::Named>,
+            line: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct V041Glance {
+            parts: Vec<V041Part>,
+        }
+        let v041_words = |gl: &crate::glance::Glance| -> String {
+            let old: V041Glance = serde_json::from_value(serde_json::to_value(gl).unwrap()).unwrap();
+            old.parts
+                .iter()
+                .map(|p| p.session.as_ref().map_or_else(|| p.line.clone(), |s| format!("“{}” {}", s.title, p.line)))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        };
+        assert_eq!(v041_words(&g), "Review #305 · Review #306 · Review #307");
+        assert_eq!(v041_words(&cg), "Review acme/api#7 · Review acme/web#7");
+        assert_eq!(v041_words(&mg), "#309 Codex, gpt-6.2-astra reviewed it · 2 comments · “Review diff” finished · Morning · daily");
+        let single_sched = crate::glance::of("Check.\n\nThis comes from the schedule “Ops alerts”: run because its watch printed something new.");
+        assert_eq!(v041_words(&single_sched), "Ops alerts · new output");
+        let bare_sched = crate::glance::of("Check.\n\nThis comes from the schedule “Ops alerts”.");
+        assert_eq!(v041_words(&bare_sched), "Ops alerts");
 
         // Out-of-range counts (including usize::MAX) must reject before allocating and fall back.
         for bad in [1usize, MAX_BATCH_ITEMS + 1, usize::MAX] {
