@@ -1,7 +1,7 @@
 // Buttons, checkboxes, auto-growing text boxes, dialogs, segmented controls, pick chips, and tabs.
 
 import type { ButtonHTMLAttributes, CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, TextareaHTMLAttributes } from 'react';
-import { createContext, forwardRef, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createContext, forwardRef, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { typed } from '../../platform';
 import { useFocusTrap } from '../focusTrap';
@@ -148,7 +148,9 @@ export function Dialog({ title, lede, busy = false, onClose, onSubmit, foot, asi
   useEscape(close);
   useFocusTrap(box);
   const { keep } = host;
-  useEffect(() => keep?.(), [keep]);
+  // Synchronous at commit so a host card hides and pauses its dismissal before paint or any event
+  // on the newly mounted dialog.
+  useLayoutEffect(() => keep?.(), [keep]);
   const Box = onSubmit ? 'form' : 'div';
   const dialog = (
     <div

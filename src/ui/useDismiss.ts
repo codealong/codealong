@@ -98,12 +98,16 @@ export function keyLeavesHover(e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlK
  *  `onClose` may be a new function every render: the latest is called. */
 export function useDismiss(ref: RefObject<Element | null> | null, onClose: () => void, options: DismissOptions = {}): void {
   const { when = true, keys = 'escape', blur = false } = options;
-  const latest = useRef({ onClose, inside: options.inside });
-  latest.current = { onClose, inside: options.inside };
+  const latest = useRef({ onClose, inside: options.inside, when });
+  latest.current = { onClose, inside: options.inside, when };
   useEscape(onClose, when && keys === 'escape');
   useEffect(() => {
     if (!when) return;
-    const close = () => latest.current.onClose();
+    // Checked at call time so toggling `when` off stops dismissal synchronously at commit, before
+    // this effect's passive cleanup removes the window listeners.
+    const close = () => {
+      if (latest.current.when) latest.current.onClose();
+    };
     const onDown = (e: PointerEvent) => {
       if (pressedOutside(e.target, ref?.current ?? null, latest.current.inside)) close();
     };
