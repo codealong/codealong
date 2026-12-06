@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BARE_SOURCE, botLink, botNamed, codealongLinkOf, codealongNameOf, mayYetCome, opened, scheduleLink, scheduleNamed, sessionLink, sessionNamed, sessionNames, todoLink, todoNamed } from './codealongLinks';
+import { BARE_SOURCE, botLink, botNamed, codealongLinkOf, codealongNameOf, mayYetCome, opened, remoteBotSession, scheduleLink, scheduleNamed, sessionLink, sessionNamed, sessionNames, todoLink, todoNamed } from './codealongLinks';
 import * as fx from './testing/fixtures';
 
 describe('codealongLinkOf', () => {
@@ -162,5 +162,34 @@ describe('todoNamed', () => {
     expect(todoNamed(todos, 't-mw9gxq')).toBeNull();
     expect(todoNamed(todos, 't-zz')).toBeNull();
     expect(todoNamed(todos, '')).toBeNull();
+  });
+});
+
+describe('scheduleNamed', () => {
+  const schedules = [
+    { id: 's-new11111', name: 'Deploys' },
+    { id: 's-ops22222', name: 'Ops alerts' },
+  ] as unknown as Parameters<typeof scheduleNamed>[0];
+
+  it('does not fall through to title when a recorded id no longer exists', () => {
+    expect(scheduleNamed(schedules, 's-old99999', 'Deploys')).toBeNull();
+    expect(scheduleNamed(schedules, 's-new11111', 'Deploys')).toBe(schedules[0]);
+    expect(scheduleNamed(schedules, 's-new', 'Deploys')).toBe(schedules[0]);
+    // Only falls back to title when no id was recorded.
+    expect(scheduleNamed(schedules, '', 'Deploys')).toBe(schedules[0]);
+  });
+});
+
+describe('remoteBotSession', () => {
+  const localBot = fx.session({ key: 'claude:claude:loc1', bot: { id: 'b-loc', slug: 'orchestrator', name: 'Local Orchestrator', n: 1, current: true } });
+  const miniBot = fx.session({ key: '@mini:claude:claude:min1', bot: { id: 'b-min', slug: 'orchestrator', name: 'Mini Orchestrator', n: 2, current: true } });
+  const names = sessionNames([fx.lane({ id: '/r/app', sessions: [localBot] }), fx.lane({ id: '@mini:/r/app', sessions: [miniBot] })]);
+
+  it('resolves a linked Mac’s bot session by slug/id and never returns this Mac’s bot', () => {
+    expect(remoteBotSession(names, 'orchestrator', 'mini')?.session).toBe(miniBot);
+    expect(remoteBotSession(names, 'bot:orchestrator', 'mini')?.session).toBe(miniBot);
+    expect(remoteBotSession(names, 'b-min', 'mini')?.session).toBe(miniBot);
+    // Another linked Mac without an orchestrator session does not match local or mini.
+    expect(remoteBotSession(names, 'orchestrator', 'studio')).toBeNull();
   });
 });

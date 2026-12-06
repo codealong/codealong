@@ -3,7 +3,7 @@ import { createElement, Fragment, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { blocks, inline, linked, Markdown } from './Markdown';
 import { loadMath } from '../math';
-import { FileChip, KeptImage } from './DescriptionEditor';
+import { FileChip, ImagesFrom, KeptImage } from './DescriptionEditor';
 import { LocalImage } from './LocalImage';
 import { prLabel, prRefOf } from '../prLinks';
 import * as fx from '../testing/fixtures';
@@ -362,6 +362,29 @@ describe('links to a session or a todo', () => {
   it('makes no link of one in a tool’s output or inside a link’s words', () => {
     expect(links(linked('{"link":"codealong://session/claude:claude:0e0b493b-aaaa"}'))).toEqual([]);
     expect(html('[see codealong://session/0e0b493b](https://x.dev)')).toBe('<div class="ca-md"><p><a class="ca-md-a" href="https://x.dev" title="https://x.dev">see codealong://session/0e0b493b</a></p></div>');
+  });
+
+  it('scopes bot links in a linked Mac’s transcript to that Mac instead of matching a shared local slug', () => {
+    const miniBot = fx.session({ key: '@mini:claude:claude:m-orch', title: 'Mini Orchestrator', bot: { id: 'b-mini', slug: 'ops-watch', name: 'Mini Ops Watch', n: 1, current: true } });
+    const miniLane = fx.lane({ id: '@mini:/r/app', sessions: [miniBot] });
+    function AwayWindow({ text, away, withMini }: { text: string; away: string; withMini: boolean }) {
+      const lanes = withMini ? [lane, miniLane] : [lane];
+      usePrLinks([], lanes, actions, fx.board({ lanes: [lane], todos: [todo], schedules: [schedule], bots: [bot] }));
+      return createElement(ImagesFrom.Provider, { value: away }, createElement(Markdown, { text }));
+    }
+    const awayHtml = (text: string, away: string, withMini: boolean) =>
+      renderToStaticMarkup(createElement(AwayWindow, { text, away, withMini }))
+        .replace(/^(<link rel="preload"[^>]*>)+/, '')
+        .replace(/<span class="ca-botlink-icon">.*?<\/span>/g, '<bot/>');
+
+    // Linked Mac without a live session for `ops-watch`: stays plain text rather than opening this Mac's bot.
+    expect(awayHtml('Ask codealong://bot/ops-watch and `bot:ops-watch`.', 'mini', false)).toBe(
+      '<div class="ca-md"><p>Ask codealong://bot/ops-watch and <code class="ca-ic">bot:ops-watch</code>.</p></div>',
+    );
+    // Linked Mac WITH its own live session for `ops-watch`: links to that Mac's session, not local `ops-watch`.
+    expect(awayHtml('Ask codealong://bot/ops-watch.', 'mini', true)).toBe(
+      '<div class="ca-md"><p>Ask <a class="ca-md-a ca-botlink" href="codealong://session/@mini:claude:claude:m-orch" title="Bot · Mini Ops Watch (bot:ops-watch)\nClick to show"><bot/>Mini Ops Watch</a>.</p></div>',
+    );
   });
 });
 

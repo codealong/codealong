@@ -17,7 +17,7 @@
 
 import { useContext, useSyncExternalStore, type ReactNode } from 'react';
 import { showMain } from '../api';
-import { botLink, botNamed, scheduleLink, scheduleNamed, sessionLink, sessionNamed, todoLink, todoNamed } from '../codealongLinks';
+import { botLink, botNamed, remoteBotSession, scheduleLink, scheduleNamed, sessionLink, sessionNamed, todoLink, todoNamed } from '../codealongLinks';
 import { cmd } from '../platform';
 import { STATUS_WORD } from '../todos';
 import type { Lane, Session } from '../types';
@@ -147,10 +147,13 @@ export function TodoLink({ id, children, unknown, plain }: LinkProps & { id: str
 }
 
 /** `id`: the schedule's id (or empty for older messages without one), with optional `name`
- *  fallback to match unique schedule names on the board. `icon` (default `!plain`) draws the
+ *  fallback to match unique schedule names on this Mac. `icon` (default `!plain`) draws the
  *  leading calendar glyph; card headings pass `icon={false}` so they don't double the card icon. */
 export function ScheduleLink({ id, name, children, unknown, plain, icon = !plain }: LinkProps & { id: string; name?: string; icon?: boolean }) {
-  const schedule = useLinked(() => scheduleNamed(linkHost.schedules(), id, name));
+  const away = useContext(ImagesFrom);
+  // In a linked Mac's transcript, match only by schedule id (shared schedules carry the same id);
+  // never fall back to matching a local schedule by name.
+  const schedule = useLinked(() => scheduleNamed(linkHost.schedules(), id, away ? undefined : name));
   if (!schedule) return <>{unknown}</>;
   const label = schedule.name || schedule.id;
   const info = [schedule.whenWords, schedule.paused ? 'paused' : ''].filter(Boolean).join(' · ');
@@ -173,9 +176,37 @@ export function ScheduleLink({ id, name, children, unknown, plain, icon = !plain
   );
 }
 
-/** `name`: the bot's id, slug (with or without `bot:`), or name. */
+/** `name`: the bot's id, slug (with or without `bot:`), or name. In a linked Mac's transcript
+ *  (`ImagesFrom`), resolves only that Mac's live bot sessions so a shared slug never opens this
+ *  Mac's bot by mistake. */
 export function BotLink({ name, children, unknown, plain, icon = !plain }: LinkProps & { name: string; icon?: boolean }) {
-  const bot = useLinked(() => botNamed(linkHost.bots(), name));
+  const away = useContext(ImagesFrom);
+  const bot = useLinked(() => (away ? null : botNamed(linkHost.bots(), name)));
+  const remote = useLinked(() => (away ? remoteBotSession(linkHost.sessions(), name, away) : null));
+  if (away) {
+    if (!remote || !remote.session.bot || !linkHost.actions()) return <>{unknown}</>;
+    const rb = remote.session.bot;
+    const label = rb.name || `bot:${rb.slug}`;
+    return (
+      <a
+        className={plain ? 'ca-botlink is-plain' : 'ca-md-a ca-botlink'}
+        href={sessionLink(remote.session.key)}
+        title={`Bot · ${label} (bot:${rb.slug})${rb.paused ? ' · paused' : ''}\nClick to show`}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          linkHost.actions()?.showSession(remote.lane, remote.session);
+        }}
+      >
+        {icon && (
+          <span className="ca-botlink-icon">
+            {remote.session.emblem ? <SessionEmblem emblem={remote.session.emblem} of={remote.session.key} size={13} /> : <Icon name="robot" size={11} />}
+          </span>
+        )}
+        {children ?? label}
+      </a>
+    );
+  }
   if (!bot) return <>{unknown}</>;
   const label = bot.name || `bot:${bot.slug}`;
   return (

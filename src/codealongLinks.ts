@@ -160,17 +160,18 @@ export function todoNamed(todos: readonly Todo[], id: string): Todo | null {
   return hits.length === 1 ? hits[0] : null;
 }
 
-/** The schedule `id` (or `name`, for older messages without an id) names: exact id, else unique
- *  id prefix, else unique case-insensitive name. */
+/** The schedule `id` (or `name`, only when `id` is empty for older cards without a recorded id)
+ *  names: exact id, else unique id prefix. A non-empty `id` that no longer exists returns null
+ *  rather than falling through to a replacement schedule that happens to share the title. */
 export function scheduleNamed(schedules: readonly ScheduleItem[], id: string, name?: string): ScheduleItem | null {
   const key = id.trim();
   if (key) {
     const exact = schedules.find((s) => s.id === key);
     if (exact) return exact;
     const prefix = schedules.filter((s) => s.id.startsWith(key));
-    if (prefix.length === 1) return prefix[0];
+    return prefix.length === 1 ? prefix[0] : null;
   }
-  const wanted = (name?.trim() || key).toLowerCase();
+  const wanted = (name?.trim() ?? '').toLowerCase();
   if (!wanted) return null;
   const byName = schedules.filter((s) => s.name.trim().toLowerCase() === wanted);
   return byName.length === 1 ? byName[0] : null;
@@ -189,4 +190,41 @@ export function botNamed(bots: readonly BotItem[], name: string): BotItem | null
   if (prefix.length === 1) return prefix[0];
   const byName = bots.filter((b) => b.name.trim().toLowerCase() === low);
   return byName.length === 1 ? byName[0] : null;
+}
+
+/** A bot's live session on a linked Mac (`away`): matches `name` against sessions on `away` with a
+ *  `bot` tag, preferring the bot's current session, and never falling back to this Mac's bots.
+ *  Returns the exact `Placed` object stored in `sessions` so `useSyncExternalStore` sees a
+ *  referentially stable snapshot. */
+export function remoteBotSession(sessions: SessionNames, name: string, away: string): Placed | null {
+  const raw = name.trim();
+  if (!raw || !away) return null;
+  const stripped = raw.replace(/^bot:/i, '');
+  const low = stripped.toLowerCase();
+  const candidates: Placed[] = [];
+  for (const hit of sessions.values()) {
+    if (shortOf(hit.session.key) !== away || !hit.session.bot || hit.session.archived || hit.session.visitor) continue;
+    candidates.push(hit);
+  }
+  const pick = (matches: Placed[]): Placed | null => {
+    const current = matches.filter((m) => m.session.bot?.current);
+    const pool = current.length > 0 ? current : matches;
+    const ids = new Set(pool.map((m) => m.session.bot?.id));
+    return ids.size === 1 ? pool[0] : null;
+  };
+  const exact = pick(
+    candidates.filter((m) => {
+      const b = m.session.bot!;
+      return b.id === raw || b.id === stripped || b.slug.toLowerCase() === low;
+    }),
+  );
+  if (exact) return exact;
+  const prefix = pick(
+    candidates.filter((m) => {
+      const b = m.session.bot!;
+      return b.id.startsWith(stripped) || b.slug.toLowerCase().startsWith(low);
+    }),
+  );
+  if (prefix) return prefix;
+  return pick(candidates.filter((m) => m.session.bot!.name.trim().toLowerCase() === low));
 }
