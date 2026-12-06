@@ -256,6 +256,12 @@ pub fn new_id() -> String {
     format!("b-{}", &id[..8])
 }
 
+/// A new bot's id that none of `file`'s bots has, from the ids `next` makes: one given a bot
+/// before it's saved, which a bot's id saved over would make an edit of that bot (`save_in`).
+pub fn unused_id(file: &File, next: impl FnMut() -> String) -> String {
+    std::iter::repeat_with(next).find(|id| !file.bots.iter().any(|b| &b.id == id)).unwrap_or_default()
+}
+
 /// What a name comes to as a slug: lowercase letters, digits and dashes.
 pub fn slug_of(name: &str) -> String {
     let mut out = String::new();

@@ -1109,6 +1109,13 @@ mod tests {
         assert!(ask().is_err());
         assert!(bots().is_empty(), "{:?}", bots());
         std::fs::remove_dir(&lock).unwrap();
+        // Its schedules can't be written: the bot made for it goes again.
+        let lock = dir.join("schedules.json.lock");
+        let _ = std::fs::remove_file(&lock);
+        std::fs::create_dir(&lock).unwrap();
+        assert!(ask().is_err());
+        assert!(bots().is_empty(), "{:?}", bots());
+        std::fs::remove_dir(&lock).unwrap();
         // Asked again, one bot keeps it, by its own name.
         ask().unwrap();
         let made = bots();
