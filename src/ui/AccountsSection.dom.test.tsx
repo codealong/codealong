@@ -38,13 +38,14 @@ function acct(over: Partial<AccountInfo> = {}): AccountInfo {
   };
 }
 
-function renderAccounts(accounts: AccountInfo[], cfg: Config, onSaveConfig = vi.fn().mockResolvedValue(true)) {
+function renderAccounts(accounts: AccountInfo[], cfg: Config, onSaved = vi.fn()) {
   engine.answer('get_accounts', accounts);
   engine.answer('found_accounts', []);
   engine.answer('chrome_profiles', []);
   engine.answer('devices_state', { enabled: false, me: '', name: '', tailscale: false, iroh: false, remoteControl: false, inBar: true, online: false, devices: [] });
   engine.answer('open_account_settings', undefined);
   engine.answer('save_accounts', undefined);
+  engine.answer('set_harness_effort', undefined);
 
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -57,9 +58,8 @@ function renderAccounts(accounts: AccountInfo[], cfg: Config, onSaveConfig = vi.
         editor="Zed"
         cfg={cfg}
         cfgDisabled={false}
-        onSaveConfig={onSaveConfig}
         now={1_700_000_000_000}
-        onSaved={() => {}}
+        onSaved={onSaved}
       />,
     );
   });
@@ -67,7 +67,7 @@ function renderAccounts(accounts: AccountInfo[], cfg: Config, onSaveConfig = vi.
     act(() => root.unmount());
     host.remove();
   };
-  return { host, onSaveConfig };
+  return { host, onSaved };
 }
 
 describe('Settings › Accounts default effort and Open settings', () => {
@@ -81,7 +81,7 @@ describe('Settings › Accounts default effort and Open settings', () => {
 
   it('saves per-harness default effort and shows resolved effort on each account card', async () => {
     const cfg = { accounts: [], harnesses: { claude: { effort: 'high' } } } as unknown as Config;
-    const { host, onSaveConfig } = renderAccounts(
+    const { host, onSaved } = renderAccounts(
       [
         acct({ name: 'claude', harness: 'claude', effort: null, nativeEffort: 'xhigh' }),
         acct({ name: 'claude-work', harness: 'claude', home: '~/.claude-work', effort: 'max', nativeEffort: 'xhigh', settingsPath: '~/.claude-work/settings.json' }),
@@ -98,17 +98,25 @@ describe('Settings › Accounts default effort and Open settings', () => {
     expect(host.querySelector('#ca-acct-codex')?.textContent).toContain('High (account’s own)');
     expect(host.querySelector('#ca-acct-cursor')?.textContent).not.toContain('Default effort');
 
-    // Picking a per-harness default effort saves into cfg.harnesses.
+    // Picking a per-harness default effort sends set_harness_effort (not save_config).
     const codexRow = Array.from(host.querySelectorAll('.ca-effort-row')).find((r) => r.textContent?.includes('Codex'))!;
     const xhighBtn = Array.from(codexRow.querySelectorAll('button')).find((b) => b.textContent === 'Extra high')!;
     act(() => xhighBtn.click());
-    expect(onSaveConfig).toHaveBeenCalledWith(expect.objectContaining({ harnesses: { claude: { effort: 'high' }, codex: { effort: 'xhigh' } } }));
+    await settle();
+    expect(engine.sent('set_harness_effort')).toEqual([{ harness: 'codex', effort: 'xhigh' }]);
+    expect(engine.sent('save_config')).toEqual([]);
+    expect(onSaved).toHaveBeenCalledTimes(1);
 
     // Picking Account's own clears the harness default.
     const claudeRow = Array.from(host.querySelectorAll('.ca-effort-row')).find((r) => r.textContent?.includes('Claude Code'))!;
     const ownBtn = Array.from(claudeRow.querySelectorAll('button')).find((b) => b.textContent === 'Account’s own')!;
     act(() => ownBtn.click());
-    expect(onSaveConfig).toHaveBeenLastCalledWith(expect.objectContaining({ harnesses: {} }));
+    await settle();
+    expect(engine.sent('set_harness_effort')).toEqual([
+      { harness: 'codex', effort: 'xhigh' },
+      { harness: 'claude', effort: null },
+    ]);
+    expect(onSaved).toHaveBeenCalledTimes(2);
   });
 
   it('edits per-account effort override and opens harness settings from each account card', async () => {

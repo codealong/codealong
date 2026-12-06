@@ -21,11 +21,11 @@
       check('Claude card shows native default effort initially', card('claude').textContent.indexOf('Extra (account’s own)') >= 0, card('claude').textContent);
       check('Codex card shows native default effort initially', card('codex').textContent.indexOf('High (account’s own)') >= 0, card('codex').textContent);
 
-      // Picking a harness default updates config.toml and shows on the account card.
+      // Picking a harness default updates [harnesses.claude] via set_harness_effort (not save_config) and shows on the account card.
       button('High', rowFor('Claude Code')).click();
-      await until(function () { return calls('save_config').length > 0; }, 3000, 'harness default didn’t save');
-      var savedCfg = calls('save_config')[calls('save_config').length - 1][1].config;
-      check('harness default saves to [harnesses.claude]', savedCfg.harnesses && savedCfg.harnesses.claude && savedCfg.harnesses.claude.effort === 'high', JSON.stringify(savedCfg.harnesses));
+      await until(function () { return calls('set_harness_effort').length > 0; }, 3000, 'harness default didn’t save');
+      var sentEffort = calls('set_harness_effort')[calls('set_harness_effort').length - 1][1];
+      check('harness default saves via set_harness_effort', sentEffort && sentEffort.harness === 'claude' && sentEffort.effort === 'high' && calls('save_config').length === 0, JSON.stringify(sentEffort));
       await until(function () { return card('claude').textContent.indexOf('High (Claude Code default)') >= 0; }, 3000, 'Claude card didn’t reflect harness default');
       check('Claude card reflects harness default', true);
 

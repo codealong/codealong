@@ -37,8 +37,10 @@ pub fn default_model(a: &AccountCfg) -> Option<String> {
 }
 
 /// The effort level an account's settings.json starts Claude Code on without `--effort`:
-/// `env.CLAUDE_CODE_EFFORT_LEVEL`, else `modelSettings.<default_model>.effortLevel`, else
-/// top-level `effortLevel`. A repo's `.claude/settings.json` or shell env can still override it.
+/// `env.CLAUDE_CODE_EFFORT_LEVEL`, else `modelSettings.<default_model>.effortLevel` (matching
+/// exact model ID or resolving an alias like `opus` / `opus[1m]` / `opusplan` to a
+/// `claude-<family>-*` key in `modelSettings`), else top-level `effortLevel`. A repo's
+/// `.claude/settings.json` or shell env can still override it.
 pub fn default_effort(a: &AccountCfg) -> Option<String> {
     let bytes = std::fs::read(a.home_path().join("settings.json")).ok()?;
     let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
@@ -50,9 +52,33 @@ pub fn default_effort(a: &AccountCfg) -> Option<String> {
     if let Some(e) = clean(v.pointer("/env/CLAUDE_CODE_EFFORT_LEVEL")) {
         return Some(e);
     }
-    if let Some(model) = v.get("model").and_then(serde_json::Value::as_str).map(str::trim).filter(|m| !m.is_empty()) {
-        if let Some(e) = clean(v.get("modelSettings").and_then(|ms| ms.get(model)).and_then(|m| m.get("effortLevel"))) {
+    if let (Some(model), Some(ms)) = (
+        v.get("model").and_then(serde_json::Value::as_str).map(str::trim).filter(|m| !m.is_empty()),
+        v.get("modelSettings").and_then(serde_json::Value::as_object),
+    ) {
+        if let Some(e) = clean(ms.get(model).and_then(|m| m.get("effortLevel"))) {
             return Some(e);
+        }
+        // Claude Code stores aliases like `"opus"` or `"opus[1m]"` in `model`, while `/effort`
+        // writes full model IDs like `"claude-opus-5-5"` under `modelSettings`.
+        let base = model.strip_suffix("[1m]").or_else(|| model.strip_suffix("[1M]")).unwrap_or(model).to_ascii_lowercase();
+        let family = match base.as_str() {
+            "opus" | "opusplan" => Some("opus"),
+            "sonnet" => Some("sonnet"),
+            "fable" => Some("fable"),
+            "haiku" => Some("haiku"),
+            _ => None,
+        };
+        if let Some(fam) = family {
+            let prefix = format!("claude-{fam}-");
+            if let Some(e) = ms
+                .iter()
+                .filter_map(|(k, m)| k.to_ascii_lowercase().starts_with(&prefix).then(|| clean(m.get("effortLevel")).map(|e| (k, e))).flatten())
+                .max_by(|(a, _), (b, _)| a.cmp(b))
+                .map(|(_, e)| e)
+            {
+                return Some(e);
+            }
         }
     }
     clean(v.get("effortLevel"))
@@ -462,6 +488,12 @@ mod tests {
         // Per-model modelSettings.<default_model>.effortLevel takes precedence over top-level effortLevel.
         std::fs::write(home.join("settings.json"), r#"{"model":"opus","effortLevel":"medium","modelSettings":{"opus":{"effortLevel":"high"}}}"#).unwrap();
         assert_eq!(default_effort(&a).as_deref(), Some("high"));
+        // Alias `model: "opus"` (or `opus[1m]`) resolves to `modelSettings["claude-opus-5-5"].effortLevel`
+        // even without a top-level `effortLevel` (matching claude/switch.rs's fixture shape).
+        std::fs::write(home.join("settings.json"), r#"{"model":"opus","modelSettings":{"claude-opus-5-5":{"effortLevel":"high"}}}"#).unwrap();
+        assert_eq!(default_effort(&a).as_deref(), Some("high"));
+        std::fs::write(home.join("settings.json"), r#"{"model":"opus[1m]","modelSettings":{"claude-opus-5-5":{"effortLevel":"xhigh"}}}"#).unwrap();
+        assert_eq!(default_effort(&a).as_deref(), Some("xhigh"));
         // env.CLAUDE_CODE_EFFORT_LEVEL overrides both.
         std::fs::write(home.join("settings.json"), r#"{"model":"opus","effortLevel":"medium","modelSettings":{"opus":{"effortLevel":"high"}},"env":{"CLAUDE_CODE_EFFORT_LEVEL":"max"}}"#).unwrap();
         assert_eq!(default_effort(&a).as_deref(), Some("max"));

@@ -981,6 +981,19 @@ window.__TAURI_INTERNALS__ = {
       window.__keptConfig = (args || {}).config;
       return Promise.resolve(null);
     }
+    if (cmd === 'set_harness_effort') {
+      if (window.__keepConfig) {
+        return fetch('./config.json').then(function (r) { return r.json(); }).then(function (view) {
+          var base = window.__keptConfig || view.config;
+          var next = Object.assign({}, base.harnesses || {});
+          if (args && args.effort) next[args.harness] = { effort: args.effort };
+          else if (args) delete next[args.harness];
+          window.__keptConfig = Object.assign({}, base, { harnesses: next });
+          return null;
+        });
+      }
+      return Promise.resolve(null);
+    }
     // The window of lines between desktop cards (preview.sh lineage): lineage-desk.js's sample.
     if (cmd === 'lineage_feed') return Promise.resolve(window.__LINEAGE_FEED__ || { theme: 'system', lines: [] });
     // A card pinned to the desktop (preview.sh desktop): PREVIEW_PIN's session, worktree, todo or

@@ -693,6 +693,11 @@ calls! {
         c.engine.save_accounts(accounts).map_err(words)
     }
 
+    /// Sets or clears `[harnesses.<harness>] effort` in config.toml without rewriting `[[accounts]]`.
+    fn set_harness_effort(c, harness: String, effort: Option<String>) -> Result<(), String> {
+        config::save_harness_effort_with(&harness, effort.as_deref(), crate::harness::efforts_of).map_err(words)
+    }
+
     /// The usage bar's chips dragged into another order: the accounts' order in config.toml.
     fn order_accounts(c, accounts: Vec<String>) -> Result<(), String> {
         config::save_account_order(&accounts).map_err(words)

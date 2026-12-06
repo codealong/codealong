@@ -155,7 +155,6 @@ export function SettingsDialog({ section, onSection, focus, usage, training, mcp
           editor={apps.editor}
           cfg={cfg}
           cfgDisabled={!!broken}
-          onSaveConfig={save}
           now={now}
           onSaved={() => void load()}
         />

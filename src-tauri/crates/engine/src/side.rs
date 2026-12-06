@@ -519,12 +519,22 @@ pub struct RunsOn<'a> {
 /// way by the PR's key, and nobody's copy: the PR and GitHub hear nothing of it. A question asked
 /// while one is open goes to it, on whatever it was made on, and one asked as a window shows
 /// another (`from`) goes on in that one, as a session's does.
+/// Normalizes a PR conversation's model and effort, falling back to the account's configured
+/// default effort (`[harnesses.<h>]` or `[[accounts]] effort`) when no explicit effort was picked.
+fn resolved_pr_on<'a>(cfg: &'a Config, account: &str, on: RunsOn<'a>) -> RunsOn<'a> {
+    let acct = cfg.accounts.iter().find(|a| a.name == account);
+    RunsOn {
+        model: on.model.map(str::trim).filter(|m| !m.is_empty()),
+        effort: on.effort.map(str::trim).filter(|e| !e.is_empty()).or_else(|| acct.and_then(|a| cfg.default_effort_for(a))),
+    }
+}
+
 pub fn ask_pr(board: &Board, cfg: &Config, key: &str, account: &str, on: RunsOn, text: &str, from: Option<&str>) -> Result<Side> {
     let text = text.trim();
     if text.is_empty() {
         bail!("Ask it something about the PR.");
     }
-    let on = RunsOn { model: on.model.map(str::trim).filter(|m| !m.is_empty()), effort: on.effort.map(str::trim).filter(|e| !e.is_empty()) };
+    let on = resolved_pr_on(cfg, account, on);
     if let Some(m) = on.model.filter(|m| !crate::start::valid_model(m)) {
         bail!("{m:?} isn't a model name Codealong can start an agent on.");
     }
@@ -2368,6 +2378,20 @@ mod tests {
         assert_eq!(waits.to, new_key);
 
         close(new_key);
+    }
+
+    #[test]
+    fn pr_ask_applies_configured_default_effort_and_respects_explicit_pick() {
+        let mut cfg = Config::default();
+        cfg.accounts.push(crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
+        cfg.accounts.push(crate::config::AccountCfg { name: "claude-work".into(), harness: "claude".into(), home: "~/.claude-work".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: Some("low".into()) });
+        cfg.harnesses.insert("claude".into(), crate::config::HarnessCfg { effort: Some("high".into()) });
+
+        assert_eq!(resolved_pr_on(&cfg, "claude", RunsOn::default()).effort, Some("high"));
+        assert_eq!(resolved_pr_on(&cfg, "claude-work", RunsOn::default()).effort, Some("low"));
+        assert_eq!(resolved_pr_on(&cfg, "claude-work", RunsOn { model: Some("opus"), effort: Some("max") }).effort, Some("max"));
+        cfg.harnesses.clear();
+        assert_eq!(resolved_pr_on(&cfg, "claude", RunsOn::default()).effort, None);
     }
 
     #[test]
