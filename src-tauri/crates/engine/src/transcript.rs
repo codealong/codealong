@@ -274,10 +274,12 @@ fn copy_of(s: &Session, stored: impl FnOnce(&str) -> Option<SessionOrigin>) -> O
     s.origin.clone().filter(fork).or_else(|| stored(&s.key).filter(fork)).map(|o| o.key)
 }
 
-/// A session the board doesn't list, by its key, for its harness to find its record by.
+/// A session the board doesn't list, by its key, for its harness to find its record by. Its key
+/// can come from what a record says (the session it was copied from), so only one whose id is a
+/// plain file name.
 fn unlisted<'a>(cfg: &'a Config, key: &str) -> Option<(Cow<'a, Session>, Cow<'a, AccountCfg>)> {
     let mut parts = key.splitn(3, ':');
-    let (harness, account, id) = (parts.next()?, parts.next()?, parts.next()?);
+    let (harness, account, id) = (parts.next()?, parts.next()?, parts.next().filter(|id| crate::util::is_file_name(id))?);
     let s = Session::new(crate::model::Harness::from_config(harness), account, id);
     let account = crate::harness::account_of(cfg, &s).filter(|_| s.key == key)?;
     Some((Cow::Owned(s), account))
@@ -294,6 +296,10 @@ fn page_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session) -> 
     for _ in 0..back {
         let from = copied_before(&find, &copied, &s).ok_or_else(|| anyhow::anyhow!("Codealong can't find the session this one was copied from any more."))?;
         (s, account) = find(&from)?;
+        // One that shows another's record until it writes its own: that one's to read too.
+        if let Some(shows) = shows(&s) {
+            find(&shows)?;
+        }
     }
     let ctx = Ctx { account: &account };
     let mut page = adapter(s.harness).conversation(&ctx, &s, before.map(|b| b % EARLIER), limit)?;
@@ -318,11 +324,17 @@ fn page_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session) -> 
 /// one that shows another's record until it writes its own (`Session::continues`), the one that
 /// one was copied from.
 fn copied_before<'a>(find: &impl Fn(&str) -> Found<'a>, copied: &impl Fn(&Session) -> Option<String>, s: &Session) -> Option<String> {
-    let Some(id) = &s.continues else { return copied(s) };
-    // Its origin names the one it continues, on whichever account that's on (claude/reader.rs
-    // `records_in`).
-    let shows = s.origin.as_ref().map(|o| o.key.clone()).filter(|k| k.ends_with(&format!(":{id}"))).unwrap_or_else(|| Session::key_for(s.harness, &s.account, id));
-    copied(&find(&shows).ok()?.0)
+    match shows(s) {
+        Some(shows) => copied(&find(&shows).ok()?.0),
+        None => copied(s),
+    }
+}
+
+/// The key of the session whose record `s` shows until it writes its own (`Session::continues`):
+/// its origin names it, on whichever account that's on (claude/reader.rs `records_in`).
+fn shows(s: &Session) -> Option<String> {
+    let id = s.continues.as_ref()?;
+    Some(s.origin.as_ref().map(|o| o.key.clone()).filter(|k| k.ends_with(&format!(":{id}"))).unwrap_or_else(|| Session::key_for(s.harness, &s.account, id)))
 }
 
 /// Where what the record `s` shows leaves out ends in the record of the session it was copied
@@ -1132,6 +1144,18 @@ mod tests {
         assert_eq!(copy_of(&forked, stored).as_deref(), Some("claude:atlas:other"));
         let started = |_: &str| origin("claude:atlas:boss", OriginHow::Started);
         assert_eq!(copy_of(&Session::new(Harness::Claude, "atlas", "child"), started), None);
+    }
+
+    /// A session the board doesn't list is looked up by its key only where its id is a file's
+    /// name, the key having come from what a record says.
+    #[test]
+    fn an_unlisted_session_is_one_by_a_plain_id() {
+        let account: AccountCfg = serde_json::from_value(serde_json::json!({ "name": "claude", "harness": "claude", "home": "/tmp/none" })).unwrap();
+        let cfg = Config { accounts: vec![account], ..Default::default() };
+        assert_eq!(unlisted(&cfg, "claude:claude:0f3c9a2e").map(|(s, a)| (s.id.clone(), a.name.clone())), Some(("0f3c9a2e".into(), "claude".into())));
+        for key in ["claude:claude:../work/projects/-x/abc", "claude:claude:/Users/me/.claude/projects/-x/abc", "claude:claude:", "claude:kestrel:0f3c9a2e"] {
+            assert!(unlisted(&cfg, key).is_none(), "{key}");
+        }
     }
 
     /// `WirePage` (returned by `calls::session_page` and `calls::session_newer`) preserves every
