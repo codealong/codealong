@@ -3584,7 +3584,8 @@ about it goes in its reply, and the rest is the news itself. What an agent does 
 (that news is never a go-ahead to merge, that "ana's agent commented" is an agent's review and not
 ana's word, a helper's commands, ending a turn the news changes nothing for with `codealong session
 seen`) is said once, in the codealong skill, and in what a Claude Code session with Codealong's
-plugin is told as it starts, rather than in every message. It goes the way another session's message does where the harness has one:
+plugin, or a Codex session on an account with its skill (a `SessionStart` hook Codealong puts there
+beside its approvals hook), is told as it starts, rather than in every message. It goes the way another session's message does where the harness has one:
 Claude Code gets it on its cross-session socket under the name Codealong, so the agent reads it as a
 message from Codealong and not as a prompt, and it isn't held for you, since your setting sent it. A
 harness without such a way gets it typed in, that line first. Either way its conversation shows it

@@ -408,6 +408,42 @@ fn codealong_messages() -> String {
     )
 }
 
+/// What a `SessionStart` hook Codealong puts in an account of `harness` (by its name in
+/// config.toml: Codex's, codex/hook.rs) hands a session as it starts or resumes, from what the
+/// harness gives the hook on stdin (`input`): what `whoami --context` would, for the session it
+/// names, as the account whose folder the hook's environment names (`account_folder`), where
+/// config.toml lists it. Codex names the thread only on stdin, never in the hook's environment, so
+/// `find_me` would find nothing. Whatever goes wrong it prints nothing.
+pub(super) fn session_start(harness: &str, input: &str) {
+    let context = || -> Result<Option<String>> {
+        let hook: serde_json::Value = serde_json::from_str(input)?;
+        let Some(id) = hook["session_id"].as_str().filter(|id| !id.is_empty()) else { return Ok(None) };
+        let mut c = Client::new(false, false, false);
+        let Some(key) = started_key(c.cfg()?, harness, id, |var| std::env::var_os(var)) else { return Ok(None) };
+        let (out, _) = build_whoami(&mut c, Some(&key), Some("hook"), hook["cwd"].as_str().map(Path::new))?;
+        Ok(Some(context_text(&out, Some(&key))))
+    };
+    if let Ok(Some(text)) = context() {
+        print!("{text}");
+    }
+}
+
+/// The key of session `id` of the `harness` account whose folder is the one the hook's environment
+/// names (`env`: the harness's own variable, `CODEX_HOME` for Codex, else its own folder), as the
+/// board keys it; None where config.toml lists no such account.
+fn started_key(cfg: &Config, harness: &str, id: &str, env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<String> {
+    let adapter = crate::harness::named(harness)?;
+    let spec = adapter.spec();
+    let moved = spec.var.and_then(|(var, under)| {
+        let dir = std::path::PathBuf::from(env(var).filter(|v| !v.is_empty())?);
+        Some(under.map_or_else(|| dir.clone(), |u| dir.join(u)))
+    });
+    let at = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let home = at(&moved.unwrap_or_else(|| crate::util::expand(spec.default_dir)));
+    let account = cfg.accounts.iter().find(|a| a.harness == harness && at(&a.home_path()) == home)?;
+    Some(Session::key_for(adapter.harness(), &account.name, id))
+}
+
 /// What `whoami --context` adds to a session's context as it starts: which session it is, where
 /// the rest of its project is, its todos, and, for a session Codealong knows, what its own messages
 /// are (`codealong_messages`). `key` is the session's even when the board doesn't show it yet, as
@@ -560,6 +596,20 @@ mod tests {
         assert_eq!(my_todos(&b, Some("me"), Some(&b.lanes[0])).len(), 1);
         let runs = lane("/r/evals", vec![with("me"), Session { headless: true, ..with("judge") }, with("neighbour")]);
         assert_eq!(others_in(&runs, Some("me")).map(|s| s.key.as_str()).collect::<Vec<_>>(), ["neighbour"]);
+    }
+
+    /// A Codex thread's `SessionStart` hook has its account's folder (`CODEX_HOME`) and the
+    /// thread's id, and no variable naming the thread: it's keyed as the board keys it, for the
+    /// account of that harness there, and no other (2026-12-05).
+    #[test]
+    fn a_started_session_is_keyed_by_the_account_its_hook_runs_for() {
+        let account = |name: &str, harness: &str, home: &str| serde_json::from_value(serde_json::json!({ "name": name, "harness": harness, "home": home })).unwrap();
+        let cfg = Config { accounts: vec![account("claude", "claude", "/Users/me/.codex"), account("codex-work", "codex", "/Users/me/.codex-work")], ..Default::default() };
+        let env = |home: &'static str| move |var: &str| (var == "CODEX_HOME").then(|| std::ffi::OsString::from(home));
+        assert_eq!(started_key(&cfg, "codex", "019a", env("/Users/me/.codex-work")).as_deref(), Some("codex:codex-work:019a"));
+        assert_eq!(started_key(&cfg, "codex", "019a", env("/Users/me/.codex")), None, "a folder only another harness's account has");
+        assert_eq!(started_key(&cfg, "codex", "019a", env("/Users/me/.codex-other")), None);
+        assert_eq!(started_key(&cfg, "nonesuch", "019a", env("/Users/me/.codex-work")), None);
     }
 
     #[test]

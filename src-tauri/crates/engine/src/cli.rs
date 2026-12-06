@@ -443,7 +443,8 @@ enum SessionCmd {
     /// batch of a reply as Claude Code shows it, and prints nothing. `chrome-ready` ensures the
     /// account's configured Chrome profile has an open window (in the background) before a Claude
     /// in Chrome tool runs. `codex-permission-request` notes Codex's approval request for the
-    /// app, and prints nothing.
+    /// app, and prints nothing; `session-start:<harness>` prints what `whoami --context` would for
+    /// the session of that harness it names on stdin (Codex's `SessionStart` hook).
     #[command(hide = true)]
     Hook { event: String },
 }
@@ -1157,15 +1158,22 @@ pub fn reference_text() -> String {
 }
 
 /// A hook of the Codealong plugin's (plugin/hooks/hooks.json, and the `MessageDisplay` hook
-/// install.rs adds there), or the one Codealong puts in a Codex account
-/// (`codex-permission-request`, codex/hook.rs). Whatever goes wrong it prints nothing, so the
-/// harness's own prompt stays the way to answer.
+/// install.rs adds there), or the ones Codealong puts in a Codex account
+/// (`codex-permission-request`, `session-start:<harness>`, codex/hook.rs). Whatever goes wrong it
+/// prints nothing, so the harness's own prompt stays the way to answer.
 fn session_hook(event: &str) {
-    if !matches!(event, "permission-request" | "message-display" | "codex-permission-request" | "chrome-ready") {
+    let starting = event.strip_prefix("session-start:");
+    if starting.is_none() && !matches!(event, "permission-request" | "message-display" | "codex-permission-request" | "chrome-ready") {
         return;
     }
     let mut input = String::new();
     let read_ok = std::io::stdin().take(16 << 20).read_to_string(&mut input).is_ok();
+    if let Some(harness) = starting {
+        if read_ok {
+            whoami::session_start(harness, &input);
+        }
+        return;
+    }
     // The session's account folder, from the environment Claude Code gives its hooks.
     let home = std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|s| !s.is_empty())
