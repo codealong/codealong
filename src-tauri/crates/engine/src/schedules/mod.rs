@@ -93,6 +93,14 @@ impl File {
     /// The schedule a name or id names: its id exactly, else its name, whatever its case.
     pub fn find(&self, name: &str) -> Option<&Schedule> {
         let name = name.trim();
+        let scheme = "codealong://schedule/";
+        let name = match name.get(..scheme.len()) {
+            Some(start) if start.eq_ignore_ascii_case(scheme) => name[scheme.len()..].split(['?', '#']).next().unwrap_or_default().trim_end_matches('/'),
+            _ => name,
+        };
+        if name.is_empty() {
+            return None;
+        }
         self.schedules.iter().find(|s| s.id == name).or_else(|| self.schedules.iter().find(|s| s.name.trim().eq_ignore_ascii_case(name)))
     }
 }
@@ -2439,6 +2447,9 @@ mod tests {
         assert_eq!(s.run.place, Some(Place::Background));
         assert_eq!(s.overlap, Overlap::Skip);
         assert_eq!(file.find("triage").map(|s| s.id.as_str()), Some("s-1"));
+        assert_eq!(file.find("codealong://schedule/s-1").map(|s| s.id.as_str()), Some("s-1"));
+        assert_eq!(file.find("Codealong://Schedule/triage/?x=1").map(|s| s.id.as_str()), Some("s-1"));
+        assert!(file.find("codealong://schedule/").is_none());
         assert!(file.find("other").is_none());
     }
 

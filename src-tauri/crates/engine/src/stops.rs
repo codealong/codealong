@@ -59,11 +59,11 @@ impl Stop {
     /// What the conversation's note says it was, ahead of who asked.
     fn said(self) -> &'static str {
         match self {
-            Stop::Stop => "Stopped from Codealong",
-            Stop::Move => "Stopped from Codealong to move it",
-            Stop::Done => "Stopped from Codealong as it was marked done",
-            Stop::SendNow => "Stopped from Codealong by Send now",
-            Stop::Deny => "Denied from Codealong",
+            Stop::Stop => "Stopped",
+            Stop::Move => "Stopped to move",
+            Stop::Done => "Stopped · marked done",
+            Stop::SendNow => "Stopped · Send now",
+            Stop::Deny => "Denied",
         }
     }
 }
@@ -83,14 +83,27 @@ fn log_path() -> PathBuf {
 /// Who asked, as the log and the note say it: `board` names the session that ran the command.
 pub fn who(board: &Board, from: &From) -> String {
     match from {
-        From::Here => "a window on this machine".into(),
-        From::Phone => "your phone".into(),
+        From::Here => "Codealong".into(),
+        From::Phone => "phone".into(),
         From::Device => "another device".into(),
         From::Command(Some(key)) => match board.session(key) {
-            Some((_, s)) => format!("“{}”, with the codealong command", s.title),
-            None => format!("{key}, with the codealong command"),
+            Some((_, s)) => s.title.clone(),
+            None => key.clone(),
         },
-        From::Command(None) => "the codealong command".into(),
+        From::Command(None) => "CLI".into(),
+    }
+}
+
+/// Shortens legacy verbose `who` labels already written to `stops.log`.
+fn concise_who(who: &str) -> &str {
+    match who.trim() {
+        "a window on this machine" => "Codealong",
+        "your phone" => "phone",
+        "the codealong command" => "CLI",
+        other => match other.strip_suffix(", with the codealong command") {
+            Some(s) => s.strip_prefix('“').and_then(|t| t.strip_suffix('”')).unwrap_or(s),
+            None => other,
+        },
     }
 }
 
@@ -241,7 +254,8 @@ fn attribute_from(page: &mut Page, key: &str, log: &Path, claims: &mut Claims) {
         let before = || (0..stops.len()).rev().filter(open).find(|&i| stops[i].at <= it.at);
         let Some(i) = own.or_else(before).or_else(|| (0..stops.len()).find(open)) else { continue };
         claims.insert((key.to_string(), stops[i].at), note);
-        it.text = format!("{} ({})", stops[i].what.said(), stops[i].who);
+        let who = concise_who(&stops[i].who);
+        it.text = if who.is_empty() { stops[i].what.said().to_string() } else { format!("{} · {who}", stops[i].what.said()) };
     }
     // Only stops the log's end still has can be claimed again.
     let oldest = stops.first().map_or(i64::MAX, |s| s.at);
@@ -308,13 +322,16 @@ mod tests {
 
     #[test]
     fn a_stop_note_says_who_stopped_it_when_codealong_did() {
-        assert_eq!(said(&went(Stop::Stop, KEY, WINDOW, 100_000), &[101_000]), ["Stopped from Codealong (a window on this machine)"]);
+        assert_eq!(said(&went(Stop::Stop, KEY, WINDOW, 100_000), &[101_000]), ["Stopped · Codealong"]);
         // A mark a moment before the log's clock was read is still its.
-        assert_eq!(said(&went(Stop::Stop, KEY, WINDOW, 100_000), &[99_000]), ["Stopped from Codealong (a window on this machine)"]);
+        assert_eq!(said(&went(Stop::Stop, KEY, WINDOW, 100_000), &[99_000]), ["Stopped · Codealong"]);
         let moved = went(Stop::Move, KEY, "“Kestrel lead”, with the codealong command", 100_000);
-        assert_eq!(said(&moved, &[100_200]), ["Stopped from Codealong to move it (“Kestrel lead”, with the codealong command)"]);
+        assert_eq!(said(&moved, &[100_200]), ["Stopped to move · Kestrel lead"]);
         // Read while it's still under way, before it says how it went.
-        assert_eq!(said(&asked_line("t", &asked(Stop::Stop, KEY, WINDOW, 100_000)), &[100_300]), ["Stopped from Codealong (a window on this machine)"]);
+        assert_eq!(said(&asked_line("t", &asked(Stop::Stop, KEY, WINDOW, 100_000)), &[100_300]), ["Stopped · Codealong"]);
+        // New concise who labels also format cleanly.
+        assert_eq!(said(&went(Stop::Done, KEY, "Codealong", 100_000), &[100_100]), ["Stopped · marked done · Codealong"]);
+        assert_eq!(said(&went(Stop::SendNow, KEY, "CLI", 100_000), &[100_100]), ["Stopped · Send now · CLI"]);
     }
 
     #[test]
@@ -335,13 +352,13 @@ mod tests {
     fn each_stop_makes_one_note() {
         // Two stops close together: each note is the stop asked before it.
         let log = went(Stop::Stop, KEY, WINDOW, 100_000) + &went(Stop::Deny, KEY, "your phone", 103_000);
-        assert_eq!(said(&log, &[101_000, 104_000]), ["Stopped from Codealong (a window on this machine)", "Denied from Codealong (your phone)"]);
+        assert_eq!(said(&log, &[101_000, 104_000]), ["Stopped · Codealong", "Denied · phone"]);
         // Asked in that order, logged as they ended: the later ended first.
         let (first, second) = (asked(Stop::Stop, KEY, WINDOW, 100_000), asked(Stop::Deny, KEY, "your phone", 103_000));
         let log = [asked_line("t", &first), asked_line("t", &second), went_line("t", &second, 103_200, None), went_line("t", &first, 104_000, None)].concat();
-        assert_eq!(said(&log, &[101_000, 104_000]), ["Stopped from Codealong (a window on this machine)", "Denied from Codealong (your phone)"]);
+        assert_eq!(said(&log, &[101_000, 104_000]), ["Stopped · Codealong", "Denied · phone"]);
         // A stop in its terminal soon after one from here isn't taken for it too.
-        assert_eq!(said(&went(Stop::Stop, KEY, WINDOW, 100_000), &[100_300, 106_000]), ["Stopped from Codealong (a window on this machine)", STOPPED]);
+        assert_eq!(said(&went(Stop::Stop, KEY, WINDOW, 100_000), &[100_300, 106_000]), ["Stopped · Codealong", STOPPED]);
     }
 
     #[test]
@@ -349,19 +366,20 @@ mod tests {
         // The note read first, then a page of what came after it with another, then the first again.
         let log = went(Stop::Stop, KEY, WINDOW, 100_000);
         let mut claims = Claims::new();
-        assert_eq!(said_with(&log, &[(100_300, 10)], &mut claims), ["Stopped from Codealong (a window on this machine)"]);
+        assert_eq!(said_with(&log, &[(100_300, 10)], &mut claims), ["Stopped · Codealong"]);
         assert_eq!(said_with(&log, &[(106_000, 20)], &mut claims), [STOPPED]);
-        assert_eq!(said_with(&log, &[(100_300, 10), (106_000, 20)], &mut claims), ["Stopped from Codealong (a window on this machine)", STOPPED]);
+        assert_eq!(said_with(&log, &[(100_300, 10), (106_000, 20)], &mut claims), ["Stopped · Codealong", STOPPED]);
     }
 
     #[test]
     fn who_asked_names_the_session_that_ran_the_command() {
         let s = crate::model::Session { title: "Kestrel lead".into(), ..crate::fixtures::session("claude:claude:boss") };
         let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![s])], ..Board::default() };
-        assert_eq!(who(&board, &From::Command(Some("claude:claude:boss".into()))), "“Kestrel lead”, with the codealong command");
-        assert_eq!(who(&board, &From::Command(Some("claude:claude:gone".into()))), "claude:claude:gone, with the codealong command");
-        assert_eq!(who(&board, &From::Here), "a window on this machine");
-        assert_eq!(who(&board, &From::Phone), "your phone");
+        assert_eq!(who(&board, &From::Command(Some("claude:claude:boss".into()))), "Kestrel lead");
+        assert_eq!(who(&board, &From::Command(Some("claude:claude:gone".into()))), "claude:claude:gone");
+        assert_eq!(who(&board, &From::Here), "Codealong");
+        assert_eq!(who(&board, &From::Phone), "phone");
+        assert_eq!(who(&board, &From::Command(None)), "CLI");
     }
 
     #[test]

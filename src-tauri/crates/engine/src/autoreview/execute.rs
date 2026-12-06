@@ -618,7 +618,18 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
         .find_map(|(named, after)| named?.strip_suffix(')')?.rsplit_once("” (").map(|(title, url)| (title, Some(url), after)))
         .or_else(|| at_commit().find_map(|(named, after)| Some((named?.strip_suffix('”')?, None, after))))?;
     // `back_message` says how many comments are on lines after the review's file.
-    let lines = rest.split_once("Its review is in ").and_then(|(_, r)| r.split_once(". ")).and_then(|(r, _)| r.split_once(", with ")).map(|(_, n)| format!(", with {n}")).unwrap_or_default();
+    let lines = rest
+        .split_once("Its review is in ")
+        .and_then(|(_, r)| r.split_once(". "))
+        .and_then(|(r, _)| r.split_once(", with "))
+        .map(|(_, n)| match n {
+            "a comment on a line" => " · 1 comment".to_string(),
+            other => match other.strip_suffix(" comments on lines") {
+                Some(count) => format!(" · {count} comments"),
+                None => format!(" · {other}"),
+            },
+        })
+        .unwrap_or_default();
     Some(crate::glance::Glance {
         pr: Some(crate::glance::Pr { number: number.parse().ok()?, title: title.trim().to_string(), url: url.map(String::from) }),
         ..crate::glance::line(crate::glance::About::Review, &format!("{} reviewed it{lines}", agent.trim()))

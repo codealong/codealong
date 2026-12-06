@@ -30,7 +30,7 @@ import { prIndex, prRefOf, prTabOf, type PrRef } from '../prLinks';
 import { nudgeWords, primaryHere, primaryWords, reviewersWords } from '../prStatus';
 import { errorText, type Report } from '../report';
 import { nudgeAboutFor } from '../repoSettings';
-import type { Board, Lane, Pr, PrItem, Session, Todo } from '../types';
+import type { Board, BotItem, Lane, Pr, PrItem, ScheduleItem, Session, Todo } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { MergeBox } from './MergeBox';
 import { PanelSession } from './PanelSession';
@@ -51,6 +51,10 @@ export interface PrLinkActions {
   showSession: (lane: Lane, session: Session) => void;
   /** A click on a link to a todo: shows it. The main window's Todo view, without it. */
   showTodo?: (todo: Todo) => void;
+  /** A click on a link to a schedule: shows it. The main window's Schedules view, without it. */
+  showSchedule?: (schedule: ScheduleItem) => void;
+  /** A click on a link to a bot: shows it. The main window's Sessions view, without it. */
+  showBot?: (bot: BotItem) => void;
   /** Double-click: opens it where it runs. */
   openSession: (lane: Lane, session: Session) => void;
   sessionMenu: (lane: Lane, session: Session) => void;
@@ -81,6 +85,8 @@ const host = {
    *  of their sessions finds it there. */
   there: NO_LANES,
   todos: [] as readonly Todo[],
+  schedules: [] as readonly ScheduleItem[],
+  bots: [] as readonly BotItem[],
   /** What a PR's nudge tells of, which its card says: `[pull_requests] nudge_about`, and what its
    *  repo's team or your table for it says (repoSettings.ts `nudgeAboutFor`); and what becomes of
    *  its news while its primary session isn't running (nudges.rs `stopped_primaries`). */
@@ -136,7 +142,7 @@ type NudgeSettings = Partial<Pick<Board, 'nudgeAbout' | 'prStopped' | 'repos' | 
  *  changed. The links to a session or a todo (SessionLink.tsx) read the same: the sessions the
  *  window lists, the board's own, those of your other devices where the window follows them
  *  (`there`, useDevices.ts) and the board's todos (`linkHost`). */
-export function usePrLinks(prs: readonly PrItem[] | undefined, lanes: readonly Lane[] | undefined, actions: PrLinkActions, board: (NudgeSettings & Partial<Pick<Board, 'lanes' | 'todos'>>) | null | undefined, there: readonly Lane[] = NO_LANES) {
+export function usePrLinks(prs: readonly PrItem[] | undefined, lanes: readonly Lane[] | undefined, actions: PrLinkActions, board: (NudgeSettings & Partial<Pick<Board, 'lanes' | 'todos' | 'schedules' | 'bots'>>) | null | undefined, there: readonly Lane[] = NO_LANES) {
   host.actions = actions;
   if (host.prs !== prs) {
     host.prs = prs;
@@ -146,8 +152,10 @@ export function usePrLinks(prs: readonly PrItem[] | undefined, lanes: readonly L
   host.boardLanes = board?.lanes ?? NO_LANES;
   host.there = there;
   host.todos = board?.todos ?? [];
+  host.schedules = board?.schedules ?? [];
+  host.bots = board?.bots ?? [];
   host.nudges = { nudgeAbout: board?.nudgeAbout, prStopped: board?.prStopped, repos: board?.repos, teamFiles: board?.teamFiles, sessions: board?.sessions };
-  useLayoutEffect(notify, [prs, lanes, there, board?.lanes, board?.todos, board?.nudgeAbout, board?.prStopped, board?.repos, board?.teamFiles, board?.sessions]);
+  useLayoutEffect(notify, [prs, lanes, there, board?.lanes, board?.todos, board?.schedules, board?.bots, board?.nudgeAbout, board?.prStopped, board?.repos, board?.teamFiles, board?.sessions]);
 }
 
 /** The window's sessions by what a link may name one by: where it lists each, then the board's
@@ -161,12 +169,14 @@ function sessionsNow(): SessionNames {
   return named.names;
 }
 
-/** What a link to a session or a todo (SessionLink.tsx) reads of this window, and hears a new
- *  board by: its sessions, the board's todos, and what the window does with them. */
+/** What a link to a session, todo, schedule or bot (SessionLink.tsx) reads of this window, and
+ *  hears a new board by: its sessions, todos, schedules, bots, and what the window does with them. */
 export const linkHost = {
   subscribe,
   sessions: sessionsNow,
   todos: () => host.todos,
+  schedules: () => host.schedules,
+  bots: () => host.bots,
   pr: (url: string) => {
     const ref = prRefOf(url);
     return ref ? (host.index.get(ref.key) ?? null) : null;

@@ -1,34 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { BARE_SOURCE, codealongLinkOf, codealongNameOf, mayYetCome, opened, sessionLink, sessionNamed, sessionNames, todoLink, todoNamed } from './codealongLinks';
+import { BARE_SOURCE, botLink, botNamed, codealongLinkOf, codealongNameOf, mayYetCome, opened, scheduleLink, scheduleNamed, sessionLink, sessionNamed, sessionNames, todoLink, todoNamed } from './codealongLinks';
 import * as fx from './testing/fixtures';
 
 describe('codealongLinkOf', () => {
-  it('reads a session’s link and a todo’s, as they’re written', () => {
+  it('reads a session’s, todo’s, schedule’s, and bot’s link, as they’re written', () => {
     expect(codealongLinkOf('codealong://session/claude:claude2:0e0b493b-2877')).toEqual({ kind: 'session', name: 'claude:claude2:0e0b493b-2877' });
     expect(codealongLinkOf(sessionLink('@mini:codex:codex:019a'))).toEqual({ kind: 'session', name: '@mini:codex:codex:019a' });
     expect(codealongLinkOf(todoLink('t-mw9gxqs56cwt'))).toEqual({ kind: 'todo', id: 't-mw9gxqs56cwt' });
+    expect(codealongLinkOf(scheduleLink('s-ops12345'))).toEqual({ kind: 'schedule', id: 's-ops12345' });
+    expect(codealongLinkOf(botLink('ops-watch'))).toEqual({ kind: 'bot', name: 'ops-watch' });
     // However the scheme is capitalized, with a slash after it, or with more after the name.
     expect(codealongLinkOf(' Codealong://Session/claude:claude:s1/ ')).toEqual({ kind: 'session', name: 'claude:claude:s1' });
     expect(codealongLinkOf('codealong://todo/fix-login?from=notes#top')).toEqual({ kind: 'todo', id: 'fix-login' });
+    expect(codealongLinkOf('Codealong://Schedule/s-ops12345/')).toEqual({ kind: 'schedule', id: 's-ops12345' });
+    expect(codealongLinkOf('codealong://bot/ops-watch?tab=work')).toEqual({ kind: 'bot', name: 'ops-watch' });
   });
 
   it('reads nothing else as one', () => {
-    for (const url of ['https://github.com/a/b/pull/1', 'codealong://link/cal1abc', 'codealong://session/', 'codealong://worktree/x', 'codealong:session/x', 'files/a.txt', '']) expect(codealongLinkOf(url)).toBeNull();
+    for (const url of ['https://github.com/a/b/pull/1', 'codealong://link/cal1abc', 'codealong://session/', 'codealong://schedule/', 'codealong://bot/', 'codealong://worktree/x', 'codealong:session/x', 'files/a.txt', '']) expect(codealongLinkOf(url)).toBeNull();
   });
 
   it('finds a bare one in text without the punctuation after it', () => {
     const found = (text: string) => [...text.matchAll(new RegExp(BARE_SOURCE, 'g'))].map((m) => m[0]);
-    expect(found('See codealong://session/claude:claude:s1, then (codealong://todo/t-1).')).toEqual(['codealong://session/claude:claude:s1', 'codealong://todo/t-1']);
+    expect(found('See codealong://session/claude:claude:s1, (codealong://todo/t-1), codealong://schedule/s-ops12345 and codealong://bot/ops.')).toEqual([
+      'codealong://session/claude:claude:s1',
+      'codealong://todo/t-1',
+      'codealong://schedule/s-ops12345',
+      'codealong://bot/ops',
+    ]);
     expect(found('codealong://link/cal1abc and codealong://session/')).toEqual([]);
   });
 });
 
 describe('codealongNameOf', () => {
-  it('takes a key or a made id written alone, and no other code', () => {
+  it('takes a key, made id, or bot handle written alone, and no other code', () => {
     expect(codealongNameOf('claude:claude2:0e0b493b-2877-469f')).toEqual({ kind: 'session', name: 'claude:claude2:0e0b493b-2877-469f' });
     expect(codealongNameOf('@mini:opencode:work.acct:ses_01')).toEqual({ kind: 'session', name: '@mini:opencode:work.acct:ses_01' });
     expect(codealongNameOf('t-mw9gxqs56cwt')).toEqual({ kind: 'todo', id: 't-mw9gxqs56cwt' });
-    for (const code of ['main', 'a:b', 'src/a.ts:12:4', 'codealong session show claude:claude:s1', 'http://x:80:1', 't-1', 'T-mw9gxqs56cwt', 'std::fmt::Debug', '10:42:07']) expect(codealongNameOf(code), code).toBeNull();
+    expect(codealongNameOf('s-ops12345')).toEqual({ kind: 'schedule', id: 's-ops12345' });
+    expect(codealongNameOf('bot:ops-watch')).toEqual({ kind: 'bot', name: 'ops-watch' });
+    expect(codealongNameOf('b-ops12345')).toEqual({ kind: 'bot', name: 'b-ops12345' });
+    for (const code of ['main', 'a:b', 'src/a.ts:12:4', 'codealong session show claude:claude:s1', 'http://x:80:1', 't-1', 's-1', 'T-mw9gxqs56cwt', 'bot:', 'std::fmt::Debug', '10:42:07']) expect(codealongNameOf(code), code).toBeNull();
   });
 });
 
@@ -108,17 +120,24 @@ describe('opened', () => {
   const local = sessionNames([fx.lane({ id: '/r/app', sessions: [here] })]);
   const both = sessionNames([fx.lane({ id: '/r/app', sessions: [here] }), fx.lane({ id: '@mini:/r/app', sessions: [there] })]);
   const todos = [fx.todo({ id: 't-mw9gxqs56cwt' })];
+  const schedules = [{ id: 's-ops12345', name: 'Ops alerts' } as unknown as Parameters<typeof scheduleNamed>[0][number]];
+  const bots = [{ id: 'b-ops12345', slug: 'ops-watch', name: 'Ops Watch' } as unknown as Parameters<typeof botNamed>[0][number]];
 
-  it('names the session or the todo a link macOS opened is for', () => {
+  it('names the session, todo, schedule, or bot a link macOS opened is for', () => {
     expect(opened('codealong://session/claude:claude:abc123', local, todos)).toEqual({ session: { lane: local.get(here.key)!.lane, session: here } });
     expect(opened('codealong://session/@mini:claude:claude:abd999', both, todos)).toEqual({ session: both.get(there.key) });
     expect(opened('Codealong://todo/t-mw9gxqs', local, todos)).toEqual({ todo: todos[0] });
+    expect(opened('codealong://schedule/s-ops12345', local, todos, schedules, bots)).toEqual({ schedule: schedules[0] });
+    expect(opened('codealong://bot/ops-watch', local, todos, schedules, bots)).toEqual({ bot: bots[0] });
+    expect(opened('codealong://bot/b-ops12345', local, todos, schedules, bots)).toEqual({ bot: bots[0] });
   });
 
   it('says what’s missing, and that a session may be on a device not read yet', () => {
     // Before your other devices are read, one of theirs isn't listed: it may yet be.
     expect(opened('codealong://session/@mini:claude:claude:abd999', local, todos)).toEqual({ none: 'There’s no session @mini:claude:claude:abd999 here.', awaits: '@mini:claude:claude:abd999' });
     expect(opened('codealong://todo/t-nosuch', local, todos)).toEqual({ none: 'There’s no todo t-nosuch here.', awaits: null });
+    expect(opened('codealong://schedule/s-nosuch', local, todos, schedules, bots)).toEqual({ none: 'There’s no schedule s-nosuch here.', awaits: null });
+    expect(opened('codealong://bot/nope', local, todos, schedules, bots)).toEqual({ none: 'There’s no bot nope here.', awaits: null });
     for (const url of ['codealong://link/cal1abc', 'codealong://session/', 'https://example.com', '']) expect(opened(url, both, todos)).toEqual({ none: 'That link names nothing Codealong shows.', awaits: null });
   });
 

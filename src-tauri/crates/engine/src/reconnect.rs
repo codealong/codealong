@@ -111,10 +111,10 @@ impl Why {
     /// What its message comes to on its card in the conversation (glance.rs).
     fn glance(self) -> &'static str {
         match self {
-            Why::Connection => "Carry on: the API can be reached again",
-            Why::Limit => "Carry on: the usage limit lifted",
-            Why::SignIn => "Carry on: signed in again",
-            Why::CutOff => "Carry on: the last turn was cut off",
+            Why::Connection => "Carry on · reconnected",
+            Why::Limit => "Carry on · limit lifted",
+            Why::SignIn => "Carry on · signed in",
+            Why::CutOff => "Carry on · cut off",
         }
     }
 
@@ -193,7 +193,7 @@ struct Run {
 /// (glance.rs): what stopped it, in a few words. A conversation moved to another account with room
 /// (start.rs `GO_ON`) carries on too.
 pub fn glance(text: &str) -> Option<crate::glance::Glance> {
-    let line = [Why::Connection, Why::Limit, Why::SignIn, Why::CutOff].into_iter().find(|w| text == w.message() || text == w.before()).map(Why::glance).or_else(|| (text == crate::start::GO_ON).then_some("Carry on here: moved to an account with room"))?;
+    let line = [Why::Connection, Why::Limit, Why::SignIn, Why::CutOff].into_iter().find(|w| text == w.message() || text == w.before()).map(Why::glance).or_else(|| (text == crate::start::GO_ON).then_some("Carry on · moved account"))?;
     Some(crate::glance::line(crate::glance::About::CarryOn, line))
 }
 
@@ -548,11 +548,11 @@ mod tests {
     #[test]
     fn a_carry_on_reads_back_as_what_stopped_it() {
         let line = |text: &str| glance(text).map(|g| (g.about, g.words()));
-        assert_eq!(line(Why::Limit.message()), Some((crate::glance::About::CarryOn, "Carry on: the usage limit lifted".into())));
-        for w in [Why::Connection, Why::SignIn, Why::CutOff] {
-            assert!(line(w.message()).is_some_and(|(_, l)| l.starts_with("Carry on: ")), "{w:?}");
-        }
-        assert_eq!(line(crate::start::GO_ON).unwrap().1, "Carry on here: moved to an account with room");
+        assert_eq!(line(Why::Limit.message()), Some((crate::glance::About::CarryOn, "Carry on · limit lifted".into())));
+        assert_eq!(line(Why::Connection.message()), Some((crate::glance::About::CarryOn, "Carry on · reconnected".into())));
+        assert_eq!(line(Why::SignIn.message()), Some((crate::glance::About::CarryOn, "Carry on · signed in".into())));
+        assert_eq!(line(Why::CutOff.message()), Some((crate::glance::About::CarryOn, "Carry on · cut off".into())));
+        assert_eq!(line(crate::start::GO_ON).unwrap().1, "Carry on · moved account");
         assert_eq!(line("Something else."), None);
     }
 

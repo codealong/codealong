@@ -293,7 +293,8 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
         }
         ScheduleCmd::Show { schedule } => {
             let items = schedule_items(c)?;
-            let item = items.iter().find(|i| i.schedule.id == schedule.trim()).or_else(|| items.iter().find(|i| i.schedule.name.eq_ignore_ascii_case(schedule.trim()))).ok_or_else(|| anyhow!("There's no schedule named {schedule}. `codealong schedule list` lists them."))?;
+            let wanted = named_by(&schedule, "schedule").trim();
+            let item = items.iter().find(|i| !wanted.is_empty() && i.schedule.id == wanted).or_else(|| items.iter().find(|i| !wanted.is_empty() && i.schedule.name.eq_ignore_ascii_case(wanted))).ok_or_else(|| anyhow!("There's no schedule named {schedule}. `codealong schedule list` lists them."))?;
             if json {
                 return print_json(item);
             }

@@ -7,6 +7,7 @@ import { archivedSessions, type Reveal } from './api';
 import { ageListingChain, ageListingPr, chainOf, prInDone, revealing, sessionItemOf, sessionItemsOf, unarchived } from './boardLists';
 import { botRowTarget } from './bots';
 import type { useBoards } from './boards/useBoards';
+import { openBotDialog } from './botDialog';
 import type { DeviceFilter } from './devices';
 import { groupsOf } from './groups';
 import { groupFoldsHolding, sessionGroupFoldsHolding, type useGroupPrefs } from './groupPrefs';
@@ -229,7 +230,7 @@ export function useMainReveal(deps: MainRevealDeps) {
       setDrill(null);
       return;
     }
-    // A bot (from a dashboard it keeps, say): its live session in Sessions, or its stand-in panel.
+    // A bot (from a dashboard it keeps, say, or a link): its live session in Sessions, or its stand-in panel.
     if (r.kind === 'bot') {
       revealBot(r.id, deps, setRevealed, setPendingUnfold, setScrollTo);
       return;
@@ -377,7 +378,8 @@ export function useMainReveal(deps: MainRevealDeps) {
   return { reveal, setScrollTo };
 }
 
-/** Reveals a bot in Sessions: its live session when it has one, else its stand-in panel. */
+/** Reveals a bot in Sessions: its live session when it has one, else its stand-in panel, else its
+ *  settings dialog when its worktree isn't on the board. */
 function revealBot(
   id: string,
   deps: MainRevealDeps,
@@ -388,7 +390,10 @@ function revealBot(
   const { board, prefs, lists, setSelectedKey, unpick, setDeviceFilter, setQuery, clearFilters, setDrill, setRevealFind, pickProject, unfoldSessionRow } = deps;
   const bot = board?.bots?.find((b) => b.id === id);
   const target = bot && botRowTarget(bot, unarchived(board?.lanes ?? []));
-  if (!target) return;
+  if (!target) {
+    if (bot) openBotDialog(bot);
+    return;
+  }
   setRevealed((n) => n + 1);
   setRevealFind(null);
   if (lists.current !== ALL_PROJECTS && lists.current.toLowerCase() !== target.project.toLowerCase()) pickProject(target.project);

@@ -313,10 +313,12 @@ describe('links to a session or a todo', () => {
   const asking = fx.session({ key: 'claude:claude:0e0b493b-aaaa', title: 'Fix the parser', status: 'needs' });
   const lane = fx.lane({ id: '/r/app', sessions: [asking] });
   const todo = fx.todo({ id: 't-mw9gxqs56cwt', title: 'Ship the parser', status: 'in-progress' });
+  const schedule = { id: 's-ops12345', name: 'Ops alerts', whenWords: 'Every 15m', paused: false } as unknown as NonNullable<ReturnType<typeof fx.board>['schedules']>[number];
+  const bot = { id: 'b-ops12345', slug: 'ops-watch', name: 'Ops Watch', paused: false } as unknown as NonNullable<ReturnType<typeof fx.board>['bots']>[number];
   const actions = { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} };
-  /** A window that lists the session and the todo, or one with nothing read yet. */
+  /** A window that lists the session, todo, schedule, and bot, or one with nothing read yet. */
   function Window({ text, read }: { text: string; read: boolean }) {
-    usePrLinks([], read ? [lane] : [], actions, read ? fx.board({ lanes: [lane], todos: [todo] }) : null);
+    usePrLinks([], read ? [lane] : [], actions, read ? fx.board({ lanes: [lane], todos: [todo], schedules: [schedule], bots: [bot] }) : null);
     return createElement(Markdown, { text });
   }
   /** The page's words and links, without the marks ahead of a link's words. */
@@ -324,8 +326,12 @@ describe('links to a session or a todo', () => {
     renderToStaticMarkup(createElement(Window, { text, read }))
       .replace(/^(<link rel="preload"[^>]*>)+/, '')
       .replace(/<span class="ca-sesslink-marks">.*?<\/span>/g, '<marks/>')
-      .replace(/<svg class="ca-todoglyph[^>]*>.*?<\/svg>/g, '<box/>');
+      .replace(/<svg class="ca-todoglyph[^>]*>.*?<\/svg>/g, '<box/>')
+      .replace(/<svg[^>]*ca-schedlink-icon[^>]*>.*?<\/svg>/g, '<cal/>')
+      .replace(/<span class="ca-botlink-icon">.*?<\/span>/g, '<bot/>');
   const TODO_TITLE = 'title="Todo · In progress: Ship the parser\nClick to show it in Todo"';
+  const SCHED_TITLE = 'title="Schedule · Ops alerts (Every 15m)\nClick to show in Schedules"';
+  const BOT_TITLE = 'title="Bot · Ops Watch (bot:ops-watch)\nClick to show"';
 
   it('draws one written as a link with its words, and a bare one as its title', () => {
     expect(html('**[the parser session](codealong://session/claude:claude:0e0b493b-aaaa):** asks you.')).toBe(
@@ -336,11 +342,14 @@ describe('links to a session or a todo', () => {
     expect(html('[Its todo](codealong://todo/t-mw9gxqs56cwt) and codealong://todo/t-mw9gxqs56cwt')).toBe(
       `<div class="ca-md"><p><a class="ca-md-a ca-todolink" href="codealong://todo/t-mw9gxqs56cwt" ${TODO_TITLE}><box/>Its todo</a> and <a class="ca-md-a ca-todolink" href="codealong://todo/t-mw9gxqs56cwt" ${TODO_TITLE}><box/>Ship the parser</a></p></div>`,
     );
+    expect(html('codealong://schedule/s-ops12345 and codealong://bot/ops-watch')).toBe(
+      `<div class="ca-md"><p><a class="ca-md-a ca-schedlink" href="codealong://schedule/s-ops12345" ${SCHED_TITLE}><cal/>Ops alerts</a> and <a class="ca-md-a ca-botlink" href="codealong://bot/ops-watch" ${BOT_TITLE}><bot/>Ops Watch</a></p></div>`,
+    );
   });
 
-  it('draws a key or an id written as code as a link, the code as written', () => {
-    expect(html('Sent to `claude:claude:0e0b493b-aaaa` for `t-mw9gxqs56cwt`, not `claude:claude:gone` or `main`.')).toBe(
-      `<div class="ca-md"><p>Sent to <a class="ca-sesslink is-plain" href="codealong://session/claude:claude:0e0b493b-aaaa"><code class="ca-ic ca-ic-path">claude:claude:0e0b493b-aaaa</code></a> for <a class="ca-todolink is-plain" href="codealong://todo/t-mw9gxqs56cwt" ${TODO_TITLE}><code class="ca-ic ca-ic-path">t-mw9gxqs56cwt</code></a>, not <code class="ca-ic">claude:claude:gone</code> or <code class="ca-ic">main</code>.</p></div>`,
+  it('draws a key, id, or bot handle written as code as a link, the code as written', () => {
+    expect(html('Sent to `claude:claude:0e0b493b-aaaa` for `t-mw9gxqs56cwt`, `s-ops12345`, `bot:ops-watch`, not `claude:claude:gone` or `main`.')).toBe(
+      `<div class="ca-md"><p>Sent to <a class="ca-sesslink is-plain" href="codealong://session/claude:claude:0e0b493b-aaaa"><code class="ca-ic ca-ic-path">claude:claude:0e0b493b-aaaa</code></a> for <a class="ca-todolink is-plain" href="codealong://todo/t-mw9gxqs56cwt" ${TODO_TITLE}><code class="ca-ic ca-ic-path">t-mw9gxqs56cwt</code></a>, <a class="ca-schedlink is-plain" href="codealong://schedule/s-ops12345" ${SCHED_TITLE}><code class="ca-ic ca-ic-path">s-ops12345</code></a>, <a class="ca-botlink is-plain" href="codealong://bot/ops-watch" ${BOT_TITLE}><code class="ca-ic ca-ic-path">bot:ops-watch</code></a>, not <code class="ca-ic">claude:claude:gone</code> or <code class="ca-ic">main</code>.</p></div>`,
     );
   });
 

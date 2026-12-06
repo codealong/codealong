@@ -73,13 +73,24 @@ pub struct File {
 impl File {
     /// The bot a name names: its id, `bot:` and its slug, its slug, or its name, whatever its case.
     pub fn find(&self, name: &str) -> Option<&Bot> {
-        let name = name.trim();
+        let name = strip_scheme(name.trim(), "codealong://bot/");
+        if name.is_empty() {
+            return None;
+        }
         let slug = name.strip_prefix(PREFIX).unwrap_or(name);
         self.bots
             .iter()
             .find(|b| b.id == name)
             .or_else(|| self.bots.iter().find(|b| b.slug.eq_ignore_ascii_case(slug)))
             .or_else(|| self.bots.iter().find(|b| b.name.trim().eq_ignore_ascii_case(name)))
+    }
+}
+
+/// Strips a `codealong://<kind>/` link prefix (case-insensitive) and trailing query/hash/slashes.
+fn strip_scheme<'a>(text: &'a str, scheme: &str) -> &'a str {
+    match text.get(..scheme.len()) {
+        Some(start) if start.eq_ignore_ascii_case(scheme) => text[scheme.len()..].split(['?', '#']).next().unwrap_or_default().trim_end_matches('/'),
+        _ => text,
     }
 }
 

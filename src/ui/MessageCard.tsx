@@ -19,11 +19,11 @@ import { absolute, ago } from '../format';
 import { prRefOf } from '../prLinks';
 import { showSide, showSides, sideForMessage, useKnownSides } from '../side';
 import { shownText } from '../threadFind';
-import type { Glance, GlanceAbout, TranscriptItem } from '../types';
+import type { Glance, GlanceAbout, GlanceNamed, GlancePart, GlancePr, TranscriptItem } from '../types';
 import { says } from '../windowFind';
 import { Button, cx, Icon } from './primitives';
 import { PrLink } from './PrLink';
-import { SessionLink } from './SessionLink';
+import { ScheduleLink, SessionLink } from './SessionLink';
 import { wordsIn } from './ThreadFind';
 import { FindContext } from './WindowFind';
 
@@ -129,62 +129,158 @@ export function CodealongCard({ item, at, glance: g, now, side, children }: { it
   );
 }
 
-/** Shortens verbose PR event wording (including from older engines) to concise form. */
+/** Shortens verbose PR and review event wording (including from older engines) to concise form. */
 function concisePrPart(line: string): string {
   const conflictBase = /^Its branch now conflicts with (.+), its base$/.exec(line);
   if (conflictBase) return `conflicts with ${conflictBase[1]}`;
+  if (line === 'Its branch now conflicts with its base' || line === 'conflicts with its base') return 'conflicts';
   if (line.startsWith('Its branch now ')) return line.slice('Its branch now '.length);
   if (line.startsWith('Its ')) return line.slice('Its '.length);
   if (line === 'It was closed without being merged') return 'closed';
   if (line.startsWith('It was ')) return line.slice('It was '.length);
-  if (line === 'Changes were asked for') return 'changes asked for';
+  if (line === 'Changes were asked for' || line === 'changes asked for') return 'changes requested';
+  if (line.endsWith(' asked for changes')) return `${line.slice(0, -' asked for changes'.length)} requested changes`;
+  if (line.endsWith(' had a review dismissed')) return `${line.slice(0, -' had a review dismissed'.length)}'s review dismissed`;
+  if (line.endsWith(' reviewed it, with a comment on a line')) return `${line.slice(0, -', with a comment on a line'.length)} · 1 comment`;
+  const multiComment = /^(.+ reviewed it), with (\d+) comments on lines$/.exec(line);
+  if (multiComment) return `${multiComment[1]} · ${multiComment[2]} comments`;
   return line;
 }
 
 /** Where `#number` sits in a PR card's first happening: in place of "it" (`whather approved #430`),
- *  after an action (`ana asked for changes on #430`, `ana commented on src/a.ts in #430`), or
+ *  after an action (`ana requested changes on #430`, `ana commented on src/a.ts in #430`), or
  *  ahead of a state (`#430 conflicts with main`, `#430 merged`). */
 function placePr(line: string): { before: string; after: string } {
   if (line.endsWith(' approved it') || line.endsWith(' reviewed it')) {
     return { before: line.slice(0, -2), after: '' };
   }
+  const reviewedDot = line.indexOf(' reviewed it · ');
+  if (reviewedDot >= 0) {
+    return { before: line.slice(0, reviewedDot + ' reviewed '.length), after: line.slice(reviewedDot + ' reviewed it'.length) };
+  }
   const reviewedComma = line.indexOf(' reviewed it,');
   if (reviewedComma >= 0) {
     return { before: line.slice(0, reviewedComma + ' reviewed '.length), after: line.slice(reviewedComma + ' reviewed it'.length) };
   }
-  if (line.endsWith(' asked for changes') || line.endsWith(' commented') || line.endsWith(' had a review dismissed')) {
+  if (line.endsWith(' requested changes') || line.endsWith(' asked for changes') || line.endsWith(' commented') || line.endsWith("'s review dismissed") || line.endsWith(' had a review dismissed')) {
     return { before: `${line} on `, after: '' };
   }
   if (line.includes(' commented on ')) {
     return { before: `${line} in `, after: '' };
   }
-  if (line === 'changes asked for') {
-    return { before: 'Changes asked for on ', after: '' };
+  if (line === 'changes requested' || line === 'changes asked for') {
+    return { before: 'Changes requested on ', after: '' };
   }
-  if (line === 'approved' || line === 'merged' || line === 'closed' || line.startsWith('conflicts with ') || line.startsWith('checks failed')) {
+  if (line === 'approved' || line === 'merged' || line === 'closed' || line === 'conflicts' || line.startsWith('conflicts with ') || line.startsWith('checks failed')) {
     return { before: '', after: ` ${line}` };
   }
   return { before: '', after: ` · ${line}` };
 }
 
+function renderPrNode(pr: GlancePr, label: string): ReactNode {
+  const ref = pr.url ? prRefOf(pr.url) : null;
+  return ref && pr.url ? (
+    <PrLink url={pr.url} pr={ref} plain>
+      {label}
+    </PrLink>
+  ) : (
+    <span className="ca-msgcard-named" title={pr.title || undefined}>
+      {label}
+    </span>
+  );
+}
+
+function renderScheduleNode(s: GlanceNamed): ReactNode {
+  return (
+    <ScheduleLink id={s.key} name={s.title} icon={false} unknown={<span className="ca-msgcard-named">{s.title}</span>}>
+      {s.title}
+    </ScheduleLink>
+  );
+}
+
+function batchPrLabel(pr: GlancePr, all: GlancePr[]): string {
+  const ambiguous = all.some((other) => other.number === pr.number && other.url !== pr.url);
+  if (ambiguous && pr.url) {
+    const ref = prRefOf(pr.url);
+    if (ref) return `${ref.slug}#${pr.number}`;
+  }
+  return `#${pr.number}`;
+}
+
+function renderPart(p: GlancePart, batchPrs: GlancePr[], concisePr: boolean): ReactNode {
+  if (p.schedule) {
+    return (
+      <>
+        {renderScheduleNode(p.schedule)}
+        {p.line && (
+          <>
+            {' · '}
+            <span className="ca-msgcard-line">{p.line}</span>
+          </>
+        )}
+      </>
+    );
+  }
+  if (p.pr) {
+    const node = renderPrNode(p.pr, batchPrLabel(p.pr, batchPrs));
+    const text = concisePrPart(p.line);
+    return (
+      <>
+        {node}
+        {text && (
+          <>
+            {' '}
+            <span className="ca-msgcard-line">{text}</span>
+          </>
+        )}
+      </>
+    );
+  }
+  return (
+    <>
+      {p.session && (
+        <>
+          <SessionLink name={p.session.key} unknown={<span className="ca-msgcard-named">“{p.session.title}”</span>} />{' '}
+        </>
+      )}
+      <span className="ca-msgcard-line">{concisePr ? concisePrPart(p.line) : p.line}</span>
+    </>
+  );
+}
+
+function legacySchedule(g: Glance): Glance {
+  if (g.about !== 'schedule' || g.schedule || g.parts.length !== 1) return g;
+  const line = g.parts[0].line;
+  const ran = /^“(.+)” ran$/.exec(line);
+  if (ran) return { ...g, schedule: { key: '', title: ran[1] }, parts: [] };
+  const withWhy = /^“(.+)”: (.+)$/.exec(line);
+  if (withWhy) return { ...g, schedule: { key: '', title: withWhy[1] }, parts: [{ line: withWhy[2] }] };
+  return g;
+}
+
 /** A glance's words: when it's about a PR, `#number` (plain, so it doesn't double the card's own
  *  icon; hovering opens the PR's full card) woven into the first happening, then any further parts;
- *  otherwise each part, the session it's about a link before it. */
-function GlanceLine({ glance: g }: { glance: Glance }) {
-  const pr = g.pr;
-  const ref = pr?.url ? prRefOf(pr.url) : null;
-  const prNode =
-    pr &&
-    (ref && pr.url ? (
-      <PrLink url={pr.url} pr={ref} plain>
-        #{pr.number}
-      </PrLink>
-    ) : (
-      <span className="ca-msgcard-named" title={pr.title || undefined}>
-        #{pr.number}
-      </span>
-    ));
+ *  when it's about a schedule, a clickable link to the schedule before its concise trigger;
+ *  otherwise each part, any session, schedule, or PR it names a link before it. */
+function GlanceLine({ glance }: { glance: Glance }) {
+  const g = legacySchedule(glance);
+  const batchPrs = g.parts.map((p) => p.pr).filter((p): p is GlancePr => !!p);
+  if (g.about === 'review' && !g.pr && g.parts.length > 1 && batchPrs.length === g.parts.length && g.parts.every((p) => !p.line)) {
+    return (
+      <>
+        <span className="ca-msgcard-line">{batchPrs.length} reviews: </span>
+        {batchPrs.map((pr, i) => (
+          <Fragment key={i}>
+            {i > 0 && ', '}
+            {renderPrNode(pr, batchPrLabel(pr, batchPrs))}
+          </Fragment>
+        ))}
+      </>
+    );
+  }
 
+  const pr = g.pr;
+  const prNode = pr && renderPrNode(pr, `#${pr.number}`);
   if (pr && prNode) {
     if (g.parts.length === 0) return <>{prNode}</>;
     if (!g.parts[0].session) {
@@ -198,12 +294,7 @@ function GlanceLine({ glance: g }: { glance: Glance }) {
           {rest.map((p, i) => (
             <Fragment key={i}>
               {' · '}
-              {p.session && (
-                <>
-                  <SessionLink name={p.session.key} unknown={<span className="ca-msgcard-named">“{p.session.title}”</span>} />{' '}
-                </>
-              )}
-              <span className="ca-msgcard-line">{concisePrPart(p.line)}</span>
+              {renderPart(p, batchPrs, true)}
             </Fragment>
           ))}
         </>
@@ -211,19 +302,16 @@ function GlanceLine({ glance: g }: { glance: Glance }) {
     }
   }
 
+  const schedNode = g.schedule && renderScheduleNode(g.schedule);
+  const head = prNode ?? schedNode;
   return (
     <>
-      {prNode}
-      {prNode && g.parts.length > 0 && ' · '}
+      {head}
+      {head && g.parts.length > 0 && ' · '}
       {g.parts.map((p, i) => (
         <Fragment key={i}>
           {i > 0 && ' · '}
-          {p.session && (
-            <>
-              <SessionLink name={p.session.key} unknown={<span className="ca-msgcard-named">“{p.session.title}”</span>} />{' '}
-            </>
-          )}
-          <span className="ca-msgcard-line">{p.line}</span>
+          {renderPart(p, batchPrs, false)}
         </Fragment>
       ))}
     </>

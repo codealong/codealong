@@ -851,6 +851,8 @@ export function App() {
       },
       showSession: (lane, session) => reveal.current({ kind: 'session', laneId: lane.id, key: session.key }),
       showTodo: (todo) => reveal.current({ kind: 'todo', id: todo.id }),
+      showSchedule: (schedule) => reveal.current({ kind: 'schedule', id: schedule.id }),
+      showBot: (bot) => reveal.current({ kind: 'bot', id: bot.id }),
       openSession: (lane, session) => open(lane, session.openTarget),
       sessionMenu: (lane, s) => mainActs.sessionMenu(lane, s, 'worktree'),
       prMenu: (url, pr) => {

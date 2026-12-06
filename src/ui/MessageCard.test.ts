@@ -136,13 +136,22 @@ describe('PeerCard on one line', () => {
   });
 });
 
-function mountCodealong(glance: Glance, knownPr?: PrItem) {
+function mountCodealong(
+  glance: Glance,
+  knownPr?: PrItem,
+  opts?: { schedules?: { id: string; name: string; whenWords?: string }[]; onShowSchedule?: (s: { id: string }) => void },
+) {
   const item: TranscriptItem = { at: 2000, kind: 'codealong', text: 'Full message text.', glance, failed: false, cursor: 10, n: 0 };
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   roots.push(root);
   function Harness() {
-    usePrLinks(knownPr ? [knownPr] : [], [], { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, null);
+    usePrLinks(
+      knownPr ? [knownPr] : [],
+      [],
+      { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {}, showSchedule: opts?.onShowSchedule },
+      opts?.schedules ? ({ schedules: opts.schedules } as unknown as Parameters<typeof usePrLinks>[3]) : null,
+    );
     return createElement(CodealongCard, { item, at: 2000, glance, now: 62_000, children: createElement('div', { className: 'ca-thread-said' }, item.text) });
   }
   act(() => root.render(createElement(Harness)));
@@ -160,26 +169,31 @@ describe('CodealongCard PR glance', () => {
     const cases: [Glance, string][] = [
       [prGlance(['whather approved it', 'conflicts with main']), 'whather approved #430 · conflicts with main'],
       [prGlance(['whather approved it', 'Its branch now conflicts with main, its base']), 'whather approved #430 · conflicts with main'],
-      [prGlance(['ana asked for changes']), 'ana asked for changes on #430'],
-      [prGlance(['ana asked for changes', 'ana commented on src/a.ts']), 'ana asked for changes on #430 · ana commented on src/a.ts'],
+      [prGlance(['ana requested changes']), 'ana requested changes on #430'],
+      [prGlance(['ana asked for changes']), 'ana requested changes on #430'],
+      [prGlance(['ana requested changes', 'ana commented on src/a.ts']), 'ana requested changes on #430 · ana commented on src/a.ts'],
       [prGlance(['ana commented']), 'ana commented on #430'],
       [prGlance(['ana commented on src/a.ts']), 'ana commented on src/a.ts in #430'],
       [prGlance(['ana reviewed it']), 'ana reviewed #430'],
-      [prGlance(['ana had a review dismissed']), 'ana had a review dismissed on #430'],
+      [prGlance(["ana's review dismissed"]), "ana's review dismissed on #430"],
+      [prGlance(['ana had a review dismissed']), "ana's review dismissed on #430"],
       [prGlance(['Codex, gpt-5.5 reviewed it'], { number: 7 }, 'review'), 'Codex, gpt-5.5 reviewed #7'],
-      [prGlance(['Codex, gpt-5.5 reviewed it, with 2 comments on lines'], { number: 7 }, 'review'), 'Codex, gpt-5.5 reviewed #7, with 2 comments on lines'],
+      [prGlance(['Codex, gpt-5.5 reviewed it · 2 comments'], { number: 7 }, 'review'), 'Codex, gpt-5.5 reviewed #7 · 2 comments'],
+      [prGlance(['Codex, gpt-5.5 reviewed it, with a comment on a line'], { number: 7 }, 'review'), 'Codex, gpt-5.5 reviewed #7 · 1 comment'],
+      [prGlance(['Codex, gpt-5.5 reviewed it, with 2 comments on lines'], { number: 7 }, 'review'), 'Codex, gpt-5.5 reviewed #7 · 2 comments'],
       [prGlance(['approved']), '#430 approved'],
       [prGlance(['It was approved']), '#430 approved'],
       [prGlance(['merged']), '#430 merged'],
       [prGlance(['It was merged']), '#430 merged'],
       [prGlance(['closed']), '#430 closed'],
       [prGlance(['It was closed without being merged']), '#430 closed'],
-      [prGlance(['changes asked for']), 'Changes asked for on #430'],
-      [prGlance(['Changes were asked for']), 'Changes asked for on #430'],
+      [prGlance(['changes requested']), 'Changes requested on #430'],
+      [prGlance(['Changes were asked for']), 'Changes requested on #430'],
       [prGlance(['checks failed: lint, test']), '#430 checks failed: lint, test'],
       [prGlance(['Its checks failed: lint, test']), '#430 checks failed: lint, test'],
       [prGlance(['conflicts with main']), '#430 conflicts with main'],
-      [prGlance(['Its branch now conflicts with its base']), '#430 conflicts with its base'],
+      [prGlance(['conflicts']), '#430 conflicts'],
+      [prGlance(['Its branch now conflicts with its base']), '#430 conflicts'],
       [prGlance(['something unexpected']), '#430 · something unexpected'],
       [prGlance([]), '#430'],
     ];
@@ -203,5 +217,47 @@ describe('CodealongCard PR glance', () => {
     const named = host.querySelector<HTMLSpanElement>('.ca-msgcard-named');
     expect(named?.textContent).toBe('#7');
     expect(named?.title).toBe('Add teams');
+  });
+
+  it('renders schedule cards concisely with a clickable schedule link and no duplicate calendar icon', () => {
+    const shown: string[] = [];
+    const glance: Glance = { about: 'schedule', schedule: { key: 's-ops12345', title: 'Ops alerts' }, parts: [{ line: 'new output' }] };
+    const host = mountCodealong(glance, undefined, {
+      schedules: [{ id: 's-ops12345', name: 'Ops alerts', whenWords: 'Every 15m' }],
+      onShowSchedule: (s) => shown.push(s.id),
+    });
+    expect(host.querySelector('.ca-msgcard-title')?.textContent).toBe('Ops alerts · new output');
+    const link = host.querySelector<HTMLAnchorElement>('.ca-msgcard-title a.ca-schedlink');
+    expect(link?.getAttribute('href')).toBe('codealong://schedule/s-ops12345');
+    expect(link?.querySelector('.ca-schedlink-icon')).toBeNull();
+    act(() => link?.click());
+    expect(shown).toEqual(['s-ops12345']);
+    // Clicking the link must not expand the card body.
+    expect(host.querySelector<HTMLElement>('.ca-msgcard-body')?.hidden).toBe(true);
+  });
+
+  it('matches schedule cards by name when no id was present and supports legacy remote schedule glances', () => {
+    const shown: string[] = [];
+    const legacy: Glance = { about: 'schedule', parts: [{ line: '“Ops alerts”: 9:00' }] };
+    const host = mountCodealong(legacy, undefined, {
+      schedules: [{ id: 's-ops12345', name: 'Ops alerts' }],
+      onShowSchedule: (s) => shown.push(s.id),
+    });
+    expect(host.querySelector('.ca-msgcard-title')?.textContent).toBe('Ops alerts · 9:00');
+    act(() => host.querySelector<HTMLAnchorElement>('a.ca-schedlink')?.click());
+    expect(shown).toEqual(['s-ops12345']);
+  });
+
+  it('renders batched review cards with clickable PR links and repo disambiguation', () => {
+    const glance: Glance = {
+      about: 'review',
+      parts: [
+        { pr: { number: 7, title: 'API', url: 'https://github.com/acme/api/pull/7' }, line: '' },
+        { pr: { number: 7, title: 'Web', url: 'https://github.com/acme/web/pull/7' }, line: '' },
+      ],
+    };
+    const host = mountCodealong(glance);
+    expect(host.querySelector('.ca-msgcard-title')?.textContent).toBe('2 reviews: acme/api#7, acme/web#7');
+    expect(host.querySelectorAll('.ca-msgcard-title a.ca-prlink').length).toBe(2);
   });
 });

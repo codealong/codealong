@@ -27,20 +27,22 @@ A todo it lists is for your information, not a request to work on it (see *Todos
 each of its other repos, and its folders. When the work reaches into one, read it there rather
 than looking for it or cloning it, and read the instructions at its root before changing it.
 
-## Naming a session or a todo
+## Naming a session, todo, schedule or bot
 
 Whenever something you write that Codealong shows (a reply to your user, a message you send
-another session) names another session or a todo, write it as a link to it, every time, with
-its key or id whole, as the command gave it: `[its title](codealong://session/<key>)`,
-`[its title](codealong://todo/<id>)`. Codealong draws it as that session or todo, as it stands
-now, and a click shows it; a link only shows what it names. That goes for every mention, in
-prose, lists and tables alike: not its title in quotes, not a bare key, not "the other
-session" in its place.
+another session) names another session, todo, schedule or bot, write it as a link to it, every
+time, with its key, id or slug whole, as the command gave it:
+`[its title](codealong://session/<key>)`, `[its title](codealong://todo/<id>)`,
+`[its name](codealong://schedule/<id>)`, `[its name](codealong://bot/<slug>)`. Codealong draws
+it as what it names, as it stands now, and a click shows it; a link only shows what it names.
+That goes for every mention, in prose, lists and tables alike: not its title in quotes, not a bare
+key, not "the other session" in its place.
 
 - Not: `The other session ("Boundary groups") answered your question.`
   But: `[Boundary groups](codealong://session/claude:claude2:0e0b493b-2877-4c1a-9d4e-6f1b2a3c4d5e) answered your question.`
 - A title with a bracket or a `|` in it would break the link: write the bare link
-  (`codealong://session/<key>`, `codealong://todo/<id>`), which Codealong reads as its title.
+  (`codealong://session/<key>`, `codealong://todo/<id>`, `codealong://schedule/<id>`,
+  `codealong://bot/<slug>`), which Codealong reads as its title.
 - The key is wherever you heard of the session: `whoami`'s `others`, `sessions`,
   `sessions find`, a `session send` you ran, a `start` once it gives one (a start in a terminal
   can come back without a key: see *Helpers*), and the first line of a message another session

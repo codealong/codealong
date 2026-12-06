@@ -33,10 +33,11 @@ fn a_name_makes_a_slug_of_lowercase_letters_digits_and_dashes() {
 #[test]
 fn a_bot_is_found_by_its_id_its_slug_written_either_way_or_its_name() {
     let file = File { bots: vec![Bot { name: "Security obligations".into(), ..bot("b-1", "security") }, bot("b-2", "release")] };
-    for name in ["b-1", "security", "bot:security", "SECURITY", "security obligations", " Security Obligations "] {
+    for name in ["b-1", "security", "bot:security", "SECURITY", "security obligations", " Security Obligations ", "codealong://bot/security", "codealong://bot/b-1", "Codealong://Bot/bot:security/?x=1"] {
         assert_eq!(file.find(name).map(|b| b.id.as_str()), Some("b-1"), "{name}");
     }
     assert!(file.find("bot:nothing").is_none());
+    assert!(file.find("codealong://bot/").is_none());
 }
 
 #[test]

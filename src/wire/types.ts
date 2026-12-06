@@ -2698,8 +2698,12 @@ export type Glance = { about: GlanceAbout,
  */
 pr?: GlancePr | null, 
 /**
- * What happened, in a few words a part, after the PR where there's one: each of a PR's
- * happenings, each helper's news.
+ * The schedule it came from, where it names one: its card links to it (`ScheduleLink`).
+ */
+schedule?: GlanceNamed | null, 
+/**
+ * What happened, in a few words a part, after the PR or schedule where there's one: each of a
+ * PR's happenings, each helper's news, or why a schedule ran.
  */
 parts: Array<GlancePart>, };
 
@@ -2709,10 +2713,18 @@ export type GlanceNamed = { key: string, title: string, };
 
 export type GlancePart = { 
 /**
- * The session it's about (a helper of the one it went to), where it names one: its card
- * names it as a link, before `line`.
+ * The session it's about (a helper of the one it went to, or a recipient), where it names
+ * one: its card names it as a link, before `line`.
  */
-session?: GlanceNamed | null, line: string, };
+session?: GlanceNamed | null, 
+/**
+ * The schedule this part came from (in a coalesced batch): its card links to it.
+ */
+schedule?: GlanceNamed | null, 
+/**
+ * The PR this part is about (in a coalesced batch): its card links to it.
+ */
+pr?: GlancePr | null, line: string, };
 
 export type GlancePr = { number: number, title: string, url?: string | null, };
 

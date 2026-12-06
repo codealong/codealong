@@ -72,7 +72,7 @@ export function Told({ told }: { told: ToldWhat }) {
         </ol>
       ) : (
         <p className="ca-heard-many">
-          Lines {told.from} to {told.to} of the transcript: too many to show here.
+          Transcript lines {told.from}–{told.to} (too long to show)
         </p>
       )}
       {told.ended && <div className="ca-thread-note">Listening ended. {told.ended}</div>}

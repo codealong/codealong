@@ -25,7 +25,7 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
     match v.get("type").and_then(Value::as_str) {
         Some("user") => {
             if flag("isCompactSummary") {
-                return vec![item(at, "note", "The conversation was compacted here")];
+                return vec![item(at, "note", "Compacted")];
             }
             if let Some(peer) = line_peer(v) {
                 return vec![peer_item(at, &peer)];
@@ -132,7 +132,7 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
         // Another session's message it held for you to allow (held.rs), shown where it came;
         // delivered, it follows as that session's.
         Some("system") => match super::held::hold_of(v) {
-            Some(super::held::Hold::Held(h)) => vec![item(at, "note", format!("Held a message from {} for you to allow", h.from))],
+            Some(super::held::Hold::Held(h)) => vec![item(at, "note", format!("Held message from {}", h.from))],
             _ => Vec::new(),
         },
         _ => Vec::new(),

@@ -112,7 +112,7 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
                     let label = format!("Viewed an image{}", path.as_deref().map(|p| format!(" · {}", code(&crate::util::file_name(Path::new(p))))).unwrap_or_default());
                     vec![Item { file: path.and_then(|p| crate::transcript::call_file(&p, "")), ..item(at, "tool", label) }]
                 }
-                Some("ContextCompaction") => vec![item(at, "note", "The conversation was compacted here")],
+                Some("ContextCompaction") => vec![item(at, "note", "Compacted")],
                 _ => Vec::new(),
             }
         }

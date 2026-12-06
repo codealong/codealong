@@ -1453,10 +1453,65 @@ fn send_due_with<O: std::borrow::Borrow<Origins>>(
     sent_any
 }
 
+/// What a dropped or uncertain outbox notice (`dropped_with`, `dropped_uncertain_with`) comes to
+/// on its card in the conversation (glance.rs), linking to the target session.
+pub fn glance(text: &str) -> Option<crate::glance::Glance> {
+    let rest = text.strip_prefix("Your message to ")?;
+    let (head, after_sent) = rest.split_once("), sent ")?;
+    let (to_raw, key) = head.rsplit_once(" (")?;
+    if key.is_empty() || key.contains(char::is_whitespace) || !key.contains(':') {
+        return None;
+    }
+    let title = to_raw
+        .strip_prefix('“')
+        .and_then(|s| s.strip_suffix('”'))
+        .or_else(|| to_raw.strip_prefix("the session "))
+        .unwrap_or(to_raw)
+        .trim();
+    let line = if let Some((_, why_rest)) = after_sent.split_once(", wasn't sent: ") {
+        let why = why_rest.split_once(". It began: ").map_or(why_rest, |(w, _)| w).trim().trim_end_matches('.');
+        if why.is_empty() { "message not sent".to_string() } else { format!("message not sent: {why}") }
+    } else if after_sent.contains("had uncertain delivery") || after_sent.contains("so delivery is uncertain") {
+        "delivery uncertain".to_string()
+    } else {
+        return None;
+    };
+    Some(crate::glance::Glance {
+        about: crate::glance::About::Other,
+        parts: vec![crate::glance::Part {
+            session: Some(crate::glance::Named { key: key.to_string(), title: title.to_string() }),
+            line: crate::glance::cut(&line),
+            ..crate::glance::Part::default()
+        }],
+        ..crate::glance::Glance::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{Session, Status};
+
+    #[test]
+    fn dropped_and_uncertain_notices_read_back_concisely_with_target_link() {
+        let failed = "Your message to “Build” (claude:work:abc), sent 5m ago while it waited on its user to answer a prompt, wasn't sent: session gone. It began: “Check logs”";
+        let g = glance(failed).unwrap();
+        assert_eq!(g.about, crate::glance::About::Other);
+        assert_eq!(g.parts[0].session, Some(crate::glance::Named { key: "claude:work:abc".into(), title: "Build".into() }));
+        assert_eq!(g.parts[0].line, "message not sent: session gone");
+
+        let uncertain = "Your message to “Build” (claude:work:abc), sent 2m ago, had uncertain delivery (pipe closed), so Codealong didn't send it a second time. Check “Build” before resending. It began: “Hello”";
+        let gu = glance(uncertain).unwrap();
+        assert_eq!(gu.parts[0].line, "delivery uncertain");
+        assert_eq!(gu.parts[0].session.as_ref().map(|s| s.key.as_str()), Some("claude:work:abc"));
+
+        let crashed = "Your message to the session codex:codex:s1 (codex:codex:s1), sent 1m ago, was already being sent when Codealong stopped or couldn't save, so delivery is uncertain and Codealong didn't send it a second time. Check the session codex:codex:s1 before resending. It began: “Hi”";
+        let gc = glance(crashed).unwrap();
+        assert_eq!(gc.parts[0].session, Some(crate::glance::Named { key: "codex:codex:s1".into(), title: "codex:codex:s1".into() }));
+        assert_eq!(gc.parts[0].line, "delivery uncertain");
+
+        assert_eq!(glance("Your message to “Build” (not-a-key), sent 1m ago, wasn't sent: oops."), None);
+    }
 
     const NOW: i64 = 1_800_000_000_000;
     const TO: &str = "claude:claude:to";
