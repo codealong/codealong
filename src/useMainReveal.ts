@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { archivedSessions, type Reveal } from './api';
 import { ageListingChain, ageListingPr, chainOf, prInDone, revealing, sessionItemOf, sessionItemsOf, unarchived } from './boardLists';
+import { botRowTarget } from './bots';
 import type { useBoards } from './boards/useBoards';
 import type { DeviceFilter } from './devices';
 import { groupsOf } from './groups';
@@ -227,6 +228,11 @@ export function useMainReveal(deps: MainRevealDeps) {
       setDrill(null);
       return;
     }
+    // A bot (from a dashboard it keeps, say): its live session in Sessions, or its stand-in panel.
+    if (r.kind === 'bot') {
+      revealBot(r.id, deps, setRevealed, setPendingUnfold, setScrollTo);
+      return;
+    }
     // A todo the quick panel found: the Todo view, in its project.
     if (r.kind === 'todo') {
       setRevealed((n) => n + 1);
@@ -368,4 +374,30 @@ export function useMainReveal(deps: MainRevealDeps) {
   }, [scrollTo, selectedKey, visible]);
 
   return { reveal, setScrollTo };
+}
+
+/** Reveals a bot in Sessions: its live session when it has one, else its stand-in panel. */
+function revealBot(
+  id: string,
+  deps: MainRevealDeps,
+  setRevealed: Dispatch<SetStateAction<number>>,
+  setPendingUnfold: Dispatch<SetStateAction<string | null>>,
+  setScrollTo: Dispatch<SetStateAction<string | null>>,
+): void {
+  const { board, prefs, lists, setSelectedKey, setDeviceFilter, setQuery, clearFilters, setDrill, setRevealFind, pickProject, unfoldSessionRow } = deps;
+  const bot = board?.bots?.find((b) => b.id === id);
+  const target = bot && botRowTarget(bot, unarchived(board?.lanes ?? []));
+  if (!target) return;
+  setRevealed((n) => n + 1);
+  setRevealFind(null);
+  if (lists.current !== ALL_PROJECTS && lists.current.toLowerCase() !== target.project.toLowerCase()) pickProject(target.project);
+  if (!lists.rawLanes.some((l) => l.id === target.laneId)) setDeviceFilter([]);
+  setQuery('');
+  setDrill(null);
+  prefs.setView('sessions');
+  clearFilters();
+  unfoldSessionRow(target.key);
+  setPendingUnfold(target.key);
+  setSelectedKey(target.key);
+  setScrollTo(target.key);
 }

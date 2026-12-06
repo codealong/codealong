@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import * as fx from '../testing/fixtures';
 import { ALL_PROJECTS } from './ProjectSwitcher';
 import { ProjectIcons, projectIconMap, ProjectShown } from './ProjectSaid';
+import { BotChip } from './BotFace';
 import { SessionHeader } from './SessionHeader';
 
 // The header's place (its worktree, after the status) leads with one icon: its project's org
@@ -67,6 +68,50 @@ describe('the session header’s place', () => {
     act(() => root.render(<SessionHeader lane={lane} session={session} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />));
     expect(el.querySelector('.ca-blocker')).toBeNull();
     expect(el.querySelector('[role="note"]')).toBeNull();
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('omits the robot icon in the header’s bot chip when the header already shows the bot’s emblem, and shows the avatar on a standalone chip', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const bot = { id: 'b-sec', slug: 'security', name: 'Security', n: 2, current: true };
+
+    // Header with a bot emblem: the title wears the emblem, so BotChip omits the redundant robot icon.
+    act(() =>
+      root.render(
+        <SessionHeader lane={lane} session={fx.session({ bot, emblem: { emoji: '🛡️', name: 'Security' } })} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
+      ),
+    );
+    const chipWithEmblem = el.querySelector('.ca-sessinsp-links .ca-botchip')!;
+    expect(chipWithEmblem.classList.contains('is-plain')).toBe(true);
+    expect(chipWithEmblem.querySelector('svg.ca-icon')).toBeNull();
+    expect(chipWithEmblem.querySelector('.ca-emblem')).toBeNull();
+    expect(chipWithEmblem.textContent).toBe('bot:security');
+
+    // Header without an emblem: BotChip falls back to the robot icon.
+    act(() =>
+      root.render(
+        <SessionHeader lane={lane} session={fx.session({ bot, emblem: undefined })} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
+      ),
+    );
+    const chipWithoutEmblem = el.querySelector('.ca-sessinsp-links .ca-botchip')!;
+    expect(chipWithoutEmblem.classList.contains('is-plain')).toBe(false);
+    expect(chipWithoutEmblem.querySelector('svg.ca-icon')).not.toBeNull();
+
+    // Standalone BotChip (as on a dashboard bar): wears the bot's face when present, else the robot icon.
+    act(() => root.render(<BotChip bot={bot} face={{ emoji: '🛡️', name: 'Security' }} title="Kept by bot:security" does="show its session" onOpen={() => {}} />));
+    const dashWithFace = el.querySelector('button.ca-botchip')!;
+    expect(dashWithFace.querySelector('.ca-emblem')?.textContent).toBe('🛡️');
+    expect(dashWithFace.querySelector('svg.ca-icon')).toBeNull();
+    expect(dashWithFace.getAttribute('title')).toBe('Kept by bot:security. Click to show its session.');
+
+    act(() => root.render(<BotChip bot={bot} title="Kept by bot:security" does="show it in Sessions" onOpen={() => {}} />));
+    const dashNoFace = el.querySelector('button.ca-botchip')!;
+    expect(dashNoFace.querySelector('.ca-emblem')).toBeNull();
+    expect(dashNoFace.querySelector('svg.ca-icon')).not.toBeNull();
+
     act(() => root.unmount());
     el.remove();
   });
@@ -151,6 +196,50 @@ describe('the session header’s browser tab chips', () => {
     expect(chips[1].tagName).toBe('BUTTON');
     expect(chips[1].title).toContain('Click to open it in the browser.');
     expect(opened).toEqual([]);
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('omits the robot icon in the header’s bot chip when the header already shows the bot’s emblem, and shows the avatar on a standalone chip', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const bot = { id: 'b-sec', slug: 'security', name: 'Security', n: 2, current: true };
+
+    // Header with a bot emblem: the title wears the emblem, so BotChip omits the redundant robot icon.
+    act(() =>
+      root.render(
+        <SessionHeader lane={lane} session={fx.session({ bot, emblem: { emoji: '🛡️', name: 'Security' } })} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
+      ),
+    );
+    const chipWithEmblem = el.querySelector('.ca-sessinsp-links .ca-botchip')!;
+    expect(chipWithEmblem.classList.contains('is-plain')).toBe(true);
+    expect(chipWithEmblem.querySelector('svg.ca-icon')).toBeNull();
+    expect(chipWithEmblem.querySelector('.ca-emblem')).toBeNull();
+    expect(chipWithEmblem.textContent).toBe('bot:security');
+
+    // Header without an emblem: BotChip falls back to the robot icon.
+    act(() =>
+      root.render(
+        <SessionHeader lane={lane} session={fx.session({ bot, emblem: undefined })} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
+      ),
+    );
+    const chipWithoutEmblem = el.querySelector('.ca-sessinsp-links .ca-botchip')!;
+    expect(chipWithoutEmblem.classList.contains('is-plain')).toBe(false);
+    expect(chipWithoutEmblem.querySelector('svg.ca-icon')).not.toBeNull();
+
+    // Standalone BotChip (as on a dashboard bar): wears the bot's face when present, else the robot icon.
+    act(() => root.render(<BotChip bot={bot} face={{ emoji: '🛡️', name: 'Security' }} title="Kept by bot:security" does="show its session" onOpen={() => {}} />));
+    const dashWithFace = el.querySelector('button.ca-botchip')!;
+    expect(dashWithFace.querySelector('.ca-emblem')?.textContent).toBe('🛡️');
+    expect(dashWithFace.querySelector('svg.ca-icon')).toBeNull();
+    expect(dashWithFace.getAttribute('title')).toBe('Kept by bot:security. Click to show its session.');
+
+    act(() => root.render(<BotChip bot={bot} title="Kept by bot:security" does="show it in Sessions" onOpen={() => {}} />));
+    const dashNoFace = el.querySelector('button.ca-botchip')!;
+    expect(dashNoFace.querySelector('.ca-emblem')).toBeNull();
+    expect(dashNoFace.querySelector('svg.ca-icon')).not.toBeNull();
 
     act(() => root.unmount());
     el.remove();

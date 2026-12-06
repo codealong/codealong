@@ -68,6 +68,19 @@ export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], 
   return out;
 }
 
+/** The row in Sessions a bot is listed as (`botRows`), and the project that lists it: its live
+ *  session's row when it has one, else its stand-in's in the worktree it starts in (or where
+ *  Codealong's chats are, for one in no project). Null when its worktree isn't on the board. */
+export function botRowTarget(b: BotItem, lanes: readonly Lane[]): { key: string; laneId: string; project: string } | null {
+  for (const lane of lanes) {
+    const own = lane.sessions.find((s) => !s.archived && ((s.bot?.id === b.id && s.bot.current) || (!!b.session && s.key === b.session)));
+    if (own) return { key: `${lane.id}::${own.key}`, laneId: lane.id, project: b.project ?? own.orchestrator?.project ?? ALL_PROJECTS };
+  }
+  const lane = lanes.find((l) => l.id === b.worktree) ?? (b.worktree ? undefined : lanes.find((l) => l.startsChats));
+  if (!lane) return null;
+  return { key: `${lane.id}::${BOT_PREFIX}${b.id}`, laneId: lane.id, project: b.project ?? ALL_PROJECTS };
+}
+
 /** With Started sessions under their session, the rows that leave the rest of Sessions (`rows`) to
  *  go under a bot's session (`heads`, its row in Bots): those its agent started (`codealong start`),
  *  and what's listed under one of those, as deep as it goes, whatever they wait on, as under a
