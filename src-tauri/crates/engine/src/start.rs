@@ -908,7 +908,7 @@ pub struct Pick {
 /// account, a routing group or `auto`, which picks as the quick panel does (`resolve_group`, by
 /// `board`'s usage and sessions when there's one, from the group `project` has for Auto), with
 /// `model` and `effort` over the group's. Without `place`, the account's own first place (the one
-/// its `start` names), or for a helper one out of sight.
+/// its `start` names), or for a helper one out of sight (`unnamed_place`).
 #[allow(clippy::too_many_arguments)]
 pub fn pick(cfg: &Config, board: Option<&Board>, account: &str, project: Option<&str>, place: Option<Place>, model: Option<&str>, effort: Option<&str>, helper: bool, now: i64, home: &Path) -> Result<Pick> {
     let (account, model, effort) = if account == "auto" || cfg.routing.groups.iter().any(|g| g.name == account) {
@@ -941,13 +941,20 @@ pub fn pick(cfg: &Config, board: Option<&Board>, account: &str, project: Option<
     let acct = cfg.accounts.iter().find(|x| x.name == account).ok_or_else(|| anyhow!("There's no account named {account}."))?;
     let place = match place {
         Some(p) => p,
-        None => {
-            let places = ordered_places(acct, home).map_err(|why| anyhow!(why))?;
-            let hidden = helper.then(|| out_of_sight(acct, home)).flatten();
-            hidden.or(places.first().copied()).ok_or_else(|| anyhow!("{account} can't start a session from here."))?
-        }
+        None => unnamed_place(acct, &ordered_places(acct, home).map_err(|why| anyhow!(why))?, helper)?,
     };
     Ok(Pick { account, model, effort, place })
+}
+
+/// Where a start that names no place goes, of the places `a` starts sessions in (`offered`): its
+/// first, or out of sight (`hidden`), as a helper and a schedule's run without a place ask. One
+/// with nowhere out of sight (no command line here, nor an adapter in Codealong) fails rather than
+/// start where it would be seen, its app, whose prompt waits there for someone to send it.
+fn unnamed_place(a: &AccountCfg, offered: &[Place], hidden: bool) -> Result<Place> {
+    if hidden {
+        return out_of_sight_of(a, offered).ok_or_else(|| anyhow!("{} can't start a session out of sight here, only where it waits for you to send its prompt: pick where it starts.", a.name));
+    }
+    offered.first().copied().ok_or_else(|| anyhow!("{} can't start a session from here.", a.name))
 }
 
 /// The start `codealong start` run here would make of what another device's command was given
@@ -2109,6 +2116,24 @@ mod tests {
 
     fn account(name: &str, harness: &str, home: &str, command: Option<&str>) -> AccountCfg {
         AccountCfg { name: name.into(), harness: harness.into(), home: home.into(), command: command.map(String::from), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+    }
+
+    /// A start that asks for out of sight (a helper, a schedule's run with no place) goes there,
+    /// or fails where its account has nowhere out of sight: never into its app, where its prompt
+    /// would wait for someone to send it.
+    #[test]
+    fn a_start_out_of_sight_fails_where_its_account_has_nowhere_out_of_sight() {
+        let claude = account("claude", "claude", "~/.claude", None);
+        let codex = account("codex", "codex", "~/.codex", None);
+        assert_eq!(unnamed_place(&claude, &[Place::Codealong, Place::Terminal, Place::Background, Place::ClaudeApp], true).unwrap(), Place::Background);
+        assert_eq!(unnamed_place(&codex, &[Place::Codealong, Place::CodexApp, Place::Terminal], true).unwrap(), Place::Codealong);
+        // Its command line not here and no adapter in Codealong: only its app is left.
+        let err = unnamed_place(&claude, &[Place::ClaudeApp], true).unwrap_err().to_string();
+        assert!(err.contains("claude can't start a session out of sight"), "{err}");
+        assert!(unnamed_place(&codex, &[Place::CodexApp], true).is_err());
+        // A start that doesn't ask for it goes to its first place, its app included.
+        assert_eq!(unnamed_place(&claude, &[Place::ClaudeApp], false).unwrap(), Place::ClaudeApp);
+        assert!(unnamed_place(&claude, &[], false).is_err());
     }
 
     fn meter(key: &str, percent: f64, resets_at: Option<i64>) -> Meter {
