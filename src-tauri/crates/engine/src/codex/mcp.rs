@@ -465,6 +465,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let env_off = Env {
             data_dir: dir.join("Chrome"),
@@ -568,6 +569,7 @@ mod tests {
             harness: "codex".into(),
             home: disabled_home.to_string_lossy().into_owned(),
             command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None,
+            effort: None,
         };
         let st = chrome_status(&disabled_acct, &dir, &env_on);
         assert_eq!(st.state, ChromeState::NeedsSetup);

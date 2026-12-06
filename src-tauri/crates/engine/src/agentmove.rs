@@ -844,7 +844,7 @@ mod tests {
     const NOW: i64 = 1_800_000_000_000;
 
     fn acct(name: &str, harness: &str) -> AccountCfg {
-        AccountCfg { name: name.into(), harness: harness.into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+        AccountCfg { name: name.into(), harness: harness.into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
     }
 
     fn session(key: &str, status: Status) -> Session {

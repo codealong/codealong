@@ -1913,6 +1913,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let claude_s = Session::new(Harness::Claude, "claude", "s1");
         let codex_s = Session::new(Harness::Codex, "codex", "s2");

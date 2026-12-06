@@ -238,6 +238,7 @@ pub fn configured_accounts_in(user_home: &Path, cfg: &crate::config::AsideCfg, e
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         });
     }
     out
@@ -260,6 +261,10 @@ fn cli_installed(user_home: &Path) -> bool {
 impl crate::harness::Adapter for Aside {
     fn harness(&self) -> Harness {
         Harness::Aside
+    }
+
+    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
+        Some(account.home_path())
     }
 
     fn peer_capability(&self) -> Option<&'static str> {
@@ -769,6 +774,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let seen = crate::state::SeenState::default();
         let now = 1_796_086_610_000_i64;
@@ -846,6 +852,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         }];
         let deduped = configured_accounts_in(&dir, &cfg, &legacy);
         assert_eq!(deduped.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["aside-personal"]);

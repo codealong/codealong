@@ -347,7 +347,7 @@ mod tests {
     fn signs_in_with_claude_code() {
         let dir = std::env::temp_dir().join(format!("ca-signin-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let account = AccountCfg { name: "throwaway".into(), harness: "claude".into(), home: dir.to_string_lossy().into_owned(), command: Some(format!("CLAUDE_CONFIG_DIR={} claude", dir.display())), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "throwaway".into(), harness: "claude".into(), home: dir.to_string_lossy().into_owned(), command: Some(format!("CLAUDE_CONFIG_DIR={} claude", dir.display())), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let started = start(&account, std::time::Duration::from_secs(30), &|| {}).unwrap();
         println!("{started:?}");
         assert_eq!(started.state, SignInState::Waiting, "{started:?}");

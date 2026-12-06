@@ -254,7 +254,7 @@ pub fn account_options(a: &AccountCfg, places: std::result::Result<Vec<Place>, S
         places,
         chosen,
         unavailable,
-        default_model: if tuned { default_model() } else { None },
+        default_model: if tuned { default_model() } else { None }, default_effort: None, default_effort_from: None,
         preferred: false,
         usage_cap: a.usage_cap,
         buffer: None,
@@ -849,11 +849,10 @@ pub fn options_for(cfg: &Config) -> StartOptions {
     out.project_defaults = cfg.projects.iter().filter_map(|p| Some((p.name.clone(), p.default.as_deref().map(str::trim).filter(|d| !d.is_empty())?.to_string()))).collect();
     // Where tmux holds what's out of sight, Background opens no tab behind your windows either.
     let in_tmux = launch::out_of_sight_in_tmux(&cfg.apps.terminal, cfg.apps.tmux);
-    for a in &mut out.accounts {
+    for (a, acct) in out.accounts.iter_mut().zip(&on) {
         a.buffer = cfg.routing.buffer;
-        for p in a.places.iter_mut().filter(|_| in_tmux) {
-            p.behind = false;
-        }
+        if !a.efforts.is_empty() { (a.default_effort, a.default_effort_from) = cfg.resolved_default_effort(acct, crate::harness::of(acct).and_then(|h| h.default_effort(acct))); }
+        for p in a.places.iter_mut().filter(|_| in_tmux) { p.behind = false; }
     }
     out.groups = cfg
         .routing
@@ -947,7 +946,7 @@ pub fn pick(cfg: &Config, board: Option<&Board>, account: &str, project: Option<
             hidden.or(places.first().copied()).ok_or_else(|| anyhow!("{account} can't start a session from here."))?
         }
     };
-    Ok(Pick { account, model, effort, place })
+    Ok(Pick { account, model, effort: effort.or_else(|| cfg.default_effort_for(acct).map(str::to_string)), place })
 }
 
 /// The start `codealong start` run here would make of what another device's command was given
@@ -1193,7 +1192,7 @@ fn place_now(account: &AccountCfg, place: Place, offered: &[Place], cfg: &Config
 pub fn plan_now(cfg: &Config, account: &AccountCfg, place: Place, folder: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, worktree: bool) -> Result<serde_json::Value> {
     let (place, instead) = place_now(account, place, &ordered_places(account, &home()).unwrap_or_default(), cfg)?;
     let codealong_tree = worktree && codealong_makes_worktree(adapter_of(account), place);
-    let planned = plan(account, place, folder, prompt, &new_session_id(), model, effort, worktree && !codealong_tree);
+    let planned = plan(account, place, folder, prompt, &new_session_id(), model, effort.or_else(|| cfg.default_effort_for(account)), worktree && !codealong_tree);
     let mut out = serde_json::to_value(&planned)?;
     if codealong_tree {
         out["createWorktree"] = serde_json::to_value(crate::worktree::plan(cfg, folder)?)?;
@@ -1267,7 +1266,7 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
     }
     let adapter = adapter_of(account);
     let word = adapter.harness().word();
-    let (model, effort) = tuning(adapter, place, false, spec.model.as_deref(), spec.effort.as_deref())?;
+    let (model, effort) = tuning(adapter, place, false, spec.model.as_deref(), spec.effort.as_deref().or_else(|| cfg.default_effort_for(account)))?;
     let on_command_line = matches!(place, Place::Terminal | Place::Background);
     let codealong_tree = spec.worktree && chat.is_none() && codealong_makes_worktree(adapter, place);
     let created = if codealong_tree {
@@ -2108,7 +2107,7 @@ mod tests {
     }
 
     fn account(name: &str, harness: &str, home: &str, command: Option<&str>) -> AccountCfg {
-        AccountCfg { name: name.into(), harness: harness.into(), home: home.into(), command: command.map(String::from), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+        AccountCfg { name: name.into(), harness: harness.into(), home: home.into(), command: command.map(String::from), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
     }
 
     fn meter(key: &str, percent: f64, resets_at: Option<i64>) -> Meter {
@@ -3041,6 +3040,46 @@ mod tests {
         );
         let o = options(&[a], "Ghostty", Vec::new(), Path::new("/Users/me"), |_| None);
         assert_eq!(o.claude_efforts.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["low", "medium", "high", "xhigh", "max"]);
+    }
+
+    #[test]
+    fn start_uses_account_override_then_harness_default_effort() {
+        let home = std::env::temp_dir().join(format!("ca-default-effort-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let c1_dir = home.join(".claude");
+        let c2_dir = home.join(".claude2");
+        std::fs::create_dir_all(&c1_dir).unwrap();
+        std::fs::create_dir_all(&c2_dir).unwrap();
+        std::fs::write(c1_dir.join("settings.json"), r#"{"effortLevel":"medium"}"#).unwrap();
+        let a1 = account("claude", "claude", &c1_dir.to_string_lossy(), Some("claude"));
+        let mut a2 = account("claude2", "claude", &c2_dir.to_string_lossy(), Some("claude2"));
+        a2.effort = Some("max".into());
+        let mut cfg = Config {
+            accounts: vec![a1.clone(), a2.clone()],
+            harnesses: std::collections::BTreeMap::from([("claude".to_string(), crate::config::HarnessCfg { effort: Some("high".into()) })]),
+            ..Config::default()
+        };
+
+        // options_for reports resolved default_effort and its source.
+        let opts = options_for(&cfg);
+        assert_eq!((opts.accounts[0].default_effort.as_deref(), opts.accounts[0].default_effort_from.as_deref()), (Some("high"), Some("harness")));
+        assert_eq!((opts.accounts[1].default_effort.as_deref(), opts.accounts[1].default_effort_from.as_deref()), (Some("max"), Some("account")));
+
+        // pick and plan_now apply harness default for a1, account override for a2, and explicit over both.
+        let p1 = super::pick(&cfg, None, "claude", None, Some(Place::Terminal), None, None, false, 0, &home).unwrap();
+        assert_eq!(p1.effort.as_deref(), Some("high"));
+        let p2 = super::pick(&cfg, None, "claude2", None, Some(Place::Terminal), None, None, false, 0, &home).unwrap();
+        assert_eq!(p2.effort.as_deref(), Some("max"));
+        let p_explicit = super::pick(&cfg, None, "claude2", None, Some(Place::Terminal), None, Some("low"), false, 0, &home).unwrap();
+        assert_eq!(p_explicit.effort.as_deref(), Some("low"));
+        let planned = plan_now(&cfg, &a1, Place::Codealong, Path::new("/r/x"), "Hi", None, None, false).unwrap();
+        assert_eq!(planned["effort"].as_str(), Some("high"));
+
+        // Clearing the harness default falls back to settings.json's effortLevel in options_for.
+        cfg.harnesses.clear();
+        let opts = options_for(&cfg);
+        assert_eq!((opts.accounts[0].default_effort.as_deref(), opts.accounts[0].default_effort_from.as_deref()), (Some("medium"), Some("native")));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

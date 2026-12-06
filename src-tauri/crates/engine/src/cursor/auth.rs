@@ -485,6 +485,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let usage_reply = json!({
             "billingCycleEnd": "1795997733015",
@@ -582,6 +583,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let why = crate::start::places_of(&cursor, &home).unwrap_err();
         assert!(why.contains("Grok Build 2.0.6 (agent-host)"), "got: {why}");
@@ -662,6 +664,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let (prog, bin) = resolve_cli_binary_in("cursor-agent", &home, [&custom_bin, &local_bin]).unwrap();
         assert_eq!(bin, custom_bin.join(cli_name));

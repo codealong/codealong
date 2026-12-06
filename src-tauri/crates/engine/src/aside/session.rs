@@ -105,7 +105,7 @@ mod tests {
     const NOW: i64 = 1_790_200_000_000;
 
     fn acct() -> AccountCfg {
-        AccountCfg { name: "aside".into(), harness: "aside".into(), home: "~/.aside".into(), command: Some("aside".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+        AccountCfg { name: "aside".into(), harness: "aside".into(), home: "~/.aside".into(), command: Some("aside".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
     }
 
     #[test]

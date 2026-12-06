@@ -8,11 +8,11 @@ use anyhow::{anyhow, Context, Result};
 use crate::util::expand;
 
 use super::{
-    check_accounts, check_projects, check_with, config_path, default_decider, default_glass,
+    check_accounts, check_accounts_with, check_projects, check_with, config_path, default_decider, default_glass,
     default_listen, default_show_keys, default_talk, default_talk_orchestrator, from_text, parse_with,
     project_with_folder, rank_word, repo_key, reviews::default_own_max_rounds, update, update_at,
     AccountCfg, AgentMove, AsideCfg, BrowserCfg, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg,
-    ExperimentalCfg, LimitsCfg, OwnReviewsCfg, ProjectCfg, PullRequestsCfg, QueueCfg, AutomationsRank,
+    ExperimentalCfg, HarnessCfg, LimitsCfg, OwnReviewsCfg, ProjectCfg, PullRequestsCfg, QueueCfg, AutomationsRank,
     RepoCfg, ReviewsCfg, RoutingCfg, RunIn, SearchCfg, SessionsCfg, ShortcutsCfg, SoundsCfg, Theme,
     TmuxUse, ToolDisplay, UpdatesCfg, VoiceCfg, CLOSE_COMMAND_TABS_AFTER, DEFAULT_DEVICES_PORT,
 };
@@ -32,6 +32,7 @@ pub fn with_suggestions(text: &str, slug: &str, suggests: &RepoCfg) -> Result<St
     cfg.repos.insert(key, now.with(suggests));
     let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml has an error; fix it before taking the team's settings")?;
     set_repos(&mut doc, &cfg.repos);
+    set_harnesses(&mut doc, &cfg.harnesses);
     Ok(doc.to_string())
 }
 
@@ -39,6 +40,13 @@ pub fn with_suggestions(text: &str, slug: &str, suggests: &RepoCfg) -> Result<St
 /// Replaces the `[[accounts]]` tables in config.toml and keeps everything else as written.
 pub fn save_accounts(accounts: &[AccountCfg]) -> Result<()> {
     check_accounts(accounts).map_err(anyhow::Error::msg)?;
+    update(|text| Ok((with_accounts(text, accounts)?, ())))
+}
+
+/// Replaces the `[[accounts]]` tables in config.toml, validating each account's `effort`
+/// against its harness's supported levels (`efforts_of`).
+pub fn save_accounts_with(accounts: &[AccountCfg], efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> Result<()> {
+    check_accounts_with(accounts, efforts_of).map_err(anyhow::Error::msg)?;
     update(|text| Ok((with_accounts(text, accounts)?, ())))
 }
 
@@ -178,6 +186,9 @@ fn set_accounts(doc: &mut toml_edit::DocumentMut, accounts: &[AccountCfg]) {
             }
             if let Some(c) = a.chrome_profile.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
                 t["chrome_profile"] = value(c);
+            }
+            if let Some(e) = a.effort.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+                t["effort"] = value(e);
             }
             t
         })
@@ -800,6 +811,7 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
     }
 
     set_repos(&mut doc, &cfg.repos);
+    set_harnesses(&mut doc, &cfg.harnesses);
 
     if cfg.aside != AsideCfg::default() || doc.get("aside").is_some() {
         ensure_table(&mut doc, "aside", ASIDE_COMMENT);
@@ -1033,6 +1045,49 @@ fn set_tables(doc: &mut toml_edit::DocumentMut, name: &str, rows: Vec<toml_edit:
         tables.push(t);
     }
     doc[name] = Item::ArrayOfTables(tables);
+}
+
+const HARNESSES_COMMENT: &str = "# Per-harness defaults (`[harnesses.claude]`, `[harnesses.codex]`), inherited by each\n# account of that harness unless the account sets its own override.\n";
+
+/// Sets the `[harnesses.<harness>]` tables to `harnesses`, value by value, so a comment beside
+/// one stays: what a table no longer sets is taken out, and a table left empty with it.
+fn set_harnesses(doc: &mut toml_edit::DocumentMut, harnesses: &BTreeMap<String, HarnessCfg>) {
+    use toml_edit::{Item, Table, Value};
+    let had = doc.get("harnesses").is_some_and(Item::is_table_like);
+    if let Some(t) = doc.get_mut("harnesses").and_then(Item::as_table_like_mut) {
+        let gone: Vec<String> = t.iter().map(|(k, _)| k.to_string()).filter(|k| !harnesses.get(k).is_some_and(|h| !h.is_empty())).collect();
+        for k in gone {
+            t.remove(&k);
+        }
+    }
+    let entries: Vec<(&String, &HarnessCfg)> = harnesses.iter().filter(|(_, h)| !h.is_empty()).collect();
+    if entries.is_empty() {
+        doc.remove("harnesses");
+        return;
+    }
+    if !had {
+        let mut t = Table::new();
+        t.set_implicit(true);
+        doc.insert("harnesses", Item::Table(t));
+        place_before(doc, "harnesses", "debug");
+    }
+    let mut comment = (!had).then_some(HARNESSES_COMMENT);
+    for (key, h) in entries {
+        let Some(root) = doc["harnesses"].as_table_mut() else { return };
+        if !root.get(key).is_some_and(Item::is_table_like) {
+            let mut t = Table::new();
+            let prefix = comment.take().map_or_else(|| "\n".into(), |c| format!("\n{c}"));
+            t.decor_mut().set_prefix(prefix);
+            root.insert(key, Item::Table(t));
+        }
+        let Some(table) = root[key.as_str()].as_table_mut() else { continue };
+        match h.effort.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+            Some(e) => set_value(&mut table["effort"], Value::from(e)),
+            None => {
+                table.remove("effort");
+            }
+        }
+    }
 }
 
 /// Sets the `[repos."github.com/…"]` tables to `repos`, value by value, so a comment beside one
@@ -1463,6 +1518,14 @@ pub fn render(cfg: &Config) -> String {
         if let Some(c) = &a.chrome_profile {
             s.push_str(&format!("chrome_profile = {}\n", q(c)));
         }
+        if let Some(e) = a.effort.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+            s.push_str(&format!("effort = {}\n", q(e)));
+        }
+    }
+    if cfg.harnesses.values().any(|h| !h.is_empty()) {
+        let mut harnesses = toml_edit::DocumentMut::new();
+        set_harnesses(&mut harnesses, &cfg.harnesses);
+        s.push_str(&harnesses.to_string());
     }
     s.push_str("\n# Projects group repos (by pattern) and plain folders.\n");
     for p in &cfg.projects {

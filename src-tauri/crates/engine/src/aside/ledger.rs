@@ -194,6 +194,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let mut files = token_files(&acct);
         files.sort_by(|a, b| a.session.cmp(&b.session));

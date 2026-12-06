@@ -2517,7 +2517,7 @@ mod tests {
         // runs; resumed out of sight where its harness goes on by a resume; sent by a way of its
         // harness's that takes it while it doesn't run; else nothing, as for one you archived or
         // whose account you turned off.
-        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let stopped = Session { live: false, ..s.clone() };
         let way = |s: &Session, a: &crate::config::AccountCfg, routes: Vec<Route>| waking(s, a, || routes, || Some(Place::Background));
         assert_eq!(way(&s, &account, vec![]), Waking::Send);
@@ -3147,7 +3147,7 @@ mod tests {
         const COPY: &str = "claude:northwind:atlas-copy";
         let stopped = Session { key: OLD.into(), title: "Atlas check".into(), live: false, status: Status::Stopped, ..Session::new(Harness::Claude, "northwind", "atlas-old") };
         let board = board_with(stopped.clone());
-        let account = AccountCfg { name: "northwind".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "northwind".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let cfg = Config::default();
         let msg = Message::new(&board, &cfg, "Carry on", &Sender::You, false);
 
@@ -3221,7 +3221,7 @@ mod tests {
         let mut s = Session { title: "Northwind deploy plan".into(), live: true, hosted: true, status: Status::Needs, need: Some(crate::model::Need::Question), ..Session::new(Harness::Claude, "claude", "h1") };
         let board = board_with(s.clone());
         let mut cfg = Config::default();
-        cfg.accounts.push(AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+        cfg.accounts.push(AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
 
         for sender in [Sender::Agent(None), Sender::Side(Some("side-1".into()))] {
             let err = send_from(None, || board.clone(), &cfg, &s.key, "Canary first", sender, false).unwrap_err();
@@ -3242,7 +3242,7 @@ mod tests {
         let copy = Session { title: "Northwind deploy plan".into(), live: true, hosted: true, status: Status::Needs, need: Some(crate::model::Need::Question), ..Session::new(Harness::Claude, "claude2", "copy-1") };
         let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![old.clone(), copy.clone()])], ..Board::default() };
         let mut cfg = Config::default();
-        cfg.accounts.push(AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+        cfg.accounts.push(AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
         let mut origins = crate::origins::Store::default();
         origins.chains.push(crate::origins::MoveChain {
             legs: vec![
@@ -3436,7 +3436,7 @@ mod tests {
         let board = Board { lanes: vec![crate::fixtures::lane("/work", sessions.clone())], ..Board::default() };
         let mut cfg = Config::default();
         for (name, harness) in [("agy", "antigravity"), ("cx", "codex")] {
-            cfg.accounts.push(crate::config::AccountCfg { name: name.into(), harness: harness.into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+            cfg.accounts.push(crate::config::AccountCfg { name: name.into(), harness: harness.into(), home: format!("/nonexistent/{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
         }
         let claims = |key: &str| {
             let from = Sender::Agent(Some(key.into()));
@@ -3472,8 +3472,8 @@ mod tests {
         };
         let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![from_orig.clone(), from_bypass.clone()])], ..Board::default() };
         let mut cfg = Config::default();
-        cfg.accounts.push(crate::config::AccountCfg { name: "regular".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
-        cfg.accounts.push(crate::config::AccountCfg { name: "bypass".into(), harness: "claude".into(), home: "~/.claude-bypass".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+        cfg.accounts.push(crate::config::AccountCfg { name: "regular".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
+        cfg.accounts.push(crate::config::AccountCfg { name: "bypass".into(), harness: "claude".into(), home: "~/.claude-bypass".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
 
         let mut origins = crate::origins::Store::default();
         origins.record_move(&from_orig.key, &from_bypass.key, 100, None);

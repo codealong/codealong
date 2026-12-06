@@ -657,7 +657,7 @@ mod tests {
         const NOW: i64 = 1_800_000_000_000;
         let (tx, _rx) = channel();
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
-        let account = |disabled: bool| config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled, chrome_profile: None };
+        let account = |disabled: bool| config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled, chrome_profile: None, effort: None };
         e.cfg.accounts = vec![account(false)];
         let out = |at: i64| crate::model::Session { status: Status::Unread, signed_out: Some(SignedOut { at, said: "OAuth token revoked · Please run /login".into(), continues: false }), ..crate::fixtures::session("a") };
         let continues = |e: &Engine, s: crate::model::Session| e.with_sign_ins(vec![s], NOW).remove(0).signed_out.map(|o| o.continues);

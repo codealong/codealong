@@ -673,7 +673,7 @@ mod tests {
     #[test]
     fn accounts_on_devices_lists_each_macs_accounts_as_their_usage_came() {
         use crate::model::{Harness, SignedInAs, Usage};
-        let used = |account: &str, needs_sign_in: bool, who: Option<SignedInAs>| Usage { plan: Some("Max 20x".into()), needs_sign_in, signed_in_as: who, ..crate::usage::none(&AccountCfg { name: account.into(), harness: "claude".into(), home: String::new(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }, "") };
+        let used = |account: &str, needs_sign_in: bool, who: Option<SignedInAs>| Usage { plan: Some("Max 20x".into()), needs_sign_in, signed_in_as: who, ..crate::usage::none(&AccountCfg { name: account.into(), harness: "claude".into(), home: String::new(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }, "") };
         let ada = SignedInAs { email: Some("ada@example.com".into()), organization: Some("org-1".into()), organization_name: None };
         let mac = |name: &str, online: bool, usage: Vec<Usage>| server::DeviceSummary { device: crate::peers::DeviceView { name: name.into(), online, usage, ..Default::default() }, ..Default::default() };
         let view = server::DevicesSummary { enabled: true, devices: vec![mac("Mac mini", true, vec![used("claude-home", false, Some(ada)), used("work", true, None), used("cursor", false, None)]), mac("Studio", false, vec![])], ..Default::default() };
@@ -715,7 +715,7 @@ mod tests {
 
     #[test]
     fn mcp_notes_what_it_couldnt_read() {
-        let account = |name: &str, disabled: bool| AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled, chrome_profile: None };
+        let account = |name: &str, disabled: bool| AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled, chrome_profile: None, effort: None };
         let reading = |name: &str, note: Option<&str>, stale: Option<&str>| crate::mcp::Mcp { account: name.into(), servers: Vec::new(), note: note.map(String::from), as_of: Some(1_000), stale: stale.map(String::from), playwright_non_chrome: false };
         let accounts = [account("claude", false), account("atlas", false), account("kestrel", false), account("northwind", false), account("off", true)];
         let readings = [reading("claude", None, None), reading("atlas", Some("The connectors couldn't be read: sign in again."), None), reading("kestrel", None, Some("mcp.json doesn't parse."))];

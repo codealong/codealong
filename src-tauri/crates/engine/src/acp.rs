@@ -2487,7 +2487,7 @@ done"#
             assert_eq!((st.sessions[&key_active].cut_off, st.sessions[&key_active].not_cut_off), (Some(3_000), None));
         }
 
-        let acct = AccountCfg { name: account.into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let acct = AccountCfg { name: account.into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let open = crate::codex::ThreadInfo { id: "legacy1".into(), cwd: "/w".into(), last_ts: boot1 - 30_000, turn_open: true, turn_started_at: Some(boot1 - 60_000), last_prompt_at: Some(boot1 - 60_000), ..Default::default() };
         let mut s = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, boot1 - 120_000, boot1, None).unwrap();
         assert!(s.cut_off.is_some());
@@ -3216,7 +3216,7 @@ done"#;
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-wait".into(), cwd: "/w".into(), loaded: true, running: false, since: 1_000, permissions: vec![perm], ..Default::default() });
         stand_in(account, script, &dir);
 
-        let acct = AccountCfg { name: account.into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let acct = AccountCfg { name: account.into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let key_for_compose = key.clone();
         let compose = move |reg_status: &str| {
             let reg = crate::claude::RegistryEntry { pid: 1, session_id: "s-wait".into(), cwd: "/w".into(), started_at: Some(1_000), status: reg_status.into(), status_updated_at: Some(2_000), ..Default::default() };
@@ -3317,7 +3317,7 @@ done"#;
         let paused_at = state().sessions[&key].not_cut_off.expect("cancel must record pause boundary for non-running turn");
         assert!(paused_at >= steered_start);
 
-        let acct = AccountCfg { name: account.into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let acct = AccountCfg { name: account.into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let open = crate::codex::ThreadInfo { id: "c-steer".into(), cwd: "/w".into(), last_ts: steered_start + 1_000, turn_open: true, turn_started_at: Some(steered_start), last_prompt_at: Some(prior_end - 5_000), ..Default::default() };
         let mut s = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, prior_end - 20_000, paused_at + 1_000, None).unwrap();
         assert!(s.cut_off.is_some());
@@ -6339,7 +6339,7 @@ done
     fn hosted_turn_state_keeps_permission_or_error_visible_without_transcript() {
         let account = "test-acp-zero-turn-visibility";
         let key = key_of(Harness::Claude, account, "s-early");
-        let acct = AccountCfg { name: account.into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let acct = AccountCfg { name: account.into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let reg = crate::claude::RegistryEntry { pid: 1, session_id: "s-early".into(), cwd: "/w".into(), started_at: Some(1_000), status: "idle".into(), status_updated_at: Some(2_000), ..Default::default() };
 
         // Untouched hosted entry with no turn state yet stays hidden.
@@ -8253,7 +8253,7 @@ done"#,
     fn send_begin_rejects_agent_messages_when_live_permission_is_open() {
         let account = "test-live-perm-agent-wait";
         let key = key_of(Harness::Claude, account, "s-perm");
-        let a = AccountCfg { name: account.into(), harness: "claude".into(), home: "/tmp".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = AccountCfg { name: account.into(), harness: "claude".into(), home: "/tmp".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let perm = Permission {
             rpc: json!(1),
             tool_call: "form-1".into(),
@@ -8335,7 +8335,7 @@ done"#,
         cancel(&key).unwrap();
         wait_until("second adapter exit", 10, || !state().agents.contains_key(account));
         // After the adapter exits, `send_live` returns `Ok(None)` without spawning/reloading.
-        let a = AccountCfg { name: account.into(), harness: "codex".into(), home: "/tmp".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = AccountCfg { name: account.into(), harness: "codex".into(), home: "/tmp".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert!(send_live_if(&a, &key, "Late aside reply", Some(QueueAuthor::Agent), &|| true).unwrap().is_none());
         assert!(!state().agents.contains_key(account));
         state().sessions.remove(&key);

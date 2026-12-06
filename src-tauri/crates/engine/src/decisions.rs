@@ -1017,7 +1017,7 @@ mod tests {
     #[test]
     fn a_start_goes_where_every_account_it_may_land_on_agrees() {
         let mut cfg = cfg();
-        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         cfg.accounts = vec![account("claude"), account("claude-work")];
         cfg.routing.groups.push(RoutingGroupCfg { name: "both".into(), members: vec![GroupMemberCfg { account: "claude".into(), ..Default::default() }, GroupMemberCfg { account: "claude-work".into(), ..Default::default() }], ..Default::default() });
         assert_eq!(names(for_start(&cfg, "claude", &[Some("northwind")])), Some(vec!["jev".into(), "sol".into()]));

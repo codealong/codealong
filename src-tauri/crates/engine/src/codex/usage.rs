@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn codex_takes_the_newest_report_and_applies_resets() {
         let now = 1_000 * DAY_MS;
-        let acct = AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let acct = AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let a: BTreeMap<String, RateLimit> = [("codex".to_string(), limit(None, &[(40.0, 10080, Some(now + DAY_MS))], now - 5_000))].into();
         let b: BTreeMap<String, RateLimit> = [
             ("codex".to_string(), limit(None, &[(48.0, 10080, Some(now + DAY_MS))], now - 1_000)),
@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn codex_without_reports_says_so() {
-        let acct = AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let acct = AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let u = codex(&acct, true, std::iter::empty(), 0);
         assert!(u.error.is_some() && !u.needs_sign_in && u.meters.is_empty());
     }
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn codex_signed_out_asks_for_sign_in() {
         let now = 1_000 * DAY_MS;
-        let acct = AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: Some("codex2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let acct = AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: Some("codex2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let old: BTreeMap<String, RateLimit> = [("codex".to_string(), limit(None, &[(40.0, 10080, Some(now + DAY_MS))], now - 5_000))].into();
         let u = codex(&acct, false, [&old].into_iter(), now);
         assert!(u.needs_sign_in);

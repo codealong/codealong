@@ -47,7 +47,7 @@
       return until(function () { return !!document.querySelector('.ca-picker-foot'); }, 2000);
     })
     .then(function () {
-      check('the effort starts at the account’s own', effortOn() === 'Default', effortOn());
+      check('the effort starts at the account’s own', effortOn() === 'Default' || /^Default \(.+\)$/.test(effortOn() || ''), effortOn());
       for (var i = 0; i < 4; i++) key(filter(), { key: 'ArrowRight' });
       return wait(100);
     })

@@ -1163,6 +1163,7 @@ done
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let sent = send_live_if(&a, key, "Aside reply for stale-cap adapter", Some(QueueAuthor::Agent), &|| true).unwrap();
         assert!(sent.is_some(), "send_live must lease and use an idle stale-capability adapter instead of retiring it first");

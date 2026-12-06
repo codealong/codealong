@@ -5,7 +5,7 @@
 
 import { usageNote } from '../harness';
 import type { AgentOption, AutoPick, ModelOption } from '../start';
-import { accountHeadWords, agentOptionWords, autoOptionWords, effortDefaultTitle, effortNote, groupOptionWords, isAuto, pickFromGroup } from '../start';
+import { accountHeadWords, agentOptionWords, autoOptionWords, effortDefaultLabel, effortDefaultTitle, effortNote, groupOptionWords, isAuto, pickFromGroup } from '../start';
 import type { Harness, Lane, Meter, RoutingGroup, StartAccount, StartPlace, Usage } from '../types';
 import type { PickerOption, PickerSection } from './Picker';
 import { Icon, Kbd, Seg } from './primitives';
@@ -41,15 +41,45 @@ const LEVEL_TITLES: Record<string, string> = {
  *  stays while you look through them, or (`running`) a running session's level, which a pick
  *  switches, the account's own not being one to switch to. Null where no account takes effort;
  *  `takesEffort` is whether the chosen one does. */
-export function EffortFoot({ efforts, value, onPick, harness, model, running = false, takesEffort = true, keys = true }: { efforts: { id: string; label: string }[]; value: string | null; onPick: (e: string | null) => void; harness: Harness | null; model: string | null; running?: boolean; takesEffort?: boolean; /** ← → step it; false where they step another row. */ keys?: boolean }) {
+export function EffortFoot({
+  efforts,
+  value,
+  onPick,
+  harness,
+  model,
+  defaultEffort,
+  defaultEffortFrom,
+  accountName,
+  running = false,
+  takesEffort = true,
+  keys = true,
+}: {
+  efforts: { id: string; label: string }[];
+  value: string | null;
+  onPick: (e: string | null) => void;
+  harness: Harness | null;
+  model: string | null;
+  defaultEffort?: string | null;
+  defaultEffortFrom?: string | null;
+  accountName?: string | null;
+  running?: boolean;
+  takesEffort?: boolean;
+  /** ← → step it; false where they step another row. */
+  keys?: boolean;
+}) {
   if (efforts.length === 0) return null;
   const levels = efforts.map((e) => ({ id: e.id as string | null, label: e.label, title: LEVEL_TITLES[e.id] }));
+  const defOption = {
+    id: null as string | null,
+    label: effortDefaultLabel(efforts, defaultEffort),
+    title: effortDefaultTitle(harness, defaultEffort, defaultEffortFrom, accountName, efforts),
+  };
   return (
     <>
       <span className="ca-picker-foot-label">Effort</span>
       <Seg
         label="Effort"
-        options={running ? levels : [{ id: null, label: 'Default', title: effortDefaultTitle(harness) }, ...levels]}
+        options={running ? levels : [defOption, ...levels]}
         value={value}
         // The filter keeps the keyboard.
         keepsFocus

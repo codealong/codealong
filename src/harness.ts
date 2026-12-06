@@ -21,6 +21,12 @@ export const HARNESS_WORD: Record<Harness, string> = mapCaps((c) => c.word);
 /** The app a harness's sessions open in when they don't live in the terminal. */
 export const HARNESS_APP: Record<Harness, string> = mapCaps((c) => c.app);
 
+/** The effort levels a harness takes, lowest first (`Adapter::efforts`). */
+export const HARNESS_EFFORTS: Record<Harness, readonly { readonly id: string; readonly label: string }[]> = mapCaps((c) => c.efforts);
+
+/** Account harnesses that support choosing a default effort level. */
+export const EFFORT_HARNESSES: readonly Harness[] = ACCOUNT_HARNESSES.filter((h) => HARNESS_CAPS[h].efforts.length > 0);
+
 /** Where a session opens: the terminal by name (the one it runs in, else config.toml's), or the
  *  harness's app. */
 export function sessionPlace(s: Session, terminal: string): string {

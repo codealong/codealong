@@ -19,6 +19,7 @@ export interface HarnessCaps {
   readonly edits: boolean;
   readonly takesBetweenSteps: boolean;
   readonly signsInElsewhere: boolean;
+  readonly efforts: readonly { readonly id: string; readonly label: string }[];
 }
 
 export const HARNESS_NAME_MAX = 200;
@@ -26,10 +27,10 @@ export const HARNESS_NAME_MAX = 200;
 export const HARNESS_IDS: readonly Harness[] = ['claude', 'codex', 'opencode', 'antigravity', 'cursor', 'aside'];
 
 export const HARNESS_CAPS: Record<Harness, HarnessCaps> = {
-  claude: { id: "claude", word: "Claude Code", app: "Claude app", account: true, rename: 'all', nameKept: "Claude Code keeps it with the session, for its terminal and /resume.", movesAccounts: true, movesFolders: true, freshSide: true, draws: 'none', edits: true, takesBetweenSteps: true, signsInElsewhere: true },
-  codex: { id: "codex", word: "Codex", app: "Codex", account: true, rename: 'live-only', nameKept: "Codex keeps it with the thread, for the Codex app.", movesAccounts: false, movesFolders: false, freshSide: true, draws: 'all', edits: true, takesBetweenSteps: false, signsInElsewhere: true },
-  opencode: { id: "opencode", word: "OpenCode", app: "OpenCode", account: true, rename: 'all', nameKept: "OpenCode keeps it with the session, for its terminal.", movesAccounts: false, movesFolders: false, freshSide: false, draws: 'none', edits: true, takesBetweenSteps: true, signsInElsewhere: false },
-  antigravity: { id: "antigravity", word: "Antigravity", app: "Antigravity", account: true, rename: 'all', nameKept: "Antigravity keeps it with the conversation, for agy and the Antigravity app.", movesAccounts: false, movesFolders: false, freshSide: false, draws: 'mac-only', edits: false, takesBetweenSteps: false, signsInElsewhere: false },
-  cursor: { id: "cursor", word: "Cursor", app: "Cursor", account: true, rename: 'none', nameKept: "", movesAccounts: false, movesFolders: false, freshSide: false, draws: 'none', edits: false, takesBetweenSteps: false, signsInElsewhere: false },
-  aside: { id: "aside", word: "Aside", app: "Aside", account: false, rename: 'none', nameKept: "", movesAccounts: false, movesFolders: false, freshSide: false, draws: 'none', edits: false, takesBetweenSteps: true, signsInElsewhere: false },
+  claude: { id: "claude", word: "Claude Code", app: "Claude app", account: true, rename: 'all', nameKept: "Claude Code keeps it with the session, for its terminal and /resume.", movesAccounts: true, movesFolders: true, freshSide: true, draws: 'none', edits: true, takesBetweenSteps: true, signsInElsewhere: true, efforts: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }, { id: "xhigh", label: "Extra" }, { id: "max", label: "Max" }] },
+  codex: { id: "codex", word: "Codex", app: "Codex", account: true, rename: 'live-only', nameKept: "Codex keeps it with the thread, for the Codex app.", movesAccounts: false, movesFolders: false, freshSide: true, draws: 'all', edits: true, takesBetweenSteps: false, signsInElsewhere: true, efforts: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }, { id: "xhigh", label: "Extra high" }, { id: "max", label: "Max" }, { id: "ultra", label: "Ultra" }] },
+  opencode: { id: "opencode", word: "OpenCode", app: "OpenCode", account: true, rename: 'all', nameKept: "OpenCode keeps it with the session, for its terminal.", movesAccounts: false, movesFolders: false, freshSide: false, draws: 'none', edits: true, takesBetweenSteps: true, signsInElsewhere: false, efforts: [] },
+  antigravity: { id: "antigravity", word: "Antigravity", app: "Antigravity", account: true, rename: 'all', nameKept: "Antigravity keeps it with the conversation, for agy and the Antigravity app.", movesAccounts: false, movesFolders: false, freshSide: false, draws: 'mac-only', edits: false, takesBetweenSteps: false, signsInElsewhere: false, efforts: [] },
+  cursor: { id: "cursor", word: "Cursor", app: "Cursor", account: true, rename: 'none', nameKept: "", movesAccounts: false, movesFolders: false, freshSide: false, draws: 'none', edits: false, takesBetweenSteps: false, signsInElsewhere: false, efforts: [] },
+  aside: { id: "aside", word: "Aside", app: "Aside", account: false, rename: 'none', nameKept: "", movesAccounts: false, movesFolders: false, freshSide: false, draws: 'none', edits: false, takesBetweenSteps: true, signsInElsewhere: false, efforts: [] },
 };

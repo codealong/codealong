@@ -42,6 +42,10 @@ pub struct Config {
     pub shortcuts: ShortcutsCfg,
     #[serde(default)]
     pub accounts: Vec<AccountCfg>,
+    /// Per-harness defaults (`[harnesses.<harness>]`), inherited by accounts of that harness
+    /// unless an account overrides them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub harnesses: BTreeMap<String, HarnessCfg>,
     #[serde(default)]
     pub projects: Vec<ProjectCfg>,
     #[serde(default)]
@@ -105,6 +109,7 @@ impl Default for Config {
             appearance: AppearanceCfg::default(),
             shortcuts: ShortcutsCfg::default(),
             accounts: Vec::new(),
+            harnesses: BTreeMap::new(),
             projects: Vec::new(),
             decisions: DecisionsCfg::default(),
             jev: None,
@@ -843,6 +848,63 @@ pub struct AccountCfg {
     /// opens them in the default browser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chrome_profile: Option<String>,
+    /// Default effort level for sessions started on this account, overriding
+    /// `[harnesses.<harness>] effort` and the harness's own config. None inherits the harness
+    /// default, else the harness's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub effort: Option<String>,
+}
+
+/// Per-harness defaults (`[harnesses.<harness>]`), inherited by every account of that harness
+/// unless the account sets its own override.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct HarnessCfg {
+    /// Default effort level for sessions started on accounts of this harness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub effort: Option<String>,
+}
+
+impl HarnessCfg {
+    pub fn is_empty(&self) -> bool {
+        self.effort.as_deref().map(str::trim).unwrap_or("").is_empty()
+    }
+}
+
+impl Config {
+    /// Configured default effort for `account`: the account's own `effort`, else its harness's
+    /// `[harnesses.<harness>] effort`. None when neither sets one.
+    pub fn default_effort_for<'a>(&'a self, account: &'a AccountCfg) -> Option<&'a str> {
+        account
+            .effort
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .or_else(|| {
+                self.harnesses
+                    .get(account.harness.trim())
+                    .and_then(|h| h.effort.as_deref())
+                    .map(str::trim)
+                    .filter(|e| !e.is_empty())
+            })
+    }
+
+    /// The default effort level a new start on `account` resolves to, and where it comes from:
+    /// `"account"` (`[[accounts]] effort`), `"harness"` (`[harnesses.<harness>] effort`), or
+    /// `"native"` (the harness's own config file).
+    pub fn resolved_default_effort(&self, account: &AccountCfg, native: Option<String>) -> (Option<String>, Option<String>) {
+        if let Some(e) = account.effort.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+            return (Some(e.to_string()), Some("account".into()));
+        }
+        if let Some(e) = self.harnesses.get(account.harness.trim()).and_then(|h| h.effort.as_deref()).map(str::trim).filter(|e| !e.is_empty()) {
+            return (Some(e.to_string()), Some("harness".into()));
+        }
+        if let Some(e) = native.map(|s| s.trim().to_string()).filter(|e| !e.is_empty()) {
+            return (Some(e), Some("native".into()));
+        }
+        (None, None)
+    }
 }
 
 impl AccountCfg {
@@ -1234,9 +1296,10 @@ mod tests {
             appearance: AppearanceCfg { theme: Theme::Dark, ..AppearanceCfg::default() },
             shortcuts: ShortcutsCfg { quick_panel: "Cmd+Ctrl+K".into(), chat: "Cmd+Ctrl+C".into(), waiting: "Ctrl+Option+N".into(), improve: "Ctrl+Option+I".into(), main_window: "Ctrl+Option+M".into(), talk: "Ctrl+Option+T".into(), talk_orchestrator: "Ctrl+Option+O".into(), listen: "Ctrl+Option+L".into() },
             accounts: vec![
-                AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: Some(85), disabled: false, chrome_profile: None },
-                AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None },
+                AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: Some(85), disabled: false, chrome_profile: None, effort: None },
+                AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None },
             ],
+            harnesses: BTreeMap::new(),
             projects: vec![ProjectCfg {
                 name: "Spruce".into(),
                 repos: vec!["github.com/sprucehq/*".into()],
@@ -1304,14 +1367,14 @@ mod tests {
     #[test]
     fn saving_accounts_keeps_the_rest_of_the_file() {
         let text = render(&Config {
-            accounts: vec![AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }],
+            accounts: vec![AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }],
             projects: vec![ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None }],
             ..Config::default()
         });
         let text = text.replace("[apps]\n", "[apps]\n# my editor of choice\n");
         let accounts = vec![
-            AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None },
-            AccountCfg { name: "claude3".into(), harness: "claude".into(), home: "~/.claude3".into(), command: Some("CLAUDE_CONFIG_DIR=~/.claude3 claude".into()), start: Some("background".into()), acp: None, monthly: None, per_token: false, usage_cap: Some(80), disabled: false, chrome_profile: Some("Work".into()) },
+            AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None },
+            AccountCfg { name: "claude3".into(), harness: "claude".into(), home: "~/.claude3".into(), command: Some("CLAUDE_CONFIG_DIR=~/.claude3 claude".into()), start: Some("background".into()), acp: None, monthly: None, per_token: false, usage_cap: Some(80), disabled: false, chrome_profile: Some("Work".into()), effort: None },
         ];
         let out = with_accounts(&text, &accounts).unwrap();
         assert!(out.contains("# my editor of choice"));
@@ -1324,7 +1387,7 @@ mod tests {
 
     #[test]
     fn rejects_bad_accounts() {
-        let a = |name: &str, home: &str| AccountCfg { name: name.into(), harness: "claude".into(), home: home.into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = |name: &str, home: &str| AccountCfg { name: name.into(), harness: "claude".into(), home: home.into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert!(check_accounts(&[a("claude", "~/.claude"), a("claude", "~/.claude2")]).is_err());
         assert!(check_accounts(&[a("claude", "~/.claude"), a("claude2", "~/.claude")]).is_err());
         assert!(check_accounts(&[a("my claude", "~/.claude")]).is_err());
@@ -1337,6 +1400,65 @@ mod tests {
         assert!(check_accounts(&[AccountCfg { usage_cap: Some(101), ..a("claude", "~/.claude") }]).is_err());
         assert!(check_accounts(&[AccountCfg { usage_cap: Some(85), ..a("claude", "~/.claude") }]).is_ok());
         assert!(check_accounts(&[AccountCfg { chrome_profile: Some(" ".into()), ..a("claude", "~/.claude") }]).unwrap_err().contains("chrome_profile is empty"));
+        assert!(check_accounts(&[AccountCfg { effort: Some(" ".into()), ..a("claude", "~/.claude") }]).unwrap_err().contains("effort is empty"));
+        assert!(check_accounts(&[AccountCfg { effort: Some("turbo".into()), ..a("claude", "~/.claude") }]).is_err());
+        assert!(check_accounts(&[AccountCfg { effort: Some("xhigh".into()), ..a("claude", "~/.claude") }]).is_ok());
+    }
+
+    #[test]
+    fn harness_and_account_default_efforts_round_trip_and_validate() {
+        let mut cfg = Config {
+            accounts: vec![
+                AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None },
+                AccountCfg { name: "claude-work".into(), harness: "claude".into(), home: "~/.claude-work".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: Some("max".into()) },
+                AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None },
+            ],
+            harnesses: BTreeMap::from([
+                ("claude".to_string(), HarnessCfg { effort: Some("high".into()) }),
+                ("codex".to_string(), HarnessCfg { effort: Some("xhigh".into()) }),
+            ]),
+            ..Config::default()
+        };
+        assert_eq!(cfg.default_effort_for(&cfg.accounts[0]), Some("high"));
+        assert_eq!(cfg.default_effort_for(&cfg.accounts[1]), Some("max"));
+        assert_eq!(cfg.default_effort_for(&cfg.accounts[2]), Some("xhigh"));
+        assert_eq!(cfg.resolved_default_effort(&cfg.accounts[1], Some("low".into())), (Some("max".into()), Some("account".into())));
+        assert_eq!(cfg.resolved_default_effort(&cfg.accounts[0], Some("low".into())), (Some("high".into()), Some("harness".into())));
+
+        // Render and parse round-trip preserves [harnesses.*] and per-account effort.
+        let rendered = render(&cfg);
+        assert!(rendered.contains("[harnesses.claude]\neffort = \"high\""), "{rendered}");
+        assert!(rendered.contains("effort = \"max\""), "{rendered}");
+        let parsed: Config = toml::from_str(&rendered).unwrap();
+        assert_eq!(parsed.harnesses, cfg.harnesses);
+        assert_eq!(parsed.accounts, cfg.accounts);
+
+        // In-place update removes empty [harnesses] tables and preserves other comments.
+        let commented = rendered.replace("[apps]\n", "[apps]\n# keep me\n");
+        cfg.harnesses.clear();
+        assert_eq!(cfg.resolved_default_effort(&cfg.accounts[0], Some("low".into())), (Some("low".into()), Some("native".into())));
+        assert_eq!(cfg.resolved_default_effort(&cfg.accounts[0], None), (None, None));
+        let cleared = with_config(&commented, &cfg).unwrap();
+        assert!(cleared.contains("# keep me"));
+        assert!(!cleared.contains("[harnesses"));
+        assert!(toml::from_str::<Config>(&cleared).unwrap().harnesses.is_empty());
+
+        // Validation rejects unknown harnesses, unsupported harnesses, and unknown effort levels.
+        let efforts_of = |a: &AccountCfg| match a.harness.as_str() {
+            "claude" => &[("low", "Low"), ("high", "High"), ("max", "Max")][..],
+            _ => &[],
+        };
+        let mut bad = cfg.clone();
+        bad.harnesses.insert("bogus".into(), HarnessCfg { effort: Some("high".into()) });
+        assert!(check_harnesses_with(&bad.harnesses, efforts_of).unwrap_err().contains("[harnesses.bogus] isn't a harness"));
+        bad.harnesses = BTreeMap::from([("cursor".into(), HarnessCfg { effort: Some("high".into()) })]);
+        assert!(check_harnesses_with(&bad.harnesses, efforts_of).unwrap_err().contains("takes no effort level"));
+        bad.harnesses = BTreeMap::from([("claude".into(), HarnessCfg { effort: Some("ultra".into()) })]);
+        assert!(check_harnesses_with(&bad.harnesses, efforts_of).unwrap_err().contains("claude takes low, high, max"));
+        bad.harnesses = BTreeMap::from([("claude".into(), HarnessCfg { effort: Some(" ".into()) })]);
+        assert!(check_harnesses_with(&bad.harnesses, efforts_of).unwrap_err().contains("effort is empty"));
+        bad.harnesses = BTreeMap::from([("claude".into(), HarnessCfg { effort: Some("high".into()) })]);
+        assert!(check_harnesses_with(&bad.harnesses, efforts_of).is_ok());
     }
 
     #[test]
@@ -1362,7 +1484,7 @@ mod tests {
     fn setting_the_theme_adds_appearance_after_apps() {
         // A file written before there was a theme: no [appearance] table.
         let text = render(&Config {
-            accounts: vec![AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }],
+            accounts: vec![AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }],
             projects: vec![ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None }],
             ..Config::default()
         });
@@ -1619,9 +1741,10 @@ mod tests {
             appearance: AppearanceCfg { theme: Theme::Dark, ..AppearanceCfg::default() },
             shortcuts: ShortcutsCfg::default(),
             accounts: vec![
-                AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None },
-                AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None },
+                AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None },
+                AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None },
             ],
+            harnesses: BTreeMap::new(),
             projects: vec![
                 ProjectCfg { name: "Spruce".into(), repos: vec!["github.com/sprucehq/*".into()], folders: vec!["~/projects/sparkhq/vault".into()], chrome_profile: None, default: None, decisions: None, routing_prompt: None },
                 ProjectCfg { name: "Spur".into(), repos: vec!["github.com/spurhq/*".into()], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: None },

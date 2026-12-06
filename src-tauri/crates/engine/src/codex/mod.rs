@@ -941,6 +941,14 @@ impl crate::harness::Adapter for Codex {
         models::default_model(&account.home_path())
     }
 
+    fn default_effort(&self, account: &AccountCfg) -> Option<String> {
+        models::default_effort(&account.home_path())
+    }
+
+    fn settings_path(&self, account: &AccountCfg) -> Option<PathBuf> {
+        Some(account.home_path().join("config.toml"))
+    }
+
     /// Codex picks its own thread id. Its images go with `-i`, which takes several, so `--`
     /// ends them before the prompt; other files are paths it can read.
     fn start_in_terminal(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> crate::harness::Typed {
@@ -1787,7 +1795,7 @@ mod tests {
         assert_eq!((link.url.as_str(), link.code.as_deref(), link.paste), ("https://auth.openai.com/codex/device", Some("JB0K-TOE3M"), false));
         assert_eq!(device_code("1. Open this link in your browser\n   https://auth.openai.com/codex/device\n"), None, "not before the code is out");
         let remote = crate::harness::Adapter::remote_sign_in(&Codex).expect("Codex signs in from elsewhere");
-        let account = crate::config::AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: Some("CODEX_HOME=~/.codex2 codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = crate::config::AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: Some("CODEX_HOME=~/.codex2 codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert!((remote.command)(&account).ends_with("login --device-auth"), "{}", (remote.command)(&account));
     }
     use crate::codex::terminals::terminal_args;
@@ -2042,7 +2050,7 @@ mod tests {
 
     #[test]
     fn forks_a_thread_in_its_accounts_terminal_ui() {
-        let a = crate::config::AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: Some("CODEX_HOME=~/.codex2 codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = crate::config::AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: Some("CODEX_HOME=~/.codex2 codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let f = fork_of(&a, "01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b");
         assert_eq!(f.input, "CODEX_HOME=~/.codex2 codex -c check_for_update_on_startup=false fork 01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b\n");
         assert_eq!(f.key, None);
@@ -2054,7 +2062,7 @@ mod tests {
     /// own before it made its session (2026-10-14).
     #[test]
     fn its_terminal_ui_opens_without_the_update_offer_and_is_still_known() {
-        let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         use crate::harness::Adapter;
         let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f") };
         let start = Codex.start_in_terminal(&a, &ask);
@@ -2078,7 +2086,7 @@ mod tests {
     /// too (0.162.1's `codex resume --help`).
     #[test]
     fn starts_and_resumes_on_the_model_and_effort_asked_for() {
-        let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         use crate::harness::Adapter;
         let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: Some("gpt-6-sol"), effort: Some("xhigh"), worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f") };
         let start = Codex.start_in_terminal(&a, &ask);
@@ -2108,7 +2116,7 @@ mod tests {
         let mut file = std::fs::File::create(&path).unwrap();
         writeln!(file, r#"{{"type":"session_meta","payload":{{"id":"thread","cwd":"/codealong-test-missing-repo","thread_source":"user"}}}}"#).unwrap();
         writeln!(file, r#"{{"timestamp":"2026-09-24T18:00:00.000Z","type":"event_msg","payload":{{"type":"task_complete","last_agent_message":"Earlier result"}}}}"#).unwrap();
-        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let accounts = std::slice::from_ref(&account);
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-09-24T18:35:00.000Z").unwrap();
@@ -2173,7 +2181,7 @@ mod tests {
         let id = "01a1654e-b202-7d20-8f43-1e676c07126b";
         std::fs::create_dir_all(home.join("archived_sessions")).unwrap();
         std::fs::write(home.join(format!("archived_sessions/rollout-2026-10-22T13-30-18-{id}.jsonl")), "{\"type\":\"session_meta\",\"payload\":{\"id\":\"x\",\"cwd\":\"/codealong-test-missing-repo\"}}\n").unwrap();
-        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert!(already_archived(&home, id).unwrap());
         assert!(!already_archived(&home, "01a1654e-b202-7d20-8f43-1e676c07126c").unwrap());
         assert!(Codex.archive(&account, id, true).is_ok());
@@ -2193,7 +2201,7 @@ mod tests {
         assert_eq!(archived_in_codex(Err(anyhow::anyhow!("Codex didn't answer in time."))).unwrap_err().to_string(), "Codex didn't answer in time.");
 
         let home = crate::fixtures::scratch("codex-archived-here");
-        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         assert_eq!(Codex.archive(&account, "00000000-0000-7000-8000-000000000001", false).unwrap(), None);
         std::fs::create_dir_all(home.join("archived_sessions")).unwrap();
         std::fs::write(home.join("archived_sessions/rollout-2026-09-30T10-00-00-00000000-0000-7000-8000-000000000002.jsonl.zst"), "").unwrap();
@@ -2217,7 +2225,7 @@ mod tests {
         let dir = home.join("sessions/2026/11/18");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("rollout-2026-11-18T15-00-00-00000000-0000-7000-8000-000000000001.jsonl"), "{\"type\":\"session_meta\",\"payload\":{\"id\":\"00000000-0000-7000-8000-000000000001\",\"cwd\":\"/codealong-test-missing-repo\",\"thread_source\":\"user\"}}\n{\"timestamp\":\"2026-11-18T23:00:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n{\"timestamp\":\"2026-11-18T23:05:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n").unwrap();
-        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let accounts = std::slice::from_ref(&account);
         let now = parse_rfc3339_ms("2026-11-19T01:00:00.000Z").unwrap();
         let ended = parse_rfc3339_ms("2026-11-18T23:05:00.000Z").unwrap();
@@ -2256,7 +2264,7 @@ mod tests {
         let home = crate::fixtures::scratch("codex-early");
         let dir = home.join("sessions/2026/10/22");
         std::fs::create_dir_all(&dir).unwrap();
-        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let accounts = std::slice::from_ref(&account);
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-10-22T20:31:00.000Z").unwrap();
@@ -2305,7 +2313,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("rollout-2026-10-17T15-00-00-01a146ca-bab1-7a31-b58d-61410c87a9ad.jsonl");
         std::fs::write(&path, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread\",\"cwd\":\"/codealong-test-missing-repo\",\"thread_source\":\"user\"}}\n{\"timestamp\":\"2026-10-17T22:03:55.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n").unwrap();
-        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let accounts = std::slice::from_ref(&account);
         let seen = crate::state::SeenState::default();
         let now = parse_rfc3339_ms("2026-10-17T22:30:00.000Z").unwrap();
@@ -2341,7 +2349,7 @@ mod tests {
         let archived = home.join("archived_sessions");
         std::fs::create_dir_all(&archived).unwrap();
         std::fs::write(archived.join(&name), format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/codealong-test-missing-repo\",\"thread_source\":\"user\"}}}}\n{{\"timestamp\":\"2026-09-01T18:01:00.000Z\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\",\"last_agent_message\":\"Finished.\"}}}}\n")).unwrap();
-        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let accounts = std::slice::from_ref(&account);
         let key = Session::key_for(Harness::Codex, "studio", id);
         let now = crate::util::now_ms();
@@ -2365,7 +2373,7 @@ mod tests {
     #[test]
     fn a_prompt_for_an_app_thread_goes_to_the_app() {
         use crate::harness::Adapter as _;
-        let account = AccountCfg { name: "codex".into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "codex".into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let s = Session { surface: crate::model::Surface::App, status: crate::model::Status::Working, live: true, ..Session::new(Harness::Codex, "codex", "abc") };
         assert_eq!(Codex.routes(&account, &s), vec![ipc::InApp.into()]);
     }
@@ -2374,7 +2382,7 @@ mod tests {
     fn reader_usage_tracks_codex_sign_in_state() {
         use crate::harness::Reader as _;
         let home = crate::fixtures::scratch("codex-sign-in-usage");
-        let account = AccountCfg { name: "codex2".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: Some("codex2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "codex2".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: Some("codex2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let accounts = std::slice::from_ref(&account);
         let seen = crate::state::SeenState::default();
         let now = crate::util::now_ms();

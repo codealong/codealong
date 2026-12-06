@@ -230,7 +230,7 @@ mod tests {
     use std::time::Instant;
 
     fn account(name: &str) -> AccountCfg {
-        AccountCfg { name: name.into(), harness: "codex".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+        AccountCfg { name: name.into(), harness: "codex".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
     }
 
     fn credit(id: &str, expires_at: Option<i64>) -> ResetCredit {

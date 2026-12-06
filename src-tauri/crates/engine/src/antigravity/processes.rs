@@ -166,7 +166,7 @@ mod tests {
     fn a_turn_that_ended_with_a_command_running_under_agy_left_it_running() {
         let now = 1_800_000_000_000;
         let ended = now - 120_000;
-        let account = crate::config::AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "/Users/me/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = crate::config::AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "/Users/me/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         // Past any pid a system gives, so nothing here is asked what files it has open.
         let (agy, other) = (4_200_041, 4_200_050);
         let c = Conversation { id: "c1".into(), cli: true, status: "cascade_run_status_idle".into(), not_fully_idle: true, turn_ended: true, step_under_way: true, latest_step_at: Some(ended), last_modified: ended, last_input: Some(ended - 60_000), ..Default::default() };

@@ -42,8 +42,9 @@
       key(window, { key: 'l', metaKey: true });
       return until(function () { return !!foot(); }, 2000).then(function () {
         var shown = levels();
-        var want = ['Default'].concat(codex.efforts.map(function (e) { return e.label; }));
-        check('the effort row runs Default, then its own levels', want.every(function (l) { return shown.indexOf(l) >= 0; }) && shown.indexOf('Ultra') >= 0, shown.join(' | '));
+        var hasDefault = shown.some(function (l) { return l === 'Default' || /^Default \(.+\)$/.test(l); });
+        var want = codex.efforts.map(function (e) { return e.label; });
+        check('the effort row runs Default, then its own levels', hasDefault && want.every(function (l) { return shown.indexOf(l) >= 0; }) && shown.indexOf('Ultra') >= 0, shown.join(' | '));
         var f = foot();
         check('the row fits the menu', f.scrollWidth <= f.clientWidth + 1 && f.getBoundingClientRect().right <= document.querySelector('.ca-picker').getBoundingClientRect().right + 1, f.scrollWidth + ' in ' + f.clientWidth);
         check('it doesn’t say Codex picks its own', f.textContent.indexOf('picks its own') < 0, f.textContent);

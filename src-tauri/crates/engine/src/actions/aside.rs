@@ -416,6 +416,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let sess = crate::fixtures::session("codex:cx:missing-thread");
         let codex_err = harness::adapter(crate::model::Harness::Codex)

@@ -14,6 +14,9 @@ import {
   autoPick,
   autoWhy,
   choices,
+  effortDefaultLabel,
+  effortDefaultTitle,
+  effortLabel,
   effortNote,
   groupOptionWords,
   initialChoice,
@@ -514,6 +517,24 @@ describe('what the quick panel says of a start', () => {
     expect(effortNote('claude', 'haiku')).toBe('Haiku takes none');
     expect(effortNote(null, 'claude-haiku-4-5')).toBe('Haiku takes none');
     expect(effortNote('claude', 'opus')).toBeNull();
+  });
+
+  it('names what Default effort resolves to and where it comes from', () => {
+    const levels = [
+      { id: 'low', label: 'Low' },
+      { id: 'high', label: 'High' },
+      { id: 'xhigh', label: 'Extra' },
+    ];
+    expect(effortLabel(levels, 'xhigh')).toBe('Extra');
+    expect(effortLabel(levels, 'ultra')).toBe('ultra');
+    expect(effortLabel(levels, null)).toBeNull();
+    expect(effortDefaultLabel(levels, 'xhigh')).toBe('Default (Extra)');
+    expect(effortDefaultLabel(levels, null)).toBe('Default');
+    expect(effortDefaultTitle('claude', 'xhigh', 'account', 'claude-work', levels)).toBe('claude-work’s default effort in Codealong (Extra)');
+    expect(effortDefaultTitle('claude', 'high', 'harness', 'claude-work', levels)).toBe('Claude Code’s default effort in Codealong (High)');
+    expect(effortDefaultTitle('claude', 'xhigh', 'native', 'claude-work', levels)).toBe('The account’s own: settings.json’s effortLevel (Extra)');
+    expect(effortDefaultTitle('codex', 'high', 'native', 'codex', levels)).toBe('The account’s own: config.toml’s model_reasoning_effort (High)');
+    expect(effortDefaultTitle('codex', null, null, 'codex', levels)).toBe('The account’s own: config.toml’s model_reasoning_effort, else the model’s');
   });
 
   it('says what the New worktree box does there', () => {

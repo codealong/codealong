@@ -680,7 +680,7 @@ mod tests {
         setup_db(&cli_dir, &[("c1", "Original", "Original", "2026-11-23 10:00:00+00:00", &raw)]);
         std::fs::write(cli_dir.join("jetbox_summaries_proto.pb"), make_summaries_state(&[("c1", &raw)])).unwrap();
 
-        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: app_dir.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: app_dir.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let mut session = Session::new(Harness::Antigravity, "antigravity", "c1");
         session.surface = Surface::Cli;
         session.title = "Original".into();

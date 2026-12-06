@@ -205,7 +205,21 @@ export function AgentMenu({ accounts, usage, now, value, auto, label = 'Account 
       })
     : null;
   // Auto and a group take the effort of whom they start: only an account has one picked here.
-  const foot = value && !automatic && a && efforts.length > 0 ? <AgentFoot effort={{ efforts, value: value.effort, onPick: (effort) => onPick({ ...value, effort }), harness: a.harness, model: value.model ?? a.defaultModel }} /> : null;
+  const foot =
+    value && !automatic && a && efforts.length > 0 ? (
+      <AgentFoot
+        effort={{
+          efforts,
+          value: value.effort,
+          onPick: (effort) => onPick({ ...value, effort }),
+          harness: a.harness,
+          model: value.model ?? a.defaultModel,
+          defaultEffort: a.defaultEffort,
+          defaultEffortFrom: a.defaultEffortFrom,
+          accountName: a.name,
+        }}
+      />
+    ) : null;
   return (
     <BoxMenu
       kind="model"

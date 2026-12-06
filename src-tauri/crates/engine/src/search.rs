@@ -819,7 +819,7 @@ mod tests {
     }
 
     fn test_account(name: &str, harness: &str, home: String) -> AccountCfg {
-        AccountCfg { name: name.into(), harness: harness.into(), home, command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+        AccountCfg { name: name.into(), harness: harness.into(), home, command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }
     }
 
     fn init_opencode_db(dir: &Path) -> rusqlite::Connection {

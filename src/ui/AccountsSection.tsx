@@ -11,12 +11,13 @@
 
 import { useEffect, useState } from 'react';
 import { installCliTask } from '../agentTasks';
-import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, foundAccounts, getAccounts, installAgents, openUrl, saveAccounts, setupChrome, signIn, stopTraining } from '../api';
+import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, foundAccounts, getAccounts, installAgents, openAccountSettings, openUrl, saveAccounts, setupChrome, signIn, stopTraining } from '../api';
 import { accountMacs } from '../deviceAccounts';
 import { agoPhrase } from '../format';
-import { ACCOUNT_HARNESSES, HARNESS_WORD } from '../harness';
+import { ACCOUNT_HARNESSES, EFFORT_HARNESSES, HARNESS_EFFORTS, HARNESS_WORD } from '../harness';
+import { effortDefaultLabel, effortLabel } from '../start';
 import { afterStop, flagged, readNote, trainingOf, trainingTag } from '../training';
-import type { AccountCfg, AccountInfo, ChromeProfile, ChromeSetupKind, ChromeStatus, FoundAccount, Harness, Mcp, StartPlace, Training, Usage } from '../types';
+import type { AccountCfg, AccountInfo, ChromeProfile, ChromeSetupKind, ChromeStatus, Config, FoundAccount, Harness, HarnessCfg, Mcp, StartPlace, Training, Usage } from '../types';
 import { useDevices } from '../useDevices';
 import { AccountOnMacs, OnOtherMacs } from './AccountDevices';
 import { browserWord, ChromeProfileSelect, findChromeProfile, parseBrowserWanted } from './PreviewBits';
@@ -40,6 +41,8 @@ interface Draft {
   usageCap: string;
   /** The Chrome profile the pages its sessions make open in; empty for the default browser. */
   chromeProfile: string;
+  /** Per-account default effort override; null inherits the harness default, else the account's own. */
+  effort: string | null;
   /** A new account: the account whose settings, instructions and skills it starts with; null
    *  for an empty folder. */
   copyFrom: string | null;
@@ -249,7 +252,7 @@ export function suggestAccount(harness: Harness, taken: AccountCfg[], wanted?: s
   const nameFor = (i: number) => (i === 1 ? harness : `${harness}${i}`);
   while (!free(nameFor(n))) n++;
   const name = wanted && free(wanted) ? wanted : nameFor(n);
-  return { harness, name, start: null, monthly: '', perToken: false, usageCap: '', chromeProfile: '', ...defaultsFor(harness, name) };
+  return { harness, name, start: null, monthly: '', perToken: false, usageCap: '', chromeProfile: '', effort: null, ...defaultsFor(harness, name) };
 }
 
 /** Where an account's pages open, as its card says: the browser profile by the name its picker
@@ -387,10 +390,132 @@ function ChromeSetupAction({ account, busy, onSetup }: { account: AccountInfo; b
   );
 }
 
+/** The default effort configured for `harness` in `[harnesses.<harness>]`, trimmed, or null. */
+function harnessEffortOf(cfg: Config | null, harness: Harness): string | null {
+  return cfg?.harnesses?.[harness]?.effort?.trim() || null;
+}
+
+/** `effort` when `harness` supports it, else null. */
+function validEffortOf(harness: Harness, effort: string | null): string | null {
+  return effort && HARNESS_EFFORTS[harness].some((e) => e.id === effort) ? effort : null;
+}
+
+/** What an account card's Default effort row says: the resolved level and where it comes from. */
+export function accountEffortWords(a: Pick<AccountInfo, 'harness' | 'effort' | 'nativeEffort'>, harnessDefault: string | null | undefined): string | null {
+  const levels = HARNESS_EFFORTS[a.harness];
+  if (!levels.length) return null;
+  const own = effortLabel(levels, a.effort);
+  if (own) return `${own} (account override)`;
+  const inherited = effortLabel(levels, harnessDefault);
+  if (inherited) return `${inherited} (${HARNESS_WORD[a.harness]} default)`;
+  const native = effortLabel(levels, a.nativeEffort);
+  if (native) return `${native} (account’s own)`;
+  return 'Account’s own';
+}
+
+/** Per-harness default effort card at the top of Settings › Accounts (`[harnesses.<h>] effort`). */
+function HarnessEffortCard({ cfg, disabled, onSave }: { cfg: Config | null; disabled: boolean; onSave?: (next: Config) => Promise<boolean> }) {
+  if (!cfg || !onSave || EFFORT_HARNESSES.length === 0) return null;
+  const setEffort = (harness: Harness, effort: string | null) => {
+    const next: Record<string, HarnessCfg> = { ...(cfg.harnesses ?? {}) };
+    if (effort) {
+      next[harness] = { ...next[harness], effort };
+    } else {
+      const rest = { ...next[harness] };
+      delete rest.effort;
+      if (Object.keys(rest).length === 0) delete next[harness];
+      else next[harness] = rest;
+    }
+    void onSave({ ...cfg, harnesses: next });
+  };
+  return (
+    <div className="ca-ucard ca-acct ca-effort-card">
+      <div className="ca-ucard-head">
+        <span className="ca-ucard-name">Default effort</span>
+      </div>
+      <p className="ca-effort-intro">Used when starting a session from Codealong unless you pick another level or set an override on an account below.</p>
+      <fieldset className="ca-effort-rows" disabled={disabled}>
+        {EFFORT_HARNESSES.map((h) => {
+          const current = cfg.harnesses?.[h]?.effort?.trim() || null;
+          const options = [{ id: null as string | null, label: 'Account’s own' }, ...HARNESS_EFFORTS[h].map((e) => ({ id: e.id as string | null, label: e.label }))];
+          return (
+            <div key={h} className="ca-effort-row">
+              <span className="ca-effort-harness" id={`ca-effort-h-${h}`}>
+                {HARNESS_WORD[h]}
+              </span>
+              <Seg labelledBy={`ca-effort-h-${h}`} options={options} value={current} onPick={(e) => setEffort(h, e)} />
+            </div>
+          );
+        })}
+      </fieldset>
+    </div>
+  );
+}
+
+/** Per-account default effort override field inside the account Edit / Add form. */
+function EffortOverrideField({
+  harness,
+  value,
+  harnessDefault,
+  nativeEffort,
+  onChange,
+}: {
+  harness: Harness;
+  value: string | null;
+  harnessDefault: string | null;
+  nativeEffort: string | null;
+  onChange: (effort: string | null) => void;
+}) {
+  const levels = HARNESS_EFFORTS[harness];
+  if (levels.length === 0) return null;
+  const resolved = harnessDefault || nativeEffort;
+  const options = [{ id: null as string | null, label: effortDefaultLabel(levels, resolved) }, ...levels.map((e) => ({ id: e.id as string | null, label: e.label }))];
+  const inherited = effortLabel(levels, harnessDefault);
+  const native = effortLabel(levels, nativeEffort);
+  const note = inherited
+    ? `Default inherits ${HARNESS_WORD[harness]}’s default (${inherited}). Pick a level to override it for this account alone.`
+    : native
+      ? `Default uses this account’s own config (${native}). Pick a level to override it for sessions started from Codealong.`
+      : 'Default uses this account’s own config. Pick a level to override it for sessions started from Codealong.';
+  return (
+    <div className="ca-field">
+      <span id="ca-acct-effort">Default effort</span>
+      <Seg labelledBy="ca-acct-effort" options={options} value={value && levels.some((l) => l.id === value) ? value : null} onPick={onChange} />
+      <small>{note}</small>
+    </div>
+  );
+}
+
+function DefaultEffortRow({ account, harnessDefault }: { account: AccountInfo; harnessDefault: string | null }) {
+  const words = accountEffortWords(account, harnessDefault);
+  if (!words) return null;
+  return (
+    <>
+      <dt>Default effort</dt>
+      <dd>{words}</dd>
+    </>
+  );
+}
+
+function OpenSettingsAction({ account, editor, onError }: { account: AccountInfo; editor: string; onError: (msg: string) => void }) {
+  if (!account.settingsPath) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      icon="file"
+      title={`Open ${account.settingsPath} in ${editor}`}
+      onClick={() => void openAccountSettings(account.name).catch((e: unknown) => onError(String(e)))}
+    >
+      Open settings
+    </Button>
+  );
+}
+
 /** An account as config.toml has it. Saving writes every account's table anew, so whatever the
  *  form doesn't edit (its ACP command) goes back as it came. */
 function toCfg(a: AccountCfg): AccountCfg {
-  return { name: a.name, harness: a.harness, home: a.home, command: a.command, start: a.start ?? null, acp: a.acp ?? null, monthly: a.monthly ?? null, per_token: a.per_token ?? false, disabled: a.disabled ?? false, usage_cap: a.usage_cap ?? null, chrome_profile: a.chrome_profile ?? null };
+  return { name: a.name, harness: a.harness, home: a.home, command: a.command, start: a.start ?? null, acp: a.acp ?? null, monthly: a.monthly ?? null, per_token: a.per_token ?? false, disabled: a.disabled ?? false, usage_cap: a.usage_cap ?? null, chrome_profile: a.chrome_profile ?? null, effort: a.effort ?? null };
 }
 
 interface AccountsSectionProps {
@@ -400,12 +525,16 @@ interface AccountsSectionProps {
   training?: Training[];
   mcp?: Mcp[];
   terminal: string;
+  editor?: string;
+  cfg?: Config | null;
+  cfgDisabled?: boolean;
+  onSaveConfig?: (next: Config) => Promise<boolean>;
   now: number;
   /** Something was saved: the settings behind the other sections changed too. */
   onSaved: () => void;
 }
 
-export function AccountsSection({ focus, usage, training, mcp, terminal, now, onSaved }: AccountsSectionProps) {
+export function AccountsSection({ focus, usage, training, mcp, terminal, editor = 'your editor', cfg = null, cfgDisabled = false, onSaveConfig, now, onSaved }: AccountsSectionProps) {
   const [accounts, setAccounts] = useState<AccountInfo[] | null>(null);
   const [found, setFound] = useState<FoundAccount[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -517,6 +646,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
       perToken: a.per_token ?? false,
       usageCap: a.usage_cap != null ? String(a.usage_cap) : '',
       chromeProfile: a.chrome_profile ?? '',
+      effort: a.effort ?? null,
       copyFrom: null,
       touched: { home: true, command: true },
     });
@@ -540,6 +670,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
       disabled: was?.disabled ?? false,
       usage_cap: usageCapOf(draft.usageCap),
       chrome_profile: draft.chromeProfile.trim() || null,
+      effort: validEffortOf(draft.harness, draft.effort),
     };
     const next = draft.original ? accounts.map((a) => (a.name === draft.original ? entry : a)) : [...accounts, entry];
     if (await save(next)) {
@@ -687,6 +818,13 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
           <small>Where the quick panel and codealong start open a new session on this account. A start can run somewhere else, picked in the quick panel’s agent menu for that start alone, and Make default there changes this.</small>
         </div>
       )}
+      <EffortOverrideField
+        harness={draft.harness}
+        value={draft.effort}
+        harnessDefault={harnessEffortOf(cfg, draft.harness)}
+        nativeEffort={draftEdits?.nativeEffort ?? null}
+        onChange={(effort) => setDraft({ ...draft, effort })}
+      />
       <div className="ca-field">
         <span id="ca-acct-pays">It pays</span>
         <Seg
@@ -737,6 +875,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
         <p>Each subscription has its own config folder. Codealong reads sessions and usage from every folder listed here.</p>
       </div>
       <div className="ca-settings-cards">
+      <HarnessEffortCard cfg={cfg} disabled={cfgDisabled} onSave={onSaveConfig} />
       {accounts === null && !error && <p className="ca-empty">Reading accounts…</p>}
       {(accounts ?? []).map((a) => {
         if (draft?.original === a.name) return <div key={a.name}>{form}</div>;
@@ -805,6 +944,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
                   <dd>{placeName(startPlaceOf(a.harness, a.home, a.start, accountStartPlaces(a)) ?? accountStartPlaces(a)[0], terminal)}</dd>
                 </>
               )}
+              <DefaultEffortRow account={a} harnessDefault={harnessEffortOf(cfg, a.harness)} />
               <AccountOnMacs mine={u ?? { account: a.name, harness: a.harness }} macs={macs} now={now} />
               {servers && (
                 <>
@@ -876,6 +1016,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
                   </Button>
                 )}
                 <ChromeSetupAction account={a} busy={busy} onSetup={(name, kind) => void runChromeSetup(name, kind)} />
+                <OpenSettingsAction account={a} editor={editor} onError={setError} />
                 <Button variant="ghost" size="sm" onClick={() => startEdit(a)}>
                   Edit
                 </Button>

@@ -375,6 +375,7 @@ fn generate_harness() -> String {
          \x20 readonly edits: boolean;\n\
          \x20 readonly takesBetweenSteps: boolean;\n\
          \x20 readonly signsInElsewhere: boolean;\n\
+         \x20 readonly efforts: readonly { readonly id: string; readonly label: string }[];\n\
          }\n\n",
     );
     out.push_str(&format!("export const HARNESS_NAME_MAX = {};\n\n", crate::harness::NAME_MAX));
@@ -392,8 +393,9 @@ fn generate_harness() -> String {
             crate::harness::DrawsOn::MacOnly => "mac-only",
             crate::harness::DrawsOn::All => "all",
         };
+        let efforts: Vec<String> = c.efforts.iter().map(|(id, label)| format!("{{ id: {}, label: {} }}", literal(id), literal(label))).collect();
         out.push_str(&format!(
-            "  {}: {{ id: {}, word: {}, app: {}, account: {}, rename: '{}', nameKept: {}, movesAccounts: {}, movesFolders: {}, freshSide: {}, draws: '{}', edits: {}, takesBetweenSteps: {}, signsInElsewhere: {} }},\n",
+            "  {}: {{ id: {}, word: {}, app: {}, account: {}, rename: '{}', nameKept: {}, movesAccounts: {}, movesFolders: {}, freshSide: {}, draws: '{}', edits: {}, takesBetweenSteps: {}, signsInElsewhere: {}, efforts: [{}] }},\n",
             c.id,
             literal(c.id),
             literal(c.word),
@@ -408,6 +410,7 @@ fn generate_harness() -> String {
             c.edits,
             c.takes_between_steps,
             c.signs_in_elsewhere,
+            efforts.join(", "),
         ));
     }
     out.push_str("};\n");

@@ -851,6 +851,7 @@ mod tests {
                 usage_cap: None,
                 disabled: false,
                 chrome_profile: None,
+                effort: None,
             }],
             ..Config::default()
         };

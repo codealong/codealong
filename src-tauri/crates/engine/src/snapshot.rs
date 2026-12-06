@@ -1385,6 +1385,7 @@ mod tests {
                 usage_cap: None,
                 disabled: false,
                 chrome_profile: None,
+                effort: None,
             }],
             ..config::Config::default()
         };
@@ -1452,6 +1453,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         });
         crate::os::as_if(crate::os::Os::MacOs, || config::write(&cfg)).unwrap();
 

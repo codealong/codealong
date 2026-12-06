@@ -4347,7 +4347,7 @@ mod tests {
         use crate::model::{Meter, Severity, Usage};
         let home = fixtures::scratch("review-own-model");
         std::fs::write(home.join("settings.json"), r#"{"model": "opus"}"#).unwrap();
-        let account = |name: &str, harness: &str, home: String| AccountCfg { name: name.into(), harness: harness.into(), home, command: Some(harness.into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = |name: &str, harness: &str, home: String| AccountCfg { name: name.into(), harness: harness.into(), home, command: Some(harness.into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
         let mut cfg = Config { accounts: vec![account("codex", "codex", "/Users/me/.codex".into()), account("claude", "claude", home.to_string_lossy().into_owned())], ..Config::default() };
         cfg.routing.groups = vec![RoutingGroupCfg { name: "reviewers".into(), strategy: RoutingStrategy::Fallback, members: vec![member("codex"), member("claude")], ..RoutingGroupCfg::default() }];
@@ -4363,7 +4363,7 @@ mod tests {
     #[test]
     fn a_review_after_an_error_starts_on_another_account_where_one_can() {
         use crate::config::{GroupMemberCfg, RoutingGroupCfg, RoutingStrategy};
-        let account = |name: &str, harness: &str| AccountCfg { name: name.into(), harness: harness.into(), home: format!("/Users/me/.{name}"), command: Some(harness.into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let account = |name: &str, harness: &str| AccountCfg { name: name.into(), harness: harness.into(), home: format!("/Users/me/.{name}"), command: Some(harness.into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
         let mut cfg = Config { accounts: vec![account("claude", "claude"), account("codex", "codex")], ..Config::default() };
         cfg.routing.groups = vec![RoutingGroupCfg { name: "reviewers".into(), strategy: RoutingStrategy::Fallback, members: vec![member("claude"), member("codex")], ..RoutingGroupCfg::default() }];
@@ -5729,7 +5729,7 @@ mod tests {
             diff_hash: None,
         };
         let mut store = Store::default();
-        let accounts = vec![AccountCfg { name: "kestrel".into(), harness: "codex".into(), home: "/Users/me/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }];
+        let accounts = vec![AccountCfg { name: "kestrel".into(), harness: "codex".into(), home: "/Users/me/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }];
         // Two failures aren't a streak yet.
         store.prs.insert("o/r#1".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:a"), None, "reviewers", Some("Its session is gone."), NOW - 3_600_000)], origin: None });
         store.prs.insert("o/r#2".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:b"), None, "reviewers", Some("Its session is gone."), NOW - 2_400_000)], origin: None });
@@ -5880,6 +5880,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         };
         let cfg = ReviewsCfg { auto: true, account: "cursor".into(), ..ReviewsCfg::default() };
         let b = board(vec![pr(7, HEAD)], vec![]);

@@ -52,7 +52,13 @@ usage_cap?: number | null,
  * a Claude artifact) opens there, wherever its link is clicked (`engine::open_link`). None
  * opens them in the default browser.
  */
-chrome_profile?: string | null, };
+chrome_profile?: string | null, 
+/**
+ * Default effort level for sessions started on this account, overriding
+ * `[harnesses.<harness>] effort` and the harness's own config. None inherits the harness
+ * default, else the harness's own.
+ */
+effort?: string | null, };
 
 export type AccountInfo = { name: string, harness: Harness, home: string, command: string | null, 
 /**
@@ -78,6 +84,20 @@ disabled?: boolean,
  * make open in.
  */
 chrome_profile?: string | null, 
+/**
+ * config.toml's `effort`, named as there: per-account default effort override.
+ */
+effort?: string | null, 
+/**
+ * The effort level the harness's own config file sets (`settings.json`'s `effortLevel`,
+ * `config.toml`'s `model_reasoning_effort`), when read.
+ */
+nativeEffort?: string | null, 
+/**
+ * The harness's native settings file or folder (`Adapter::settings_path`), shown as a tilde
+ * path in Settings › Accounts.
+ */
+settingsPath?: string | null, 
 /**
  * Whether Chrome browser automation is configured and ready for this account, or how to set
  * it up; `None` for harnesses without Chrome browser-control integration.
@@ -1689,7 +1709,12 @@ onPath: boolean, };
 
 export type CommitText = { title: string, body: string, };
 
-export type Config = { scan: Array<string>, apps: AppsCfg, appearance: AppearanceCfg, shortcuts: ShortcutsCfg, accounts: Array<AccountCfg>, projects: Array<ProjectCfg>, decisions: DecisionsCfg, emblems: EmblemsCfg, search: SearchCfg, devices: DevicesCfg, updates: UpdatesCfg, limits: LimitsCfg, routing: RoutingCfg, sessions: SessionsCfg, reviews: ReviewsCfg, pull_requests: PullRequestsCfg, 
+export type Config = { scan: Array<string>, apps: AppsCfg, appearance: AppearanceCfg, shortcuts: ShortcutsCfg, accounts: Array<AccountCfg>, 
+/**
+ * Per-harness defaults (`[harnesses.<harness>]`), inherited by accounts of that harness
+ * unless an account overrides them.
+ */
+harnesses?: { [key in string]: HarnessCfg }, projects: Array<ProjectCfg>, decisions: DecisionsCfg, emblems: EmblemsCfg, search: SearchCfg, devices: DevicesCfg, updates: UpdatesCfg, limits: LimitsCfg, routing: RoutingCfg, sessions: SessionsCfg, reviews: ReviewsCfg, pull_requests: PullRequestsCfg, 
 /**
  * Your settings for particular repos, `[repos."github.com/owner/name"]`, by repo.
  */
@@ -2737,6 +2762,12 @@ effort?: string, };
 export type Habit = { new: number, of: number, };
 
 export type Harness = "claude" | "codex" | "opencode" | "antigravity" | "cursor" | "aside";
+
+export type HarnessCfg = { 
+/**
+ * Default effort level for sessions started on accounts of this harness.
+ */
+effort?: string | null, };
 
 export type HarnessSchedule = { 
 /**
@@ -6505,6 +6536,17 @@ unavailable: string | null,
  * The model a session starts on without `--model`: the account's settings.json `model`.
  */
 defaultModel: string | null, 
+/**
+ * The effort level a start without `--effort` resolves to: the account's own `effort`,
+ * else `[harnesses.<harness>] effort`, else the harness's own config (`settings.json`'s
+ * `effortLevel`, `config.toml`'s `model_reasoning_effort`). Missing from Macs before 2026-12-06.
+ */
+defaultEffort?: string | null, 
+/**
+ * Where `default_effort` comes from: `"account"` (`[[accounts]] effort`), `"harness"`
+ * (`[harnesses.<harness>] effort`), or `"native"` (the harness's own config file).
+ */
+defaultEffortFrom?: string | null, 
 /**
  * Kept for peers of older builds that read `preferred` on `StartAccount`.
  */

@@ -40,6 +40,24 @@ pub fn open_config(b: &Board) -> Result<()> {
     editors::open(&your_editor(b).id, &config::config_path())
 }
 
+/// Opens an account's harness settings file (or its config folder when the file hasn't been
+/// created yet) in your editor.
+pub fn open_account_settings(b: &Board, account: &str) -> Result<()> {
+    let cfg = config::current()?;
+    let acct = cfg.accounts.iter().find(|a| a.name == account).ok_or_else(|| anyhow!("There's no account named {account}."))?;
+    let target = crate::harness::of(acct)
+        .and_then(|h| h.settings_path(acct))
+        .ok_or_else(|| anyhow!("{account} has no settings file Codealong knows."))?;
+    let open_path = if target.exists() {
+        target
+    } else if let Some(parent) = target.parent().filter(|p| p.is_dir()) {
+        parent.to_path_buf()
+    } else {
+        bail!("{} isn't there yet.", tilde(&target));
+    };
+    editors::open(&your_editor(b).id, &open_path)
+}
+
 /// Opens repo `slug`'s team file as its main checkout here has it, in your editor.
 pub fn open_team_file(b: &Board, slug: &str) -> Result<()> {
     let lanes = b.lanes.iter().filter(|l| l.device.is_none() && l.repo_slug.as_deref() == Some(slug));
@@ -343,7 +361,7 @@ mod tests {
         use super::*;
         let stopped = crate::model::Session { live: false, resume_command: Some("claude --resume stopped".into()), ..crate::fixtures::session("stopped") };
         let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![stopped])], ..Board::default() };
-        let off = config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: true, chrome_profile: None };
+        let off = config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: true, chrome_profile: None, effort: None };
         let cfg = config::Config { accounts: vec![off], ..config::Config::default() };
         let e = open_with(&board, None, &cfg, "/r", "s|stopped|resume").unwrap_err().to_string();
         assert_eq!(e, "claude is turned off in Settings › Accounts.");
@@ -367,7 +385,7 @@ mod tests {
         assert_eq!(opened.as_deref(), Some("claude:claude:arch-1"));
 
         // Resume resolves the archived session's account via `harness::find_with` (not failing "That session is gone.").
-        let off = config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: true, chrome_profile: None };
+        let off = config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: true, chrome_profile: None, effort: None };
         let cfg = config::Config { accounts: vec![off], ..config::Config::default() };
         let err = open_with(&board, Some(&archived), &cfg, "/r", "s|claude:claude:arch-1|resume").unwrap_err().to_string();
         assert_eq!(err, "claude is turned off in Settings › Accounts.");
@@ -382,7 +400,7 @@ mod tests {
         let made = |at: i64| crate::model::Artifact { url: "https://claude.ai/artifact/Pq7".into(), title: "Roles".into(), note: None, at };
         let on = |key: &str, account: &str, at: i64| crate::model::Session { account: account.into(), artifacts: vec![made(at)], ..crate::fixtures::session(key) };
         let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![on("claude:claude:a", "claude", 20), on("claude:claude2:b", "claude2", 10)])], ..Board::default() };
-        let account = |name: &str, profile: Option<&str>| config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: profile.map(String::from) };
+        let account = |name: &str, profile: Option<&str>| config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: profile.map(String::from), effort: None };
         let says = |accounts: &[config::AccountCfg], url: &str| match link_opens(&board, accounts, url) {
             LinkOpens::Preview(lane) => format!("preview {}", lane.id),
             LinkOpens::Account { account, profile } => format!("{account} in {profile}"),
@@ -512,6 +530,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         });
 
         let ok = |_: &crate::launch::stage::Sent| Ok(String::new());
@@ -570,6 +589,7 @@ mod tests {
             usage_cap: None,
             disabled: false,
             chrome_profile: None,
+            effort: None,
         });
 
         // 1. Passing stale `lane_a` for an archived session owned by `lane_b` opens in `lane_b`
@@ -672,6 +692,7 @@ mod tests {
             usage_cap: None,
             disabled: true,
             chrome_profile: None,
+            effort: None,
         });
         // Write config inside `os::as_if(Os::MacOs, ...)` so `config::config_path()` resolves to
         // the same macOS path on Linux/Windows CI runners as inside `engine.open(...)`.
