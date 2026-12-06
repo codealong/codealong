@@ -124,7 +124,7 @@ pub struct FeedMsg {
 /// `SessionInsight::snooze_for`; 36: `FeedMsg::archived_counts` and `FeedMsg::archived_on_demand`;
 /// 37: `Session::returned_queued`; 38: `FeedMsg::archived_rev`; 39: `Session::held_messages`; 41:
 /// `Session::bot`; 42: `Session::held_stamp`; 43: `Session::reading`; 44: `QueuedMessage::said`
-/// and whose it is; 46: `QueuedMessage::glance`.
+/// and whose it is; 46: `QueuedMessage::own`.
 pub const READS: u32 = 46;
 
 /// What this device knows of a linked device's board, kept up to date by its feeds, and kept on disk

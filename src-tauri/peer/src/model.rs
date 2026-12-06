@@ -1115,18 +1115,29 @@ pub struct QueuedMessage {
     /// Sent as an FYI, as `api::Item::fyi`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fyi: bool,
-    /// One of Codealong's own messages (a PR's news, a helper's): what its card says in a line,
-    /// as `api::Item::glance` does once it goes in, with `said` its text past the line it starts
-    /// with. A window shows it as Codealong's card, not as yours. None for anything else, and from
-    /// Macs before 2026-12-05.
+    /// One of Codealong's own messages (a PR's news, a helper's): what its card says, and what it
+    /// says past the line it starts with, which a window shows as Codealong's card, not as yours.
+    /// Apart from `said`, which a Mac before 2026-12-05 reads as another session's. None for
+    /// anything else, one listed by its first line alone (Aside's), and from Macs before then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub glance: Option<crate::glance::Glance>,
+    pub own: Option<OwnMessage>,
+}
+
+/// One of Codealong's own messages a session holds (`QueuedMessage::own`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct OwnMessage {
+    /// What its card says in a line, as `api::Item::glance` does once it goes in.
+    pub glance: crate::glance::Glance,
+    /// Its text past the line it starts with.
+    pub said: String,
 }
 
 impl QueuedMessage {
     /// One its harness holds, saying only what it says.
     pub fn new(id: impl Into<String>, at: i64, text: impl Into<String>) -> QueuedMessage {
-        QueuedMessage { id: id.into(), at, text: text.into(), said: None, from: None, from_key: None, from_side: None, fyi: false, glance: None }
+        QueuedMessage { id: id.into(), at, text: text.into(), said: None, from: None, from_key: None, from_side: None, fyi: false, own: None }
     }
 }
 
