@@ -8,7 +8,7 @@ use anyhow::{anyhow, Context, Result};
 use crate::util::expand;
 
 use super::{
-    check_accounts, check_accounts_with, check_projects, check_with, config_path, default_decider, default_glass,
+    check_accounts, check_accounts_with, check_harnesses_with, check_projects, check_with, config_path, default_decider, default_glass,
     default_listen, default_show_keys, default_talk, default_talk_orchestrator, from_text, parse_with,
     project_with_folder, rank_word, repo_key, reviews::default_own_max_rounds, update, update_at,
     AccountCfg, AgentMove, AsideCfg, BrowserCfg, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg,
@@ -48,6 +48,37 @@ pub fn save_accounts(accounts: &[AccountCfg]) -> Result<()> {
 pub fn save_accounts_with(accounts: &[AccountCfg], efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> Result<()> {
     check_accounts_with(accounts, efforts_of).map_err(anyhow::Error::msg)?;
     update(|text| Ok((with_accounts(text, accounts)?, ())))
+}
+
+/// Sets or clears `[harnesses.<harness>] effort` in config.toml under the file lock, leaving
+/// `[[accounts]]` and every other table and comment untouched.
+pub fn save_harness_effort_with(harness: &str, effort: Option<&str>, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> Result<()> {
+    update(|text| Ok((with_harness_effort(text, harness, effort, &efforts_of)?, ())))
+}
+
+/// `text` with `[harnesses.<harness>] effort` set or cleared, validated against `efforts_of`,
+/// leaving `[[accounts]]` and the rest of the file untouched.
+pub fn with_harness_effort(text: &str, harness: &str, effort: Option<&str>, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> Result<String> {
+    let mut cfg = from_text(text).map_err(|e| anyhow!("config.toml has an error; fix it before saving default effort: {}", e.to_string().trim()))?;
+    let key = harness.trim().to_string();
+    let val = effort.map(str::trim).filter(|e| !e.is_empty()).map(str::to_string);
+    match val {
+        Some(e) => {
+            cfg.harnesses.entry(key).or_default().effort = Some(e);
+        }
+        None => {
+            if let Some(h) = cfg.harnesses.get_mut(&key) {
+                h.effort = None;
+                if h.is_empty() {
+                    cfg.harnesses.remove(&key);
+                }
+            }
+        }
+    }
+    check_harnesses_with(&cfg.harnesses, efforts_of).map_err(anyhow::Error::msg)?;
+    let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml has an error; fix it before saving default effort")?;
+    set_harnesses(&mut doc, &cfg.harnesses);
+    Ok(doc.to_string())
 }
 
 /// Sets `start` on the named accounts in config.toml and keeps everything else as written: a
@@ -1051,8 +1082,9 @@ const HARNESSES_COMMENT: &str = "# Per-harness defaults (`[harnesses.claude]`, `
 
 /// Sets the `[harnesses.<harness>]` tables to `harnesses`, value by value, so a comment beside
 /// one stays: what a table no longer sets is taken out, and a table left empty with it.
+/// Handles both standard tables (`[harnesses.codex]`) and inline tables (`codex = { effort = … }`).
 fn set_harnesses(doc: &mut toml_edit::DocumentMut, harnesses: &BTreeMap<String, HarnessCfg>) {
-    use toml_edit::{Item, Table, Value};
+    use toml_edit::{InlineTable, Item, Table, Value};
     let had = doc.get("harnesses").is_some_and(Item::is_table_like);
     if let Some(t) = doc.get_mut("harnesses").and_then(Item::as_table_like_mut) {
         let gone: Vec<String> = t.iter().map(|(k, _)| k.to_string()).filter(|k| !harnesses.get(k).is_some_and(|h| !h.is_empty())).collect();
@@ -1073,16 +1105,26 @@ fn set_harnesses(doc: &mut toml_edit::DocumentMut, harnesses: &BTreeMap<String, 
     }
     let mut comment = (!had).then_some(HARNESSES_COMMENT);
     for (key, h) in entries {
-        let Some(root) = doc["harnesses"].as_table_mut() else { return };
+        let is_inline_root = doc["harnesses"].is_inline_table();
+        let Some(root) = doc["harnesses"].as_table_like_mut() else { return };
         if !root.get(key).is_some_and(Item::is_table_like) {
-            let mut t = Table::new();
-            let prefix = comment.take().map_or_else(|| "\n".into(), |c| format!("\n{c}"));
-            t.decor_mut().set_prefix(prefix);
-            root.insert(key, Item::Table(t));
+            if is_inline_root {
+                root.insert(key, Item::Value(Value::InlineTable(InlineTable::new())));
+            } else {
+                let mut t = Table::new();
+                let prefix = comment.take().map_or_else(|| "\n".into(), |c| format!("\n{c}"));
+                t.decor_mut().set_prefix(prefix);
+                root.insert(key, Item::Table(t));
+            }
         }
-        let Some(table) = root[key.as_str()].as_table_mut() else { continue };
+        let Some(table) = root.get_mut(key).and_then(Item::as_table_like_mut) else { continue };
         match h.effort.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
-            Some(e) => set_value(&mut table["effort"], Value::from(e)),
+            Some(e) => match table.get_mut("effort") {
+                Some(slot) => set_value(slot, Value::from(e)),
+                None => {
+                    table.insert("effort", Item::Value(Value::from(e)));
+                }
+            },
             None => {
                 table.remove("effort");
             }

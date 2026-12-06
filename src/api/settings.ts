@@ -46,6 +46,12 @@ export async function saveAccounts(accounts: AccountCfg[]): Promise<void> {
   await serverCall('save_accounts', { accounts });
 }
 
+/** Sets or clears `[harnesses.<harness>] effort` in config.toml without rewriting `[[accounts]]`. */
+export async function setHarnessEffort(harness: string, effort: string | null): Promise<void> {
+  if (!inTauri) throw new Error('Saving default effort needs the app.');
+  await serverCall('set_harness_effort', { harness, effort });
+}
+
 /** Puts the accounts in config.toml in this order, the usage bar's: those not named keep their
  *  places (config.rs `with_account_order`). */
 export async function orderAccounts(accounts: string[]): Promise<void> {

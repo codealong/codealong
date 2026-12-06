@@ -1459,6 +1459,28 @@ mod tests {
         assert!(check_harnesses_with(&bad.harnesses, efforts_of).unwrap_err().contains("effort is empty"));
         bad.harnesses = BTreeMap::from([("claude".into(), HarnessCfg { effort: Some("high".into()) })]);
         assert!(check_harnesses_with(&bad.harnesses, efforts_of).is_ok());
+
+        // Targeted `with_harness_effort` preserves unrelated account edits and inline comments.
+        let with_comment = "[[accounts]]\nname = \"claude\" # primary account\nharness = \"claude\"\nhome = \"~/.claude\"\neffort = \"max\" # keep this override\n";
+        let updated = with_harness_effort(with_comment, "claude", Some("high"), efforts_of).unwrap();
+        assert!(updated.contains("# primary account"), "{updated}");
+        assert!(updated.contains("# keep this override"), "{updated}");
+        let reparsed: Config = toml::from_str(&updated).unwrap();
+        assert_eq!(reparsed.harnesses.get("claude").and_then(|h| h.effort.as_deref()), Some("high"));
+        assert_eq!(reparsed.accounts[0].effort.as_deref(), Some("max"));
+
+        // Inline TOML table representations for `[harnesses]` update cleanly and reparse.
+        let inline_sub = "[harnesses]\ncodex = { effort = \"low\" }\n";
+        let codex_efforts = |a: &AccountCfg| match a.harness.as_str() {
+            "codex" => &[("low", "Low"), ("high", "High")][..],
+            _ => &[],
+        };
+        let inline_sub_out = with_harness_effort(inline_sub, "codex", Some("high"), codex_efforts).unwrap();
+        assert_eq!(toml::from_str::<Config>(&inline_sub_out).unwrap().harnesses["codex"].effort.as_deref(), Some("high"), "{inline_sub_out}");
+
+        let inline_root = "harnesses = { codex = { effort = \"low\" } }\n";
+        let inline_root_out = with_harness_effort(inline_root, "codex", Some("high"), codex_efforts).unwrap();
+        assert_eq!(toml::from_str::<Config>(&inline_root_out).unwrap().harnesses["codex"].effort.as_deref(), Some("high"), "{inline_root_out}");
     }
 
     #[test]

@@ -11,13 +11,13 @@
 
 import { useEffect, useState } from 'react';
 import { installCliTask } from '../agentTasks';
-import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, foundAccounts, getAccounts, installAgents, openAccountSettings, openUrl, saveAccounts, setupChrome, signIn, stopTraining } from '../api';
+import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, foundAccounts, getAccounts, installAgents, openAccountSettings, openUrl, saveAccounts, setHarnessEffort, setupChrome, signIn, stopTraining } from '../api';
 import { accountMacs } from '../deviceAccounts';
 import { agoPhrase } from '../format';
 import { ACCOUNT_HARNESSES, EFFORT_HARNESSES, HARNESS_EFFORTS, HARNESS_WORD } from '../harness';
 import { effortDefaultLabel, effortLabel } from '../start';
 import { afterStop, flagged, readNote, trainingOf, trainingTag } from '../training';
-import type { AccountCfg, AccountInfo, ChromeProfile, ChromeSetupKind, ChromeStatus, Config, FoundAccount, Harness, HarnessCfg, Mcp, StartPlace, Training, Usage } from '../types';
+import type { AccountCfg, AccountInfo, ChromeProfile, ChromeSetupKind, ChromeStatus, Config, FoundAccount, Harness, Mcp, StartPlace, Training, Usage } from '../types';
 import { useDevices } from '../useDevices';
 import { AccountOnMacs, OnOtherMacs } from './AccountDevices';
 import { browserWord, ChromeProfileSelect, findChromeProfile, parseBrowserWanted } from './PreviewBits';
@@ -413,20 +413,33 @@ export function accountEffortWords(a: Pick<AccountInfo, 'harness' | 'effort' | '
   return 'Account’s own';
 }
 
-/** Per-harness default effort card at the top of Settings › Accounts (`[harnesses.<h>] effort`). */
-function HarnessEffortCard({ cfg, disabled, onSave }: { cfg: Config | null; disabled: boolean; onSave?: (next: Config) => Promise<boolean> }) {
-  if (!cfg || !onSave || EFFORT_HARNESSES.length === 0) return null;
-  const setEffort = (harness: Harness, effort: string | null) => {
-    const next: Record<string, HarnessCfg> = { ...(cfg.harnesses ?? {}) };
-    if (effort) {
-      next[harness] = { ...next[harness], effort };
-    } else {
-      const rest = { ...next[harness] };
-      delete rest.effort;
-      if (Object.keys(rest).length === 0) delete next[harness];
-      else next[harness] = rest;
+/** Per-harness default effort card at the top of Settings › Accounts (`[harnesses.<h>] effort`).
+ *  Updates only `[harnesses.<h>]` via `set_harness_effort` so unrelated `[[accounts]]` entries and
+ *  comments in config.toml are never rewritten. */
+function HarnessEffortCard({
+  cfg,
+  disabled,
+  onChanged,
+  onError,
+}: {
+  cfg: Config | null;
+  disabled: boolean;
+  onChanged: () => void;
+  onError: (msg: string | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  if (!cfg || EFFORT_HARNESSES.length === 0) return null;
+  const pick = async (harness: Harness, effort: string | null) => {
+    setBusy(true);
+    onError(null);
+    try {
+      await setHarnessEffort(harness, effort);
+      onChanged();
+    } catch (e) {
+      onError(String(e));
+    } finally {
+      setBusy(false);
     }
-    void onSave({ ...cfg, harnesses: next });
   };
   return (
     <div className="ca-ucard ca-acct ca-effort-card">
@@ -434,7 +447,7 @@ function HarnessEffortCard({ cfg, disabled, onSave }: { cfg: Config | null; disa
         <span className="ca-ucard-name">Default effort</span>
       </div>
       <p className="ca-effort-intro">Used when starting a session from Codealong unless you pick another level or set an override on an account below.</p>
-      <fieldset className="ca-effort-rows" disabled={disabled}>
+      <fieldset className="ca-effort-rows" disabled={disabled || busy}>
         {EFFORT_HARNESSES.map((h) => {
           const current = cfg.harnesses?.[h]?.effort?.trim() || null;
           const options = [{ id: null as string | null, label: 'Account’s own' }, ...HARNESS_EFFORTS[h].map((e) => ({ id: e.id as string | null, label: e.label }))];
@@ -443,7 +456,7 @@ function HarnessEffortCard({ cfg, disabled, onSave }: { cfg: Config | null; disa
               <span className="ca-effort-harness" id={`ca-effort-h-${h}`}>
                 {HARNESS_WORD[h]}
               </span>
-              <Seg labelledBy={`ca-effort-h-${h}`} options={options} value={current} onPick={(e) => setEffort(h, e)} />
+              <Seg labelledBy={`ca-effort-h-${h}`} options={options} value={current} onPick={(e) => void pick(h, e)} />
             </div>
           );
         })}
@@ -528,13 +541,12 @@ interface AccountsSectionProps {
   editor?: string;
   cfg?: Config | null;
   cfgDisabled?: boolean;
-  onSaveConfig?: (next: Config) => Promise<boolean>;
   now: number;
   /** Something was saved: the settings behind the other sections changed too. */
   onSaved: () => void;
 }
 
-export function AccountsSection({ focus, usage, training, mcp, terminal, editor = 'your editor', cfg = null, cfgDisabled = false, onSaveConfig, now, onSaved }: AccountsSectionProps) {
+export function AccountsSection({ focus, usage, training, mcp, terminal, editor = 'your editor', cfg = null, cfgDisabled = false, now, onSaved }: AccountsSectionProps) {
   const [accounts, setAccounts] = useState<AccountInfo[] | null>(null);
   const [found, setFound] = useState<FoundAccount[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -875,7 +887,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, editor 
         <p>Each subscription has its own config folder. Codealong reads sessions and usage from every folder listed here.</p>
       </div>
       <div className="ca-settings-cards">
-      <HarnessEffortCard cfg={cfg} disabled={cfgDisabled} onSave={onSaveConfig} />
+      <HarnessEffortCard cfg={cfg} disabled={cfgDisabled} onChanged={onSaved} onError={setError} />
       {accounts === null && !error && <p className="ca-empty">Reading accounts…</p>}
       {(accounts ?? []).map((a) => {
         if (draft?.original === a.name) return <div key={a.name}>{form}</div>;

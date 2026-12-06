@@ -123,6 +123,7 @@ export interface ServerCommands {
   session_way: { args: { key: string }; result: Way | null };
   set_decision_key: { args: { provider: string; key: string }; result: void };
   set_device_color: { args: { key: string; color?: string | null }; result: void };
+  set_harness_effort: { args: { harness: string; effort?: string | null }; result: void };
   set_pinned: { args: { keys: Array<string> }; result: void };
   set_pinned_prs: { args: { keys: Array<string> }; result: void };
   set_pinned_worktrees: { args: { ids: Array<string> }; result: void };
