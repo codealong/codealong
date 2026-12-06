@@ -3,11 +3,14 @@
 use super::*;
 
 /// A page of the conversation, from its own record (transcript.rs): the newest without
-/// `before`, else what came before it.
+/// `before`, else what came before it. Read back past a copy's start, the sessions it was copied
+/// from are held to the asker's boundary groups as the session is (`boundary_may`).
 pub(super) fn page(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Page = c.read()?;
     let (board, archived) = engine.snapshot();
-    to_value(transcript::page_with(&board, &archived, &*cfg()?, c.session()?, p.before, 60).map_err(words)?)
+    let cfg = cfg()?;
+    let may_read = |key: &str| boundary_may_read_in(&cfg, &board, &archived, c.from, key);
+    to_value(transcript::page_with(&board, &archived, &cfg, c.session()?, p.before, 60, may_read).map_err(words)?)
 }
 
 /// What it said and did after `after`, as it goes on.

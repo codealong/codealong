@@ -370,7 +370,7 @@ pub(super) fn idle_since(home: &Path, s: &crate::model::Session) -> Option<i64> 
 const HEAD_SCAN: u64 = 256 * 1024;
 
 /// Where a copy's transcript starts, when it holds only part of its original's conversation
-/// (`Adapter::copy_starts`). Claude Code writes a copy (`--fork-session`, a background job
+/// (`Copies::copy_starts`). Claude Code writes a copy (`--fork-session`, a background job
 /// resumed after the service retired it, a move to another account) from the conversation's
 /// last compaction on, so the copy of one its original had compacted starts with that
 /// compaction's boundary: the original's own line, its uuid and all, ahead of every other line

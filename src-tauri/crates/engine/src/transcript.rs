@@ -31,7 +31,7 @@ use serde_json::Value;
 use crate::attachments;
 use crate::config::{AccountCfg, Config};
 use crate::harness::{adapter, find, find_with, Ctx};
-use crate::model::{Board, OriginHow, Session};
+use crate::model::{Board, OriginHow, Session, SessionOrigin};
 use crate::util::{parse_rfc3339_ms, truncate, whole_end};
 
 /// What a tool's input and output keep: enough to read, not a build log.
@@ -237,8 +237,8 @@ pub fn page(board: &Board, cfg: &Config, key: &str, before: Option<u64>, limit: 
 }
 
 /// Where the places in the records a copy was made from begin. A copy that holds only part of
-/// its conversation (`Adapter::copy_starts`) reads on back into the record of the session it was
-/// copied from (`Session::origin`), from where the copy took over (`Adapter::before_copy`), and
+/// its conversation (`Copies::copy_starts`) reads on back into the record of the session it was
+/// copied from (`Session::origin`), from where the copy took over (`Copies::before_copy`), and
 /// into that one's when it's a copy too. A page read `n` copies back has its places (its items'
 /// cursors, and where the next page back ends) `n * EARLIER` on from where they are in that
 /// record, so a window pages back through them all as through one record and tells them apart.
@@ -248,30 +248,61 @@ pub const EARLIER: u64 = 1 << 44;
 const MAX_BACK: u64 = (1 << 53) / EARLIER - 1;
 
 /// Like `page`, falling back to the on-demand archived session index, and reading on back past a
-/// copy's start (`EARLIER`).
-pub fn page_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
-    // An archived session may have no origin of its own: origins.json says where it came from.
-    let copied = |s: &Session| s.origin.clone().or_else(|| crate::origins::current().origin_of(&s.key)).filter(|o| o.how == OriginHow::Fork).map(|o| o.key);
-    page_back(|key| find_with(board, archived, cfg, key), copied, key, before, limit)
+/// copy's start (`EARLIER`) into the sessions it was copied from that `may_read` lets its asker
+/// read (actions.rs `boundary_may_read_in`).
+pub fn page_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, before: Option<u64>, limit: usize, may_read: impl Fn(&str) -> Result<(), String>) -> Result<Page> {
+    let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
+    let find = |k: &str| {
+        may_read(k).map_err(|why| anyhow::anyhow!(why))?;
+        match find_with(board, archived, cfg, k) {
+            Ok((s, account)) => Ok((Cow::Borrowed(s), account)),
+            // One whose conversation went on in its copy doesn't show (`/background`'s job hides
+            // the window's it left), though its record is still there.
+            Err(e) if k != key => unlisted(cfg, k).ok_or(e),
+            Err(e) => Err(e),
+        }
+    };
+    page_back(find, copied, key, before, limit)
 }
+
+/// The session `s` is a copy of. The board gives a copy moved to another account the origin of
+/// the one it was moved from (`Engine::apply_origins`), so it's listed under the session that
+/// started that, and an archived session may have none: then what origins.json keeps (`stored`)
+/// says.
+fn copy_of(s: &Session, stored: impl FnOnce(&str) -> Option<SessionOrigin>) -> Option<String> {
+    let fork = |o: &SessionOrigin| o.how == OriginHow::Fork;
+    s.origin.clone().filter(fork).or_else(|| stored(&s.key).filter(fork)).map(|o| o.key)
+}
+
+/// A session the board doesn't list, by its key, for its harness to find its record by.
+fn unlisted<'a>(cfg: &'a Config, key: &str) -> Option<(Cow<'a, Session>, Cow<'a, AccountCfg>)> {
+    let mut parts = key.splitn(3, ':');
+    let (harness, account, id) = (parts.next()?, parts.next()?, parts.next()?);
+    let s = Session::new(crate::model::Harness::from_config(harness), account, id);
+    let account = crate::harness::account_of(cfg, &s).filter(|_| s.key == key)?;
+    Some((Cow::Owned(s), account))
+}
+
+/// How `page_back` looks a session up: with its account, the board's or one made for it.
+type Found<'a> = Result<(Cow<'a, Session>, Cow<'a, AccountCfg>)>;
 
 /// A page of the conversation of the session `key` before `before`, `before / EARLIER` copies
 /// back, `find` looking a session up and `copied` naming the session one was copied from.
-pub(crate) fn page_back<'a>(find: impl Fn(&str) -> Result<(&'a Session, Cow<'a, AccountCfg>)>, copied: impl Fn(&Session) -> Option<String>, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
+fn page_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session) -> Option<String>, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
     let back = before.map_or(0, |b| b / EARLIER);
     let (mut s, mut account) = find(key)?;
     for _ in 0..back {
-        let from = copied(s).ok_or_else(|| anyhow::anyhow!("Codealong can't find the session this one was copied from any more."))?;
+        let from = copied_before(&find, &copied, &s).ok_or_else(|| anyhow::anyhow!("Codealong can't find the session this one was copied from any more."))?;
         (s, account) = find(&from)?;
     }
     let ctx = Ctx { account: &account };
-    let mut page = adapter(s.harness).conversation(&ctx, s, before.map(|b| b % EARLIER), limit)?;
+    let mut page = adapter(s.harness).conversation(&ctx, &s, before.map(|b| b % EARLIER), limit)?;
     files_from(&mut page, &s.cwd);
     let mut page = shown(page, if back == 0 { key } else { &s.key });
     page.before = match page.before {
         Some(at) => Some(back * EARLIER + at),
         // At the start of its record: on back, in the one it was copied from.
-        None if back < MAX_BACK => copy_starts_in(&find, &copied, s, &ctx).map(|at| (back + 1) * EARLIER + at),
+        None if back < MAX_BACK => copy_starts_in(&find, &copied, &s, &ctx).map(|at| (back + 1) * EARLIER + at),
         None => None,
     };
     if back > 0 {
@@ -283,17 +314,24 @@ pub(crate) fn page_back<'a>(find: impl Fn(&str) -> Result<(&'a Session, Cow<'a, 
     Ok(page)
 }
 
-/// Where what the copy `s` leaves out ends in the record of the session it was copied from: none
-/// for a session that holds its whole conversation, or whose original is gone. Nor for one that
-/// shows its original's record until it writes its own (`Session::continues`), which is read whole.
-fn copy_starts_in<'a>(find: &impl Fn(&str) -> Result<(&'a Session, Cow<'a, AccountCfg>)>, copied: &impl Fn(&Session) -> Option<String>, s: &Session, ctx: &Ctx) -> Option<u64> {
-    if s.continues.is_some() {
-        return None;
-    }
-    let from = copied(s)?;
-    let mark = adapter(s.harness).copy_starts(ctx, s)?;
-    let (from, account) = find(&from).ok()?;
-    adapter(from.harness).before_copy(&Ctx { account: &account }, from, &mark).filter(|&at| at > 0 && at < EARLIER)
+/// The session whose record comes before the one `s` shows: the one it was copied from, or, for
+/// one that shows another's record until it writes its own (`Session::continues`), the one that
+/// one was copied from.
+fn copied_before<'a>(find: &impl Fn(&str) -> Found<'a>, copied: &impl Fn(&Session) -> Option<String>, s: &Session) -> Option<String> {
+    let Some(id) = &s.continues else { return copied(s) };
+    // Its origin names the one it continues, on whichever account that's on (claude/reader.rs
+    // `records_in`).
+    let shows = s.origin.as_ref().map(|o| o.key.clone()).filter(|k| k.ends_with(&format!(":{id}"))).unwrap_or_else(|| Session::key_for(s.harness, &s.account, id));
+    copied(&find(&shows).ok()?.0)
+}
+
+/// Where what the record `s` shows leaves out ends in the record of the session it was copied
+/// from: none for a record that holds its whole conversation, or whose original is gone or not
+/// for its asker to read.
+fn copy_starts_in<'a>(find: &impl Fn(&str) -> Found<'a>, copied: &impl Fn(&Session) -> Option<String>, s: &Session, ctx: &Ctx) -> Option<u64> {
+    let mark = adapter(s.harness).copies()?.copy_starts(ctx, s)?;
+    let (from, account) = find(&copied_before(find, copied, s)?).ok()?;
+    adapter(from.harness).copies()?.before_copy(&Ctx { account: &account }, &from, &mark).filter(|&at| at > 0 && at < EARLIER)
 }
 
 /// What came after `after`, oldest first, falling back to the on-demand archived session index.
@@ -1077,6 +1115,23 @@ mod tests {
         let long = format!("{}\nthe end", "x\n".repeat(OUTPUT_MAX));
         let clipped = clip_output(&long);
         assert!(clipped.starts_with('…') && clipped.ends_with("the end") && clipped.chars().count() <= OUTPUT_MAX + 2);
+    }
+
+    /// A copy moved to another account is listed under the session that started the one it was
+    /// moved from, and still reads on back into that one, as origins.json has it.
+    #[test]
+    fn a_copy_reads_back_into_what_it_was_copied_from_whatever_its_listed_under() {
+        use crate::model::Harness;
+        let origin = |key: &str, how| Some(SessionOrigin { key: key.into(), how });
+        let stored = |k: &str| (k == "claude:kestrel:copy").then(|| SessionOrigin { key: "claude:atlas:job".into(), how: OriginHow::Fork });
+        let moved = Session { origin: origin("claude:atlas:boss", OriginHow::Started), ..Session::new(Harness::Claude, "kestrel", "copy") };
+        assert_eq!(copy_of(&moved, stored).as_deref(), Some("claude:atlas:job"));
+        assert_eq!(copy_of(&Session { origin: None, ..moved.clone() }, stored).as_deref(), Some("claude:atlas:job"), "archived without one");
+        // A fork the board has goes first, and a session started by another is no copy of it.
+        let forked = Session { origin: origin("claude:atlas:other", OriginHow::Fork), ..moved.clone() };
+        assert_eq!(copy_of(&forked, stored).as_deref(), Some("claude:atlas:other"));
+        let started = |_: &str| origin("claude:atlas:boss", OriginHow::Started);
+        assert_eq!(copy_of(&Session::new(Harness::Claude, "atlas", "child"), started), None);
     }
 
     /// `WirePage` (returned by `calls::session_page` and `calls::session_newer`) preserves every
