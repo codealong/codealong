@@ -121,9 +121,9 @@ const ICON: Record<GlanceAbout, string> = { pr: 'pr', helper: 'robot', schedule:
 
 /** What Codealong sent by itself: what it comes to in a line, where the engine said (glance.rs),
  *  which opens to the whole; one an older engine sent, without that line, by its first lines. */
-export function CodealongCard({ item, at, glance: g, now, children }: { item: TranscriptItem; at: number; glance?: Glance; now: number; children: ReactNode }) {
+export function CodealongCard({ item, at, glance: g, now, side, children }: { item: TranscriptItem; at: number; glance?: Glance; now: number; side?: ReactNode; children: ReactNode }) {
   return (
-    <MessageCard item={item} at={at} now={now} icon={g ? (ICON[g.about] ?? ICON.other) : ICON.other} says="Codealong sent this by itself" title={g ? <GlanceLine glance={g} /> : 'Codealong'} closed={g ? 'line' : 'start'}>
+    <MessageCard item={item} at={at} now={now} icon={g ? (ICON[g.about] ?? ICON.other) : ICON.other} says="Codealong sent this by itself" title={g ? <GlanceLine glance={g} /> : 'Codealong'} closed={g ? 'line' : 'start'} side={side}>
       {children}
     </MessageCard>
   );

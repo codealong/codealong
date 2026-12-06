@@ -94,7 +94,7 @@ import { Told } from './Listening';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { useToolDisplay } from '../toolDisplay';
 import { foldTurns, hasAnswers, itemKey as keyOf, rowsOf, type ThreadRow } from '../turnFolds';
-import { flash, heldFromAgent, NotYetSaid, queuedKey, queuedState, questionsLine, Said, ToolLine, ToolRun, TurnFoldView, uneditable, Unsaid, Writing, YourPrompt, type CallState } from './ThreadRows';
+import { flash, HeldCard, heldItem, NotYetSaid, queuedKey, queuedState, questionsLine, Said, ToolLine, ToolRun, TurnFoldView, uneditable, Unsaid, Writing, YourPrompt, type CallState } from './ThreadRows';
 
 export { questionsLine, rowsOf, YourPrompt };
 
@@ -1016,18 +1016,19 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
                     <span>{unheld.why}</span>
                   </div>
                 );
-                // Another session's shows as it will once it goes in (MessageCard.tsx), saying it's
-                // queued where it would say when; it offers Send now and Remove, but no Edit:
-                // what it says is its agent's, not yours to rewrite.
-                const agents = heldFromAgent(m);
-                if (agents)
+                // Codealong's own, or another session's, shows as it will once it goes in
+                // (MessageCard.tsx), saying it's queued where it would say when; it offers Send now
+                // and Remove, but no Edit: what it says isn't yours to rewrite.
+                const held = heldItem(m);
+                if (held)
                   return (
                     <Fragment key={queuedKey(m)}>
-                      <PeerCard
-                        item={agents}
+                      <HeldCard
+                        item={held}
                         at={m.at}
                         now={now}
                         sessionKey={s.key}
+                        onMenu={onMenu}
                         side={
                           <>
                             <span className="ca-meta" title={queuedState(queueHarness)}>
@@ -1041,9 +1042,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
                             )}
                           </>
                         }
-                      >
-                        <Said item={agents} now={0} who={peerLabel(agents)} onMenu={onMenu} />
-                      </PeerCard>
+                      />
                       {why}
                     </Fragment>
                   );

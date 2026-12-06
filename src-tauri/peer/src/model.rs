@@ -1115,12 +1115,18 @@ pub struct QueuedMessage {
     /// Sent as an FYI, as `api::Item::fyi`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fyi: bool,
+    /// One of Codealong's own messages (a PR's news, a helper's): what its card says in a line,
+    /// as `api::Item::glance` does once it goes in, with `said` its text past the line it starts
+    /// with. A window shows it as Codealong's card, not as yours. None for anything else, and from
+    /// Macs before 2026-12-05.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glance: Option<crate::glance::Glance>,
 }
 
 impl QueuedMessage {
     /// One its harness holds, saying only what it says.
     pub fn new(id: impl Into<String>, at: i64, text: impl Into<String>) -> QueuedMessage {
-        QueuedMessage { id: id.into(), at, text: text.into(), said: None, from: None, from_key: None, from_side: None, fyi: false }
+        QueuedMessage { id: id.into(), at, text: text.into(), said: None, from: None, from_key: None, from_side: None, fyi: false, glance: None }
     }
 }
 
