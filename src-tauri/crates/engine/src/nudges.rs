@@ -678,6 +678,11 @@ fn excerpt(body: &str) -> String {
 /// once, in the skill's *Messages from Codealong* and `whoami --context`.
 pub const NOT_A_MERGE: &str = "Not a go-ahead to merge.";
 
+/// What a merged or closed PR's news ends with: what someone wrote on it once it ended (alone,
+/// where the session knew of the merge) isn't work to take on, though the skill says a PR's news
+/// is the session's to take on (review of #599).
+pub const ENDED: &str = "Nothing more is wanted on it, unless you were told otherwise.";
+
 /// What a nudge that tells of `about` leaves out that a session may be waiting on: an approval,
 /// with every setting but `everything`, and a merge where it doesn't tell of one. None where it
 /// tells of both, as a watched PR's does (`about_of`). A session told what happened on its PR
@@ -809,7 +814,7 @@ fn news_filtered(pr: &PrItem, why: &Why, detail: Option<&PrDetail>, login: Optio
     let whose = if pr.mine { "your PR" } else { "PR" };
     // Where it stands would say the conflict again.
     let standing = if pr.state.is_open() && !conflicts { standing(pr) } else { "" };
-    let next = if why.ended.is_some() || !pr.state.is_open() { "" } else { NOT_A_MERGE };
+    let next = if why.ended.is_some() || !pr.state.is_open() { ENDED } else { NOT_A_MERGE };
     // A comment's further lines go under its happening, so a list in a comment doesn't read as
     // more happenings (`glance`).
     let list: Vec<String> = items.iter().map(|i| crate::glance::item(i)).collect();
@@ -1711,7 +1716,7 @@ mod tests {
         let merged = off(PrItem { state: PrState::Merged, mine: false, ..pr("o/r#1", PrState::Open, &[A]) });
         assert_eq!(
             words(&merged, &Why { ended: Some(PrState::Merged), ..Why::default() }, None, None, NudgeAbout::Everything).unwrap(),
-            "On PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- It was merged."
+            format!("On PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- It was merged.\n{ENDED}")
         );
         let failing = PrItem { checks: Checks { failed: 2, failing: vec!["lint".into(), "test".into()], ..Checks::default() }, ..pr("o/r#1", PrState::Open, &[A]) };
         let text = words(&failing, &Why { failed: vec!["lint".into(), "test".into()], ..Why::default() }, None, None, NudgeAbout::Everything).unwrap();
@@ -1821,10 +1826,10 @@ mod tests {
         assert_eq!(words(&merged, &Why { approved: true, ..since.clone() }, None, Some("me"), NudgeAbout::Everything), None);
         // Merged by someone else: the merge alone.
         let text = words(&merged, &Why { ended: Some(PrState::Merged), approved: true, ..since.clone() }, Some(&detail(vec![ken.clone()], vec![])), Some("me"), NudgeAbout::Everything).unwrap();
-        assert!(text.ends_with("\n- It was merged.") && !text.contains("approved"), "{text}");
+        assert!(text.ends_with(&format!("\n- It was merged.\n{ENDED}")) && !text.contains("approved"), "{text}");
         // An approval with words of its own is told for them.
         let said = detail(vec![ken], vec![comment("c1", "ken", "Fine, but the docs need the new flag.", UPDATED + 1, None, false)]);
-        assert!(words(&merged, &since, Some(&said), Some("me"), NudgeAbout::Everything).unwrap().ends_with("\n- ken approved it: “Fine, but the docs need the new flag.”"));
+        assert!(words(&merged, &since, Some(&said), Some("me"), NudgeAbout::Everything).unwrap().ends_with(&format!("\n- ken approved it: “Fine, but the docs need the new flag.”\n{ENDED}")));
     }
 
     /// What a nudge tells about goes as the PR's repo says: its team's file, then your table for
@@ -1880,7 +1885,7 @@ mod tests {
         let merged = off(PrItem { state: PrState::Merged, ..watched(&approved) });
         let jobs = sent(&mut nudger, &narrow(vec![merged], vec![live(A)]));
         assert_eq!((jobs[0].why.ended, jobs[0].about), (Some(PrState::Merged), NudgeAbout::Everything));
-        assert!(message(&jobs[0], None, Some("me")).unwrap().unwrap().ends_with("- It was merged."));
+        assert!(message(&jobs[0], None, Some("me")).unwrap().unwrap().ends_with(&format!("- It was merged.\n{ENDED}")));
 
         // Begun on a PR approved already: told at once, once, and not what came before.
         let mut nudger = Nudger::default();
@@ -1951,7 +1956,7 @@ mod tests {
         // Resumed to be told only what asks for work, it's told of everything once it runs.
         assert!(read(Job { about: NudgeAbout::FeedbackAndChecks, stopped: true, ..job(&failing, failed, NudgeAbout::Everything) }).ends_with(NOT_A_MERGE));
         let merged = PrItem { state: PrState::Merged, ..open };
-        assert!(read(job(&merged, Why { ended: Some(PrState::Merged), ..Why::default() }, NudgeAbout::FeedbackAndMerges)).ends_with("- It was merged."));
+        assert!(read(job(&merged, Why { ended: Some(PrState::Merged), ..Why::default() }, NudgeAbout::FeedbackAndMerges)).ends_with(&format!("- It was merged.\n{ENDED}")));
     }
 
     /// An agent's review Codealong posted from someone's account is told as their agent's when
@@ -2031,7 +2036,7 @@ mod tests {
         assert_eq!(jobs.iter().map(|j| (j.why.clone(), j.about)).collect::<Vec<_>>(), [(Why { ended: Some(PrState::Merged), ..Why::default() }, NudgeAbout::FeedbackAndMerges)]);
         assert_eq!(
             words(&merged, &Why { since: Some(UPDATED), ended: Some(PrState::Merged), ..Why::default() }, None, None, NudgeAbout::FeedbackChecksAndMerges).unwrap(),
-            "On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- It was merged.".to_string()
+            format!("On your PR #1 “Let the agent add photos” (https://github.com/o/r/pull/1):\n- It was merged.\n{ENDED}")
         );
         // Still never an approval or a close; checks only where it says so.
         let mut nudger = Nudger::default();
@@ -2300,7 +2305,8 @@ mod tests {
         assert_eq!((went, sent_msgs.len()), (Ok(()), 1));
         assert!(sent_msgs[0].contains("ana commented: “Thanks for shipping this!”"), "{}", sent_msgs[0]);
         assert!(!sent_msgs[0].contains("It was merged."), "{}", sent_msgs[0]);
-        assert!(sent_msgs[0].ends_with("“Thanks for shipping this!”"), "{}", sent_msgs[0]);
+        // Told alone, it still says the PR asks nothing more (review of #599).
+        assert!(sent_msgs[0].ends_with(&format!("“Thanks for shipping this!”\n{ENDED}")), "{}", sent_msgs[0]);
 
         // Merged by user in Codealong: never suppressed even if knows_merged would say true.
         let nudger = Mutex::new(Nudger::default());
