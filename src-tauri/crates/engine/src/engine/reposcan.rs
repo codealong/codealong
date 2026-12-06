@@ -1095,7 +1095,20 @@ mod tests {
         let scan_calls = Arc::new(AtomicUsize::new(0));
         let boards: Arc<Mutex<Vec<Board>>> = Arc::default();
         let emitted = boards.clone();
-        let (tx, rx) = channel();
+        let (tx, raw) = channel();
+        // The engine's own file watcher reports into this channel from the moment the first scan
+        // lands. On a busy Mac (a CI runner running every test at once) the system can report the
+        // `.git/worktrees` made above only then, or say it dropped events, and either asks for a
+        // scan this test doesn't count; so the engine reads its messages through a relay that
+        // leaves out what the file system says.
+        let (relay, rx) = channel();
+        std::thread::spawn(move || {
+            for m in raw {
+                if !matches!(m, Msg::Fs(_) | Msg::Dropped(_)) && relay.send(m).is_err() {
+                    break;
+                }
+            }
+        });
         let cwds = Arc::new(Mutex::new(vec![stray.to_string_lossy().into_owned()]));
         let mut engine_b = Engine::new(Box::new(move |b: &Arc<Board>| emitted.lock().unwrap().push((**b).clone())), tx.clone(), Arc::default());
         engine_b.cfg = cfg.clone();
