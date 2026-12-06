@@ -698,6 +698,7 @@ export function App() {
     prPins,
     selectedKey,
     setSelectedKey,
+    unpick: () => unpick.current(),
     visible,
     setDeviceFilter,
     setQuery,
