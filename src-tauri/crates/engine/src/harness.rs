@@ -100,17 +100,10 @@ pub trait Adapter: Sync {
         bail!("Codealong can't read {} conversations yet.", self.harness().word())
     }
 
-    /// Where the session's record starts, when it's a copy that holds only part of the
-    /// conversation of the session it was copied from (`Session::origin`): a mark that session's
-    /// adapter finds in its own record (`before_copy`), so its panel reads on back there
-    /// (transcript.rs `EARLIER`). None for a record that holds its conversation from the start.
-    fn copy_starts(&self, _ctx: &Ctx, _session: &Session) -> Option<String> {
-        None
-    }
-
-    /// Where in the session's record the conversation that a copy of it starts with begins
-    /// (`copy_starts`' `mark`): what comes before it is what the copy leaves out.
-    fn before_copy(&self, _ctx: &Ctx, _session: &Session, _mark: &str) -> Option<u64> {
+    /// What it can say of its copies of a conversation that hold only part of it, so their panel
+    /// reads on back into the record they were copied from (transcript.rs `EARLIER`). None for a
+    /// harness whose copies hold their whole conversation, or that makes none.
+    fn copies(&self) -> Option<&dyn Copies> {
         None
     }
 
@@ -1349,6 +1342,21 @@ pub trait Adapter: Sync {
     /// What reads its sessions for the board. `wake` tells the engine that something it read
     /// off the engine's thread changed what the board shows.
     fn reader(&self, wake: Wake) -> Box<dyn Reader>;
+}
+
+/// A harness's copies of a conversation that hold only part of it (Claude Code's, made at a
+/// compaction): where one starts, and where the record it was copied from has that, so a panel
+/// reads on back past the copy's start (transcript.rs `EARLIER`, `Adapter::copies`).
+pub trait Copies: Sync {
+    /// Where the record the session shows starts, when it's a copy that holds only part of the
+    /// conversation of the session it was copied from (`Session::origin`): a mark that session's
+    /// harness finds in its own record (`before_copy`). None for a record that holds its
+    /// conversation from the start.
+    fn copy_starts(&self, ctx: &Ctx, session: &Session) -> Option<String>;
+
+    /// Where in the session's record the conversation that a copy of it starts with begins
+    /// (`copy_starts`' `mark`): what comes before it is what the copy leaves out.
+    fn before_copy(&self, ctx: &Ctx, session: &Session, mark: &str) -> Option<u64>;
 }
 
 /// Tells the engine a reader has something new that no file change will say (`Adapter::reader`).

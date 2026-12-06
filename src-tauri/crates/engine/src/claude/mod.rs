@@ -123,6 +123,18 @@ impl ClaudeCode {
     }
 }
 
+/// A copy made at a compaction (`--resume --fork-session`, a retired job taken up again, a move
+/// to another account) starts with that compaction's boundary, which its original has too.
+impl crate::harness::Copies for ClaudeCode {
+    fn copy_starts(&self, ctx: &crate::harness::Ctx, s: &Session) -> Option<String> {
+        conversation::copy_starts(&record(self, ctx, s).ok()?)
+    }
+
+    fn before_copy(&self, ctx: &crate::harness::Ctx, s: &Session, mark: &str) -> Option<u64> {
+        conversation::before_copy(&record(self, ctx, s).ok()?, mark)
+    }
+}
+
 impl crate::harness::Adapter for ClaudeCode {
     fn harness(&self) -> crate::model::Harness {
         crate::model::Harness::Claude
@@ -276,12 +288,8 @@ impl crate::harness::Adapter for ClaudeCode {
         }
     }
 
-    fn copy_starts(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<String> {
-        conversation::copy_starts(&record(self, ctx, s).ok()?)
-    }
-
-    fn before_copy(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, mark: &str) -> Option<u64> {
-        conversation::before_copy(&record(self, ctx, s).ok()?, mark)
+    fn copies(&self) -> Option<&dyn crate::harness::Copies> {
+        Some(self)
     }
 
     fn routes(&self, account: &crate::config::AccountCfg, s: &crate::model::Session) -> Vec<crate::send::Route> {
@@ -1833,8 +1841,7 @@ mod tests {
     /// compaction kept, which both transcripts have, shown once.
     #[test]
     fn a_copy_from_a_compaction_reads_on_back_into_the_sessions_it_was_copied_from() {
-        use crate::transcript::{page_back, Page, EARLIER};
-        use std::borrow::Cow;
+        use crate::transcript::{page_with, Page, EARLIER};
         let home = crate::fixtures::scratch("copied-back");
         let dir = home.join("projects").join("-x");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1867,12 +1874,16 @@ mod tests {
         let at = |lines: &[String], n: usize| lines[..n].iter().map(|l| l.len() as u64 + 1).sum::<u64>();
 
         let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let cfg = crate::config::Config { accounts: vec![account], ..Default::default() };
+        let archived = crate::archived::ArchivedIndex::default();
         let from = |key: &str| Some(SessionOrigin { key: format!("claude:claude:{key}"), how: OriginHow::Fork });
         let sessions = [("o1", None), ("k1", from("o1")), ("k2", from("k1"))].map(|(id, origin)| Session { cwd: "/x".into(), origin, ..Session::new(Harness::Claude, "claude", id) });
-        let find = |key: &str| sessions.iter().find(|s| s.key == key).map(|s| (s, Cow::Borrowed(&account))).ok_or_else(|| anyhow::anyhow!("That session isn't on the board any more."));
-        let copied = |s: &Session| s.origin.as_ref().filter(|o| o.how == OriginHow::Fork).map(|o| o.key.clone());
-        let page = |before: Option<u64>| page_back(&find, &copied, "claude:claude:k2", before, 50).unwrap();
+        let board_of = |sessions: Vec<Session>| crate::model::Board { lanes: vec![crate::fixtures::lane("/x", sessions)], ..Default::default() };
+        let board = board_of(sessions.to_vec());
+        let anyone = |_: &str| Ok(());
+        let page = |before: Option<u64>| page_with(&board, &archived, &cfg, "claude:claude:k2", before, 50, anyone).unwrap();
         let said = |p: &Page| p.items.iter().map(|i| (i.kind, i.text.clone(), i.earlier)).collect::<Vec<_>>();
+        let first_three = [("you", "Check the guard".to_string(), true), ("agent", "The guard holds.".into(), true), ("you", "Now the alerts".into(), true)];
 
         // Its own, from the compaction it was copied at, and on back in the copy before it.
         let newest = page(None);
@@ -1887,15 +1898,36 @@ mod tests {
         assert_eq!(back.before, Some(2 * EARLIER + at(&original, 4)), "back from the first message the compaction kept");
         // The original's, up to those messages, which the copy has: the call shows once.
         let first = page(back.before);
-        assert_eq!(said(&first), [("you", "Check the guard".to_string(), true), ("agent", "The guard holds.".into(), true), ("you", "Now the alerts".into(), true)]);
+        assert_eq!(said(&first), first_three);
         assert_eq!(first.items[0].cursor, 2 * EARLIER + at(&original, 1));
         assert_eq!(first.before, None, "the original holds its conversation from the start");
-        // A job that hasn't written its own record yet shows the one it continues, whole.
-        let mut waiting = sessions.clone();
+
+        // A job that hasn't written its own record yet shows the one it continues, and reads on
+        // back from there: the original's first prompt shows once.
+        let mut waiting = sessions.to_vec();
         waiting[2].continues = Some("k1".into());
-        let find_waiting = |key: &str| waiting.iter().find(|s| s.key == key).map(|s| (s, Cow::Borrowed(&account))).ok_or_else(|| anyhow::anyhow!("That session isn't on the board any more."));
-        let whole = page_back(&find_waiting, &copied, "claude:claude:k2", None, 50).unwrap();
-        assert_eq!((whole.items.len(), whole.before), (8, None), "{:?}", whole.items);
+        let waiting = board_of(waiting);
+        let shown = page_with(&waiting, &archived, &cfg, "claude:claude:k2", None, 50, anyone).unwrap();
+        assert_eq!((shown.items.len(), shown.before), (8, Some(EARLIER + at(&original, 4))), "{:?}", shown.items);
+        let before_it = page_with(&waiting, &archived, &cfg, "claude:claude:k2", shown.before, 50, anyone).unwrap();
+        assert_eq!((said(&before_it), before_it.before), (first_three.to_vec(), None));
+
+        // A session the board doesn't list any more, its conversation having gone on in its copy
+        // (`/background`'s job), is read by its key.
+        let gone = board_of(sessions[1..].to_vec());
+        let read = |before: Option<u64>| page_with(&gone, &archived, &cfg, "claude:claude:k2", before, 50, anyone).unwrap();
+        assert_eq!(said(&read(read(read(None).before).before)), first_three);
+        // Not the one asked for, which must be there.
+        assert!(page_with(&gone, &archived, &cfg, "claude:claude:o1", None, 50, anyone).is_err());
+
+        // One its asker may not read (a boundary group's) isn't read back into: no page further
+        // back is offered, and one asked for anyway is refused as the session itself would be.
+        let walled = |k: &str| if k == "claude:claude:o1" { Err("“o1” is in the boundary group Work.".to_string()) } else { Ok(()) };
+        let page = |before: Option<u64>| page_with(&board, &archived, &cfg, "claude:claude:k2", before, 50, walled);
+        let back = page(page(None).unwrap().before).unwrap();
+        assert_eq!((back.items.len(), back.before), (6, None));
+        let refused = page(Some(2 * EARLIER + at(&original, 4))).unwrap_err().to_string();
+        assert!(refused.contains("boundary group Work"), "{refused}");
 
         // Where a copy starts: a compaction's boundary first, not a prompt; for one the Agent SDK
         // wrote, the line its own was copied from.
