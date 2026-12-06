@@ -13,6 +13,14 @@
 # builds take their turn between them. A build that finds one gone later compiles it again. Object
 # files left beside a binary (debug builds with line tables left hundreds each) serve only a
 # debugger, and go once they're an hour old.
+#
+# rustc keeps a crate's incremental cache in incremental/<crate>-<hash>, and the hash differs for
+# each checkout and kind of build (a library, its tests, a check), so every worktree that built
+# the workspace's crates leaves a folder of up to a few gigabytes for each, and a busy day leaves
+# tens of gigabytes that are all less than a day old. So a crate's folders other than the one
+# built in last go once no build has written to them for an hour (a session still at work in its
+# worktree has built again by then, or loses only the head start on its next build of that
+# crate), and the last one goes as anything else does, once it's that many days old.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 target="$(scripts/target-dir.sh)"
@@ -22,6 +30,8 @@ import fcntl, os, shutil, sys, time
 target, days = sys.argv[1], float(sys.argv[2])
 now = time.time()
 unread = now - days * 86400
+# An incremental folder another of its crate's was built in after: gone once unwritten this long.
+superseded = max(unread, now - 3600)
 BATCH = 2000
 
 
@@ -48,6 +58,29 @@ def size(path):
     return total
 
 
+def incremental_found(incremental):
+    """(folder, the time it must be older than to go) for each of a profile's incremental folders
+    that goes: the one of each crate built in last once it's unread for days, the rest after an hour.
+    Rustc writes a new session folder into it on each build, so its own time is its last build's."""
+    crates = {}
+    with os.scandir(incremental) as it:
+        for e in it:
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    crate = e.name.rsplit("-", 1)[0]
+                    crates.setdefault(crate, []).append((e.stat(follow_symlinks=False).st_mtime, e.path))
+            except OSError:
+                pass
+    found = []
+    for folders in crates.values():
+        folders.sort(reverse=True)
+        for i, (mtime, path) in enumerate(folders):
+            before = unread if i == 0 else superseded
+            if mtime < before:
+                found.append((path, before))
+    return found
+
+
 # A profile's folder has deps and cargo's lock: debug and release at the top, and a target's
 # release a level down.
 profiles, level = [], [target]
@@ -70,34 +103,29 @@ for _ in range(2):
 
 freed = 0
 for profile in profiles:
-    # Found without the lock, which is taken only to check each again and delete it.
+    # Found without the lock, which is taken only to check each again and delete it: a file by
+    # stale(), a folder by the time it was found to need to be older than.
     found = []
     with os.scandir(os.path.join(profile, "deps")) as it:
         for e in it:
             try:
                 if e.is_file(follow_symlinks=False) and stale(e.path, e.stat(follow_symlinks=False)):
-                    found.append(e.path)
+                    found.append((e.path, None))
             except OSError:
                 pass
     incremental = os.path.join(profile, "incremental")
     if os.path.isdir(incremental):
-        with os.scandir(incremental) as it:
-            for e in it:
-                try:
-                    if e.is_dir(follow_symlinks=False) and e.stat(follow_symlinks=False).st_mtime < unread:
-                        found.append(e.path)
-                except OSError:
-                    pass
+        found += incremental_found(incremental)
     lock = os.open(os.path.join(profile, ".cargo-lock"), os.O_RDWR)
     try:
         for i in range(0, len(found), BATCH):
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
-                for path in found[i : i + BATCH]:
+                for path, before in found[i : i + BATCH]:
                     try:
                         st = os.lstat(path)
-                        if os.path.isdir(path):
-                            if st.st_mtime < unread:
+                        if before is not None:
+                            if st.st_mtime < before:
                                 freed += size(path)
                                 shutil.rmtree(path, ignore_errors=True)
                         elif stale(path, st):
