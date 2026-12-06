@@ -91,11 +91,7 @@ fn install_one(home: &Path, codealong: &Path, hook: &Hook) -> Result<bool> {
     }
 }
 
-/// Takes the hooks out of the account at `home`, leaving any others.
-pub fn remove(home: &Path) -> Result<()> {
-    HOOKS.iter().try_for_each(|hook| remove_one(home, hook))
-}
-
+/// Takes the hook out of the account at `home`, leaving any others.
 fn remove_one(home: &Path, hook: &Hook) -> Result<()> {
     let file = home.join("hooks.json");
     if let Some(text) = without_hook(&read(&file)?, hook)? {
@@ -120,19 +116,22 @@ fn ours(hook: &Hook, command: &str) -> Value {
     json!({ "hooks": [{ "type": "command", "command": command, "timeout": if hook.prints { 15 } else { 10 } }] })
 }
 
-fn is_ours(hook: &Hook, group: &Value) -> bool {
-    group.get("hooks").and_then(Value::as_array).is_some_and(|hs| hs.iter().any(|h| h.get("command").and_then(Value::as_str).is_some_and(|c| c.contains(hook.mark))))
+/// Whether a group's entry is Codealong's, by its command.
+fn is_ours(hook: &Hook, entry: &Value) -> bool {
+    entry.get("command").and_then(Value::as_str).is_some_and(|c| c.contains(hook.mark))
 }
 
-/// `text` with Codealong's group in the hook's event's list, as the one with `command`, or None
-/// where it's there already. Everything else keeps its text and its place.
+/// `text` with Codealong's entry in the hook's event's list, as the one with `command`, or None
+/// where it's there already: in the group it's in, beside any of yours someone put there, or a
+/// group of its own. Everything else keeps its text and its place.
 fn with_hook(text: &str, hook: &Hook, command: &str) -> Result<Option<String>> {
     edit(text, hook.event, |groups| {
         let want = ours(hook, command);
-        match groups.iter().position(|g| is_ours(hook, g)) {
-            Some(i) if groups[i] == want => false,
-            Some(i) => {
-                groups[i] = want;
+        let at = groups.iter().enumerate().find_map(|(g, group)| Some((g, group.get("hooks")?.as_array()?.iter().position(|e| is_ours(hook, e))?)));
+        match at {
+            Some((g, i)) if groups[g]["hooks"][i] == want["hooks"][0] => false,
+            Some((g, i)) => {
+                groups[g]["hooks"][i] = want["hooks"][0].clone();
                 true
             }
             None => {
@@ -143,12 +142,19 @@ fn with_hook(text: &str, hook: &Hook, command: &str) -> Result<Option<String>> {
     })
 }
 
-/// `text` without Codealong's group for the hook, or None where it has none.
+/// `text` without Codealong's entry for the hook, or None where it has none: a group left with
+/// none goes, and one with yours in it stays with them (review of #605).
 fn without_hook(text: &str, hook: &Hook) -> Result<Option<String>> {
     edit(text, hook.event, |groups| {
-        let before = groups.len();
-        groups.retain(|g| !is_ours(hook, g));
-        groups.len() != before
+        let mut changed = false;
+        groups.retain_mut(|group| {
+            let Some(entries) = group.get_mut("hooks").and_then(Value::as_array_mut) else { return true };
+            let before = entries.len();
+            entries.retain(|e| !is_ours(hook, e));
+            changed |= entries.len() != before;
+            entries.len() == before || !entries.is_empty()
+        });
+        changed
     })
 }
 
@@ -250,6 +256,16 @@ mod tests {
         assert_eq!(with_hook(&both, s, &started).unwrap(), None);
         let left: Value = serde_json::from_str(&without_hook(&both, s).unwrap().unwrap()).unwrap();
         assert!(left["hooks"].get("SessionStart").is_none() && left["hooks"]["PermissionRequest"].as_array().unwrap().len() == 1, "{left}");
+        // A command of yours put in Codealong's group stays through an update and a removal
+        // (review of #605).
+        let mut v: Value = serde_json::from_str(&both).unwrap();
+        v["hooks"]["SessionStart"][0]["hooks"].as_array_mut().unwrap().push(json!({ "type": "command", "command": "./mine.sh" }));
+        let shared = serde_json::to_string_pretty(&v).unwrap();
+        let moved: Value = serde_json::from_str(&with_hook(&shared, s, &command(Path::new("/Applications/Codealong.app/x/codealong"), s)).unwrap().unwrap()).unwrap();
+        let entries = moved["hooks"]["SessionStart"][0]["hooks"].as_array().unwrap();
+        assert!(entries.len() == 2 && entries[1]["command"] == "./mine.sh" && entries[0]["command"].as_str().unwrap().starts_with("\"/Applications/"), "{moved}");
+        let out: Value = serde_json::from_str(&without_hook(&shared, s).unwrap().unwrap()).unwrap();
+        assert_eq!(out["hooks"]["SessionStart"][0]["hooks"], json!([{ "type": "command", "command": "./mine.sh" }]));
     }
 
     /// The real Codex trusts the hook as it goes into a scratch account, and needn't again.
@@ -262,7 +278,7 @@ mod tests {
         assert!(!install(&home, Path::new(SHIM)).unwrap(), "trusted already");
         let config = std::fs::read_to_string(home.join("config.toml")).unwrap();
         assert_eq!(config.matches("trusted_hash = \"sha256:").count(), 2, "both hooks: {config}");
-        remove(&home).unwrap();
+        HOOKS.iter().for_each(|hook| remove_one(&home, hook).unwrap());
         let left: Value = serde_json::from_str(&std::fs::read_to_string(home.join("hooks.json")).unwrap()).unwrap();
         assert_eq!(left, json!({ "hooks": {} }));
     }

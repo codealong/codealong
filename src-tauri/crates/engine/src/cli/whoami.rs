@@ -419,7 +419,7 @@ pub(super) fn session_start(harness: &str, input: &str) {
         let hook: serde_json::Value = serde_json::from_str(input)?;
         let Some(id) = hook["session_id"].as_str().filter(|id| !id.is_empty()) else { return Ok(None) };
         let mut c = Client::new(false, false, false);
-        let Some(key) = started_key(c.cfg()?, harness, id, |var| std::env::var_os(var)) else { return Ok(None) };
+        let Some(key) = started_key(c.cfg()?, harness, id, |var| std::env::var_os(var), crate::install::has_skill) else { return Ok(None) };
         let (out, _) = build_whoami(&mut c, Some(&key), Some("hook"), hook["cwd"].as_str().map(Path::new))?;
         Ok(Some(context_text(&out, Some(&key))))
     };
@@ -430,8 +430,9 @@ pub(super) fn session_start(harness: &str, input: &str) {
 
 /// The key of session `id` of the `harness` account whose folder is the one the hook's environment
 /// names (`env`: the harness's own variable, `CODEX_HOME` for Codex, else its own folder), as the
-/// board keys it; None where config.toml lists no such account.
-fn started_key(cfg: &Config, harness: &str, id: &str, env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<String> {
+/// board keys it; None where config.toml lists no such account, or where Codealong's skill has
+/// been taken out of it (`installed`), which its hooks are left behind by.
+fn started_key(cfg: &Config, harness: &str, id: &str, env: impl Fn(&str) -> Option<std::ffi::OsString>, installed: impl Fn(&crate::config::AccountCfg) -> bool) -> Option<String> {
     let adapter = crate::harness::named(harness)?;
     let spec = adapter.spec();
     let moved = spec.var.and_then(|(var, under)| {
@@ -440,7 +441,7 @@ fn started_key(cfg: &Config, harness: &str, id: &str, env: impl Fn(&str) -> Opti
     });
     let at = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let home = at(&moved.unwrap_or_else(|| crate::util::expand(spec.default_dir)));
-    let account = cfg.accounts.iter().find(|a| a.harness == harness && at(&a.home_path()) == home)?;
+    let account = cfg.accounts.iter().find(|a| a.harness == harness && at(&a.home_path()) == home).filter(|a| installed(a))?;
     Some(Session::key_for(adapter.harness(), &account.name, id))
 }
 
@@ -606,10 +607,14 @@ mod tests {
         let account = |name: &str, harness: &str, home: &str| serde_json::from_value(serde_json::json!({ "name": name, "harness": harness, "home": home })).unwrap();
         let cfg = Config { accounts: vec![account("claude", "claude", "/Users/me/.codex"), account("codex-work", "codex", "/Users/me/.codex-work")], ..Default::default() };
         let env = |home: &'static str| move |var: &str| (var == "CODEX_HOME").then(|| std::ffi::OsString::from(home));
-        assert_eq!(started_key(&cfg, "codex", "019a", env("/Users/me/.codex-work")).as_deref(), Some("codex:codex-work:019a"));
-        assert_eq!(started_key(&cfg, "codex", "019a", env("/Users/me/.codex")), None, "a folder only another harness's account has");
-        assert_eq!(started_key(&cfg, "codex", "019a", env("/Users/me/.codex-other")), None);
-        assert_eq!(started_key(&cfg, "nonesuch", "019a", env("/Users/me/.codex-work")), None);
+        let yes = |_: &crate::config::AccountCfg| true;
+        assert_eq!(started_key(&cfg, "codex", "019a", env("/Users/me/.codex-work"), yes).as_deref(), Some("codex:codex-work:019a"));
+        assert_eq!(started_key(&cfg, "codex", "019a", env("/Users/me/.codex"), yes), None, "a folder only another harness's account has");
+        assert_eq!(started_key(&cfg, "codex", "019a", env("/Users/me/.codex-other"), yes), None);
+        assert_eq!(started_key(&cfg, "nonesuch", "019a", env("/Users/me/.codex-work"), yes), None);
+        // The skill taken out of the account by hand leaves its hooks: they say nothing (review of
+        // #605).
+        assert_eq!(started_key(&cfg, "codex", "019a", env("/Users/me/.codex-work"), |_| false), None);
     }
 
     #[test]

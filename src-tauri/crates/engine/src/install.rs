@@ -59,6 +59,13 @@ pub fn skill_dir(a: &AccountCfg) -> Option<PathBuf> {
     Some(crate::harness::of(a)?.skills_dir(a)?.join("codealong"))
 }
 
+/// Whether the skill copy Codealong made is in the account (`copy_state`), which the hooks it puts
+/// in a Codex account go with: one taken out by hand leaves them, saying nothing (cli/whoami.rs
+/// `session_start`).
+pub fn has_skill(a: &AccountCfg) -> bool {
+    skill_dir(a).is_some_and(|d| d.join(MARKER).is_file())
+}
+
 /// The hash of a skill folder's files, so a copy can say what it's a copy of.
 pub fn skill_hash(dir: &Path) -> Result<String> {
     let mut files = Vec::new();
