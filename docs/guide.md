@@ -934,7 +934,12 @@ files: to have a click open it in your editor, choose it in the Finder's Get Inf
 Change All, or right-click and use Open in. A prompt shows the images you sent with it in place, whether you sent them from
 Codealong, pasted them into the session's terminal or attached them in the Claude or Codex app;
 click one to open it. It opens at the newest and loads older pages as you scroll up, and follows the
-session as it goes. A link to a GitHub PR, in a reply or a prompt, reads `name#123` with the PR's
+session as it goes. A copy of a conversation reads on back into the session it was copied from: Claude
+Code writes a copy (a fork, a move to another account, a background job taken up again after the
+service retired it, as a bot's session is once it's sat idle for an hour) only from the
+conversation's last compaction on, so scrolling up past "The conversation was compacted here" goes on
+with what was said before it, as far back as copies go. Edit from here and Rewind aren't offered on
+those messages, which belong to the earlier session. A link to a GitHub PR, in a reply or a prompt, reads `name#123` with the PR's
 state as its icon (in a tool's output it keeps its words as written); hovering it shows a card with
 where the PR stands (review, checks, branches, size, and whose reviews it still waits on, you
 first), the worktrees that hold it and the sessions that worked on it, each a click from its panel,

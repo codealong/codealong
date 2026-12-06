@@ -148,6 +148,83 @@ describe('SessionThread call left without a result', () => {
   });
 });
 
+describe('SessionThread copy read on back into the session it was copied from', () => {
+  // A copy Claude Code wrote from a compaction on starts there, and its pages go on back into the
+  // session it was copied from (transcript.rs `EARLIER`), whose messages come marked as theirs.
+  it('shows what was said before the compaction above it, with Edit from here and Rewind only on the copy’s own', async () => {
+    const EARLIER = 2 ** 44;
+    const back = EARLIER + 500;
+    const before = (n: number) => ({ at: 1_699_999_000_000 + n * 1000, earlier: true });
+    const asked = [{ question: 'Which alerts?', header: 'Alerts', options: [{ label: 'All' }, { label: 'New' }], multiSelect: false }];
+    const pages: Record<string, TranscriptPage> = {
+      null: {
+        items: [item(10, 'note', 'The conversation was compacted here'), item(20, 'agent', 'Two alerts, both handled.'), item(30, 'you', 'Anything new?'), item(40, 'agent', 'Nothing new.')],
+        before: back,
+        after: 50,
+      },
+      [String(back)]: {
+        items: [
+          item(EARLIER + 100, 'you', 'Check the guard', before(1)),
+          item(EARLIER + 200, 'agent', 'The guard holds.', before(2)),
+          item(EARLIER + 300, 'tool', 'AskUserQuestion', { ...before(3), id: 'q1', questions: asked }),
+          item(EARLIER + 310, 'result', '', { ...before(4), id: 'q1', answers: { 'Which alerts?': ['All'] } }),
+          item(EARLIER + 400, 'you', 'Now the alerts', before(5)),
+        ],
+        before: null,
+        after: 50,
+      },
+    };
+    const requested: (number | null)[] = [];
+    engine.answer('session_page', (args: Record<string, unknown>) => {
+      const at = (args.before as number | null | undefined) ?? null;
+      requested.push(at);
+      return pages[String(at)];
+    });
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 50 }));
+    engine.answer('session_stream', () => null);
+    const copy = session({ key: 'claude:claude2:resumed-copy', status: 'idle' });
+    const menus: string[][] = [];
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => {
+      root.render(
+        createElement(SessionThread, {
+          session: copy,
+          now: 1_700_000_500_000,
+          onOpen: () => {},
+          fallback: null,
+          onMenu: (spec) => menus.push(spec.flatMap((m) => (m === 'separator' ? [] : [m.label]))),
+          onEdit: () => {},
+          onRewind: () => {},
+        }),
+      );
+    });
+    // The copy's page is too short to scroll, so the one before it is read at once.
+    for (let i = 0; i < 6; i++) await settle();
+
+    expect(requested).toEqual([null, back]);
+    const text = host.textContent ?? '';
+    expect(text.indexOf('Check the guard')).toBeGreaterThan(-1);
+    expect(text.indexOf('Now the alerts')).toBeLessThan(text.indexOf('The conversation was compacted here'));
+    expect(host.querySelector('.ca-thread-start')).toBeNull();
+    // Each message's right-click menu, by its words.
+    const menuOf = (words: string) => {
+      const said = [...host.querySelectorAll('.ca-thread-said')].find((el) => el.textContent?.includes(words));
+      expect(said, words).toBeTruthy();
+      menus.length = 0;
+      act(() => said?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+      return menus[0] ?? [];
+    };
+    expect(menuOf('Anything new?')).toContain('Edit from here…');
+    expect(menuOf('Now the alerts')).not.toContain('Edit from here…');
+    expect(menuOf('Check the guard')).not.toContain('Edit from here…');
+    expect(menuOf('Alerts').some((label) => label.startsWith('Rewind'))).toBe(false);
+
+    act(() => root.unmount());
+    host.remove();
+  });
+});
+
 describe('SessionThread hosted ACP queued prompts and Writing deduplication', () => {
   it('suppresses duplicate Writing text already in the transcript and renders hosted queued messages after the turn with Edit and Remove', async () => {
     const recordedReply = 'PR #321’s merge-queue CI run is actively running; waiting for scripts/land.sh to complete.';

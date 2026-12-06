@@ -9,11 +9,17 @@
 //! the call; the result comes as an item of its own with the call's id, and the panel puts the
 //! two together, whichever page each came in.
 //!
+//! A copy that holds only part of its conversation (Claude Code writes one from the last
+//! compaction on) reads on back, past its start, into the record of the session it was copied
+//! from, as far back as copies go (`EARLIER`, `page_with`): what you said to the session before
+//! it was copied stays in its panel.
+//!
 //! A prompt of yours reads as you wrote it (`shown`): the files Codealong sent with it by their
 //! references again, and the images it came with from elsewhere (a screenshot pasted into the
 //! terminal, one attached in the harness's app), which the record holds, kept with Codealong's
 //! own images and referred to the same way, so the panel shows them all in place.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -23,9 +29,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::attachments;
-use crate::config::Config;
+use crate::config::{AccountCfg, Config};
 use crate::harness::{adapter, find, find_with, Ctx};
-use crate::model::Board;
+use crate::model::{Board, OriginHow, Session};
 use crate::util::{parse_rfc3339_ms, truncate, whole_end};
 
 /// What a tool's input and output keep: enough to read, not a build log.
@@ -171,6 +177,11 @@ pub struct Item {
     /// and puts them in its text.
     #[serde(skip)]
     pub images: Vec<Image>,
+    /// Said in a session this one was copied from, in what the copy leaves out (`EARLIER`): its
+    /// cursor is a place in that session's record, so what's done to a message by its place in
+    /// this one's (Edit from here, Rewind) isn't offered on it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub earlier: bool,
     /// Where its line starts (or its message number); with `n`, unique in the session.
     pub cursor: u64,
     pub n: u32,
@@ -178,7 +189,7 @@ pub struct Item {
 
 /// A conversation item as a window receives it (`calls::session_page`, `calls::session_newer`):
 /// the cross-device wire shape (`codealong_peer::api::Item`) plus the local-only fields
-/// (`shell`, `cwd`, `file`) that other devices ignore.
+/// (`shell`, `cwd`, `file`, `earlier`) that other devices ignore.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "TranscriptItem"))]
@@ -192,6 +203,8 @@ pub struct WireItem {
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub earlier: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -223,12 +236,64 @@ pub fn page(board: &Board, cfg: &Config, key: &str, before: Option<u64>, limit: 
     Ok(shown(page, key))
 }
 
-/// Like `page`, falling back to the on-demand archived session index.
+/// Where the places in the records a copy was made from begin. A copy that holds only part of
+/// its conversation (`Adapter::copy_starts`) reads on back into the record of the session it was
+/// copied from (`Session::origin`), from where the copy took over (`Adapter::before_copy`), and
+/// into that one's when it's a copy too. A page read `n` copies back has its places (its items'
+/// cursors, and where the next page back ends) `n * EARLIER` on from where they are in that
+/// record, so a window pages back through them all as through one record and tells them apart.
+/// A window's numbers are exact to 2^53: records up to 16 TB, up to `MAX_BACK` copies back.
+pub const EARLIER: u64 = 1 << 44;
+/// How many copies back a conversation is read.
+const MAX_BACK: u64 = (1 << 53) / EARLIER - 1;
+
+/// Like `page`, falling back to the on-demand archived session index, and reading on back past a
+/// copy's start (`EARLIER`).
 pub fn page_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
-    let (s, account) = find_with(board, archived, cfg, key)?;
-    let mut page = adapter(s.harness).conversation(&Ctx { account: &account }, s, before, limit)?;
+    // An archived session may have no origin of its own: origins.json says where it came from.
+    let copied = |s: &Session| s.origin.clone().or_else(|| crate::origins::current().origin_of(&s.key)).filter(|o| o.how == OriginHow::Fork).map(|o| o.key);
+    page_back(|key| find_with(board, archived, cfg, key), copied, key, before, limit)
+}
+
+/// A page of the conversation of the session `key` before `before`, `before / EARLIER` copies
+/// back, `find` looking a session up and `copied` naming the session one was copied from.
+pub(crate) fn page_back<'a>(find: impl Fn(&str) -> Result<(&'a Session, Cow<'a, AccountCfg>)>, copied: impl Fn(&Session) -> Option<String>, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
+    let back = before.map_or(0, |b| b / EARLIER);
+    let (mut s, mut account) = find(key)?;
+    for _ in 0..back {
+        let from = copied(s).ok_or_else(|| anyhow::anyhow!("Codealong can't find the session this one was copied from any more."))?;
+        (s, account) = find(&from)?;
+    }
+    let ctx = Ctx { account: &account };
+    let mut page = adapter(s.harness).conversation(&ctx, s, before.map(|b| b % EARLIER), limit)?;
     files_from(&mut page, &s.cwd);
-    Ok(shown(page, key))
+    let mut page = shown(page, if back == 0 { key } else { &s.key });
+    page.before = match page.before {
+        Some(at) => Some(back * EARLIER + at),
+        // At the start of its record: on back, in the one it was copied from.
+        None if back < MAX_BACK => copy_starts_in(&find, &copied, s, &ctx).map(|at| (back + 1) * EARLIER + at),
+        None => None,
+    };
+    if back > 0 {
+        for it in page.items.iter_mut() {
+            it.cursor += back * EARLIER;
+            it.earlier = true;
+        }
+    }
+    Ok(page)
+}
+
+/// Where what the copy `s` leaves out ends in the record of the session it was copied from: none
+/// for a session that holds its whole conversation, or whose original is gone. Nor for one that
+/// shows its original's record until it writes its own (`Session::continues`), which is read whole.
+fn copy_starts_in<'a>(find: &impl Fn(&str) -> Result<(&'a Session, Cow<'a, AccountCfg>)>, copied: &impl Fn(&Session) -> Option<String>, s: &Session, ctx: &Ctx) -> Option<u64> {
+    if s.continues.is_some() {
+        return None;
+    }
+    let from = copied(s)?;
+    let mark = adapter(s.harness).copy_starts(ctx, s)?;
+    let (from, account) = find(&from).ok()?;
+    adapter(from.harness).before_copy(&Ctx { account: &account }, from, &mark).filter(|&at| at > 0 && at < EARLIER)
 }
 
 /// What came after `after`, oldest first, falling back to the on-demand archived session index.
@@ -450,7 +515,7 @@ fn items_of(line: &[u8], parse: Parse, cursor: u64) -> Vec<Item> {
 }
 
 pub fn item(at: i64, kind: &'static str, text: impl Into<String>) -> Item {
-    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, failed: false, shell: false, cwd: None, withdrawn: false, stop: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), cursor: 0, n: 0 }
+    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, failed: false, shell: false, cwd: None, withdrawn: false, stop: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 0, n: 0 }
 }
 
 /// A file a call names (`Item::file`), as a full path: one named from the folder the call worked
@@ -577,7 +642,7 @@ mod tests {
     /// A page goes to other devices as it is; the phone app reads it with codealong-peer's `Page`.
     #[test]
     fn pages_read_back_on_other_devices() {
-        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), output: output.map(String::from), failed: kind == "result", shell: false, cwd: None, withdrawn: false, stop: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), cursor: 40, n: 2 };
+        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), output: output.map(String::from), failed: kind == "result", shell: false, cwd: None, withdrawn: false, stop: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 40, n: 2 };
         let page = Page { items: vec![Item { withdrawn: true, ..item("you", None, None) }, item("agent", None, None), item("tool", Some("t1"), None), item("result", Some("t1"), Some("ok")), item("note", None, None), Item { from: Some("Review the parser".into()), ..item("peer", None, None) }], before: Some(12), after: 900 };
         let theirs: codealong_peer::api::Page = serde_json::from_value(serde_json::to_value(&page).unwrap()).unwrap();
         assert_eq!((theirs.before, theirs.after, theirs.items.len()), (Some(12), 900, 6));
@@ -1015,7 +1080,7 @@ mod tests {
     }
 
     /// `WirePage` (returned by `calls::session_page` and `calls::session_newer`) preserves every
-    /// field serialized by `transcript::Page`, including local-only `shell`, `cwd`, and `file`,
+    /// field serialized by `transcript::Page`, including local-only `shell`, `cwd`, `file` and `earlier`,
     /// while still reading pages from older peers that omit optional fields.
     #[test]
     fn wire_page_preserves_every_field_of_transcript_item() {
@@ -1048,6 +1113,7 @@ mod tests {
             sent: Some(crate::harness::SentFiles { files: vec!["/tmp/a.txt".into()], caption: Some("Here".into()) }),
             file: Some("/tmp/repo/src/lib.rs".into()),
             images: Vec::new(),
+            earlier: true,
             cursor: 42,
             n: 3,
         };

@@ -167,6 +167,11 @@ describe('editablePrompts', () => {
   it('on the first prompt of a page too, when the page isn’t the session’s start', () => {
     expect(offered([step('you'), step('agent')], false)).toEqual([true, false]);
   });
+
+  it('not on one said in the session this one was copied from, but on the copy’s own after it', () => {
+    const items = [step('you', { earlier: true }), step('agent', { earlier: true }), step('you', { earlier: true }), step('note', { text: 'The conversation was compacted here' }), step('agent'), step('you')];
+    expect(offered(items, true)).toEqual([false, false, false, false, false, true]);
+  });
 });
 
 describe('scrolledUp', () => {

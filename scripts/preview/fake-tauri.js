@@ -1402,12 +1402,17 @@ window.__TAURI_INTERNALS__ = {
         return fx && fx.jev && fx.jev.suggest ? fx.jev.suggest : Promise.reject(new Error('Todo suggestions are off.'));
       });
     }
-    // A session's conversation: the real newest page for PREVIEW_TRANSCRIPT's session (older
-    // pages end there), else its title as your prompt, a tool call and its excerpt as the reply.
+    // A session's conversation: the real newest page for PREVIEW_TRANSCRIPT's session, and the
+    // older ones PREVIEW_PAGES snapshotted (the rest end there), else its title as your prompt, a
+    // tool call and its excerpt as the reply.
     if (cmd === 'session_page') {
       return Promise.all([optionalJson('./transcript-key.json'), optionalJson('./transcript.json'), fetch('./board.json').then(function (r) { return r.json(); })]).then(function (all) {
         var key = (args || {}).key;
-        if (all[0] && all[1] && all[0].key === key) return (args || {}).before == null ? all[1] : { items: [], before: null, after: all[1].after };
+        var before = (args || {}).before;
+        if (all[0] && all[1] && all[0].key === key) {
+          if (before == null) return all[1];
+          return optionalJson('./transcript-before-' + before + '.json').then(function (p) { return p || { items: [], before: null, after: all[1].after }; });
+        }
         var s = null;
         all[2].lanes.forEach(function (l) { l.sessions.forEach(function (x) { if (x.key === key) s = x; }); });
         if (!s) return Promise.reject(new Error("That session isn't on the board any more."));
