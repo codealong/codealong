@@ -253,6 +253,45 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
     host.remove();
   });
 
+  it('shows a held message of Codealong’s own as its card, queued, with Send now and Remove but no Edit', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Start work.')], before: null, after: 10 }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 10 }));
+    engine.answer('session_stream', () => ({ key: 'claude:claude:h3', text: '', tool: null }));
+    // A PR's news held while the turn runs showed as a bubble of yours (2026-12-05).
+    const said = 'On your PR #7 “Fix it” (https://github.com/o/r/pull/7):\n- ken approved it.\nReady to merge. Not a go-ahead to merge.';
+    const glance = { about: 'pr' as const, pr: { number: 7, title: 'Fix it', url: 'https://github.com/o/r/pull/7' }, parts: [{ line: 'ken approved it' }] };
+    const working = session({
+      key: 'claude:claude:h3',
+      harness: 'claude',
+      account: 'claude',
+      status: 'working',
+      hosted: true,
+      steerable: true,
+      queuedAt: 1_700_000_400_000,
+      queued: [{ id: 'acp-q-5', at: 1_700_000_400_000, text: `[Codealong · PR news · not from your user; reply here]\n${said}`, said, glance }],
+    });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => {
+      root.render(createElement(SessionThread, { session: working, now: 1_700_000_500_000, onOpen: () => {}, fallback: null, answeredBelow: true }));
+    });
+    for (let i = 0; i < 6; i++) await settle();
+
+    expect(host.querySelector('[data-prompt="queued:acp-q-5"]')).toBeNull();
+    expect(host.textContent).not.toContain('not from your user; reply here');
+    const card = host.querySelector('.ca-msgcard');
+    expect(card?.textContent).toContain('ken approved');
+    expect(card?.querySelector('.ca-msgcard-head > .ca-meta')?.textContent).toBe('Queued');
+    expect(card?.querySelector('.ca-thread-sendnow')).not.toBeNull();
+    expect(card?.querySelector('.ca-thread-unqueue')).not.toBeNull();
+    expect(card?.querySelector('.ca-thread-editheld')).toBeNull();
+    act(() => card?.querySelector<HTMLElement>('.ca-msgcard-head')?.click());
+    expect(card?.querySelector('.ca-msgcard-body')?.textContent).toContain('Not a go-ahead to merge.');
+
+    act(() => root.unmount());
+    host.remove();
+  });
+
   it('shows another session’s held message as its card on one line, queued, with Send now and Remove but no Edit', async () => {
     engine.answer('session_page', () => ({ items: [item(0, 'you', 'Start work.')], before: null, after: 10 }));
     engine.answer('session_newer', () => ({ items: [], before: null, after: 10 }));

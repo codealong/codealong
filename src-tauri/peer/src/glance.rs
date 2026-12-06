@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A message of Codealong's, in a line.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Glance {
@@ -27,7 +27,7 @@ pub struct Glance {
 }
 
 /// One thing a message tells of.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "GlancePart"))]
 #[serde(rename_all = "camelCase")]
@@ -62,7 +62,7 @@ pub enum About {
 }
 
 /// A PR a message names: its number and title, and its address where the message gives it.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "GlancePr"))]
 #[serde(rename_all = "camelCase")]
@@ -74,7 +74,7 @@ pub struct Pr {
 }
 
 /// A session a message names, by its key on the Mac that sent the message, and its title.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "GlanceNamed"))]
 #[serde(rename_all = "camelCase")]

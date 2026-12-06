@@ -60,6 +60,17 @@ pub fn from_codealong(text: &str) -> Option<&str> {
     FROM_CODEALONG_ITSELF_BEFORE.iter().find_map(|first| t.strip_prefix(first)).map(str::trim)
 }
 
+/// Says of a message its session holds (`Session::queued`) that it's Codealong's own, with what its
+/// card says and its text past the line it starts with, as the conversation will once it goes in
+/// (transcript.rs `shown_in`): a window shows it as Codealong's card, not as a bubble of yours,
+/// which is how a PR's news waiting for a turn's end looked on the Mac and the phone (2026-12-05).
+pub fn mark_held(m: &mut crate::model::QueuedMessage) {
+    if let Some(said) = from_codealong(&m.text) {
+        m.glance = Some(of(said));
+        m.said = Some(said.to_string());
+    }
+}
+
 /// The longest a part gets, in characters: the card shows one line, cut short where it's narrow.
 const MOST: usize = 200;
 
@@ -154,5 +165,22 @@ mod tests {
         assert_eq!(from_codealong(&by_codealong(news)), Some(news));
         assert_eq!(from_codealong("[Codealong · draft] notes"), None);
         assert_eq!(from_codealong("[Codealong · draft] notes\nnot from your user; reply here]"), None);
+    }
+
+    /// A PR's news its session held while a turn ran showed on the Mac and the phone as a bubble of
+    /// yours (2026-12-05): held, it says it's Codealong's and what its card does, as worded now or
+    /// before, and a message of yours stays yours.
+    #[test]
+    fn a_held_message_of_codealongs_says_what_its_card_does() {
+        let news = "On your PR #7 “Fix it” (https://github.com/o/r/pull/7):\n- ken approved it.\nReady to merge. Not a go-ahead to merge.";
+        for text in [by_codealong(news), format!("{}\n\n{news}", FROM_CODEALONG_ITSELF_BEFORE[0])] {
+            let mut m = crate::model::QueuedMessage::new("q1", 1, text);
+            mark_held(&mut m);
+            assert_eq!((m.said.as_deref(), m.glance.as_ref().map(|g| g.words())), (Some(news), Some("ken approved it".to_string())));
+            assert_eq!(m.glance.map(|g| g.about), Some(About::Pr));
+        }
+        let mut yours = crate::model::QueuedMessage::new("q2", 2, "On your PR #7 rename the flag.");
+        mark_held(&mut yours);
+        assert_eq!((yours.said, yours.glance), (None, None));
     }
 }

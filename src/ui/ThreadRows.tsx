@@ -18,7 +18,7 @@ import { DescriptionView, ImagesFrom } from './DescriptionEditor';
 import { rewindTitle } from './EditFrom';
 import { FileWhy, Link, linked, Markdown, useFileActions } from './Markdown';
 import { memoRow } from './memoRow';
-import { PeerCard, peerLabel } from './MessageCard';
+import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { Button, Chip, cx, Icon, Rich, StatusGlyph } from './primitives';
 import { answeredOf, QuestionList } from './QuestionList';
 import { SentFiles, ThreadGrows } from './SentFiles';
@@ -453,11 +453,30 @@ export const queuedState = (harness: Harness | null) => `Queued until ${heldUnti
 /** A queued message's key among the prompts. */
 export const queuedKey = (m: QueuedMessage) => `queued:${m.id}`;
 
-/** Another session's message its session holds, as the conversation shows it once it goes in
- *  (engine send.rs `mark_queued`); null for one of yours. */
-export function heldFromAgent(m: QueuedMessage): TranscriptItem | null {
+/** A message its session holds that isn't yours, as the conversation shows it once it goes in:
+ *  Codealong's own (engine glance.rs `mark_held`), or another session's (send.rs `mark_queued`);
+ *  null for one of yours. */
+export function heldItem(m: QueuedMessage): TranscriptItem | null {
   if (m.said == null) return null;
+  if (m.glance) return { at: m.at, kind: 'codealong', text: m.said, glance: m.glance, failed: false, cursor: 0, n: 0 };
   return { at: m.at, kind: 'peer', text: m.said, from: m.from, fromKey: m.fromKey, fromSide: m.fromSide, fyi: m.fyi, failed: false, cursor: 0, n: 0 };
+}
+
+/** A held message that isn't yours (`heldItem`) as the card it will be once it goes in, with
+ *  `side` saying where it is (Queued, Sending…) and what can be done with it. A PR's news its
+ *  session held showed as a bubble of yours (2026-12-05). */
+export function HeldCard({ item, at, now, sessionKey, side, onMenu }: { item: TranscriptItem; at: number; now: number; sessionKey?: string; side: ReactNode; onMenu?: (spec: MenuSpec) => void }) {
+  if (item.kind === 'codealong')
+    return (
+      <CodealongCard item={item} at={at} glance={item.glance ?? undefined} now={now} side={side}>
+        <Said item={item} now={0} who="Codealong" onMenu={onMenu} />
+      </CodealongCard>
+    );
+  return (
+    <PeerCard item={item} at={at} now={now} sessionKey={sessionKey} side={side}>
+      <Said item={item} now={0} who={peerLabel(item)} onMenu={onMenu} />
+    </PeerCard>
+  );
 }
 
 /** Why a held message can't be edited here: its words can't be had (`heldWords`), or the box below
@@ -499,13 +518,11 @@ export function Unsaid({ ahead, sessionKey, onOpen }: { ahead: Ahead; sessionKey
       <Button variant="ghost" size="sm" icon="x" title="Stop showing this" aria-label="Stop showing this" onClick={() => dismiss(ahead.id)} />
     </div>
   );
-  const agents = c.held ? heldFromAgent(c.held) : null;
-  if (agents)
+  const held = c.held ? heldItem(c.held) : null;
+  if (held)
     return (
       <>
-        <PeerCard item={agents} at={ahead.at} now={0} sessionKey={sessionKey} side={<span className="ca-meta">{state}</span>}>
-          <Said item={agents} now={0} who={peerLabel(agents)} />
-        </PeerCard>
+        <HeldCard item={held} at={ahead.at} now={0} sessionKey={sessionKey} side={<span className="ca-meta">{state}</span>} />
         {check}
       </>
     );

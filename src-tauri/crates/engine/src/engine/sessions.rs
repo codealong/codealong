@@ -498,8 +498,12 @@ impl Engine {
             crate::terminal::overlay(s);
             crate::agentmove::overlay(s);
             crate::outbox::overlay(s);
-            // Another session's message it holds says whose it is, as the conversation will.
-            s.queued.iter_mut().for_each(crate::send::mark_queued);
+            // Another session's message it holds says whose it is, and Codealong's own what its
+            // card says, as the conversation will.
+            s.queued.iter_mut().for_each(|m| {
+                crate::send::mark_queued(m);
+                crate::glance::mark_held(m);
+            });
         }
         out
     }

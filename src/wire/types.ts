@@ -4491,7 +4491,14 @@ fromSide?: string | null,
 /**
  * Sent as an FYI, as `api::Item::fyi`.
  */
-fyi?: boolean, };
+fyi?: boolean, 
+/**
+ * One of Codealong's own messages (a PR's news, a helper's): what its card says in a line,
+ * as `api::Item::glance` does once it goes in, with `said` its text past the line it starts
+ * with. A window shows it as Codealong's card, not as yours. None for anything else, and from
+ * Macs before 2026-12-05.
+ */
+glance?: Glance | null, };
 
 export type Raised = { 
 /**
