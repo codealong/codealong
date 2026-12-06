@@ -545,7 +545,8 @@ impl crate::harness::Adapter for Codex {
         })
     }
 
-    /// Codex's `PermissionRequest` hook (hook.rs), trusted as Codex trusts one it was asked about.
+    /// Codex's `PermissionRequest` and `SessionStart` hooks (hook.rs), trusted as Codex trusts one it
+    /// was asked about.
     fn install_prompt_hook(&self, account: &crate::config::AccountCfg, codealong: &mut dyn FnMut() -> anyhow::Result<PathBuf>) -> anyhow::Result<bool> {
         hook::install(&account.home_path(), &codealong()?)
     }

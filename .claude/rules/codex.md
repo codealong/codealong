@@ -68,6 +68,16 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   multiple asks in one turn, MCP/permissions prompts, custom `[tui.keymap]`, or no hook),
   `codex/screen.rs` falls back to reading Codex's live `ApprovalOverlay` off the terminal screen
   (`launch::screen_of`: tmux, Rex, Codealong terminals) and answering it with arrows and Return.
+- A `SessionStart` hook (0.172.0, the 0.169.0 codex-acp runs, and the app's 0.152.1) runs once on a
+  thread's first turn after `thread/start` or `thread/resume`, never on later turns, with
+  `{session_id, source, transcript_path, cwd, model, permission_mode, hook_event_name}` on stdin
+  (`source` startup, resume, clear, compact or fork; `session_id` the thread's id) and only
+  `CODEX_HOME` in its environment, no thread id. What it prints, plain or as
+  `hookSpecificOutput.additionalContext`, goes to the model as a developer message
+  (`hooks.additional_context`) ahead of the request: a scratch `CODEX_HOME`'s app-server recorded
+  it before its unsigned request failed (2026-12-05). Codealong's: `codex/hook.rs`
+  (`SESSION_START`), whose command is `cli/whoami.rs` (`codex_session_start`). Not checked: whether
+  the terminal UI shows what it printed, and whether subagent threads run it.
   Its hook in `hooks.json` and trusting it: `codex/hook.rs`,
   `codex/appserver.rs` (`trust_hook`). Not there (0.162.1's code): hooks are stable and on
   (`features.hooks`), `hooks.json` beside config.toml and config.toml's `[hooks]` are both read,
