@@ -153,6 +153,9 @@ describe('a bot’s conversation', () => {
 
   it('shows a question it asked you with what you answered: the first you wrote after it, none while it’s open', () => {
     const rows = botRows([entry('ask', 1, { text: 'Upgrade?', choices: ['Yes', 'No'] }), entry('turn', 2), entry('you', 3, { text: 'No' }), entry('ask', 4, { text: 'Pin it?' })]);
-    expect(rows.filter((r) => r.kind === 'ask').map((r) => (r.kind === 'ask' ? [r.entry.text, r.answered] : null))).toEqual([['Upgrade?', 'No'], ['Pin it?', null]]);
+    expect(rows.filter((r) => r.kind === 'ask').map((r) => (r.kind === 'ask' ? [r.entry.text, r.answered, r.superseded] : null))).toEqual([['Upgrade?', 'No', false], ['Pin it?', null, false]]);
+    // Asked again before you answered: the first takes no answer.
+    const again = botRows([entry('ask', 1, { text: 'Which branch?' }), entry('ask', 2, { text: 'Main or release?' }), entry('you', 3, { text: 'main' })]);
+    expect(again.filter((r) => r.kind === 'ask').map((r) => (r.kind === 'ask' ? [r.answered, r.superseded] : null))).toEqual([[null, true], ['main', false]]);
   });
 });

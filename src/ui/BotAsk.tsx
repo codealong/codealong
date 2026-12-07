@@ -17,14 +17,17 @@ export interface BotAskProps {
   ask: Asked;
   /** What you answered, once you have: none while it's open. */
   answered?: string | null;
+  /** It asked again before you answered: this one takes no answer. */
+  superseded?: boolean;
 }
 
-export function BotAsk({ bot, ask, answered }: BotAskProps) {
+export function BotAsk({ bot, ask, answered, superseded = false }: BotAskProps) {
   const [own, setOwn] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const done = answered ?? sent;
+  const closed = done != null || superseded;
   const answer = (text: string) => {
     const t = text.trim();
     if (!t || busy) return;
@@ -42,7 +45,7 @@ export function BotAsk({ bot, ask, answered }: BotAskProps) {
     );
   };
   return (
-    <div className={cx('ca-botask', done != null && 'is-answered')} role="group" aria-label={`${bot.name} asks you`}>
+    <div className={cx('ca-botask', closed && 'is-answered')} role="group" aria-label={`${bot.name} asks you`}>
       <div className="ca-botask-head">
         <Icon name="help" size={13} />
         <span>{bot.name} asks you</span>
@@ -52,6 +55,8 @@ export function BotAsk({ bot, ask, answered }: BotAskProps) {
         <p className="ca-botask-done">
           You answered: <b>{done}</b>
         </p>
+      ) : superseded ? (
+        <p className="ca-botask-done">It asked again since: the newer question takes your answer.</p>
       ) : (
         <>
           {ask.choices.length > 0 && (
