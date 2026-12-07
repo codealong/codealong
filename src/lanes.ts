@@ -571,10 +571,8 @@ export function limitWords(account: string, limit: SessionLimit, now: number, of
   const then = limit.continues ? ', and Codealong tells it to carry on then' : '';
   const carryAt = lifted && limit.continues && limit.resetsAt != null ? limit.resetsAt + LIMIT_CARRY_ON_GRACE_MS : null;
   const when = lifted
-    ? limit.continues
-      ? carryAt != null && carryAt > now
-        ? ` It has lifted since: Codealong carries it on ${resetsPhrase(carryAt, now)}.`
-        : ' It has lifted since: Codealong tells it to carry on.'
+    ? carryAt != null && carryAt > now
+      ? ` It has lifted since: Codealong carries it on ${resetsPhrase(carryAt, now)}.`
       : ' It has lifted since: send it something to go on.'
     : limit.resetsAt != null
       ? ` It lifts ${resetsPhrase(limit.resetsAt, now)}${then}.`

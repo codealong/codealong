@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
 import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, branchLabel, bySession, byStatusTime, waitsFinished, raisedBy, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, liveOrLatest, narrowed, relaned, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
 import * as fx from './testing/fixtures';
 import type { Lane, Pr, PrItem, Session, SideGlance } from './types';
@@ -461,10 +462,16 @@ describe('sessionFlag', () => {
     expect(limitWords('claude2', { ...limit, spendCapped: false, meter: 'session' }, NOW, true)).toBe('It stopped at claude2’s 5-hour limit. It lifts in 3h.');
     expect(limitWords('claude2', { ...limit, meter: 'model:Opus', spendCapped: false, resetsAt: null, moveTo: null }, NOW)).toBe('It stopped at claude2’s weekly Opus limit. No other account has room.');
     expect(limitWords('claude2', { ...limit, spendCapped: false, resetsAt: NOW - 1 }, NOW)).toBe('It stopped at claude2’s weekly limit. It has lifted since: send it something to go on.');
-    // Codealong carrying it on once it lifts says so, with the 3m grace countdown while it waits.
+    // Codealong carrying it on once it lifts says so, with the 3m grace countdown while it waits;
+    // once grace passes, it no longer promises an automatic retry (Continuer may have given up).
     expect(limitWords('claude2', { ...limit, spendCapped: false, continues: true }, NOW, true)).toBe('It stopped at claude2’s weekly limit. It lifts in 3h, and Codealong tells it to carry on then.');
     expect(limitWords('claude2', { ...limit, spendCapped: false, continues: true, resetsAt: NOW - 150_000 }, NOW)).toBe('It stopped at claude2’s weekly limit. It has lifted since: Codealong carries it on in <1m.');
-    expect(limitWords('claude2', { ...limit, spendCapped: false, continues: true, resetsAt: NOW - LIMIT_CARRY_ON_GRACE_MS }, NOW)).toBe('It stopped at claude2’s weekly limit. It has lifted since: Codealong tells it to carry on.');
+    expect(limitWords('claude2', { ...limit, spendCapped: false, continues: true, resetsAt: NOW - LIMIT_CARRY_ON_GRACE_MS }, NOW)).toBe('It stopped at claude2’s weekly limit. It has lifted since: send it something to go on.');
+    // Grace window matches reconnect::LIFTED_GRACE_MS in the engine.
+    const graceMatch = /pub\(crate\) const LIFTED_GRACE_MS: i64 = ([\d_\s*]+);/.exec(reconnectRs);
+    expect(graceMatch).not.toBeNull();
+    const rustGraceMs = graceMatch![1].split('*').reduce((n, part) => n * Number(part.trim().replaceAll('_', '')), 1);
+    expect(LIMIT_CARRY_ON_GRACE_MS).toBe(rustGraceMs);
     // A harness that can't move a session to another account says nothing of other accounts.
     expect(limitWords('antigravity', { ...limit, meter: null, spendCapped: false, moveTo: null }, NOW, false, false)).toBe('It stopped at antigravity’s usage limit. It lifts in 3h.');
     // Seen, it rests with the limit still said; tried again, it's working and says nothing of it.

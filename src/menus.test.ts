@@ -1,3 +1,4 @@
+import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
 import { botViewOf } from './botConversation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead } from './ahead';
@@ -185,6 +186,8 @@ describe('Carry on after a usage limit lifts', () => {
     sessionActions(lane(), stopped, base).carryOnLimit?.run();
     await vi.waitFor(() => expect(resume).toHaveBeenCalledWith(stopped.key, { place: 'terminal', model: null, effort: null }, CARRY_ON_LIMIT));
     expect(send).toHaveBeenCalledTimes(1);
+    // Matches reconnect::Why::Limit::message so glance reads it back as `Carry on · limit lifted`.
+    expect(reconnectRs).toContain(`Why::Limit => "${CARRY_ON_LIMIT}",`);
   });
 });
 
