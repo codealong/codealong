@@ -25,7 +25,7 @@
       check('panel says it runs a shell command with no agent session', panel.textContent.indexOf('Runs a shell command, with no agent session.') >= 0, panel.textContent.slice(0, 400));
       var code = panel.querySelector('.ca-schedinsp-code');
       check('panel renders the command in a code block, not a prompt box', !!code && code.textContent.indexOf('prune-worktrees.py') >= 0 && !panel.querySelector('.ca-schedinsp-prompt'), code ? code.textContent : 'no code');
-      check('runs show the Ran outcome and output', panel.querySelectorAll('.ca-schedrun.is-ran').length === 2 && panel.textContent.indexOf('Removed 2 idle worktrees') >= 0, panel.textContent.slice(300));
+      check('runs show the Ran outcome and output', panel.querySelectorAll('.ca-schedlog-run.is-ran').length === 2 && panel.textContent.indexOf('Removed 2 idle worktrees') >= 0, panel.textContent.slice(300));
       all('.ca-schedinsp > .ca-reply-queue .ca-hotkey').filter(function (b) { return b.textContent === 'Edit'; })[0].click();
       return until(function () { return q('.ca-scheddlg'); }, 3000, 'its dialog');
     })

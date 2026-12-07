@@ -1,0 +1,204 @@
+/* A schedule's runs, at the foot of its panel (ScheduleRuns.tsx): a tick for each beside the
+   label, then a line for each, the newest first, that opens to all there is to say of it. How a run
+   went is one color in both places: quiet for one that went as it should, hollow for one that did
+   nothing, attn for one that waits, alert for one that failed. */
+
+.ca-schedlog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+  margin-bottom: 6px;
+}
+
+/* A tick for each run, the oldest first. */
+.ca-schedticks {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+.ca-schedtick {
+  flex: none;
+  width: 4px;
+  height: 14px;
+  border-radius: var(--radius-xs);
+  background: var(--line-strong);
+}
+.ca-schedtick.is-none {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.ca-schedtick.is-waits {
+  background: var(--attn);
+}
+.ca-schedtick.is-failed {
+  background: var(--alert);
+}
+
+/* A line for each run. The day, its time, how it went, and its session line up in columns; what
+   it went on to say has the room between. */
+.ca-schedlog {
+  display: grid;
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+}
+.ca-schedlog-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+.ca-schedlog-run:hover,
+.ca-schedlog-run.is-open {
+  background: var(--surface-hover);
+}
+.ca-schedlog-line {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font: var(--type-meta);
+  text-align: left;
+  cursor: default;
+}
+.ca-schedlog-line:focus-visible,
+.ca-schedlog-session:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.ca-schedlog-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+.ca-schedlog-run.is-none .ca-schedlog-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.ca-schedlog-run.is-waits .ca-schedlog-dot {
+  background: var(--attn);
+}
+.ca-schedlog-run.is-failed .ca-schedlog-dot {
+  background: var(--alert);
+}
+.ca-schedlog-day {
+  flex: none;
+  width: 60px;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+.ca-schedlog-at {
+  flex: none;
+  width: 34px;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.ca-schedlog-what {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+}
+.ca-schedlog-what > b {
+  flex: none;
+  font: var(--type-meta-strong);
+  color: var(--ink);
+}
+.ca-schedlog-run.is-failed .ca-schedlog-what > b {
+  color: var(--alert);
+}
+.ca-schedlog-late {
+  flex: none;
+  color: var(--attn);
+}
+.ca-schedlog-why {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+}
+/* Another of your machines ran it. */
+.ca-schedlog-on {
+  flex: none;
+  color: var(--ink-3);
+}
+
+/* The session it started or sent to, at its line's end. */
+.ca-schedlog-session {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 136px;
+  height: 20px;
+  margin-right: 3px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font: var(--type-meta);
+  cursor: default;
+}
+.ca-schedlog-session > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-schedlog-session > .ca-glyph {
+  flex: none;
+}
+.ca-schedlog-session:hover {
+  background: var(--surface-selected);
+  color: var(--ink);
+}
+.ca-schedlog-session.is-pending,
+.ca-schedlog-session.is-pending:hover {
+  background: transparent;
+  color: var(--ink-3);
+}
+
+/* All there is to say of a run, once its line is opened, from under its day. */
+.ca-schedlog-detail {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-2) 26px;
+}
+.ca-schedlog-said {
+  margin: 0;
+  font: var(--type-meta);
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ca-schedlog-cause {
+  margin: 0;
+  font: var(--type-meta);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.ca-schedlog-all {
+  justify-self: start;
+  margin-top: 6px;
+}

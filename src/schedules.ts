@@ -31,6 +31,58 @@ export const OUTCOME_ICON: Record<ScheduleOutcome, string> = {
   failed: 'alert',
 };
 
+/** How a run went, as its dot in the panel's list and its tick over the list (ui/ScheduleRuns.tsx)
+ *  say it: it did what it's for, it waits for its session, it did nothing, or it failed. */
+export type RunTone = 'done' | 'waits' | 'none' | 'failed';
+
+export const OUTCOME_TONE: Record<ScheduleOutcome, RunTone> = {
+  started: 'done',
+  sent: 'done',
+  resumed: 'done',
+  ran: 'done',
+  queued: 'waits',
+  skipped: 'none',
+  missed: 'none',
+  failed: 'failed',
+};
+
+/** Why a run ran, where that says more than the time it was due, which its line in the panel shows
+ *  already: a watch's find, an event, Run now. A time's run is "9:00", "9:00, late" or, sent once
+ *  its session's turn ended, "its 9:00 run" (runner.rs `due_jobs`): none, and whether it was late.
+ *  `line` is it as the run's line says it: a watch's one find without the "Its watch found: " every
+ *  run of a watch starts with (runner.rs `watch_in`). */
+export function runReason(why: string): { why: string | null; line: string | null; late: boolean } {
+  const said = why.trim();
+  const m = /^(?:its )?\d{1,2}:\d{2}(?: run)?(, late)?$/.exec(said);
+  if (m) return { why: null, line: null, late: !!m[1] };
+  return { why: said || null, line: said.replace(/^Its watch found: /, '') || null, late: false };
+}
+
+/** The day a run was on, as the panel's list of runs heads a day's first: Today, Yesterday, the
+ *  weekday in the week before, else the date. */
+export function runDay(at: number, now: number): string {
+  const start = (t: number) => {
+    const d = new Date(t);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  };
+  const day = start(at);
+  const today = start(now);
+  // Whole days between the two midnights, rounded for the hour a clock change takes or gives.
+  const back = Math.round((today.getTime() - day.getTime()) / 86_400_000);
+  if (back <= 0) return 'Today';
+  if (back === 1) return 'Yesterday';
+  if (back < 7) return day.toLocaleDateString('en-US', { weekday: 'short' });
+  return day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/** A run's time of day, on the clock a schedule's times are written on (`9:00`, `21:30`: rule.rs
+ *  `clock`), so a run reads against the time it was for. */
+export function runClock(at: number): string {
+  const d = new Date(at);
+  return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 /** What a schedule watches for, as its glyph: a clock for times, an eye for a watch, a bolt for
  *  what happens on the board or a script's fire. */
 export function whenIcon(when: ScheduleWhen): string {
@@ -140,28 +192,30 @@ const SORTED = (sort: ScheduleSort) => (a: ScheduleItem, b: ScheduleItem) => BY[
 
 /** The Schedules view's lists: the schedules that go on running; the ones still to run that run
  *  once (`runsOnce`: a follow-up an agent left itself, mostly), apart so they don't crowd the
- *  rest; each in the order picked (`ScheduleSort`), by default the next to come first and the
- *  ones with no time to say (a watch, an event, a paused one) after, as they were made; and the
- *  finished ones, the latest to finish first whatever the order, which the view folds away. */
-export function scheduleSections(items: ScheduleItem[], sort: ScheduleSort = 'next'): { active: ScheduleItem[]; oneOff: ScheduleItem[]; finished: ScheduleItem[] } {
-  const running = items.filter((x) => x.finished == null);
+ *  rest; the paused ones, one-offs among them, which nothing runs until they're turned back on;
+ *  each in the order picked (`ScheduleSort`), by default the next to come first and the ones with
+ *  no time to say (a watch, an event) after, as they were made; and the finished ones, the latest
+ *  to finish first whatever the order, which the view folds away. */
+export function scheduleSections(items: ScheduleItem[], sort: ScheduleSort = 'next'): { active: ScheduleItem[]; oneOff: ScheduleItem[]; paused: ScheduleItem[]; finished: ScheduleItem[] } {
+  const running = items.filter((x) => x.finished == null && !x.paused);
   return {
     active: running.filter((x) => !runsOnce(x)).sort(SORTED(sort)),
     oneOff: running.filter(runsOnce).sort(SORTED(sort)),
+    paused: items.filter((x) => x.finished == null && x.paused).sort(SORTED(sort)),
     finished: items.filter((x) => x.finished != null).sort((a, b) => (b.finished ?? 0) - (a.finished ?? 0)),
   };
 }
 
 /** One of the Schedules view's sections, as Group by groups them: the ones that go on running
- *  (no heading), the one-offs, the finished. */
+ *  (no heading), the one-offs, the paused, the finished. */
 export interface ScheduleSection {
-  id: 'active' | 'oneOff' | 'finished';
+  id: 'active' | 'oneOff' | 'paused' | 'finished';
   rows: ScheduleItem[];
 }
 
 /** What the Schedules view lists, in order: its sections, and grouped by worktree or repo
  *  (groups.ts) when the view is, the pinned groups first with the ones that go on running, and
- *  the one-offs and the finished each grouped among themselves. */
+ *  the one-offs, the paused and the finished each grouped among themselves. */
 export interface ScheduleListing {
   sections: ScheduleSection[];
   grouped: Grouped<ScheduleSection, ScheduleItem> | null;
@@ -192,10 +246,11 @@ export interface ScheduleGrouping {
 }
 
 export function scheduleListing(items: ScheduleItem[], sort: ScheduleSort, group: ScheduleGrouping): ScheduleListing {
-  const { active, oneOff, finished } = scheduleSections(items, sort);
+  const { active, oneOff, paused, finished } = scheduleSections(items, sort);
   const sections: ScheduleSection[] = [
     { id: 'active', rows: active },
     { id: 'oneOff', rows: oneOff },
+    { id: 'paused', rows: paused },
     { id: 'finished', rows: finished },
   ];
   const by = group.by;
@@ -213,7 +268,7 @@ export function scheduleListing(items: ScheduleItem[], sort: ScheduleSort, group
 }
 
 /** The schedule the view shows until one is picked: the first it lists, which is another than the
- *  first there is when that one runs once, is finished, or isn't in the first group. */
+ *  first there is when that one runs once, is paused or finished, or isn't in the first group. */
 export function firstSchedule(listing: ScheduleListing): ScheduleItem | null {
   const rows = listing.grouped ? groupsOf(listing.grouped).flatMap((g) => g.rows) : listing.sections.flatMap((s) => s.rows);
   return rows[0] ?? null;

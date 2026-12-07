@@ -32,7 +32,7 @@
       // to come first, the watch, which has none to say, after.
       check('the ones that run once are listed apart under One-off, counted, the next to come first', !!oneOff && /One-off\s*2/.test(oneOff.textContent) && under(oneOff).join(' | ') === 'Read tomorrow\'s kestrel nightly | Once the atlas deploy is out', oneOff ? oneOff.textContent + ': ' + under(oneOff).join(' | ') : 'no heading');
       var before = rows().map(nameOf);
-      check('after the ones that go on running, before the harnesses’ own', before.indexOf('Release notes') + 1 === before.indexOf('Read tomorrow\'s kestrel nightly') && before.indexOf('Once the atlas deploy is out') + 1 === before.indexOf('Check the northwind deploy and report'), before.join(' | '));
+      check('after the ones that go on running, before the paused and the harnesses’ own', before.indexOf('Release notes') + 1 === before.indexOf('Read tomorrow\'s kestrel nightly') && before.indexOf('Once the atlas deploy is out') + 1 === before.indexOf('Weekly dependency check') && before.indexOf('Weekly dependency check') + 1 === before.indexOf('Check the northwind deploy and report'), before.join(' | '));
       press(named('Release notes'));
       return until(function () { return selected() === 'Release notes'; }, 3000, 'the last that goes on running picked');
     })

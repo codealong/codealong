@@ -5,12 +5,14 @@
 // latest run's and the ones at work, the rest a click away. The box at the top makes one
 // (ScheduleDialog.tsx); a row's menu is menus.ts `scheduleMenu`, and its panel (SchedulePanel.tsx)
 // has the rest; a session's is its own. The ones that run once and haven't yet are listed apart,
-// under One-off, after the ones that go on running. After them, the schedules the harnesses keep
+// under One-off, after the ones that go on running, and the paused ones under Paused after them,
+// one-offs among them. After them, the schedules the harnesses keep
 // themselves (a Claude Code session's loop, a Codex app automation), read only, each with the
 // session it wakes; and last, folded, the finished ones (`scheduleSections`). The View menu over the
 // list sorts the ones Codealong keeps (`SCHEDULE_SORTS`), puts each on two lines or one
 // (`SCHEDULE_ROWS`), and groups them under the worktrees or repos they run in (groups.ts,
-// Groups.tsx; schedules.ts `scheduleListing`), the one-offs and the finished among themselves.
+// Groups.tsx; schedules.ts `scheduleListing`), the one-offs, the paused and the finished among
+// themselves.
 
 import { Fragment, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { ago, absolute } from '../format';
@@ -123,6 +125,7 @@ export function SchedulesView(props: SchedulesViewProps) {
   const entries: Entry[] = [
     ...scheduleEntries(drawn('active')),
     ...scheduleEntries(drawn('oneOff')),
+    ...scheduleEntries(drawn('paused')),
     ...harnessRows.flatMap(({ h, p }) => [{ id: h.key, harness: h, p: null }, ...(p ? [{ id: h.key, harness: h, p }] : [])]),
     ...scheduleEntries(showFinished ? drawn('finished') : []),
   ];
@@ -347,6 +350,12 @@ export function SchedulesView(props: SchedulesViewProps) {
             <section className="ca-bayblock">
               <SectionHeader icon="repeat-once" label="One-off" count={section('oneOff').length} hint="Each stops after its first run" />
               <div className="ca-bay-lanes">{rowsOf('oneOff')}</div>
+            </section>
+          )}
+          {section('paused').length > 0 && (
+            <section className="ca-bayblock">
+              <SectionHeader icon="player-pause" label="Paused" count={section('paused').length} hint="Nothing runs them until they’re turned back on" />
+              <div className="ca-bay-lanes">{rowsOf('paused')}</div>
             </section>
           )}
           {harnessRows.length > 0 && (
