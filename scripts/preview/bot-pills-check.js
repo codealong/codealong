@@ -14,7 +14,7 @@
   // Session 14's reply, in the session the panel shows.
   var inSession = function () {
     var said = all('.ca-botconv-said').filter(function (x) { return /One: the session-signing key rotation/.test(x.textContent); })[0];
-    return said && all('.ca-botconv-foot .ca-linkbtn', said).filter(function (b) { return /In the session/.test(b.textContent); })[0];
+    return said && all('.ca-botconv-show', said)[0];
   };
   say('bot pills check: waiting for Sessions');
   until(function () { return q('.ca-orchestrators [id$="::claude:claude:api-openapi"]'); }, 20000, 'the bot’s session’s row')

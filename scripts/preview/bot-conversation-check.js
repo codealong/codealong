@@ -2,8 +2,9 @@
 // it shows in place of the session's record, with the bot's status under its name; what its
 // session said to you shows whole, with what a post is about as links; turns that said nothing to
 // you fold into a line that opens to a line each; a turn that failed shows; your last question is
-// answered as it's written; a reply's In the session shows the session's record under a bar,
-// finding the reply's words there, and the bar goes back; a turn of an earlier session, which the
+// answered as it's written; a reply's own button shows the session's record, finding the reply's
+// words there, the header's Conversation goes back, and its Session shows the record again; a
+// turn of an earlier session, which the
 // archive has once another took over, shows that session at its words; and a bot with no session and nothing
 // said still says what starts one.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-conversation-check.js
@@ -41,8 +42,9 @@
       var log = q('.ca-botconv');
       check('opened, each says what woke it and its last words', /Vulnerability scan: GHSA-8m2c: not in any lockfile/.test(log.textContent));
       var said14 = all('.ca-botconv-said', log).filter(function (x) { return /One: the session-signing key rotation/.test(x.textContent); })[0];
-      var show = said14 && all('.ca-botconv-foot .ca-linkbtn', said14).filter(function (b) { return /In the session/.test(b.textContent); })[0];
+      var show = said14 && q('.ca-botconv-foot .ca-botconv-show', said14);
       check('a reply has the way to its turn in the session', !!show);
+      check('the header’s button shows the session', /^Session$/.test((q('.ca-sessinsp-tools .ca-botconv-view') || {}).textContent || ''));
       show.click();
       return until(function () { return q('.ca-botconv-bar'); }, 3000, 'the session’s record under its bar');
     })
@@ -52,16 +54,26 @@
       check('the bar says which session it is', /Session 14 · began/.test(bar.textContent), bar.textContent);
       var field = q('.ca-findbar input');
       check('the reply’s words are found in it', !!field && /One: the session-signing key/.test(field.value), field && field.value);
-      all('button', bar).filter(function (b) { return /Back to the conversation/.test(b.textContent); })[0].click();
+      var back = q('.ca-sessinsp-tools .ca-botconv-view');
+      check('the header’s button goes back to the conversation', !!back && back.textContent === 'Conversation', back && back.textContent);
+      back.click();
       return until(function () { return q('.ca-botconv'); }, 3000, 'the conversation again');
     })
     .then(function () {
-      check('the bar goes back to the conversation', !q('.ca-botconv-bar'));
+      check('back in the conversation, the bar is gone', !q('.ca-botconv-bar'));
+      q('.ca-sessinsp-tools .ca-botconv-view').click();
+      return until(function () { return q('.ca-botconv-bar') && !q('.ca-botconv'); }, 3000, 'the record from the header’s Session');
+    })
+    .then(function () {
+      q('.ca-sessinsp-tools .ca-botconv-view').click();
+      return until(function () { return q('.ca-botconv'); }, 3000, 'the conversation once more');
+    })
+    .then(function () {
       // A turn of session 13, which the archive has: shown from there, at its words, once the
       // conversation read back in has it.
       return until(function () {
         var said13 = all('.ca-botconv-said').filter(function (x) { return /Session 13 kept the triage notes/.test(x.textContent); })[0];
-        return said13 && all('.ca-linkbtn', said13).filter(function (b) { return /In the session/.test(b.textContent); })[0];
+        return said13 && q('.ca-botconv-show', said13);
       }, 3000, 'session 13’s reply');
     })
     .then(function (show13) {

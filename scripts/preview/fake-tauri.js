@@ -751,7 +751,7 @@ function botSaid(key, now) {
     entry('post', 355, { text: 'This week’s sweep: six obligations open, two due within two days. I’ve started a helper on each of those two; the other four have a schedule or a helper on them already. Nothing needs you yet.', about: ['claude:claude:search-filters', 'codex:codex:api-pagination'] }),
     entry('turn', 300, { from: at(301), cause: 'Vulnerability scan', text: 'GHSA-8m2c: not in any lockfile we use.' }),
     entry('turn', 260, { from: at(261), cause: 'Your helper “Check branch protection on every repo”', text: 'It reported 9 of 11 repos done, and it’s still at work.' }),
-    entry('turn', 215, { from: at(216), cause: 'A message from another session', text: 'Noted: the lodash patch waits on its CI image.' }),
+    entry('turn', 215, { from: at(216), cause: 'A message from another session', text: '**Noted:** the `lodash` patch waits on its CI image.' }),
     entry('you', 182, { text: 'Is anything due this month that nothing will start?' }),
     entry('reply', 181, { from: at(182), heard: at(182), text: 'One: the session-signing key rotation is due 12-27 and nothing starts it. I’ve added it to the weekday sweep, so a helper starts on it a week ahead, on 12-20. Everything else due this month has a helper or a schedule on it.' }),
     entry('turn', 120, { from: at(122), cause: 'Weekday sweep', failed: true, text: 'gh: API rate limit exceeded for the installation.' }),

@@ -572,7 +572,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const view = useSessionView(key);
   const inTerminal = !!home && view === 'terminal';
   // A bot's session now shows its bot's conversation (BotConversation.tsx), and its record when
-  // asked for, from its menu or a turn's In the session, under a bar that goes back.
+  // asked for, from the header's Session, its menu or a turn's own button, and back from the
+  // header's Conversation.
   const botPart = useBotPanel(s, variant === 'panel' && s.bot?.current ? header.bot : undefined, now, find);
   const toBox = () => document.querySelector<HTMLTextAreaElement>(`[data-shows-session="${CSS.escape(key)}"] .ca-composer-field textarea`)?.focus();
   // Kept in a window of its own (kept.rs), the panel stays as it was, and its pop-out button shows
@@ -583,7 +584,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
     <FileTerminalSession.Provider value={folder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
           <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} />
-          <SessionHeader {...header} onBot={header.bot && variant === 'panel' ? () => header.bot && openBotDialog(header.bot) : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} />
+          <SessionHeader {...header} onBot={header.bot && variant === 'panel' ? () => header.bot && openBotDialog(header.bot) : undefined} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onPopOut={popOut} poppedOut={poppedOut} besideOpen={botPart.button} />
           {home && <SessionViewSwitch sessionKey={key} home={home} view={view} />}
           {inTerminal && home && (
             <SessionTerminal

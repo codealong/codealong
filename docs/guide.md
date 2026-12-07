@@ -6527,12 +6527,16 @@ to you whole under its name (a post's sessions, todos and PRs as links under it)
 that said nothing to you folded into a line (what woke the first, how many more; a click opens a line
 each), a turn that failed in full, and a line across where another session took over. While its
 session works on what you wrote, its reply shows as it's written, under its working line; while it
-works on anything else, a line says so, with Watch it in the session. Each reply and quiet turn has
-In the session, which shows the session's record in the conversation's place, found at that turn's
-words (the find bar opens on them), under a bar with Back to the conversation (Esc, once the find
-bar is closed, and ⌃- go back too, in any view that shows it) and its earlier sessions; a turn of an earlier session shows that
-session. The session's … menu has Show the session (Show the conversation while the record shows) and
-Earlier sessions. Under the bot's status are pills for what its session started that's at work or
+works on anything else, a line says so, with Watch it in the session. A quiet turn's words show
+with their marks (bold, code, links). Session, beside the header's open button, shows the session's
+record in the conversation's place, under a bar that says which session it is and has its earlier
+ones; there the button is Conversation, which goes back (as Esc, once the find bar is closed, and
+⌃- do, in any view that shows it). Each reply and quiet turn has a button of its own, there under
+the pointer, that shows the record found at that turn's words (the find bar opens on them); a turn
+of an earlier session shows that session. The session's … menu has Show the session (Show the
+conversation while the record shows) and Earlier sessions. A bot's session isn't offered a snooze
+for a day its reply names: that's when something it watches is due, not when it has something for
+you. Under the bot's status are pills for what its session started that's at work or
 waits on you, the waiting ones first and marked with what they wait for (in place of their lines
 under its title; one snoozed or set aside isn't marked): resting the pointer on one shows what it
 asks in its own words and what's suggested you answer, and by whom, and a click shows it, at its
