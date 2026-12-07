@@ -452,6 +452,17 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
     assert!(items[0].status.is_some() && items[0].ask.is_some());
     veil(&cfg, None, &mut items);
     assert_eq!(items[0].queued.as_ref().unwrap().messages.len(), 1, "your own terminal reads it");
+    // An Auto bot (no account) whose session ran inside the boundary: by its sessions' accounts.
+    let on = |status_by: &str, keeps: Option<&str>| Item { status: Some(voice::StatusLine { session: status_by.into(), ..status.clone() }), session: keeps.map(str::to_string), kept: keeps.map(str::to_string), ..item("") };
+    let mut items = vec![on("claude:claude-work:s1", Some("claude:claude-work:s1")), on("claude:claude:s2", Some("claude:claude-work:s3")), on("claude:claude:s4", Some("claude:claude:s4"))];
+    veil(&cfg, Some(&outside), &mut items);
+    for i in &items[..2] {
+        assert!(i.status.is_none() && i.ask.is_none() && i.queued.as_ref().unwrap().messages.is_empty(), "an Auto bot's, written inside");
+    }
+    assert!(items[2].status.is_some() && items[2].ask.is_some(), "an Auto bot's, written outside every boundary");
+    let mut items = vec![on("claude:claude-work:s1", Some("claude:claude-work:s1"))];
+    veil(&cfg, Some(&inside), &mut items);
+    assert!(items[0].status.is_some() && items[0].ask.is_some(), "a reader inside reads an Auto bot's");
 }
 
 

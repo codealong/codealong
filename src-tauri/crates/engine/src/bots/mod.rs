@@ -794,7 +794,14 @@ pub fn mark_status(lanes: &mut [crate::model::Lane], bots: &[Item]) {
 /// terminal (no reader).
 pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut [Item]) {
     let Some(r) = reader else { return };
-    for i in items.iter_mut().filter(|i| !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies)) {
+    // By where it starts, and by where its sessions ran: an Auto bot (no account named) runs on
+    // whichever account Auto picks, which can be a boundary group's, as can the session that set
+    // its status or that it keeps going, whose question and messages those are.
+    let kept_out = |i: &Item| {
+        let wrote = [i.status.as_ref().map(|s| s.session.as_str()), i.session.as_deref(), i.kept.as_deref()];
+        !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies) || wrote.into_iter().flatten().filter_map(crate::boundary::account_of_key).any(|a| !crate::boundary::may_read(cfg, Some(r), a))
+    };
+    for i in items.iter_mut().filter(|i| kept_out(i)) {
         if let Some(q) = i.queued.as_mut() {
             q.messages.clear();
         }
