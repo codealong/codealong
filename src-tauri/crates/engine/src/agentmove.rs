@@ -568,7 +568,7 @@ fn revalidate_allow(board: &Board, cfg: &Config, req: &MoveRequest, now: i64, qu
     }
     let target_harness = of(target).map(|a| a.harness().word()).unwrap_or(target.harness.as_str()).to_string();
     let cwd = Path::new(&s.cwd);
-    let ask = crate::handoff::Ask { account: target.name.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, prompt: req.prompt.clone(), keep: false, withdrew: None };
+    let ask = crate::handoff::Ask { account: target.name.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, prompt: req.prompt.clone(), keep: false, replaces: false, withdrew: None };
     let now_native = crate::handoff::uses_native_move(s, target, &ask);
     let place = resolved_place(s, target, req, now_native);
     let now_escalates = escalates_to(s, &source_acct, target, cwd, place);
@@ -747,7 +747,7 @@ fn check_auto_ready(board: &Board, cfg: &Config, req: &mut MoveRequest, now: i64
     }
     let cwd = Path::new(&s.cwd);
     req.target_harness = of(target_acct).map(|a| a.harness().word()).unwrap_or(target_acct.harness.as_str()).to_string();
-    let ask = crate::handoff::Ask { account: target_acct.name.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, prompt: req.prompt.clone(), keep: false, withdrew: None };
+    let ask = crate::handoff::Ask { account: target_acct.name.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, prompt: req.prompt.clone(), keep: false, replaces: false, withdrew: None };
     req.native = crate::handoff::uses_native_move(s, target_acct, &ask);
     let place = resolved_place(s, target_acct, req, req.native);
     req.escalates = escalates_to(s, &source_acct, target_acct, cwd, place);

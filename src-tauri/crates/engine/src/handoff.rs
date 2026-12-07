@@ -100,6 +100,10 @@ pub struct Ask {
     pub prompt: String,
     /// When true, keep the original session open and unarchived (non-destructive handoff copy).
     pub keep: bool,
+    /// Started beside its session (`keep`) only so the move can look again before the copy takes
+    /// its place (`run_deferred_move`): a copy meant to take over, so it goes on with what's the
+    /// session's own (a bot's tools), as a move's does.
+    pub replaces: bool,
     /// What the session waited on its user for (`waited_for`), when the move withdrew that request
     /// (`stop_to_move`): the copy is told nothing it waited on went ahead.
     pub withdrew: Option<String>,
@@ -107,6 +111,19 @@ pub struct Ask {
 
 /// What the copy is told when the move withdrew a request its session waited on you for
 /// (`{waited}`, `waited_for`): its transcript ends on what it asked, unanswered.
+impl Ask {
+    /// Whether the copy takes the session's place, and so goes on with what's its own (a bot's
+    /// tools, bots/tools.rs): a move's, and a deferred move's, not a copy kept beside it.
+    pub fn takes_over(&self) -> bool {
+        !self.keep || self.replaces
+    }
+}
+
+/// The tools of the session `s` that its copy goes on with, as `ask` moves it (`Ask::takes_over`).
+fn copy_tools(s: &Session, ask: &Ask) -> Option<crate::bots::tools::BotTools> {
+    ask.takes_over().then(|| crate::bots::tools::BotTools::of(s)).flatten()
+}
+
 const WITHDREW: &str = "This conversation moved here while it waited for your user {waited}, and the move withdrew that request unanswered: nothing it waited on went ahead. Carry on from there, and if it's still needed, ask again: your user is asked here.";
 
 fn withdrew_note(waited: &str) -> String {
@@ -472,7 +489,7 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
         let place = native_place(s, target, ask.place, &home)?;
         let prompt = native_prompt(s, ask);
         let author = if !ask.prompt.trim().is_empty() { prompt_author } else { Some(crate::acp::QueueAuthor::Codealong) };
-        let (started, leg_id) = start::move_to_with(board, cfg, key, &target.name, place, &prompt, ask.model.as_deref(), ask.effort.as_deref(), ask.keep, author)?;
+        let (started, leg_id) = start::move_to_with(board, cfg, key, &target.name, place, &prompt, ask.model.as_deref(), ask.effort.as_deref(), ask.keep, ask.takes_over(), author)?;
         return Ok(Outcome {
             started,
             in_terminal: place == Place::Terminal,
@@ -529,7 +546,7 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
     };
 
     // A bot's session handed over goes on as the bot's, with its tools; a copy kept beside it isn't.
-    let tools = (!ask.keep).then(|| crate::bots::tools::BotTools::of(s)).flatten();
+    let tools = copy_tools(s, ask);
     let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec, Some(crate::acp::QueueAuthor::Codealong), tools.as_ref())?;
     let mut leg_id = None;
     if let Some(copy) = &started.key {
@@ -609,7 +626,7 @@ pub(crate) fn run_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, 
         }
         return Ok(started);
     }
-    let ask = Ask { account: to.account, model: to.model, effort: to.effort, place: to.place, prompt: to.prompt, keep: to.keep, withdrew: None };
+    let ask = Ask { account: to.account, model: to.model, effort: to.effort, place: to.place, prompt: to.prompt, keep: to.keep, replaces: false, withdrew: None };
     run_move_or_handoff(engine, cfg, key, ask, from)
 }
 
@@ -671,7 +688,7 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
         (target.name.clone(), p.model, None)
     };
 
-    let ask = Ask { account: target_name, model: resolved_model, effort: p.effort, place: p.place, prompt: p.prompt, keep: p.keep, withdrew: None };
+    let ask = Ask { account: target_name, model: resolved_model, effort: p.effort, place: p.place, prompt: p.prompt, keep: p.keep, replaces: false, withdrew: None };
     if p.dry_run {
         return serde_json::to_value(preview(&board, &cfg, key, &ask).map_err(words)?).map_err(|e| format!("{e:#}"));
     }
@@ -759,6 +776,7 @@ pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, re
         place: req.place,
         prompt: req.prompt.clone(),
         keep: true,
+        replaces: true,
         withdrew: None,
     };
     let was_pinned = board.pinned.iter().any(|k| k == &req.session);
@@ -1937,6 +1955,24 @@ mod tests {
         assert_eq!(directive(&withdrew), withdrew_note(&waited));
         assert_eq!(directive(&Ask { prompt: "Ship it".into(), ..withdrew.clone() }), "Ship it");
         assert_eq!(directive(&Ask::default()), "");
+    }
+
+    /// A copy that takes its session's place goes on with what's the session's own (a bot's
+    /// tools): a move's, and a deferred move's, started beside it only to look again before it
+    /// takes over; a copy kept beside it, which isn't the bot's, goes without.
+    #[test]
+    fn a_bots_copy_that_takes_over_goes_on_with_its_tools_and_a_kept_copy_without() {
+        let bot = crate::model::SessionBot { id: "b-sec".into(), n: 14, current: true, ..Default::default() };
+        let s = Session { bot: Some(bot), ..Session::new(Harness::Claude, "claude", "s1") };
+        let tools = Some(crate::bots::tools::BotTools { bot: "b-sec".into(), n: 14 });
+        let moved = Ask { account: "claude2".into(), ..Default::default() };
+        let deferred = Ask { keep: true, replaces: true, ..moved.clone() };
+        let kept = Ask { keep: true, ..moved.clone() };
+        assert_eq!((moved.takes_over(), deferred.takes_over(), kept.takes_over()), (true, true, false));
+        assert_eq!(copy_tools(&s, &moved), tools);
+        assert_eq!(copy_tools(&s, &deferred), tools, "a deferred move's copy takes over");
+        assert_eq!(copy_tools(&s, &kept), None, "a kept copy isn't the bot's");
+        assert_eq!(copy_tools(&Session::new(Harness::Claude, "claude", "s2"), &moved), None);
     }
 
     #[test]
