@@ -186,7 +186,8 @@ through the list for something to do. What follows is for when they've asked.
   else `git worktree remove` and `git branch -d`. `--dry-run` says whether it can go, or why
   not, and what would run; `codealong worktrees` has the same as `cleanup`. Remove one when the
   user asks, or one you made yourself once its work has landed. Mark as done on a session
-  removes a worktree Claude Code or Codealong made for it the same way, so you needn't.
+  leaves a worktree Claude Code or Codealong made for it a few days and then removes it the
+  same way, so you needn't.
 
 ## Messaging other sessions
 

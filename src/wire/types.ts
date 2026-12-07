@@ -6156,6 +6156,12 @@ live_replies: boolean,
  */
 hibernate_after: number, 
 /**
+ * The worktree made for a session stays this many days after you mark the session done, so
+ * a session that comes back finds it as it was, before the server removes it where nothing
+ * in it would be lost (worktree_sweep.rs). 0 removes it as the session is done.
+ */
+keep_done_worktrees: number, 
+/**
  * A session the quick panel starts where nothing of its own opens (in the background, in
  * Codealong) is shown in the main window as it starts (src/newSession.ts). Off until turned on.
  */

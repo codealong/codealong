@@ -891,6 +891,11 @@ pub struct SessionsCfg {
     /// default, is off.
     #[serde(default)]
     pub hibernate_after: u32,
+    /// The worktree made for a session stays this many days after you mark the session done, so
+    /// a session that comes back finds it as it was, before the server removes it where nothing
+    /// in it would be lost (worktree_sweep.rs). 0 removes it as the session is done.
+    #[serde(default = "keep_done_worktrees")]
+    pub keep_done_worktrees: u32,
     /// A session the quick panel starts where nothing of its own opens (in the background, in
     /// Codealong) is shown in the main window as it starts (src/newSession.ts). Off until turned on.
     #[serde(default)]
@@ -930,8 +935,13 @@ impl SessionsCfg {
 
 impl Default for SessionsCfg {
     fn default() -> Self {
-        SessionsCfg { block_flagged_sessions: true, continue_after_network_error: true, continue_after_sign_in: true, continue_after_restart: true, resume_for_sessions_it_started: true, resume_for_any_session: true, resume_for_pr_news: true, live_replies: false, hibernate_after: 0, show_started: false, agent_move: AgentMove::default() }
+        SessionsCfg { block_flagged_sessions: true, continue_after_network_error: true, continue_after_sign_in: true, continue_after_restart: true, resume_for_sessions_it_started: true, resume_for_any_session: true, resume_for_pr_news: true, live_replies: false, hibernate_after: 0, keep_done_worktrees: keep_done_worktrees(), show_started: false, agent_move: AgentMove::default() }
     }
+}
+
+/// How many days a worktree stays after its session is done, by default.
+fn keep_done_worktrees() -> u32 {
+    3
 }
 
 /// What waits on you, and the order the queue goes to it in (src/queue.ts `byPlace`): the notch,

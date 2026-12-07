@@ -170,6 +170,9 @@ All **Real**.
 - `--snapshot --remove-worktree <worktree folder> [--dry-run]`: removes a worktree only where
   nothing in it would be lost, as Clean up worktree does; `--dry-run` says whether it can go and
   what would run. Anything else after the folder is a usage error, not a removal.
+- `--snapshot --sweep`: the worktrees Mark as done left to remove later (`done-worktrees.json`),
+  and what the server's sweep would do with each now: `goes`, `until` a time, `stays` while
+  something holds, or `forget`, with why (worktree_sweep.rs). Removes none.
 
 ## Starting a session
 

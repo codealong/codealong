@@ -38,6 +38,7 @@ describe('LimitsField', () => {
         resume_for_pr_news: true,
         live_replies: false,
         hibernate_after: 0,
+        keep_done_worktrees: 3,
         show_started: false,
         agent_move: 'ask',
       },

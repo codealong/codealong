@@ -3591,17 +3591,18 @@ Commands:
               says so
   done        Mark a session done, as Mark as done in Codealong does, from inside a
               session, which may mark only its own and the ones it started. `me`: this
-              session ends once its current turn does (its terminal closes, or its
-              harness exits it and cleans up a worktree it made), and its last reply
-              stays in Your turn for its user to read and mark done, or with --archive
-              is marked seen and archived too; a prompt or message that comes to it
-              before then calls that off. A session this one started with `codealong
-              start`: it ends now and is marked seen and archived, and Codealong's main
-              window says which session did it, with an Undo. Where a session is
-              archived, its helpers whose work isn't over (at work, or waiting on its
-              user) are made its user's own sessions rather than ended. Never a session
-              that's working, waiting on its user, or on another machine; any other
-              session is its user's to mark done, in Codealong
+              session ends once its current turn does (its terminal closes, and the
+              worktree made for it stays a few days, as `[sessions] keep_done_worktrees`
+              says, before Codealong removes it where nothing in it would be lost), and
+              its last reply stays in Your turn for its user to read and mark done, or
+              with --archive is marked seen and archived too; a prompt or message that
+              comes to it before then calls that off. A session this one started with
+              `codealong start`: it ends now and is marked seen and archived, and
+              Codealong's main window says which session did it, with an Undo. Where a
+              session is archived, its helpers whose work isn't over (at work, or
+              waiting on its user) are made its user's own sessions rather than ended.
+              Never a session that's working, waiting on its user, or on another
+              machine; any other session is its user's to mark done, in Codealong
   archive     Archive one or more idle or stopped sessions on this machine (or bring
               them back with --unarchive), as Archive in Codealong does. Reversible:
               keeps conversations on disk, never closes live terminals or deletes
@@ -3987,8 +3988,9 @@ Options:
 ```
 Mark a session done, as Mark as done in Codealong does, from inside a session, which may
 mark only its own and the ones it started. `me`: this session ends once its current turn
-does (its terminal closes, or its harness exits it and cleans up a worktree it made),
-and its last reply stays in Your turn for its user to read and mark done, or with
+does (its terminal closes, and the worktree made for it stays a few days, as `[sessions]
+keep_done_worktrees` says, before Codealong removes it where nothing in it would be
+lost), and its last reply stays in Your turn for its user to read and mark done, or with
 --archive is marked seen and archived too; a prompt or message that comes to it before
 then calls that off. A session this one started with `codealong start`: it ends now and
 is marked seen and archived, and Codealong's main window says which session did it, with

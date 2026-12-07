@@ -12,7 +12,7 @@ import type { AgentMove, Lane, LimitsCfg, NudgeAbout, OwnReviewsCfg, Profile, Pu
 import { AgentPromptBox } from '../AgentPromptBox';
 import { Button, CheckBox, cx, Icon, Seg } from '../primitives';
 import { ProfileSelect } from '../ProfileSelect';
-import { AGENT_MOVE, hibernateOptions, WHEN_LIMITED, type PaneProps } from './shared';
+import { AGENT_MOVE, hibernateOptions, keepDoneWorktreesOptions, WHEN_LIMITED, type PaneProps } from './shared';
 
 /** `[limits] when_hit` and `continue_when_lifted`: what's done about a session its account's
  *  usage limit stopped; `[sessions] continue_after_network_error`, about one a lost connection
@@ -40,6 +40,7 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
     resume_for_pr_news: true,
     live_replies: false,
     hibernate_after: 0,
+    keep_done_worktrees: 3,
     show_started: false,
     agent_move: 'ask',
     ...rawSessions,
@@ -51,6 +52,7 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
   const resumesAny = sessions.resume_for_any_session ?? true;
   const resumesForPrs = sessions.resume_for_pr_news ?? true;
   const hibernateAfter = sessions.hibernate_after ?? 0;
+  const keepDone = sessions.keep_done_worktrees ?? 3;
   const agentMove: AgentMove = sessions.agent_move ?? 'ask';
   const saveSessions = (change: Partial<SessionsCfg>) => void onSave({ ...cfg, sessions: { ...sessions, ...change } });
   return (
@@ -120,6 +122,13 @@ export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
         <Seg className="ca-settings-theme" label="Hibernate idle sessions" options={hibernateOptions(hibernateAfter)} value={hibernateAfter} onPick={(id) => id !== hibernateAfter && saveSessions({ hibernate_after: id })} />
         <small>
           A session in a Ghostty, iTerm2, Terminal or Rex tab that has sat idle this long, with nothing typed there since the last prompt you sent it, has its tab closed, which ends its agent’s process and frees what that holds. A Claude Code background job is stopped, the tabs attached to it closing first. It stays in your lists, and opening it or replying to it resumes it in a new tab. Not one whose last reply may ask you something, that left a command running, whose helper is still at work, or whose tab you’re in. Sessions in tmux or in Codealong’s own terminals are left alone: Close idle sessions in the File menu closes them.
+        </small>
+      </div>
+      <div className="ca-field">
+        <span>Remove a done session’s worktree</span>
+        <Seg className="ca-settings-theme" label="Remove a done session’s worktree" options={keepDoneWorktreesOptions(keepDone)} value={keepDone} onPick={(id) => id !== keepDone && saveSessions({ keep_done_worktrees: id })} />
+        <small>
+          Mark as done ends a session and archives it at once. The worktree made for it (a Claude Code background job’s, one Claude Code made for it, or one Codealong made) stays this long, so a session that comes back finds it as it was. Then it’s removed as Clean up worktree does it, only where nothing in it would be lost, and not while its pull request is open or another session there isn’t done.
         </small>
       </div>
     </fieldset>

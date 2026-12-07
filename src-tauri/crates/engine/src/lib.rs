@@ -157,3 +157,4 @@ pub mod views;
 mod wakeask;
 pub mod windowfeed;
 mod worktree;
+mod worktree_sweep;

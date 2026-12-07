@@ -661,7 +661,7 @@ pub fn after_end(
 
 /// The lane of the worktree its harness made for `s` on this device, found by its path, links
 /// and all: `s` may be listed where it worked last.
-fn own_lane<'a>(lanes: &'a [Lane], s: &Session) -> Option<&'a Lane> {
+pub(crate) fn own_lane<'a>(lanes: &'a [Lane], s: &Session) -> Option<&'a Lane> {
     let own = Path::new(s.own_worktree.as_deref()?);
     let real = dunce::canonicalize(own).ok();
     lanes.iter().find(|l| l.device.is_none() && (Path::new(&l.path) == own || real.as_deref().is_some_and(|r| dunce::canonicalize(&l.path).is_ok_and(|p| p == r))))
