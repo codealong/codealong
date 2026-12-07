@@ -6530,10 +6530,10 @@ that said nothing to you folded into a line (what woke the first, how many more;
 each), a turn that failed in full, and a line across where another session took over. While its
 session works on what you wrote, its reply shows as it's written, under its working line; while it
 works on anything else, a line says so, with Watch it in the session. A quiet turn's words show
-with their marks (bold, code, links). Session, beside the header's open button, shows the session's
-record in the conversation's place, under a bar that says which session it is and has its earlier
-ones; there the button is Conversation, which goes back (as Esc, once the find bar is closed, and
-⌃- do, in any view that shows it). Each reply and quiet turn has a button of its own, there under
+with their marks (bold, code, links). The page button to the right of the header's open button
+shows the session's record in the conversation's place, under a bar that says which session it is
+and has its earlier ones; pressed there, it goes back (as Esc, once the find bar is closed, and ⌃-
+do, in any view that shows it). Each reply and quiet turn has a button of its own, there under
 the pointer, that shows the record found at that turn's words (the find bar opens on them); a turn
 of an earlier session shows that session. The session's … menu has Show the session (Show the
 conversation while the record shows) and Earlier sessions. A bot's session isn't offered a snooze
