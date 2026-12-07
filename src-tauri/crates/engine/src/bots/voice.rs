@@ -32,8 +32,10 @@ use serde::{Deserialize, Serialize};
 use crate::model::{Board, Status};
 use crate::transcript::Item;
 
-/// How many items of a session's record a look reads back, at most: the turns since the last look.
+/// How many items of a session's record a page of a look reads: the turns since the last look.
 const LIMIT: usize = 400;
+/// How many pages back a look reads at most, for a turn longer than a page.
+const PAGES: usize = 10;
 /// How long before its prompt shows in the session's record a message you sent can have been sent
 /// and still be the one it answers: a harness writes the prompt as it takes it, a moment on.
 const SLACK_MS: i64 = 2_000;
@@ -318,11 +320,16 @@ pub enum Known {
     Nothing,
 }
 
-/// What a bot's log knows of session `key`.
+/// What a bot's log knows of session `key`: how far it read it, or that it's new to a bot whose
+/// log has begun (another session's entries, or a message of yours it's still to answer).
 pub fn known(entries: &[Entry], key: &str) -> Known {
+    let answered = entries.iter().filter_map(|e| e.heard).max().unwrap_or(i64::MIN);
     match entries.iter().filter(|e| e.session == key).filter_map(|e| e.to).max() {
         Some(to) => Known::Read(to),
         None if entries.iter().any(|e| !e.session.is_empty()) => Known::New,
+        // What you wrote to a bot with no session yet started this one: its first reply is yours,
+        // whenever it's first seen.
+        None if entries.iter().any(|e| e.kind == Kind::You && e.at > answered) => Known::New,
         None => Known::Nothing,
     }
 }
@@ -337,8 +344,10 @@ pub fn last_session(entries: &[Entry]) -> Option<String> {
 pub enum Job {
     /// A turn began: its session is quiet till it's said something.
     Hush { key: String },
-    /// Its turns since `from` ended: read them into its conversation.
-    Read { bot: String, key: String, n: u32, from: i64, failed: bool },
+    /// Its turns since `from` ended: read them into its conversation. `last` is its last activity
+    /// as the board had it, which a read reads through, though its record's last item can be
+    /// earlier (a line that makes no item: Codex's `task_complete`).
+    Read { bot: String, key: String, n: u32, from: i64, last: i64, failed: bool },
     /// Session `key` took over for the bot.
     TookOver { bot: String, key: String, n: u32, at: i64 },
 }
@@ -391,7 +400,7 @@ impl Voice {
                 if s.last_activity <= read || !self.reading.insert(s.key.clone()) {
                     continue;
                 }
-                jobs.push(Job::Read { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read, failed: s.status == Status::Error });
+                jobs.push(Job::Read { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, from: read, last: s.last_activity, failed: s.status == Status::Error });
             }
         }
         jobs
@@ -423,26 +432,46 @@ pub fn run(engine: &crate::engine::Handle, voice: &Mutex<Voice>, jobs: Vec<Job>)
                     eprintln!("codealong: couldn't note a bot's new session in its conversation: {e:#}");
                 }
             }
-            Job::Read { bot, key, n, from, failed } => {
-                let to = look(engine, &support, &bot, &key, n, from, failed);
+            Job::Read { bot, key, n, from, last, failed } => {
+                let to = look(engine, &support, &bot, &key, n, from, failed).map(|to| to.max(last));
                 voice.lock().unwrap_or_else(|e| e.into_inner()).looked(&key, to);
             }
         }
     }
 }
 
+/// What a session recorded after `from`, oldest first: its pages back, from the newest, till one
+/// reaches `from` or its start, so a turn whose prompt is pages back is read whole (`PAGES` at
+/// most: a turn longer than that is read from where they reach). `read` reads the page before a
+/// place, the newest with none.
+fn since(mut read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>, from: i64) -> Result<Vec<Item>> {
+    let mut items: Vec<Item> = Vec::new();
+    let mut before = None;
+    for _ in 0..PAGES {
+        let page = read(before)?;
+        let reached = page.items.first().is_none_or(|i| i.at <= from);
+        let mut newer = std::mem::take(&mut items);
+        items = page.items.into_iter().filter(|i| i.at > from).collect();
+        items.append(&mut newer);
+        match page.before {
+            Some(b) if !reached => before = Some(b),
+            _ => break,
+        }
+    }
+    Ok(items)
+}
+
 /// Reads session `key`'s turns since `from` into bot `bot`'s conversation: how far it read, none
 /// when it couldn't.
 fn look(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n: u32, from: i64, failed: bool) -> Option<i64> {
     let cfg = crate::config::current().ok()?;
-    let page = match engine.read(|b| crate::transcript::page(b, &cfg, key, None, LIMIT)) {
-        Ok(p) => p,
+    let items = match since(|before| engine.read(|b| crate::transcript::page(b, &cfg, key, before, LIMIT)), from) {
+        Ok(items) => items,
         Err(e) => {
             eprintln!("codealong: couldn't read a bot's session for its conversation: {e:#}");
             return None;
         }
     };
-    let items: Vec<Item> = page.items.into_iter().filter(|i| i.at > from).collect();
     let log = read_in(support, bot);
     let answered = log.iter().filter_map(|e| e.heard).max().unwrap_or(i64::MIN);
     let yours: Vec<(i64, String)> = log.iter().filter(|e| e.kind == Kind::You && e.at > answered).map(|e| (e.at, e.text.clone())).collect();

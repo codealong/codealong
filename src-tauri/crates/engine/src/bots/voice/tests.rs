@@ -66,7 +66,46 @@ fn a_bots_log_knows_how_far_it_read_each_session() {
     let log = vec![you.clone(), replied, posted];
     assert_eq!(known(&log, "k1"), Known::Read(50));
     assert_eq!(known(&log, "k2"), Known::New, "another session of a bot it knows: read from its start");
-    assert_eq!(known(&[you], "k1"), Known::Nothing, "what you wrote before any session was there");
+    // What you wrote before any session was there, still to be answered: the session that takes
+    // it is read from its start, however late it's first seen.
+    assert_eq!(known(std::slice::from_ref(&you), "k1"), Known::New);
+    let answered = Entry { kind: Kind::Reply, heard: Some(1), ..Entry::default() };
+    assert_eq!(known(&[you, answered], "k1"), Known::Nothing, "answered by a session it doesn't name: a bot whose log has no session");
+    assert_eq!(known(&[], "k1"), Known::Nothing);
+}
+
+/// The first message to a new bot starts its session, which may be idle again by the first look:
+/// its reply is read all the same, from the session's start.
+#[test]
+fn a_new_bots_first_reply_is_read_even_once_its_session_is_idle() {
+    let mut v = Voice::default();
+    let log = vec![Entry { kind: Kind::You, at: 500, text: "Look at the advisory.".into(), ..Entry::default() }];
+    let jobs = v.due(&board(vec![bot_session("k1", 1, Status::Unread, 3_000)]), |_, key| known(&log, key), |_| last_session(&log));
+    assert_eq!(jobs, vec![Job::Read { bot: "b-1".into(), key: "k1".into(), n: 1, from: 0, last: 3_000, failed: false }]);
+}
+
+/// A turn longer than a page is read back to where the last look left off, and makes one reply.
+#[test]
+fn a_turn_longer_than_a_page_is_read_whole() {
+    let page = |items: Vec<Item>, before: Option<u64>| crate::transcript::Page { items, before, after: 0 };
+    let mut asked = Vec::new();
+    let read = |before: Option<u64>| {
+        asked.push(before);
+        Ok(match before {
+            None => page((0..3).map(|i| item(5_000 + i, "tool", "Bash · `cargo test`")).chain([item(6_000, "agent", "Done: all green.")]).collect(), Some(7)),
+            Some(7) => page(vec![item(900, "agent", "The last turn's end."), item(1_000, "you", "Run the tests."), item(1_100, "agent", "Running.")], Some(3)),
+            Some(_) => panic!("read back past where it left off"),
+        })
+    };
+    let items = since(read, 950).unwrap();
+    assert_eq!(asked, [None, Some(7)]);
+    assert_eq!(items.first().map(|i| i.at), Some(1_000));
+    let got = closing(&items, &[(990, "Run the tests.".into())], &[], "k", 1, false);
+    assert_eq!(got.iter().map(|e| (e.kind, e.text.as_str())).collect::<Vec<_>>(), [(Kind::Reply, "Done: all green.")]);
+    // A session's start ends the reading back, as does a page that reaches where it left off.
+    let mut pages = 0;
+    since(|_| { pages += 1; Ok(page(vec![item(10, "you", "Hi")], None)) }, 0).unwrap();
+    assert_eq!(pages, 1);
 }
 
 fn bot_session(key: &str, n: u32, status: Status, last: i64) -> Session {
@@ -92,10 +131,18 @@ fn a_look_reads_a_bots_session_as_its_turns_end_and_notes_one_taking_over() {
     assert!(v.due(&board(vec![bot_session("k1", 1, Status::Idle, 1_000)]), new_here, |_| None).is_empty(), "what it did before isn't read");
     assert_eq!(v.due(&board(vec![bot_session("k1", 1, Status::Working, 2_000)]), new_here, |_| None), vec![Job::Hush { key: "k1".into() }]);
     let ended = board(vec![bot_session("k1", 1, Status::Unread, 3_000)]);
-    assert_eq!(v.due(&ended, new_here, |_| None), vec![Job::Read { bot: "b-1".into(), key: "k1".into(), n: 1, from: 1_000, failed: false }]);
+    assert_eq!(v.due(&ended, new_here, |_| None), vec![Job::Read { bot: "b-1".into(), key: "k1".into(), n: 1, from: 1_000, last: 3_000, failed: false }]);
     assert!(v.due(&ended, new_here, |_| None).is_empty(), "once while it's read");
     v.looked("k1", Some(3_000));
     assert!(v.due(&ended, new_here, |_| None).is_empty(), "nothing new since");
+    // Read through its last activity as the board had it, though its record's last item is
+    // earlier: the same board again asks no read.
+    let mut w = Voice::default();
+    let late = board(vec![bot_session("k1", 1, Status::Unread, 3_000)]);
+    let jobs = w.due(&late, |_, _| Known::Read(1_000), |_| Some("k1".into()));
+    let Some(Job::Read { last, .. }) = jobs.first() else { panic!("{jobs:?}") };
+    w.looked("k1", Some(2_500_i64.max(*last)));
+    assert!(w.due(&late, |_, _| Known::Read(1_000), |_| Some("k1".into())).is_empty());
     // A turn that failed says so.
     let failed = board(vec![bot_session("k1", 1, Status::Error, 4_000)]);
     assert!(matches!(&v.due(&failed, new_here, |_| None)[..], [Job::Read { failed: true, from: 3_000, .. }]));
