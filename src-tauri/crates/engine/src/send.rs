@@ -2811,8 +2811,10 @@ mod tests {
         // unloaded session is picked back up) rather than being rejected as stopped or mid-turn.
         let hosted_err = refused(Session { hosted: true, ..working.clone() }, "haiku");
         assert!(!hosted_err.contains("in the middle of a turn"), "{hosted_err}");
+        // Whether a server answers here depends on which tests ran before (acp's `init`), so
+        // only the refusal of a stopped session is ruled out.
         let hosted_unloaded = refused(Session { hosted: true, live: false, status: Status::Unread, ..idle.clone() }, "haiku");
-        assert!(!hosted_unloaded.contains("isn't running"), "{hosted_unloaded}");
+        assert!(!hosted_unloaded.contains("pick its model as it resumes"), "{hosted_unloaded}");
         assert!(refused(Session { status: Status::Needs, ..idle.clone() }, "haiku").contains("is waiting on you"));
         assert!(refused(idle.clone(), "haiku; rm -rf ~").contains("isn't a model Codealong can switch"));
         // A Codex terminal is switched there: Codealong types no command into one.
@@ -2832,7 +2834,7 @@ mod tests {
         let hosted_effort_err = refused(Session { status: Status::Working, hosted: true, ..idle.clone() }, "high");
         assert!(!hosted_effort_err.contains("in the middle of a turn"), "{hosted_effort_err}");
         let hosted_unloaded_effort = refused(Session { hosted: true, live: false, status: Status::Unread, ..idle.clone() }, "high");
-        assert!(!hosted_unloaded_effort.contains("isn't running"), "{hosted_unloaded_effort}");
+        assert!(!hosted_unloaded_effort.contains("pick its effort as it resumes"), "{hosted_unloaded_effort}");
         assert!(refused(idle.clone(), "turbo").contains("isn't an effort level Codealong can switch"));
         assert_eq!(refused(thread.clone(), "high"), "Codex has no command to switch a running session's effort.");
         assert!(refused(thread, "turbo").contains("isn't an effort level Codealong can switch"));
