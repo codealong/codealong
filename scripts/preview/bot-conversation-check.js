@@ -3,7 +3,8 @@
 // session said to you shows whole, with what a post is about as links; turns that said nothing to
 // you fold into a line that opens to a line each; a turn that failed shows; your last question is
 // answered as it's written; a reply's In the session shows the session's record under a bar,
-// finding the reply's words there, and the bar goes back; and a bot with no session and nothing
+// finding the reply's words there, and the bar goes back; a turn of an earlier session, which the
+// archive has once another took over, shows that session at its words; and a bot with no session and nothing
 // said still says what starts one.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-conversation-check.js
 (function () {
@@ -39,7 +40,8 @@
     .then(function () {
       var log = q('.ca-botconv');
       check('opened, each says what woke it and its last words', /Vulnerability scan: GHSA-8m2c: not in any lockfile/.test(log.textContent));
-      var show = all('.ca-botconv-foot .ca-linkbtn', log).filter(function (b) { return /In the session/.test(b.textContent); })[0];
+      var said14 = all('.ca-botconv-said', log).filter(function (x) { return /One: the session-signing key rotation/.test(x.textContent); })[0];
+      var show = said14 && all('.ca-botconv-foot .ca-linkbtn', said14).filter(function (b) { return /In the session/.test(b.textContent); })[0];
       check('a reply has the way to its turn in the session', !!show);
       show.click();
       return until(function () { return q('.ca-botconv-bar'); }, 3000, 'the session’s record under its bar');
@@ -55,6 +57,15 @@
     })
     .then(function () {
       check('the bar goes back to the conversation', !q('.ca-botconv-bar'));
+      // A turn of session 13, which the archive has: shown from there, at its words.
+      var said13 = all('.ca-botconv-said').filter(function (x) { return /Session 13 kept the triage notes/.test(x.textContent); })[0];
+      var show13 = said13 && all('.ca-linkbtn', said13).filter(function (b) { return /In the session/.test(b.textContent); })[0];
+      if (show13) show13.click();
+      return wait(100);
+    })
+    .then(function () {
+      var shown = sent('show_main').map(function (a) { return a.reveal || {}; });
+      check('a turn of an earlier session shows that session, from the archive, at its words', shown.some(function (r) { return r.kind === 'session' && r.key === 'claude:claude:sec-13' && /^Session 13 kept the triage notes/.test(r.find || ''); }), JSON.stringify(shown));
       press(rowOf('bot:b-rel'));
       return until(function () { return q('.ca-botinsp'); }, 5000, 'the bot with no session’s panel');
     })

@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { mountHook } from '../testing/dom';
+import { act, engine, mountHook, settle } from '../testing/dom';
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { botViewOf, showBotConversation, showBotSession } from '../botConversation';
 import * as fx from '../testing/fixtures';
 import type { BotItem } from '../types';
 import type { FindAsk } from './ThreadFind';
-import { useBotPanel } from './BotConversation';
+import { BotConversation, useBotPanel } from './BotConversation';
 
 // A bot's session's panel (BotConversation.tsx `useBotPanel`): what a search found its session by
 // opens its record on those words, from its conversation or with the record open on others.
@@ -38,5 +40,27 @@ describe('a bot’s session’s panel', () => {
     expect(panel.current).toEqual({ shown: null, record: true, find: { words: 'x', n: 1 } });
     expect(botViewOf(other.key).session).toBe(false);
     panel.unmount();
+  });
+
+  it('shows a turn of an earlier session, put away in the archive once another took over, at its words', async () => {
+    engine.answer('bot_conversation', {
+      start: 0,
+      entries: [
+        { kind: 'reply', at: 1_000, from: 900, session: 'claude:claude:sec-13', n: 13, text: 'One: the **signing key** is due 12-27.' },
+        { kind: 'took-over', at: 2_000, session: s.key, n: 14, text: 'Session 14 took over' },
+      ],
+    });
+    const now14 = { ...s, status: 'idle' as const, bot: { ...s.bot!, n: 14 } };
+    const bot14 = { ...bot, n: 14, worktree: '/r/northwind/api', said: 2_000 } as unknown as BotItem;
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(BotConversation, { bot: bot14, session: now14, now: 3_000, onShowSession: () => {} })));
+    await settle();
+    const link = [...host.querySelectorAll<HTMLButtonElement>('.ca-botconv-foot .ca-linkbtn')].find((b) => /In the session/.test(b.textContent ?? ''));
+    expect(link).toBeDefined();
+    act(() => link!.click());
+    await settle();
+    expect(engine.sent('show_main')).toEqual([{ reveal: { kind: 'session', laneId: '/r/northwind/api', key: 'claude:claude:sec-13', find: 'One: the signing key is due 12-27.' } }]);
+    act(() => root.unmount());
   });
 });
