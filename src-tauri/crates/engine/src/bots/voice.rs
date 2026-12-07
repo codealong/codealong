@@ -183,10 +183,16 @@ pub fn heard_in(support: &Path, id: &str, session: &str, n: u32, text: &str, at:
     append_in(support, id, &[Entry { kind: Kind::You, at, text: text.trim().to_string(), session: session.to_string(), n, ..Entry::default() }])
 }
 
-/// `heard_in` for a session of a bot's on `board`, sent by you from a window: nothing for any other
-/// session. What can't be noted is said on stderr; the message has gone either way.
-pub fn heard(board: &Board, key: &str, text: &str, at: i64) {
-    let Some(bot) = board.session(key).and_then(|(_, s)| s.bot.as_ref()) else { return };
+/// The bot whose session `key` is now, on `board`: what you write to it goes in its conversation
+/// (`heard`). Not a session it had before, which nothing reads into its conversation.
+pub fn speaks_for(board: &Board, key: &str) -> Option<crate::model::SessionBot> {
+    board.session(key).and_then(|(_, s)| s.bot.clone()).filter(|b| b.current)
+}
+
+/// `heard_in` for what you wrote to `bot`'s session `key` from a window, sent at `at`: taken as
+/// it's sent, since a resume can write its prompt long after. What can't be noted is said on
+/// stderr; the message has gone either way.
+pub fn heard(bot: &crate::model::SessionBot, key: &str, text: &str, at: i64) {
     if let Err(e) = heard_in(&crate::config::support_dir(), &bot.id, key, bot.n, text, at) {
         eprintln!("codealong: couldn't note what you wrote to {} in its conversation: {e:#}", bot.name);
     }
@@ -252,13 +258,14 @@ fn is_prompt(it: &Item) -> bool {
     matches!(it.kind, "you" | "codealong" | "peer")
 }
 
-/// Whether a turn can be the one that takes what you wrote (`text`): it has your words, or a
-/// prompt that goes as yours (a window's box sends so), or it starts a session, whose first prompt
-/// says who it is whoever it goes as. Not a schedule's run, though one you made goes as yours, and
-/// not your words as an agent's bot sends them, with Codealong's line, unless they're there whole.
+/// Whether a turn can be the one that takes what you wrote (`text`): it has your words whole (a
+/// new session's first prompt has what was sent with it word for word, prompt.rs `start`, and an
+/// agent's bot sends yours with Codealong's line), or a prompt that goes as yours (a window's box
+/// sends so). Not a schedule's run, though one you made goes as yours, nor a session that a
+/// schedule or a helper's report started.
 fn answers(t: &Turn, text: &str) -> bool {
     let text = text.trim();
-    t.prompts.iter().any(|p| (!text.is_empty() && p.text.contains(text)) || (p.kind == "you" && crate::schedules::runner::glance(&p.text).is_none()) || super::prompt::glance(&p.text).is_some())
+    t.prompts.iter().any(|p| (!text.is_empty() && p.text.contains(text)) || (p.kind == "you" && crate::schedules::runner::glance(&p.text).is_none() && super::prompt::glance(&p.text).is_none()))
 }
 
 /// A record's items as turns: prompts in a row begin one (what waited for a turn to end goes in
@@ -322,9 +329,9 @@ pub enum Known {
 
 /// What a bot's log knows of session `key`: how far it read it, or that it's new to a bot whose
 /// log has begun (another session's entries, or a message of yours it's still to answer).
-pub fn known(entries: &[Entry], key: &str) -> Known {
+pub fn known(entries: &[Entry], key: &str, n: u32) -> Known {
     let answered = entries.iter().filter_map(|e| e.heard).max().unwrap_or(i64::MIN);
-    match entries.iter().filter(|e| e.session == key).filter_map(|e| e.to).max() {
+    match entries.iter().filter(|e| same_session(e, key, n)).filter_map(|e| e.to).max() {
         Some(to) => Known::Read(to),
         None if entries.iter().any(|e| !e.session.is_empty()) => Known::New,
         // What you wrote to a bot with no session yet started this one: its first reply is yours,
@@ -334,9 +341,16 @@ pub fn known(entries: &[Entry], key: &str) -> Known {
     }
 }
 
-/// The session a bot's log names last: the one it had when last looked at.
-pub fn last_session(entries: &[Entry]) -> Option<String> {
-    entries.iter().rev().find(|e| !e.session.is_empty()).map(|e| e.session.clone())
+/// Whether an entry is of session `key`, the bot's `n`th: a copy a stopped session was resumed as
+/// (runner.rs `follow_copy`) has a key of its own and keeps its number, and its record reads on
+/// back into its original's, so it's the same session going on.
+fn same_session(e: &Entry, key: &str, n: u32) -> bool {
+    e.session == key || (n > 0 && e.n == n && !e.session.is_empty())
+}
+
+/// The session a bot's log names last, with its number: the one it had when last looked at.
+pub fn last_session(entries: &[Entry]) -> Option<(String, u32)> {
+    entries.iter().rev().find(|e| !e.session.is_empty()).map(|e| (e.session.clone(), e.n))
 }
 
 /// What's to do for bots' conversations, as a board shows their sessions.
@@ -357,8 +371,8 @@ pub enum Job {
 pub struct Voice {
     /// Bot sessions in a turn on the last board.
     working: HashSet<String>,
-    /// Each bot's session on the last board, by the bot's id.
-    current: HashMap<String, String>,
+    /// Each bot's session on the last board, with its number, by the bot's id.
+    current: HashMap<String, (String, u32)>,
     /// How far each bot session's record has been read (ms), by its key.
     read: HashMap<String, i64>,
     /// Sessions being read now.
@@ -366,9 +380,11 @@ pub struct Voice {
 }
 
 impl Voice {
-    /// What's due on `board` (at `now`): `known(bot, key)` says what a bot's log knows of a session,
-    /// and `last(bot)` the session its log names last, each asked once for a session or a bot.
-    pub fn due(&mut self, board: &Board, known: impl Fn(&str, &str) -> Known, last: impl Fn(&str) -> Option<String>) -> Vec<Job> {
+    /// What's due on `board` (at `now`): `known(bot, key, n)` says what a bot's log knows of a
+    /// session, and `last(bot)` the session its log names last, with its number, each asked once
+    /// for a session or a bot. A copy that takes its session's place (the same number) goes on
+    /// from where its original was read, and isn't a session taking over.
+    pub fn due(&mut self, board: &Board, known: impl Fn(&str, &str, u32) -> Known, last: impl Fn(&str) -> Option<(String, u32)>) -> Vec<Job> {
         let mut jobs = Vec::new();
         for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
             for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
@@ -377,14 +393,20 @@ impl Voice {
                     Some(k) => Some(k.clone()),
                     None => last(&bot.id),
                 };
-                if before.as_deref().is_some_and(|k| k != s.key) {
-                    jobs.push(Job::TookOver { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, at: s.started_at.unwrap_or(s.last_activity) });
+                match &before {
+                    Some((k, n)) if *k != s.key && *n == bot.n => {
+                        if let Some(&read) = self.read.get(k) {
+                            self.read.entry(s.key.clone()).or_insert(read);
+                        }
+                    }
+                    Some((k, _)) if *k != s.key => jobs.push(Job::TookOver { bot: bot.id.clone(), key: s.key.clone(), n: bot.n, at: s.started_at.unwrap_or(s.last_activity) }),
+                    _ => {}
                 }
-                self.current.insert(bot.id.clone(), s.key.clone());
+                self.current.insert(bot.id.clone(), (s.key.clone(), bot.n));
                 let in_turn = crate::automate::in_turn(s);
                 // Read from where its log left off; a new session from its start; and a bot whose
                 // conversation begins now from this turn, or from now if it's not in one.
-                let read = *self.read.entry(s.key.clone()).or_insert_with(|| match known(&bot.id, &s.key) {
+                let read = *self.read.entry(s.key.clone()).or_insert_with(|| match known(&bot.id, &s.key, bot.n) {
                     Known::Read(to) => to,
                     Known::New => 0,
                     Known::Nothing if in_turn => s.status_since.unwrap_or(s.last_activity) - 1,
@@ -475,7 +497,7 @@ fn look(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n:
     let log = read_in(support, bot);
     let answered = log.iter().filter_map(|e| e.heard).max().unwrap_or(i64::MIN);
     let yours: Vec<(i64, String)> = log.iter().filter(|e| e.kind == Kind::You && e.at > answered).map(|e| (e.at, e.text.clone())).collect();
-    let posts: Vec<i64> = log.iter().filter(|e| e.kind == Kind::Post && e.session == key).map(|e| e.at).collect();
+    let posts: Vec<i64> = log.iter().filter(|e| e.kind == Kind::Post && same_session(e, key, n)).map(|e| e.at).collect();
     let entries = closing(&items, &yours, &posts, key, n, failed);
     if let Err(e) = append_in(support, bot, &entries) {
         eprintln!("codealong: couldn't write a bot's conversation: {e:#}");

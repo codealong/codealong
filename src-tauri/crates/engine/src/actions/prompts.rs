@@ -764,6 +764,9 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
     let suggested = matches!(c.from, From::Here | From::Phone) && engine.read(|b| b.session(key).and_then(|(_, s)| s.suggestions.as_ref()).is_some_and(|sg| sg.replies.iter().any(|r| r.trim() == p.text.trim())));
     let intended_pending = matches!(sender, send::Sender::Side(_)).then(|| crate::side::copy_pending_id(key, &p.side)).flatten();
     let side_sender = sender.clone();
+    // What you write to a bot's session goes in its conversation (bots/voice.rs), as of now: its
+    // prompt can be written long after, by a resume.
+    let to_bot = (talks(c.from) == Some(true)).then(|| (engine.read(|b| crate::bots::voice::speaks_for(b, key)), crate::util::now_ms()));
     let (mut sent, answered_question) = dispatch_side_or_send(
         || try_answer_question_from_side(engine, c, key, &p.text, &side_sender, intended_pending.as_deref()),
         || crate::outbox::send_or_hold(engine, key, &p.text, sender, p.now).map_err(words),
@@ -778,10 +781,8 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
         }
     }
     note_talking(engine, c, key);
-    // What you write to a bot's session goes in its conversation (bots/voice.rs): its reply is
-    // the turn's last words.
-    if talks(c.from) == Some(true) && !sent.opened {
-        engine.read(|b| crate::bots::voice::heard(b, key, &p.text, crate::util::now_ms()));
+    if let (Some((Some(bot), at)), false) = (&to_bot, sent.opened) {
+        crate::bots::voice::heard(bot, key, &p.text, *at);
     }
     if matches!(c.from, From::Device | From::Phone) && sent.opened {
         return Err(format!("It needs someone at this device: {}", sent.message));

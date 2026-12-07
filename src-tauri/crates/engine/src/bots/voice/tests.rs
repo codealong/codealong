@@ -61,17 +61,18 @@ fn a_turn_that_posted_or_failed_speaks_and_what_you_sent_meanwhile_is_answered_n
 #[test]
 fn a_bots_log_knows_how_far_it_read_each_session() {
     let you = Entry { kind: Kind::You, at: 1, text: "Hi".into(), ..Entry::default() };
-    let replied = Entry { kind: Kind::Reply, at: 50, session: "k1".into(), to: Some(50), ..Entry::default() };
+    let replied = Entry { kind: Kind::Reply, at: 50, session: "k1".into(), n: 1, to: Some(50), ..Entry::default() };
     let posted = Entry { kind: Kind::Post, at: 60, session: "k1".into(), ..Entry::default() };
     let log = vec![you.clone(), replied, posted];
-    assert_eq!(known(&log, "k1"), Known::Read(50));
-    assert_eq!(known(&log, "k2"), Known::New, "another session of a bot it knows: read from its start");
+    assert_eq!(known(&log, "k1", 1), Known::Read(50));
+    assert_eq!(known(&log, "k2", 2), Known::New, "another session of a bot it knows: read from its start");
+    assert_eq!(known(&log, "k1-copy", 1), Known::Read(50), "a copy keeps its session's number, and goes on from it");
     // What you wrote before any session was there, still to be answered: the session that takes
     // it is read from its start, however late it's first seen.
-    assert_eq!(known(std::slice::from_ref(&you), "k1"), Known::New);
+    assert_eq!(known(std::slice::from_ref(&you), "k1", 1), Known::New);
     let answered = Entry { kind: Kind::Reply, heard: Some(1), ..Entry::default() };
-    assert_eq!(known(&[you, answered], "k1"), Known::Nothing, "answered by a session it doesn't name: a bot whose log has no session");
-    assert_eq!(known(&[], "k1"), Known::Nothing);
+    assert_eq!(known(&[you, answered], "k1", 1), Known::Nothing, "answered by a session it doesn't name: a bot whose log has no session");
+    assert_eq!(known(&[], "k1", 1), Known::Nothing);
 }
 
 /// The first message to a new bot starts its session, which may be idle again by the first look:
@@ -80,7 +81,7 @@ fn a_bots_log_knows_how_far_it_read_each_session() {
 fn a_new_bots_first_reply_is_read_even_once_its_session_is_idle() {
     let mut v = Voice::default();
     let log = vec![Entry { kind: Kind::You, at: 500, text: "Look at the advisory.".into(), ..Entry::default() }];
-    let jobs = v.due(&board(vec![bot_session("k1", 1, Status::Unread, 3_000)]), |_, key| known(&log, key), |_| last_session(&log));
+    let jobs = v.due(&board(vec![bot_session("k1", 1, Status::Unread, 3_000)]), |_, key, n| known(&log, key, n), |_| last_session(&log));
     assert_eq!(jobs, vec![Job::Read { bot: "b-1".into(), key: "k1".into(), n: 1, from: 0, last: 3_000, failed: false }]);
 }
 
@@ -127,7 +128,7 @@ fn board(sessions: Vec<Session>) -> Board {
 #[test]
 fn a_look_reads_a_bots_session_as_its_turns_end_and_notes_one_taking_over() {
     let mut v = Voice::default();
-    let new_here = |_: &str, _: &str| Known::Nothing;
+    let new_here = |_: &str, _: &str, _: u32| Known::Nothing;
     assert!(v.due(&board(vec![bot_session("k1", 1, Status::Idle, 1_000)]), new_here, |_| None).is_empty(), "what it did before isn't read");
     assert_eq!(v.due(&board(vec![bot_session("k1", 1, Status::Working, 2_000)]), new_here, |_| None), vec![Job::Hush { key: "k1".into() }]);
     let ended = board(vec![bot_session("k1", 1, Status::Unread, 3_000)]);
@@ -139,21 +140,21 @@ fn a_look_reads_a_bots_session_as_its_turns_end_and_notes_one_taking_over() {
     // earlier: the same board again asks no read.
     let mut w = Voice::default();
     let late = board(vec![bot_session("k1", 1, Status::Unread, 3_000)]);
-    let jobs = w.due(&late, |_, _| Known::Read(1_000), |_| Some("k1".into()));
+    let jobs = w.due(&late, |_, _, _| Known::Read(1_000), |_| Some(("k1".into(), 1)));
     let Some(Job::Read { last, .. }) = jobs.first() else { panic!("{jobs:?}") };
     w.looked("k1", Some(2_500_i64.max(*last)));
-    assert!(w.due(&late, |_, _| Known::Read(1_000), |_| Some("k1".into())).is_empty());
+    assert!(w.due(&late, |_, _, _| Known::Read(1_000), |_| Some(("k1".into(), 1))).is_empty());
     // A turn that failed says so.
     let failed = board(vec![bot_session("k1", 1, Status::Error, 4_000)]);
     assert!(matches!(&v.due(&failed, new_here, |_| None)[..], [Job::Read { failed: true, from: 3_000, .. }]));
     v.looked("k1", Some(4_000));
     // Another session takes over.
-    let jobs = v.due(&board(vec![bot_session("k2", 2, Status::Unread, 5_000)]), |_, _| Known::New, |_| None);
+    let jobs = v.due(&board(vec![bot_session("k2", 2, Status::Unread, 5_000)]), |_, _, _| Known::New, |_| None);
     assert_eq!(jobs[0], Job::TookOver { bot: "b-1".into(), key: "k2".into(), n: 2, at: 5_000 });
     assert!(matches!(&jobs[1], Job::Read { key, from: 0, n: 2, .. } if key == "k2"), "{jobs:?}");
     // After a restart, the log says which session it last had.
     let mut after = Voice::default();
-    let jobs = after.due(&board(vec![bot_session("k2", 2, Status::Idle, 5_000)]), |_, _| Known::Read(5_000), |_| Some("k2".into()));
+    let jobs = after.due(&board(vec![bot_session("k2", 2, Status::Idle, 5_000)]), |_, _, _| Known::Read(5_000), |_| Some(("k2".into(), 2)));
     assert!(jobs.is_empty(), "{jobs:?}");
     // Another bot's session, or one it had before, isn't its conversation's.
     let mut earlier = bot_session("k0", 0, Status::Unread, 9_000);
@@ -175,4 +176,45 @@ fn a_bots_conversation_is_only_added_to_and_a_torn_line_is_passed_over() {
     let line = StatusLine { line: "2 at work · next sweep 9:00".into(), at: 3_000, session: "k1".into() };
     set_status_in(&dir, "b-1", &line).unwrap();
     assert_eq!(status_in(&dir, "b-1"), Some(line));
+}
+
+/// A stopped session resumed as a copy takes its place under a key of its own and keeps its
+/// number: it goes on from where its original was read, and no session took over.
+#[test]
+fn a_copy_of_a_bots_session_goes_on_from_its_original() {
+    let mut v = Voice::default();
+    let read_to = |_: &str, key: &str, _: u32| if key == "k1" { Known::Read(3_000) } else { Known::New };
+    assert!(v.due(&board(vec![bot_session("k1", 4, Status::Idle, 3_000)]), read_to, |_| Some(("k1".into(), 4))).is_empty());
+    let jobs = v.due(&board(vec![bot_session("k1-copy", 4, Status::Unread, 5_000)]), read_to, |_| Some(("k1".into(), 4)));
+    assert_eq!(jobs, vec![Job::Read { bot: "b-1".into(), key: "k1-copy".into(), n: 4, from: 3_000, last: 5_000, failed: false }]);
+    // After a restart, the log knows it by its number.
+    let log = vec![Entry { kind: Kind::Turn, at: 3_000, session: "k1".into(), n: 4, to: Some(3_000), ..Entry::default() }];
+    let jobs = Voice::default().due(&board(vec![bot_session("k1-copy", 4, Status::Unread, 5_000)]), |_, key, n| known(&log, key, n), |_| last_session(&log));
+    assert!(matches!(&jobs[..], [Job::Read { from: 3_000, .. }]), "{jobs:?}");
+}
+
+/// A session a schedule started while a message of yours waits isn't your reply: only a turn with
+/// your words, or one that goes as yours, takes it.
+#[test]
+fn a_session_a_schedule_started_doesnt_take_what_you_wrote() {
+    let dir = crate::fixtures::scratch("bot-voice-opening");
+    let sched = "Sweep.\n\nThis comes from the schedule “Weekday sweep”: its 9:00 run.";
+    let opening = crate::bots::prompt::start("Security", "security", "Keep watch.", &dir.join("notes.md"), 2, None, &[], &[sched.into()]);
+    let items = vec![item(1_000, "codealong", opening.clone()), item(2_000, "agent", "Swept.")];
+    assert_eq!(closing(&items, &[(900, "Is anything due?".into())], &[], "k", 2, false)[0].kind, Kind::Turn);
+    // One that what you wrote started has it word for word.
+    let yours = crate::bots::prompt::start("Security", "security", "Keep watch.", &dir.join("notes.md"), 2, None, &[], &["Is anything due?".into()]);
+    let items = vec![item(1_000, "codealong", yours), item(2_000, "agent", "No.")];
+    assert_eq!(closing(&items, &[(900, "Is anything due?".into())], &[], "k", 2, false)[0].kind, Kind::Reply);
+}
+
+/// What you write goes in the conversation of the bot whose session it is now; one it had before
+/// isn't read into it, so what you write there isn't noted as waiting on an answer.
+#[test]
+fn what_you_write_to_a_session_a_bot_had_before_isnt_noted() {
+    let mut earlier = bot_session("k0", 1, Status::Idle, 1_000);
+    earlier.bot.as_mut().unwrap().current = false;
+    let b = board(vec![earlier, bot_session("k1", 2, Status::Idle, 2_000), crate::fixtures::session("plain")]);
+    assert_eq!(speaks_for(&b, "k1").map(|bot| (bot.id, bot.n)), Some(("b-1".into(), 2)));
+    assert!(speaks_for(&b, "k0").is_none() && speaks_for(&b, "plain").is_none() && speaks_for(&b, "gone").is_none());
 }
