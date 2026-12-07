@@ -1,7 +1,8 @@
 // Checks what a bot's session's panel adds over its conversation (BotPills.tsx, botConversation.ts):
 // its row in the list says its status as what it's doing; what it started that's at work or waits
 // on you shows as pills under its status, the one waiting on you first and marked; the pointer
-// resting on that one opens a card with what it asks in its own words, Jev's pick and why, and what
+// resting on that one opens a card with what it asks in its own words, what's suggested you answer
+// and why, and what
 // a click does; a click shows it; and from its session's record, Esc (once the find bar has taken
 // its own) and ⌃- go back to the conversation.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-pills-check.js
@@ -36,7 +37,7 @@
     })
     .then(function (card) {
       check('its card says what it asks in its own words', /lodash 4\.17\.23 fixes the advisory but needs Node 18/.test(card.textContent), card.textContent.slice(0, 200));
-      check('and Jev’s pick, with why', /Jev picks/.test(card.textContent) && /Move CI to Node 20 in this PR/.test((q('.ca-botpill-jev-pick', card) || {}).textContent || '') && /due for Node 20 anyway/.test(card.textContent));
+      check('and what’s suggested you answer, with why', /Suggested/.test(card.textContent) && /Move CI to Node 20 in this PR/.test((q('.ca-botpill-jev-pick', card) || {}).textContent || '') && /due for Node 20 anyway/.test(card.textContent));
       check('and that a click answers it in its question box', /Click to answer it in its question box/.test(card.textContent));
       inSession().click();
       return until(function () { return q('.ca-botconv-bar') && q('.ca-findbar input'); }, 3000, 'the record, with the find bar on the turn’s words');

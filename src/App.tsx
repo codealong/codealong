@@ -739,6 +739,7 @@ export function App() {
     selectedLane: view === 'schedules' ? (schedView.scheduleRow?.lane ?? null) : selectedLane,
     startLaneId,
     terminalAt,
+    shownSession,
     projects,
     pinnedRows: lists.pinnedRows,
     orderedLanes: mainActs.orderedLanes,

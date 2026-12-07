@@ -6490,12 +6490,13 @@ session works on what you wrote, its reply shows as it's written, under its work
 works on anything else, a line says so, with Watch it in the session. Each reply and quiet turn has
 In the session, which shows the session's record in the conversation's place, found at that turn's
 words (the find bar opens on them), under a bar with Back to the conversation (Esc, once the find
-bar is closed, and ⌃- go back too) and its earlier sessions; a turn of an earlier session shows that
+bar is closed, and ⌃- go back too, in any view that shows it) and its earlier sessions; a turn of an earlier session shows that
 session. The session's … menu has Show the session (Show the conversation while the record shows) and
 Earlier sessions. Under the bot's status are pills for what its session started that's at work or
 waits on you, the waiting ones first and marked with what they wait for (in place of their lines
-under its title): resting the pointer on one shows what it asks in its own words and what Jev would
-answer, and a click shows it, at its question box. The bot's row in the list, and its session's
+under its title; one snoozed or set aside isn't marked): resting the pointer on one shows what it
+asks in its own words and what's suggested you answer, and by whom, and a click shows it, at its
+question box. The bot's row in the list, and its session's
 everywhere else, says its status as what it's doing, unless it waits on you.
 
 May wake sessions (`--may-wake`, off for a new bot, and only with May message sessions on) lets a

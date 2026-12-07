@@ -6,6 +6,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
+import { heldBack, listedStatus } from './lanes';
 import { plainOf } from './threadFind';
 import type { BotConversation, BotEntry, Session } from './types';
 
@@ -80,30 +81,39 @@ export function withEarlier(shown: BotShown, page: BotConversation): BotShown {
   return { ...shown, start: page.start, entries: [...page.entries, ...shown.entries] };
 }
 
-/** Whether `s` waits on you for something: it asks you, wants an approval or ended in an error. */
-export function pillWaits(s: Pick<Session, 'status'>): boolean {
-  return s.status === 'needs' || s.status === 'error';
+/** Whether `s` waits on you for something, as the board lists it: it asks you, wants an approval
+ *  or ended in an error, and isn't held back (snoozed, set aside for its side conversation, its
+ *  reply being read: lanes.ts `heldBack`, `listedStatus`). */
+export function pillWaits(s: Pick<Session, 'status' | 'snoozedUntil' | 'aside' | 'reading'>): boolean {
+  const status = listedStatus(s);
+  return !heldBack(s) && (status === 'needs' || status === 'error');
 }
 
 /** The sessions a bot's session started (`Lineage.to`: its helpers, and what it started as yours)
- *  that its header shows as pills: those at work or waiting on you, the waiting ones first, the
- *  latest started first within each. What's done is in its conversation and the list. */
+ *  that its header shows as pills: those at work, as the board lists them (one set aside is), or
+ *  waiting on you, the waiting ones first, the latest started first within each. What's done, or
+ *  held back from what waits on you, is in its conversation and the list. */
 export function botPillsOf<K extends { session: Session }>(kin: readonly K[]): K[] {
   const started = (s: Session) => s.startedAt ?? s.lastPromptAt ?? 0;
   return kin
-    .filter((k) => !k.session.archived && (k.session.status === 'working' || pillWaits(k.session)))
+    .filter((k) => !k.session.archived && (listedStatus(k.session) === 'working' || pillWaits(k.session)))
     .sort((a, b) => Number(pillWaits(b.session)) - Number(pillWaits(a.session)) || started(b.session) - started(a.session));
 }
 
-/** What Jev would answer a session that waits on you (`Session.suggestions`): its pick among the
- *  choices of the first question it asks, with why, or its likeliest reply, with its note. */
-export function jevAnswer(s: Pick<Session, 'suggestions'>): { pick: string; why: string | null } | null {
+/** What's suggested you answer a session that waits on you (`Session.suggestions`, from Jev or a
+ *  session that ran `codealong session suggest`), and who suggested it (null: not said): the pick
+ *  for the question its excerpt asks (the first it asked; the picks come in their questions'
+ *  alphabetical order), else the first question's, with why; or its likeliest reply, with its note. */
+export function suggestedAnswer(s: Pick<Session, 'suggestions' | 'excerpt'>): { pick: string; why: string | null; by: string | null } | null {
   const sug = s.suggestions;
   if (!sug) return null;
-  const [question, labels] = Object.entries(sug.picks ?? {}).find(([, l]) => l.length > 0) ?? [];
-  if (question && labels) return { pick: labels.join(', '), why: sug.why?.[question] ?? null };
+  const by = sug.byTitle ?? null;
+  const picks = Object.entries(sug.picks ?? {}).filter(([, l]) => l.length > 0);
+  const asked = (s.excerpt ?? '').trim().replace(/…$/, '');
+  const shown = picks.find(([q]) => q.trim() === asked) ?? picks.find(([q]) => !!asked && (q.trim().startsWith(asked) || asked.startsWith(q.trim()))) ?? picks[0];
+  if (shown) return { pick: shown[1].join(', '), why: sug.why?.[shown[0]] ?? null, by };
   const reply = sug.replies.find((r) => r.trim());
-  return reply ? { pick: reply, why: sug.note ?? null } : null;
+  return reply ? { pick: reply, why: sug.note ?? null, by } : null;
 }
 
 /** What a post is about (`Entry.about`: keys, ids or links), as bare links its Markdown shows as

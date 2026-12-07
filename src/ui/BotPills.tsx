@@ -2,9 +2,9 @@
 // in its header (botConversation.ts `botPillsOf`): each its glyph, its title and what it waits on
 // you for. A click shows it, where its question box is when it asks you something; a right-click
 // has its menu; and the pointer resting on one opens a card with what it asks in its own words and
-// what Jev would answer.
+// what's suggested you answer, saying who suggested it.
 
-import { botPillsOf, jevAnswer, pillWaits } from '../botConversation';
+import { botPillsOf, pillWaits, suggestedAnswer } from '../botConversation';
 import { absolute, agoPhrase } from '../format';
 import { sessionFlag, waitsOnYou } from '../lanes';
 import type { Kin } from '../lineage';
@@ -69,10 +69,10 @@ function BotPill({ kin, now, onShow, onMenu }: { kin: Kin; now: number; onShow?:
   );
 }
 
-/** A pill's card: what the session asks you in its own words (or, at work, what it's doing), what
- *  Jev would answer where it has a suggestion, and what a click does. */
+/** A pill's card: what the session asks you in its own words (or, at work, what it's doing), what's
+ *  suggested you answer and who suggested it, as its question box says it, and what a click does. */
 function BotPillCard({ card, session: s, words, now }: { card: HoverCardState; session: Session; words: string | null; now: number }) {
-  const jev = pillWaits(s) ? jevAnswer(s) : null;
+  const suggested = pillWaits(s) ? suggestedAnswer(s) : null;
   const since = s.statusSince ?? s.lastActivity;
   return (
     <HoverCard card={card} label={s.title} className="ca-botpill-card">
@@ -88,14 +88,14 @@ function BotPillCard({ card, session: s, words, now }: { card: HoverCardState; s
           <Rich text={s.excerpt} now={now} />
         </p>
       )}
-      {jev && (
+      {suggested && (
         <div className="ca-botpill-jev">
           <span className="ca-botpill-jev-who">
             <Icon name="sparkles" size={12} />
-            Jev picks
+            {suggested.by ? `Suggested by ${suggested.by}` : 'Suggested'}
           </span>
-          <span className="ca-chip ca-botpill-jev-pick">{jev.pick}</span>
-          {jev.why && <p className="ca-botpill-jev-why">{jev.why}</p>}
+          <span className="ca-chip ca-botpill-jev-pick">{suggested.pick}</span>
+          {suggested.why && <p className="ca-botpill-jev-why">{suggested.why}</p>}
         </div>
       )}
       <p className="ca-botpill-hint">{waitsOnYou(s) ? 'Click to answer it in its question box' : s.status === 'needs' ? 'Click to answer it' : 'Click to show it'}</p>
