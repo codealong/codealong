@@ -73,6 +73,7 @@ import { runFolder } from './RunButton';
 import { AddChip, LabelChip, TodoGlyph } from './TodoBits';
 import { keysIn } from '../platform';
 import { BotStatus } from './BotConversation';
+import { BotPills } from './BotPills';
 
 /** The PRs it worked on, and the pages it made, each shown as chips before a "+N": a long session
  *  can have made many of either. */
@@ -475,7 +476,10 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const tasksShown = allTasks && (s.tasks?.length ?? 0) > 0;
   // The latest started first: it's the one shown, and the rest open under it in the order they
   // started, so the list holds still as they work.
-  const came = useMemo(() => cameLines(lineage), [lineage]);
+  // A bot's session now shows what it started that's at work or waits on you as pills under its
+  // status (BotPills.tsx), in place of their lines.
+  const botHead = !!bot && !!s.bot?.current;
+  const came = useMemo(() => cameLines(botHead && lineage ? { ...lineage, to: [] } : lineage), [lineage, botHead]);
   const listed = useMemo(() => panelTodos(todos ?? []), [todos]);
   // The todo it's on: one in progress, else one still to do. Done and archived ones wait behind
   // "+N", or a count that says what they are.
@@ -583,6 +587,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         </div>
       </div>
       {bot?.status && s.bot?.current && <BotStatus status={bot.status} now={now} />}
+      {botHead && lineage && <BotPills kin={lineage.to} now={now} onShow={onShowSession} onMenu={onSessionMenu} />}
       {came.length > 0 && (
         <div className="ca-sessinsp-kids" role="list" aria-label="What came of this session">
           {(allKin ? came : came.slice(0, 1)).map((line, i) => (

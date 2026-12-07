@@ -80,6 +80,32 @@ export function withEarlier(shown: BotShown, page: BotConversation): BotShown {
   return { ...shown, start: page.start, entries: [...page.entries, ...shown.entries] };
 }
 
+/** Whether `s` waits on you for something: it asks you, wants an approval or ended in an error. */
+export function pillWaits(s: Pick<Session, 'status'>): boolean {
+  return s.status === 'needs' || s.status === 'error';
+}
+
+/** The sessions a bot's session started (`Lineage.to`: its helpers, and what it started as yours)
+ *  that its header shows as pills: those at work or waiting on you, the waiting ones first, the
+ *  latest started first within each. What's done is in its conversation and the list. */
+export function botPillsOf<K extends { session: Session }>(kin: readonly K[]): K[] {
+  const started = (s: Session) => s.startedAt ?? s.lastPromptAt ?? 0;
+  return kin
+    .filter((k) => !k.session.archived && (k.session.status === 'working' || pillWaits(k.session)))
+    .sort((a, b) => Number(pillWaits(b.session)) - Number(pillWaits(a.session)) || started(b.session) - started(a.session));
+}
+
+/** What Jev would answer a session that waits on you (`Session.suggestions`): its pick among the
+ *  choices of the first question it asks, with why, or its likeliest reply, with its note. */
+export function jevAnswer(s: Pick<Session, 'suggestions'>): { pick: string; why: string | null } | null {
+  const sug = s.suggestions;
+  if (!sug) return null;
+  const [question, labels] = Object.entries(sug.picks ?? {}).find(([, l]) => l.length > 0) ?? [];
+  if (question && labels) return { pick: labels.join(', '), why: sug.why?.[question] ?? null };
+  const reply = sug.replies.find((r) => r.trim());
+  return reply ? { pick: reply, why: sug.note ?? null } : null;
+}
+
 /** What a post is about (`Entry.about`: keys, ids or links), as bare links its Markdown shows as
  *  chips: a session, todo, schedule or bot by its link, a PR by its address. What's none of
  *  those is left out. */
@@ -150,6 +176,14 @@ export function landingWords(text: string | null | undefined): string | null {
 export function showBotConversation(key: string): void {
   views.delete(key);
   emit();
+}
+
+/** Back from session `key`'s record to its bot's conversation, as Esc and ⌃- go back from it
+ *  (mainKeys.ts, useBoardHistory.ts): whether it was showing the record. */
+export function backToConversation(key: string | null | undefined): boolean {
+  if (!key || !botViewOf(key).session) return false;
+  showBotConversation(key);
+  return true;
 }
 
 export function useBotView(key: string): BotView {

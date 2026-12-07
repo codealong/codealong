@@ -681,6 +681,11 @@ function withBots(out, opts) {
   var started = opts.started && (byKey('claude:claude2:invoice-totals') || others[2]);
   if (started && started.session.key !== key) {
     Object.assign(started.session, { title: 'Patch the lodash advisory', status: 'unread', live: false, statusSince: now - 6 * min, lastActivity: now - 6 * min, helper: null, origin: { key: key, how: 'started' }, snoozedUntil: null, asks: false });
+    // With `asks` too, it waits on your answer to its question, which Jev has picked a choice for.
+    if (opts.asks) {
+      var q = 'lodash 4.17.23 fixes the advisory but needs Node 18, and the CI image is still on Node 16. Move the CI image to Node 20 in this PR, or pin lodash 4.17.21 with an override for now?';
+      Object.assign(started.session, { status: 'needs', need: 'question', live: true, statusSince: now - 4 * min, lastActivity: now - 4 * min, excerpt: q, suggestions: { replies: [], picks: { [q]: ['Move CI to Node 20 in this PR'] }, why: { [q]: 'The CI image is due for Node 20 anyway.' }, at: now - 3 * min } });
+    }
     window.__BOT_STARTED__ = started.session.key;
   }
   // Release captain starts in another worktree, Kestrel's where there's one.
@@ -713,6 +718,8 @@ function withBots(out, opts) {
     },
   ]);
   window.__BOT_SAID__ = botSaid(key, now);
+  // Its session says its status as what it's doing, as the engine marks it (bots.rs `mark_status`).
+  home.session.detail = '2 at work · 1 asks you · a PR to review · next sweep 9:00';
   out.schedules = (out.schedules || []).concat([
     schedule('s-bot-sweep', 'Weekday sweep', { kind: 'time', rule: 'weekdays 9:00' }, 'Weekdays at 9:00', 'b-sec', 'Go through what’s due this week, and start a helper for anything due in two days.', 17 * hour, [{ at: now - 6 * hour, why: '9:00', outcome: 'sent', said: 'To the bot “Security obligations”, which starts a session for it.', session: key }]),
     schedule('s-bot-scan', 'Vulnerability scan', { kind: 'watch', command: "osv-scanner --format json -r . | jq -c '.results[].packages[].vulnerabilities[].id'", every: '2h', mode: 'lines' }, 'When `osv-scanner --format json -r . | jq -c …` prints new lines, every 2h', 'b-sec', 'A new advisory showed up: triage it.', 106 * min, [{ at: now - 14 * min, why: 'Its watch found: GHSA-8m2c', outcome: 'sent', said: 'To the bot “Security obligations”, which is busy: its session gets this once its turn ends.', session: key }]),

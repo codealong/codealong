@@ -518,3 +518,27 @@ fn a_new_bot_is_given_an_id_no_bot_has() {
     assert_eq!(unused_id(&file, || made.next().unwrap()), "b-2");
     assert!(unused_id(&file, new_id).starts_with("b-"));
 }
+
+/// A bot's session says its bot's status line as what it's doing, unless it waits on you; nor does
+/// another session, or a visitor's copy of it in another worktree.
+#[test]
+fn a_bots_session_says_its_status_line_unless_it_waits_on_you() {
+    let status = voice::StatusLine { line: "2 at work · 1 asks you".into(), at: 1, session: "claude:claude:k".into() };
+    let item = Item { session: Some("k".into()), status: Some(status), ..Item::default() };
+    let own = |st: Status| Session { status: st, detail: Some("Bash · `npm test`".into()), ..session("k") };
+    let visitor = Session { visitor: Some("worked in it".into()), ..own(Status::Working) };
+    let mut lanes = vec![lane("/r/a", vec![own(Status::Working), Session { detail: Some("Its own".into()), ..session("other") }]), lane("/r/b", vec![visitor])];
+    mark_status(&mut lanes, std::slice::from_ref(&item));
+    assert_eq!(lanes[0].sessions[0].detail.as_deref(), Some("2 at work · 1 asks you"));
+    assert_eq!(lanes[0].sessions[1].detail.as_deref(), Some("Its own"));
+    assert_eq!(lanes[1].sessions[0].detail.as_deref(), Some("Bash · `npm test`"), "a visitor's copy");
+    for st in [Status::Needs, Status::Error] {
+        let mut waits = vec![lane("/r/a", vec![own(st)])];
+        mark_status(&mut waits, std::slice::from_ref(&item));
+        assert_eq!(waits[0].sessions[0].detail.as_deref(), Some("Bash · `npm test`"), "{st:?}: what it waits on you for");
+    }
+    let blank = Item { status: Some(voice::StatusLine { line: "  ".into(), ..voice::StatusLine::default() }), ..item };
+    let mut lanes = vec![lane("/r/a", vec![own(Status::Idle)])];
+    mark_status(&mut lanes, &[blank]);
+    assert_eq!(lanes[0].sessions[0].detail.as_deref(), Some("Bash · `npm test`"));
+}

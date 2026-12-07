@@ -89,6 +89,7 @@
 @import '../ui/SchedulePanel.css';
 @import '../ui/BotFace.css';
 @import '../ui/BotConversation.css';
+@import '../ui/BotPills.css';
 @import '../ui/dashboards/Dashboards.css';
 @import '../ui/ScheduleDialog.css';
 @import '../ui/DescriptionEditor.css';

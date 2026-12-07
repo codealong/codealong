@@ -26,6 +26,7 @@ import { openSwitcher, projectForDigit } from './ui/ProjectSwitcher';
 import type { PrRowItem } from './ui/PrsView';
 import type { SessionItem } from './ui/SessionsView';
 import { zoomStep, type ZoomStep } from './zoom';
+import { backToConversation } from './botConversation';
 
 /** The chords Sessions' box hands the list: ⌥↑ ⌥↓ (with ⇧, to what waits on you), ⌃⌘ with a
  *  menu's letter or ↑ ↓, ⇧⌘F and ⌃Tab. A text field has no use of its own for any of them but
@@ -436,6 +437,12 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
   if (e.key === 'Escape' && picking) {
     e.preventDefault();
     listPicks?.clear();
+    return;
+  }
+  // Esc from a bot's session's record goes back to its conversation (botConversation.ts), as ⌃-
+  // does; the find bar the record opens with takes its own Esc first.
+  if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && selected?.kind === 'agent' && backToConversation(selected.session.key)) {
+    e.preventDefault();
     return;
   }
   // A ⌃⌘ chord the panel took for what it shows (a PR's strip, PrStrip.tsx) isn't also the row's,

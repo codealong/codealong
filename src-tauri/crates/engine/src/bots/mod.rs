@@ -716,6 +716,23 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
         .collect()
 }
 
+/// A bot's session says its bot's status line (`codealong bot status`) as what it's doing, on its
+/// row in every window and on your other devices, unless it waits on you, when what it waits for
+/// says more.
+pub fn mark_status(lanes: &mut [crate::model::Lane], bots: &[Item]) {
+    for item in bots {
+        let (Some(key), Some(status)) = (item.session.as_ref(), item.status.as_ref()) else { continue };
+        if status.line.trim().is_empty() {
+            continue;
+        }
+        for s in lanes.iter_mut().flat_map(|l| l.sessions.iter_mut()).filter(|s| &s.key == key && s.visitor.is_none()) {
+            if !matches!(s.status, crate::model::Status::Needs | crate::model::Status::Error) {
+                s.detail = Some(status.line.clone());
+            }
+        }
+    }
+}
+
 /// The bots as a reader its account's boundary group keeps out has them (`boundary::reads_for`):
 /// what was sent to each, waiting for its session (`Item::queued`'s messages, which can carry what
 /// a helper inside the group said), cleared; how many wait, and why each came, kept. Nothing

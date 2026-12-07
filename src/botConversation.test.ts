@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { aboutText, answersYou, botRows, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
-import type { BotEntry } from './types';
+import { aboutText, answersYou, backToConversation, botPillsOf, botRows, jevAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
+import type { BotEntry, Session } from './types';
 
 const entry = (kind: BotEntry['kind'], at: number, more: Partial<BotEntry> = {}): BotEntry => ({ kind, at, ...more });
 
@@ -113,5 +113,26 @@ describe('a bot’s conversation', () => {
     showBotSessionFind('claude:c:found', { words: 'rate limit', n: 6 });
     expect(botViewOf('claude:c:found').session).toBe(true);
     showBotConversation('claude:c:found');
+  });
+
+  it('shows as pills what a bot’s session started that’s at work or waits on you, the waiting ones first', () => {
+    const kin = (key: string, status: Session['status'], started: number, more: Partial<Session> = {}) => ({ session: { key, status, startedAt: started, lastPromptAt: started, archived: false, ...more } as Session });
+    const pills = botPillsOf([kin('a', 'working', 1), kin('b', 'needs', 2), kin('c', 'idle', 3), kin('d', 'working', 4), kin('e', 'error', 5), kin('f', 'unread', 6), kin('g', 'needs', 7, { archived: true })]);
+    expect(pills.map((k) => k.session.key)).toEqual(['e', 'b', 'd', 'a']);
+  });
+
+  it('says what Jev would answer: its pick for the first question, with why, or its likeliest reply', () => {
+    expect(jevAnswer({ suggestions: { replies: [], picks: { 'Which?': ['Node 20'] }, why: { 'Which?': 'It’s due.' } } as unknown as Session['suggestions'] })).toEqual({ pick: 'Node 20', why: 'It’s due.' });
+    expect(jevAnswer({ suggestions: { replies: [' ', 'Go on.'], note: 'It asked twice.' } as unknown as Session['suggestions'] })).toEqual({ pick: 'Go on.', why: 'It asked twice.' });
+    expect(jevAnswer({ suggestions: { replies: [] } as unknown as Session['suggestions'] })).toBeNull();
+    expect(jevAnswer({})).toBeNull();
+  });
+
+  it('goes back from a bot’s session’s record to its conversation, and says whether it did', () => {
+    expect(backToConversation('claude:c:back')).toBe(false);
+    showBotSession('claude:c:back');
+    expect(backToConversation('claude:c:back')).toBe(true);
+    expect(botViewOf('claude:c:back').session).toBe(false);
+    expect(backToConversation(null)).toBe(false);
   });
 });
