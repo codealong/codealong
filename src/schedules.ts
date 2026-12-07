@@ -47,14 +47,15 @@ export const OUTCOME_TONE: Record<ScheduleOutcome, RunTone> = {
 };
 
 /** Why a run ran, where that says more than the time it was due, which its line in the panel shows
- *  already: a watch's find, an event, Run now. A time's run is "9:00", "9:00, late" or, sent once
- *  its session's turn ended, "its 9:00 run" (runner.rs `due_jobs`): none, and whether it was late.
+ *  already: a watch's find, an event, Run now. A time's run is "9:00" or "9:00, late" (runner.rs
+ *  `due_jobs`): none, and whether it was late. Sent once its session's turn ended, it's "its 9:00
+ *  run", which its line leaves to its time but its opened line says, its time being later.
  *  `line` is it as the run's line says it: a watch's one find without the "Its watch found: " every
  *  run of a watch starts with (runner.rs `watch_in`). */
 export function runReason(why: string): { why: string | null; line: string | null; late: boolean } {
   const said = why.trim();
-  const m = /^(?:its )?\d{1,2}:\d{2}(?: run)?(, late)?$/.exec(said);
-  if (m) return { why: null, line: null, late: !!m[1] };
+  const m = /^(its )?\d{1,2}:\d{2}(?: run)?(, late)?$/.exec(said);
+  if (m) return { why: m[1] ? said : null, line: null, late: !!m[2] };
   return { why: said || null, line: said.replace(/^Its watch found: /, '') || null, late: false };
 }
 

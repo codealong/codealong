@@ -354,7 +354,7 @@ export function SchedulesView(props: SchedulesViewProps) {
           )}
           {section('paused').length > 0 && (
             <section className="ca-bayblock">
-              <SectionHeader icon="player-pause" label="Paused" count={section('paused').length} hint="Nothing runs them until they’re turned back on" />
+              <SectionHeader icon="player-pause" label="Paused" count={section('paused').length} hint="Off until you turn them back on" />
               <div className="ca-bay-lanes">{rowsOf('paused')}</div>
             </section>
           )}
