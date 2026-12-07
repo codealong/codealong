@@ -168,8 +168,8 @@ export interface SessionHeaderProps {
   accountBelow?: boolean;
   /** In the main window's panel, which is where a session Codealong runs lives. */
   inMain?: boolean;
-  /** What goes beside its open button: a bot's session's way between its conversation and its
-   *  record (BotConversation.tsx `BotViewButton`). */
+  /** What goes to the right of its open button: a bot's session's toggle between its conversation
+   *  and its record (BotConversation.tsx `BotViewButton`). */
   besideOpen?: ReactNode;
 }
 

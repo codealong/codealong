@@ -293,17 +293,20 @@ function AtWork({ session: s, onWatch }: { session: Session; onWatch?: () => voi
   );
 }
 
-/** Beside a bot's session's open button in its header: Session shows its session's record in the
- *  panel, and there Conversation goes back to its conversation, as Esc and ⌃- do. */
+/** To the right of a bot's session's open button in its header: shows its session's record in the
+ *  panel, pressed while it does, and a click there goes back to its conversation, as Esc and ⌃- do. */
 export function BotViewButton({ bot, record, onClick }: { bot: BotItem; record: boolean; onClick: () => void }) {
-  return record ? (
-    <Button size="sm" icon="message-circle" className="ca-botconv-view" onClick={onClick} title={keysIn(`Back to your conversation with ${bot.name} (Esc, ⌃-)`)}>
-      Conversation
-    </Button>
-  ) : (
-    <Button size="sm" icon="file-text" className="ca-botconv-view" onClick={onClick} title={`Show its session: every call and reply, where the conversation has what ${bot.name} said to you`}>
-      Session
-    </Button>
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      icon="file-text"
+      aria-label="Show the session"
+      aria-pressed={record}
+      className={cx('ca-botconv-view', record && 'is-on')}
+      title={record ? keysIn(`Back to your conversation with ${bot.name} (Esc, ⌃-)`) : `Show its session: every call and reply, where the conversation has what ${bot.name} said to you`}
+      onClick={onClick}
+    />
   );
 }
 

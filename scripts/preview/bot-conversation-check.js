@@ -3,7 +3,7 @@
 // session said to you shows whole, with what a post is about as links; turns that said nothing to
 // you fold into a line that opens to a line each; a turn that failed shows; your last question is
 // answered as it's written; a reply's own button shows the session's record, finding the reply's
-// words there, the header's Conversation goes back, and its Session shows the record again; a
+// words there, the header's toggle goes back, and shows the record again; a
 // turn of an earlier session, which the
 // archive has once another took over, shows that session at its words; and a bot with no session and nothing
 // said still says what starts one.
@@ -44,7 +44,9 @@
       var said14 = all('.ca-botconv-said', log).filter(function (x) { return /One: the session-signing key rotation/.test(x.textContent); })[0];
       var show = said14 && q('.ca-botconv-foot .ca-botconv-show', said14);
       check('a reply has the way to its turn in the session', !!show);
-      check('the header’s button shows the session', /^Session$/.test((q('.ca-sessinsp-tools .ca-botconv-view') || {}).textContent || ''));
+      var toggle = q('.ca-sessinsp-tools .ca-botconv-view');
+      check('the header’s toggle is there, not pressed', !!toggle && toggle.getAttribute('aria-pressed') === 'false');
+      check('the open button is left of it', !!toggle && !!toggle.previousElementSibling && toggle.previousElementSibling.classList.contains('ca-openin'));
       show.click();
       return until(function () { return q('.ca-botconv-bar'); }, 3000, 'the session’s record under its bar');
     })
@@ -55,7 +57,7 @@
       var field = q('.ca-findbar input');
       check('the reply’s words are found in it', !!field && /One: the session-signing key/.test(field.value), field && field.value);
       var back = q('.ca-sessinsp-tools .ca-botconv-view');
-      check('the header’s button goes back to the conversation', !!back && back.textContent === 'Conversation', back && back.textContent);
+      check('the header’s toggle is pressed while the record shows, the open button still left of it', !!back && back.getAttribute('aria-pressed') === 'true' && !!q('.ca-sessinsp-tools .ca-openin'));
       back.click();
       return until(function () { return q('.ca-botconv'); }, 3000, 'the conversation again');
     })
