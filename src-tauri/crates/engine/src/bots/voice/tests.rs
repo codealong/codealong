@@ -312,3 +312,35 @@ fn a_bots_conversation_is_read_a_page_at_a_time_and_watched_for_what_it_says() {
     assert!(!is_said(&support, &super::super::folder_in(&support, "b").join("sub").join(LOG)), "only its own folder's");
     assert!(!is_said(&support, &support.join(LOG)));
 }
+
+/// A helper's report that came while the turn you started was still at work (Claude Code hands it
+/// to the turn with the output of the call that waited on it) is part of that turn: its last words
+/// are its reply to you, not a note of the helper's. A prompt after the agent's words begins a turn
+/// of its own, and so does one after a compaction's note once the agent has spoken.
+#[test]
+fn a_report_that_came_mid_turn_is_part_of_the_turn_you_started() {
+    let report = "Your helper “release calendar review” (claude:claude-work:h) ended its turn.";
+    let asked = "There are lots of items on my calendar for the northwind release: is there anything to act on?";
+    let items = vec![
+        item(1_000, "you", asked),
+        item(2_000, "tool", "Bash · `codealong start --helper --report`"),
+        item(3_000, "result", ""),
+        item(4_000, "tool", "Bash · `codealong session wait claude:claude-work:h`"),
+        item(300_000, "result", ""),
+        item(299_000, "codealong", report),
+        item(301_000, "tool", "Bash · `git show origin/main:obligations.yaml`"),
+        item(302_000, "result", ""),
+        item(303_000, "note", "Compacted"),
+        item(304_000, "agent", "Your calendar has one release item nobody was handling."),
+        item(310_000, "peer", "Can you look at #61?"),
+        item(311_000, "agent", "Noted."),
+    ];
+    let got = closing(&items, &[(900, asked.into())], &[], "k", 1, false);
+    assert_eq!(got.iter().map(|e| e.kind).collect::<Vec<_>>(), [Kind::Reply, Kind::Turn], "{got:?}");
+    assert_eq!((got[0].text.as_str(), got[0].heard, got[0].to), ("Your calendar has one release item nobody was handling.", Some(900), Some(304_000)));
+    assert!(got[1].cause.contains("A message from"), "{}", got[1].cause);
+    // What you wrote, steered into a turn something else began, makes that turn yours.
+    let steered = vec![item(1_000, "codealong", report), item(2_000, "tool", "Bash · `ls`"), item(5_000, "you", "And the lodash one?"), item(6_000, "result", ""), item(7_000, "agent", "Patched.")];
+    let got = closing(&steered, &[(4_900, "And the lodash one?".into())], &[], "k", 1, false);
+    assert_eq!((got.len(), got[0].kind, got[0].text.as_str()), (1, Kind::Reply, "Patched."));
+}

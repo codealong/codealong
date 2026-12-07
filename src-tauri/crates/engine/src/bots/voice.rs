@@ -318,20 +318,29 @@ fn holds(prompt: &str, text: &str) -> bool {
 }
 
 /// A record's items as turns: prompts in a row begin one (what waited for a turn to end goes in
-/// together), and what follows them till the next prompt is its. What comes before the first
-/// prompt ended a turn read before.
+/// together), and what follows them till the next prompt is its. A prompt that comes while the
+/// agent is still at work, its last call still running or its output not yet answered, goes into
+/// the turn going on, as Claude Code hands a message sent mid-turn to the turn (a helper's report
+/// with the output of the call that waited on it): that turn's last words are still its reply. What
+/// comes before the first prompt ended a turn read before.
 fn turns(items: &[Item]) -> Vec<Turn<'_>> {
     let mut out: Vec<Turn> = Vec::new();
     for it in items {
         let prompt = is_prompt(it);
         match out.last_mut() {
-            Some(t) if prompt && t.done.is_empty() => t.prompts.push(it),
+            Some(t) if prompt && (t.done.is_empty() || at_work(&t.done)) => t.prompts.push(it),
             Some(t) if !prompt => t.done.push(it),
             _ if prompt => out.push(Turn { prompts: vec![it], done: Vec::new() }),
             _ => {}
         }
     }
     out
+}
+
+/// Whether the agent is still at work in a turn that's done `done` so far: its last call, past any
+/// note (a compaction goes on with the turn), has no words of the agent's after it.
+fn at_work(done: &[&Item]) -> bool {
+    done.iter().rev().find(|d| d.kind != "note").is_some_and(|d| matches!(d.kind, "tool" | "result"))
 }
 
 /// What woke a turn, in a few words: each distinct prompt's, joined.
