@@ -171,8 +171,8 @@ fn queued(v: &Value) -> Option<Came> {
     }
     // Codealong types its own news and other agents' messages in as you'd type yours, so one
     // taken in mid-turn is marked `human` too: whose it is is the line it opens with, as for a
-    // typed prompt.
-    typed(v, text.trim().to_string()).map(mid)
+    // typed prompt, past any paste tags Claude Code wrapped it in.
+    typed(v, super::transcript::prompt_words(&text).unwrap_or_else(|| text.trim().to_string())).map(mid)
 }
 
 /// What a call's result says of you: your answer to a question it asked, the words you refused
@@ -316,6 +316,9 @@ mod tests {
         assert_eq!((typed_in.source, typed_in.kind, typed_in.mid, typed_in.sender.as_deref(), typed_in.text.as_str()), (Source::Agent, "message", true, Some("codex:codex:t1"), "Two findings."));
         let news = step(&mut st, queued("q5", "human", json!(crate::send::by_codealong("On your PR #7: ken approved it.")))).unwrap();
         assert_eq!((news.source, news.kind, news.mid, news.text.as_str()), (Source::Codealong, "message", true, "On your PR #7: ken approved it."));
+        // Pasted, Claude Code can wrap it in its paste tags: still whoever's it is.
+        let pasted = step(&mut st, queued("q6", "human", json!(format!("<pasted_content id=\"9\">\n{agent}\n</pasted_content id=\"9\">")))).unwrap();
+        assert_eq!((pasted.source, pasted.sender.as_deref(), pasted.text.as_str()), (Source::Agent, Some("codex:codex:t1"), "Two findings."));
         // Another attachment is nothing.
         assert_eq!(step(&mut st, json!({"type": "attachment", "uuid": "f", "attachment": {"type": "file", "filename": "queued_command.txt"}})), None);
     }
