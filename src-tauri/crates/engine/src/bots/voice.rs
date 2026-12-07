@@ -45,6 +45,7 @@ const NOTE_CHARS: usize = 240;
 /// What an entry of a bot's conversation is.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BotEntryKind"))]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
     /// What you wrote to it.
@@ -63,7 +64,7 @@ pub enum Kind {
 /// One entry of a bot's conversation.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable, rename = "BotEntry"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Entry {
     pub kind: Kind,
@@ -130,6 +131,7 @@ impl Entry {
 /// A bot's one-line status (`codealong bot status`), as `status.json` keeps it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BotStatusLine"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct StatusLine {
     pub line: String,
@@ -139,12 +141,23 @@ pub struct StatusLine {
 }
 
 /// A bot's conversation, where `support` is Codealong's data folder.
+/// A bot's conversation and its status line, in its folder.
+const LOG: &str = "conversation.jsonl";
+const STATUS: &str = "status.json";
+
 pub fn path_in(support: &Path, id: &str) -> PathBuf {
-    super::folder_in(support, id).join("conversation.jsonl")
+    super::folder_in(support, id).join(LOG)
 }
 
 fn status_path_in(support: &Path, id: &str) -> PathBuf {
-    super::folder_in(support, id).join("status.json")
+    super::folder_in(support, id).join(STATUS)
+}
+
+/// Whether `path` is a bot's conversation or its status line, which a window shows as they
+/// change: the server watches the bots' folders for them (engine/watch.rs), and not for what else
+/// a bot keeps there.
+pub fn is_said(support: &Path, path: &Path) -> bool {
+    matches!(path.file_name().and_then(|n| n.to_str()), Some(LOG | STATUS)) && path.parent().and_then(Path::parent) == Some(super::folders_in(support).as_path())
 }
 
 /// One writer at a time in this process; each entry is one write of one line, which another
@@ -175,6 +188,29 @@ pub fn read_in(support: &Path, id: &str) -> Vec<Entry> {
     // A file that can't be read yet has nothing to show; it's never written over.
     let Ok(text) = std::fs::read_to_string(path_in(support, id)) else { return Vec::new() };
     text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// A page of a bot's conversation, as a window shows it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BotConversation"))]
+#[serde(default, rename_all = "camelCase")]
+pub struct Conversation {
+    /// Oldest first.
+    pub entries: Vec<Entry>,
+    /// Where they start among all of its entries: the page before is asked for from there, and
+    /// there's none before 0.
+    pub start: u32,
+}
+
+/// The `limit` entries of bot `id`'s conversation before its `before`th, or its last ones. An
+/// entry keeps its place: the log is only added to, and a line torn at its end is one that's
+/// still being written.
+pub fn page_in(support: &Path, id: &str, before: Option<u32>, limit: u32) -> Conversation {
+    let all = read_in(support, id);
+    let end = before.map_or(all.len(), |b| (b as usize).min(all.len()));
+    let start = end.saturating_sub(limit as usize);
+    Conversation { entries: all[start..end].to_vec(), start: start as u32 }
 }
 
 /// Notes what you wrote to a bot, as it's sent: to its session `session` (its `n`th), or to the

@@ -3,7 +3,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TodoOp } from '../todos';
-import type { Attachment, Bot, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import type { Attachment, Bot, BotConversation, BotOp, BotOpResult, DrawnFace, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
 import { appCall, serverCall, inPreview, inTauri } from './core';
 
 /** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
@@ -36,6 +36,13 @@ export async function scheduleOp(op: ScheduleOp): Promise<unknown> {
 export async function botOp(op: BotOp, face: DrawnFace | null = null): Promise<BotOpResult | null> {
   if (!inTauri) return null;
   return serverCall('bot_op', { op, face });
+}
+
+/** A page of a bot's conversation (bots/voice.rs): its last `limit` entries, or those before its
+ *  `before`th. */
+export async function botConversation(bot: string, before: number | null, limit: number): Promise<BotConversation> {
+  if (!inTauri) return { entries: [], start: 0 };
+  return serverCall('bot_conversation', { bot, before, limit });
 }
 
 /** Draws a bot's face now, from its name and standing prompt and what you ask for (`ask`), by the

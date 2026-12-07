@@ -1,3 +1,4 @@
+import { botViewOf } from './botConversation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead } from './ahead';
 import { getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
@@ -257,6 +258,27 @@ describe('sessionMenu', () => {
     expect(sessionActions(lane(), own, base).editBot).toBeUndefined();
     expect(sessionActions(lane({ device: { short: 'mini', name: 'Mini' } as Lane['device'] }), own, { ...base, editBot }).editBot).toBeUndefined();
     expect(sessionActions(lane(), session(), { ...base, editBot }).editBot).toBeUndefined();
+  });
+
+  it('shows a bot’s session, or its conversation again, and its earlier sessions, from its current session’s menu', () => {
+    const show = vi.fn();
+    const own = session({ key: 'claude:c:sec', bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 3, current: true, paused: false } });
+    const past = [{ key: 'claude:c:sec2', n: 2, from: 1, to: Date.now() - 3_600_000, ended: 'fresh' as const }];
+    const botSessions = (id: string) => (id === 'b-sec' ? { past, show } : undefined);
+    expect(labels(sessionMenu(lane(), own, { ...base, botSessions })).slice(0, 3)).toEqual(['Show the session', 'Earlier sessions ›', 'Start afresh']);
+    const acts = sessionActions(lane(), own, { ...base, botSessions });
+    acts.showSession?.run();
+    expect(botViewOf(own.key).session).toBe(true);
+    expect(sessionActions(lane(), own, { ...base, botSessions }).showSession?.label).toBe('Show the conversation');
+    sessionActions(lane(), own, { ...base, botSessions }).showSession?.run();
+    expect(botViewOf(own.key).session).toBe(false);
+    const earlier = acts.earlierSessions?.items[0] as MenuAction | undefined;
+    expect(earlier?.label).toBe('Session 2 · ended 1h ago');
+    earlier?.run();
+    expect(show).toHaveBeenCalledWith('claude:c:sec2');
+    // Not for an earlier session of its, nor where the window doesn't show a bot's conversation.
+    expect(sessionActions(lane(), { ...own, bot: { ...own.bot!, current: false } }, { ...base, botSessions }).showSession).toBeUndefined();
+    expect(sessionActions(lane(), own, base).showSession).toBeUndefined();
   });
 
   it('deletes a bot from its current session’s menu, after Edit bot…, where the window can ask', () => {
@@ -675,6 +697,7 @@ describe('what each window can do to a session', () => {
     related: ['main'],
     editBot: ['main'],
     deleteBot: ['main'],
+    botSessions: ['main'],
   };
 
   // A session of these tests' own (one another test moved offers no other move meanwhile), with
@@ -700,6 +723,7 @@ describe('what each window can do to a session', () => {
     rename: noop,
     editBot: noop,
     deleteBot: noop,
+    botSessions: () => ({ past: [], show: noop }),
     worktrees: lanes,
     pin: { label: 'Pin session', run: noop },
     desktop: new Set(),

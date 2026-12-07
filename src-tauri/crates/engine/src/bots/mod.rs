@@ -57,7 +57,12 @@ pub fn folder(id: &str) -> PathBuf {
 }
 
 pub(crate) fn folder_in(support: &std::path::Path, id: &str) -> PathBuf {
-    support.join("bots").join(id)
+    folders_in(support).join(id)
+}
+
+/// The folder the bots' own folders are in.
+pub(crate) fn folders_in(support: &std::path::Path) -> PathBuf {
+    support.join("bots")
 }
 
 /// A bot's notes, which each of its sessions reads first and adds to.
@@ -651,6 +656,13 @@ pub struct Item {
     pub notes: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes_at: Option<i64>,
+    /// Its one-line status, as its session last set it (`codealong bot status`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<voice::StatusLine>,
+    /// When its conversation was last added to (voice.rs), which a window showing it reads again
+    /// on: the server watches it (engine/watch.rs), whoever writes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said: Option<i64>,
 }
 
 /// The bots as the windows show them.
@@ -696,6 +708,8 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
                 problem,
                 notes_at: crate::util::mtime_ms(&notes),
                 notes: notes.to_string_lossy().into_owned(),
+                status: voice::status_in(&support_dir(), &bot.id),
+                said: crate::util::mtime_ms(&voice::path_in(&support_dir(), &bot.id)),
                 bot: bot.clone(),
             }
         })

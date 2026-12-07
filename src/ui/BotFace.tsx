@@ -25,6 +25,7 @@ import { QueueStrip, type Hotkeys, type Queue } from './SessionPanel';
 import { TalkButton } from './SessionReply';
 import { placeIcon } from './StartControls';
 import { SessionLink } from './SessionLink';
+import { BotConversation, BotStatus } from './BotConversation';
 
 /** The first lines of a bot's notes, read again when it writes them. */
 function useNotes(path: string, at: number | undefined): string | null {
@@ -389,6 +390,7 @@ export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu
             {onMenu && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Wake it, pause its schedules, or change it" onClick={(e) => onMenu(below(e.currentTarget))} />}
           </div>
         </div>
+        {bot.status && <BotStatus status={bot.status} now={now} />}
         <div className="ca-sessinsp-meta">
           <span>{bot.paused ? 'Its schedules paused' : bot.starting ? 'Starting' : 'No session'}</span>
           <span aria-hidden="true">·</span>
@@ -400,10 +402,15 @@ export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu
           <BotChip bot={session.bot ?? { id: bot.id, slug: bot.slug, name: bot.name, n: bot.n, current: false, paused: bot.paused }} showIcon={!(bot.face?.picture || bot.face?.emoji)} none now={now} onOpen={onEdit} />
         </div>
       </header>
-      <div className="ca-thread ca-botinsp-empty">
-        <p className="ca-botinsp-said">{bot.starting ? 'Its session is starting.' : 'No session yet: what you write below starts one, from its standing prompt and notes.'}</p>
-        {!bot.starting && <p className="ca-empty">{wakeWords(bot, now)}</p>}
-      </div>
+      {/* Its conversation lasts across its sessions, and shows while it has none. */}
+      {bot.said != null ? (
+        <BotConversation bot={bot} session={null} now={now} />
+      ) : (
+        <div className="ca-thread ca-botinsp-empty">
+          <p className="ca-botinsp-said">{bot.starting ? 'Its session is starting.' : 'No session yet: what you write below starts one, from its standing prompt and notes.'}</p>
+          {!bot.starting && <p className="ca-empty">{wakeWords(bot, now)}</p>}
+        </div>
+      )}
       <BotBox bot={bot} usage={usage} lanes={lanes} now={now} report={report} />
     </aside>
   );

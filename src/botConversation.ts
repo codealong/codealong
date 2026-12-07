@@ -1,0 +1,121 @@
+// A bot's conversation in the windows (the engine's bots/voice.rs): what you wrote to it, its
+// replies, what it said by itself, notes of the turns something else woke it for, and where
+// another of its sessions took over, which its panel shows in place of its session's record.
+// Turns that said nothing to you fold together (`botRows`); the session's record is a step away
+// (`showBotSession`), through its menu's Show the session or a turn's In the session.
+
+import { useSyncExternalStore } from 'react';
+import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
+import type { BotEntry } from './types';
+
+/** How many of its entries a read brings, and each read further back. */
+export const BOT_PAGE = 120;
+
+/** A row of a bot's conversation as its panel shows it. */
+export type BotRow =
+  | { kind: 'you'; entry: BotEntry }
+  /** A reply, a post, or a turn that failed: what it says to you. */
+  | { kind: 'said'; entry: BotEntry }
+  /** Turns in a row that said nothing to you, folded into one line. */
+  | { kind: 'quiet'; entries: BotEntry[] }
+  | { kind: 'took-over'; entry: BotEntry };
+
+/** Whether `e` says nothing to you: a turn something else woke it for that didn't fail (what it
+ *  posted shows as its own entries), or a reply of no words of its own that didn't fail. */
+export function isQuiet(e: BotEntry): boolean {
+  if (e.failed) return false;
+  return e.kind === 'turn' || (e.kind === 'reply' && !e.text?.trim());
+}
+
+/** The rows `entries` show as, oldest first: quiet turns in a row are one row. */
+export function botRows(entries: readonly BotEntry[]): BotRow[] {
+  const rows: BotRow[] = [];
+  for (const entry of entries) {
+    if (isQuiet(entry)) {
+      const last = rows[rows.length - 1];
+      if (last?.kind === 'quiet') last.entries.push(entry);
+      else rows.push({ kind: 'quiet', entries: [entry] });
+    } else if (entry.kind === 'you') rows.push({ kind: 'you', entry });
+    else if (entry.kind === 'took-over') rows.push({ kind: 'took-over', entry });
+    else rows.push({ kind: 'said', entry });
+  }
+  return rows;
+}
+
+/** What you wrote that no reply has answered yet, as the engine counts it (voice.rs `look`):
+ *  what you sent after the last a reply heard. */
+export function unanswered(entries: readonly BotEntry[]): BotEntry[] {
+  const heard = Math.max(-Infinity, ...entries.map((e) => e.heard ?? -Infinity));
+  return entries.filter((e) => e.kind === 'you' && e.at > heard);
+}
+
+/** What a post is about (`Entry.about`: keys, ids or links), as bare links its Markdown shows as
+ *  chips: a session, todo, schedule or bot by its link, a PR by its address. What's none of
+ *  those is left out. */
+export function aboutText(about: readonly string[] | null | undefined): string {
+  const links = (about ?? []).map((a) => {
+    const it = a.trim();
+    if (/^(codealong|https?):\/\//i.test(it)) return it;
+    const named = codealongNameOf(it);
+    if (!named) return null;
+    if (named.kind === 'session') return sessionLink(named.name);
+    if (named.kind === 'todo') return todoLink(named.id);
+    if (named.kind === 'schedule') return scheduleLink(named.id);
+    return botLink(named.name);
+  });
+  return links.filter((l): l is string => !!l).join(' ');
+}
+
+/** What a bot's panel shows: its conversation, or its session's record, by the session's key, and
+ *  in the record, the words to find (ThreadFind.tsx), from a turn's In the session: its last words,
+ *  which its record has. Back to the conversation when another session takes over, whose key is
+ *  another. The same wherever the window shows the session. */
+export type BotView = { session: false } | { session: true; find: { words: string; n: number } | null };
+
+const CONVERSATION: BotView = { session: false };
+const views = new Map<string, BotView>();
+const listeners = new Set<() => void>();
+const emit = () => {
+  for (const l of listeners) l();
+};
+
+export function botViewOf(key: string): BotView {
+  return views.get(key) ?? CONVERSATION;
+}
+
+let finds = 0;
+
+/** Shows session `key`'s record in its bot's panel, finding `words` in it where there are some. */
+export function showBotSession(key: string, words: string | null = null): void {
+  views.set(key, { session: true, find: words ? { words, n: ++finds } : null });
+  emit();
+}
+
+/** The words a find lands on a turn by in its session's record: the start of its last words, as
+ *  they read once their Markdown is drawn. */
+export function landingWords(text: string | null | undefined): string | null {
+  const line = (text ?? '').split('\n').find((l) => l.trim()) ?? '';
+  const plain = line
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*_`#>~]/g, '')
+    .replace(/^\s*(?:[-+]|\d+\.)\s+/, '')
+    .trim();
+  const words = plain.split(/\s+/).filter(Boolean).slice(0, 8).join(' ');
+  return words || null;
+}
+
+/** Shows the bot's conversation again in place of its session's record. */
+export function showBotConversation(key: string): void {
+  views.delete(key);
+  emit();
+}
+
+export function useBotView(key: string): BotView {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => botViewOf(key),
+  );
+}

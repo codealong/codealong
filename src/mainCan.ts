@@ -17,6 +17,8 @@ import { errorText, type Report } from './report';
 import { relatedMenuItems } from './rowSignal';
 import { ownTerminalFor } from './terminals';
 import type { Board, Label, Lane, Session } from './types';
+import { showSessionNamed } from './ui/BotConversation';
+import { linkHost } from './ui/PrLink';
 import { runFolder } from './ui/RunButton';
 import type { SessionItem } from './ui/SessionsView';
 import type { SettingsSection } from './ui/SettingsDialog';
@@ -110,6 +112,11 @@ export function sessionCanOf(has: MainHas, lane: Lane, s: Session, pin: 'session
     deleteBot: (id) => {
       const bot = board?.bots?.find((b) => b.id === id);
       if (bot) openBotDelete(bot);
+    },
+    botSessions: (id) => {
+      const bot = board?.bots?.find((b) => b.id === id);
+      const listed = linkHost.sessions();
+      return bot && { past: bot.past.filter((p) => listed.has(p.key)), show: (key) => void showSessionNamed(key) };
     },
     worktrees: board?.lanes,
     archive: (archived) => {
