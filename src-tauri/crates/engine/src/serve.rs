@@ -1106,6 +1106,7 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(ReconnectAutomation(continuer));
     supervisor.add(RerequestAutomation(Arc::new(Mutex::new(rerequest::Rerequester::default()))));
     supervisor.add(HelpersAutomation(Arc::new(Mutex::new(helpers::Reporter::new()))));
+    supervisor.add(VoiceAutomation(Arc::new(Mutex::new(crate::bots::voice::Voice::default()))));
     supervisor.add(AutoreviewAutomation(reviewer));
     supervisor.add(AgentDoneAutomation(None));
     supervisor.add(AgentMoveAutomation(None));
@@ -1241,6 +1242,25 @@ impl automate::Automation for RerequestAutomation {
         if !due.is_empty() {
             let (engine, rerequester) = (engine.clone(), self.0.clone());
             automate::spawn_worker("codealong-rerequest", move || rerequest::send_now(&engine, &rerequester, due));
+        }
+        Ok(())
+    }
+}
+
+/// Bots' conversations (bots/voice.rs): each bot session's turns read into its bot's log as they
+/// end, and its session quiet or not by whether they said something to you.
+struct VoiceAutomation(Arc<Mutex<crate::bots::voice::Voice>>);
+impl automate::Automation for VoiceAutomation {
+    fn name(&self) -> &'static str {
+        "bot-voice"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
+        use crate::bots::voice;
+        let support = crate::config::support_dir();
+        let jobs = lock_automation(&self.0, self.name())?.due(board, |bot, key| voice::known(&voice::read_in(&support, bot), key), |bot| voice::last_session(&voice::read_in(&support, bot)));
+        if !jobs.is_empty() {
+            let (engine, state) = (engine.clone(), self.0.clone());
+            automate::spawn_worker("codealong-bot-voice", move || voice::run(&engine, &state, jobs));
         }
         Ok(())
     }

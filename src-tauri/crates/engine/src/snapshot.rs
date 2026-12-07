@@ -122,6 +122,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--schedules", takes: "", run: schedules },
     Mode { flag: "--harness-schedules", takes: "", run: harness_schedules },
     Mode { flag: "--schedule-plan", takes: "<schedule>", run: schedule_plan },
+    Mode { flag: "--bot-conversation", takes: "<bot> [--last <n>]", run: bot_conversation },
     Mode { flag: "--listen-plan", takes: "[what you'd type] [--in <worktree folder>]", run: listen_plan },
     Mode { flag: "--schedule-check", takes: "<schedule>", run: schedule_check },
     Mode { flag: "--schedule-run", takes: "<schedule>", run: schedule_run },
@@ -307,6 +308,20 @@ fn schedule_plan(_: &Args, rest: &[String]) -> Done {
     let board = engine::snapshot(true, false);
     let cfg = config::current().map_err(failed)?;
     Ok(pretty(&crate::schedules::runner::plan_now(&board, &cfg, &s, &track, util::now_ms())))
+}
+
+/// `codealong --snapshot --bot-conversation <bot> [--last <n>]`: a bot's conversation as its log has
+/// it (bots/voice.rs), the last `n` entries (all without), with its status line: what a window
+/// shows of it in place of its session's record.
+fn bot_conversation(args: &Args, rest: &[String]) -> Done {
+    let [name, ..] = rest else { return Err(Stop::Usage) };
+    let bots = crate::bots::load().map_err(failed)?;
+    let bot = bots.find(name).ok_or_else(|| Stop::Failed(format!("There's no bot named {name}.")))?;
+    let support = config::support_dir();
+    let entries = crate::bots::voice::read_in(&support, &bot.id);
+    let last: usize = args.option("--last").and_then(|n| n.parse().ok()).unwrap_or(entries.len());
+    let shown = &entries[entries.len().saturating_sub(last)..];
+    Ok(pretty(&serde_json::json!({ "bot": bot.id, "status": crate::bots::voice::status_in(&support, &bot.id), "entries": shown })))
 }
 
 /// `codealong --snapshot --listen-plan [what you'd type] [--in <worktree folder>]`: what Listen

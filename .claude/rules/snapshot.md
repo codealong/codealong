@@ -201,6 +201,9 @@ Starting is checked without starting one.
   its latest runs.
 - `--snapshot --harness-schedules`: the ones the harnesses keep themselves
   (schedules/harnesses.rs).
+- `--snapshot --bot-conversation <bot> [--last <n>]`: a bot's conversation as its log has it
+  (`bots/voice.rs`: what you wrote, its replies and posts, notes of the turns you didn't start,
+  where another session took over), the last `n` entries, with its status line. Reads only.
 - `--snapshot --schedule-plan <schedule>`: what a run would start or send now, as Run now would,
   without doing it.
 - `--snapshot --schedule-check <schedule>`: runs its watch's command (or its check before each

@@ -490,6 +490,7 @@ impl Reporter {
         // it goes, by the bot's accounts (`plan_delivery`, `bot_may_read`): its session done with,
         // there's no reader here to go by.
         let reads = |parent: &str, account: &str| matches!(route_of(parent), Route::Bot(_)) || parent_may_read_account(cfg.as_deref(), board, parent, account, now);
+        let bots_own = |parent: &str| board.session(parent).is_some_and(|(_, s)| s.bot.is_some()) || matches!(route_of(parent), Route::Bot(_));
         for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
             for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
                 let Some(helper) = s.helper.as_ref().filter(|h| h.report) else { continue };
@@ -513,6 +514,9 @@ impl Reporter {
                             limit: crate::exhausted::limit_noun(lim.meter.as_deref()),
                             resets_in: lim.resets_at.filter(|&r| r > now).map(|r| crate::exhausted::in_words(r - now)),
                         }),
+                        // A bot isn't told its helper waits on you: you see the helper in Needs
+                        // you, and its bot's telling you so again is noise (bots/voice.rs).
+                        None if bots_own(&parent) => None,
                         None => Some(News::OnUser(s.excerpt.clone().filter(|_| reads(&parent, &s.account)))),
                     },
                     _ => None,
@@ -1184,6 +1188,17 @@ mod tests {
         let mut r = sent(BOSS, Some(25));
         r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Working, 10, 20)]), NOW);
         assert!(matches!(news(&r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Needs, 10, 30)]), NOW))[..], [(_, News::OnUser(_))]));
+    }
+
+    /// A bot's session isn't told its helper waits on you, who see the helper in Needs you: its
+    /// bot's telling you so again is noise. That the helper ended, or stopped at a limit, still is.
+    #[test]
+    fn a_bots_session_isnt_told_its_helper_waits_on_you() {
+        let bots = || Session { bot: Some(crate::model::SessionBot { id: "b-1".into(), n: 1, current: true, ..Default::default() }), ..boss(Status::Idle) };
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &board(vec![bots(), rev(Status::Working, 10, 20)]), NOW);
+        assert_eq!(news(&r.due(&starts(&[]), &board(vec![bots(), rev(Status::Needs, 10, 30)]), NOW)), []);
+        assert!(matches!(news(&r.due(&starts(&[]), &board(vec![bots(), rev(Status::Idle, 10, 40)]), NOW))[..], [(_, News::Ended)]));
     }
 
     /// A helper's news names it once, by its key, and says what happened: what to do with it (the
@@ -2344,9 +2359,11 @@ mod tests {
         r.due(&starts(&[]), &published(vec![done.clone(), helper(Status::Working, 20)]), NOW);
         let asking = published(vec![done, helper(Status::Needs, 30)]);
         let jobs = r.due(&starts(&[]), &asking, NOW);
-        assert_eq!(news(&jobs), [(BOSS.to_string(), News::OnUser(Some("Run the deploy?".into())))], "kept for the bot's accounts to be judged by");
-        // A bot that starts outside the group has it without the words.
-        let plan = plan_delivery(&Store::default(), &asking, Some(&cfg), &jobs[0], NOW);
+        assert_eq!(news(&jobs), [], "a bot isn't told its helper waits on you, who see the helper");
+        // Told it anyway (a note owed from before), a bot that starts outside the group has it
+        // without the words.
+        let owed = Job { session: BOSS.into(), notes: vec![Note { helper: "codex:codex:secret".into(), title: "Review".into(), news: News::OnUser(Some("Run the deploy?".into())) }], stopped: false };
+        let plan = plan_delivery(&Store::default(), &asking, Some(&cfg), &owed, NOW);
         assert!(matches!(&plan, DeliveryPlan::Bot { notes, .. } if notes[0].news == News::OnUser(None)), "{plan:?}");
     }
 
