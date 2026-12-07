@@ -718,6 +718,14 @@ function withBots(out, opts) {
     },
   ]);
   window.__BOT_SAID__ = botSaid(key, now);
+  // With `asking`, a question it asks you, open (bots/voice.rs `open_ask`), which the engine lays
+  // over its session (board/overlays.rs `apply_bot_ask`).
+  if (opts.asking) {
+    var asked = { kind: 'ask', at: now - 20e3, session: key, n: 14, text: 'The image library advisory (GHSA-4x9q) is fixed upstream only in v5, a major version. Upgrade now, or pin v4 and wait for a backport?', choices: ['Upgrade to v5 now', 'Pin v4 and wait'] };
+    window.__BOT_SAID__.push(asked);
+    out.bots.filter(function (b) { return b.id === 'b-sec'; })[0].ask = { at: asked.at, question: asked.text, choices: asked.choices };
+    Object.assign(home.session, { status: 'needs', asks: true, statusSince: asked.at, excerpt: 'Asks you · ' + asked.text });
+  }
   // Its session says its status as what it's doing, as the engine marks it (bots.rs `mark_status`).
   home.session.detail = '2 at work · 1 asks you · a PR to review · next sweep 9:00';
   out.schedules = (out.schedules || []).concat([

@@ -1369,6 +1369,12 @@ may: BotMay, createdAt: number, updatedAt: number,
  */
 createdBy?: string | null, };
 
+export type BotAsk = { 
+/**
+ * When it asked, which an answer names it by (`Op::Answer`).
+ */
+at: number, question: string, choices: Array<string>, };
+
 export type BotConversation = { 
 /**
  * Oldest first.
@@ -1423,9 +1429,13 @@ failed?: boolean,
 /**
  * How many posts the turn it closes made.
  */
-posts?: number, };
+posts?: number, 
+/**
+ * The choices an ask offers, besides what you'd write yourself.
+ */
+choices?: Array<string>, };
 
-export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over";
+export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over" | "ask";
 
 export type BotItem = { 
 /**
@@ -1509,7 +1519,12 @@ status?: BotStatusLine,
  * When its conversation was last added to (voice.rs), which a window showing it reads again
  * on: the server watches it (engine/watch.rs), whoever writes it.
  */
-said?: number, id: string, 
+said?: number, 
+/**
+ * Its question to you still open (voice.rs `open_ask`): the engine's, as it last read its
+ * conversation (publish.rs).
+ */
+ask?: BotAsk, id: string, 
 /**
  * What it's named by in a command or a message: `security`, written `bot:security`.
  */
@@ -1589,7 +1604,7 @@ export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, 
  * The schedules you were shown going with it, by id: one that has begun to wake it since
  * isn't removed unasked, and nothing is.
  */
-shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, };
+shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, } | { "op": "ask", question: string, choices: Array<string>, } | { "op": "answer", id: string, at: number, text: string, };
 
 export type BotOpResult = Bot | { removed: string, } | ScheduleFired | BotEntry | BotStatusLine;
 

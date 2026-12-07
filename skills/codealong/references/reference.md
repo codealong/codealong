@@ -2467,6 +2467,11 @@ Commands:
           you say it here. Say what finished, failed or changed the plan, or ask what no
           helper of yours is already asking them; never relay a helper's question, which
           they see, or say that you're still working. Shows to them as news
+  ask     From a bot's session: ask your user something none of your helpers is already
+          asking, with the choices you'd offer (`--choice`, more than once); they can
+          write their own answer too. It doesn't stop you: go on with what doesn't wait
+          on it. The bot is in Needs you until they answer, and their answer comes to
+          you as a message from them, with your question
   status  From a bot's session: set the bot's one-line status, what it's at in a few
           words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot. Set it
           again as it changes
@@ -2973,6 +2978,38 @@ Options:
       --about <ABOUT>
           A session, todo, PR or schedule it's about, by key, id or link: shown with it.
           Give it more than once for more
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot ask
+
+```
+From a bot's session: ask your user something none of your helpers is already asking,
+with the choices you'd offer (`--choice`, more than once); they can write their own
+answer too. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs
+you until they answer, and their answer comes to you as a message from them, with your
+question
+
+Usage: codealong bot ask [OPTIONS] <QUESTION>
+
+Arguments:
+  <QUESTION>
+          The question, in Markdown; `-` reads it from stdin
+
+Options:
+      --choice <CHOICES>
+          A choice to offer, in a few words. Give it more than once for more
+
+      --json
+          JSON output. The default when stdout isn't a terminal
 
       --table
           Tables, even when piped

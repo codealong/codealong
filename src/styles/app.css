@@ -91,6 +91,7 @@
 @import '../ui/BotFace.css';
 @import '../ui/BotConversation.css';
 @import '../ui/BotPills.css';
+@import '../ui/BotAsk.css';
 @import '../ui/dashboards/Dashboards.css';
 @import '../ui/ScheduleDialog.css';
 @import '../ui/DescriptionEditor.css';

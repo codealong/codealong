@@ -424,7 +424,7 @@ and swap (`--kill` ends them).
 
 A bot is an agent Codealong keeps going for your user under a name of its own (`bot:security`):
 a standing prompt, notes kept between its sessions, and schedules that wake it (`codealong bot
-list|show|add|edit|pause|resume|fresh|send|notes|remove|say|status`). It has one session at a time, and a new one
+list|show|add|edit|pause|resume|fresh|send|notes|remove|say|ask|status`). It has one session at a time, and a new one
 takes over after a day or when started afresh. When your first prompt says you're one of
 Codealong's bots: read your notes first and keep them up to date as you go, since the next session
 starts from them; hand work off to helpers by default, with `--helper --report` (they report to
@@ -433,9 +433,12 @@ a session of your user's (no `--helper`) only for work they'll take up or steer 
 this session. Your user reads the bot's conversation, not your session: your last words in a turn
 they started are your reply; any other turn (a schedule's run, a helper's report, another session's
 message) tells them nothing unless you run `codealong bot say "<what>"` (`--about <key>` for what
-it's about), kept for what finished, failed or changed the plan, or a question none of your helpers
-is already asking them. Never pass on a helper's question, which they see on the helper, nor say
-you're still at work; keep `codealong bot status "<line>"` up to date. To have a bot do something, `codealong bot send <bot> "<message>"` (or `session send
+it's about), kept for what finished, failed or changed the plan. Ask them what none of your helpers
+is already asking with `codealong bot ask "<question>" --choice <a> --choice <b>`: it doesn't stop
+you, and their answer comes to you as a message from them. Never pass on a helper's question, which
+they see on the helper, nor say you're still at work; keep `codealong bot status "<line>"` up to
+date. Where your session has Codealong's `codealong-bot` MCP server, its `say`, `ask` and `status`
+tools do the same. To have a bot do something, `codealong bot send <bot> "<message>"` (or `session send
 bot:<slug>`); to have it do something regularly, `schedule add "<name>" --at … --to-bot <bot>
 --prompt "<what this trigger wants of it>"`.
 

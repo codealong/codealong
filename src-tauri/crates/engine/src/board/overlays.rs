@@ -197,6 +197,19 @@ pub fn apply_start_waits(s: &mut Session, since: i64, excerpt: String) {
     s.asks = false;
 }
 
+/// Lays a bot's open question to you (`codealong bot ask`, bots/voice.rs `OpenAsk`, asked at `at`)
+/// over its session now: Needs you with the question, as one whose reply asks you something is
+/// (`asks`, so what you write, your answer among it, goes to it rather than waiting for its
+/// turn), whatever else it's at, since asking doesn't stop it.
+pub fn apply_bot_ask(s: &mut Session, at: i64, question: &str) {
+    let since = if s.status == Status::Needs { s.status_since.unwrap_or(0).max(at) } else { at };
+    s.status = Status::Needs;
+    s.status_since = Some(since);
+    s.excerpt = Some(format!("Asks you · {}", crate::util::truncate(question.split_whitespace().collect::<Vec<_>>().join(" ").as_str(), 300)));
+    s.asks = true;
+    s.stalled_since = None;
+}
+
 /// Lays a held Claude hook approval/question request (`claude/asks.rs`) over its session.
 pub fn apply_held_ask(s: &mut Session, at: i64, excerpt: String) {
     let since = if s.status == Status::Needs { s.status_since.unwrap_or(0).max(at) } else { at };
@@ -955,6 +968,19 @@ mod tests {
     use crate::board::fixtures::{acct, insight, reg, seed, tr, NOW};
     use crate::claude::session::{claude_session, Quiet};
     use crate::claude::{RegistryEntry, TranscriptInfo};
+
+    /// A bot's open question to you puts its session in Needs you with the question, as one whose
+    /// reply asks you something, so what you write goes to it; whatever it was at, it waits on you
+    /// from when it asked, or from when it began to wait already.
+    #[test]
+    fn a_bots_question_to_you_puts_its_session_in_needs_you() {
+        let mut s = Session { status: Status::Working, status_since: Some(5), ..crate::fixtures::session("claude:claude:bot") };
+        apply_bot_ask(&mut s, 10, "Upgrade to v5 now,\n or pin v4?");
+        assert_eq!((s.status, s.status_since, s.asks, s.excerpt.as_deref()), (Status::Needs, Some(10), true, Some("Asks you · Upgrade to v5 now, or pin v4?")));
+        let mut waiting = Session { status: Status::Needs, status_since: Some(40), ..crate::fixtures::session("claude:claude:bot") };
+        apply_bot_ask(&mut waiting, 10, "Upgrade?");
+        assert_eq!(waiting.status_since, Some(40));
+    }
 
     #[test]
     fn an_orchestrators_reply_never_makes_it_wait_on_you_but_its_harness_still_does() {

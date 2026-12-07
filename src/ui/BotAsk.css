@@ -1,0 +1,67 @@
+/* A bot's question to you (BotAsk.tsx): in its conversation, and over its session's box in a card.
+   Waiting on you, it's set apart as what waits on you is; answered, it's plain. */
+
+.ca-botask {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: 6px;
+  padding: var(--space-3);
+  border: 1px solid var(--attn);
+  border-radius: var(--radius-md);
+  background: var(--attn-tint);
+}
+.ca-botask.is-answered {
+  border-color: var(--line);
+  background: var(--surface);
+}
+.ca-botask-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font: var(--type-meta-strong);
+}
+.ca-botask-head .ca-icon {
+  color: var(--attn);
+}
+.ca-botask.is-answered .ca-botask-head .ca-icon {
+  color: var(--ink-3);
+}
+.ca-botask-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.ca-botask-own {
+  display: flex;
+  gap: var(--space-1);
+}
+.ca-botask-own input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--type-body);
+}
+.ca-botask-own input:focus {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.ca-botask-done,
+.ca-botask-note,
+.ca-botask-failed {
+  margin: 0;
+  font: var(--type-meta);
+}
+.ca-botask-done {
+  color: var(--ink-2);
+}
+.ca-botask-note {
+  color: var(--ink-3);
+}
+.ca-botask-failed {
+  color: var(--alert);
+}
