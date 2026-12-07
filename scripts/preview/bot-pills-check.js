@@ -8,22 +8,30 @@
 (function () {
   window.__BOTS__ = { started: true, asks: true };
   localStorage.setItem('codealong.project', 'All projects');
+  var pillOf = function (title) { return all('.ca-botpill').filter(function (p) { return p.textContent.indexOf(title) >= 0; })[0]; };
   var mouse = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
-  var inSession = function () { return all('.ca-botconv-foot .ca-linkbtn').filter(function (b) { return /In the session/.test(b.textContent); })[0]; };
+  // Session 14's reply, in the session the panel shows.
+  var inSession = function () {
+    var said = all('.ca-botconv-said').filter(function (x) { return /One: the session-signing key rotation/.test(x.textContent); })[0];
+    return said && all('.ca-botconv-foot .ca-linkbtn', said).filter(function (b) { return /In the session/.test(b.textContent); })[0];
+  };
   say('bot pills check: waiting for Sessions');
   until(function () { return q('.ca-orchestrators [id$="::claude:claude:api-openapi"]'); }, 20000, 'the bot’s session’s row')
     .then(function (row) {
       check('its row says its status as what it’s doing', /2 at work · 1 asks you/.test(row.textContent), row.textContent.slice(0, 160));
       mouse(row);
-      return until(function () { return all('.ca-botpill').length === 3 && q('.ca-botconv'); }, 5000, 'its pills');
+      return until(function () { return pillOf('Patch the lodash advisory') && pillOf('Check branch protection') && q('.ca-botconv'); }, 5000, 'its pills');
     })
     .then(function () {
       var pills = all('.ca-botpill');
+      var waiting = pills.filter(function (p) { return !!q('.ca-botpill-chip.is-waiting', p); });
+      var lodash = pillOf('Patch the lodash advisory');
       check('what it started that’s at work or waits on you shows as pills under its status', !!q('.ca-sessinsp-head .ca-botconv-status + .ca-botpills'), pills.map(function (p) { return p.textContent; }).join(' | '));
-      check('the one waiting on you first, marked, saying what it waits for', /Patch the lodash advisory/.test(pills[0].textContent) && /asks you/.test(pills[0].textContent) && !!q('.ca-botpill-chip.is-waiting', pills[0]));
-      check('the ones at work aren’t marked', !q('.ca-botpill-chip.is-waiting', pills[1]) && !q('.ca-botpill-chip.is-waiting', pills[2]));
+      check('one waiting on you is marked, saying what it waits for', /asks you/.test(lodash.textContent) && waiting.indexOf(lodash) >= 0);
+      check('the ones waiting on you come first', waiting.length > 0 && pills.slice(0, waiting.length).every(function (p) { return waiting.indexOf(p) >= 0; }), pills.map(function (p) { return p.textContent; }).join(' | '));
+      check('the ones at work aren’t marked', [pillOf('Rotate the staging API keys'), pillOf('Check branch protection')].every(function (p) { return p && waiting.indexOf(p) < 0; }));
       check('nor are they lines under its title as well', !all('.ca-sessinsp-kids .ca-sessinsp-kid').some(function (k) { return /Patch the lodash advisory|Rotate the staging API keys/.test(k.textContent); }));
-      q('.ca-botpill-chip', pills[0]).dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+      q('.ca-botpill-chip', lodash).dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
       return until(function () { return q('.ca-botpill-card'); }, 3000, 'its card');
     })
     .then(function (card) {
@@ -55,7 +63,7 @@
     })
     .then(function () {
       check('⌃- goes back from the record to the conversation, staying on the session', !q('.ca-botconv-bar') && /Security obligations/.test((q('.ca-sessinsp-title') || {}).textContent || ''));
-      q('.ca-botpill-chip', all('.ca-botpill')[0]).click();
+      q('.ca-botpill-chip', pillOf('Patch the lodash advisory')).click();
       return until(function () { return /Patch the lodash advisory/.test((q('.ca-sessinsp-title') || {}).textContent || ''); }, 3000, 'the session that asks you');
     })
     .then(function () {
