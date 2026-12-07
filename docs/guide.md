@@ -5645,7 +5645,9 @@ of: that message was its report. The message names each helper by its title and 
 happened, and the codealong skill says what to do with it (`codealong session wait <key>` for its
 reply, telling you what it waits on you for), and to mark a turn the news changes nothing for seen
 with `codealong session seen me`, as for PR news, so a turn that only says it knew doesn't wait on
-you. A helper that stops at a usage limit is told of with the account, the limit and when it resets.
+you. A helper that stops at a usage limit is told of with the account, the limit, when it resets,
+and—when `[limits] continue_when_lifted` will carry it on—that Codealong will carry it on when the
+limit lifts.
 
 A session that moves to another account or agent keeps its helpers: they're listed under its copy,
 their reports and stuck starts are told to it, its messages with them aren't held or counted as

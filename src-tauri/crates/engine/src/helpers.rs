@@ -113,8 +113,9 @@ pub enum News {
     Ended,
     /// It waits on its user: what for, as the board says, when it does.
     OnUser(Option<String>),
-    /// Its account hit a usage limit (`Session::limit`), with which limit and when it resets.
-    Limited { account: String, limit: String, resets_in: Option<String> },
+    /// Its account hit a usage limit (`Session::limit`), with which limit, when it resets, and
+    /// whether Codealong will carry it on once the limit lifts (`SessionLimit::continues`).
+    Limited { account: String, limit: String, resets_in: Option<String>, continues: bool },
     /// Started in a terminal some minutes ago, it hasn't made its session yet
     /// (`origins::Pending::stuck`): its terminal likely waits on its user, on what it shows
     /// (`screen`) where that was read.
@@ -513,6 +514,7 @@ impl Reporter {
                             account: s.account.clone(),
                             limit: crate::exhausted::limit_noun(lim.meter.as_deref()),
                             resets_in: lim.resets_at.filter(|&r| r > now).map(|r| crate::exhausted::in_words(r - now)),
+                            continues: lim.continues,
                         }),
                         // A bot isn't told its helper waits on you: you see the helper in Needs
                         // you, and its bot's telling you so again is noise (bots/voice.rs).
@@ -777,10 +779,14 @@ fn line(n: &Note) -> String {
             Some(what) => format!("“{title}” ({key}) waits on your user: {what}"),
             None => format!("“{title}” ({key}) waits on your user."),
         },
-        News::Limited { account, limit, resets_in } => match resets_in {
-            Some(when) => format!("“{title}” ({key}) stopped at {account}'s {limit} (resets in {when})."),
-            None => format!("“{title}” ({key}) stopped at {account}'s {limit}."),
-        },
+        News::Limited { account, limit, resets_in, continues } => {
+            let when = match resets_in {
+                Some(when) => format!(" (resets in {when})"),
+                None => String::new(),
+            };
+            let carry = if *continues { " Codealong will carry it on when the limit lifts." } else { "" };
+            format!("“{title}” ({key}) stopped at {account}'s {limit}{when}.{carry}")
+        }
         News::Unstarted { account, place, terminal, minutes, screen: None } => format!(
             "you started on {account} in {terminal} {minutes} minutes ago, in {place}, hasn't made its session yet: its terminal may wait on your user on a screen of its own (an update offer, say). Your session shows them it waits on it, and its line under your session's title shows its tab or stops it: tell them."
         ),
@@ -1215,7 +1221,7 @@ mod tests {
         assert_eq!(glance(&two).unwrap().parts.iter().map(|p| p.session.as_ref().map(|n| n.key.as_str())).collect::<Vec<_>>(), [Some(REV), Some("codex:codex:two")]);
         assert_eq!(glance(&two).unwrap().words(), "“Review the diff” finished · “Review the diff” needs you: Bash · `gh pr diff 12`");
         assert_eq!(glance(&words(&[note(REV, News::OnUser(None))])).unwrap().words(), "“Review the diff” needs you");
-        for news in [News::Ended, News::OnUser(None), News::Limited { account: "codex".into(), limit: "5-hour limit".into(), resets_in: None }] {
+        for news in [News::Ended, News::OnUser(None), News::Limited { account: "codex".into(), limit: "5-hour limit".into(), resets_in: None, continues: false }] {
             assert!(!words(&[note(REV, news)]).contains("codealong session"));
         }
         // As worded before 2026-12-05, with the commands after the news.
@@ -1559,14 +1565,33 @@ mod tests {
             ..rev(status, 10, 30)
         };
         assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), helper(Status::Working, None)]), NOW).is_empty());
-        let lim = crate::model::SessionLimit { meter: Some("session".into()), at: NOW, resets_at: Some(NOW + 75 * 60_000), ..Default::default() };
+        let lim = crate::model::SessionLimit { meter: Some("session".into()), at: NOW, resets_at: Some(NOW + 75 * 60_000), continues: false, ..Default::default() };
         let jobs = r.due(&starts(&[]), &board(vec![boss(Status::Idle), helper(Status::Error, Some(lim))]), NOW);
-        assert_eq!(news(&jobs), [(BOSS.to_string(), News::Limited { account: "claude-work".into(), limit: "5-hour limit".into(), resets_in: Some("1h 15m".into()) })]);
+        assert_eq!(news(&jobs), [(BOSS.to_string(), News::Limited { account: "claude-work".into(), limit: "5-hour limit".into(), resets_in: Some("1h 15m".into()), continues: false })]);
         let msg = words(&jobs[0].notes);
         assert!(msg.ends_with("stopped at claude-work's 5-hour limit (resets in 1h 15m)."), "{msg}");
         let g = glance(&msg).unwrap();
         assert_eq!(g.parts[0].session.as_ref().map(|n| n.key.as_str()), Some("claude:claude-work:h1"));
         assert_eq!(g.parts[0].line, "hit claude-work's 5-hour limit · resets 1h 15m");
+
+        // When Codealong will carry the helper on once the limit lifts (`continues`), the news says
+        // so without breaking `glance`.
+        let mut r_carry = Reporter::default();
+        let northwind = |status: Status, limit: Option<crate::model::SessionLimit>| Session {
+            key: "claude:northwind:h1".into(),
+            account: "northwind".into(),
+            limit,
+            ..rev(status, 10, 30)
+        };
+        r_carry.due(&starts(&[]), &board(vec![boss(Status::Idle), northwind(Status::Working, None)]), NOW);
+        let lim_carry = crate::model::SessionLimit { meter: Some("session".into()), at: NOW, resets_at: Some(NOW + 24 * 60_000), continues: true, ..Default::default() };
+        let jobs_carry = r_carry.due(&starts(&[]), &board(vec![boss(Status::Idle), northwind(Status::Error, Some(lim_carry))]), NOW);
+        assert_eq!(news(&jobs_carry), [(BOSS.to_string(), News::Limited { account: "northwind".into(), limit: "5-hour limit".into(), resets_in: Some("24m".into()), continues: true })]);
+        let msg_carry = words(&jobs_carry[0].notes);
+        assert!(msg_carry.ends_with("stopped at northwind's 5-hour limit (resets in 24m). Codealong will carry it on when the limit lifts."), "{msg_carry}");
+        let g_carry = glance(&msg_carry).unwrap();
+        assert_eq!(g_carry.parts[0].session.as_ref().map(|n| n.key.as_str()), Some("claude:northwind:h1"));
+        assert_eq!(g_carry.parts[0].line, "hit northwind's 5-hour limit · resets 24m");
 
         // Without a reset time, says so without inventing one.
         let mut r2 = Reporter::default();

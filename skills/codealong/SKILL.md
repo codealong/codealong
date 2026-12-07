@@ -296,8 +296,10 @@ your user nor another session wrote it.
   prints its reply, and `codealong session done <key>` ends it once you have what you need. One
   that waits on your user is answered by them in Codealong: tell them, and `codealong session wait
   <key> --until-done` waits through it to the end of its turn. One stopped at its account's usage
-  limit: don't retry or start other sessions on that account until it resets; tell your user, or
-  use another account if one is allowed.
+  limit: don't retry or start other sessions on that account until it resets. When the news says
+  Codealong will carry it on when the limit lifts, don't start a replacement helper or schedule a
+  retry — let the original helper resume on its own, or both will run. Tell your user, or use
+  another account if one is allowed and Codealong won't carry it on.
 - When it changes nothing for you (you'd seen it already, say), end your turn with `codealong
   session seen me --note "<what it came to>"`, so your user isn't left a turn to read.
 
