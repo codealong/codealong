@@ -57,11 +57,16 @@
     })
     .then(function () {
       check('the bar goes back to the conversation', !q('.ca-botconv-bar'));
-      // A turn of session 13, which the archive has: shown from there, at its words.
-      var said13 = all('.ca-botconv-said').filter(function (x) { return /Session 13 kept the triage notes/.test(x.textContent); })[0];
-      var show13 = said13 && all('.ca-linkbtn', said13).filter(function (b) { return /In the session/.test(b.textContent); })[0];
-      if (show13) show13.click();
-      return wait(100);
+      // A turn of session 13, which the archive has: shown from there, at its words, once the
+      // conversation read back in has it.
+      return until(function () {
+        var said13 = all('.ca-botconv-said').filter(function (x) { return /Session 13 kept the triage notes/.test(x.textContent); })[0];
+        return said13 && all('.ca-linkbtn', said13).filter(function (b) { return /In the session/.test(b.textContent); })[0];
+      }, 3000, 'session 13’s reply');
+    })
+    .then(function (show13) {
+      show13.click();
+      return until(function () { return sent('show_main').length > 0; }, 3000, 'the main window asked to show it');
     })
     .then(function () {
       var shown = sent('show_main').map(function (a) { return a.reveal || {}; });
