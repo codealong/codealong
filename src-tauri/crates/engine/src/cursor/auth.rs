@@ -41,6 +41,22 @@ pub(super) enum AppToken {
     Encrypted,
 }
 
+/// Which credential store answered a Cursor dashboard call: only `App` corresponds to the desktop
+/// app's `cursorAuth/cachedEmail` in `state.vscdb`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TokenSource {
+    File,
+    App,
+    Cli,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct DashboardReply {
+    pub value: Value,
+    pub token: String,
+    pub source: TokenSource,
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) enum TokenErr {
     Missing { app_encrypted: bool },
@@ -138,13 +154,14 @@ pub(super) fn dashboard(token: &str, method: &str, body: &Value) -> Result<Value
 /// Calls Cursor's API with the first sign-in it accepts: `auth.json` (this folder's own), then the
 /// app's plaintext token (skipping `cursor-safe-storage:` ciphertext), then the command line's OS
 /// secret store. A token Cursor turns down (`EXPIRED`) falls through to the next, so signing in
-/// with `cursor-agent login` works even beside an expired app token.
+/// with `cursor-agent login` works even beside an expired app token. Returns which credential
+/// source answered so callers only tie desktop `cachedEmail` to `TokenSource::App`.
 pub(super) fn ask_tokens(
     file: Option<String>,
     app: Option<AppToken>,
     cli: impl FnOnce() -> Option<String>,
     mut ask: impl FnMut(&str) -> Result<Value, String>,
-) -> Result<(Value, String), TokenErr> {
+) -> Result<DashboardReply, TokenErr> {
     let app_encrypted = app == Some(AppToken::Encrypted);
     let app_plain = match app {
         Some(AppToken::Plain(t)) => Some(t),
@@ -152,12 +169,14 @@ pub(super) fn ask_tokens(
     };
     let mut tried: Vec<String> = Vec::new();
     let mut last_err: Option<String> = None;
-    for candidate in [file, app_plain].into_iter().flatten().chain(std::iter::once_with(cli).flatten()) {
+    let first = [file.map(|t| (TokenSource::File, t)), app_plain.map(|t| (TokenSource::App, t))].into_iter().flatten();
+    let rest = std::iter::once_with(cli).flatten().map(|t| (TokenSource::Cli, t));
+    for (source, candidate) in first.chain(rest) {
         if tried.contains(&candidate) {
             continue;
         }
         match ask(&candidate) {
-            Ok(v) => return Ok((v, candidate)),
+            Ok(value) => return Ok(DashboardReply { value, token: candidate, source }),
             Err(why) if why == EXPIRED => {
                 tried.push(candidate);
                 last_err = Some(why);
@@ -178,7 +197,7 @@ fn allow_cli_store(home: &Path) -> bool {
     file_name(home) == ".cursor" || !home.join("auth.json").is_file()
 }
 
-pub(super) fn call_dashboard(home: &Path, method: &str, body: &Value) -> Result<(Value, String), TokenErr> {
+pub(super) fn call_dashboard(home: &Path, method: &str, body: &Value) -> Result<DashboardReply, TokenErr> {
     let allow_cli = allow_cli_store(home);
     ask_tokens(file_token(home), app_token(home), || allow_cli.then(cli_store_token).flatten(), |t| dashboard(t, method, body))
 }
@@ -344,7 +363,7 @@ mod tests {
             sent.push(tok.to_string());
             Ok(json!({ "ok": true }))
         });
-        assert_eq!(got, Ok((json!({ "ok": true }), "cli-jwt".into())));
+        assert_eq!(got, Ok(DashboardReply { value: json!({ "ok": true }), token: "cli-jwt".into(), source: TokenSource::Cli }));
         assert_eq!(sent, ["cli-jwt"], "ciphertext is never sent to Cursor's API");
 
         // Plaintext app tokens (older Cursor or encryption off) still work without touching the keychain.
@@ -355,7 +374,7 @@ mod tests {
             cli_called = true;
             Some("cli-jwt".into())
         }, |tok| Ok(json!({ "tok": tok })));
-        assert_eq!(got, Ok((json!({ "tok": "plain-app-jwt" }), "plain-app-jwt".into())));
+        assert_eq!(got, Ok(DashboardReply { value: json!({ "tok": "plain-app-jwt" }), token: "plain-app-jwt".into(), source: TokenSource::App }));
         assert!(!cli_called, "keychain isn't read when a plaintext app token succeeds");
 
         let _ = std::fs::remove_dir_all(&root);
@@ -371,7 +390,7 @@ mod tests {
             sent.push(tok.to_string());
             if tok == "expired-app" { Err(EXPIRED.into()) } else { Ok(json!({ "ok": true })) }
         });
-        assert_eq!(got, Ok((json!({ "ok": true }), "fresh-cli".into())));
+        assert_eq!(got, Ok(DashboardReply { value: json!({ "ok": true }), token: "fresh-cli".into(), source: TokenSource::Cli }));
         assert_eq!(sent, ["expired-app", "fresh-cli"]);
 
         // Same token in both places: only asked once.
@@ -395,6 +414,70 @@ mod tests {
         // Encrypted app token with no CLI token reports app_encrypted so the UI can give the right guidance.
         assert_eq!(ask_tokens(None, Some(AppToken::Encrypted), || None, |_| unreachable!()), Err(TokenErr::Missing { app_encrypted: true }));
         assert_eq!(ask_tokens(None, None, || None, |_| unreachable!()), Err(TokenErr::Missing { app_encrypted: false }));
+    }
+
+    /// `read_usage_with` attaches the desktop app's cached email only when the dashboard actually
+    /// accepted the plaintext app token, omitting it after falling back from an expired app token
+    /// to a CLI keychain token or when an `auth.json` CLI token answered.
+    #[test]
+    fn read_usage_attributes_app_email_only_when_app_token_answered() {
+        let account = crate::config::AccountCfg {
+            name: "cursor".into(),
+            harness: "cursor".into(),
+            home: temp_home("email-attr").to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+            effort: None,
+        };
+        let usage_reply = json!({
+            "billingCycleEnd": "1795997733015",
+            "planUsage": { "autoPercentUsed": 2.0, "apiPercentUsed": 5.0, "totalPercentUsed": 3.0 }
+        });
+        // 1. Plaintext app token accepted: desktop email is attributed.
+        let app_used = super::super::read_usage_with(
+            &account,
+            1_000,
+            || ask_tokens(None, Some(AppToken::Plain("valid-app".into())), || Some("cli-jwt".into()), |_| Ok(usage_reply.clone())),
+            |_| Ok(json!({ "planInfo": { "planName": "Pro" } })),
+            || true,
+            || Some("personal@example.com".into()),
+        );
+        assert_eq!(app_used.signed_in_as.as_ref().and_then(|w| w.email.as_deref()), Some("personal@example.com"));
+
+        // 2. Expired plaintext app token falls through to CLI keychain token: omit desktop email.
+        let cli_fallback = super::super::read_usage_with(
+            &account,
+            1_000,
+            || {
+                ask_tokens(None, Some(AppToken::Plain("expired-app".into())), || Some("work-cli".into()), |tok| {
+                    if tok == "expired-app" { Err(EXPIRED.into()) } else { Ok(usage_reply.clone()) }
+                })
+            },
+            |_| Ok(json!({ "planInfo": { "planName": "Team" } })),
+            || true,
+            || Some("personal@example.com".into()),
+        );
+        assert_eq!(cli_fallback.signed_in_as, None, "must not label CLI fallback usage with desktop email");
+        assert_eq!(cli_fallback.plan.as_deref(), Some("Team"));
+
+        // 3. auth.json CLI token answered first: omit desktop email.
+        let file_used = super::super::read_usage_with(
+            &account,
+            1_000,
+            || ask_tokens(Some("file-cli".into()), Some(AppToken::Plain("valid-app".into())), || None, |_| Ok(usage_reply.clone())),
+            |_| Ok(json!({ "planInfo": { "planName": "Team" } })),
+            || true,
+            || Some("personal@example.com".into()),
+        );
+        assert_eq!(file_used.signed_in_as, None, "must not label auth.json CLI usage with desktop email");
+
+        let _ = std::fs::remove_dir_all(account.home_path());
     }
 
     /// A command line sign-in kept in `auth.json` is read, `{"signedOut": true}` isn't treated as
@@ -495,26 +578,28 @@ mod tests {
         let ok = super::super::read_usage_with(
             &account,
             1_000,
-            || Ok((usage_reply, "cli-jwt".into())),
+            || Ok(DashboardReply { value: usage_reply, token: "cli-jwt".into(), source: TokenSource::Cli }),
             |tok| {
                 plan_tok = tok.to_string();
                 Ok(json!({ "planInfo": { "planName": "Pro+" } }))
             },
             || true,
+            || Some("personal@example.com".into()),
         );
         assert!(!ok.needs_sign_in && !ok.no_limits && ok.error.is_none());
         assert_eq!(ok.plan.as_deref(), Some("Pro+"));
         assert_eq!(plan_tok, "cli-jwt");
         assert!(!ok.meters.is_empty());
+        assert_eq!(ok.signed_in_as, None);
 
-        let with_cli = super::super::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: true }), |_| unreachable!(), || true);
+        let with_cli = super::super::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: true }), |_| unreachable!(), || true, || None);
         assert!(with_cli.needs_sign_in && !with_cli.no_limits);
         assert!(with_cli.error.as_deref().unwrap().contains("cursor-agent login"));
 
-        let without_cli = super::super::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: true }), |_| unreachable!(), || false);
+        let without_cli = super::super::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: true }), |_| unreachable!(), || false, || None);
         assert!(!without_cli.needs_sign_in && without_cli.no_limits, "no stuck sign-in alert when only the encrypted app is installed");
 
-        let signed_out = super::super::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: false }), |_| unreachable!(), || true);
+        let signed_out = super::super::read_usage_with(&account, 1_000, || Err(TokenErr::Missing { app_encrypted: false }), |_| unreachable!(), || true, || None);
         assert!(signed_out.needs_sign_in && signed_out.error.as_deref() == Some("Not signed in to Cursor"));
 
         let _ = std::fs::remove_dir_all(account.home_path());

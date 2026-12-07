@@ -165,10 +165,13 @@ pub(crate) fn describe_with(a: &AccountCfg, home: &Path, chrome_env: Option<&cra
 
 /// Puts who each account is signed in as, as the engine last read it (`signin::SignInPoll`), on
 /// its usage, which goes to your other devices: there it tells the same subscription from another,
-/// whatever each machine calls it.
+/// whatever each machine calls it. Preserves a `signed_in_as` that `Adapter::read_usage` already
+/// tied to the accepted credential (Cursor) when `sign_ins` has no entry for it.
 pub fn with_sign_ins(usage: &mut [Usage], sign_ins: &[crate::signin::SignIn]) {
     for u in usage {
-        u.signed_in_as = sign_ins.iter().find(|s| s.account == u.account).and_then(crate::signin::SignIn::signed_in_as);
+        if let Some(who) = sign_ins.iter().find(|s| s.account == u.account).and_then(crate::signin::SignIn::signed_in_as) {
+            u.signed_in_as = Some(who);
+        }
     }
 }
 
@@ -204,12 +207,17 @@ mod tests {
     #[test]
     fn each_account_says_who_it_is_signed_in_as_where_its_files_say() {
         let signed = |account: &str, email: Option<&str>| crate::signin::SignIn { account: account.into(), email: email.map(String::from), organization: email.map(|_| "org-1".into()), ..Default::default() };
-        let mut usage = vec![read("work", NOW, 10.0), read("unknown", NOW, 10.0), read("unread", NOW, 10.0)];
+        let from_usage = Usage {
+            signed_in_as: Some(crate::model::SignedInAs { email: Some("cursor@example.com".into()), ..Default::default() }),
+            ..read("cursor", NOW, 10.0)
+        };
+        let mut usage = vec![read("work", NOW, 10.0), read("unknown", NOW, 10.0), read("unread", NOW, 10.0), from_usage];
         with_sign_ins(&mut usage, &[signed("work", Some("ada@example.com")), signed("unknown", None)]);
         let who = usage[0].signed_in_as.as_ref().expect("its files say");
         assert_eq!((who.email.as_deref(), who.organization.as_deref()), (Some("ada@example.com"), Some("org-1")));
         assert_eq!(usage[1].signed_in_as, None, "a sign-in that says no one is no one");
         assert_eq!(usage[2].signed_in_as, None, "one not read yet");
+        assert_eq!(usage[3].signed_in_as.as_ref().and_then(|w| w.email.as_deref()), Some("cursor@example.com"), "keeps signed_in_as tied to the accepted usage credential");
     }
 
     #[test]
