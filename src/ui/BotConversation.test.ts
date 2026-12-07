@@ -42,12 +42,12 @@ describe('a bot’s session’s panel', () => {
       act(() => root.render(createElement('div', null, panel.current.button)));
       return host.querySelector<HTMLButtonElement>('.ca-botconv-view')!;
     };
-    expect(button().textContent).toBe('Session');
+    expect(button().getAttribute('aria-pressed')).toBe('false');
     act(() => button().click());
     panel.rerender();
     expect(panel.current.record).toBe(true);
     expect(botViewOf(s.key)).toEqual({ session: true, find: null });
-    expect(button().textContent).toBe('Conversation');
+    expect(button().getAttribute('aria-pressed')).toBe('true');
     act(() => button().click());
     panel.rerender();
     expect(panel.current.record).toBe(false);
