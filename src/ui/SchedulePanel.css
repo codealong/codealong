@@ -85,7 +85,35 @@
   overflow-wrap: anywhere;
 }
 
-/* Its runs, the newest first. */
+/* Whether it runs, at the end of its header's first line (SchedulePanel.tsx `OnSwitch`): what it
+   says, then the switch. */
+.ca-schedinsp-switch {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  padding: 2px 2px 2px 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-3);
+  font: var(--type-meta-strong);
+  cursor: default;
+}
+.ca-schedinsp-switch[aria-checked='true'] {
+  color: var(--ink);
+}
+.ca-schedinsp-switch.is-problem {
+  color: var(--alert);
+}
+.ca-schedinsp-switch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus);
+}
+/* A bot's earlier sessions and what came of what was sent to it lately, in its settings
+   (BotFace.tsx `BotWork`), a line each with its icon. A schedule's own runs are ScheduleRuns.css's. */
 .ca-schedruns {
   display: grid;
   gap: var(--space-2);
@@ -127,12 +155,6 @@
   white-space: nowrap;
   color: var(--ink-2);
 }
-/* Another of your machines ran it. */
-.ca-schedrun-on {
-  flex: none;
-  font: var(--type-meta);
-  color: var(--ink-3);
-}
 .ca-schedrun-at {
   margin-left: auto;
   flex: none;
@@ -159,7 +181,8 @@
 .ca-schedinsp-prompt,
 .ca-schedinsp .ca-schedproblem,
 .ca-schedrun-line,
-.ca-schedrun-said {
+.ca-schedrun-said,
+.ca-schedlog-detail {
   -webkit-user-select: text;
   user-select: text;
   cursor: text;

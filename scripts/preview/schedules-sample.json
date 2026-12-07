@@ -10,7 +10,13 @@
       "run": { "to": "new", "folder": "$lane:0", "account": "", "prompt": "Look at last night's CI on main. Say what failed and why, and start nothing." },
       "runs": [
         { "atAgo": 800, "why": "9:00", "outcome": "started", "said": "On claude, opus", "session": "$session:2" },
-        { "atAgo": 2240, "why": "9:00, late", "outcome": "started", "said": "On codex", "session": "$session:5", "machine": "Mac mini" }
+        { "atAgo": 2240, "why": "9:00, late", "outcome": "started", "said": "On codex", "session": "$session:5", "machine": "Mac mini" },
+        { "atAgo": 3680, "why": "9:00", "outcome": "skipped", "said": "Its last run still waits on you." },
+        { "atAgo": 4430, "why": "Run now", "outcome": "started", "said": "On claude, sonnet", "session": "$session:5" },
+        { "atAgo": 5120, "why": "9:00", "outcome": "failed", "said": "It couldn’t start: claude is at its limit until 11:00.\nAuto found no other account it may use." },
+        { "atAgo": 9440, "why": "9:00", "outcome": "missed", "said": "The machine was asleep at 9:00, and catching up is off." },
+        { "atAgo": 10880, "why": "9:00", "outcome": "started", "said": "On claude, opus" },
+        { "atAgo": 12320, "why": "9:00", "outcome": "started", "said": "On claude, opus" }
       ],
       "sessions": [
         { "session": "$session:2", "status": "idle" },

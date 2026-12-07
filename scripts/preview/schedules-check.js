@@ -1,9 +1,10 @@
 // Checks the Schedules view (ui/SchedulesView.tsx, ui/SchedulePanel.tsx, ui/ScheduleDialog.tsx):
 // a row for each of the project's schedules saying when it runs, what it does and when next, a
-// paused one saying so, and none for a chat of its own; the panel of the one selected, when it
-// runs on its header's first line and when next on the strip over it, with its runs; the row's
-// menu (menus.ts
-// `scheduleMenu`), whose Run now and Pause send their change; and
+// paused one saying so, listed apart under Paused, and none for a chat of its own; the panel of the
+// one selected, when it runs on its header's first line with the switch that turns it on and off
+// at its end, and when next on the strip over it, with its runs (ScheduleRuns.tsx): a tick for
+// each, the latest few a line each with the rest a click away, a line opening to all it said; the
+// row's menu (menus.ts `scheduleMenu`), whose Run now and Pause send their change; and
 // the dialog, which previews a time as it's written and saves what it was given, and whose
 // session field (FieldPicker.tsx) finds a session by typing, says how long since it did anything,
 // and brings its worktree. Under a schedule, set in as helpers are in Sessions, its latest run's
@@ -86,6 +87,9 @@
       check('and when it runs next', /Next in/.test(triage.querySelector('.ca-schedrow-next').textContent), triage.textContent);
       var paused = named('Weekly dependency check');
       check('a paused one says so', paused.classList.contains('is-paused') && paused.querySelector('.ca-schedrow-next').textContent === 'Paused', paused.textContent);
+      var apart = paused.closest('.ca-bayblock');
+      var head = apart && apart.querySelector('.ca-bay--section');
+      check('and is listed apart under Paused, counted', !!head && /^Paused\s*1/.test(head.textContent) && apart.querySelectorAll('.ca-schedrow').length === 1, head ? head.textContent : 'not under a heading');
       var failed = named('Release notes');
       check('one whose last run failed says so', failed.textContent.indexOf('Last run failed') >= 0, failed.textContent);
       check('a chat of its own is in no project, so only All projects lists it', !named('Standup notes'), rows().map(function (r) { return r.querySelector('.ca-schedrow-name').textContent; }).join(' | '));
@@ -102,7 +106,7 @@
       var strip = panel.querySelector(':scope > .ca-reply-queue .ca-reply-queue-note');
       check('its header says when it looks', !!when && /^When `/.test(when.textContent), when ? when.textContent : 'no when in its header');
       check('and the strip over it when next', !!strip && /^(Next look in |Looks now)/.test(strip.textContent), strip ? strip.textContent : 'no words on its strip');
-      check('and its runs', panel.querySelectorAll('.ca-schedrun').length === 2, panel.textContent);
+      check('and its runs', panel.querySelectorAll('.ca-schedlog-run').length === 2, panel.textContent);
       check('and that it keeps one session going', panel.textContent.indexOf('Keeps one session going') >= 0, panel.textContent);
       // What it says can be selected, to copy; what's pressed can't. An element's own `auto` is
       // what's around it.
@@ -113,11 +117,23 @@
         }
         return true;
       };
-      var said = ['.ca-schedinsp-when', '.ca-schedinsp-name', '.ca-schedinsp-code', '.ca-schedinsp-check', '.ca-schedinsp-settings li', '.ca-schedinsp-prompt', '.ca-schedrun-why', '.ca-schedrun-said'];
+      var said = ['.ca-schedinsp-when', '.ca-schedinsp-name', '.ca-schedinsp-code', '.ca-schedinsp-check', '.ca-schedinsp-settings li', '.ca-schedinsp-prompt'];
       var fixed = said.filter(function (s) { var el = panel.querySelector(s); return !el || !selectable(el); });
       check('what its panel says can be selected', fixed.length === 0, 'not: ' + fixed.join(', '));
-      var pressed = ['.ca-tag', '.ca-label', ':scope > .ca-reply-queue .ca-hotkey'].filter(function (s) { var el = panel.querySelector(s); return !el || selectable(el); });
-      check('its tag, labels and buttons can’t be', pressed.length === 0, 'can: ' + pressed.join(', '));
+      var pressed = ['.ca-schedinsp-switch', '.ca-label', '.ca-schedlog-line', ':scope > .ca-reply-queue .ca-hotkey'].filter(function (s) { var el = panel.querySelector(s); return !el || selectable(el); });
+      check('its switch, labels and buttons can’t be', pressed.length === 0, 'can: ' + pressed.join(', '));
+      // Whether it runs is a switch at the end of its header's first line, not a button on the strip.
+      var on = panel.querySelector('.ca-insp-title [role="switch"]');
+      var strip = all(':scope > .ca-reply-queue .ca-hotkey', panel).map(function (b) { return b.textContent; });
+      check('a switch at its header’s end says it’s on', !!on && on.getAttribute('aria-checked') === 'true' && on.textContent === 'Active' && !!on.querySelector('.ca-switch.is-lg.is-on'), on ? on.outerHTML.slice(0, 200) : 'no switch');
+      check('and the strip has no Pause beside it', strip.indexOf('Pause') < 0 && strip.indexOf('Resume') < 0, strip.join(' | '));
+      var n = sent('schedule_op').length;
+      on.click();
+      return until(function () { return sent('schedule_op').length > n; }, 3000, 'the switch');
+    })
+    .then(function () {
+      var op = last('schedule_op').op;
+      check('turning it off pauses it', op.op === 'pause' && op.paused === true && op.id === 's-1', JSON.stringify(op));
       return menuOf(named('After each deploy'));
     })
     .then(function (labels) {
@@ -151,8 +167,31 @@
       var strip = panel.querySelector(':scope > .ca-reply-queue .ca-reply-queue-note');
       check('a timed one says when in its header, with no When section to say it again', !!when && when.textContent === 'Weekdays at 9:00' && labels.indexOf('When') < 0, (when ? when.textContent : 'no when in its header') + ' | ' + labels.join(', '));
       check('and the strip over it when next', !!strip && /^Next run (in |\w{3} )/.test(strip.textContent), strip ? strip.textContent : 'no words on its strip');
-      var ran = all('.ca-schedrun-on').map(function (el) { return el.textContent; });
+      var ran = all('.ca-schedlog-on').map(function (el) { return el.textContent; });
       check('and where a run went when it was another machine', ran.length === 1 && ran[0] === 'on Mac mini', ran.join(' | '));
+      // Its eight runs: a tick each, the oldest first, and the latest six a line each.
+      var ticks = all('.ca-schedticks .ca-schedtick', panel);
+      check('a tick for each run, the oldest first, each as it went', ticks.length === 8 && ticks[ticks.length - 1].classList.contains('is-done') && ticks[3].classList.contains('is-failed') && ticks[5].classList.contains('is-none'), ticks.map(function (t) { return t.className; }).join(' | '));
+      var lines = all('.ca-schedlog-run', panel);
+      check('the latest six listed, a line each, the newest first', lines.length === 6 && lines[0].querySelector('.ca-schedlog-day').textContent !== '' && /^Started\s*On claude, opus$/.test(lines[0].querySelector('.ca-schedlog-what').textContent), lines.map(function (l) { return l.textContent; }).join(' | '));
+      check('a late one says so, with no time where its line says when', /^Started\s*late\s*On codex$/.test(lines[1].querySelector('.ca-schedlog-what').textContent), lines[1].textContent);
+      check('one run by hand says why, and its session is a click away', /^Started\s*Run now$/.test(lines[3].querySelector('.ca-schedlog-what').textContent) && !!lines[3].querySelector('button.ca-schedlog-session'), lines[3].textContent);
+      var more = q('.ca-schedlog-all', panel);
+      check('the rest a click away', !!more && more.textContent === 'Show 2 earlier runs', more ? more.textContent : 'no button');
+      more.click();
+      return until(function () { return all('.ca-schedlog-run', q('.ca-schedinsp')).length === 8; }, 3000, 'every run listed');
+    })
+    .then(function () {
+      var failed = q('.ca-schedinsp .ca-schedlog-run.is-failed');
+      var line = failed.querySelector('.ca-schedlog-line');
+      check('a failed one says why on its line', failed.querySelector('.ca-schedlog-why').textContent === 'It couldn’t start: claude is at its limit until 11:00.' && line.getAttribute('aria-expanded') === 'false', failed.textContent);
+      line.click();
+      return until(function () { return !!failed.querySelector('.ca-schedlog-said'); }, 3000, 'the run opened');
+    })
+    .then(function () {
+      var failed = q('.ca-schedinsp .ca-schedlog-run.is-failed');
+      var said = failed.querySelector('.ca-schedlog-said');
+      check('opened, it says all it said, which can be selected', said.textContent === 'It couldn’t start: claude is at its limit until 11:00.\nAuto found no other account it may use.' && getComputedStyle(said).userSelect !== 'none' && failed.querySelector('.ca-schedlog-line').getAttribute('aria-expanded') === 'true', said.textContent);
       all('.ca-schedinsp > .ca-reply-queue .ca-hotkey').filter(function (b) { return b.textContent === 'Edit'; })[0].click();
       return until(function () { return q('.ca-scheddlg'); }, 3000, 'its dialog');
     })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PROJECTS } from './quick';
-import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, newScheduleFolder, nextWords, preferOptions, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, waitingRunsFor } from './schedules';
+import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, newScheduleFolder, nextWords, OUTCOME_TONE, OUTCOME_WORD, preferOptions, runClock, runDay, runReason, runsOnce, scheduleBySession, type ScheduleGrouping, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, type ScheduleSort, sessionFolder, waitingRunsFor } from './schedules';
 import * as fx from './testing/fixtures';
 import type { BotItem, DevicesView, Schedule, ScheduleItem } from './types';
 
@@ -87,10 +87,12 @@ describe('schedules', () => {
     const paused = item({ id: 's-paused', once: true, paused: true });
     const weekly = item({ id: 's-weekly', when: { kind: 'time', rule: 'mon 10:00' }, nextAt: NOW + 30 * 60_000 });
     const done = item({ id: 's-done', once: true, finished: 100 });
-    const { active, oneOff, finished } = scheduleSections([daily, later, deploy, dated, paused, weekly, done]);
+    const { active, oneOff, paused: off, finished } = scheduleSections([daily, later, deploy, dated, paused, weekly, done]);
     // The ones that go on running come the same way, by default.
     expect(active.map((x) => x.id)).toEqual(['s-weekly', 's-daily']);
-    expect(oneOff.map((x) => x.id)).toEqual(['s-dated', 's-later', 's-deploy', 's-paused']);
+    expect(oneOff.map((x) => x.id)).toEqual(['s-dated', 's-later', 's-deploy']);
+    // A paused one-off is with the paused.
+    expect(off.map((x) => x.id)).toEqual(['s-paused']);
     expect(finished.map((x) => x.id)).toEqual(['s-done']);
     // Until one is picked the view shows the first it lists, not the first there is.
     expect(firstOf([done, later, dated, daily])).toBe('s-daily');
@@ -108,21 +110,62 @@ describe('schedules', () => {
     const paused = item({ id: 's-paused', name: 'Standup 9', createdAt: 4, nextAt: NOW + 30 * 60_000, paused: true, runs: [run(NOW - 2 * HOUR)] });
     const done = item({ id: 's-done', name: 'Archive', createdAt: 5, finished: 100 });
     const xs = [triage, deploys, standup, paused, done];
-    const order = (sort: ScheduleSort) => scheduleSections(xs, sort).active.map((x) => x.id);
-    // The next run first; a watch's next look and a paused one's time are no run, so they come
-    // after, as they were made.
-    expect(order('next')).toEqual(['s-standup', 's-triage', 's-deploys', 's-paused']);
+    const standup9 = item({ id: 's-standup9', name: 'Standup 9', createdAt: 6, nextAt: NOW + 20 * 60_000 });
+    const all = [...xs, standup9];
+    const order = (sort: ScheduleSort) => scheduleSections(all, sort).active.map((x) => x.id);
+    // The next run first; a watch's next look is no run, so it comes after, as they were made.
+    expect(order('next')).toEqual(['s-standup9', 's-standup', 's-triage', 's-deploys']);
     // The latest run first, the ones that haven't run after.
-    expect(order('last')).toEqual(['s-deploys', 's-paused', 's-triage', 's-standup']);
-    expect(order('added')).toEqual(['s-paused', 's-standup', 's-deploys', 's-triage']);
+    expect(order('last')).toEqual(['s-deploys', 's-triage', 's-standup', 's-standup9']);
+    expect(order('added')).toEqual(['s-standup9', 's-standup', 's-deploys', 's-triage']);
     // By name in any case, numbers as numbers: 9 before 10.
-    expect(order('name')).toEqual(['s-deploys', 's-paused', 's-standup', 's-triage']);
+    expect(order('name')).toEqual(['s-deploys', 's-standup9', 's-standup', 's-triage']);
+    // The paused are apart, in the same order; a paused one's time is no run.
+    expect(scheduleSections([...all, item({ id: 's-off', name: 'A', createdAt: 0, paused: true })], 'name').paused.map((x) => x.id)).toEqual(['s-off', 's-paused']);
+    expect(scheduleSections([...all, item({ id: 's-off', createdAt: 0, paused: true })], 'next').paused.map((x) => x.id)).toEqual(['s-off', 's-paused']);
     expect(scheduleSections(xs, 'name').finished.map((x) => x.id)).toEqual(['s-done']);
     expect(firstOf(xs, 'name')).toBe('s-deploys');
+    // One paused is listed after the rest, so it's the first shown only when it's all there is.
+    expect(firstOf([paused, done])).toBe('s-paused');
     // The ones it can't tell apart come as they were made, not as the file has them: one your
     // machines share is added to it as it arrives.
     const shared = item({ id: 's-shared', createdAt: 0, when: watch });
-    expect(scheduleSections([...xs, shared], 'next').active.map((x) => x.id)).toEqual(['s-standup', 's-triage', 's-shared', 's-deploys', 's-paused']);
+    expect(scheduleSections([...xs, shared], 'next').active.map((x) => x.id)).toEqual(['s-standup', 's-triage', 's-shared', 's-deploys']);
+  });
+
+  it('says why a run ran only where that says more than its time', () => {
+    expect(runReason('9:00')).toEqual({ why: null, line: null, late: false });
+    expect(runReason('21:30, late')).toEqual({ why: null, line: null, late: true });
+    // Sent once its session's turn ended.
+    expect(runReason('its 9:00 run')).toEqual({ why: null, line: null, late: false });
+    expect(runReason('Run now')).toEqual({ why: 'Run now', line: 'Run now', late: false });
+    // A watch's find, on its line without what every run of a watch starts with.
+    expect(runReason('Its watch found: DEPLOY rolled out 21:55')).toEqual({ why: 'Its watch found: DEPLOY rolled out 21:55', line: 'DEPLOY rolled out 21:55', late: false });
+    expect(runReason('Its watch found 3 new').line).toBe('Its watch found 3 new');
+    // Another machine's time it took is more than its time.
+    expect(runReason('9:00, as Mac mini didn’t take it').why).toBe('9:00, as Mac mini didn’t take it');
+  });
+
+  it('says the day a run was on', () => {
+    const at = (y: number, m: number, d: number, h = 9) => new Date(y, m, d, h).getTime();
+    const now = at(2026, 11, 7, 12);
+    expect(runDay(at(2026, 11, 7, 0), now)).toBe('Today');
+    expect(runDay(at(2026, 11, 6, 23), now)).toBe('Yesterday');
+    expect(runDay(at(2026, 11, 4), now)).toBe('Fri');
+    expect(runDay(at(2026, 11, 1), now)).toBe('Tue');
+    expect(runDay(at(2026, 10, 30), now)).toBe('Nov 30');
+  });
+
+  it('says a run’s time on the clock its schedule’s times are written on', () => {
+    expect(runClock(new Date(2026, 11, 7, 9, 5).getTime())).toBe('9:05');
+    expect(runClock(new Date(2026, 11, 7, 21, 30).getTime())).toBe('21:30');
+    expect(runClock(new Date(2026, 11, 7, 0, 0).getTime())).toBe('0:00');
+  });
+
+  it('tells a run that went as it should from one that waits, did nothing or failed', () => {
+    for (const o of Object.keys(OUTCOME_WORD) as (keyof typeof OUTCOME_WORD)[]) expect(OUTCOME_TONE[o]).toBeDefined();
+    expect([OUTCOME_TONE.started, OUTCOME_TONE.sent, OUTCOME_TONE.resumed, OUTCOME_TONE.ran]).toEqual(['done', 'done', 'done', 'done']);
+    expect([OUTCOME_TONE.queued, OUTCOME_TONE.skipped, OUTCOME_TONE.missed, OUTCOME_TONE.failed]).toEqual(['waits', 'none', 'none', 'failed']);
   });
 
   it('saves whether it runs once', () => {

@@ -159,8 +159,8 @@ The ones in no worktree here go under No worktree here (No worktree in Todo), la
 and Merged & closed (Done in Todo) stays
 folded, grouped among its own. Grouped, todos keep your order but aren't reordered by hand. In
 Schedules a schedule is under the worktree it runs in, or that of the session it sends to; one that
-starts a chat of its own is under No worktree, the one-offs and the finished are grouped among
-themselves, and the harnesses' own schedules aren't grouped. The schedule selected never folds
+starts a chat of its own is under No worktree, the one-offs, the paused and the finished are grouped
+among themselves, and the harnesses' own schedules aren't grouped. The schedule selected never folds
 away, wherever pausing it or another order takes it. A press on a worktree's heading shows the
 worktree in the schedule's panel's place, with the way back on its strip.
 
@@ -1479,9 +1479,9 @@ each with its key where it has one, and Next (⌘]) at its end:
   due date as it is) and Due…;
 - a worktree's: New session (⌘N), Terminal (⌘1), Editor (⌘2) and GitHub (⌘O, for its PR), the
   keys said where the worktree is the row selected; its Open in menu stays under its header;
-- a schedule's: Run now, Pause or Resume, and Edit, and at its start when it runs next (*Next run
-  in 2h*, *Next look in 5m* for a watch; *Paused*, *Finished* or *Runs when it's fired* where none
-  is coming).
+- a schedule's: Run now and Edit (the switch in its header turns it on and off), and at its start
+  when it runs next (*Next run in 2h*, *Next look in 5m* for a watch; *Paused*, *Finished* or *Runs
+  when it's fired* where none is coming).
 
 Next stays in the view you're in, so the selection moves down its list: in Sessions it goes through
 the sessions that wait on you, in PRs through the PRs listed that wait on your review or on you to
@@ -2438,19 +2438,28 @@ click away (List N more). One picked there shows its own panel in place of the s
 way back; Return or a double-click opens it where it lives, and its right-click menu is a session's.
 View, in the bar over the list, has Sort, Group (see [Grouped by project, repo or
 worktree](#grouped-by-project-repo-or-worktree)) and Rows, each kept as you leave it. Sort orders the schedules
-Codealong keeps, the one-offs among themselves: Next run, as it starts, puts the soonest next run
-first, then the ones that watch, wait for an event or are paused, as they were made; Last run the
+Codealong keeps, the one-offs and the paused among themselves: Next run, as it starts, puts the
+soonest next run first, then the ones that watch or wait for an event, as they were made; Last run the
 one that ran latest first; Added the newest first, each row's age then saying when it was added
 rather than when it last ran; Name from A to Z. The finished keep the latest to finish first, and
 the harnesses' own their order. On one line, as it starts, a row is the schedule's name and when it
 runs, with what it does and when it runs next at the line's end; on two, those are on a line of
 their own.
-The panel beside a schedule says when it runs on its first line, and when next at the start of the
-strip over it, and has its prompt (or command), the session it keeps going, and its latest runs, each with why it ran and how it went (started, sent,
-went on, ran, waiting, skipped, missed, failed) and its session a click away. Run now, Pause and Edit
-are on the strip over it (*The strip over every panel*); its right-click menu has those, Copy
-schedule ID and Delete schedule. What it says (when it runs, what it's told, its command, its
-notes, each run and what it said) can be selected and copied, as a conversation can. A session a
+The panel beside a schedule says when it runs on its first line, with a switch at that line's end
+that turns it on (*Active*) and off (*Paused*), and when next at the start of the strip over it, and
+has its prompt (or command), the session it keeps going, and its runs. Beside their label a tick for
+each run, the oldest first, says at a glance how it's been going: grey for one that went as it
+should (started, sent, went on, ran), hollow for one that did nothing (skipped, missed), amber for
+one waiting for its session, red for one that failed. Under it the latest six are a line each, the
+newest first: the day (on that day's first), the time (on the clock its times are written on), how
+it went, and why it ran where that says more than its time (a watch's find, an event, *Run now*),
+else what it said, with *late* for a time
+run late and the machine where another of yours ran it; its session is a click away at the line's
+end. A click on a line opens it to all it said (a command's whole output), why it ran, and the
+minute; *Show N earlier runs* lists the rest. Run now and Edit are on the strip over it (*The strip
+over every panel*); its right-click menu has those, Pause or Resume, Copy schedule ID and Delete
+schedule. What it says (when it runs, what it's told, its command, its notes, what an opened run
+said) can be selected and copied, as a conversation can. A session a
 run started says *From the schedule* and its name over its title, a click from the schedule.
 
 **Its sessions look like it.** With session emblems on (see *Emblems*), a schedule that starts
@@ -2558,8 +2567,11 @@ by itself*), and the sessions it starts are that agent's own (*Started by*); its
 still to come) is listed apart under One-off, after the ones that go on running: mostly the
 follow-ups agents leave themselves (`codealong schedule add --to me --once`), which would
 otherwise crowd the schedules you keep. The next to come is first, and the ones with no time to
-say (a watch, an event, a script's fire, a paused one) after it, as they were made. Once it has
-run it moves to Finished. A follow-up alone leaves its session in Your turn until the run comes,
+say (a watch, an event, a script's fire) after it, as they were made. Once it has run it moves to
+Finished; paused, it's listed under Paused.
+
+**Paused.** The schedules you've turned off, one-offs among them, are listed apart under Paused,
+after the one-offs, in the order the others are in, until you turn them back on. A follow-up alone leaves its session in Your turn until the run comes,
 so the skill has an agent you told to hold until then take the session off your list too: snoozed
 until the time the follow-up runs, or, for one that waits on something happening, its turn marked
 seen (`codealong session seen me`), which the run's message undoes.

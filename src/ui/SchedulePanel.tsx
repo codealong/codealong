@@ -1,16 +1,17 @@
 // A schedule's panel, beside the Schedules view's list: when it runs next (at the start of the
-// strip over it), when it runs (on the header's first line, beside its icon), what it does and what it's told, which of your machines
-// runs it next, how its watch's last look went, the session it keeps going, and its latest runs,
-// each with why it ran, how it went and on which machine, its session a click away. Run now,
-// Pause and Edit are on the strip over it, as what's commonly done to a session, a PR or a todo is
-// over theirs (SessionPanel.tsx `QueueStrip`), whose Next stays dimmed: schedules don't wait on
-// you. Its menu (menus.ts `scheduleMenu`) has those and the rest.
+// strip over it), when it runs (on the header's first line, beside its icon) and the switch that
+// turns it on and off at that line's end, what it does and what it's told, which of your machines
+// runs it next, how its watch's last look went, the session it keeps going, and its latest runs
+// (ScheduleRuns.tsx). Run now and Edit are on the strip over it, as what's commonly done to a
+// session, a PR or a todo is over theirs (SessionPanel.tsx `QueueStrip`), whose Next stays dimmed:
+// schedules don't wait on you. Its menu (menus.ts `scheduleMenu`) has those and the rest.
 
 import { absolute, ago, agoPhrase, tildePath } from '../format';
 import { HARNESS_APP, HARNESS_WORD } from '../harness';
-import { nextWords, OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
+import { nextWords, whenIcon } from '../schedules';
 import type { BotItem, HarnessSchedule, Lane, ScheduleItem, Session } from '../types';
 import { Button, Icon, SessionEmblem, SessionGlyph, cx, headerMenu } from './primitives';
+import { ScheduleRuns } from './ScheduleRuns';
 import { QueueStrip, type StripAction } from './SessionPanel';
 import { NOWHERE } from '../viewQueue';
 
@@ -67,6 +68,25 @@ function WhenLine({ words }: { words: string }) {
     <span className="ca-schedinsp-when" title={words}>
       {words}
     </span>
+  );
+}
+
+/** Whether it runs, at the end of its header's first line: a switch, and beside it what it says,
+ *  in place of the tag a finished one, or a harness's, has. On, it runs at its times; off, nothing
+ *  runs it until it's turned back on. One on that can't run says so, and the panel why. */
+function OnSwitch({ paused, problem, onPause }: { paused: boolean; problem: boolean; onPause: (paused: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={!paused}
+      className={cx('ca-schedinsp-switch', problem && !paused && 'is-problem')}
+      title={paused ? 'Turn it on: it runs again from its next time' : 'Turn it off: nothing runs it until you turn it back on'}
+      onClick={() => onPause(!paused)}
+    >
+      <span>{paused ? 'Paused' : problem ? 'Can’t run' : 'Active'}</span>
+      <span className={cx('ca-switch', 'is-lg', !paused && 'is-on')} aria-hidden="true" />
+    </button>
   );
 }
 
@@ -179,7 +199,6 @@ export function SchedulePanel({ item, now, sessionOf, onShowSession, botOf, onRu
         next={next}
         buttons={[
           { label: 'Run now', title: 'Run it now, as its time coming would', run: onRun },
-          { label: s.paused ? 'Resume' : 'Pause', title: s.paused ? 'Let it run again from its next time' : 'Nothing runs it until you resume it', run: () => onPause(!s.paused) },
           { label: 'Edit', title: 'Change when it runs and what it does', run: onEdit },
         ]}
       />
@@ -188,7 +207,7 @@ export function SchedulePanel({ item, now, sessionOf, onShowSession, botOf, onRu
         <div className="ca-insp-title">
           <Icon name={whenIcon(s.when)} size={14} />
           <WhenLine words={s.whenWords} />
-          <span className="ca-tag">{s.finished != null ? 'Finished' : s.problem ? 'Can’t run' : s.paused ? 'Paused' : 'Active'}</span>
+          {s.finished != null ? <span className="ca-tag">Finished</span> : <OnSwitch paused={s.paused} problem={!!s.problem} onPause={onPause} />}
           <Button variant="ghost" size="sm" icon="dots" aria-label="More" title="Run, pause, change or delete it" onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             onMenu({ x: r.left, y: r.bottom });
@@ -280,33 +299,7 @@ export function SchedulePanel({ item, now, sessionOf, onShowSession, botOf, onRu
         </section>
       )}
 
-      <section className="ca-insp-sec">
-        <h4 className="ca-label">Runs</h4>
-        {s.runs.length === 0 && <p className="ca-schedinsp-note">{s.asked > 0 ? 'Asked to run: it runs in a few seconds.' : 'It hasn’t run yet.'}</p>}
-        <div className="ca-schedruns">
-          {s.runs.map((r) => {
-            const found = r.session ? sessionOf(r.session) : null;
-            return (
-              <div key={`${r.at}-${r.why}`} className={cx('ca-schedrun', `is-${r.outcome}`)}>
-                <Icon name={OUTCOME_ICON[r.outcome]} size={12} className="ca-schedrun-icon" />
-                <div className="ca-schedrun-main">
-                  <div className="ca-schedrun-line">
-                    <b>{OUTCOME_WORD[r.outcome]}</b>
-                    <span className="ca-schedrun-why">{r.why}</span>
-                    {r.machine && <span className="ca-schedrun-on">on {r.machine}</span>}
-                    <span className="ca-schedrun-at" title={absolute(r.at)}>
-                      {agoPhrase(r.at, now)}
-                    </span>
-                  </div>
-                  {r.pending && <span className="ca-schedrun-said">Its session hasn’t shown yet.</span>}
-                  {r.said && <span className="ca-schedrun-said">{r.said}</span>}
-                  {found && sessionButton(found, 'Session')}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      <ScheduleRuns key={s.id} runs={s.runs} asked={s.asked} now={now} sessionOf={sessionOf} onShowSession={onShowSession} />
       </div>
     </aside>
   );

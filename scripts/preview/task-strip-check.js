@@ -4,8 +4,8 @@
 // the next due one, and ⇧⌘E marks the one shown done and goes on, to the ready one once none due
 // is left; a PR's panel has Next too, ⌘] going on to the next PR waiting on your review; once a
 // view's own are through, Next offers the next kind in your order that waits in another view, and
-// goes there (the todos' to PRs here, reviews being put first); a schedule's panel has Run now,
-// Pause and Edit, when it runs next at the strip's start, and its Next dimmed; a worktree's has
+// goes there (the todos' to PRs here, reviews being put first); a schedule's panel has Run now and
+// Edit (its switch turns it off), when it runs next at the strip's start, and its Next dimmed; a worktree's has
 // New session, Terminal, Editor and GitHub, and its Next goes to the first session that waits.
 // Each of those three strips is flush with its panel's top edge, over nothing of the header, and
 // stays there as the panel scrolls. Two open PRs are made ones waiting on your review, and the
@@ -149,7 +149,7 @@
       return until(function () { return strip('.ca-schedinsp'); }, 5000, 'the strip over a schedule’s panel');
     })
     .then(function (s) {
-      check('a schedule’s strip has Run now, Pause or Resume, Edit and Next', /^Run now\|(Pause|Resume)\|Edit\|Next$/.test(words(s)), words(s));
+      check('a schedule’s strip has Run now, Edit and Next', /^Run now\|Edit\|Next$/.test(words(s)), words(s));
       var n = nextButton(s);
       check('its Next is dimmed, saying why', n.disabled && /Schedules don’t wait on you/.test(n.title), n.title);
       check('and its start says when the schedule runs next', /^(Next run |Next look |Due now|Looks now|Paused|Finished|Can’t run|Runs when)/.test(said(s)), said(s));
