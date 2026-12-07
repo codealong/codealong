@@ -312,6 +312,11 @@ impl crate::harness::Adapter for Aside {
         (acct.is_signed_in(), acct.email)
     }
 
+    fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
+        let (ok, email) = self.signed_in(&account.home_path());
+        ok.then_some(email).and_then(crate::signin::local_email)
+    }
+
     fn sign_in_command(&self, _account: &AccountCfg) -> String {
         if cli_installed(&home()) { format!("{CLI} login") } else { "open -a Aside".to_string() }
     }
