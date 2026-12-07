@@ -528,7 +528,9 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
         report: false,
     };
 
-    let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec, Some(crate::acp::QueueAuthor::Codealong), None)?;
+    // A bot's session handed over goes on as the bot's, with its tools; a copy kept beside it isn't.
+    let tools = (!ask.keep).then(|| crate::bots::tools::BotTools::of(s)).flatten();
+    let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec, Some(crate::acp::QueueAuthor::Codealong), tools.as_ref())?;
     let mut leg_id = None;
     if let Some(copy) = &started.key {
         let copy_claim = crate::send::note_waking(copy);
