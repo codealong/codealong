@@ -127,6 +127,18 @@ fn bg_isolation<'a>(files: &'a [serde_json::Value], launched: Option<&'a str>) -
     var.filter(taken).or_else(|| files.iter().find_map(|f| f.pointer("/worktree/bgIsolation").and_then(serde_json::Value::as_str).filter(taken)))
 }
 
+/// Codealong's own tools for a bot's session (`harness::BotTools`), on its command line, quoted for
+/// the shell: its server, for this session alone (`--mcp-config` takes the JSON as a string), and
+/// its tools let through without asking, whatever the session's permission mode
+/// (`--allowedTools`). Each is one `--flag=value` argument, since both take several and would take
+/// what follows them. Nothing for any other session.
+pub fn tools_args(tools: Option<&crate::bots::tools::BotTools>) -> String {
+    let Some(t) = tools else { return String::new() };
+    let (command, args) = t.command();
+    let config = serde_json::json!({ "mcpServers": { crate::bots::tools::BotTools::SERVER: { "type": "stdio", "command": command, "args": args } } });
+    format!(" --mcp-config={} --allowedTools={}", crate::util::sh_quote(&config.to_string()), crate::util::sh_quote(&crate::bots::tools::BotTools::TOOLS.map(|n| format!("mcp__{}__{n}", crate::bots::tools::BotTools::SERVER)).join(",")))
+}
+
 /// What follows the account's command in a background start, quoted for the shell:
 /// the new worktree and attachment folders, `--bg`, the model and effort, and the prompt last,
 /// after `--`. `--bg` takes itself out of the arguments before it reads them, so without the
@@ -378,7 +390,7 @@ pub(super) fn fork_args(from: &str, new_id: &str, name: Option<&str>) -> String 
 /// asked for and with a prompt when there's one, and the environment that carries the prompt
 /// (`Adapter::resume`). `from` is what `--resume` takes: the session's ID, or `fork_args` for a
 /// moved copy made again. Without a prompt it opens on the conversation and waits for one.
-pub fn claude_resume_input(account: &AccountCfg, from: &str, text: &str, model: Option<&str>, effort: Option<&str>) -> (String, Vec<(String, String)>) {
+pub fn claude_resume_input(account: &AccountCfg, from: &str, text: &str, model: Option<&str>, effort: Option<&str>, tools: Option<&crate::bots::tools::BotTools>) -> (String, Vec<(String, String)>) {
     let (has_images, has_files) = attachments::kinds(text);
     let mut input = account.command().to_string();
     let mut env = Vec::new();
@@ -394,6 +406,7 @@ pub fn claude_resume_input(account: &AccountCfg, from: &str, text: &str, model: 
     if let Some(e) = effort {
         input.push_str(&format!(" --effort {e}"));
     }
+    input.push_str(&tools_args(tools));
     input.push_str(&format!(" --resume {from}"));
     let prompt = attachments::expand(text, Style::Mention);
     if !prompt.trim().is_empty() {
@@ -411,15 +424,35 @@ pub fn claude_resume_input(account: &AccountCfg, from: &str, text: &str, model: 
 /// else waiting for one. `from` is what `--resume` takes. While no background job has had the
 /// session it goes on as itself; one that has is copied into a job under a new ID (`fork: true`
 /// in the roster; checked on 2.1.289, 2026-10-05).
-pub(super) fn resume_job_command(account: &AccountCfg, from: &str, name: Option<&str>, keep: Option<&Path>, prompt: &str, model: Option<&str>, effort: Option<&str>) -> String {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resume_job_command(account: &AccountCfg, from: &str, name: Option<&str>, keep: Option<&Path>, prompt: &str, model: Option<&str>, effort: Option<&str>, tools: Option<&crate::bots::tools::BotTools>) -> String {
     let keep = keep.map(|d| format!(" --add-dir={}", crate::util::sh_quote(&d.to_string_lossy()))).unwrap_or_default();
     let dirs = (attachments::images_dir(), attachments::files_dir());
-    format!("{} --resume {from}{}{keep}{}", account.command(), name_arg(name), background_args(prompt, model, effort, false, (&dirs.0, &dirs.1)))
+    format!("{} --resume {from}{}{keep}{}{}", account.command(), name_arg(name), tools_args(tools), background_args(prompt, model, effort, false, (&dirs.0, &dirs.1)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bot's session starts and resumes with Codealong's own server for it alone, its tools let
+    /// through without asking, ahead of `--bg` and its prompt; any other session as before.
+    #[test]
+    fn a_bots_session_is_started_and_resumed_with_its_own_tools() {
+        let tools = crate::bots::tools::BotTools { bot: "b-sec".into(), n: 14 };
+        let args = tools_args(Some(&tools));
+        assert!(args.starts_with(" --mcp-config='{\"mcpServers\":{\"codealong-bot\":{"), "{args}");
+        assert!(args.contains("\"args\":[\"bot\",\"mcp\",\"b-sec\",\"--n\",\"14\"]"), "{args}");
+        assert!(args.ends_with(" --allowedTools='mcp__codealong-bot__say,mcp__codealong-bot__status'"), "{args}");
+        assert_eq!(tools_args(None), "");
+        let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let job = resume_job_command(&a, "c0", None, None, "go on", None, None, Some(&tools));
+        let (at_tools, at_bg) = (job.find("--mcp-config=").unwrap(), job.find(" --bg").unwrap());
+        assert!(at_tools < at_bg && job.ends_with("--bg -- 'go on'"), "{job}");
+        let (input, _) = claude_resume_input(&a, "c0", "go on", None, None, Some(&tools));
+        assert!(input.find("--allowedTools=").unwrap() < input.find(" --resume c0").unwrap(), "{input}");
+        assert_eq!(resume_job_command(&a, "c0", None, None, "go on", None, None, None), "claude --resume c0 --bg -- 'go on'");
+    }
 
     #[test]
     fn a_background_job_isolates_itself_unless_its_settings_say_none() {
@@ -625,11 +658,11 @@ mod tests {
         let a = AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: Some("claude2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let id = "5a8b7c6d-1234-4e56-9abc-def012345678";
         assert_eq!(
-            resume_job_command(&a, id, Some("northwind release pipeline"), None, "check build", None, None),
+            resume_job_command(&a, id, Some("northwind release pipeline"), None, "check build", None, None, None),
             format!("claude2 --resume {id} --name 'northwind release pipeline' --bg -- 'check build'")
         );
         assert_eq!(
-            resume_job_command(&a, id, None, Some(Path::new("/c/chats/old")), "go on", Some("sonnet"), Some("high")),
+            resume_job_command(&a, id, None, Some(Path::new("/c/chats/old")), "go on", Some("sonnet"), Some("high"), None),
             format!("claude2 --resume {id} --add-dir='/c/chats/old' --bg --model 'sonnet' --effort high -- 'go on'")
         );
         // An orchestrator's board title is shortened to "Orchestrator" while its transcript keeps

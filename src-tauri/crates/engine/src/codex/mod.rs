@@ -2064,7 +2064,7 @@ mod tests {
     fn its_terminal_ui_opens_without_the_update_offer_and_is_still_known() {
         let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         use crate::harness::Adapter;
-        let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f") };
+        let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: None, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None };
         let start = Codex.start_in_terminal(&a, &ask);
         assert_eq!(start.input, "codex -c check_for_update_on_startup=false -- \"$CODEALONG_PROMPT\"\n");
         let s = Session::new(Harness::Codex, "codex", "01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b");
@@ -2088,7 +2088,7 @@ mod tests {
     fn starts_and_resumes_on_the_model_and_effort_asked_for() {
         let a = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "~/.codex".into(), command: Some("codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         use crate::harness::Adapter;
-        let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: Some("gpt-6-sol"), effort: Some("xhigh"), worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f") };
+        let ask = crate::harness::StartAsk { prompt: "Review the branch", session_id: "unused", model: Some("gpt-6-sol"), effort: Some("xhigh"), worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None };
         let start = Codex.start_in_terminal(&a, &ask);
         assert_eq!(start.input, "codex -c check_for_update_on_startup=false -m 'gpt-6-sol' -c 'model_reasoning_effort=\"xhigh\"' -- \"$CODEALONG_PROMPT\"\n");
         let s = Session::new(Harness::Codex, "codex", "01a0e375-1c2d-7e3f-8a9b-0c1d2e3f4a5b");

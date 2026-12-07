@@ -528,7 +528,7 @@ pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prom
         report: false,
     };
 
-    let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec, Some(crate::acp::QueueAuthor::Codealong))?;
+    let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec, Some(crate::acp::QueueAuthor::Codealong), None)?;
     let mut leg_id = None;
     if let Some(copy) = &started.key {
         let copy_claim = crate::send::note_waking(copy);

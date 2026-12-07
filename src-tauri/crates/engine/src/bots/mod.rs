@@ -23,6 +23,7 @@
 //! where its bot lets it (`May`).
 
 pub mod prompt;
+pub mod tools;
 pub mod voice;
 pub mod switch;
 pub(crate) mod run;

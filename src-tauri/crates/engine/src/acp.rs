@@ -733,14 +733,16 @@ fn one_line(s: &str) -> String {
 
 // ---- what the app does ----
 
-/// The parameters a session starts, resumes, loads or forks with: when the agent takes
+/// The parameters a session starts, resumes, loads or forks with, a bot's with its tools (a load
+/// finds them by its key, bots/tools.rs `tools_for`). When the agent takes
 /// `additionalDirectories` (claude-agent-acp offers `sessionCapabilities.additionalDirectories`),
 /// Codealong's attachments folders go with the session so the agent can read attached files
 /// without asking.
-fn session_params(ag: &Agent, cwd: &Path, id: Option<&str>) -> Value {
+fn session_params(ag: &Agent, cwd: &Path, id: Option<&str>, tools: Option<&crate::bots::tools::BotTools>) -> Value {
+    let servers: Vec<Value> = tools.map(crate::bots::tools::BotTools::stdio_server).into_iter().collect();
     let mut params = match id {
-        Some(id) => json!({ "sessionId": id, "cwd": cwd, "mcpServers": [] }),
-        None => json!({ "cwd": cwd, "mcpServers": [] }),
+        Some(id) => json!({ "sessionId": id, "cwd": cwd, "mcpServers": servers }),
+        None => json!({ "cwd": cwd, "mcpServers": servers }),
     };
     if ag.can("additionalDirectories") {
         params["additionalDirectories"] = json!([crate::attachments::images_dir(), crate::attachments::files_dir()]);
@@ -769,26 +771,27 @@ fn prompt_blocks_in(text: &str, can_image: bool, images: &Path, files: &Path) ->
 /// Starts a session in `cwd` on `prompt` and returns its key. The turn runs on; the board shows it.
 #[cfg(test)]
 pub fn start(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> Result<String> {
-    start_as(a, cwd, prompt, model, effort, None)
+    start_as(a, cwd, prompt, model, effort, None, None)
 }
 
 /// Like `start`, recording the initial prompt's known `QueueAuthor` so automated starts (reviews,
 /// schedules, handoffs) don't leak into the user's reply box and user prompts keep user authorship.
-pub fn start_as(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>) -> Result<String> {
-    start_inner(a, cwd, prompt, model, effort, author, #[cfg(test)] None)
+/// `tools`: a bot's session's own (bots/tools.rs).
+pub fn start_as(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>) -> Result<String> {
+    start_inner_with_timeout(a, cwd, prompt, model, effort, author, tools, REQUEST_TIMEOUT, #[cfg(test)] None)
 }
 
 /// Sends `session/new` under a single deadline (`keep_worktree == false` only on zero-byte write or refusal).
-fn request_new_session_with(ag: &Agent, account: &str, cwd: &Path, timeout: Duration) -> std::result::Result<(String, Value), (anyhow::Error, bool)> {
-    request_new_session_via(ag, account, cwd, timeout, |m, p, d| ag.client.try_start_request_if(m, p, Some(d), || true).unwrap(), |id, rx, d| ag.client.finish_request(id, rx, Some(d)))
+fn request_new_session_with(ag: &Agent, account: &str, cwd: &Path, tools: Option<&crate::bots::tools::BotTools>, timeout: Duration) -> std::result::Result<(String, Value), (anyhow::Error, bool)> {
+    request_new_session_via(ag, account, cwd, tools, timeout, |m, p, d| ag.client.try_start_request_if(m, p, Some(d), || true).unwrap(), |id, rx, d| ag.client.finish_request(id, rx, Some(d)))
 }
 fn request_new_session_via(
-    ag: &Agent, account: &str, cwd: &Path, timeout: Duration,
+    ag: &Agent, account: &str, cwd: &Path, tools: Option<&crate::bots::tools::BotTools>, timeout: Duration,
     start: impl FnOnce(&str, Value, std::time::Instant) -> std::result::Result<(u64, Receiver<rpc::Answer>), (Failure, bool)>,
     finish: impl FnOnce(u64, Receiver<rpc::Answer>, std::time::Instant) -> rpc::Answer,
 ) -> std::result::Result<(String, Value), (anyhow::Error, bool)> {
     let deadline = std::time::Instant::now() + timeout;
-    let (req_id, rx) = start("session/new", session_params(ag, cwd, None), deadline).map_err(|(f, w)| (ag.failure("session/new", f), w))?;
+    let (req_id, rx) = start("session/new", session_params(ag, cwd, None, tools), deadline).map_err(|(f, w)| (ag.failure("session/new", f), w))?;
     let r = match finish(req_id, rx, deadline) {
         Ok(v) => v,
         Err(f @ rpc::Failure::Refused(_)) => return Err((ag.failure("session/new", f), false)),
@@ -798,15 +801,16 @@ fn request_new_session_via(
     Ok((id, r))
 }
 
+#[cfg(test)]
 fn start_inner(
     a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>,
     #[cfg(test)] remembered_file: Option<PathBuf>,
 ) -> Result<String> {
-    start_inner_with_timeout(a, cwd, prompt, model, effort, author, REQUEST_TIMEOUT, #[cfg(test)] remembered_file)
+    start_inner_with_timeout(a, cwd, prompt, model, effort, author, None, REQUEST_TIMEOUT, #[cfg(test)] remembered_file)
 }
 
 fn start_inner_with_timeout(
-    a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>,
+    a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>,
     reply_timeout: Duration,
     #[cfg(test)] remembered_file: Option<PathBuf>,
 ) -> Result<String> {
@@ -814,7 +818,7 @@ fn start_inner_with_timeout(
     let harness = Harness::from_config(&a.harness);
     let ag = agent(a)?;
     let cwd_s = cwd.to_string_lossy().into_owned();
-    let (id, r) = match request_new_session_with(&ag, &a.name, cwd, reply_timeout) {
+    let (id, r) = match request_new_session_with(&ag, &a.name, cwd, tools, reply_timeout) {
         Ok(v) => v,
         Err((e, keep)) => { drop(ag); retire_if_stale(&a.name); return Err(if keep { KeepWorktree::uncertain(e, &cwd_s) } else { e }); }
     };
@@ -997,7 +1001,7 @@ pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<
         if !ag.can("fork") {
             bail!("{}'s agent can't fork a session.", a.name);
         }
-        let mut params = session_params(&ag, cwd, Some(id));
+        let mut params = session_params(&ag, cwd, Some(id), None);
         if let Some(message) = through {
             params["_meta"] = fork_point(message);
         }
@@ -1353,7 +1357,7 @@ fn load_with_meta(ag: &Agent, key: &str, id: &str, cwd: &str, asked_model: Optio
         (Arc::clone(&h.config_owner.0), h.config_owner.0.next_write_seq(), h.config_owner.0.mode_gen())
     });
     let _loading = Loading::new(key);
-    let params = session_params(ag, Path::new(cwd), Some(id));
+    let params = session_params(ag, Path::new(cwd), Some(id), crate::bots::tools::tools_for(key).as_ref());
     let missing_cwd = |e: anyhow::Error| {
         let missing = std::fs::metadata(cwd).map_or_else(|err| is_missing_dir_err(&err), |m| !m.is_dir());
         if missing && e.to_string().contains("cwd") {
@@ -1993,6 +1997,23 @@ fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bot's session is handed Codealong's own server as it starts or loads (`harness::BotTools`),
+    /// which its agent runs for it; any other session, and a fork, none.
+    #[test]
+    fn a_bots_session_is_handed_its_own_tools_and_no_other_is() {
+        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", "cat >/dev/null"]);
+        let client = rpc::Client::spawn(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+        let ag = Agent { account: "a".into(), who: None, packages: None, told: Some(client_capabilities()), client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) };
+        let tools = crate::bots::tools::BotTools { bot: "b-sec".into(), n: 14 };
+        let params = session_params(&ag, Path::new("/w"), None, Some(&tools));
+        let server = &params["mcpServers"][0];
+        assert_eq!((server["name"].clone(), server["args"].clone(), server["env"].clone()), (json!("codealong-bot"), json!(["bot", "mcp", "b-sec", "--n", "14"]), json!([])));
+        assert!(server["command"].as_str().is_some_and(|c| !c.is_empty()));
+        assert_eq!(params["mcpServers"].as_array().map(Vec::len), Some(1));
+        assert_eq!(session_params(&ag, Path::new("/w"), Some("s1"), None)["mcpServers"], json!([]));
+    }
 
     impl std::fmt::Debug for AgentLease {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -7219,7 +7240,7 @@ done
         let script1 = format!(r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; : > '{}'; sleep 30; done"#, saw_new.display());
         stand_in(acct1, &script1, &dir1);
         let a1: AccountCfg = serde_json::from_value(json!({ "name": acct1, "harness": "antigravity", "home": "/h" })).unwrap();
-        let err1 = start_inner_with_timeout(&a1, &dir1, "hi", None, None, None, Duration::from_millis(150), None).unwrap_err();
+        let err1 = start_inner_with_timeout(&a1, &dir1, "hi", None, None, None, None, Duration::from_millis(150), None).unwrap_err();
         assert!(err1.chain().any(|c| c.is::<KeepWorktree>()), "timeout after session/new write must KeepWorktree: {err1:#}");
         wait_until("adapter reads session/new", 10, || saw_new.exists());
         assert!(heard(&dir1).iter().any(|l| l.contains(r#""method":"session/new""#)), "request must have reached adapter pipe");
@@ -7232,7 +7253,7 @@ done
         let script2 = r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32000,\"message\":\"denied\"}}"; done"#;
         stand_in(acct2, script2, &dir2);
         let a2: AccountCfg = serde_json::from_value(json!({ "name": acct2, "harness": "antigravity", "home": "/h" })).unwrap();
-        let err2 = start_inner_with_timeout(&a2, &dir2, "hi", None, None, None, Duration::from_secs(5), None).unwrap_err();
+        let err2 = start_inner_with_timeout(&a2, &dir2, "hi", None, None, None, None, Duration::from_secs(5), None).unwrap_err();
         assert!(!err2.chain().any(|c| c.is::<KeepWorktree>()), "explicit refusal must allow worktree rollback: {err2:#}");
         state().agents.remove(acct2);
         let _ = std::fs::remove_dir_all(&dir2);
@@ -7242,7 +7263,7 @@ done
         let acct3 = "test-new-closed";
         let ag3 = stand_in(acct3, "exit 0", &dir3);
         wait_until("closed adapter exits", 10, || ag3.client.is_closed());
-        let (_, keep3) = request_new_session_with(&ag3, acct3, &dir3, Duration::from_secs(5)).unwrap_err();
+        let (_, keep3) = request_new_session_with(&ag3, acct3, &dir3, None, Duration::from_secs(5)).unwrap_err();
         assert!(!keep3, "zero-byte/closed failure must allow worktree rollback");
         drop(ag3);
         state().agents.remove(acct3);
@@ -7255,7 +7276,7 @@ done
         let script4 = format!(r#"read -r line; : > '{}'; exit 1"#, created_marker.display());
         stand_in(acct4, &script4, &dir4);
         let a4: AccountCfg = serde_json::from_value(json!({ "name": acct4, "harness": "antigravity", "home": "/h" })).unwrap();
-        let err4 = start_inner_with_timeout(&a4, &dir4, "hi", None, None, None, Duration::from_secs(5), None).unwrap_err();
+        let err4 = start_inner_with_timeout(&a4, &dir4, "hi", None, None, None, None, Duration::from_secs(5), None).unwrap_err();
         assert!(created_marker.exists(), "adapter received session/new before exiting");
         assert!(err4.chain().any(|c| c.is::<KeepWorktree>()), "exit after receiving session/new must KeepWorktree: {err4:#}");
         state().agents.remove(acct4);
@@ -7267,7 +7288,7 @@ done
         let script5 = r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}"; done"#;
         let ag5 = stand_in(acct5, script5, &dir5);
         let a5: AccountCfg = serde_json::from_value(json!({ "name": acct5, "harness": "antigravity", "home": "/h" })).unwrap();
-        let err5 = start_inner_with_timeout(&a5, &dir5, "hi", None, None, None, Duration::from_secs(5), None).unwrap_err();
+        let err5 = start_inner_with_timeout(&a5, &dir5, "hi", None, None, None, None, Duration::from_secs(5), None).unwrap_err();
         assert!(err5.chain().any(|c| c.is::<KeepWorktree>()), "reply missing sessionId must KeepWorktree: {err5:#}");
 
         // Case 6: deterministic check that write and reply phases share ONE absolute deadline
@@ -7278,6 +7299,7 @@ done
             &ag5,
             acct5,
             &dir5,
+            None,
             Duration::from_secs(90),
             |_m, _p, d| {
                 write_deadline = Some(d);

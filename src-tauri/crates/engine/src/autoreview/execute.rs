@@ -218,7 +218,7 @@ pub(super) fn ask(engine: &Handle, board: &Board, cfg: &Config, pr: &PrItem, hea
         Ok(s) => s,
         Err(e) => return Part::failed(&seat.who, e, at),
     };
-    match crate::start::start_here_as(engine, &spec, Some(crate::acp::QueueAuthor::Codealong)).map_err(crate::util::words) {
+    match crate::start::start_here_as(engine, &spec, Some(crate::acp::QueueAuthor::Codealong), None).map_err(crate::util::words) {
         Ok(started) => {
             if let Some(k) = &started.key {
                 link(engine, pr, k);

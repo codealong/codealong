@@ -140,6 +140,11 @@ under `src-tauri/crates/engine/src/`.
   with it. A stale `CODEALONG_SESSION` in the service's environment reaches the job
   (`cli/whoami.rs` `find_me`). `stop <job>` keeps the conversation and the worktree; `rm <job>`
   (`claude-asks.md`) removes the job's state and, by its own rule, its worktree.
+- A bot's session gets Codealong's own MCP server on its command line, ahead of `--bg`
+  (`claude/start.rs` `tools_args`): `--mcp-config=<json>` (it takes JSON as a string) and
+  `--allowedTools=<names,…>`, each as one `--flag=value` argument since both take several
+  values (2.1.337's help). Unchecked: that a `--bg` job keeps them, which follows from the job
+  getting what's left of the arguments.
 - `--bg` takes itself out of the arguments before it reads them (2.1.284 to 2.1.290), so a
   background start's prompt goes after `--`: `claude/start.rs` (`background_args`). The job gets
   what's left with `--session-id` added (the roster's `dispatch.launch.args`); after `--` the

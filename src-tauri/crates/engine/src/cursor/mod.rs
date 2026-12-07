@@ -1995,7 +1995,7 @@ mod tests {
     fn starts_and_resumes_in_a_terminal() {
         let account = AccountCfg { name: "cursor".into(), harness: "cursor".into(), home: "~/.cursor".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let id = "6ea31b00-0a64-4c8c-bfd0-f71170a1bf7f";
-        let ask = |prompt: &'static str, model: Option<&'static str>, worktree: bool| crate::harness::StartAsk { prompt, session_id: id, model, effort: None, worktree, images_dir: Path::new("/i"), files_dir: Path::new("/f") };
+        let ask = |prompt: &'static str, model: Option<&'static str>, worktree: bool| crate::harness::StartAsk { prompt, session_id: id, model, effort: None, worktree, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None };
         let typed = Cursor.start_in_terminal(&account, &ask("-v please", Some("gpt-5"), true));
         assert_eq!(typed.input, format!("cursor-agent --new-session-id {id} --model 'gpt-5' \"${}\" --worktree\n", crate::start::PROMPT_VAR));
         assert_eq!(typed.env, vec![(crate::start::PROMPT_VAR.to_string(), " -v please".to_string())]);

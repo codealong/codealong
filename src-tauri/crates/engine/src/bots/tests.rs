@@ -542,3 +542,37 @@ fn a_bots_session_says_its_status_line_unless_it_waits_on_you() {
     mark_status(&mut lanes, &[blank]);
     assert_eq!(lanes[0].sessions[0].detail.as_deref(), Some("Bash · `npm test`"));
 }
+
+/// A bot's session now has the bot's own tools, numbered as the bot counts it, as its agent reads
+/// it again; one taken over from, and any other session, has none.
+#[test]
+fn a_bots_session_now_has_its_tools_as_its_agent_reads_it_again() {
+    let file = File { bots: vec![bot("b-sec", "security")] };
+    let mut runs = Runs::default();
+    let t = runs.of.entry("b-sec".into()).or_default();
+    (t.thread, t.n) = (Some("claude:claude:now".into()), 14);
+    t.was.push(PastSession { key: "claude:claude:before".into(), n: 13, ..PastSession::default() });
+    assert_eq!(tools::tools_in(&file, &runs, "claude:claude:now"), Some(tools::BotTools { bot: "b-sec".into(), n: 14 }));
+    assert_eq!(tools::tools_in(&file, &runs, "claude:claude:before"), None);
+    assert_eq!(tools::tools_in(&file, &runs, "claude:claude:other"), None);
+}
+
+/// The number a bot's next session is started with, which its tools and its prompt say, is the
+/// one it has once it shows and takes over.
+#[test]
+fn a_bots_next_session_is_started_with_the_number_it_takes_over_with() {
+    let mut t = Track::default();
+    for (i, key) in ["a", "b", "c"].iter().enumerate() {
+        let next = schedules::next_n(&t);
+        took_over(&mut t, key, None, 10 + i as i64);
+        assert_eq!(t.n, next, "{key}");
+        (t.thread, t.thread_since) = (Some((*key).into()), Some(10 + i as i64));
+    }
+    assert_eq!(schedules::next_n(&t), 4);
+    // Its session gone (marked done), the next goes on from the last it had.
+    t.was.push(PastSession { key: "c".into(), n: 3, ..PastSession::default() });
+    t.thread = None;
+    let next = schedules::next_n(&t);
+    took_over(&mut t, "d", None, 20);
+    assert_eq!((next, t.n), (4, 4));
+}

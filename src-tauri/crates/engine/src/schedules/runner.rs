@@ -1576,7 +1576,9 @@ pub(crate) fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s
         Step::Fail { why } => (record(cause, Outcome::Failed, why, None), None, None),
         Step::Start { spec } => {
             let clean = StartSpec { from: None, helper: false, report: false, ..spec.clone() };
-            match crate::start::start_here_as(engine, &clean, start_author(s, cause)).map_err(crate::util::words) {
+            // A bot's session has its own tools (cli/mcp.rs), numbered as it will be once it shows.
+            let tools = s.bot.as_ref().map(|_| crate::bots::tools::BotTools { bot: s.id.clone(), n: super::next_n(track) });
+            match crate::start::start_here_as(engine, &clean, start_author(s, cause), tools.as_ref()).map_err(crate::util::words) {
                 Ok(started) => {
                     let said = format!("On {}{}", spec.account, spec.model.as_deref().map(|m| format!(", {m}")).unwrap_or_default());
                     if let (Some(key), true) = (&started.key, s.quiet) {
