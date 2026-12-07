@@ -130,6 +130,13 @@ fn wake_place_words(cfg: &Config, session: &Session) -> String {
     crate::start::place_words(wake_place(&account), cfg)
 }
 
+/// Whether `send::deliver_with` may evaluate `wakes` ahead of `ensure_not_waiting` for a stopped
+/// session: true unless a terminal run or account-move confirmation is already waiting on `key`
+/// (which takes precedence over waking).
+pub(crate) fn allows_before_wait(key: &str) -> bool {
+    crate::terminal::of_session(key).is_none() && crate::agentmove::pending_for(key).is_none()
+}
+
 /// Delivers a held wake-and-send message that its user explicitly approved: validates move/archive/
 /// boundary/account state, resumes the session if still stopped, or delivers to it if live.
 fn deliver_approved(engine: &Handle, board: &Board, cfg: &Config, session_key: &str, text: &str, sender: &Sender) -> Result<Sent> {
@@ -145,6 +152,9 @@ fn deliver_approved(engine: &Handle, board: &Board, cfg: &Config, session_key: &
     let account = crate::harness::account_of(cfg, session).ok_or_else(|| anyhow!("There's no account named {} in config.toml.", session.account))?;
     if let Some(group) = send::leaves_boundary(board, cfg, sender, session) {
         bail!("{} is outside the boundary group {group} its sender is in, so nothing was sent.", quoted(&session.title));
+    }
+    if !allows_before_wait(session_key) {
+        return Err(WaitsOnItsUser { to: session.key.clone(), title: session.title.clone(), agent: true }.into());
     }
     if session.hosted {
         if crate::acp::pending(session_key).is_some() {
@@ -163,7 +173,7 @@ fn deliver_approved(engine: &Handle, board: &Board, cfg: &Config, session_key: &
         return send::send_approved_wake(engine, board, cfg, &origins, session, &account, text, sender, Some(wake_place(&account)));
     }
     let ctx = crate::harness::Ctx { account: &account };
-    if crate::terminal::of_session(session_key).is_some() || crate::agentmove::pending_for(session_key).is_some() || adapter.pending(&ctx, session).is_some() {
+    if adapter.pending(&ctx, session).is_some() {
         return Err(WaitsOnItsUser { to: session.key.clone(), title: session.title.clone(), agent: true }.into());
     }
     send::send_approved_wake(engine, board, cfg, &origins, session, &account, text, sender, None)
@@ -342,9 +352,16 @@ impl Store {
         let first = matching.next()?;
         let extras: Vec<api::HeldMessage> = matching.map(|h| Self::as_held_message(board, h)).collect();
         let place = wake_place_words(cfg, session);
+        // Include resume + permission warning in `label` so older phone clients that ignore
+        // `Pending::wake` still disclose both consequences before Allow.
+        let label = if first.escalates {
+            format!("Resume & send from {} · skips permission prompts", first.from_quoted(Some(board)))
+        } else {
+            format!("Resume & send from {}", first.from_quoted(Some(board)))
+        };
         Some(api::Pending {
             id: first.id.clone(),
-            label: format!("From {}", first.from_quoted(Some(board))),
+            label,
             input: Some(first.text.clone()),
             message: true,
             from_key: first.from.clone(),
@@ -392,8 +409,9 @@ impl Store {
         }
     }
 
-    /// Drops expired entries (> 24h) and entries whose target session was archived or moved.
-    fn tick_with(&mut self, origins: &Origins, board: &Board, now: i64) -> (bool, Vec<DroppedNotice>) {
+    /// Drops expired entries (> 24h) and entries whose target session was archived (including
+    /// sessions extracted from `board` into `archived_index` by `ArchivedIndex::extract`) or moved.
+    fn tick_with(&mut self, origins: &Origins, board: &Board, archived_index: &crate::archived::ArchivedIndex, now: i64) -> (bool, Vec<DroppedNotice>) {
         if board.loading {
             return (false, Vec::new());
         }
@@ -406,7 +424,7 @@ impl Store {
                 continue;
             }
             let expired = now - h.at > KEEP_MS;
-            let archived = board.session(&h.to).is_some_and(|(_, s)| s.archived);
+            let archived = archived_index.contains(&h.to) || board.session(&h.to).is_some_and(|(_, s)| s.archived);
             let moved = origins.moved_to(&h.to, |k| board.session(k).is_some());
             if !expired && !archived && moved.is_none() {
                 kept.push(h);
@@ -634,6 +652,29 @@ pub(crate) fn answer(
     answer: api::Answer,
     saying: Option<&str>,
 ) -> std::result::Result<Value, String> {
+    answer_with(
+        engine,
+        c,
+        key,
+        id,
+        answer,
+        saying,
+        |k, i| discard(engine, k, i).map_err(|e| format!("{e:#}")),
+        |e, call, k, words, said| crate::actions::sent_after(e, call, k, words, said),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn answer_with(
+    engine: &Handle,
+    c: &Call,
+    key: &str,
+    id: &str,
+    answer: api::Answer,
+    saying: Option<&str>,
+    discard_fn: impl FnOnce(&str, &str) -> std::result::Result<Discard, String>,
+    send_after: impl FnOnce(&Handle, &Call, &str, &str, &str) -> std::result::Result<Value, String>,
+) -> std::result::Result<Value, String> {
     let gone = || "It isn't waiting on that held message any more.".to_string();
     match answer {
         api::Answer::Always => Err("Each held message is confirmed once: choose Resume & send, or Deny. Change Settings › Automation to resume stopped sessions automatically.".into()),
@@ -641,15 +682,13 @@ pub(crate) fn answer(
             Err("Resuming a stopped session for another session's message is confirmed only from its machine or your phone.".into())
         }
         api::Answer::Deny => {
-            let removed = match discard(engine, key, id).map_err(|e| format!("{e:#}"))? {
+            let _removed = match discard_fn(key, id)? {
                 Discard::Removed(h) => h,
                 Discard::Missing => return Err(gone()),
                 Discard::Sending => return Err("That message is being sent right now and couldn't be declined.".into()),
             };
-            let _ = removed;
             if let Some(words) = saying {
-                let sent = send::send_here(engine, key, words, Sender::You, false).map_err(|e| format!("Declined the held message, but your reply wasn't sent: {e:#}"))?;
-                return Ok(Value::String(format!("Declined the held message. {}", sent.message)));
+                return send_after(engine, c, key, words, "Declined the held message.");
             }
             Ok(Value::String("Declined the held message.".into()))
         }
@@ -725,7 +764,7 @@ fn notify_live_sender(engine: &Handle, from: Option<&str>, text: String) {
     }
     let engine = engine.clone();
     std::thread::spawn(move || {
-        let _ = crate::outbox::send_or_hold(&engine, &target, &text, Sender::Codealong, false);
+        crate::outbox::send_or_hold_codealong(&engine, &target, &text);
     });
 }
 
@@ -746,9 +785,10 @@ pub(crate) fn tick_on(store_lock: &Mutex<Store>, engine: &Handle, board: &Board,
         }
     }
     let origins = crate::origins::current();
+    let (_, archived) = engine.snapshot();
     let (changed, notices) = {
         let mut st = store_lock.lock().map_err(|_| POISONED_MSG.to_string())?;
-        let (changed, notices) = st.tick_with(&origins, board, now);
+        let (changed, notices) = st.tick_with(&origins, board, &archived, now);
         if changed {
             let _ = save(&st);
         }
@@ -805,7 +845,7 @@ mod tests {
 
         let p = st.pending_for(&b, &cfg, target).expect("pending wake");
         assert_eq!(p.id, "wake-1");
-        assert_eq!(p.label, "From “Launch checklist helper”");
+        assert_eq!(p.label, "Resume & send from “Launch checklist helper”");
         assert_eq!(p.input.as_deref(), Some("Rebuild launcher."));
         assert!(p.message);
         assert_eq!(p.from_key.as_deref(), Some(sender));
@@ -813,6 +853,16 @@ mod tests {
         assert_eq!(p.held.len(), 1);
         assert_eq!(p.held[0].id, "wake-2");
         assert_eq!(p.held[0].text, "Second note.");
+
+        // An escalating wake discloses both resume and permission-skipping in `label` alone so
+        // older phone clients that ignore `Pending::wake` still show both consequences.
+        let mut esc_store = Store::default();
+        let mut esc = wake("esc", target, sender, "Deploy now.", 2_500);
+        esc.escalates = true;
+        assert_eq!(esc_store.hold(esc), Holding::Held);
+        let p_esc = esc_store.pending_for(&b, &cfg, target).expect("escalated pending");
+        let without_wake = api::Pending { wake: None, ..p_esc };
+        assert!(without_wake.label.contains("Resume & send") && without_wake.label.contains("skips permission prompts"), "{}", without_wake.label);
 
         // Claiming the first hides it from stamp/pending until finished.
         let stamp_before = st.stamp_for(target);
@@ -850,12 +900,17 @@ mod tests {
         let s_c = Session { key: "claude:claude2:c".into(), live: false, status: Status::Stopped, archived: true, ..session("c") };
         let s_d = Session { key: "claude:claude2:d".into(), live: false, status: Status::Stopped, ..session("d") };
         let s_d2 = Session { key: "claude:claude:d2".into(), live: true, status: Status::Idle, ..session("d2") };
-        let b = board(vec![lane("/w", vec![s_a, s_b, s_c, s_d, s_d2])]);
+        let mut b = board(vec![lane("/w", vec![s_a, s_b, s_c, s_d, s_d2])]);
+        // Exercise the real supervisor path where `ArchivedIndex::extract` removes archived
+        // sessions from `board` before `tick_with` sees it.
+        let archived_index = crate::archived::ArchivedIndex::extract(&mut b);
+        assert!(b.session("claude:claude2:c").is_none(), "extracted off board");
+        assert!(archived_index.contains("claude:claude2:c"));
 
         let mut origins = Origins::default();
         origins.sessions.insert("claude:claude:d2".into(), Entry { from: "claude:claude2:d".into(), how: OriginHow::Fork, at: now - 500, helper: false, report: false, known: true });
 
-        let (changed, notices) = st.tick_with(&origins, &b, now);
+        let (changed, notices) = st.tick_with(&origins, &b, &archived_index, now);
         assert!(changed);
         assert_eq!(st.held.len(), 1);
         assert_eq!(st.held[0].id, "wake-fresh");
@@ -866,7 +921,7 @@ mod tests {
     }
 
     #[test]
-    fn answer_rejects_always_and_non_user_allow() {
+    fn answer_rejects_always_and_non_user_allow_and_routes_deny_saying_through_sent_after() {
         let (handle, _) = crate::engine::Handle::for_tests_engine();
         let params = Value::Null;
         let here = From::Here;
@@ -877,5 +932,76 @@ mod tests {
             let err = answer(&handle, &Call { key: "claude:claude2:x", params: &params, from: &from }, "claude:claude2:x", "wake-1", api::Answer::Allow, None).unwrap_err();
             assert!(err.contains("from its machine or your phone"), "{err}");
         }
+
+        // Denying with replacement words delegates to `sent_after` with the original caller
+        // (`From::Here` -> `Sender::You`, `From::Device` -> `Sender::Elsewhere`).
+        for (from, expect_sender) in [(From::Here, Sender::You), (From::Device, Sender::Elsewhere)] {
+            let mut seen_sender = None;
+            let mut seen_words = None;
+            let res = answer_with(
+                &handle,
+                &Call { key: "claude:claude2:x", params: &params, from: &from },
+                "claude:claude2:x",
+                "wake-1",
+                api::Answer::Deny,
+                Some("Handle it another way."),
+                |k, id| Ok(Discard::Removed(wake(id, k, "claude:claude:s", "Old.", 1_000))),
+                |_e, call, _k, words, said| {
+                    seen_sender = Some(match call.from {
+                        From::Here | From::Phone => Sender::You,
+                        From::Device => Sender::Elsewhere,
+                        From::Command(k) => Sender::Agent(k.clone()),
+                    });
+                    seen_words = Some((words.to_string(), said.to_string()));
+                    Ok(Value::String(format!("{said} Sent.")))
+                },
+            );
+            assert!(res.is_ok(), "{res:?}");
+            assert_eq!(seen_sender, Some(expect_sender));
+            assert_eq!(seen_words, Some(("Handle it another way.".into(), "Declined the held message.".into())));
+        }
+    }
+
+    #[test]
+    fn pending_move_takes_precedence_over_waking_a_stopped_session() {
+        let key = "claude:claude2:wake-vs-move";
+        let (move_id, at) = crate::agentmove::new_id();
+        crate::agentmove::enqueue(crate::agentmove::MoveRequest {
+            id: move_id.clone(),
+            session: key.into(),
+            source_account: "claude2".into(),
+            target_account: "claude".into(),
+            target_harness: "Claude Code".into(),
+            mcp: None,
+            model: None,
+            effort: None,
+            place: None,
+            prompt: String::new(),
+            escalates: false,
+            native: true,
+            needs_confirm: true,
+            at: at - 10_000,
+            why: None,
+            until: None,
+        });
+        let (handle, _) = crate::engine::Handle::for_tests_engine();
+        let mut ended = Session { key: key.into(), title: "Stopped with move".into(), live: true, status: Status::Unread, status_since: Some(at - 1_000), ..Session::new(Harness::Claude, "claude2", "wake-vs-move") };
+        crate::agentmove::tick(&handle, &board(vec![lane("/w", vec![ended.clone()])]), at).unwrap();
+        assert!(crate::agentmove::pending_for(key).is_some(), "move confirmation is active");
+
+        // Now the session stops while the move confirmation is still pending: both
+        // `allows_before_wait` and `deliver_approved` must defer to the pending move.
+        ended.live = false;
+        ended.status = Status::Stopped;
+        let b = board(vec![lane("/w", vec![ended])]);
+        assert!(!allows_before_wait(key));
+        let mut cfg = Config::default();
+        cfg.accounts.push(AccountCfg { name: "claude2".into(), harness: "claude".into(), home: "~/.claude2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
+        let err = deliver_approved(&handle, &b, &cfg, key, "Rebuild launcher.", &Sender::Agent(Some("claude:claude:other".into()))).unwrap_err();
+        assert!(err.is::<WaitsOnItsUser>(), "expected WaitsOnItsUser, got: {err:#}");
+
+        // Clean up global agentmove state for this test key.
+        assert!(crate::agentmove::take(key, &move_id).is_some());
+        assert!(allows_before_wait(key));
     }
 }

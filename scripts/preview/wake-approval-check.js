@@ -10,7 +10,7 @@
   var targetKey = 'claude:claude2:forms-wake';
   var pendingSpec = {
     id: 'wake-hero',
-    label: 'From “Redo the home page\'s hero”',
+    label: 'Resume & send from “Redo the home page\'s hero”',
     input: 'Production now runs `a9f4de8c5`; rebuild the contact-form launcher against it before Tuesday\'s sitting.',
     cannot: null,
     message: true,
@@ -57,7 +57,7 @@
       // Switch to escalated wake with a second queued held message and reopen the row.
       pendingSpec = {
         id: 'wake-esc',
-        label: 'From “Redo the home page\'s hero”',
+        label: 'Resume & send from “Redo the home page\'s hero” · skips permission prompts',
         input: 'Rebuild against `a9f4de8c5` today.',
         cannot: null,
         message: true,

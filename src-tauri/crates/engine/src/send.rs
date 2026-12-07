@@ -1269,9 +1269,9 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
     let past = (held == Held::GoesPast && !for_its_shell).then(|| past_held_routes(adapter, &account, session, msg.bypasses)).flatten();
     let has_past = past.is_some();
     let mut routes = past.unwrap_or_else(|| adapter.routes(&account, session));
-    // For a stopped session, check `wakes` before `ensure_not_waiting` so a second agent message
-    // while a held Resume & send card is already up also goes to `wakeask` rather than `outbox`.
-    if !session.live && msg.from_agent() {
+    // For a stopped session without a pending terminal/move ask, check `wakes` before
+    // `ensure_not_waiting` so a second agent message while a held wake is up also goes to `wakeask`.
+    if !session.live && msg.from_agent() && crate::wakeask::allows_before_wait(&session.key) {
         let ctx = crate::harness::Ctx { account: &account };
         let holds = || adapter.would_hold_messages(&ctx, session);
         let out_of_sight = || crate::start::resume_out_of_sight(&account, &crate::util::home());
