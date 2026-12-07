@@ -833,13 +833,6 @@ impl crate::harness::Adapter for Cursor {
         (email.is_some() || auth::file_signed_in(home) || auth::cli_store_has(home), email)
     }
 
-    /// The desktop app's email only when usage and Privacy Mode would start with its plaintext
-    /// token (no `auth.json` CLI token taking precedence, and no encrypted/missing app token that
-    /// falls back to the CLI secret store). Never touches the OS keychain.
-    fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
-        local_sign_in_for(&account.home_path())
-    }
-
     /// The command line signs in with `login`; without it, the app does from its own window.
     fn sign_in_command(&self, account: &AccountCfg) -> String {
         if self.missing_cli(account, &crate::util::home()).is_none() {
@@ -1275,20 +1268,11 @@ impl crate::harness::Adapter for Cursor {
 }
 
 /// The desktop app's `cursorAuth/cachedEmail` from `state.vscdb`, when present and plausible.
-fn app_email(home: &Path) -> Option<String> {
+pub(super) fn app_email(home: &Path) -> Option<String> {
     let db = app_db(home).and_then(|p| crate::harness::open_database(&p))?;
     let email = db.query_row("SELECT CAST(value AS TEXT) FROM ItemTable WHERE key = 'cursorAuth/cachedEmail'", [], |r| r.get::<_, String>(0)).ok()?;
     let email = email.trim().to_string();
     email.contains('@').then_some(email)
-}
-
-/// Only attributes the desktop app's cached email when usage and Privacy Mode start with the
-/// app's own plaintext token, avoiding mislabeling a separate CLI login.
-fn local_sign_in_for(home: &Path) -> Option<crate::signin::Local> {
-    if auth::file_token(home).is_some() || !matches!(auth::app_token(home), Some(auth::AppToken::Plain(_))) {
-        return None;
-    }
-    crate::signin::local_email(app_email(home))
 }
 
 #[cfg(test)]
@@ -2261,35 +2245,5 @@ mod tests {
         assert!(!Cursor.install_mcp_server(&account, &own, true).unwrap());
         assert!(!Cursor.install_mcp_server(&account, &own, false).unwrap());
         assert!(std::fs::read_to_string(&file).unwrap().contains("npx"));
-    }
-
-    #[test]
-    fn local_sign_in_omits_app_email_when_cli_token_or_encrypted_app_token_overrides_it() {
-        let root = crate::fixtures::scratch("cursor-local-sign-in");
-        let home = root.join(".cursor");
-        std::fs::create_dir_all(&home).unwrap();
-        let db_path = app_db(&home).unwrap();
-        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
-        let db = rusqlite::Connection::open(&db_path).unwrap();
-        db.execute("CREATE TABLE ItemTable (key TEXT UNIQUE, value BLOB)", []).unwrap();
-        db.execute("INSERT INTO ItemTable (key, value) VALUES ('cursorAuth/cachedEmail', 'personal@example.com')", []).unwrap();
-        // No accessToken in state.vscdb yet: cannot tie email to an app token.
-        assert!(local_sign_in_for(&home).is_none());
-
-        // Plaintext app token with no auth.json CLI override: reports the app email.
-        db.execute("INSERT INTO ItemTable (key, value) VALUES ('cursorAuth/accessToken', 'app-jwt')", []).unwrap();
-        let local = local_sign_in_for(&home).expect("app token matches app email");
-        assert_eq!(local.said.email.as_deref(), Some("personal@example.com"));
-        assert_eq!(local.identity, "personal@example.com");
-
-        // Mixed login: work CLI token in auth.json takes precedence over the desktop app token,
-        // so the personal desktop email must not be attached to it.
-        std::fs::write(home.join("auth.json"), r#"{"accessToken": "work-cli-jwt"}"#).unwrap();
-        assert!(local_sign_in_for(&home).is_none());
-        std::fs::remove_file(home.join("auth.json")).unwrap();
-
-        // Encrypted app token (Cursor 3.30+): usage falls back to CLI secret store, so omit email.
-        db.execute("UPDATE ItemTable SET value = 'cursor-safe-storage:v1:abc' WHERE key = 'cursorAuth/accessToken'", []).unwrap();
-        assert!(local_sign_in_for(&home).is_none());
     }
 }

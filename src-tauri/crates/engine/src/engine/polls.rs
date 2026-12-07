@@ -16,6 +16,7 @@ fn keep_last_good(prev: Option<&Usage>, mut fresh: Usage) -> Usage {
             fresh.plan = fresh.plan.or_else(|| prev.plan.clone());
             fresh.as_of = prev.as_of;
             fresh.extra_usable = prev.extra_usable;
+            fresh.signed_in_as = fresh.signed_in_as.or_else(|| prev.signed_in_as.clone());
         }
     }
     fresh
@@ -303,14 +304,19 @@ mod tests {
 
     #[test]
     fn a_failed_usage_read_keeps_the_last_numbers() {
-        let good = usage(None, false, 47.0);
+        let good = Usage {
+            signed_in_as: Some(crate::model::SignedInAs { email: Some("cursor@example.com".into()), ..Default::default() }),
+            ..usage(None, false, 47.0)
+        };
         let kept = keep_last_good(Some(&good), usage(Some("Couldn't read usage: HTTP 500"), false, 0.0));
         assert_eq!(kept.meters, good.meters);
         assert_eq!(kept.as_of, Some(1));
+        assert_eq!(kept.signed_in_as, good.signed_in_as);
         assert!(kept.error.is_some());
         // Signing out isn't papered over.
         let signed_out = keep_last_good(Some(&good), usage(Some("Sign-in expired"), true, 0.0));
         assert!(signed_out.meters.is_empty());
+        assert_eq!(signed_out.signed_in_as, None);
     }
 
     #[test]

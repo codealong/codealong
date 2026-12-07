@@ -34,7 +34,7 @@ pub(super) fn privacy_training(account: &AccountCfg, v: &Value) -> crate::traini
 pub(super) fn read_privacy(account: &AccountCfg) -> crate::training::Training {
     use crate::training::Training;
     match auth::call_dashboard(&account.home_path(), "GetUserPrivacyMode", &serde_json::json!({})) {
-        Ok((v, _)) => privacy_training(account, &v),
+        Ok(reply) => privacy_training(account, &reply.value),
         Err(auth::TokenErr::Missing { app_encrypted: true }) => Training::unknown(account, format!("Cursor encrypts its app sign-in. Run {} so Codealong can check Privacy Mode.", code(&format!("{} login", cli_command(account))))).at(PRIVACY_PAGE),
         Err(auth::TokenErr::Missing { app_encrypted: false }) => Training::unknown(account, "Not signed in to Cursor.").at(PRIVACY_PAGE),
         Err(auth::TokenErr::Api(why)) => Training::unknown(account, format!("Couldn't read its Privacy Mode: {why}.")).at(PRIVACY_PAGE),
@@ -58,35 +58,43 @@ pub(super) fn stop_privacy(account: &AccountCfg) -> anyhow::Result<()> {
 /// call it off the engine thread.
 pub(super) fn read_usage(account: &AccountCfg, now: i64) -> crate::model::Usage {
     use crate::harness::Adapter as _;
+    let home = account.home_path();
     read_usage_with(
         account,
         now,
-        || auth::call_dashboard(&account.home_path(), "GetCurrentPeriodUsage", &serde_json::json!({})),
+        || auth::call_dashboard(&home, "GetCurrentPeriodUsage", &serde_json::json!({})),
         |token| auth::dashboard(token, "GetPlanInfo", &serde_json::json!({})),
         || {
-            let home = crate::util::home();
-            Cursor.missing_cli(account, &home).is_none() && Cursor.cli_unavailable(account, &home).is_none()
+            let user_home = crate::util::home();
+            Cursor.missing_cli(account, &user_home).is_none() && Cursor.cli_unavailable(account, &user_home).is_none()
         },
+        || super::app_email(&home),
     )
 }
 
 pub(super) fn read_usage_with(
     account: &AccountCfg,
     now: i64,
-    usage_call: impl FnOnce() -> Result<(Value, String), auth::TokenErr>,
+    usage_call: impl FnOnce() -> Result<auth::DashboardReply, auth::TokenErr>,
     plan_call: impl FnOnce(&str) -> Result<Value, String>,
     has_cli: impl FnOnce() -> bool,
+    app_email: impl FnOnce() -> Option<String>,
 ) -> crate::model::Usage {
     let mut u = crate::model::Usage { loading: false, ..crate::usage::loading(account) };
     match usage_call() {
-        Ok((v, token)) => {
+        Ok(reply) => {
             u.as_of = Some(now);
-            u.meters = usage_meters(&v, usage_display(&account.home_path()));
+            u.meters = usage_meters(&reply.value, usage_display(&account.home_path()));
             if u.meters.is_empty() {
                 u.error = Some("Cursor reports no usage limits for this plan.".to_string());
             }
             // Only the name, which nothing waits on: a plan read that fails leaves it out.
-            u.plan = plan_call(&token).ok().and_then(|p| p.pointer("/planInfo/planName")?.as_str().map(str::to_string)).filter(|n| !n.is_empty());
+            u.plan = plan_call(&reply.token).ok().and_then(|p| p.pointer("/planInfo/planName")?.as_str().map(str::to_string)).filter(|n| !n.is_empty());
+            // Only attribute the desktop app's cached email when the dashboard actually accepted
+            // the app's own plaintext token, not after falling back to a CLI token.
+            if reply.source == auth::TokenSource::App {
+                u.signed_in_as = app_email().map(|email| crate::model::SignedInAs { email: Some(email), ..Default::default() });
+            }
         }
         Err(auth::TokenErr::Missing { app_encrypted }) => {
             if app_encrypted && !has_cli() {
