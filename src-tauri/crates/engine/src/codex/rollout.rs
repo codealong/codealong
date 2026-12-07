@@ -49,8 +49,12 @@ pub struct ThreadInfo {
     /// The latest prompt. This and the first are what a message asks (`send::past_sender_lines`):
     /// Codealong's messages and other sessions' are user messages here too.
     pub last_user_message: Option<String>,
-    /// When you sent that prompt. It doesn't move while the thread works, so lists sort by it.
+    /// When you sent your latest prompt (excluding Codealong's messages, other sessions' messages,
+    /// and `<heartbeat>` wakeups). It doesn't move while the thread works, so lists sort by it.
     pub last_prompt_at: Option<i64>,
+    /// When anything last came in from outside the agent: a prompt of yours, Codealong's message,
+    /// another session's message, a `<heartbeat>` wakeup, or an answer aside.
+    pub input_at: Option<i64>,
     /// An approval request with nothing after it.
     pub pending_approval: Option<String>,
     /// Questions its agent asked without waiting on them (aside.rs), which no message of yours
@@ -107,6 +111,7 @@ impl ThreadInfo {
             || self.first_prompt_unread
             || self.last_user_message.is_some()
             || self.last_prompt_at.is_some()
+            || self.input_at.is_some()
             || self.last_agent_message.is_some()
             || self.last_error.is_some()
             || self.pending_approval.is_some()
@@ -483,6 +488,114 @@ fn terminals_before(path: &Path, ran: Option<(super::background::Terminals, u64)
     terminals
 }
 
+/// What `earlier_events` is still looking for while scanning backwards before the tail.
+struct EarlierNeeds {
+    turn: bool,
+    prompt: bool,
+    your_prompt: bool,
+    context: bool,
+    settings: bool,
+    aside: bool,
+    error: bool,
+}
+
+impl EarlierNeeds {
+    fn from_later(later: &[Value]) -> Self {
+        let context = !later.iter().any(is_context_event);
+        Self {
+            turn: !later.iter().any(is_turn_event),
+            prompt: !later.iter().any(|v| event_payload(v).and_then(prompt_of).is_some()),
+            your_prompt: !later.iter().any(|v| event_payload(v).is_some_and(|p| prompt_of(p).is_some_and(|m| is_your_prompt(p, &m)))),
+            context,
+            // Settings set before the last turn's context are older than what it says.
+            settings: context && !later.iter().any(is_settings_event),
+            aside: !later.iter().any(decides_aside_event),
+            error: !later.iter().any(decides_error_event),
+        }
+    }
+
+    fn done(&self) -> bool {
+        !self.turn && !self.prompt && !self.your_prompt && !self.context && !self.aside && !self.error
+    }
+
+    fn keep(&mut self, v: &Value) -> bool {
+        let mut keep = false;
+        if self.context && is_context_event(v) {
+            self.context = false;
+            self.settings = false;
+            keep = true;
+        } else if self.settings && is_settings_event(v) {
+            self.settings = false;
+            keep = true;
+        } else if self.turn && is_turn_event(v) {
+            self.turn = false;
+            keep = true;
+        } else if (self.prompt || self.your_prompt) && event_payload(v).and_then(prompt_of).is_some() {
+            let your = event_payload(v).is_some_and(|p| prompt_of(p).is_some_and(|m| is_your_prompt(p, &m)));
+            if self.prompt {
+                self.prompt = false;
+                keep = true;
+            }
+            if self.your_prompt && your {
+                self.your_prompt = false;
+                keep = true;
+            }
+        }
+        if self.aside {
+            if let Some(p) = event_payload(v) {
+                if clears_aside_payload(p) {
+                    self.aside = false;
+                } else if super::aside::of(p, 0).is_some() {
+                    self.aside = false;
+                    keep = true;
+                }
+            }
+        }
+        if self.error {
+            if !is_local_error(v) && error_message(v).is_some() {
+                self.error = false;
+                keep = true;
+            } else if clears_error_event(v) {
+                self.error = false;
+                // Keep assistant prose that cleared an older error when a turn event before it
+                // will still be replayed for `turn`, so replay clears both error fields too.
+                if self.turn {
+                    keep = true;
+                }
+            }
+        }
+        keep
+    }
+}
+
+fn is_context_event(v: &Value) -> bool {
+    v.get("type").and_then(Value::as_str) == Some("turn_context")
+}
+
+fn is_settings_event(v: &Value) -> bool {
+    event_payload(v).and_then(|p| p.get("type")).and_then(Value::as_str) == Some("thread_settings_applied")
+}
+
+fn clears_aside_payload(p: &Value) -> bool {
+    p.get("type").and_then(Value::as_str) == Some("turn_aborted") || answers_aside(p)
+}
+
+fn decides_aside_event(v: &Value) -> bool {
+    event_payload(v).is_some_and(|p| clears_aside_payload(p) || super::aside::of(p, 0).is_some())
+}
+
+fn clears_error_event(v: &Value) -> bool {
+    event_payload(v).is_some_and(|p| match p.get("type").and_then(Value::as_str) {
+        Some("task_started" | "turn_aborted") => true,
+        Some("task_complete") => error_message(v).is_none() && p.get("last_agent_message").and_then(Value::as_str).is_some_and(|m| !m.trim().is_empty()),
+        _ => prose_of(v).is_some_and(|(you, _)| !you) && super::aside::of(p, 0).is_none(),
+    })
+}
+
+fn decides_error_event(v: &Value) -> bool {
+    (!is_local_error(v) && error_message(v).is_some()) || clears_error_event(v)
+}
+
 /// The events before `end` that `later` has no newer copy of: the last turn event (started,
 /// completed or aborted), the last prompt, the last `turn_context` (its model and permissions)
 /// and a `thread_settings_applied` newer than that (the model and level set since), any
@@ -491,38 +604,16 @@ fn terminals_before(path: &Path, ran: Option<(super::background::Terminals, u64)
 /// what it still waits on (`ThreadInfo::pending_calls`). Read backwards only as far as needed:
 /// a turn's context comes just after its start.
 fn earlier_events(path: &Path, floor: u64, end: u64, later: &[Value]) -> Vec<Value> {
-    let is_context = |v: &Value| v.get("type").and_then(Value::as_str) == Some("turn_context");
-    let is_settings = |v: &Value| event_payload(v).and_then(|p| p.get("type")).and_then(Value::as_str) == Some("thread_settings_applied");
-    let clears_aside = |p: &Value| p.get("type").and_then(Value::as_str) == Some("turn_aborted") || answers_aside(p);
-    let decides_aside = |v: &Value| event_payload(v).is_some_and(|p| clears_aside(p) || super::aside::of(p, 0).is_some());
-    let sets_error = |v: &Value| !is_local_error(v) && error_message(v).is_some();
-    let clears_error = |v: &Value| {
-        event_payload(v).is_some_and(|p| match p.get("type").and_then(Value::as_str) {
-            Some("task_started" | "turn_aborted") => true,
-            Some("task_complete") => {
-                error_message(v).is_none()
-                    && p.get("last_agent_message").and_then(Value::as_str).is_some_and(|m| !m.trim().is_empty())
-            }
-            _ => prose_of(v).is_some_and(|(you, _)| !you) && super::aside::of(p, 0).is_none(),
-        })
-    };
-    let decides_error = |v: &Value| sets_error(v) || clears_error(v);
-    let mut need_turn = !later.iter().any(is_turn_event);
-    let mut need_prompt = !later.iter().any(|v| event_payload(v).and_then(prompt_of).is_some());
-    let mut need_context = !later.iter().any(is_context);
-    // Settings set before the last turn's context are older than what it says.
-    let mut need_settings = need_context && !later.iter().any(is_settings);
-    let mut need_aside = !later.iter().any(decides_aside);
-    let mut need_error = !later.iter().any(decides_error);
+    let mut need = EarlierNeeds::from_later(later);
     let mut found = Vec::new();
-    if !need_turn && !need_prompt && !need_context && !need_aside && !need_error {
+    if need.done() {
         return found;
     }
     // A turn that began behind `end` has its calls there too; once a turn event is found, the
     // calls before it belong to turns gone by.
-    let calls = need_turn;
+    let calls = need.turn;
     scan_lines_back(path, floor, end, |line| {
-        if calls && need_turn && line.contains("\"response_item\"") && (line.contains("_call\"") || line.contains("_call_output\"")) {
+        if calls && need.turn && line.contains("\"response_item\"") && (line.contains("_call\"") || line.contains("_call_output\"")) {
             if let Some(v) = call_line(line) {
                 found.push(v);
             }
@@ -530,55 +621,17 @@ fn earlier_events(path: &Path, floor: u64, end: u64, later: &[Value]) -> Vec<Val
         }
         // Cheap checks first: most bytes are tool output that none of these can match.
         let markers = ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\"", "\"user_message\"", "\"UserMessage\"", "\"thread_settings_applied\""];
-        let context = need_context && line.contains("\"turn_context\"");
-        let aside = need_aside && line.contains("\"AgentMessage\"") && line.contains("\"async\"");
-        let err = need_error && (line.contains("\"error\"") || line.contains("\"agent_message\"") || line.contains("\"AgentMessage\""));
+        let context = need.context && line.contains("\"turn_context\"");
+        let aside = need.aside && line.contains("\"AgentMessage\"") && line.contains("\"async\"");
+        let err = need.error && (line.contains("\"error\"") || line.contains("\"agent_message\"") || line.contains("\"AgentMessage\""));
         if !context && (!line.contains("\"event_msg\"") || (!aside && !err && !markers.iter().any(|m| line.contains(m)))) {
             return false;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
-        let mut keep = false;
-        if need_context && is_context(&v) {
-            need_context = false;
-            need_settings = false;
-            keep = true;
-        } else if need_settings && is_settings(&v) {
-            need_settings = false;
-            keep = true;
-        } else if need_turn && is_turn_event(&v) {
-            need_turn = false;
-            keep = true;
-        } else if need_prompt && event_payload(&v).and_then(prompt_of).is_some() {
-            need_prompt = false;
-            keep = true;
-        }
-        if need_aside {
-            if let Some(p) = event_payload(&v) {
-                if clears_aside(p) {
-                    need_aside = false;
-                } else if super::aside::of(p, 0).is_some() {
-                    need_aside = false;
-                    keep = true;
-                }
-            }
-        }
-        if need_error {
-            if sets_error(&v) {
-                need_error = false;
-                keep = true;
-            } else if clears_error(&v) {
-                need_error = false;
-                // Keep assistant prose that cleared an older error when a turn event before it
-                // will still be replayed for `need_turn`, so replay clears both error fields too.
-                if need_turn {
-                    keep = true;
-                }
-            }
-        }
-        if keep {
+        if need.keep(&v) {
             found.push(v);
         }
-        !need_turn && !need_prompt && !need_context && !need_aside && !need_error
+        need.done()
     });
     found.reverse();
     found
@@ -1369,9 +1422,10 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
         }
         "user_message" => {
             if let Some(m) = prompt_of(payload) {
-                note_prompt(info, &m, ts);
+                note_prompt(info, &m, is_your_prompt(payload, &m), ts);
             }
             if answers_aside(payload) {
+                info.input_at = info.input_at.max(ts);
                 info.asked_aside = None;
             }
         }
@@ -1401,7 +1455,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
         }
         _ => {
             if let Some(m) = prompt_of(payload) {
-                note_prompt(info, &m, ts);
+                note_prompt(info, &m, is_your_prompt(payload, &m), ts);
             } else if prose_of(v).is_some_and(|(you, _)| !you) && super::aside::of(payload, 0).is_none() {
                 info.last_error = None;
                 info.api_error = None;
@@ -1410,6 +1464,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             if let Some(asked) = super::aside::of(payload, ts.unwrap_or(info.last_ts)) {
                 info.asked_aside = Some(asked);
             } else if answers_aside(payload) {
+                info.input_at = info.input_at.max(ts);
                 info.asked_aside = None;
             }
         }
@@ -1432,14 +1487,26 @@ fn user_text(payload: &Value) -> Option<String> {
     }
 }
 
-/// A prompt, as the latest, and as the first where none came before it.
-fn note_prompt(info: &mut ThreadInfo, prompt: &str, ts: Option<i64>) {
+/// Whether `prompt` (extracted by `prompt_of`) came from the user rather than Codealong,
+/// another session, or an automation `<heartbeat>`.
+fn is_your_prompt(payload: &Value, prompt: &str) -> bool {
+    !user_text(payload).is_some_and(|raw| raw.trim_start().starts_with("<heartbeat>"))
+        && crate::turns::whose(prompt).0 == crate::turns::Source::You
+}
+
+/// A prompt, as the latest, and as the first where none came before it. Only prompts from the user
+/// advance `last_prompt_at`; Codealong's messages, other sessions' messages, and `<heartbeat>`
+/// wakeups advance `input_at` instead, matching Claude's transcript reader.
+fn note_prompt(info: &mut ThreadInfo, prompt: &str, your_prompt: bool, ts: Option<i64>) {
     let asked = asked(prompt);
     if !info.first_prompt_unread {
         info.first_prompt.get_or_insert_with(|| asked.clone());
     }
     info.last_user_message = Some(asked);
-    info.last_prompt_at = ts.or(info.last_prompt_at);
+    info.input_at = info.input_at.max(ts);
+    if your_prompt {
+        info.last_prompt_at = ts.or(info.last_prompt_at);
+    }
 }
 
 /// What a prompt asks, on a line, for a title or an excerpt. The conversation reads prompts whole
@@ -2123,18 +2190,33 @@ mod tests {
         let (info, off) = parse_rollout(&path, 0, None).unwrap();
         assert_eq!(info.first_prompt.as_deref(), Some("Find the forwarded Spur issue and diagnose it"));
         assert_eq!(info.last_user_message.as_deref(), Some("On your PR #7: ken approved it."));
+        // Codealong's message in the tail moves `input_at`, while `last_prompt_at` stays on the
+        // user's earlier prompt (`again`) read from before the tail.
+        assert_eq!(info.last_prompt_at, parse_rfc3339_ms("2026-09-24T18:10:00.000Z"));
+        assert_eq!(info.input_at, parse_rfc3339_ms("2026-09-24T18:40:00.000Z"));
         // Its latest before the tail, when the tail has none.
         let (dir2, path2) = long_rollout("first-prompt-back", &[TURN_STARTED, PROMPT_ITEM, TURN_COMPLETE, &again], &[TOKEN_COUNT]);
         let (back, _) = parse_rollout(&path2, 0, None).unwrap();
         assert_eq!((back.first_prompt.as_deref(), back.last_user_message.as_deref()), (Some("Find the forwarded Spur issue and diagnose it"), Some("Now the docs too")));
+        assert_eq!(back.last_prompt_at, parse_rfc3339_ms("2026-09-24T18:10:00.000Z"));
+        assert_eq!(back.input_at, parse_rfc3339_ms("2026-09-24T18:10:00.000Z"));
 
         // A later read keeps it.
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
         writeln!(f, "{}", prompt("50:00", "And the changelog")).unwrap();
         drop(f);
-        let (info, _) = parse_rollout(&path, 0, Some((info, off))).unwrap();
+        let (info, off2) = parse_rollout(&path, 0, Some((info, off))).unwrap();
         assert_eq!((info.first_prompt.as_deref(), info.last_user_message.as_deref()), (Some("Find the forwarded Spur issue and diagnose it"), Some("And the changelog")));
+        assert_eq!(info.last_prompt_at, parse_rfc3339_ms("2026-09-24T18:50:00.000Z"));
+        assert_eq!(info.input_at, parse_rfc3339_ms("2026-09-24T18:50:00.000Z"));
+        // A heartbeat wakeup leaves `last_prompt_at` on the user's prompt while advancing `input_at`.
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(f, "{}", prompt("52:00", "<heartbeat><instructions>Check CI</instructions></heartbeat>")).unwrap();
+        drop(f);
+        let (after_hb, _) = parse_rollout(&path, 0, Some((info, off2))).unwrap();
+        assert_eq!(after_hb.last_prompt_at, parse_rfc3339_ms("2026-09-24T18:50:00.000Z"));
+        assert_eq!(after_hb.input_at, parse_rfc3339_ms("2026-09-24T18:52:00.000Z"));
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&dir2).unwrap();
     }

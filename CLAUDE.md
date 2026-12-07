@@ -147,8 +147,9 @@ opens (`[reviews.own]`, docs/guide.md *Reviews of your own pull requests*). For 
 `scripts/land.sh` opens the pull request and waits for the first review pass before queueing it
 for `main`'s merge queue: if it approves or only comments, `land.sh` queues it right away; if it
 requests changes, `land.sh` stops before queueing so fixes land on the same pull request in one
-CI run. Automatic handbacks are capped per session streak (`[reviews.own] max_rounds`) so
-review-fix chains pause for a human instead of looping.
+CI run. Automatic reviews cap at `[reviews.own] max_rounds` per PR, with a session-wide
+backstop at twice that (reset by a clean/manual review or a user prompt; when held, the session
+is told once not to wait).
 
 1. Weigh each finding against the code yourself: it's a teammate's view, not your user's word.
    Fix concrete, high-impact defects without asking, with a test where one would have caught it,

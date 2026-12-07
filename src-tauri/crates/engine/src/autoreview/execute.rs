@@ -596,10 +596,13 @@ pub fn plan(board: &Board, cfg: &Config, key: &str) -> anyhow::Result<Plan> {
     Ok(Plan { wanted, on, stands, since, posted: None, goes_on, start })
 }
 
-/// What a review handed back (`back_message`) comes to on its card in the conversation (glance.rs):
-/// the PR, and who reviewed it, with how many comments on lines; where its review is and what to
-/// do with it are in the whole message.
+/// What a review handed back (`back_message`) or held at the handback backstop (`held_message`)
+/// comes to on its card in the conversation (glance.rs): the PR, and either who reviewed it (with
+/// how many comments on lines) or that its review is held after N handbacks.
 pub fn glance(text: &str) -> Option<crate::glance::Glance> {
+    if let Some(g) = glance_held(text) {
+        return Some(g);
+    }
     let (agent, rest) = text.split_once(" reviewed your pull request #")?;
     let (number, rest) = rest.split_once(' ')?;
     // “title” (address) at the commit, a title holding quotes, parentheses and " at " of its own:
@@ -633,6 +636,29 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     Some(crate::glance::Glance {
         pr: Some(crate::glance::Pr { number: number.parse().ok()?, title: title.trim().to_string(), url: url.map(String::from) }),
         ..crate::glance::line(crate::glance::About::Review, &format!("{} reviewed it{lines}", agent.trim()))
+    })
+}
+
+/// Reads back a held-review notice (`own::held_message`) into its conversation card glance.
+fn glance_held(text: &str) -> Option<crate::glance::Glance> {
+    let rest = text.strip_prefix("The review of your pull request #")?;
+    let (number, rest) = rest.split_once(' ')?;
+    let (title, url, after) = rest.match_indices(" at ").find_map(|(at, m)| {
+        let after_at = &rest[at + m.len()..];
+        let (sha, tail) = after_at.split_once(" is held for ")?;
+        if sha.is_empty() || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let named = rest[..at].strip_prefix('“')?.strip_suffix(')')?;
+        let (title, url) = named.rsplit_once("” (")?;
+        Some((title, url, tail))
+    })?;
+    let (_, after_after) = after.rsplit_once(" after ")?;
+    let count = after_after.split_once(" automatic review handback")?.0.parse::<usize>().ok()?;
+    let label = if count == 1 { "review held after 1 handback".to_string() } else { format!("review held after {count} handbacks") };
+    Some(crate::glance::Glance {
+        pr: Some(crate::glance::Pr { number: number.parse().ok()?, title: title.trim().to_string(), url: Some(url.to_string()) }),
+        ..crate::glance::line(crate::glance::About::Review, &label)
     })
 }
 
@@ -774,6 +800,25 @@ pub(super) fn send(engine: &Handle, job: &Job, any_head: bool) -> Went {
         Ok(_) => Went::Sent(session.clone()),
         Err(e) => Went::PostFailed(format!("{e:#}")),
     }
+}
+
+/// Tells a PR of yours' primary session once that automatic handback of its review of commit
+/// `head` is paused at the session-wide backstop, so the session knows not to wait for it.
+pub(super) fn send_held(engine: &Handle, pr: &PrItem, head: &str, session: &str, handbacks: usize) -> Went {
+    let board = engine.board();
+    let pr = board.prs.iter().find(|p| p.key == pr.key).unwrap_or(pr);
+    if !own::reviewable_state(pr.state) || pr.head_oid.as_deref() != Some(head) {
+        return Went::Later;
+    }
+    if !board.session(session).is_some_and(|(_, s)| can_take(s)) {
+        return Went::Later;
+    }
+    let login = board.github_login.as_deref().unwrap_or("your user");
+    let text = own::held_message(pr, head, login, handbacks);
+    if let Err(e) = crate::send::tell(engine, session, &text) {
+        eprintln!("codealong: couldn't tell {session} its review of {} is held: {e:#}", pr.key);
+    }
+    Went::Later
 }
 
 /// Starts a review of PR `key` now, as Review with… asks: a round of the same reviews `[reviews]
@@ -936,6 +981,7 @@ pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
         Job::Verify { pr, head, review, is_rereview, .. } => Went::Verified(verify::run_verify(engine, pr, head, review, *is_rereview)),
         Job::Post { pr, head, review, agent, round, by_hand } => post(engine, pr, head, review, agent, *round, *by_hand),
         Job::Send { .. } => send(engine, &job, false),
+        Job::SendHeld { pr, head, session, handbacks } => send_held(engine, pr, head, session, *handbacks),
         Job::Submit { pr, head, verdict, text, .. } => submit(engine, pr, head, *verdict, text.as_deref()),
         Job::Allow { session, .. } => allow(engine, session),
         Job::Close { key, session, at } => {

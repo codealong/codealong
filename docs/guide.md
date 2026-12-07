@@ -1997,12 +1997,16 @@ round's is. With Triage updates with a helper first on (see *Nudging a PR's prim
 read-only side conversation of the session first checks the review's findings against the branch
 and what the session already decided, and the session gets only what holds up, or nothing. A PR of
 yours is reviewed by itself three rounds at most (`[reviews.own] max_rounds`, `0` for no limit, in
-config.toml only), and the same number caps the reviews handed back by themselves to one session in
-a row across a repo's pull requests (over the last two days), so review-fix pull requests don't
-chain on without end; a review of one of its PRs that approves starts the count again. A review held
-back so stays in the Reviews tab, saying *Automatic handback paused after 3 consecutive review
-handbacks in this session*, for you to send by hand. A PR only rebased isn't reviewed again (see
-*Automatic reviews*) and spends no round; Review with… still reviews it, and isn't counted. The Reviews
+config.toml only), and twice that (6 by default) caps the reviews handed back by themselves to one
+session in a row across a repo's pull requests (over the last two days), so unrelated PRs from one
+session each get their first reviews while review-fix chains across successive PRs still stop. An
+approving automatic review, an approving or comment-only review you asked for by hand on any of that
+session's PRs in the repo, or a prompt you type to the session starts the count again. A review held
+back so stays in the Reviews tab, saying *Automatic handback paused after 6 consecutive review
+handbacks in this session*, for you to send by hand, and Codealong sends the session one short
+message (`[Codealong · review · …]`) so it knows the review is held for you and doesn't wait for it.
+A PR only rebased isn't reviewed again (see *Automatic reviews*) and spends no round; Review with…
+still reviews it, and isn't counted toward the cap. The Reviews
 tab says where each review went or why it hasn't, and Send hands the latest to the session by hand
 while it runs here, whatever `send` says. While `send` is on, the reviewer's own
 messages to that session (an answer to what it asked about the review, say) aren't held for you to
