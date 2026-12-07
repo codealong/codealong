@@ -972,6 +972,7 @@ fn handoff_plan(args: &Args, rest: &[String]) -> Done {
         place,
         prompt,
         keep: args.has("--keep"),
+        replaces: false,
         withdrew: None,
     };
     let cfg = config::current().map_err(failed)?;
