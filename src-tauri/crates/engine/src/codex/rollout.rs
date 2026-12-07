@@ -493,6 +493,7 @@ struct EarlierNeeds {
     turn: bool,
     prompt: bool,
     your_prompt: bool,
+    input: bool,
     context: bool,
     settings: bool,
     aside: bool,
@@ -506,6 +507,7 @@ impl EarlierNeeds {
             turn: !later.iter().any(is_turn_event),
             prompt: !later.iter().any(|v| event_payload(v).and_then(prompt_of).is_some()),
             your_prompt: !later.iter().any(|v| event_payload(v).is_some_and(|p| prompt_of(p).is_some_and(|m| is_your_prompt(p, &m)))),
+            input: !later.iter().any(is_input_event),
             context,
             // Settings set before the last turn's context are older than what it says.
             settings: context && !later.iter().any(is_settings_event),
@@ -515,7 +517,7 @@ impl EarlierNeeds {
     }
 
     fn done(&self) -> bool {
-        !self.turn && !self.prompt && !self.your_prompt && !self.context && !self.aside && !self.error
+        !self.turn && !self.prompt && !self.your_prompt && !self.input && !self.context && !self.aside && !self.error
     }
 
     fn keep(&mut self, v: &Value) -> bool {
@@ -540,6 +542,10 @@ impl EarlierNeeds {
                 self.your_prompt = false;
                 keep = true;
             }
+        }
+        if self.input && is_input_event(v) {
+            self.input = false;
+            keep = true;
         }
         if self.aside {
             if let Some(p) = event_payload(v) {
@@ -566,6 +572,10 @@ impl EarlierNeeds {
         }
         keep
     }
+}
+
+fn is_input_event(v: &Value) -> bool {
+    event_payload(v).is_some_and(|p| prompt_of(p).is_some() || answers_aside(p))
 }
 
 fn is_context_event(v: &Value) -> bool {
@@ -2125,11 +2135,14 @@ mod tests {
         assert_eq!(info.asked_aside.as_ref().map(|a| a.id.as_str()), Some("call_q1"));
         std::fs::remove_dir_all(&dir).unwrap();
 
-        // Answered before the tail (not a prompt, so the scan still looks back for the prompt).
+        // Answered before the tail (not a prompt, so the scan still looks back for the prompt,
+        // while keeping the reply's timestamp as `input_at` to match incremental reads).
         let (dir, path) = long_rollout("aside-answered-before", &[TURN_STARTED, PROMPT_ITEM, asked, reply], &[TOKEN_COUNT]);
         let (info, _) = parse_rollout(&path, 0, None).unwrap();
         assert!(info.asked_aside.is_none());
         assert_eq!(info.last_user_message.as_deref(), Some("Find the forwarded Spur issue and diagnose it"));
+        assert_eq!(info.last_prompt_at, parse_rfc3339_ms("2026-09-24T18:04:01.042Z"));
+        assert_eq!(info.input_at, parse_rfc3339_ms("2026-09-24T18:04:20.000Z"));
         std::fs::remove_dir_all(&dir).unwrap();
 
         // Answered in the tail.

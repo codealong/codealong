@@ -148,9 +148,11 @@ mod verify;
 use execute::*;
 use format::*;
 use project::*;
-pub use execute::{again, begun, glance, plan, review_now, run, send_now, submit_now, Begun};
+pub use execute::{again, begun, glance, is_held_notice, plan, review_now, run, send_now, submit_now, Begun};
 pub use format::{again_prompt, comment_body, commentable, draft_plan, first_prompt, marker, numbered, parse_reply, reply_after, skipped, Reading};
 pub use own::{back_message, nest_own, review_file};
+#[cfg(test)]
+pub use own::held_message;
 pub use project::{apply, asked_again, failure_streak_notices, reviewers, reviews_for, to_come, written, WrittenReview};
 
 pub fn path() -> PathBuf {
@@ -508,12 +510,16 @@ pub struct Round {
     /// pure rebases onto a newer base commit skip redundant re-reviews.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_hash: Option<String>,
+    /// Set when automatic handback paused at the session-wide backstop (`own::Held`), tracking
+    /// one-time delivery of the held notice to the primary session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<own::Held>,
 }
 
 impl Round {
     fn new(head: &str, stage: ReviewStage, at: i64) -> Round {
         let ended_at = (stage != ReviewStage::Reviewing).then_some(at);
-        Round { head: head.to_string(), stage, at, ended_at, comment: None, note: None, parts: Vec::new(), sent: None, submitted: None, by_hand: false, from: None, diff_hash: None }
+        Round { head: head.to_string(), stage, at, ended_at, comment: None, note: None, parts: Vec::new(), sent: None, submitted: None, by_hand: false, from: None, diff_hash: None, held: None }
     }
 
     /// It ended because its reviewer's turn stopped with an error (`ERRORED`).
@@ -1603,7 +1609,7 @@ impl Reviewer {
                 }
                 continue;
             }
-            if let Some(job) = self.send_or_cap(board, cfg, pr, &head, now, &mut changed) {
+            if let Some(job) = own::send_or_cap(&mut self.store, &mut self.sending_to, board, cfg, pr, &head, now, &mut changed) {
                 self.busy.insert(key);
                 jobs.push(job);
                 continue;
@@ -1726,40 +1732,6 @@ impl Reviewer {
         }
         self.save();
         true
-    }
-
-    /// Returns a `Job::Send` when due, defers if another in-flight send fills the session-wide
-    /// backstop (`2 * max_rounds`), or annotates the round and returns `Job::SendHeld` to tell the
-    /// session once when the backstop has been reached.
-    fn send_or_cap(&mut self, board: &Board, cfg: &ReviewsCfg, pr: &PrItem, head: &str, now: i64, changed: &mut bool) -> Option<Job> {
-        let job = self.send_due(board, cfg, pr, head)?;
-        let Job::Send { ref session, .. } = job else { return Some(job) };
-        let by_hand = self.store.prs.get(&pr_key(&pr.key)).and_then(|t| t.rounds.last()).is_some_and(|r| r.by_hand);
-        if by_hand {
-            return Some(job);
-        }
-        let prompted_at = board.session(session).and_then(|(_, s)| own::user_prompt_at(s));
-        match own::check_send_cap(&mut self.store, pr, head, session, prompted_at, cfg.own.max_rounds, now, &mut self.sending_to) {
-            own::SendGate::Allow => Some(job),
-            own::SendGate::Capped(handbacks) => {
-                *changed = true;
-                Some(Job::SendHeld { pr: pr.clone(), head: head.to_string(), session: session.clone(), handbacks })
-            }
-            own::SendGate::Defer => None,
-        }
-    }
-
-    /// The send due for a PR of yours at `head` (`to_send`): to its primary session, once
-    /// that runs here and doesn't wait on you, while sending is on and the PR is open or merged.
-    fn send_due(&self, board: &Board, cfg: &ReviewsCfg, pr: &PrItem, head: &str) -> Option<Job> {
-        if !(pr.mine && cfg.own.send && own::reviewable_state(pr.state)) {
-            return None;
-        }
-        // A round asked for by hand goes back as an automatic one would.
-        let r = self.store.prs.get(&pr_key(&pr.key))?.rounds.last().filter(|r| cfg.own.auto || r.by_hand)?;
-        let (review, agent) = own::to_send(r, head, &cfg.own)?;
-        let (_, s) = origin(&board.lanes, pr).filter(|(_, s)| can_take(s) && !board.automation_blocked(&s.key))?;
-        Some(Job::Send { pr: pr.clone(), head: head.to_string(), session: s.key.clone(), review, agent })
     }
 
     /// How a job went, at `now` (ms): kept, and saved. What should be said as a notice, for a
@@ -1898,6 +1870,25 @@ impl Reviewer {
                 said = Err(Said::from(format!("Codealong couldn't hand its review of {} to its primary session: {why}", pr.key)));
             }
             (Job::Send { .. }, _) => {}
+            (Job::SendHeld { head, .. }, Went::Sent(session)) => {
+                self.post_failures.remove(&key);
+                if let Some(h) = t.rounds.iter_mut().rev().find(|r| r.head == *head).and_then(|r| r.held.as_mut()) {
+                    h.notified = Some(Sent { session, at: now, failed: None });
+                }
+            }
+            (Job::SendHeld { head, session, .. }, Went::PostFailed(why)) => {
+                let failures = self.post_failures.entry(key.clone()).or_default();
+                *failures += 1;
+                if *failures < POST_TRIES {
+                    self.next_at.insert(key, now + (RETRY_MS << (*failures - 1)));
+                    return Err(Said::from(format!("Codealong couldn't tell its primary session the review of {} is held: {why} It tries again in a minute or two.", pr.key)));
+                }
+                self.post_failures.remove(&key);
+                if let Some(h) = t.rounds.iter_mut().rev().find(|r| r.head == *head).and_then(|r| r.held.as_mut()) {
+                    h.notified = Some(Sent { session: session.clone(), at: now, failed: Some(why.clone()) });
+                }
+                said = Err(Said::from(format!("Codealong couldn't tell its primary session the review of {} is held: {why}", pr.key)));
+            }
             (Job::SendHeld { .. }, _) => {}
             (Job::Submit { head, verdict, by_hand, .. }, Went::Submitted) => {
                 self.post_failures.remove(&key);
@@ -5610,6 +5601,7 @@ mod tests {
                     by_hand: false,
                     from: None,
                     diff_hash: None,
+                    held: None,
                 }],
                 origin: None,
             },
@@ -5702,6 +5694,7 @@ mod tests {
                     by_hand: false,
                     from: None,
                     diff_hash: None,
+                    held: None,
                 }],
                 origin: None,
             },
@@ -5739,6 +5732,7 @@ mod tests {
             by_hand: false,
             from: None,
             diff_hash: None,
+            held: None,
         };
         let mut store = Store::default();
         let accounts = vec![AccountCfg { name: "kestrel".into(), harness: "codex".into(), home: "/Users/me/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }];
@@ -5816,6 +5810,7 @@ mod tests {
                     by_hand: false,
                     from: None,
                     diff_hash: None,
+                    held: None,
                 }],
                 origin: None,
             });
@@ -5847,6 +5842,7 @@ mod tests {
                     by_hand: false,
                     from: None,
                     diff_hash: None,
+                    held: None,
                 }],
                 origin: None,
             });
@@ -5947,7 +5943,8 @@ mod tests {
             r.told(&s[0], Went::Sent(MAKER.into()), t + 15_000).unwrap();
         }
 
-        // 7th PR: held at backstop of 6 -> emits Job::SendHeld once, annotates round, never repeats.
+        // 7th PR: held at backstop of 6 -> emits Job::SendHeld once, annotates round, retries on
+        // transient delivery failure while keeping the review held, and stops once delivered.
         let t7 = NOW + 6 * 60_000;
         let (s7, done7) = run_pr(&mut r, 16, HEAD, t7, "Bug 7.\n\nVerdict: request changes", &maker);
         assert_eq!(kinds(&s7), [format!("held 16 1111111 (6) to {MAKER}")]);
@@ -5955,8 +5952,14 @@ mod tests {
             r.store.prs["o/r#16"].rounds[0].note.as_deref(),
             Some("Automatic handback paused after 6 consecutive review handbacks in this session; review kept here for your call.")
         );
-        r.told(&s7[0], Went::Later, t7 + 15_000).unwrap();
-        assert!(r.due(&done7, &cfg, t7 + 20_000).is_empty(), "held notice must never repeat on later ticks");
+        // Transient failure surfaces a user-visible notice, backs off, and retries once ready.
+        let err = r.told(&s7[0], Went::PostFailed("socket busy".into()), t7 + 15_000).unwrap_err();
+        assert!(err.text.contains("is held: socket busy") && err.text.contains("tries again"), "{}", err.text);
+        assert!(r.due(&done7, &cfg, t7 + 16_000).is_empty(), "waits for retry backoff");
+        let retry = r.due(&done7, &cfg, t7 + 15_000 + RETRY_MS);
+        assert_eq!(kinds(&retry), [format!("held 16 1111111 (6) to {MAKER}")], "retries held notice while keeping review held");
+        r.told(&retry[0], Went::Sent(MAKER.into()), t7 + 16_000 + RETRY_MS).unwrap();
+        assert!(r.due(&done7, &cfg, t7 + 20_000 + RETRY_MS).is_empty(), "held notice must never repeat after delivery");
         assert!(r.store.prs["o/r#16"].rounds[0].sent.is_none(), "held notice must not mark review as sent");
 
         // User types a prompt after the 6th handback: resets streak so PR #17 hands back again.
@@ -6069,7 +6072,7 @@ mod tests {
         let held = r.due(&both, &cfg, NOW + 53_000);
         assert_eq!(kinds(&held), [format!("held 11 1111111 (2) to {MAKER}")]);
         assert!(r.store.prs["o/r#11"].rounds[0].note.as_deref().is_some_and(|n| n.contains("Automatic handback paused after 2 consecutive review handbacks")));
-        r.told(&held[0], Went::Later, NOW + 53_500).unwrap();
+        r.told(&held[0], Went::Sent(MAKER.into()), NOW + 53_500).unwrap();
         assert!(r.due(&both, &cfg, NOW + 54_000).is_empty(), "held notice must not repeat on subsequent ticks");
     }
 

@@ -639,6 +639,12 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     })
 }
 
+/// Whether `text` is a Codealong held-review notice (`own::held_message`), which should not
+/// replace a queued review handback in `acp::queue`.
+pub fn is_held_notice(text: &str) -> bool {
+    glance_held(text).is_some()
+}
+
 /// Reads back a held-review notice (`own::held_message`) into its conversation card glance.
 fn glance_held(text: &str) -> Option<crate::glance::Glance> {
     let rest = text.strip_prefix("The review of your pull request #")?;
@@ -815,10 +821,10 @@ pub(super) fn send_held(engine: &Handle, pr: &PrItem, head: &str, session: &str,
     }
     let login = board.github_login.as_deref().unwrap_or("your user");
     let text = own::held_message(pr, head, login, handbacks);
-    if let Err(e) = crate::send::tell(engine, session, &text) {
-        eprintln!("codealong: couldn't tell {session} its review of {} is held: {e:#}", pr.key);
+    match crate::send::tell(engine, session, &text) {
+        Ok(_) => Went::Sent(session.to_string()),
+        Err(e) => Went::PostFailed(format!("{e:#}")),
     }
-    Went::Later
 }
 
 /// Starts a review of PR `key` now, as Review with… asks: a round of the same reviews `[reviews]

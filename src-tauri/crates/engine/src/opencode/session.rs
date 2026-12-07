@@ -60,9 +60,10 @@ pub(crate) fn opencode_session_for(account: &AccountCfg, row: &SessionRow, live:
             started_at: Some(row.created_at),
             // Waiting on you since it asked what it asks now (`Asked::since`): each request of a run
             // has a time of its own, so a window that answered one can tell the next from it (ahead.ts).
-            status_since: if status == Status::Needs { asked_since } else if running { row.last_prompt_at } else { row.idle_at },
+            status_since: if status == Status::Needs { asked_since } else if running { row.input_at.or(row.last_prompt_at) } else { row.idle_at },
             last_prompt_at: row.last_prompt_at.unwrap_or(row.created_at),
             last_activity: row.last_ts,
+            input_at: row.input_at,
             excerpt,
             resume_command: Some(format!("{} --session {}", account.command(), row.id)),
             archived: row.archived_at.is_some(),

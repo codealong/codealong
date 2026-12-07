@@ -19,14 +19,26 @@
 //! Machines on builds from before 2026-11-21 say nothing of owning a PR, and review their own PRs
 //! themselves, as before; so does a machine that shares no automations.
 
-use super::{claim_state, clean, has_checkout, origin, parse_reply, short, verdict_of, Part, Round, Store, Tracked, NOTHING_TO_RAISE};
+use super::{can_take, claim_state, clean, has_checkout, origin, parse_reply, short, verdict_of, Job, Part, Round, Sent, Store, Tracked, NOTHING_TO_RAISE};
 use crate::config::{OwnReviewsCfg, ReviewsCfg};
 use crate::github::Verdict;
-use crate::model::{Harness, Lane, PartState, PrItem, PrState, ReviewStage, Session};
+use crate::model::{Board, Harness, Lane, PartState, PrItem, PrState, ReviewStage, Session};
 use crate::prlinks::pr_key;
 use crate::shared::{Machine, Machines};
 use codealong_peer::pr::{AutoReview, ClaimState, HandedReview, SharedReview};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+/// Tracks a round whose automatic handback was paused at the session-wide backstop, so its
+/// one-time notice to the primary session retries on transient delivery errors without ever
+/// sending the held review itself or repeating after delivery.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Held {
+    pub handbacks: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notified: Option<Sent>,
+}
 
 /// The review of a PR of yours as its primary session reads it: who wrote it and of which
 /// commit, its text, then each comment with its file and line.
@@ -100,6 +112,15 @@ pub(super) fn to_send(r: &Round, head: &str, own_cfg: &OwnReviewsCfg) -> Option<
     let p = r.parts.iter().find(|p| p.state == PartState::Done)?;
     let review = p.review.clone().filter(|v| should_send(v, own_cfg))?;
     Some((review, p.label()))
+}
+
+/// Pending held-cap notice for a round whose automatic handback was paused: returns the handback
+/// count while the notice has neither succeeded nor exhausted retries.
+pub(super) fn held_due(r: &Round, head: &str) -> Option<usize> {
+    if r.stage != ReviewStage::Kept || r.head != head || r.sent.is_some() {
+        return None;
+    }
+    r.held.as_ref().filter(|h| h.notified.is_none()).map(|h| h.handbacks)
 }
 
 /// Whether a finished review part should run through `Job::Verify`: never when it is already clean,
@@ -176,7 +197,13 @@ pub(super) fn session_send_streak(store: &Store, repo_slug: &str, session: &str,
         if !k.starts_with(&prefix) {
             continue;
         }
-        let is_origin = t.origin.as_deref() == Some(session) || t.rounds.iter().any(|r| r.sent.as_ref().is_some_and(|s| s.session == session));
+        // Recorded primary takes precedence so reassigning a PR to another session cannot let a
+        // later clean review reset an earlier recipient's streak; fall back to historical sends
+        // only for persisted entries that predate `Tracked::origin`.
+        let is_origin = match t.origin.as_deref() {
+            Some(origin) => origin == session,
+            None => t.rounds.iter().any(|r| r.sent.as_ref().is_some_and(|s| s.session == session)),
+        };
         for r in &t.rounds {
             if r.by_hand {
                 if is_origin && r.stage == ReviewStage::Kept && r.parts.iter().any(|p| p.state == PartState::Done && p.review.as_deref().is_some_and(clean_by_hand)) {
@@ -237,6 +264,7 @@ pub(super) fn check_send_cap(store: &mut Store, pr: &PrItem, head: &str, session
     if streak >= limit {
         if let Some(r) = store.prs.get_mut(&pr_key(&pr.key)).and_then(|t| t.rounds.iter_mut().rev().find(|r| r.head == head)) {
             r.note = Some(session_cap_note(streak));
+            r.held = Some(Held { handbacks: streak, notified: None });
         }
         return SendGate::Capped(streak);
     }
@@ -247,6 +275,35 @@ pub(super) fn check_send_cap(store: &mut Store, pr: &PrItem, head: &str, session
     }
     sending_to.insert(pr_key(&pr.key), (repo, session.to_string()));
     SendGate::Allow
+}
+
+/// Returns a `Job::Send` when due, defers if another in-flight send fills the session-wide
+/// backstop (`2 * max_rounds`), or annotates the round and returns `Job::SendHeld` to tell the
+/// session once when the backstop has been reached (retrying on transient delivery failures).
+pub(super) fn send_or_cap(store: &mut Store, sending_to: &mut HashMap<String, (String, String)>, board: &Board, cfg: &ReviewsCfg, pr: &PrItem, head: &str, now: i64, changed: &mut bool) -> Option<Job> {
+    if !(pr.mine && cfg.own.send && reviewable_state(pr.state)) {
+        return None;
+    }
+    let r = store.prs.get(&pr_key(&pr.key))?.rounds.last().filter(|r| cfg.own.auto || r.by_hand)?;
+    let (_, s) = origin(&board.lanes, pr).filter(|(_, s)| can_take(s) && !board.automation_blocked(&s.key))?;
+    if let Some(handbacks) = held_due(r, head) {
+        return Some(Job::SendHeld { pr: pr.clone(), head: head.to_string(), session: s.key.clone(), handbacks });
+    }
+    let (review, agent) = to_send(r, head, &cfg.own)?;
+    let session = s.key.clone();
+    let job = Job::Send { pr: pr.clone(), head: head.to_string(), session: session.clone(), review, agent };
+    if r.by_hand {
+        return Some(job);
+    }
+    let prompted_at = user_prompt_at(s);
+    match check_send_cap(store, pr, head, &session, prompted_at, cfg.own.max_rounds, now, sending_to) {
+        SendGate::Allow => Some(job),
+        SendGate::Capped(handbacks) => {
+            *changed = true;
+            Some(Job::SendHeld { pr: pr.clone(), head: head.to_string(), session, handbacks })
+        }
+        SendGate::Defer => None,
+    }
 }
 
 /// The note kept on an own-PR round when its review isn't handed back automatically.
@@ -697,6 +754,37 @@ mod tests {
         // A newer clean/approved automatic PR from the same session resets the streak.
         store.prs.insert("northwind/atlas#6".into(), Tracked { origin: Some(session.into()), rounds: vec![review_round("fff", now - 10_000, false, "All clear.\nVerdict: approve")], ..Default::default() });
         assert!(!session_send_capped(&store, "northwind/atlas", session, None, 3, now), "approval resets streak");
+
+        // Reassigning a PR's primary from A to B gives the recorded primary precedence: a later
+        // clean review on that PR resets B's streak, never A's, while legacy entries without
+        // `origin` still fall back to historical send recipients.
+        let mut reassigned = Store::default();
+        let other = "claude:claude:falcon";
+        reassigned.prs.insert(
+            "northwind/atlas#20".into(),
+            Tracked {
+                origin: Some(other.into()),
+                rounds: vec![
+                    sent_round("aaa", now - 200_000),
+                    review_round("bbb", now - 50_000, false, "All clear.\nVerdict: approve"),
+                ],
+                ..Default::default()
+            },
+        );
+        assert_eq!(session_send_streak(&reassigned, "northwind/atlas", session, None, now), 1, "reassigned PR's approval must not clear prior primary's streak");
+        let mut legacy = Store::default();
+        legacy.prs.insert(
+            "northwind/atlas#21".into(),
+            Tracked {
+                origin: None,
+                rounds: vec![
+                    sent_round("aaa", now - 200_000),
+                    review_round("bbb", now - 50_000, true, "Looks good.\nVerdict: approve"),
+                ],
+                ..Default::default()
+            },
+        );
+        assert_eq!(session_send_streak(&legacy, "northwind/atlas", session, None, now), 0, "legacy entry without origin falls back to historical recipient");
 
         // Sends older than CHAIN_WINDOW_MS age out.
         let mut store_old = Store::default();
