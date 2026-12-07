@@ -63,7 +63,7 @@ pub use permissions::{answer, answer_form, form_instance, pending};
 use permissions::{on_form, on_permission, on_withdrawn, reply_to_instance, Permission};
 #[cfg(test)]
 use permissions::{offered, pending_of, pick, Offered, PLAN};
-pub use queue::{ack_returned, glance as glance_batched, parse_batch_items as batched, unqueue, QueueAuthor};
+pub use queue::{ack_returned, drop_stale_reviews, glance as glance_batched, parse_batch_items as batched, queued_review_refs, unqueue, QueueAuthor};
 #[cfg(test)]
 pub(crate) use queue::format_batch;
 use queue::HeldPrompt;
@@ -152,6 +152,8 @@ struct Hosted {
     /// updates, an answered out-of-turn permission/form, a steered new turn, or harness status in
     /// `overlay_at`), keeping a stale adapter from retiring until the autonomous turn ends.
     autonomous_busy: bool,
+    /// Passively waiting on background commands/subagents after a turn ended (`waits_in_background`).
+    background_waiting: bool,
     /// Timestamp (`now_ms()`) of the latest ACP activity that marked `autonomous_busy`, so an
     /// older board snapshot scanned before that event cannot clear it prematurely.
     autonomous_at: i64,
@@ -1911,7 +1913,8 @@ pub fn overlay(s: &mut Session, seen_at: i64) {
 /// Like `overlay`, using the timestamp `scan_started` when the caller began reading harness
 /// records so an older Idle snapshot never clears newer ACP autonomous-turn activity.
 pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
-    let harness_busy = s.status == crate::model::Status::Working || (s.turn_open && !s.left_running());
+    let bg_waiting = s.waits_in_background();
+    let harness_busy = (s.status == crate::model::Status::Working || s.turn_open) && !s.left_running();
     let retry_cut_adapter_pid = {
         let st = state();
         st.sessions
@@ -1927,8 +1930,10 @@ pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
         let is_alive = st.sessions.get(&s.key).is_some_and(|h| h.loaded && h.cut_off.is_none()) && alive(&st, &account);
         let held_by_adapter = st.sessions.get(&s.key).is_some_and(|h| h.held && h.cut_off.is_none()) && st.agents.get(&account).is_some_and(|a| a.client.is_writable() || a.client.is_handed_out());
         let h = st.sessions.get_mut(&s.key).unwrap();
+        let was_bg = h.background_waiting;
         let mut became_idle = false;
         if (is_alive || held_by_adapter) && !h.in_prompt_turn() && h.permissions.is_empty() {
+            if !adapter_handed_out { h.background_waiting = h.teardown != release::TearDown::Closing && bg_waiting; }
             if harness_busy {
                 h.autonomous_busy = true;
                 h.autonomous_at = h.autonomous_at.max(scan_started);
@@ -1936,22 +1941,18 @@ pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
                 h.autonomous_busy = false;
                 became_idle = true;
             }
-        } else if !is_alive && !held_by_adapter && h.autonomous_busy && h.teardown != release::TearDown::Closing {
-            h.autonomous_busy = false;
-            became_idle = true;
+        } else if !is_alive && !held_by_adapter {
+            h.background_waiting = false;
+            if h.autonomous_busy && h.teardown != release::TearDown::Closing { h.autonomous_busy = false; became_idle = true; }
         }
-        h.sync_prompt_blocked(); apply_hosted_overlay(s, h, is_alive, adapter_owned_worker && !harness_busy, seen_at);
-        if h.cut_off.is_some() {
-            if let Some(shown) = s.cut_off {
-                h.cut_off_shown = Some(shown);
-            }
-        }
+        h.sync_prompt_blocked(); apply_hosted_overlay(s, h, is_alive, adapter_owned_worker && !harness_busy && !bg_waiting, seen_at);
+        if h.cut_off.is_some() { if let Some(shown) = s.cut_off { h.cut_off_shown = Some(shown); } }
         let close_pending = became_idle && h.close_after_turn && release::deferred_close_ready(h, 0);
-        became_idle.then_some((account, close_pending))
+        (became_idle || (was_bg && !h.background_waiting)).then_some((account, became_idle, close_pending))
     };
-    if let Some((account, close_pending)) = retire_account {
+    if let Some((account, resume_idle, close_pending)) = retire_account {
         retire_if_stale(&account);
-        handover::resume_unblocked_idle_dispatches(&account);
+        if resume_idle { handover::resume_unblocked_idle_dispatches(&account); }
         if close_pending { handover::schedule_idle_recheck(s.key.clone()); }
     }
 }

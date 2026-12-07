@@ -67,6 +67,8 @@ struct HandedSession {
     #[serde(default)]
     autonomous_busy: bool,
     #[serde(default)]
+    background_waiting: bool,
+    #[serde(default)]
     autonomous_at: i64,
     prompt_id: Option<u64>,
     since: i64,
@@ -699,6 +701,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     held: h.held,
                     running: h.running,
                     autonomous_busy: h.autonomous_busy,
+                    background_waiting: h.background_waiting,
                     autonomous_at: h.autonomous_at,
                     prompt_id: h.prompt_id,
                     since: h.since,
@@ -810,6 +813,7 @@ fn account_busy(st: &State, account: &str, ag: &Agent) -> bool {
         h.account == account
             && (h.running
                 || h.autonomous_busy
+                || h.background_waiting
                 || !h.permissions.is_empty()
                 || h.loading > 0
                 || h.teardown.is_active()
@@ -841,6 +845,7 @@ fn detach_retired_locked(st: &mut State, account: &str) -> Option<Arc<Agent>> {
         h.held = false;
         h.close_after_turn = false;
         h.autonomous_busy = false;
+        h.background_waiting = false;
         h.autonomous_at = 0;
     }
     Some(ag)
@@ -951,6 +956,7 @@ fn has_active_work(h: &Handed) -> bool {
     h.sessions.iter().any(|s| {
         (s.running && s.prompt_id.is_some_and(|id| pending.contains(&id)))
             || s.autonomous_busy
+            || s.background_waiting
             || !s.permissions.is_empty()
             || !s.queue.is_empty()
             || !s.queued_items.is_empty()
@@ -1674,7 +1680,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             loaded: s.loaded,
                             held: s.held,
                             close_after_turn: s.close_after_turn,
-                            running: true, autonomous_busy: s.autonomous_busy, autonomous_at: s.autonomous_at,
+                            running: true, autonomous_busy: s.autonomous_busy, background_waiting: s.background_waiting, autonomous_at: s.autonomous_at,
                             phase: super::Phase::PromptTurn,
                             turn: Some(turn.clone()),
                             prompt_id: Some(req_id),
@@ -1753,7 +1759,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                                 loaded: s.loaded,
                                 held: s.held,
                                 close_after_turn: false,
-                                running: false, autonomous_busy: s.autonomous_busy, autonomous_at: s.autonomous_at,
+                                running: false, autonomous_busy: s.autonomous_busy, background_waiting: s.background_waiting, autonomous_at: s.autonomous_at,
                                 turn: None,
                                 prompt_id: None,
                                 since: s.since,
@@ -1793,6 +1799,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                         close_after_turn: s.close_after_turn,
                         running: false,
                         autonomous_busy: s.autonomous_busy,
+                        background_waiting: s.background_waiting,
                         autonomous_at: s.autonomous_at,
                         turn: None,
                         prompt_id: None,
@@ -2926,7 +2933,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(1),
             since: 1000,
@@ -3258,7 +3265,7 @@ done
             loaded: false,
             held: false,
             running: false,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: None,
             since: 2500,
@@ -3554,7 +3561,7 @@ done
                 loaded: true,
                 held: true,
                 running: true,
-                autonomous_busy: false,
+                autonomous_busy: false, background_waiting: false,
                 autonomous_at: 0,
                 prompt_id: Some(1),
                 since: 1000,
@@ -3640,7 +3647,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(9),
             since: 1500,
@@ -3730,7 +3737,7 @@ done
             loaded: true,
             held: true,
             running: false,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: None,
             since: 2500,
@@ -3791,7 +3798,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(1),
             since: 1000,
@@ -3872,7 +3879,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(1),
             since: 1000,
@@ -3927,7 +3934,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(1),
             since: 1000,
@@ -4014,7 +4021,7 @@ done
                 loaded: true,
                 held: true,
                 running: false,
-                autonomous_busy: false,
+                autonomous_busy: false, background_waiting: false,
                 autonomous_at: 0,
                 prompt_id: None,
                 since: 2000,
@@ -4067,7 +4074,7 @@ done
             loaded: true,
             held: true,
             running: false,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: None,
             since: 2500,
@@ -4123,7 +4130,7 @@ done
             loaded: true,
             held: true,
             running: false,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: None,
             since: 2500,
@@ -4180,7 +4187,7 @@ done
             loaded: true,
             held: true,
             running: false,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: None,
             since: 1000,
@@ -4306,7 +4313,7 @@ done
                     loaded: true,
                     held: true,
                     running: true,
-                    autonomous_busy: false,
+                    autonomous_busy: false, background_waiting: false,
                     autonomous_at: 0,
                     prompt_id: Some(1),
                     since: 1000,
@@ -4372,7 +4379,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(1),
             since: 1000,
@@ -4458,7 +4465,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(7),
             since: 1000,
@@ -4522,7 +4529,7 @@ done
             loaded: true,
             held: true,
             running: false,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: None,
             since: 2000,
@@ -4587,7 +4594,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(11),
             since: 1800,
@@ -4703,7 +4710,7 @@ done
             loaded: true,
             held: true,
             running: false,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: None,
             since: 1000,
@@ -4826,7 +4833,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(12),
             since: 1500,
@@ -4905,7 +4912,7 @@ done
                 loaded: true,
                 held: true,
                 running: true,
-                autonomous_busy: false,
+                autonomous_busy: false, background_waiting: false,
                 autonomous_at: 0,
                 prompt_id: Some(1),
                 since: 1000,
@@ -5053,7 +5060,7 @@ done
                         loaded: true,
                         held: true,
                         running: true,
-                        autonomous_busy: false,
+                        autonomous_busy: false, background_waiting: false,
                         autonomous_at: 0,
                         prompt_id: Some(1),
                         since: 1000,
@@ -5179,7 +5186,7 @@ done
                         loaded: true,
                         held: true,
                         running: true,
-                        autonomous_busy: false,
+                        autonomous_busy: false, background_waiting: false,
                         autonomous_at: 0,
                         prompt_id: Some(1),
                         since: 2000,
@@ -6528,7 +6535,7 @@ done
                         loaded: true,
                         held: true,
                         running: false,
-                        autonomous_busy: false,
+                        autonomous_busy: false, background_waiting: false,
                         autonomous_at: 0,
                         prompt_id: None,
                         since: 1000,
@@ -6971,7 +6978,7 @@ done
                         loaded: true,
                         held: true,
                         running: true,
-                        autonomous_busy: false,
+                        autonomous_busy: false, background_waiting: false,
                         autonomous_at: 0,
                         prompt_id: Some(1),
                         since: 1000,
@@ -7071,7 +7078,7 @@ done
                     loaded: true,
                     held: true,
                     running: false,
-                    autonomous_busy: false,
+                    autonomous_busy: false, background_waiting: false,
                     autonomous_at: 0,
                     prompt_id: None,
                     since: 1000,
@@ -7272,7 +7279,7 @@ done
                 loaded: true,
                 held: true,
                 running: true,
-                autonomous_busy: false,
+                autonomous_busy: false, background_waiting: false,
                 autonomous_at: 0,
                 prompt_id: Some(7),
                 since: 1000,
@@ -7498,7 +7505,7 @@ done
                 loaded: false,
                 held: true,
                 running: false,
-                autonomous_busy: false,
+                autonomous_busy: false, background_waiting: false,
                 autonomous_at: 0,
                 prompt_id: None,
                 since: 1000,
@@ -7682,7 +7689,7 @@ done
             loaded: true,
             held: true,
             running: false,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: None,
             since: 1000,
@@ -7745,7 +7752,7 @@ done
             loaded: true,
             held: true,
             running: false,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: None,
             since: 1000,
@@ -7805,7 +7812,7 @@ done
             loaded: true,
             held: true,
             running: false,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: None,
             since: 1000,
@@ -8287,7 +8294,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(42),
             since: 5000,
@@ -8346,7 +8353,7 @@ done
             loaded: true,
             held: true,
             running: true,
-            autonomous_busy: false,
+            autonomous_busy: false, background_waiting: false,
             autonomous_at: 0,
             prompt_id: Some(43),
             since: 6000,
@@ -9065,7 +9072,7 @@ done
                 loaded: true,
                 held: true,
                 running: false,
-                autonomous_busy: true,
+                autonomous_busy: true, background_waiting: false,
                 autonomous_at: 0,
                 prompt_id: None,
                 since: 1000,
@@ -13447,5 +13454,49 @@ done
             assert_eq!(super::super::options::current_option(&h.options, "thought_level").as_deref(), Some("xhigh"));
         }
         super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn handover_preserves_background_waiting_and_counts_it_as_active_work() {
+        super::super::init(|_| {});
+        let account = "test-handover-bg-wait";
+        let key = super::super::key_of(Harness::Claude, account, "s-bg");
+        let dir = crate::store::test_dir(account);
+        let ag = fake_adapter(account, "while IFS= read -r _; do :; done");
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: account.into(),
+                id: "s-bg".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: false,
+                autonomous_busy: false,
+                background_waiting: true,
+                ..Default::default()
+            },
+        );
+        let mut handed = hand_over_matching(|a| a == account);
+        assert_eq!(handed.len(), 1);
+        assert!(handed[0].sessions[0].background_waiting);
+        assert!(!handed[0].sessions[0].autonomous_busy);
+        assert!(has_active_work(&handed[0]), "background_waiting must keep a stale adapter across handover");
+        handed[0].told = Some(serde_json::json!({ "old": true }));
+        state().sessions.remove(&key);
+        drop(ag);
+        let took = take_over_with_grace(handed, true, Duration::from_secs(2));
+        assert_eq!(took, 1);
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(h.background_waiting && !h.autonomous_busy && h.loaded);
+        }
+        assert!(!retire_if_stale(account), "stale adapter must wait while background_waiting is true");
+        assert!(state().agents.contains_key(account));
+        state().sessions.get_mut(&key).unwrap().background_waiting = false;
+        assert!(retire_if_stale(account), "stale adapter should retire once background_waiting clears");
+        assert!(!state().agents.contains_key(account));
+        super::super::tests::cleanup_session(account, &key, &dir);
     }
 }

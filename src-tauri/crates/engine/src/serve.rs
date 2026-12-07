@@ -1332,7 +1332,20 @@ impl automate::Automation for AutoreviewAutomation {
     }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         let cfg = config::current().unwrap_or_default();
-        let due = lock_automation(&self.0, self.name())?.due_with(board, &board.reviews, &cfg.accounts, &cfg.routing.groups, &crate::util::home(), board.generated_at);
+        let queued_reviews = acp::queued_review_refs();
+        let (due, stale) = {
+            let mut r = lock_automation(&self.0, self.name())?;
+            let due = r.due_with(board, &board.reviews, &cfg.accounts, &cfg.routing.groups, &crate::util::home(), board.generated_at);
+            let stale = if queued_reviews.is_empty() {
+                std::collections::HashSet::new()
+            } else {
+                r.stale_queued_reviews(board, &queued_reviews)
+            };
+            (due, stale)
+        };
+        if !stale.is_empty() {
+            acp::drop_stale_reviews(&stale);
+        }
         for job in due {
             let (engine, reviewer) = (engine.clone(), self.0.clone());
             automate::spawn_worker("codealong-autoreview", move || autoreview::run(&engine, &reviewer, job));

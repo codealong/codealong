@@ -596,6 +596,38 @@ pub fn plan(board: &Board, cfg: &Config, key: &str) -> anyhow::Result<Plan> {
     Ok(Plan { wanted, on, stands, since, posted: None, goes_on, start })
 }
 
+/// Parses `back_message` into `(agent, number, title, url, short_head, rest)`.
+fn parse_back_message(text: &str) -> Option<(&str, &str, &str, Option<&str>, &str, &str)> {
+    let (agent, rest) = text.split_once(" reviewed your pull request #")?;
+    let (number, rest) = rest.split_once(' ')?;
+    // “title” (address) at the commit, a title holding quotes, parentheses and " at " of its own:
+    // the commit is a short hash before a period (a comma before 2026-12-05), after what reads as
+    // the title and its address, or the title alone in one written before the address went in.
+    let at_commit = || {
+        rest.match_indices(" at ").filter_map(|(at, m)| {
+            let after = &rest[at + m.len()..];
+            let sha = after.split([',', '.']).next()?;
+            (!sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| (rest[..at].strip_prefix('“'), sha, after))
+        })
+    };
+    let (title, url, sha, rest) = at_commit()
+        .find_map(|(named, sha, after)| named?.strip_suffix(')')?.rsplit_once("” (").map(|(title, url)| (title, Some(url), sha, after)))
+        .or_else(|| at_commit().find_map(|(named, sha, after)| Some((named?.strip_suffix('”')?, None, sha, after))))?;
+    Some((agent, number, title, url, sha, rest))
+}
+
+/// Returns `(pr_url, short_head)` when `text` is an own-PR review handback (`own::back_message`)
+/// carrying a PR URL and commit SHA, or `None` for held notices, other messages, or URL-less
+/// legacy messages.
+pub(crate) fn review_ref(text: &str) -> Option<(String, String)> {
+    if glance_held(text).is_some() {
+        return None;
+    }
+    let (_, _, _, url, sha, _) = parse_back_message(text)?;
+    let url = url?.trim();
+    (!url.is_empty()).then(|| (url.to_string(), sha.to_string()))
+}
+
 /// What a review handed back (`back_message`) or held at the handback backstop (`held_message`)
 /// comes to on its card in the conversation (glance.rs): the PR, and either who reviewed it (with
 /// how many comments on lines) or that its review is held after N handbacks.
@@ -603,23 +635,7 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     if let Some(g) = glance_held(text) {
         return Some(g);
     }
-    let (agent, rest) = text.split_once(" reviewed your pull request #")?;
-    let (number, rest) = rest.split_once(' ')?;
-    // “title” (address) at the commit, a title holding quotes, parentheses and " at " of its own:
-    // the commit is a short hash before a comma, after what reads as the title and its address,
-    // or the title alone in one written before the address went in.
-    // Each place " at " is followed by a short hash and a period (a comma before 2026-12-05), with
-    // what's before it.
-    let at_commit = || {
-        rest.match_indices(" at ").filter_map(|(at, m)| {
-            let after = &rest[at + m.len()..];
-            let sha = after.split([',', '.']).next()?;
-            (!sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| (rest[..at].strip_prefix('“'), after))
-        })
-    };
-    let (title, url, rest) = at_commit()
-        .find_map(|(named, after)| named?.strip_suffix(')')?.rsplit_once("” (").map(|(title, url)| (title, Some(url), after)))
-        .or_else(|| at_commit().find_map(|(named, after)| Some((named?.strip_suffix('”')?, None, after))))?;
+    let (agent, number, title, url, _, rest) = parse_back_message(text)?;
     // `back_message` says how many comments are on lines after the review's file.
     let lines = rest
         .split_once("Its review is in ")
@@ -776,7 +792,7 @@ pub fn submit_now(engine: &Handle, reviewer: &Mutex<Reviewer>, key: &str, verdic
 /// take it (`can_take`) and, unless asked for by hand (`any_head`), while the PR is open or
 /// merged at the commit reviewed. The review goes as a file the message names.
 pub(super) fn send(engine: &Handle, job: &Job, any_head: bool) -> Went {
-    let Job::Send { pr, head, session, review, agent } = job else { return Went::Later };
+    let Job::Send { pr, head, session, review, agent, .. } = job else { return Went::Later };
     let board = engine.board();
     let pr = board.prs.iter().find(|p| p.key == pr.key).unwrap_or(pr);
     if !any_head && (!own::reviewable_state(pr.state) || pr.head_oid.as_deref() != Some(head)) {
@@ -792,6 +808,16 @@ pub(super) fn send(engine: &Handle, job: &Job, any_head: bool) -> Went {
         Some(crate::nudges::triage::Decision::Notify(digest)) => Some(digest),
         None => None,
     };
+    // Re-check against the latest board after triage (which can take tens of seconds) so a PR
+    // that advanced to a newer commit or closed meanwhile isn't handed a stale review.
+    if !any_head {
+        let latest = engine.board();
+        if let Some(cur) = latest.prs.iter().find(|p| p.key == pr.key) {
+            if !own::reviewable_state(cur.state) || cur.head_oid.as_deref() != Some(head) {
+                return Went::Later;
+            }
+        }
+    }
     let file = match crate::attachments::keep(review_file(pr, head, agent, review).as_bytes(), &format!("review-{}-{}.md", pr.number, short(head))) {
         Ok(a) => a.reference(),
         Err(e) => return Went::PostFailed(format!("its review couldn't be kept for it to read: {e:#}")),
@@ -950,8 +976,9 @@ pub fn send_now(engine: &Handle, reviewer: &Mutex<Reviewer>, key: &str) -> Resul
         let t = r.store.prs.get(&k).ok_or("It has no review to send.")?;
         let round = t.rounds.iter().rev().find(|r| r.parts.iter().any(|p| p.state == PartState::Done)).ok_or("It has no review to send.")?;
         let p = round.parts.iter().find(|p| p.state == PartState::Done).ok_or("It has no review to send.")?;
-        let job = Job::Send { pr: pr.clone(), head: round.head.clone(), session: s.key.clone(), review: p.review.clone().unwrap_or_default(), agent: p.label() };
-        r.busy.insert(k);
+        let job = Job::Send { pr: pr.clone(), head: round.head.clone(), session: s.key.clone(), review: p.review.clone().unwrap_or_default(), agent: p.label(), by_hand: true };
+        r.busy.insert(k.clone());
+        r.sending_by_hand.insert(k);
         job
     };
     let went = send(engine, &job, true);
@@ -961,9 +988,11 @@ pub fn send_now(engine: &Handle, reviewer: &Mutex<Reviewer>, key: &str) -> Resul
         _ => Some("The PR's primary session can't take it now.".to_string()),
     };
     let mut r = reviewer.lock().unwrap_or_else(|e| e.into_inner());
+    let k = pr_key(key);
     match failed {
         None => {
             let said = r.told(&job, went, now_ms());
+            r.sending_by_hand.remove(&k);
             drop(r);
             engine.reviewed(said);
             Ok(())
@@ -971,7 +1000,8 @@ pub fn send_now(engine: &Handle, reviewer: &Mutex<Reviewer>, key: &str) -> Resul
         // A send by hand that didn't go is said where it was asked for, and leaves the round as
         // it was.
         Some(why) => {
-            r.busy.remove(&pr_key(key));
+            r.busy.remove(&k);
+            r.sending_by_hand.remove(&k);
             Err(why)
         }
     }

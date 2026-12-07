@@ -872,7 +872,7 @@ fn detach_queue_disposition(key: &str, h: &mut Hosted, stopped_before_send: bool
 fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, preserve_cut_queue: bool) -> DetachOutcome {
     let was_autonomous = claim.was_autonomous || h.autonomous_busy || has_out_of_turn_permission(h);
     let phase = if claim.phase == Phase::Idle { h.phase() } else { claim.phase };
-    (h.loaded, h.held, h.close_after_turn, h.autonomous_busy, h.autonomous_at) = (false, false, false, false, 0);
+    (h.loaded, h.held, h.close_after_turn, h.autonomous_busy, h.background_waiting, h.autonomous_at) = (false, false, false, false, false, 0);
     let waiting = !h.permissions.is_empty();
     let (mut stopped_before_send, mut mark, mut keep_cut_queue) = (false, None, false);
     let mut queue_changed = h.unflushed_queue | remember::has_unflushed_queue(&claim.key) | steer::flush_steer_recovery(h);

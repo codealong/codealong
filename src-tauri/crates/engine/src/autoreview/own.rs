@@ -291,7 +291,7 @@ pub(super) fn send_or_cap(store: &mut Store, sending_to: &mut HashMap<String, (S
     }
     let (review, agent) = to_send(r, head, &cfg.own)?;
     let session = s.key.clone();
-    let job = Job::Send { pr: pr.clone(), head: head.to_string(), session: session.clone(), review, agent };
+    let job = Job::Send { pr: pr.clone(), head: head.to_string(), session: session.clone(), review, agent, by_hand: false };
     if r.by_hand {
         return Some(job);
     }
@@ -304,6 +304,74 @@ pub(super) fn send_or_cap(store: &mut Store, sending_to: &mut HashMap<String, (S
         }
         SendGate::Defer => None,
     }
+}
+
+/// Whether full or short commit SHA `full` matches the short commit prefix `short_head` from a
+/// queued review message (`back_message`).
+fn heads_match(full: &str, short_head: &str) -> bool {
+    let (full, short_head) = (full.trim(), short_head.trim());
+    !short_head.is_empty()
+        && full.len() >= short_head.len()
+        && full.is_char_boundary(short_head.len())
+        && full[..short_head.len()].eq_ignore_ascii_case(short_head)
+}
+
+/// Whether a queued own-PR review (`pr_url`, `short_head`) is stale against `board` and `store`
+/// and should be dropped from an ACP session's queue before it triggers a wasted turn:
+/// - the PR is closed without merging (`!reviewable_state`),
+/// - the PR's head has advanced past `short_head` (open or merged at a later commit), or
+/// - a later review round finished (`ReviewStage::Kept`) for a newer commit or settled cleanly
+///   (approved / comment-only / triaged) after the sent round.
+/// Reviews explicitly sent by hand (`Sent::by_hand` or an in-flight `send_now` in
+/// `sending_by_hand`) are never auto-evicted; reviews of the commit a PR merged at remain valid.
+pub(super) fn is_queued_review_stale(
+    board: &Board,
+    store: &Store,
+    sending_by_hand: &std::collections::HashSet<String>,
+    pr_url: &str,
+    short_head: &str,
+) -> bool {
+    let url = pr_url.trim();
+    let key_from_url = crate::prlinks::from_url(url);
+    let pr = board.prs.iter().find(|p| p.url.trim() == url || key_from_url.as_deref().is_some_and(|k| pr_key(&p.key) == k));
+    let store_key = pr.map(|p| pr_key(&p.key)).or(key_from_url);
+    if store_key.as_deref().is_some_and(|k| sending_by_hand.contains(k)) {
+        return false;
+    }
+    let tracked = store_key.as_deref().and_then(|k| store.prs.get(k));
+    if tracked
+        .and_then(|t| t.rounds.iter().rev().find(|r| heads_match(&r.head, short_head)))
+        .is_some_and(|r| r.sent.as_ref().is_some_and(|s| s.by_hand && s.failed.is_none()))
+    {
+        return false;
+    }
+    if let Some(pr) = pr {
+        if !reviewable_state(pr.state) {
+            return true;
+        }
+        if pr.head_oid.as_deref().is_some_and(|cur| !cur.is_empty() && !heads_match(cur, short_head)) {
+            return true;
+        }
+    }
+    let Some(t) = tracked else { return false };
+    let Some(sent_idx) = t.rounds.iter().rposition(|r| r.sent.as_ref().is_some_and(|s| s.failed.is_none()) && heads_match(&r.head, short_head)) else {
+        return false;
+    };
+    t.rounds[sent_idx + 1..].iter().any(|r| {
+        r.stage == ReviewStage::Kept
+            && (!heads_match(&r.head, short_head) || (r.sent.is_none() && r.note.is_some() && r.held.is_none()))
+    })
+}
+
+/// Subset of `queued` `(pr_url, short_head)` own-PR reviews that are stale against `board` and
+/// `store` and can be removed from hosted ACP queues.
+pub(super) fn stale_queued_reviews(
+    board: &Board,
+    store: &Store,
+    sending_by_hand: &std::collections::HashSet<String>,
+    queued: &[(String, String)],
+) -> std::collections::HashSet<(String, String)> {
+    queued.iter().filter(|(url, head)| is_queued_review_stale(board, store, sending_by_hand, url, head)).cloned().collect()
 }
 
 /// The note kept on an own-PR round when its review isn't handed back automatically.
@@ -669,7 +737,7 @@ mod tests {
         let now = 1_800_000_000_000i64;
         let session = "claude:claude:kestrel";
         let sent_round = |head: &str, at: i64| Round {
-            sent: Some(Sent { session: session.into(), at, failed: None }),
+            sent: Some(Sent { session: session.into(), at, failed: None, by_hand: false }),
             ..Round::new(head, ReviewStage::Kept, at)
         };
         let review_round = |head: &str, at: i64, by_hand: bool, review: &str| Round {
@@ -702,7 +770,7 @@ mod tests {
         // A by-hand comment-only review also resets the streak (even if sent when send_comments is on).
         let mut with_hand_comment = store.clone();
         with_hand_comment.prs.get_mut("northwind/atlas#2").unwrap().rounds.push(Round {
-            sent: Some(Sent { session: session.into(), at: now - 200_000, failed: None }),
+            sent: Some(Sent { session: session.into(), at: now - 200_000, failed: None, by_hand: false }),
             ..review_round("bb3", now - 200_000, true, "Small nit.\n\nVerdict: comment")
         });
         assert_eq!(session_send_streak(&with_hand_comment, "northwind/atlas", session, None, now), 0);
@@ -710,7 +778,7 @@ mod tests {
         // A by-hand review requesting changes does NOT reset and does NOT add to the automatic streak.
         let mut with_hand_changes = store.clone();
         with_hand_changes.prs.get_mut("northwind/atlas#2").unwrap().rounds.push(Round {
-            sent: Some(Sent { session: session.into(), at: now - 200_000, failed: None }),
+            sent: Some(Sent { session: session.into(), at: now - 200_000, failed: None, by_hand: false }),
             ..review_round("bb4", now - 200_000, true, "Fix panic.\n\nVerdict: request changes")
         });
         assert_eq!(session_send_streak(&with_hand_changes, "northwind/atlas", session, None, now), 4);
@@ -744,7 +812,7 @@ mod tests {
             Tracked {
                 rounds: vec![
                     Round { by_hand: true, ..sent_round("aaa", now - 60_000) },
-                    Round { sent: Some(Sent { session: session.into(), at: now - 30_000, failed: Some("err".into()) }), ..Round::new("bbb", ReviewStage::Kept, now - 30_000) },
+                    Round { sent: Some(Sent { session: session.into(), at: now - 30_000, failed: Some("err".into()), by_hand: false }), ..Round::new("bbb", ReviewStage::Kept, now - 30_000) },
                 ],
                 ..Default::default()
             },
@@ -790,5 +858,144 @@ mod tests {
         let mut store_old = Store::default();
         store_old.prs.insert("northwind/atlas#1".into(), Tracked { rounds: vec![sent_round("aaa", now - CHAIN_WINDOW_MS - 1), sent_round("aab", now - CHAIN_WINDOW_MS - 1)], ..Default::default() });
         assert!(!session_send_capped(&store_old, "northwind/atlas", session, None, 1, now));
+    }
+
+    #[test]
+    fn queued_review_staleness_evicts_closed_advanced_and_superseded_rounds_but_keeps_current_merged_and_by_hand() {
+        let now = 20_000_000;
+        let url = "https://github.com/northwind/atlas/pull/639";
+        let pr = PrItem {
+            key: "northwind/atlas#639".into(),
+            repo_slug: "northwind/atlas".into(),
+            repo: "atlas".into(),
+            project: "Northwind".into(),
+            number: 639,
+            title: "Fix queue".into(),
+            url: url.into(),
+            state: PrState::Open,
+            author: Some("gwen".into()),
+            mine: true,
+            review_requested: false,
+            requested_by: None,
+            requested_at: None,
+            reviewers_asked: Vec::new(),
+            snoozed_until: None,
+            snoozed_wake: None,
+            nudge: false,
+            nudge_by_default: false,
+            watched: false,
+            review_first: false,
+            waits_to_merge: false,
+            taken_over: false,
+            primary: None,
+            primary_by: None,
+            head: "fix-queue".into(),
+            base: Some("main".into()),
+            checks: Default::default(),
+            merge: Default::default(),
+            additions: 1,
+            deletions: 0,
+            changed_files: 1,
+            created_at: 0,
+            updated_at: 0,
+            merged_at: None,
+            closed_at: None,
+            lanes: Vec::new(),
+            sessions: Vec::new(),
+            head_oid: Some("88fe6ad111111111111111111111111111111111".into()),
+            authored_by: None,
+            labels: Vec::new(),
+            auto_review: None,
+            last_review: None,
+            stale_approval: None,
+            turn: None,
+            shared_review: Default::default(),
+        };
+
+        let msg = back_message(&pr, "88fe6ad111111111111111111111111111111111", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1);
+        assert_eq!(crate::autoreview::review_ref(&msg), Some((url.into(), "88fe6ad".into())));
+        let triaged = crate::nudges::triage::format_triaged_review(&msg, "- finding 1");
+        assert_eq!(crate::autoreview::review_ref(&triaged), Some((url.into(), "88fe6ad".into())));
+        assert_eq!(crate::autoreview::review_ref(&held_message(&pr, "88fe6ad111111", "gwen", 6)), None);
+
+        let sent_round = |head: &str, at: i64, by_hand: bool| Round {
+            sent: Some(Sent { session: "claude:claude:s1".into(), at, failed: None, by_hand }),
+            ..Round::new(head, ReviewStage::Kept, at)
+        };
+        let mut store = Store::default();
+        store.prs.insert(
+            "northwind/atlas#639".into(),
+            Tracked { rounds: vec![sent_round("88fe6ad111111111111111111111111111111111", now - 60_000, false)], ..Default::default() },
+        );
+        let board = Board { prs: vec![pr.clone()], ..Board::default() };
+        let empty_busy = std::collections::HashSet::new();
+
+        // Open at the reviewed commit -> fresh.
+        assert!(!is_queued_review_stale(&board, &store, &empty_busy, url, "88fe6ad"));
+
+        // Merged at the SAME reviewed commit -> still valid (`reviewable_state`), NOT stale.
+        let mut merged_same = pr.clone();
+        merged_same.state = PrState::Merged;
+        assert!(!is_queued_review_stale(&Board { prs: vec![merged_same], ..Board::default() }, &store, &empty_busy, url, "88fe6ad"));
+
+        // Closed without merging -> stale.
+        let mut closed = pr.clone();
+        closed.state = PrState::Closed;
+        assert!(is_queued_review_stale(&Board { prs: vec![closed], ..Board::default() }, &store, &empty_busy, url, "88fe6ad"));
+
+        // Open or merged at a NEWER commit -> stale.
+        let mut advanced_open = pr.clone();
+        advanced_open.head_oid = Some("99ab123222222222222222222222222222222222".into());
+        assert!(is_queued_review_stale(&Board { prs: vec![advanced_open.clone()], ..Board::default() }, &store, &empty_busy, url, "88fe6ad"));
+        let mut advanced_merged = advanced_open.clone();
+        advanced_merged.state = PrState::Merged;
+        assert!(is_queued_review_stale(&Board { prs: vec![advanced_merged], ..Board::default() }, &store, &empty_busy, url, "88fe6ad"));
+
+        // Newer approving round in store (even before GitHub poll updates head_oid) -> stale.
+        let mut approved_later = store.clone();
+        approved_later.prs.get_mut("northwind/atlas#639").unwrap().rounds.push(Round {
+            note: Some(NOTHING_TO_RAISE.into()),
+            ..Round::new("99ab123222222222222222222222222222222222", ReviewStage::Kept, now - 10_000)
+        });
+        assert!(is_queued_review_stale(&board, &approved_later, &empty_busy, url, "88fe6ad"));
+
+        // Same-commit manual re-review that approved or triaged away -> stale.
+        let mut same_head_approved = store.clone();
+        same_head_approved.prs.get_mut("northwind/atlas#639").unwrap().rounds.push(Round {
+            note: Some(NOTHING_TO_RAISE.into()),
+            ..Round::new("88fe6ad111111111111111111111111111111111", ReviewStage::Kept, now - 10_000)
+        });
+        assert!(is_queued_review_stale(&board, &same_head_approved, &empty_busy, url, "88fe6ad"));
+
+        // Same-commit follow-up that failed, is still reviewing, or hit the handback backstop -> NOT stale.
+        for extra in [
+            Round::new("88fe6ad111111111111111111111111111111111", ReviewStage::Failed, now - 10_000),
+            Round::new("88fe6ad111111111111111111111111111111111", ReviewStage::Reviewing, now - 10_000),
+            Round {
+                note: Some("Automatic handback paused".into()),
+                held: Some(Held { handbacks: 6, notified: None }),
+                ..Round::new("88fe6ad111111111111111111111111111111111", ReviewStage::Kept, now - 10_000)
+            },
+        ] {
+            let mut s = store.clone();
+            s.prs.get_mut("northwind/atlas#639").unwrap().rounds.push(extra);
+            assert!(!is_queued_review_stale(&board, &s, &empty_busy, url, "88fe6ad"));
+        }
+
+        // Busy PR (e.g. in-flight send_now) -> never evicted mid-flight.
+        let mut busy = std::collections::HashSet::new();
+        busy.insert("northwind/atlas#639".into());
+        assert!(!is_queued_review_stale(&Board { prs: vec![advanced_open.clone()], ..Board::default() }, &store, &busy, url, "88fe6ad"));
+
+        // Explicitly sent by hand (`Sent::by_hand`) -> never auto-evicted even if PR moved on.
+        let mut by_hand_store = Store::default();
+        by_hand_store.prs.insert(
+            "northwind/atlas#639".into(),
+            Tracked { rounds: vec![sent_round("88fe6ad111111111111111111111111111111111", now - 60_000, true)], ..Default::default() },
+        );
+        assert!(!is_queued_review_stale(&Board { prs: vec![advanced_open], ..Board::default() }, &by_hand_store, &empty_busy, url, "88fe6ad"));
+
+        // Transiently absent from board.prs with no superseding store round -> NOT evicted.
+        assert!(!is_queued_review_stale(&Board::default(), &store, &empty_busy, url, "88fe6ad"));
     }
 }

@@ -286,6 +286,7 @@ pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
         h.teardown = TearDown::None;
         h.close_after_turn = false;
         h.autonomous_busy = false;
+        h.background_waiting = false;
         h.autonomous_at = 0;
     });
     notify(Change::Board);
