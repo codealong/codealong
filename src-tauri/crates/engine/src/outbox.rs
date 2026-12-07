@@ -1118,6 +1118,49 @@ pub enum SendOutcome {
     Held(Sent),
 }
 
+/// Sends a `Sender::Codealong` notice (`send::tell`) and, when the target is live and waiting on
+/// its user (`WaitsOnItsUser`), holds it in the outbox as `By::Codealong` so it is delivered once
+/// the prompt clears.
+pub(crate) fn send_or_hold_codealong(engine: &Handle, to: &str, text: &str) {
+    let before_origins = crate::origins::current_checked();
+    let res = send::tell(engine, to, text);
+    if !RUNS.load(Ordering::SeqCst) {
+        return;
+    }
+    let Ok(now_origins) = crate::origins::current_checked() else { return };
+    let held = {
+        let mut out = outbox().lock().unwrap_or_else(|e| e.into_inner());
+        hold_codealong_on_wait(&mut out, before_origins.ok().as_deref(), &now_origins, to, text, crate::util::now_ms(), res, save)
+    };
+    if held {
+        engine.hosted_changed();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hold_codealong_on_wait(
+    out: &mut Outbox,
+    before_origins: Option<&Origins>,
+    now_origins: &Origins,
+    to: &str,
+    text: &str,
+    at: i64,
+    res: Result<Sent>,
+    save_fn: impl FnOnce(&Outbox) -> Result<()>,
+) -> bool {
+    let Err(e) = res else { return false };
+    let Some(waits) = e.downcast_ref::<WaitsOnItsUser>() else { return false };
+    let target = if waits.to.is_empty() { to.to_string() } else { waits.to.clone() };
+    let leg_id = before_origins.and_then(|o| o.current_leg_id_checked(&target)).or_else(|| now_origins.current_leg_id_checked(&target));
+    let h = Held { id: next_id(at), to: target, title: waits.title.clone(), by: By::Codealong, from: None, text: text.to_string(), now: false, fyi: false, at, failures: 0, next_at: 0, attempted: false, leg_id, legacy_leg: None, legacy_deferred_to: None };
+    let holding = out.hold_with(now_origins, h);
+    if holding == Holding::Held && save_fn(out).is_err() {
+        out.held.pop();
+        return false;
+    }
+    holding == Holding::Held
+}
+
 /// Sends `text` to the session `key` as send.rs `send_here` does, and where it waits on its user
 /// to answer a prompt, holds a message from an agent or a side conversation to send once it
 /// doesn't (`Outbox`), in a server that sends it then. The answer says it's held.
@@ -2508,5 +2551,23 @@ mod tests {
         let returned_id = origins.current_leg_id(TO);
         assert_eq!(initial_hold_leg_id(Ok(&origins), TO, "Fix").unwrap(), returned_id);
         assert!(returned_id > 0);
+    }
+
+    #[test]
+    fn codealong_notice_holds_while_live_sender_waits_and_delivers_once_cleared() {
+        let origins = Origins::default();
+        let mut out = Outbox::default();
+        let waits = Err(WaitsOnItsUser { to: TO.into(), title: "Sender".into(), agent: false }.into());
+        assert!(hold_codealong_on_wait(&mut out, Some(&origins), &origins, TO, "Declined.", NOW, waits, |_| Ok(())));
+        assert_eq!(out.held.len(), 1);
+        assert_eq!(out.held[0].by, By::Codealong);
+        assert_eq!(out.held[0].sender(), Sender::Codealong);
+        // Stays held while target waits on its user, then becomes due once idle.
+        let waiting = board(vec![Session { key: TO.into(), status: Status::Needs, excerpt: Some("Bash · `ls`".into()), ..crate::fixtures::session(TO) }]);
+        let idle = board(vec![Session { key: TO.into(), status: Status::Idle, ..crate::fixtures::session(TO) }]);
+        assert!(out.due_with(&origins, &waiting, NOW + 10).is_empty());
+        let due = out.due_with(&origins, &idle, NOW + 20);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].text, "Declined.");
     }
 }

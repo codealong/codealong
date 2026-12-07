@@ -1025,7 +1025,7 @@ pub fn pending(board: &Board, key: &str) -> Option<Pending> {
         }),
         Need::Message if !s.live => Some(Pending {
             id: "wake-hero".into(),
-            label: "From “Redo the home page's hero”".into(),
+            label: "Resume & send from “Redo the home page's hero”".into(),
             input: Some("Production now runs `a9f4de8c5`; rebuild the contact-form launcher against it before Tuesday's sitting.".into()),
             message: true,
             from_key: Some("claude:claude:kestrel-hero".into()),

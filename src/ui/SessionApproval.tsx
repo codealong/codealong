@@ -486,13 +486,17 @@ function approvalCopy(pending: Pending, s: Session): {
 function PendingLabel({ pending, session }: { pending: Pending; session: Session }) {
   const quote = pending.label.indexOf('“');
   if (!pending.fromKey || quote < 0) return <Rich text={pending.label} now={0} />;
-  const name = pending.label.slice(quote);
+  const close = pending.label.indexOf('”', quote + 1);
+  const end = close >= 0 ? close + 1 : pending.label.length;
+  const name = pending.label.slice(quote, end);
+  const tail = pending.label.slice(end);
   return (
     <ImagesFrom.Provider value={shortOf(session.key)}>
       {pending.label.slice(0, quote)}
       <SessionLink name={pending.fromKey} unknown={name}>
         {name}
       </SessionLink>
+      {tail}
     </ImagesFrom.Provider>
   );
 }

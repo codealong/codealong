@@ -145,7 +145,7 @@ describe('Reply approval box on another device', () => {
   it('shows Resume & send and Deny for a held message to a stopped session, and delivers on click', async () => {
     const wakePending: Pending = {
       id: 'wake-1',
-      label: 'From “Launch checklist helper”',
+      label: 'Resume & send from “Launch checklist helper”',
       input: 'Production now runs `a9f4de8c5`; rebuild the launcher before Tuesday.',
       cannot: null,
       message: true,
@@ -162,7 +162,7 @@ describe('Reply approval box on another device', () => {
     await settle();
 
     const box = host.querySelector('.ca-composer.is-approval');
-    expect(box?.querySelector('.ca-approval-head')?.textContent).toContain('From “Launch checklist helper”');
+    expect(box?.querySelector('.ca-approval-head')?.textContent).toContain('Resume & send from “Launch checklist helper”');
     expect(box?.querySelector('.ca-approval-plan')?.textContent).toContain('Production now runs');
     const note = box?.querySelector('.ca-composer-note');
     expect(note?.classList.contains('is-error')).toBe(false);
@@ -183,7 +183,7 @@ describe('Reply approval box on another device', () => {
   it('highlights permission escalation on a held wake and switches to Deliver once the session is live', async () => {
     const wakePending: Pending = {
       id: 'wake-2',
-      label: 'From “Northwind Project”',
+      label: 'Resume & send from “Northwind Project” · skips permission prompts',
       input: 'Rebuild against `a9f4de8c5`.',
       cannot: null,
       message: true,
