@@ -106,6 +106,10 @@ pub fn ask(s: &Session, now: i64) -> Option<(Kind, String)> {
 /// `ask`, for a turn that ended however long ago unless `recent`: the moment an answer to it
 /// was kept under, to find one that outlasts the time it's asked within (`Store::put_off`).
 fn moment(s: &Session, now: i64, recent: bool) -> Option<(Kind, String)> {
+    moment_with(s, now, recent, TURN_QUESTIONS)
+}
+
+fn moment_with(s: &Session, now: i64, recent: bool, turn_questions: &str) -> Option<(Kind, String)> {
     if s.archived || s.visitor.is_some() {
         return None;
     }
@@ -150,7 +154,7 @@ fn moment(s: &Session, now: i64, recent: bool) -> Option<(Kind, String)> {
         // And running background agents go in the state too, so the read reflects whether any are
         // still running.
         day = reply_day(s, &Local).to_string();
-        let mut basis = vec![s.reply_tail.as_deref().filter(|t| !t.trim().is_empty())?, s.last_prompt.as_deref().unwrap_or(""), TURN_QUESTIONS, day.as_str()];
+        let mut basis = vec![s.reply_tail.as_deref().filter(|t| !t.trim().is_empty())?, s.last_prompt.as_deref().unwrap_or(""), turn_questions, day.as_str()];
         if !agents.is_empty() {
             basis.push(agents.as_str());
         }
@@ -211,8 +215,11 @@ pub fn asking(ending: &str) -> bool {
 /// What a turn is asked, by name, in its signature: a change to the questions makes each recent
 /// turn a moment to ask about again, so what the board shows follows the new questions.
 const TURN_QUESTIONS: &str = "endings with waiting and background agents, the likeliest kept; the day it waits for; auto-snooze duration";
+/// Earlier `TURN_QUESTIONS` strings that already asked `waits_until`, so `Store::put_off` keeps
+/// the deferred date for turns too old to re-ask after an upgrade.
+const PRIOR_TURN_QUESTIONS: &[&str] = &["endings with waiting, the likeliest kept; the day it waits for; auto-snooze duration"];
 /// What a background command is asked, in its signature: a change makes live ones asked again.
-const BACKGROUND_QUESTIONS: &str = "background kind, reply ending, finished, and auto-snooze duration";
+const BACKGROUND_QUESTIONS: &str = "background kind, reply ending with background agents, finished, and auto-snooze duration";
 const QUIET_QUESTIONS: &str = "waits for input and auto-snooze duration";
 const APPROVAL_QUESTIONS: &str = "risk and auto-snooze duration";
 
@@ -734,8 +741,10 @@ impl Store {
     /// its work not to pass for done. The rest of that read (how it ended, how far it got) stays
     /// out, as it did.
     pub fn put_off(&self, s: &Session, now: i64) -> Option<i64> {
-        let (kind, signature) = moment(s, now, false)?;
-        self.for_session(&s.key, &signature).filter(|_| kind == Kind::Turn).and_then(put_off_to)
+        std::iter::once(TURN_QUESTIONS).chain(PRIOR_TURN_QUESTIONS.iter().copied()).find_map(|q| {
+            let (kind, signature) = moment_with(s, now, false, q)?;
+            self.for_session(&s.key, &signature).filter(|_| kind == Kind::Turn).and_then(put_off_to)
+        })
     }
 
     /// Whether to ask now: not answered for this moment, and not failed a moment ago.
@@ -1174,6 +1183,13 @@ mod tests {
         assert_eq!(store.put_off(&s, later), None);
         // An archived session, or a helper, has no turn of yours to keep a read of.
         assert_eq!(store.put_off(&Session { archived: true, ..session(Status::Unread) }, later), None);
+        // A deferred date saved under an earlier `TURN_QUESTIONS` string survives an upgrade
+        // once the turn is past `RECENT_MS`, while a new reply still drops it.
+        let prev_sig = moment_with(&s, NOW, false, PRIOR_TURN_QUESTIONS[0]).unwrap().1;
+        assert_ne!(prev_sig, ask(&s, NOW).unwrap().1);
+        store.answered(s.key.clone(), prev_sig, SessionInsight { landing: Some("pushed".into()), waits_until: Some(monday), ..Default::default() }, NOW);
+        assert_eq!(store.put_off(&s, later), Some(monday));
+        assert_eq!(store.put_off(&next, later), None);
     }
 
     #[test]
