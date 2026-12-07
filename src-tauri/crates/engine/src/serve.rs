@@ -1257,7 +1257,7 @@ impl automate::Automation for VoiceAutomation {
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         use crate::bots::voice;
         let support = crate::config::support_dir();
-        let jobs = lock_automation(&self.0, self.name())?.due(board, |bot, key| voice::known(&voice::read_in(&support, bot), key), |bot| voice::last_session(&voice::read_in(&support, bot)));
+        let jobs = lock_automation(&self.0, self.name())?.due(board, |bot, key, n| voice::known(&voice::read_in(&support, bot), key, n), |bot| voice::last_session(&voice::read_in(&support, bot)));
         if !jobs.is_empty() {
             let (engine, state) = (engine.clone(), self.0.clone());
             automate::spawn_worker("codealong-bot-voice", move || voice::run(&engine, &state, jobs));
