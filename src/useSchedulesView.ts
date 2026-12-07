@@ -120,7 +120,13 @@ export function useSchedulesView(input: SchedulesViewInput) {
     if (h.link) scheduleDone(openHarnessLink(h.harness, h.link));
     else if (p) open(p.lane, p.session.openTarget);
   };
-  const pauseSchedule = (x: ScheduleItem, paused: boolean) => scheduleDone(scheduleOp({ op: 'pause', id: x.id, paused }));
+  // Paused or resumed, a schedule moves to another of the list's sections (schedules.ts
+  // `scheduleSections`): the one the panel shows as the first listed, none picked yet, is picked,
+  // so the panel and its switch stay on it rather than going on to the next first one.
+  const pauseSchedule = (x: ScheduleItem, paused: boolean) => {
+    if (scheduleId == null && selectedSchedule?.id === x.id) setScheduleId(x.id);
+    scheduleDone(scheduleOp({ op: 'pause', id: x.id, paused }));
+  };
   const newSchedule = () => setScheduleEdit(blankSchedule(newScheduleFolder(board?.lanes ?? [], current, selectedLane, board?.pinnedWorktrees ?? [])));
   const scheduleMenu = (x: ScheduleItem, at?: { x: number; y: number }) =>
     void showContextMenu(

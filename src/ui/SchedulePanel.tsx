@@ -81,7 +81,7 @@ function OnSwitch({ paused, problem, onPause }: { paused: boolean; problem: bool
       role="switch"
       aria-checked={!paused}
       className={cx('ca-schedinsp-switch', problem && !paused && 'is-problem')}
-      title={paused ? 'Turn it on: it runs again from its next time' : 'Turn it off: nothing runs it until you turn it back on'}
+      title={paused ? 'Turn it on: it runs again from its next time' : 'Turn it off: its times don’t run it until you turn it back on'}
       onClick={() => onPause(!paused)}
     >
       <span>{paused ? 'Paused' : problem ? 'Can’t run' : 'Active'}</span>

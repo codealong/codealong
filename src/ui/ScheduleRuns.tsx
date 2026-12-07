@@ -51,7 +51,7 @@ function RunMore({ r, why, late }: { r: Run; why: string | null; late: boolean }
   return (
     <div className="ca-schedlog-detail">
       {r.said && <p className="ca-schedlog-said">{r.said}</p>}
-      {why && <p className="ca-schedlog-cause">Because: {why}</p>}
+      {why && <p className="ca-schedlog-cause">{/^its /.test(why) ? `For ${why}` : `Because: ${why}`}</p>}
       {r.pending && <p className="ca-schedlog-cause">Its session hasn’t shown yet.</p>}
       <p className="ca-schedlog-cause">
         {absolute(r.at)}

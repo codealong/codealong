@@ -136,8 +136,8 @@ describe('schedules', () => {
   it('says why a run ran only where that says more than its time', () => {
     expect(runReason('9:00')).toEqual({ why: null, line: null, late: false });
     expect(runReason('21:30, late')).toEqual({ why: null, line: null, late: true });
-    // Sent once its session's turn ended.
-    expect(runReason('its 9:00 run')).toEqual({ why: null, line: null, late: false });
+    // Sent once its session's turn ended, later than its time: its line leaves it, opened it says it.
+    expect(runReason('its 9:00 run')).toEqual({ why: 'its 9:00 run', line: null, late: false });
     expect(runReason('Run now')).toEqual({ why: 'Run now', line: 'Run now', late: false });
     // A watch's find, on its line without what every run of a watch starts with.
     expect(runReason('Its watch found: DEPLOY rolled out 21:55')).toEqual({ why: 'Its watch found: DEPLOY rolled out 21:55', line: 'DEPLOY rolled out 21:55', late: false });
