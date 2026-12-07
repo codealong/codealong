@@ -6470,7 +6470,9 @@ starts sessions, a routing group's members, or on Auto the members of the group 
 names, else any account's), the account, model and effort they start on, the
 microphone, and Send; a pick there is saved to the bot, as its settings would save it, since each of
 its sessions starts from them. An account picked there that can't start sessions where they run runs
-them out of sight. Its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
+them out of sight. A bot that starts on a routing group or Auto goes on to another of its accounts
+with each new session: the next session leaves out the account the last one ran on, where another
+member has room to start it. Its row's menu and its header's … have Wake now, Pause its schedules and Edit bot…. A bot's session's menu, right-click or its header's …, has
 Start afresh and Edit bot… at its top. In Schedules, one that wakes a bot says so (Wakes the
 bot "…"), and its panel names the bot, a click from its session, and what happens while the bot is busy
 or has no session; while the bot's schedules are paused, each of its runs is skipped, its runs saying
