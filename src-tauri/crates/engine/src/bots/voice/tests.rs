@@ -398,4 +398,8 @@ fn a_dash_says_nothing_in_a_bots_conversation() {
     let items = vec![item(1_000, "codealong", tick), item(2_000, "tool", "Bash · `codealong changes`"), item(3_000, "result", ""), item(4_000, "agent", "—")];
     let got = closing(&items, &[], &[], "k", 1, false);
     assert_eq!((got.len(), got[0].kind, got[0].text.as_str()), (1, Kind::Turn, ""), "{got:?}");
+    // What it answered you is its reply, a dash too.
+    let asked = vec![item(1_000, "you", "Anything new?"), item(2_000, "agent", "--")];
+    let got = closing(&asked, &[(900, "Anything new?".into())], &[], "k", 1, false);
+    assert_eq!((got[0].kind, got[0].text.as_str()), (Kind::Reply, "--"));
 }
