@@ -1251,7 +1251,8 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
             }
         }
         check_exact()?;
-        return crate::acp::send_as(&account, session_key, &expanded, Some(Path::new(&lane.path)), crate::acp::QueueAuthor::from_sender(sender)).map_err(fill_title);
+        let folder = crate::worktree::ready_to_wake(cfg, session, Path::new(&lane.path));
+        return crate::acp::send_as(&account, session_key, &expanded, Some(Path::new(&lane.path)), crate::acp::QueueAuthor::from_sender(sender)).map(|sent| Sent { message: crate::worktree::said_after(&sent.message, folder), ..sent }).map_err(fill_title);
     }
     // One that isn't running goes on when it's sent something, whichever way it goes (a resume,
     // OpenCode's service, the Codex app), which nothing does on an account turned off; one at

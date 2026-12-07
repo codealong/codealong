@@ -13,6 +13,9 @@
 //! Every worktree Codealong creates is remembered in `made-worktrees.json` so sessions running in
 //! it carry `Session::own_worktree` (`attach_own`) and Mark as done cleans it up via
 //! `cleanup::after_end` when nothing in it would be lost.
+//!
+//! A session whose worktree was removed once its work was done is given it again, where it was
+//! and from its branch, as it goes on (`goes_on_in`).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -218,6 +221,103 @@ pub fn rollback(created: &Created) {
     let _ = procs::run("git", &["-C", &main, "worktree", "remove", &path], None, GIT_WAIT);
     if let Some(branch) = &created.branch {
         let _ = procs::run("git", &["-C", &main, "branch", "-d", branch], None, CHECK_WAIT);
+    }
+}
+
+// ── A session whose worktree is gone ────────────────────────────────────────────────────────
+
+/// The folder a session goes on in (a resume, a message that wakes it, a fork, a move), and what
+/// to tell whoever asked when that isn't its own folder as it was.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GoesOn {
+    pub cwd: PathBuf,
+    pub said: Option<String>,
+}
+
+/// Where `s` goes on: its own folder while it's there. Where it's gone, its worktree removed once
+/// its work was done (Mark as done, Clean up worktree…, its own agent), the worktree is made again
+/// where it was, from the branch the session worked on, so the session comes back whole. That
+/// takes a worktree whose folder says which it was, under the lane's `.claude/worktrees/` (Claude
+/// Code's) or `.codealong/worktrees/` (Codealong's), `lane` being the repo's main checkout it's
+/// listed in once its own is gone. A repo that makes its worktrees with a `WorktreeCreate` hook
+/// isn't given one by git alone, which would leave out what its hook sets up. Otherwise it goes on
+/// in `lane`, as it did before this, and says so.
+pub fn goes_on_in(cfg: &Config, s: &Session, lane: &Path) -> GoesOn {
+    let cwd = Path::new(&s.cwd);
+    if s.cwd.is_empty() || cwd.is_dir() {
+        let cwd = if s.cwd.is_empty() { lane } else { cwd };
+        return GoesOn { cwd: cwd.to_path_buf(), said: None };
+    }
+    let root = gone_root(cwd, lane);
+    // Only a folder inside the worktree is gone: it goes on in the worktree.
+    if let Some(root) = root.as_ref().filter(|r| r.is_dir()) {
+        return GoesOn { cwd: root.clone(), said: None };
+    }
+    let branch = s.branch.as_deref().or(s.folder_branch.as_deref());
+    let made = match (root, branch) {
+        (Some(root), Some(branch)) => make_again(cfg, lane, &root, branch).map(|()| (root, branch)),
+        (Some(_), None) => Err(Some("which branch it was on isn't known".to_string())),
+        (None, _) => Err(None),
+    };
+    match made {
+        Ok((root, branch)) => GoesOn {
+            cwd: if cwd.is_dir() { cwd.to_path_buf() } else { root.clone() },
+            said: Some(format!("Its worktree, {}, was gone, so Codealong made it again from {branch}, without what git doesn't track (installed dependencies, env files).", file_name(&root))),
+        },
+        Err(why) => GoesOn {
+            cwd: lane.to_path_buf(),
+            said: Some(format!("Its folder, {}, is gone{}, so it goes on in {}.", tilde(cwd), why.map(|w| format!(" ({w})")).unwrap_or_default(), tilde(lane))),
+        },
+    }
+}
+
+/// `goes_on_in` for a session Codealong runs, before a message wakes it: its agent loads it in its
+/// own folder, made again where it was gone, or else in its lane's (acp.rs `resume_cwd`). What to
+/// say of it. One that's running is where it is.
+pub fn ready_to_wake(cfg: &Config, s: &Session, lane: &Path) -> Option<String> {
+    (!s.live).then(|| goes_on_in(cfg, s, lane).said).flatten()
+}
+
+/// `message`, then what became of the folder a session goes on in (`GoesOn::said`).
+pub fn said_after(message: &str, said: Option<String>) -> String {
+    said.map_or_else(|| message.to_string(), |said| format!("{message} {said}"))
+}
+
+/// The worktree `cwd` was in, where its folder says which: `<main>/.claude/worktrees/<name>` or
+/// `<main>/.codealong/worktrees/<name>`, or a folder inside one.
+fn gone_root(cwd: &Path, main: &Path) -> Option<PathBuf> {
+    use std::path::Component::Normal;
+    let mut parts = cwd.strip_prefix(main).ok()?.components();
+    let (Some(Normal(by)), Some(Normal(worktrees)), Some(Normal(name))) = (parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    (matches!(by.to_str(), Some(".claude" | ".codealong")) && worktrees == "worktrees").then(|| main.join(by).join(worktrees).join(name))
+}
+
+/// Makes the worktree at `root` again in `main`'s repo, on `branch`: git takes a branch that only
+/// one remote has too, and makes it track that. Why not, when it can't.
+fn make_again(cfg: &Config, main: &Path, root: &Path, branch: &str) -> std::result::Result<(), Option<String>> {
+    if branch == "HEAD" || branch.starts_with('-') {
+        return Err(Some("it wasn't on a branch".into()));
+    }
+    if has_create_hook(cfg, main) {
+        return Err(Some("the repo makes its worktrees with a WorktreeCreate hook".into()));
+    }
+    if root.starts_with(main.join(".codealong")) {
+        ensure_excluded(main).map_err(|e| Some(e.to_string()))?;
+    }
+    if let Some(parent) = root.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| Some(format!("couldn't make {}: {e}", tilde(parent))))?;
+    }
+    let main_s = main.to_string_lossy();
+    // Git may still list it, its folder gone, which would stand in its way. One left locked stays
+    // listed, and git says so below.
+    let _ = procs::run("git", &["-C", &main_s, "worktree", "prune"], None, CHECK_WAIT);
+    match procs::run("git", &["-C", &main_s, "worktree", "add", &root.to_string_lossy(), branch], None, GIT_WAIT) {
+        Ok(_) => Ok(()),
+        // Another request for the same session made it first.
+        Err(_) if root.is_dir() => Ok(()),
+        Err(e) => Err(Some(format!("git couldn't make it again: {}", last_line(&e.to_string()).trim_start_matches("fatal: ")))),
     }
 }
 
@@ -606,5 +706,95 @@ mod tests {
         assert!(!created.path.exists());
         // Refusing main checkout protects the repo.
         assert!(force_remove(&main, &main, None).is_err());
+    }
+
+    fn in_folder(cwd: &Path, branch: Option<&str>) -> Session {
+        Session { cwd: cwd.to_string_lossy().into_owned(), branch: branch.map(Into::into), ..session("claude:a:1") }
+    }
+
+    #[test]
+    fn a_session_whose_worktree_is_gone_goes_on_in_it_made_again_from_its_branch() {
+        let main = init_repo("wt-gone-again");
+        let cfg = Config::default();
+        let root = main.join(".claude/worktrees/brave-otter");
+        git(&main, &["worktree", "add", "-b", "worktree-brave-otter", &root.to_string_lossy()]);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "pub fn work() {}\n").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-m", "work"]);
+        git(&main, &["worktree", "remove", &root.to_string_lossy()]);
+        let s = in_folder(&root.join("src"), Some("worktree-brave-otter"));
+
+        let goes = goes_on_in(&cfg, &s, &main);
+        assert_eq!(goes.cwd, root.join("src"));
+        assert!(root.join("src/lib.rs").is_file(), "its work is back");
+        assert_eq!(git(&root, &["branch", "--show-current"]).trim(), "worktree-brave-otter");
+        assert!(goes.said.as_deref().is_some_and(|w| w.starts_with("Its worktree, brave-otter, was gone, so Codealong made it again from worktree-brave-otter")), "{goes:?}");
+        // There now, so there's nothing to say.
+        assert_eq!(goes_on_in(&cfg, &s, &main), GoesOn { cwd: root.join("src"), said: None });
+        // A folder inside it that git doesn't keep is gone: it goes on in the worktree.
+        let build = in_folder(&root.join("target/debug"), Some("worktree-brave-otter"));
+        assert_eq!(goes_on_in(&cfg, &build, &main), GoesOn { cwd: root.clone(), said: None });
+    }
+
+    #[test]
+    fn a_worktree_made_again_takes_a_branch_only_its_remote_has() {
+        let main = init_repo("wt-gone-remote");
+        let remote = crate::fixtures::scratch("wt-gone-remote-origin");
+        git(&remote, &["init", "--bare", "-b", "main"]);
+        git(&main, &["remote", "add", "origin", &remote.to_string_lossy()]);
+        let root = main.join(".codealong/worktrees/calm-otter");
+        git(&main, &["worktree", "add", "-b", "worktree-calm-otter", &root.to_string_lossy()]);
+        std::fs::write(root.join("pushed.txt"), "on the remote\n").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-m", "pushed"]);
+        git(&root, &["push", "-q", "origin", "worktree-calm-otter"]);
+        git(&main, &["worktree", "remove", &root.to_string_lossy()]);
+        git(&main, &["branch", "-D", "worktree-calm-otter"]);
+
+        let goes = goes_on_in(&Config::default(), &in_folder(&root, Some("worktree-calm-otter")), &main);
+        assert_eq!(goes.cwd, root);
+        assert!(root.join("pushed.txt").is_file());
+        assert_eq!(git(&root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).trim(), "origin/worktree-calm-otter");
+    }
+
+    #[test]
+    fn a_session_whose_worktree_cant_be_made_again_goes_on_in_its_lane_and_says_why() {
+        let main = init_repo("wt-gone-lane");
+        let cfg = Config::default();
+        let goes = |cwd: &Path, branch: Option<&str>| goes_on_in(&cfg, &in_folder(cwd, branch), &main);
+        let said = |cwd: &Path, branch: Option<&str>| {
+            let goes = goes(cwd, branch);
+            assert_eq!(goes.cwd, *main, "{cwd:?}");
+            goes.said.unwrap_or_default()
+        };
+
+        // Its branch went with it.
+        let root = main.join(".claude/worktrees/quiet-heron");
+        let gone = said(&root, Some("worktree-quiet-heron"));
+        assert!(gone.starts_with(&format!("Its folder, {}, is gone (git couldn't make it again: ", tilde(&root))), "{gone}");
+        assert!(gone.ends_with(&format!(", so it goes on in {}.", tilde(&main))), "{gone}");
+        assert!(!root.exists());
+        // Its branch is the main checkout's.
+        assert!(said(&main.join(".claude/worktrees/x"), Some("main")).contains("git couldn't make it again"));
+        assert!(said(&main.join(".claude/worktrees/y"), Some("HEAD")).contains("(it wasn't on a branch)"));
+        assert!(said(&main.join(".claude/worktrees/z"), None).contains("(which branch it was on isn't known)"));
+        // A folder that doesn't say which worktree it was in, such as a sibling of the checkout.
+        let sibling = main.with_file_name("wt-gone-lane-sibling");
+        assert_eq!(said(&sibling, Some("main")), format!("Its folder, {}, is gone, so it goes on in {}.", tilde(&sibling), tilde(&main)));
+        // Its own folder, or none, as it is.
+        assert_eq!(goes(&main, None), GoesOn { cwd: main.to_path_buf(), said: None });
+        assert_eq!(goes(Path::new(""), None), GoesOn { cwd: main.to_path_buf(), said: None });
+    }
+
+    #[test]
+    fn gone_root_names_the_worktree_a_folder_was_in() {
+        let main = Path::new("/r/app");
+        assert_eq!(gone_root(Path::new("/r/app/.claude/worktrees/brave-otter"), main), Some(PathBuf::from("/r/app/.claude/worktrees/brave-otter")));
+        assert_eq!(gone_root(Path::new("/r/app/.codealong/worktrees/calm-otter/src/ui"), main), Some(PathBuf::from("/r/app/.codealong/worktrees/calm-otter")));
+        assert_eq!(gone_root(Path::new("/r/app/.claude/worktrees"), main), None);
+        assert_eq!(gone_root(Path::new("/r/app/src/worktrees/x"), main), None);
+        assert_eq!(gone_root(Path::new("/r/app/.claude/worktrees/../../etc"), main), None);
+        assert_eq!(gone_root(Path::new("/r/app-topic"), main), None);
     }
 }

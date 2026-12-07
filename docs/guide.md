@@ -258,6 +258,16 @@ out of the archive; the windows that float (the bar, the notch, the waiting wind
 didn't go as asked, such as a terminal left open, since the session leaving their list says the
 rest.
 
+A session whose worktree is gone (removed once its work was done, by Mark as done, Clean up
+worktree… or its own agent) comes back whole when you resume it, send it a message, fork it or
+move it: its worktree is made again where it was, from the branch it worked on (one only its
+remote still has too), without what git doesn't track, such as installed dependencies and env
+files; the toast of a resume, a message or a fork says so. That takes a worktree in the repo's
+`.claude/worktrees/` (Claude Code's) or `.codealong/worktrees/` (Codealong's). Where it can't be
+made again (its branch is gone or checked out in another worktree, the repo makes its worktrees
+with a `WorktreeCreate` hook, or it was somewhere else) the session goes on in its repo's main
+checkout, and that toast says so instead, and why.
+
 #### Picking several
 
 ⌘-click (or ⇧-click, ⇧↑ ⇧↓ from the list, ⌘A for all) picks several sessions: the panel lists them

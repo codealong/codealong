@@ -968,7 +968,8 @@ fn session_home<'a>(board: &'a Board, cfg: &'a Config, key: &str) -> Result<(&'a
     let own = |l: &&Lane| l.sessions.iter().any(|x| x.key == key && x.visitor.is_none());
     let holds = |l: &&Lane| l.sessions.iter().any(|x| x.key == key);
     let lane = board.lanes.iter().find(own).or_else(|| board.lanes.iter().find(holds)).ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
-    let cwd = if Path::new(&s.cwd).is_dir() { PathBuf::from(&s.cwd) } else { PathBuf::from(&lane.path) };
+    // Its worktree is made again where it's gone (`worktree::goes_on_in`), for the copy to go on in.
+    let cwd = crate::worktree::goes_on_in(cfg, s, Path::new(&lane.path)).cwd;
     if !cwd.is_dir() {
         bail!("{} isn't there any more.", tilde(&cwd));
     }
