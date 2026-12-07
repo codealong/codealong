@@ -115,11 +115,9 @@ function pairActions(action: ReactNode, onMove: (() => void) | undefined, movePr
 }
 
 function liftedLimitNote(limit: NonNullable<Session['limit']>, now: number, hasCarryOn: boolean): string {
-  if (limit.continues) {
-    const carryAt = limit.resetsAt! + LIMIT_CARRY_ON_GRACE_MS;
-    return carryAt > now
-      ? `It has lifted: Codealong carries it on ${resetsPhrase(carryAt, now)}.`
-      : 'It has lifted: Codealong carries it on shortly.';
+  const carryAt = limit.resetsAt! + LIMIT_CARRY_ON_GRACE_MS;
+  if (limit.continues && carryAt > now) {
+    return `It has lifted: Codealong carries it on ${resetsPhrase(carryAt, now)}.`;
   }
   return hasCarryOn
     ? 'It has lifted: Carry on sends it a message to pick up where it left off.'
@@ -137,7 +135,7 @@ function limitBlockerNote(limit: NonNullable<Session['limit']>, now: number, has
 function LimitBlocker({ session: s, now, actions, onMove }: { session: Session; now: number; actions?: SessionActions; onMove?: () => void }) {
   const limit = s.limit!;
   const lifted = limit.resetsAt != null && limit.resetsAt <= now;
-  const carryingOn = lifted && !!limit.continues;
+  const inGrace = lifted && !!limit.continues && limit.resetsAt! + LIMIT_CARRY_ON_GRACE_MS > now;
   const liftsAt = suggestedSnooze(s, now);
   const snoozeTillLifted = liftsAt && liftsAt.why !== 'reply' ? suggestedIn(actions?.snooze) : null;
   const moveOn = lifted ? undefined : actions?.moveOn;
@@ -145,20 +143,20 @@ function LimitBlocker({ session: s, now, actions, onMove }: { session: Session; 
   const carryOn = lifted ? actions?.carryOnLimit : undefined;
   const carryBtn = carryOn && (
     <Button
-      variant={carryingOn ? 'secondary' : 'primary'}
+      variant={inGrace ? 'secondary' : 'primary'}
       size="sm"
       title="It’s sent a message saying the usage limit has lifted, to carry on where it left off"
       onClick={() => carryOn.run()}
     >
-      {carryOn.label}
+      {inGrace ? carryOn.label : 'Carry on'}
     </Button>
   );
   const activeActions = !!(snoozeTillLifted && liftsAt) || hasMoveOn || !!onMove;
   return (
     <BlockerCard
-      warn={carryingOn}
-      icon={carryingOn ? 'refresh' : 'gauge'}
-      spin={carryingOn}
+      warn={inGrace}
+      icon={inGrace ? 'refresh' : 'gauge'}
+      spin={inGrace}
       title={limitPhrase(limit, now)}
       note={limitBlockerNote(limit, now, hasMoveOn, !!onMove, !!carryOn)}
       tooltip={limitWords(s.account, limit, now, hasMoveOn, true)}

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
+import reconnectRs from '../../src-tauri/crates/engine/src/reconnect.rs?raw';
 import { createRoot } from 'react-dom/client';
 import { act } from '../testing/dom';
 import * as fx from '../testing/fixtures';
@@ -259,14 +260,19 @@ describe('SessionBlocker', () => {
     act(() => waitBtns[1].click());
     expect(carryNow).toHaveBeenCalledTimes(1);
 
-    // Auto-continuing past the 3m grace window: says shortly and keeps Carry on now available.
+    // Grace expires at the engine's exact reconnect::LIFTED_GRACE_MS deadline: spinner stops,
+    // card switches out of amber warning, and Carry on becomes primary with a neutral note.
+    const graceMatch = /pub\(crate\) const LIFTED_GRACE_MS: i64 = ([\d_\s*]+);/.exec(reconnectRs);
+    expect(graceMatch).not.toBeNull();
+    const rustGraceMs = graceMatch![1].split('*').reduce((n, part) => n * Number(part.trim().replaceAll('_', '')), 1);
+
     act(() =>
       root.render(
         <SessionBlocker
           session={fx.session({
             account: 'claude-work',
             status: 'error',
-            limit: { meter: 'week', resetsAt: fx.NOW - 240_000, at: fx.NOW - 1_200_000, moveTo: null, continues: true },
+            limit: { meter: 'week', resetsAt: fx.NOW - rustGraceMs + 1, at: fx.NOW - 1_200_000, moveTo: null, continues: true },
           })}
           now={fx.NOW}
           actions={{
@@ -277,7 +283,34 @@ describe('SessionBlocker', () => {
         />,
       ),
     );
-    expect(el.querySelector('.ca-blocker.is-warn .ca-blocker-note')?.textContent).toBe('It has lifted: Codealong carries it on shortly.');
+    expect(el.querySelector('.ca-blocker.is-warn .ca-blocker-spin')).not.toBeNull();
+    expect(actionButtons(el).map((b) => b.textContent)).toEqual(['Carry on now']);
+
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={fx.session({
+            account: 'claude-work',
+            status: 'error',
+            limit: { meter: 'week', resetsAt: fx.NOW - rustGraceMs, at: fx.NOW - 1_200_000, moveTo: null, continues: true },
+          })}
+          now={fx.NOW}
+          onMove={move}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            carryOnLimit: { label: 'Carry on now', run: carryNow },
+          }}
+        />,
+      ),
+    );
+    const expired = el.querySelector('.ca-blocker')!;
+    expect(expired.classList.contains('is-warn')).toBe(false);
+    expect(expired.querySelector('.ca-blocker-spin')).toBeNull();
+    expect(expired.querySelector('.ca-blocker-note')?.textContent).toBe('It has lifted: Carry on sends it a message to pick up where it left off.');
+    const expiredBtns = actionButtons(expired);
+    expect(expiredBtns.map((b) => b.textContent)).toEqual(['Move…', 'Carry on']);
+    expect(expiredBtns[1].classList.contains('ca-btn--primary')).toBe(true);
 
     // Manual (continues: false) with Carry on: red card, primary Carry on last.
     act(() =>
