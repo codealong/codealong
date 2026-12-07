@@ -8,8 +8,8 @@
 
 import type { ReactNode } from 'react';
 import { accountLimitPhrase, accountLimitSnoozeable, accountLimitSnoozeTitle, accountLimitWords, type AccountLimit } from '../accountLimit';
-import { agoPhrase, duration } from '../format';
-import { apiErrorWords, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, limitPhrase, limitWords, signedOutWords } from '../lanes';
+import { agoPhrase, duration, resetsPhrase } from '../format';
+import { apiErrorWords, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, signedOutWords } from '../lanes';
 import { chordSigns, type SessionActions } from '../menus';
 import { AUTO_SNOOZE_CHORD, limitSnoozeTitle, suggestedIn, suggestedSnooze } from '../snooze';
 import type { Session } from '../types';
@@ -114,10 +114,20 @@ function pairActions(action: ReactNode, onMove: (() => void) | undefined, movePr
   );
 }
 
-function limitBlockerNote(limit: NonNullable<Session['limit']>, now: number, hasMoveOn: boolean, hasMove: boolean): string {
-  if (limit.resetsAt != null && limit.resetsAt <= now) {
-    return limit.continues ? 'It has lifted since: Codealong tells it to carry on.' : 'It has lifted since: send it something to go on.';
+function liftedLimitNote(limit: NonNullable<Session['limit']>, now: number, hasCarryOn: boolean): string {
+  if (limit.continues) {
+    const carryAt = limit.resetsAt! + LIMIT_CARRY_ON_GRACE_MS;
+    return carryAt > now
+      ? `It has lifted: Codealong carries it on ${resetsPhrase(carryAt, now)}.`
+      : 'It has lifted: Codealong carries it on shortly.';
   }
+  return hasCarryOn
+    ? 'It has lifted: Carry on sends it a message to pick up where it left off.'
+    : 'It has lifted since: send it something to go on.';
+}
+
+function limitBlockerNote(limit: NonNullable<Session['limit']>, now: number, hasMoveOn: boolean, hasMove: boolean, hasCarryOn: boolean): string {
+  if (limit.resetsAt != null && limit.resetsAt <= now) return liftedLimitNote(limit, now, hasCarryOn);
   if (hasMoveOn && limit.moveTo) return `${limit.moveTo} has room: it goes on there now, where it stopped.`;
   if (limit.spendCapped) return hasMove ? 'Out of extra usage: add credits, or move to another account.' : 'Out of extra usage: add credits or wait for the limit to lift.';
   if (limit.continues) return hasMove ? 'Codealong carries it on when it lifts, or move now.' : 'Codealong tells it to carry on once it lifts.';
@@ -126,27 +136,45 @@ function limitBlockerNote(limit: NonNullable<Session['limit']>, now: number, has
 
 function LimitBlocker({ session: s, now, actions, onMove }: { session: Session; now: number; actions?: SessionActions; onMove?: () => void }) {
   const limit = s.limit!;
+  const lifted = limit.resetsAt != null && limit.resetsAt <= now;
+  const carryingOn = lifted && !!limit.continues;
   const liftsAt = suggestedSnooze(s, now);
   const snoozeTillLifted = liftsAt && liftsAt.why !== 'reply' ? suggestedIn(actions?.snooze) : null;
-  const hasMoveOn = !!actions?.moveOn;
-  const hasActions = !!(snoozeTillLifted && liftsAt) || hasMoveOn || !!onMove;
+  const moveOn = lifted ? undefined : actions?.moveOn;
+  const hasMoveOn = !!moveOn;
+  const carryOn = lifted ? actions?.carryOnLimit : undefined;
+  const carryBtn = carryOn && (
+    <Button
+      variant={carryingOn ? 'secondary' : 'primary'}
+      size="sm"
+      title="It’s sent a message saying the usage limit has lifted, to carry on where it left off"
+      onClick={() => carryOn.run()}
+    >
+      {carryOn.label}
+    </Button>
+  );
+  const activeActions = !!(snoozeTillLifted && liftsAt) || hasMoveOn || !!onMove;
   return (
     <BlockerCard
-      icon="gauge"
+      warn={carryingOn}
+      icon={carryingOn ? 'refresh' : 'gauge'}
+      spin={carryingOn}
       title={limitPhrase(limit, now)}
-      note={limitBlockerNote(limit, now, hasMoveOn, !!onMove)}
+      note={limitBlockerNote(limit, now, hasMoveOn, !!onMove, !!carryOn)}
       tooltip={limitWords(s.account, limit, now, hasMoveOn, true)}
       actions={
-        hasActions ? (
+        lifted ? (
+          pairActions(carryBtn, onMove, false)
+        ) : activeActions ? (
           <>
             {snoozeTillLifted && liftsAt && (
               <Button size="sm" title={`${limitSnoozeTitle(liftsAt, limit, now)} (${chordSigns(AUTO_SNOOZE_CHORD)})`} onClick={() => snoozeTillLifted.run()}>
                 {liftsAt.why === 'room' ? 'Snooze until it has room' : 'Snooze until it lifts'}
               </Button>
             )}
-            {actions?.moveOn ? (
-              <Button variant="primary" size="sm" title="Its conversation goes on under that account, told to carry on where it stopped; this one is closed and archived" onClick={() => actions.moveOn?.run()}>
-                {actions.moveOn.label}
+            {moveOn ? (
+              <Button variant="primary" size="sm" title="Its conversation goes on under that account, told to carry on where it stopped; this one is closed and archived" onClick={() => moveOn.run()}>
+                {moveOn.label}
               </Button>
             ) : (
               onMove && <MoveButton onMove={onMove} />

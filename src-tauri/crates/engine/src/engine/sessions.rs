@@ -396,8 +396,9 @@ impl Engine {
 
     /// Sessions a usage limit stopped, each with the account it could move to and go on
     /// (`start::limit_moves`), and whether Codealong tells it to carry on once the limit lifts
-    /// (reconnect.rs): when config.toml says to, it's still open where it stopped
-    /// (`reconnect::open_where_it_stopped`), and its harness said when it lifts.
+    /// (reconnect.rs): when config.toml says to, it's still open where it stopped and not archived
+    /// (`reconnect::open_where_it_stopped`), its harness said when it lifts, and the lift isn't
+    /// older than `reconnect::MAX_AGE_MS` past `reconnect::LIFTED_GRACE_MS`.
     fn with_limits(&self, mut sessions: Vec<Session>, usage: &[Usage], now: i64) -> Vec<Session> {
         if sessions.iter().any(|s| s.limit.is_some()) {
             // Out of a boundary group only where the sign-in it would go to qualifies too.
@@ -412,9 +413,10 @@ impl Engine {
         }
         let on = self.cfg.limits.continue_when_lifted;
         for s in &mut sessions {
-            let open = crate::reconnect::open_where_it_stopped(s) && !self.cfg.sessions.blocks(s);
+            let open = !s.archived && crate::reconnect::open_where_it_stopped(s) && !self.cfg.sessions.blocks(s);
             if let Some(limit) = s.limit.as_mut() {
-                limit.continues = on && open && limit.resets_at.is_some();
+                let recent = limit.resets_at.is_some_and(|r| now - (r + crate::reconnect::LIFTED_GRACE_MS) <= crate::reconnect::MAX_AGE_MS);
+                limit.continues = on && open && recent;
             }
         }
         sessions
@@ -691,6 +693,34 @@ mod tests {
         e.cfg.accounts = vec![account(false)];
         e.cfg.sessions.continue_after_sign_in = false;
         assert_eq!(continues(&e, out(NOW - 60_000)), Some(false), "the setting is off");
+    }
+
+    /// A session a usage limit stopped is carried on only where reconnect.rs will: with the
+    /// setting on, still open where it stopped and not archived, with a known lift time whose
+    /// grace window is within `reconnect::MAX_AGE_MS`.
+    #[test]
+    fn a_limit_is_carried_on_only_where_codealong_will() {
+        use super::*;
+        use crate::model::{SessionLimit, Status};
+        const NOW: i64 = 1_800_000_000_000;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let limited = |resets_at: Option<i64>| crate::model::Session {
+            status: Status::Error,
+            limit: Some(SessionLimit { meter: Some("session".into()), resets_at, at: NOW - 60_000, ..SessionLimit::default() }),
+            ..crate::fixtures::session("a")
+        };
+        let continues = |e: &Engine, s: crate::model::Session| e.with_limits(vec![s], &[], NOW).remove(0).limit.map(|l| l.continues);
+        let expired = NOW - crate::reconnect::MAX_AGE_MS - crate::reconnect::LIFTED_GRACE_MS;
+        assert_eq!(continues(&e, limited(Some(NOW + 60_000))), Some(true), "upcoming lift");
+        assert_eq!(continues(&e, limited(Some(NOW - 60_000))), Some(true), "recently lifted");
+        assert_eq!(continues(&e, limited(Some(expired))), Some(true), "at the 24h edge past grace");
+        assert_eq!(continues(&e, limited(Some(expired - 1))), Some(false), "lifted too long ago");
+        assert_eq!(continues(&e, limited(None)), Some(false), "unknown lift time");
+        assert_eq!(continues(&e, crate::model::Session { live: false, ..limited(Some(NOW - 60_000)) }), Some(false), "its terminal closed");
+        assert_eq!(continues(&e, crate::model::Session { archived: true, ..limited(Some(NOW - 60_000)) }), Some(false), "archived");
+        e.cfg.limits.continue_when_lifted = false;
+        assert_eq!(continues(&e, limited(Some(NOW - 60_000))), Some(false), "the setting is off");
     }
 
     /// What's worked out from a session is worked out from how every stage left it. A session

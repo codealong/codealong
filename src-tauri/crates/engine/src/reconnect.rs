@@ -49,7 +49,7 @@ pub(crate) const MAX_AGE_MS: i64 = 24 * 60 * 60_000;
 /// carries on by itself 30 to 90 seconds after (2.1.300's `autoContinueAtUsageLimit`, on by
 /// default where Anthropic turns it on for the account; nothing in the transcript says whether
 /// it will), and then has a turn under way and no limit, so it isn't told twice.
-const LIFTED_GRACE_MS: i64 = 3 * 60_000;
+pub(crate) const LIFTED_GRACE_MS: i64 = 3 * 60_000;
 
 /// A cut whose session last did something longer ago than this is left as it is: Codealong was
 /// gone for a while (the Mac off overnight) and what it was doing may no longer matter, or the cut

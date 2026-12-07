@@ -557,6 +557,10 @@ export function limitName(meter: string | null): string {
   return 'usage limit';
 }
 
+/** How long after a usage limit lifts Codealong waits before telling a stopped session to carry on,
+ *  mirroring `reconnect::LIFTED_GRACE_MS` (3 minutes) so Claude Code's own auto-continue goes first. */
+export const LIMIT_CARRY_ON_GRACE_MS = 3 * 60_000;
+
 /** What a usage limit that stopped a session comes to, in a sentence or two: which limit, when it
  *  lifts and who carries it on then (`SessionLimit.continues`), and where it could go on (left out
  *  where a button beside it offers the move, and where its harness can't move a session to another
@@ -565,9 +569,12 @@ export function limitWords(account: string, limit: SessionLimit, now: number, of
   const lifted = limit.resetsAt != null && limit.resetsAt <= now;
   const spent = limit.spendCapped ? ', with no extra usage to carry it' : '';
   const then = limit.continues ? ', and Codealong tells it to carry on then' : '';
+  const carryAt = lifted && limit.continues && limit.resetsAt != null ? limit.resetsAt + LIMIT_CARRY_ON_GRACE_MS : null;
   const when = lifted
     ? limit.continues
-      ? ' It has lifted since: Codealong tells it to carry on.'
+      ? carryAt != null && carryAt > now
+        ? ` It has lifted since: Codealong carries it on ${resetsPhrase(carryAt, now)}.`
+        : ' It has lifted since: Codealong tells it to carry on.'
       : ' It has lifted since: send it something to go on.'
     : limit.resetsAt != null
       ? ` It lifts ${resetsPhrase(limit.resetsAt, now)}${then}.`

@@ -220,10 +220,97 @@ describe('SessionBlocker', () => {
     el.remove();
   });
 
-  it('updates the session limit footer note once resetsAt has passed', () => {
+  it('shows a lifted limit in amber with countdown and Carry on now while Codealong waits, or red with primary Carry on when manual', () => {
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);
+    const carryNow = vi.fn();
+    const carry = vi.fn();
+    const move = vi.fn();
 
+    // Auto-continuing inside the 3m grace window: amber card, spinning icon, countdown, secondary buttons.
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={fx.session({
+            account: 'claude-work',
+            status: 'error',
+            limit: { meter: 'session', resetsAt: fx.NOW - 150_000, at: fx.NOW - 1_200_000, moveTo: 'claude2', continues: true },
+          })}
+          now={fx.NOW}
+          onMove={move}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            moveOn: { label: 'Move to claude2 and go on', run: () => {} },
+            carryOnLimit: { label: 'Carry on now', run: carryNow },
+          }}
+        />,
+      ),
+    );
+    const waiting = el.querySelector('.ca-blocker.is-warn');
+    expect(waiting).not.toBeNull();
+    expect(waiting!.querySelector('.ca-blocker-spin')).not.toBeNull();
+    expect(waiting!.querySelector('.ca-blocker-title')?.textContent).toBe('5-hour limit · lifted');
+    expect(waiting!.querySelector('.ca-blocker-note')?.textContent).toBe('It has lifted: Codealong carries it on in <1m.');
+    const waitBtns = actionButtons(waiting!);
+    // Stale moveOn is suppressed once lifted; Move… and Carry on now are both secondary.
+    expect(waitBtns.map((b) => b.textContent)).toEqual(['Move…', 'Carry on now']);
+    expect(waitBtns.every((b) => !b.classList.contains('ca-btn--primary'))).toBe(true);
+    act(() => waitBtns[1].click());
+    expect(carryNow).toHaveBeenCalledTimes(1);
+
+    // Auto-continuing past the 3m grace window: says shortly and keeps Carry on now available.
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={fx.session({
+            account: 'claude-work',
+            status: 'error',
+            limit: { meter: 'week', resetsAt: fx.NOW - 240_000, at: fx.NOW - 1_200_000, moveTo: null, continues: true },
+          })}
+          now={fx.NOW}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            carryOnLimit: { label: 'Carry on now', run: carryNow },
+          }}
+        />,
+      ),
+    );
+    expect(el.querySelector('.ca-blocker.is-warn .ca-blocker-note')?.textContent).toBe('It has lifted: Codealong carries it on shortly.');
+
+    // Manual (continues: false) with Carry on: red card, primary Carry on last.
+    act(() =>
+      root.render(
+        <SessionBlocker
+          session={fx.session({
+            account: 'claude',
+            status: 'error',
+            limit: { meter: 'week', resetsAt: fx.NOW, at: fx.NOW - 60_000, moveTo: null, continues: false },
+          })}
+          now={fx.NOW}
+          onMove={move}
+          actions={{
+            askAside: () => {},
+            copyId: { label: 'Copy ID', run: () => {} },
+            carryOnLimit: { label: 'Carry on', run: carry },
+          }}
+        />,
+      ),
+    );
+    const manual = el.querySelector('.ca-blocker');
+    expect(manual!.classList.contains('is-warn')).toBe(false);
+    expect(manual!.querySelector('.ca-blocker-spin')).toBeNull();
+    expect(manual!.querySelector('.ca-blocker-title')?.textContent).toBe('Weekly limit · lifted');
+    expect(manual!.querySelector('.ca-blocker-note')?.textContent).toBe('It has lifted: Carry on sends it a message to pick up where it left off.');
+    const manualBtns = actionButtons(manual!);
+    expect(manualBtns.map((b) => b.textContent)).toEqual(['Move…', 'Carry on']);
+    expect(manualBtns[0].classList.contains('ca-btn--primary')).toBe(false);
+    expect(manualBtns[1].classList.contains('ca-btn--primary')).toBe(true);
+    act(() => manualBtns[1].click());
+    expect(carry).toHaveBeenCalledTimes(1);
+
+    // Without carryOnLimit (e.g. archived), falls back to the plain note.
     act(() =>
       root.render(
         <SessionBlocker
@@ -236,23 +323,7 @@ describe('SessionBlocker', () => {
         />,
       ),
     );
-    expect(el.querySelector('.ca-blocker-title')?.textContent).toBe('Weekly limit · lifted');
     expect(el.querySelector('.ca-blocker-note')?.textContent).toBe('It has lifted since: send it something to go on.');
-
-    act(() =>
-      root.render(
-        <SessionBlocker
-          session={fx.session({
-            account: 'claude',
-            status: 'error',
-            limit: { meter: 'week', resetsAt: fx.NOW - 30_000, at: fx.NOW - 120_000, moveTo: null, continues: true },
-          })}
-          now={fx.NOW}
-        />,
-      ),
-    );
-    expect(el.querySelector('.ca-blocker-title')?.textContent).toBe('Weekly limit · lifted');
-    expect(el.querySelector('.ca-blocker-note')?.textContent).toBe('It has lifted since: Codealong tells it to carry on.');
 
     act(() => root.unmount());
     el.remove();

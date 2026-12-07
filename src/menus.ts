@@ -343,6 +343,10 @@ export interface SessionActions {
   /** A turn that was cut off goes on where it lives (a Codealong-hosted session) or where its
    *  account's last session did, told to carry on (`Session.cutOff`, start.rs `CARRY_ON`). */
   carryOn?: MenuAction;
+  /** A turn a usage limit stopped goes on once the limit lifts: the session is sent
+   *  `CARRY_ON_LIMIT` as if you'd typed it, resuming where Carry on would take one that isn't
+   *  running. Carry on now while Codealong carries it on by itself (`SessionLimit.continues`). */
+  carryOnLimit?: MenuAction;
   /** A turn an API error ended goes again: the session is sent `TRY_AGAIN` as if you'd typed it
    *  (`Session.apiError`). Try now where Codealong carries it on by itself once its API can be
    *  reached (`ConnectionLost.continues`). */
@@ -423,6 +427,27 @@ export interface AccountMoves {
 /** What Try again sends a session whose turn an API error ended, as yours (`tryAgain`): it says
  *  why, whether or not the harness hands its agent the error. */
 export const TRY_AGAIN = 'Your last turn ended on an API error. Try again, carrying on where you left off.';
+
+/** What Carry on sends a session whose turn stopped at a usage limit that has since lifted
+ *  (`carryOnLimit`): matches `reconnect::Why::Limit::message`, so the conversation reads it back
+ *  as `Carry on · limit lifted` (reconnect.rs `glance`). */
+export const CARRY_ON_LIMIT = "Your last turn stopped at your account's usage limit, which has lifted. Carry on where you left off.";
+
+function carryOnLimitAction(
+  s: Session,
+  said: (label: string, work: Promise<string | null | undefined | void>) => Promise<unknown>,
+): MenuAction | undefined {
+  if (!s.limit || s.limit.resetsAt == null || s.status === 'working' || s.archived || s.movedTo) return undefined;
+  return {
+    label: s.limit.continues ? 'Carry on now' : 'Carry on',
+    run: () => {
+      const to = goesOnIn(s);
+      if (to) rememberResumed(s.account, to.place);
+      const resume = to && { place: to.place, model: null, effort: null };
+      void said(`Carrying ${s.title} on…`, sendAhead(s, CARRY_ON_LIMIT, { resume }).then((sent) => (sentWorthSaying(sent) ? sent.message : null)));
+    },
+  };
+}
 
 /** Opens a terminal on this Mac that signs `account` in, with its harness's own sign-in (engine/handle.rs
  *  `sign_in`), and says so. The usage bar's chip, a signed-out session's Sign in and `/login` in
@@ -644,6 +669,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
           run: () => void resumeAt(carryHow.place, carryHow.remember),
         }
       : undefined,
+    carryOnLimit: carryOnLimitAction(s, said),
     // Sent as the box sends it, shown in the conversation at once; what happened is said only
     // where it's news (opened to paste, say). One that isn't running goes on where Carry on would
     // take it.
