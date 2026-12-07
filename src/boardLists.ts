@@ -8,6 +8,7 @@ import { AGENT_BAY, bySession, filterByAge, homeOf, type HelperGlance, inboxCoun
 import type { Pins } from './pins';
 import type { RefKind } from './canvas/model';
 import type { BoardDoc } from './boards/model';
+import { unlistedUnderBots } from './bots';
 import { ownLabels } from './boards/rules';
 import { ALL_PROJECTS, hasWords, inProject, queryWords, saidLine, type SaidLine } from './quick';
 import { isOpen, type TodoItem } from './todos';
@@ -702,6 +703,22 @@ export function sessionTops(shown: SessionItem[], pins: Pick<Pins, 'keys' | 'set
   const under = helpersUnder(shown, heads, started);
   const listed = new Set([...heads, ...[...under.values()].flat().map((r) => r.session.key)]);
   return { listening, pinned, under, rest: shown.filter((r) => !listed.has(r.session.key)) };
+}
+
+/** What goes under each bot's session in Bots (`heads`, its row there, which leads Sessions
+ *  apart from the rest), and the `rest` of Sessions (`sessionTops`'s) that's left for its headings.
+ *  Under a bot: its helpers, whatever they wait on (asked 2026-12-07: one that asks you goes under
+ *  its bot, not in Needs you), and with `started` under, the sessions it started, whatever they
+ *  wait on; each with what's listed under it, as deep as it goes, as under a pinned session. They
+ *  come from the rest (one waiting on you, or one a search found) and from `unlisted`, the helpers
+ *  Sessions lists nowhere, which a bot's own at work are among, since the bot's session isn't
+ *  among the rest to list them under; less those that work for a session among the rest
+ *  (bots.ts `unlistedUnderBots`), which go as Sessions lists them, its filters and all. */
+export function botTops(heads: readonly SessionItem[], rest: readonly SessionItem[], unlisted: readonly SessionItem[], started: StartedPlace): { under: Map<string, SessionItem[]>; rest: SessionItem[] } {
+  if (heads.length === 0) return { under: new Map(), rest: [...rest] };
+  const under = helpersUnder([...heads, ...unlistedUnderBots(unlisted, rest), ...rest], new Set(heads.map((r) => r.session.key)), started);
+  const taken = new Set([...under.values()].flat().map((r) => r.session.key));
+  return { under, rest: rest.filter((r) => !taken.has(r.session.key)) };
 }
 
 /** Each session by its worktree's id and its key, in the worktree it's listed under. */

@@ -634,8 +634,9 @@ function withExperiments(board) {
   // (one an earlier session of its started); Release captain, with no session, in another
   // worktree; and the schedules that wake them. `{ paused: true }` pauses the first, and
   // `{ drawn: true }` has its face drawn (`Bot::drawn`), a picture of scripts/preview/emblems/
-  // (PREVIEW_EMBLEMS=drawn puts them with the kept images), and `{ waiting: true }` has an alert
-  // sent to it wait for its session's turn to end (runner.rs `Queued`).
+  // (PREVIEW_EMBLEMS=drawn puts them with the kept images), `{ waiting: true }` has an alert
+  // sent to it wait for its session's turn to end (runner.rs `Queued`), `{ started: true }` gives
+  // it a session it started as one of yours, and `{ asks: true }` a fourth helper that asks you.
   if (window.__BOTS__) out = withBots(out, window.__BOTS__);
   // The meeting on offer (meetings.rs `Offer`), and the one counted down to before its offer
   // (`counting_down`), when a check or an init script set them.
@@ -668,9 +669,12 @@ function withBots(out, opts) {
     { at: byKey('claude:claude:search-filters') || others[0], title: 'Rotate the staging API keys', status: 'working', ago: 2, origin: 'claude:claude:sec-13' },
     { at: byKey('codex:codex:api-pagination') || others[1], title: 'Check branch protection on every repo', status: 'working', ago: 4 },
   ];
+  // With `asks`, a helper of its that asks you something.
+  if (opts.asks) kids.push({ at: byKey('claude:claude:webhook-retries') || others[3], title: 'Ask which advisories to waive', status: 'needs', ago: 7, asks: true });
   kids.forEach(function (k) {
     if (!k.at || k.at.session.key === key) return;
-    Object.assign(k.at.session, { title: k.title, status: k.status, live: true, statusSince: now - k.ago * min, lastActivity: now - k.ago * min, helper: { parent: key, report: true }, origin: { key: k.origin || key, how: 'started' }, snoozedUntil: null, asks: false });
+    Object.assign(k.at.session, { title: k.title, status: k.status, live: true, statusSince: now - k.ago * min, lastActivity: now - k.ago * min, helper: { parent: key, report: true }, origin: { key: k.origin || key, how: 'started' }, snoozedUntil: null, asks: !!k.asks });
+    if (k.asks) window.__BOT_ASKS__ = k.at.session.key;
   });
   // With `started`, a session it started as one of yours (`codealong start`, no `--helper`), whose
   // finished turn waits on you.

@@ -42,6 +42,7 @@ import {
   sessionInQuery,
   sessionItemsOf,
   sessionTops,
+  botTops,
   saidLinesOf,
   shownSessionsOf,
   todoInQuery,
@@ -655,6 +656,56 @@ describe('the Sessions view’s lists', () => {
       expect(keysOf(placeHelpers(items, false))).toEqual([done.key, review.key]);
       expect(unattended(talking(done))).toBe(false);
       expect(helperCounts(sessionItemsOf([lane('/r/a', [boss, talking(done)])])).get(boss.key)?.count).toBe(1);
+    });
+  });
+
+  describe('what goes under a bot’s session', () => {
+    const head = item(lane('/r/bot'), session('bot', { status: 'idle', bot: { id: 'b-1', slug: 's', name: 'S', n: 1, current: true } }));
+    const keysOf = (rows: { session: Session }[]) => rows.map((r) => r.session.key);
+    const underOf = (t: { under: Map<string, SessionItem[]> }) => [...t.under].map(([k, rs]) => [k, keysOf(rs)]);
+    // A helper of the bot's that asks you, with its own at work and a session it started; one at
+    // work, and a helper of that one's that hit an error; a session the bot started that asks you,
+    // and one of yours.
+    const asks = session('asks', { status: 'needs', helper: { parent: 'bot', report: true } });
+    const itsOwn = session('its-own', { status: 'working', helper: { parent: 'asks', report: true } });
+    const itsStarted = session('its-started', { status: 'unread', origin: { key: 'asks', how: 'started' } });
+    const busy = session('busy', { status: 'working', helper: { parent: 'bot', report: true } });
+    const busyFailed = session('busy-failed', { status: 'error', helper: { parent: 'busy', report: true } });
+    const started = session('started', { status: 'needs', origin: { key: 'bot', how: 'started' } });
+    const yours = session('yours', { status: 'idle' });
+    // As Sessions lists them, its bot's own session left out for its row in Bots (useBoardLists.ts):
+    // what asks you, under what's listed, or on its own; the helper at work nowhere.
+    const items = sessionItemsOf([lane('/r/a', [asks, itsOwn, itsStarted, busy, busyFailed, started, yours])]);
+    const rest = placeHelpers(items, false);
+    const unlisted = items.filter((r) => !rest.includes(r));
+
+    it('takes its helpers, whatever they wait on, and what’s listed under them, with Started sessions apart', () => {
+      expect(keysOf(rest)).toEqual(['asks', 'its-own', 'its-started', 'busy-failed', 'started', 'yours']);
+      expect(keysOf(unlisted)).toEqual(['busy']);
+      const bots = botTops([head], rest, unlisted, 'apart');
+      expect(underOf(bots)).toEqual([['bot', ['asks', 'its-own', 'busy', 'busy-failed']]]);
+      expect(keysOf(bots.rest)).toEqual(['its-started', 'started', 'yours']);
+    });
+
+    it('takes the sessions it started too, whatever they wait on, with Started sessions under theirs', () => {
+      const bots = botTops([head], rest, unlisted, 'under');
+      expect(underOf(bots)).toEqual([['bot', ['asks', 'its-started', 'its-own', 'started', 'busy', 'busy-failed']]]);
+      expect(keysOf(bots.rest)).toEqual(['yours']);
+    });
+
+    it('leaves forks, other sessions’ and sessions that name each other where they are, and all of it with no bot', () => {
+      const of = (s: Session) => item(lane('/r/a'), s);
+      const others = [session('fork', { origin: { key: 'bot', how: 'fork' } }), session('other', { origin: { key: 'someone', how: 'started' } }), session('x', { origin: { key: 'y', how: 'started' } }), session('y', { origin: { key: 'x', how: 'started' } })].map(of);
+      expect(underOf(botTops([head], others, [], 'under'))).toEqual([]);
+      expect(botTops([head], others, [], 'under').rest).toEqual(others);
+      expect(botTops([], rest, unlisted, 'under')).toEqual({ under: new Map(), rest });
+    });
+
+    it('leaves a helper Sessions lists nowhere to the session among the rest it works for, as Sessions lists that one', () => {
+      // One the filters leave out, of a session the bot started: not under the bot either way.
+      const filtered = item(lane('/r/a'), session('filtered', { status: 'working', helper: { parent: 'started', report: true } }));
+      expect(underOf(botTops([head], rest, [...unlisted, filtered], 'under'))).toEqual(underOf(botTops([head], rest, unlisted, 'under')));
+      expect(underOf(botTops([head], rest, [...unlisted, filtered], 'apart'))).toEqual(underOf(botTops([head], rest, unlisted, 'apart')));
     });
   });
 
