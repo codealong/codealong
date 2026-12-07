@@ -658,6 +658,14 @@ pub struct Pick {
 /// its `start` names), or for a helper one out of sight (`unnamed_place`).
 #[allow(clippy::too_many_arguments)]
 pub fn pick(cfg: &Config, board: Option<&Board>, account: &str, project: Option<&str>, place: Option<Place>, model: Option<&str>, effort: Option<&str>, helper: bool, now: i64, home: &Path) -> Result<Pick> {
+    pick_except(cfg, board, account, project, place, model, effort, helper, now, home, None)
+}
+
+/// `pick`, leaving out the account `except` where a routing group or Auto picks and another of its
+/// members can start the session: a bot's next session goes on another account than its last
+/// (schedules/runner.rs `pick_for`). With no other to start it, it picks as `pick` does.
+#[allow(clippy::too_many_arguments)]
+pub fn pick_except(cfg: &Config, board: Option<&Board>, account: &str, project: Option<&str>, place: Option<Place>, model: Option<&str>, effort: Option<&str>, helper: bool, now: i64, home: &Path, except: Option<&str>) -> Result<Pick> {
     let (account, model, effort) = if account == "auto" || cfg.routing.groups.iter().any(|g| g.name == account) {
         // A helper without a place goes where it starts out of sight.
         let places = match (place, helper) {
@@ -675,7 +683,8 @@ pub fn pick(cfg: &Config, board: Option<&Board>, account: &str, project: Option<
                 }
             }
         }
-        let picked = match resolve_group(cfg, board, account, project, &places, model, None, false, now, |_| true) {
+        let other = except.and_then(|x| resolve_group(cfg, board, account, project, &places, model, None, false, now, |a| a.name != x)?.ok());
+        let picked = match other.map(Ok).or_else(|| resolve_group(cfg, board, account, project, &places, model, None, false, now, |_| true)) {
             Some(Ok(p)) => p,
             Some(Err(why)) if why.starts_with("no member of the boundary") => bail!("N{}.", &why[1..]),
             _ => bail!("No account can start a session there. `codealong accounts` lists them."),
@@ -2424,6 +2433,25 @@ mod tests {
         assert_eq!(on("claude", Some("Northwind")), "claude");
         assert_eq!(pick_account_where(&cfg, Some("Northwind"), &[], &[], None, NOW, |_| true).as_deref(), Some("claude2"));
         assert_eq!(options_for(&cfg).project_defaults, std::collections::BTreeMap::from([("Northwind".to_string(), "work".to_string())]));
+    }
+
+    /// A bot's next session goes on another of its group's accounts than its last (`pick_except`),
+    /// where another can start it; with none, on the one it had; an account named, on that one.
+    #[test]
+    fn a_bots_next_session_goes_on_another_of_its_groups_accounts() {
+        use config::{GroupMemberCfg, RoutingGroupCfg};
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let mut cfg = Config { accounts: vec![account("claude", "claude", "/Users/me/.claude", Some("claude")), account("claude2", "claude", "/Users/me/.claude2", Some("claude2"))], ..Config::default() };
+        cfg.routing.groups = vec![RoutingGroupCfg { name: "work".into(), members: vec![member("claude"), member("claude2")], ..RoutingGroupCfg::default() }, RoutingGroupCfg { name: "solo".into(), members: vec![member("claude")], ..RoutingGroupCfg::default() }];
+        cfg.routing.auto = "work".into();
+        let board = Board::default();
+        let on = |account: &str, except: Option<&str>| super::pick_except(&cfg, Some(&board), account, None, None, None, None, false, NOW, Path::new("/Users/me"), except).map(|p| p.account).unwrap();
+        let first = on("work", None);
+        let other = if first == "claude" { "claude2" } else { "claude" };
+        assert_eq!(on("work", Some(&first)), other, "the group's other account");
+        assert_eq!(on("auto", Some(&first)), other, "Auto's group too");
+        assert_eq!(on("solo", Some("claude")), "claude", "no other to start it");
+        assert_eq!(on("claude", Some("claude")), "claude", "an account named");
     }
 
     #[test]

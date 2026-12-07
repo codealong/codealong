@@ -1542,7 +1542,9 @@ pub(crate) fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedul
 /// group that qualify now) starts out of sight instead, as one of its sessions that isn't running
 /// goes on out of sight (`step`), rather than not at all; the bot keeps its place for later.
 fn pick_for(board: &Board, cfg: &crate::config::Config, s: &Schedule, account: &str, project: Option<&str>, now: i64, home: &std::path::Path) -> anyhow::Result<crate::start::Pick> {
-    let pick = |place: Option<Place>, hidden: bool| crate::start::pick(cfg, Some(board), account, project, place, s.run.model.as_deref(), s.run.effort.as_deref(), hidden, now, home);
+    // A bot's next session goes on another of its group's accounts than its last, where there's one.
+    let except = s.bot.as_ref().and_then(|_| bot_account_last(board, &s.id));
+    let pick = |place: Option<Place>, hidden: bool| crate::start::pick_except(cfg, Some(board), account, project, place, s.run.model.as_deref(), s.run.effort.as_deref(), hidden, now, home, except);
     let asked = pick(s.run.place, s.run.place.is_none());
     let (Some(place), Some(_)) = (s.run.place, s.bot.as_ref()) else { return asked };
     let starts_there = |p: &crate::start::Pick| cfg.accounts.iter().find(|a| a.name == p.account).is_some_and(|a| crate::start::ordered_places(a, home).is_ok_and(|ps| ps.contains(&place)));
@@ -1550,6 +1552,12 @@ fn pick_for(board: &Board, cfg: &crate::config::Config, s: &Schedule, account: &
         Ok(p) if starts_there(&p) => Ok(p),
         asked => out_of_sight_instead(asked, pick(None, true)),
     }
+}
+
+/// The account bot `bot`'s latest session on the board ran on: its session now, else the last it
+/// had (`Session::bot`, numbered by the bot).
+fn bot_account_last<'a>(board: &'a Board, bot: &str) -> Option<&'a str> {
+    board.lanes.iter().flat_map(|l| l.sessions.iter()).filter_map(|x| Some((x, x.bot.as_ref().filter(|b| b.id == bot)?))).max_by_key(|(_, b)| (b.current, b.n)).map(|(x, _)| x.account.as_str())
 }
 
 /// A bot's start out of sight (`hidden`) for one where it said that can't be made (`asked`): taken
@@ -1939,6 +1947,20 @@ mod tests {
     use crate::fixtures::{lane, session};
     use crate::model::{Session, Status};
     use rule::tests::{ms, Fake};
+
+    /// A bot's next session leaves out the account of its latest on the board: its session now,
+    /// else the last it had; a bot with none on the board, none.
+    #[test]
+    fn a_bots_next_session_leaves_out_the_account_its_latest_ran_on() {
+        let of = |n: u32, current: bool| crate::model::SessionBot { id: "b-1".into(), n, current, ..Default::default() };
+        let on = |key: &str, account: &str, bot: Option<crate::model::SessionBot>| Session { account: account.into(), bot, ..session(key) };
+        let board = |sessions: Vec<Session>| Board { lanes: vec![lane("/r", sessions)], ..Board::default() };
+        let now = board(vec![on("a", "claude", Some(of(13, false))), on("b", "claude2", Some(of(14, true))), on("c", "claude3", None)]);
+        assert_eq!(bot_account_last(&now, "b-1"), Some("claude2"));
+        let past = board(vec![on("a", "claude", Some(of(12, false))), on("b", "claude2", Some(of(13, false)))]);
+        assert_eq!(bot_account_last(&past, "b-1"), Some("claude2"), "the last it had");
+        assert_eq!(bot_account_last(&board(vec![on("c", "claude3", None)]), "b-1"), None);
+    }
 
     fn schedule(id: &str, when: When) -> Schedule {
         Schedule { id: id.into(), name: format!("Schedule {id}"), when, run: Run { prompt: "Look".into(), ..Run::default() }, ..Schedule::default() }
