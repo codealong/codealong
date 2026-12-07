@@ -2470,6 +2470,11 @@ Commands:
   status  From a bot's session: set the bot's one-line status, what it's at in a few
           words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot. Set it
           again as it changes
+  mcp     Codealong's own MCP server for a bot's session, over stdio, which Codealong
+          hands the session as it starts or resumes (Claude Code, and sessions Codealong
+          runs itself): its tools `say` and `status` are `bot say` and `bot status`,
+          spoken for the bot by its session numbered `--n` while that's the bot's
+          session now
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2994,6 +2999,37 @@ Arguments:
 Options:
       --json
           JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot mcp
+
+```
+Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the
+session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its
+tools `say` and `status` are `bot say` and `bot status`, spoken for the bot by its
+session numbered `--n` while that's the bot's session now
+
+Usage: codealong bot mcp [OPTIONS] --n <N> <BOT>
+
+Arguments:
+  <BOT>
+          The bot, by its id
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --n <N>
+          The number of the bot's session it speaks for
 
       --table
           Tables, even when piped

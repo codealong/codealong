@@ -6498,6 +6498,15 @@ helper of a bot's waiting on you isn't news to the bot: you see the helper under
 `codealong bot status "<line>"` keeps its one-line status beside its conversation;
 `codealong --snapshot --bot-conversation <bot>` prints both.
 
+A bot's session is handed Codealong's own MCP server as it starts or resumes, where its harness
+takes one for a single session: Claude Code (out of sight or in a terminal, by `--mcp-config` on its
+command line) and the sessions Codealong runs itself (an ACP agent's `session/new` and `session/load`).
+Its tools, `say` and `status`, do what `codealong bot say` and `bot status` do, and Claude Code lets
+them through without asking. It's `codealong bot mcp <bot> --n <n>`, and speaks for the bot only by
+its session numbered `n` while that's the bot's: a session taken over from can't. It's never put in
+an account's settings, where every session would have it, so Codex app threads and the other
+harnesses' sessions use the commands.
+
 The panel of a bot's session now shows its conversation: what you wrote at the right, what it said
 to you whole under its name (a post's sessions, todos and PRs as links under it), the turns in a row
 that said nothing to you folded into a line (what woke the first, how many more; a click opens a line

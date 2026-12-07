@@ -47,6 +47,14 @@ pub(super) enum BotCmd {
         #[arg(allow_hyphen_values = true)]
         line: String,
     },
+    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say` and `status` are `bot say` and `bot status`, spoken for the bot by its session numbered `--n` while that's the bot's session now.
+    Mcp {
+        /// The bot, by its id.
+        bot: String,
+        /// The number of the bot's session it speaks for.
+        #[arg(long)]
+        n: u32,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -251,6 +259,8 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         }
         BotCmd::Say(a) => Op::Say { text: message_of(a.message, a.message_file)?, about: a.about },
         BotCmd::Status { line } => Op::Status { line: message_of(Some(line), None)? },
+        // Run before the client is made, its stdout being the harness's connection (cli.rs `main`).
+        BotCmd::Mcp { bot, n } => std::process::exit(super::mcp::bot_mcp(&bot, n)),
     };
     let by = match &op {
         Op::Save { bot } if bot.id.is_empty() => find_me(c)?.0,

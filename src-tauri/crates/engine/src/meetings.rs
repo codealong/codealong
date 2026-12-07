@@ -826,7 +826,7 @@ fn session_for(engine: &Handle, meeting: &Meeting, lane: &str, pick: crate::star
     let before = sessions_in(&engine.board(), lane, &on);
     let at = util::now_ms();
     let spec = api::StartSpec { lane_id: lane.to_string(), account: pick.account, place: pick.place, prompt: prompt.clone(), model: pick.model, effort: pick.effort, worktree: false, todos: Vec::new(), from: None, helper: false, report: false };
-    let started = crate::start::start_here_as(engine, &spec, Some(crate::acp::QueueAuthor::Codealong))?;
+    let started = crate::start::start_here_as(engine, &spec, Some(crate::acp::QueueAuthor::Codealong), None)?;
     let key = match started.key {
         Some(key) => {
             shows(engine, &key)?;

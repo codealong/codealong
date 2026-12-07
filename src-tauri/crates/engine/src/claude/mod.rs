@@ -72,7 +72,7 @@ use names::name_transcript;
 use registry::{read_registry, registry_of, session_entry, Forks, INPUT_NEEDED, PERMISSION_PROMPT};
 use routes::claude_routes;
 use side::{pr_lookups_allowed, pr_lookups_said, side_mode, SideCopy};
-use start::{background_args, claude_resume_input, default_effort, default_model, fork_args, fork_as, fork_command, move_name, resume_job_command, start_background, stop_command, EFFORTS, MODELS};
+use start::{background_args, claude_resume_input, default_effort, default_model, fork_args, fork_as, fork_command, move_name, resume_job_command, start_background, stop_command, tools_args, EFFORTS, MODELS};
 use transcript::{parse_transcript, reply_text, tool_request, transcript_cwd, transcript_files, typed_text, PLAN, Parsed};
 use trust::{state_file, trust_folder};
 
@@ -637,7 +637,7 @@ impl crate::harness::Adapter for ClaudeCode {
     /// job too). The folder it may still read comes before `--resume`, whole, so it takes
     /// nothing after it.
     fn move_folder(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, keep: Option<&Path>, prompt: &str) -> anyhow::Result<crate::harness::Typed> {
-        let (input, mut env) = claude_resume_input(ctx.account, &resume_args(ctx.account, s, home_of_account), prompt, None, None);
+        let (input, mut env) = claude_resume_input(ctx.account, &resume_args(ctx.account, s, home_of_account), prompt, None, None, crate::bots::tools::BotTools::of(s).as_ref());
         let input = match keep {
             Some(dir) => input.replacen(" --resume ", &format!(" --add-dir={} --resume ", crate::util::sh_quote(&dir.to_string_lossy())), 1),
             None => input,
@@ -649,7 +649,7 @@ impl crate::harness::Adapter for ClaudeCode {
     /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
     fn move_folder_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, keep: Option<&Path>, prompt: &str) -> anyhow::Result<Option<String>> {
         let (from, name) = resume_job_from(ctx.account, s, home_of_account);
-        let command = resume_job_command(ctx.account, &from, name, keep, prompt, None, None);
+        let command = resume_job_command(ctx.account, &from, name, keep, prompt, None, None, crate::bots::tools::BotTools::of(s).as_ref());
         let (_, id) = start_background(ctx.account, cwd, &command)?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
     }
@@ -971,7 +971,7 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {
-        Ok(claude_resume_input(account, &resume_args(account, s, home_of_account), ask.prompt, ask.model, ask.effort))
+        Ok(claude_resume_input(account, &resume_args(account, s, home_of_account), ask.prompt, ask.model, ask.effort, ask.tools))
     }
 
     /// A terminal, the background service, the Claude app (`claude://resume` takes a session
@@ -984,7 +984,7 @@ impl crate::harness::Adapter for ClaudeCode {
     /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
     fn resume_in_background(&self, ctx: &crate::harness::Ctx, s: &Session, cwd: &Path, ask: &crate::harness::StartAsk) -> anyhow::Result<Option<String>> {
         let (from, name) = resume_job_from(ctx.account, s, home_of_account);
-        let command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort);
+        let command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools);
         let (_, id) = start_background(ctx.account, cwd, &command)?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
     }
@@ -1315,6 +1315,7 @@ impl crate::harness::Adapter for ClaudeCode {
                 env.push((var.to_string(), dir.to_string_lossy().to_string()));
             }
         }
+        input.push_str(&tools_args(ask.tools));
         input.push_str(&format!(" --session-id {}", ask.session_id));
         env.push((SESSION_VAR.to_string(), key.clone()));
         if let Some(m) = ask.model {
@@ -1340,7 +1341,7 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     fn background_command(&self, account: &AccountCfg, ask: &crate::harness::StartAsk) -> String {
-        format!("{}{}", account.command(), background_args(ask.prompt, ask.model, ask.effort, ask.worktree, (ask.images_dir, ask.files_dir)))
+        format!("{}{}{}", account.command(), tools_args(ask.tools), background_args(ask.prompt, ask.model, ask.effort, ask.worktree, (ask.images_dir, ask.files_dir)))
     }
 
     fn start_in_background(&self, account: &AccountCfg, cwd: &Path, command: &str) -> anyhow::Result<crate::start::Started> {
@@ -2330,14 +2331,14 @@ mod tests {
         let path = crate::util::sh_quote(&transcript.to_string_lossy());
         assert_eq!(copy.resume_command, Some(format!("claude2 --resume {path} --fork-session --session-id c0")));
         let home_of = |name: &str| (name == "claude").then(|| old_home.to_path_buf());
-        let (input, _) = claude_resume_input(&to, &resume_args(&to, copy, home_of), "Go on", None, None);
+        let (input, _) = claude_resume_input(&to, &resume_args(&to, copy, home_of), "Go on", None, None, None);
         assert_eq!(input, format!("claude2 --resume {path} --fork-session --session-id c0 \"${}\"\n", crate::start::PROMPT_VAR));
         // When the session has a title of its own, --name carries it onto the copy, once.
         let titled = Session { title: "Northwind build fix".into(), ..copy.clone() };
-        let (titled_input, _) = claude_resume_input(&to, &resume_args(&to, &titled, home_of), "Go on", None, None);
+        let (titled_input, _) = claude_resume_input(&to, &resume_args(&to, &titled, home_of), "Go on", None, None, None);
         assert_eq!(titled_input, format!("claude2 --resume {path} --fork-session --session-id c0 --name 'Northwind build fix' \"${}\"\n", crate::start::PROMPT_VAR));
         let (bg_from, bg_name) = resume_job_from(&to, &titled, home_of);
-        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None), format!("claude2 --resume {path} --fork-session --session-id c0 --name 'Northwind build fix' --bg -- 'Go on'"));
+        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None, None), format!("claude2 --resume {path} --fork-session --session-id c0 --name 'Northwind build fix' --bg -- 'Go on'"));
 
         // While its process runs the registry has it, and the reader shows it from there.
         assert!(reader.closed_copies(&to, &HashSet::from(["c0"]), &origins, &look).is_empty());
@@ -2356,10 +2357,10 @@ mod tests {
         let own_untitled = Session { continues: None, ..copy.clone() };
         assert_eq!(resume_args(&to, &own_untitled, home_of), "c0");
         let (bg_from, bg_name) = resume_job_from(&to, &own_untitled, home_of);
-        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None), "claude2 --resume c0 --bg -- 'Go on'");
+        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None, None), "claude2 --resume c0 --bg -- 'Go on'");
         let own_titled = Session { title: "Northwind build fix".into(), ..own_untitled };
         let (bg_from, bg_name) = resume_job_from(&to, &own_titled, home_of);
-        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None), "claude2 --resume c0 --name 'Northwind build fix' --bg -- 'Go on'");
+        assert_eq!(resume_job_command(&to, &bg_from, bg_name, None, "Go on", None, None, None), "claude2 --resume c0 --name 'Northwind build fix' --bg -- 'Go on'");
 
         // A conversation whose last turn an API error ended moves without it: the copy hasn't
         // taken a turn, so it has nothing to try again.

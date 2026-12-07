@@ -43,6 +43,7 @@ mod exp;
 mod hygiene;
 mod listen;
 mod lookup;
+mod mcp;
 mod pr;
 mod schedule;
 mod session;
@@ -977,6 +978,9 @@ pub fn main(args: &[String]) -> i32 {
     // Its stdout is the harness's MCP connection, and it needs nothing the client reads.
     if let Cmd::Browser { cmd: BrowserCmd::Mcp { extra } } = &cli.cmd {
         return browser_mcp(extra);
+    }
+    if let Cmd::Bot { cmd: BotCmd::Mcp { bot, n } } = &cli.cmd {
+        return mcp::bot_mcp(bot, *n);
     }
     // SAFETY: isatty reads a descriptor's kind and touches nothing.
     let json = !cli.table && (cli.json || unsafe { libc::isatty(1) } == 0);

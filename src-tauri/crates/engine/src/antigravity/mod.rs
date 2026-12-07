@@ -3030,7 +3030,7 @@ mod tests {
     fn starts_and_resumes_in_its_terminal_ui() {
         use crate::harness::Adapter as _;
         let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
-        let ask = |prompt: &'static str, model: Option<&'static str>| crate::harness::StartAsk { prompt, session_id: "unused", model, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f") };
+        let ask = |prompt: &'static str, model: Option<&'static str>| crate::harness::StartAsk { prompt, session_id: "unused", model, effort: None, worktree: false, images_dir: Path::new("/i"), files_dir: Path::new("/f"), tools: None };
         // With nothing to say it only opens; it names the conversation itself.
         let bare = Antigravity.start_in_terminal(&a, &ask("", None));
         assert_eq!((bare.input.as_str(), bare.env.len(), bare.key), ("agy\n", 0, None));

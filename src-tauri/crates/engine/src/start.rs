@@ -800,6 +800,7 @@ fn asked<'a>(adapter: &dyn Adapter, account: &AccountCfg, prompt: &'a str, sessi
         worktree: worktree && adapter.makes_worktrees(),
         images_dir,
         files_dir,
+        tools: None,
     }
 }
 
@@ -969,7 +970,7 @@ pub fn plan_now(cfg: &Config, account: &AccountCfg, place: Place, folder: &Path,
 /// terminal or the app, the way the account's harness starts one. Also returns whether the start
 /// actually opened a terminal tab (`opens_terminal`) and the actual `Place` it went to (after
 /// locked-screen fallback), so callers (`origins::started`, `handoff::execute`) know both.
-pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>) -> Result<(Started, bool, Place)> {
+pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>) -> Result<(Started, bool, Place)> {
     let lane = board.lanes.iter().find(|l| l.id == spec.lane_id).ok_or_else(|| anyhow!("That worktree just changed. Try again."))?;
     let account = cfg.accounts.iter().find(|a| a.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
     account.ensure_on()?;
@@ -979,13 +980,13 @@ pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Opti
         bail!(offered.err().unwrap_or_else(|| format!("{} can't start a session there.", account.name)));
     }
     let (place, instead) = place_now(account, spec.place, offered.as_deref().unwrap_or_default(), cfg)?;
-    let started = start_at(board, cfg, spec, lane, account, place, author)?;
+    let started = start_at(board, cfg, spec, lane, account, place, author, tools)?;
     let in_terminal = opens_terminal(place, adapter_of(account).runs_in_background());
     Ok((Started { message: with_instead(started.message, instead), ..started }, in_terminal, place))
 }
 
-fn start(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>) -> Result<(Started, bool)> {
-    let (started, in_terminal, _) = launch(board, cfg, spec, author)?;
+fn start(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>) -> Result<(Started, bool)> {
+    let (started, in_terminal, _) = launch(board, cfg, spec, author, tools)?;
     Ok((started, in_terminal))
 }
 
@@ -1011,7 +1012,10 @@ fn with_instead(message: Option<String>, instead: Option<String>) -> Option<Stri
 }
 
 /// `start` at `place`, the place it goes now.
-fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account: &AccountCfg, place: Place, author: Option<crate::acp::QueueAuthor>) -> Result<Started> {
+/// `tools`: a bot's session's own (`harness::BotTools`), for a harness that takes a server for a
+/// session.
+#[allow(clippy::too_many_arguments)]
+fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account: &AccountCfg, place: Place, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>) -> Result<Started> {
     // A session in no project gets a folder of its own among Codealong's chats, made once the
     // start is known to be good.
     let chat = lane.starts_chats.then(|| chat_folder_in(Path::new(&lane.path)));
@@ -1043,7 +1047,7 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
     }
     let id = new_session_id();
     let dirs = (attachments::images_dir(), attachments::files_dir());
-    let ask = asked(adapter, account, &spec.prompt, &id, model, None, effort, worktree, (&dirs.0, &dirs.1));
+    let ask = StartAsk { tools, ..asked(adapter, account, &spec.prompt, &id, model, None, effort, worktree, (&dirs.0, &dirs.1)) };
     let launched = match place {
         Place::Background if adapter.runs_in_background() => adapter.start_in_background(account, folder, &adapter.background_command(account, &ask)),
         // A harness with no background service of its own starts out of sight, so you stay where
@@ -1070,7 +1074,7 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
         Place::ClaudeApp | Place::CodexApp => {
             adapter.app_link(folder, &ask).ok_or_else(|| anyhow!("{} can't start a session there.", account.name)).and_then(|link| adapter.start_in_app(account, callsign, folder, &ask, &link))
         }
-        Place::Codealong => crate::acp::start_as(account, folder, &hosted_prompt(&ask), ask.model, ask.effort, author).map(|key| Started { key: Some(key), message: None }),
+        Place::Codealong => crate::acp::start_as(account, folder, &hosted_prompt(&ask), ask.model, ask.effort, author, tools).map(|key| Started { key: Some(key), message: None }),
     };
     if let Err(e) = &launched {
         if !e.chain().any(|c| c.is::<crate::acp::KeepWorktree>()) {
@@ -1182,7 +1186,9 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
     // (codex-acp's `thread/resume` answers the thread's, 2026-10-16), where a terminal UI goes on
     // with the account's (Codex's did, 0.162.1).
     let runs_on = if how.place == Place::Codealong { s.model.as_deref() } else { None };
-    let ask = asked(adapter, account, prompt, &s.id, model, runs_on, effort, false, (&dirs.0, &dirs.1));
+    // A bot's session now goes on with its own tools; an ACP agent finds them as it loads it.
+    let tools = crate::bots::tools::BotTools::of(s);
+    let ask = StartAsk { tools: tools.as_ref(), ..asked(adapter, account, prompt, &s.id, model, runs_on, effort, false, (&dirs.0, &dirs.1)) };
     let ctx = crate::harness::Ctx { account };
     let prompted = !prompt.trim().is_empty();
     let on = model.map(|m| format!(" on {}", model_label(adapter, account, m))).unwrap_or_default();
@@ -1418,10 +1424,10 @@ fn linked(spec: &StartSpec, started: &Started, harness: &str, now: i64) -> Optio
 /// engine does for the app (`start_here`), and the `codealong` command writes todos.json itself
 /// when the app is closed.
 pub fn start_and_link(board: &Board, cfg: &Config, spec: &StartSpec, record: impl FnOnce(Linked) -> Result<()>) -> Result<Started> {
-    start_and_link_as(board, cfg, spec, None, record)
+    start_and_link_as(board, cfg, spec, None, None, record)
 }
-fn start_and_link_as(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, record: impl FnOnce(Linked) -> Result<()>) -> Result<Started> {
-    let (started, in_terminal) = start(board, cfg, spec, author)?;
+fn start_and_link_as(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>, record: impl FnOnce(Linked) -> Result<()>) -> Result<Started> {
+    let (started, in_terminal) = start(board, cfg, spec, author, tools)?;
     crate::origins::started(spec, started.key.as_deref(), in_terminal);
     // `start` found the account, or it would have failed.
     let harness = cfg.accounts.iter().find(|a| a.name == spec.account).map(|a| a.harness.as_str());
@@ -1434,11 +1440,12 @@ fn start_and_link_as(board: &Board, cfg: &Config, spec: &StartSpec, author: Opti
 /// Starts a session on this device and links it to its todos through the engine: a window's
 /// start, another device's, and `codealong start` with the app up (server.rs).
 pub fn start_here(engine: &Handle, spec: &StartSpec) -> Result<Started> {
-    start_here_as(engine, spec, crate::acp::QueueAuthor::for_start(spec))
+    start_here_as(engine, spec, crate::acp::QueueAuthor::for_start(spec), None)
 }
-pub(crate) fn start_here_as(engine: &Handle, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>) -> Result<Started> {
+/// `tools`: a bot's session's own (`harness::BotTools`), for a bot's start (schedules/runner.rs).
+pub(crate) fn start_here_as(engine: &Handle, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, tools: Option<&crate::bots::tools::BotTools>) -> Result<Started> {
     let cfg = config::current()?;
-    start_and_link_as(&engine.board(), &cfg, spec, author, |link| {
+    start_and_link_as(&engine.board(), &cfg, spec, author, tools, |link| {
         engine.todo_started(link.ids, link.lane, link.session, link.pending);
         Ok(())
     })

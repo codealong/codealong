@@ -592,13 +592,19 @@ pub fn took_over(t: &mut Track, key: &str, ended: Option<Ended>, now: i64) {
     if t.thread.as_deref() == Some(key) {
         return;
     }
+    let next = next_n(t);
     if let Some(old) = t.thread.clone() {
         let n = t.n.max(1);
         t.was.push(PastSession { key: old, n, from: t.thread_since.unwrap_or(now), to: now, ended: ended.unwrap_or_default(), watched: t.watched.clone() });
         let extra = t.was.len().saturating_sub(crate::bots::KEEP_PAST);
         t.was.drain(..extra);
     }
-    t.n = t.n.max(t.was.last().map_or(0, |p| p.n)) + 1;
+    t.n = next;
+}
+
+/// The number the next session to take over will have (`took_over`): after the one going now, or the last it had.
+pub fn next_n(t: &Track) -> u32 {
+    if t.thread.is_some() { t.n.max(1) + 1 } else { t.n.max(t.was.last().map_or(0, |p| p.n)) + 1 }
 }
 
 /// Notes that the session bot `bot` keeps going, or the one it starts next while it has none,
