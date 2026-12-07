@@ -34,12 +34,57 @@ describe('a bot’s session’s panel', () => {
     panel.unmount();
   });
 
+  it('goes between its conversation and its record from the header’s button', () => {
+    const panel = mountHook(() => useBotPanel(s, bot, 0, null));
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    const button = () => {
+      act(() => root.render(createElement('div', null, panel.current.button)));
+      return host.querySelector<HTMLButtonElement>('.ca-botconv-view')!;
+    };
+    expect(button().textContent).toBe('Session');
+    act(() => button().click());
+    panel.rerender();
+    expect(panel.current.record).toBe(true);
+    expect(botViewOf(s.key)).toEqual({ session: true, find: null });
+    expect(button().textContent).toBe('Conversation');
+    act(() => button().click());
+    panel.rerender();
+    expect(panel.current.record).toBe(false);
+    act(() => root.unmount());
+    panel.unmount();
+  });
+
   it('is any other session’s record, with what a search found it by', () => {
     const other = fx.session({ key: 'claude:claude:plain' });
     const panel = mountHook(() => useBotPanel(other, undefined, 0, { words: 'x', n: 1 }));
     expect(panel.current).toEqual({ shown: null, record: true, find: { words: 'x', n: 1 } });
     expect(botViewOf(other.key).session).toBe(false);
     panel.unmount();
+  });
+
+  it('writes a quiet turn’s words with their marks, and shows it in the session from its own button', async () => {
+    engine.answer('bot_conversation', {
+      start: 0,
+      entries: [
+        { kind: 'turn', at: 1_000, from: 900, session: s.key, n: 3, cause: '“nightly scan” finished', text: '**Where it stands:** `api#12` is waiting on review.' },
+        { kind: 'turn', at: 2_000, from: 1_900, session: s.key, n: 3, cause: '“nightly scan” finished', text: 'Nothing new.' },
+      ],
+    });
+    const shown: (string | null)[] = [];
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(BotConversation, { bot: { ...bot, said: 2_000 } as BotItem, session: { ...s, status: 'idle' as const }, now: 3_000, onShowSession: (w) => shown.push(w) })));
+    await settle();
+    act(() => host.querySelector<HTMLButtonElement>('.ca-botconv-quiet-head')!.click());
+    const first = host.querySelector('.ca-botconv-quiet-list li')!;
+    expect(first.querySelector('strong')?.textContent).toBe('Where it stands:');
+    expect(first.querySelector('code')?.textContent).toBe('api#12');
+    expect(first.textContent).not.toContain('**');
+    expect(host.querySelectorAll('.ca-botconv-quiet-list .ca-botconv-show')).toHaveLength(2);
+    act(() => first.querySelector<HTMLButtonElement>('.ca-botconv-show')!.click());
+    expect(shown).toHaveLength(1);
+    act(() => root.unmount());
   });
 
   it('shows a turn of an earlier session, put away in the archive once another took over, at its words', async () => {
@@ -56,7 +101,7 @@ describe('a bot’s session’s panel', () => {
     const root = createRoot(host);
     act(() => root.render(createElement(BotConversation, { bot: bot14, session: now14, now: 3_000, onShowSession: () => {} })));
     await settle();
-    const link = [...host.querySelectorAll<HTMLButtonElement>('.ca-botconv-foot .ca-linkbtn')].find((b) => /In the session/.test(b.textContent ?? ''));
+    const link = host.querySelector<HTMLButtonElement>('.ca-botconv-foot .ca-botconv-show[aria-label="Show it in the session"]');
     expect(link).toBeDefined();
     act(() => link!.click());
     await settle();

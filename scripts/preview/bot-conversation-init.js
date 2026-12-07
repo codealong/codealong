@@ -31,7 +31,7 @@
       if (window.__BOT_SHOW__ === 'session') {
         // Session 14's reply, in the session the panel shows.
         var said14 = Array.prototype.filter.call(document.querySelectorAll('.ca-botconv-said'), function (x) { return /One: the session-signing key rotation/.test(x.textContent); })[0];
-        var show = said14 && Array.prototype.filter.call(said14.querySelectorAll('.ca-botconv-foot .ca-linkbtn'), function (b) { return /In the session/.test(b.textContent); })[0];
+        var show = said14 && said14.querySelector('.ca-botconv-show');
         if (show) show.click();
       }
       clearInterval(tick);

@@ -1,8 +1,8 @@
 // A bot's conversation (botConversation.ts), in its panel in place of its session's record: what
 // you wrote, its replies and what it said by itself, the turns something else woke it for folded
 // into a line, and where another of its sessions took over. Its session's record is a step away:
-// In the session on a turn finds the turn's words there (ThreadFind.tsx), and the bar over the
-// record goes back. While its session works on what you wrote, its reply shows as it's written;
+// the header's Session shows it, a turn's own button finds the turn's words there (ThreadFind.tsx),
+// and the header's Conversation goes back. While its session works on what you wrote, its reply shows as it's written;
 // while it works on anything else, a line says so, with a way to watch it in the session.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -14,7 +14,7 @@ import { absolute, agoPhrase, count, duration } from '../format';
 import { LiveReply } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
 import { BotAsk } from './BotAsk';
-import { Markdown } from './Markdown';
+import { inline, Markdown } from './Markdown';
 import { linkHost } from './PrLink';
 import { keysIn } from '../platform';
 import { Button, cx, Icon, SessionEmblem } from './primitives';
@@ -168,11 +168,7 @@ function BotSaid({ entry: e, bot, now, onShow }: { entry: BotEntry; bot: BotItem
       {(onShow || took != null) && (
         <div className="ca-botconv-foot">
           {took != null && <span>Worked {duration(e.at - took, e.at)}</span>}
-          {onShow && (
-            <button type="button" className="ca-linkbtn" onClick={onShow}>
-              In the session ›
-            </button>
-          )}
+          {onShow && <ShowTurn onShow={onShow} />}
         </div>
       )}
     </div>
@@ -206,13 +202,9 @@ function Quiet({ entries, now, inSession }: { entries: BotEntry[]; now: number; 
                 <span className="ca-botconv-quiet-note">
                   {e.cause && <b>{e.cause}</b>}
                   {e.cause && e.text ? ': ' : ''}
-                  {e.text}
+                  {e.text && inline(e.text)}
                 </span>
-                {show && (
-                  <button type="button" className="ca-linkbtn" onClick={show}>
-                    In the session ›
-                  </button>
-                )}
+                {show && <ShowTurn onShow={show} />}
               </li>
             );
           })}
@@ -220,6 +212,12 @@ function Quiet({ entries, now, inSession }: { entries: BotEntry[]; now: number; 
       )}
     </div>
   );
+}
+
+/** The way to a turn in its session's record, which finds the turn's words there: shown on the
+ *  turn under the pointer, as the header's Session shows the whole record. */
+function ShowTurn({ onShow }: { onShow: () => void }) {
+  return <Button variant="ghost" size="sm" icon="file-text" className="ca-botconv-show" aria-label="Show it in the session" title="Show this turn in its session, with every call it made" onClick={onShow} />;
 }
 
 function TookOver({ entry: e, now }: { entry: BotEntry; now: number }) {
@@ -295,14 +293,25 @@ function AtWork({ session: s, onWatch }: { session: Session; onWatch?: () => voi
   );
 }
 
-/** Over a bot's session's record in its panel: the way back to its conversation, which session
- *  this is, and its earlier ones, each shown as a link to it would. */
-export function BotSessionBar({ bot, now, onBack }: { bot: BotItem; now: number; onBack: () => void }) {
+/** Beside a bot's session's open button in its header: Session shows its session's record in the
+ *  panel, and there Conversation goes back to its conversation, as Esc and ⌃- do. */
+export function BotViewButton({ bot, record, onClick }: { bot: BotItem; record: boolean; onClick: () => void }) {
+  return record ? (
+    <Button size="sm" icon="message-circle" className="ca-botconv-view" onClick={onClick} title={keysIn(`Back to your conversation with ${bot.name} (Esc, ⌃-)`)}>
+      Conversation
+    </Button>
+  ) : (
+    <Button size="sm" icon="file-text" className="ca-botconv-view" onClick={onClick} title={`Show its session: every call and reply, where the conversation has what ${bot.name} said to you`}>
+      Session
+    </Button>
+  );
+}
+
+/** Over a bot's session's record in its panel: which session this is, and its earlier ones, each
+ *  shown as a link to it would. */
+export function BotSessionBar({ bot, now }: { bot: BotItem; now: number }) {
   return (
     <div className="ca-botconv-bar">
-      <Button size="sm" icon="chevron-left" onClick={onBack} title={keysIn(`Back to your conversation with ${bot.name} (Esc, ⌃-)`)}>
-        Back to the conversation
-      </Button>
       <span className="ca-botconv-bar-which">
         Session {bot.n}
         {bot.since ? ` · began ${agoPhrase(bot.since, now)}` : ''}
@@ -333,9 +342,10 @@ export function BotStatus({ status, now }: { status: BotStatusLine; now: number 
 
 /** What a bot's session's panel shows of its bot (`bot`, for its session now in the main window's
  *  panel; none otherwise): its conversation in place of the session's record, or, once the record
- *  is asked for, the bar over it and the words to find in it. A search's hit in the record (`find`:
- *  the main window's search, the quick panel's) asks for it, on its words. */
-export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined): { shown: ReactNode; record: boolean; find: FindAsk | null } {
+ *  is asked for, the bar over it and the words to find in it; and the header's button between the
+ *  two (`button`). A search's hit in the record (`find`: the main window's search, the quick
+ *  panel's) asks for it, on its words. */
+export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode } {
   const view = useBotView(s.key);
   const has = !!bot;
   const [words, n] = [find?.words, find?.n];
@@ -343,6 +353,6 @@ export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, f
     if (has && words != null && n != null) showBotSessionFind(s.key, { words, n });
   }, [has, s.key, words, n]);
   if (!bot) return { shown: null, record: true, find: find ?? null };
-  if (!view.session) return { shown: <BotConversation bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} />, record: false, find: null };
-  return { shown: <BotSessionBar bot={bot} now={now} onBack={() => showBotConversation(s.key)} />, record: true, find: view.find };
+  if (!view.session) return { shown: <BotConversation bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} />, record: false, find: null, button: <BotViewButton bot={bot} record={false} onClick={() => showBotSession(s.key, null)} /> };
+  return { shown: <BotSessionBar bot={bot} now={now} />, record: true, find: view.find, button: <BotViewButton bot={bot} record onClick={() => showBotConversation(s.key)} /> };
 }

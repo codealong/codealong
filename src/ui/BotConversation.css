@@ -75,11 +75,26 @@
   color: var(--ink-3);
   font: var(--type-meta);
 }
-.ca-botconv-foot .ca-linkbtn,
-.ca-botconv-quiet-list .ca-linkbtn,
 .ca-botconv-atwork .ca-linkbtn {
   font: var(--type-meta);
   white-space: nowrap;
+}
+
+/* A turn's way to its session's record: an icon, there on the turn under the pointer or the
+   keyboard, so a list of turns doesn't repeat it on every line. */
+.ca-botconv-show.ca-btn--sm.is-icon {
+  width: 20px;
+  height: 20px;
+  margin: -3px 0;
+  align-self: center;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+}
+.ca-botconv-said:hover .ca-botconv-show,
+.ca-botconv-quiet-list li:hover .ca-botconv-show,
+.ca-botconv-show:focus-visible {
+  opacity: 1;
 }
 
 /* Turns that said nothing to you: one line, open to a line each. */
