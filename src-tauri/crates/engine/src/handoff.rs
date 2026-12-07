@@ -404,7 +404,7 @@ pub fn resolve_place(target: &AccountCfg, asked: Option<Place>, home: &Path) -> 
 /// Preview a move or handoff without launching or modifying anything (`--snapshot --handoff-plan`,
 /// `codealong session handoff --dry-run`).
 pub fn preview(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<PlanPreview> {
-    let (s, account, lane, cwd) = session_home(board, cfg, key)?;
+    let (s, account, lane, cwd) = session_home(board, cfg, key, false)?;
     let target = resolve_target(cfg, s, &account, &ask.account)?;
     let target_harness = of(target).map(|a| a.harness().word()).unwrap_or(target.harness.as_str());
     let home = crate::util::home();
@@ -481,7 +481,7 @@ pub fn preview(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Plan
 /// Executes a move or handoff: native same-harness fast path when eligible, else generic handoff
 /// packet + full transcript file + target launch. Closes the source session when `!ask.keep`.
 pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prompt_author: Option<crate::acp::QueueAuthor>) -> Result<Outcome> {
-    let (s, account, lane, cwd) = session_home(board, cfg, key)?;
+    let (s, account, lane, cwd) = session_home(board, cfg, key, true)?;
     let target = resolve_target(cfg, s, &account, &ask.account)?;
 
     if uses_native_move(s, target, ask) {
@@ -648,7 +648,8 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
         }
     }
     let cfg = load_cfg()?;
-    let (s, source_acct, lane, cwd) = session_home(&board, &cfg, key).map_err(words)?;
+    // What's checked before it goes, a dry run's preview among it, changes nothing (`execute_as`).
+    let (s, source_acct, lane, cwd) = session_home(&board, &cfg, key, false).map_err(words)?;
     let check_boundary = matches!(from, crate::actions::From::Command(_) | crate::actions::From::Device);
     let check_explicit_exhausted = matches!(from, crate::actions::From::Command(Some(_)));
     let now = now_ms();
@@ -962,14 +963,20 @@ fn wait_for_end(in_turn: impl Fn() -> bool, title: &str) -> std::result::Result<
 
 /// Finds a session, its account, its own lane, and working directory without requiring its ID to
 /// be shell-safe (unlike native `--resume <id>`, generic handoffs never pass the source ID to a shell).
-fn session_home<'a>(board: &'a Board, cfg: &'a Config, key: &str) -> Result<(&'a Session, std::borrow::Cow<'a, AccountCfg>, &'a Lane, PathBuf)> {
+/// `goes`: a move that goes, which makes its worktree again where it's gone, for the copy to go on
+/// in (`worktree::goes_on_in`); a preview or a dry run changes nothing, and goes by its lane's
+/// folder there.
+fn session_home<'a>(board: &'a Board, cfg: &'a Config, key: &str, goes: bool) -> Result<(&'a Session, std::borrow::Cow<'a, AccountCfg>, &'a Lane, PathBuf)> {
     let (s, account) = find(board, cfg, key)?;
     account.ensure_on()?;
     let own = |l: &&Lane| l.sessions.iter().any(|x| x.key == key && x.visitor.is_none());
     let holds = |l: &&Lane| l.sessions.iter().any(|x| x.key == key);
     let lane = board.lanes.iter().find(own).or_else(|| board.lanes.iter().find(holds)).ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
-    // Its worktree is made again where it's gone (`worktree::goes_on_in`), for the copy to go on in.
-    let cwd = crate::worktree::goes_on_in(cfg, s, Path::new(&lane.path)).cwd;
+    let cwd = match goes {
+        true => crate::worktree::goes_on_in(cfg, s, Path::new(&lane.path)).cwd,
+        false if Path::new(&s.cwd).is_dir() => PathBuf::from(&s.cwd),
+        false => PathBuf::from(&lane.path),
+    };
     if !cwd.is_dir() {
         bail!("{} isn't there any more.", tilde(&cwd));
     }
@@ -2038,5 +2045,36 @@ mod tests {
         assert_eq!(glance(&withdrew_note("to answer “Pick one”")).unwrap().words(), "Moved · withdrew “Pick one”");
         assert_eq!(glance(&withdrew_note("to allow Bash")).unwrap().about, crate::glance::About::CarryOn);
         assert_eq!(glance("Unrelated message"), None);
+    }
+
+    /// A move's preview, and a dry run's, change nothing: a session whose worktree is gone keeps it
+    /// gone until the move goes, which makes it again for the copy (`session_home`).
+    #[test]
+    fn a_previewed_move_leaves_a_gone_worktree_gone() {
+        let homes = (crate::fixtures::scratch("handoff-gone-a"), crate::fixtures::scratch("handoff-gone-b"));
+        let main = crate::fixtures::scratch("handoff-gone-main");
+        let git = |args: &[&str]| {
+            let dir = main.to_string_lossy().into_owned();
+            crate::procs::run("git", &[&["-C", dir.as_str()], args].concat(), None, std::time::Duration::from_secs(30)).expect("git")
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"]);
+        let root = main.join(".claude/worktrees/brave-otter");
+        let root_s = root.to_string_lossy().into_owned();
+        git(&["worktree", "add", "-q", "-b", "worktree-brave-otter", &root_s]);
+        git(&["worktree", "remove", &root_s]);
+        let s = Session { live: false, cwd: root_s.clone(), branch: Some("worktree-brave-otter".into()), ..crate::fixtures::session("claude:claude:gone") };
+        let board = Board { lanes: vec![crate::fixtures::lane(&main.to_string_lossy(), vec![s])], ..Board::default() };
+        let acct = |name: &str, home: &Path| AccountCfg { name: name.into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let cfg = Config { accounts: vec![acct("claude", &homes.0), acct("claude2", &homes.1)], ..Config::default() };
+
+        preview(&board, &cfg, "claude:claude:gone", &Ask { account: "claude2".into(), ..Default::default() }).unwrap();
+        assert!(!root.exists(), "a preview made it again");
+        let (_, _, _, cwd) = session_home(&board, &cfg, "claude:claude:gone", false).unwrap();
+        assert_eq!(cwd, *main);
+        assert!(!root.exists());
+        let (_, _, _, cwd) = session_home(&board, &cfg, "claude:claude:gone", true).unwrap();
+        assert_eq!(cwd, root);
+        assert!(root.is_dir());
     }
 }
