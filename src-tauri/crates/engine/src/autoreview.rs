@@ -148,6 +148,7 @@ mod verify;
 use execute::*;
 use format::*;
 use project::*;
+pub(crate) use execute::review_ref;
 pub use execute::{again, begun, glance, is_held_notice, plan, review_now, run, send_now, submit_now, Begun};
 pub use format::{again_prompt, comment_body, commentable, draft_plan, first_prompt, marker, numbered, parse_reply, reply_after, skipped, Reading};
 pub use own::{back_message, nest_own, review_file};
@@ -570,6 +571,8 @@ pub struct Sent {
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
 }
 
 /// One PR's reviews.
@@ -837,7 +840,7 @@ pub enum Job {
     Post { pr: PrItem, head: String, review: String, agent: String, round: i64, by_hand: bool },
     /// Hand a PR of yours' review of commit `head`, written by `agent`, to `session`, its
     /// primary session.
-    Send { pr: PrItem, head: String, session: String, review: String, agent: String },
+    Send { pr: PrItem, head: String, session: String, review: String, agent: String, by_hand: bool },
     /// Tell a PR of yours' primary session (`session`) once that the review of commit `head` is
     /// held for its user after `handbacks` consecutive automatic review handbacks.
     SendHeld { pr: PrItem, head: String, session: String, handbacks: usize },
@@ -954,6 +957,9 @@ pub struct Reviewer {
     path: Option<PathBuf>,
     /// PRs with a job under way, by key.
     busy: HashSet<String>,
+    /// PRs with an in-flight `send_now` (manual send), kept out of stale-review eviction until
+    /// `told` records `Sent::by_hand`.
+    sending_by_hand: HashSet<String>,
     /// Each PR's head as first seen, and when, by key: new commits wait for it to hold still.
     heads: HashMap<String, (String, i64)>,
     /// A PR isn't looked at again before this (ms), by key.
@@ -1464,6 +1470,11 @@ impl Reviewer {
         }
     }
 
+    /// Which queued own-PR reviews (`(pr_url, short_head)`) are stale against `board` and `self.store`.
+    pub fn stale_queued_reviews(&self, board: &Board, queued: &[(String, String)]) -> HashSet<(String, String)> {
+        own::stale_queued_reviews(board, &self.store, &self.sending_by_hand, queued)
+    }
+
     /// The jobs due now, at `now` (ms), with reviews on as `cfg` says. A round under way goes on
     /// (`next`); a PR that waits on your review at a commit no round has had is to be reviewed,
     /// at once the first time and once its branch has held still after that, while fewer than
@@ -1844,10 +1855,10 @@ impl Reviewer {
                     _ => {}
                 }
             }
-            (Job::Send { head, .. }, Went::Sent(session)) => {
+            (Job::Send { head, by_hand, .. }, Went::Sent(session)) => {
                 self.post_failures.remove(&key);
                 if let Some(r) = t.rounds.iter_mut().rev().find(|r| r.head == *head) {
-                    r.sent = Some(Sent { session, at: now, failed: None });
+                    r.sent = Some(Sent { session, at: now, failed: None, by_hand: *by_hand });
                 }
             }
             (Job::Send { head, .. }, Went::Triaged(reason)) => {
@@ -1856,7 +1867,7 @@ impl Reviewer {
                     r.note = Some(format!("Triaged without interrupting the session: {reason}"));
                 }
             }
-            (Job::Send { head, session, .. }, Went::PostFailed(why)) => {
+            (Job::Send { head, session, by_hand, .. }, Went::PostFailed(why)) => {
                 let failures = self.post_failures.entry(key.clone()).or_default();
                 *failures += 1;
                 if *failures < POST_TRIES {
@@ -1865,7 +1876,7 @@ impl Reviewer {
                 }
                 self.post_failures.remove(&key);
                 if let Some(r) = t.rounds.iter_mut().rev().find(|r| r.head == *head) {
-                    r.sent = Some(Sent { session: session.clone(), at: now, failed: Some(why.clone()) });
+                    r.sent = Some(Sent { session: session.clone(), at: now, failed: Some(why.clone()), by_hand: *by_hand });
                 }
                 said = Err(Said::from(format!("Codealong couldn't hand its review of {} to its primary session: {why}", pr.key)));
             }
@@ -1873,7 +1884,7 @@ impl Reviewer {
             (Job::SendHeld { head, .. }, Went::Sent(session)) => {
                 self.post_failures.remove(&key);
                 if let Some(h) = t.rounds.iter_mut().rev().find(|r| r.head == *head).and_then(|r| r.held.as_mut()) {
-                    h.notified = Some(Sent { session, at: now, failed: None });
+                    h.notified = Some(Sent { session, at: now, failed: None, by_hand: false });
                 }
             }
             (Job::SendHeld { head, session, .. }, Went::PostFailed(why)) => {
@@ -1885,7 +1896,7 @@ impl Reviewer {
                 }
                 self.post_failures.remove(&key);
                 if let Some(h) = t.rounds.iter_mut().rev().find(|r| r.head == *head).and_then(|r| r.held.as_mut()) {
-                    h.notified = Some(Sent { session: session.clone(), at: now, failed: Some(why.clone()) });
+                    h.notified = Some(Sent { session: session.clone(), at: now, failed: Some(why.clone()), by_hand: false });
                 }
                 said = Err(Said::from(format!("Codealong couldn't tell its primary session the review of {} is held: {why}", pr.key)));
             }
@@ -6041,7 +6052,7 @@ mod tests {
             "o/r#9".into(),
             Tracked {
                 origin: Some(MAKER.into()),
-                rounds: vec![Round { sent: Some(Sent { session: MAKER.into(), at: NOW - 10_000, failed: None }), ..Round::new(HEAD, ReviewStage::Kept, NOW - 10_000) }],
+                rounds: vec![Round { sent: Some(Sent { session: MAKER.into(), at: NOW - 10_000, failed: None, by_hand: false }), ..Round::new(HEAD, ReviewStage::Kept, NOW - 10_000) }],
                 ..Default::default()
             },
         );
@@ -6089,5 +6100,38 @@ mod tests {
         // Goes straight to Job::Post without spending a Job::Verify pass.
         let next_job = r.due(&done, &cfg, NOW + 12_000).pop().unwrap();
         assert!(matches!(next_job, Job::Post { .. }), "expected Post without Verify, got {next_job:?}");
+    }
+
+    #[test]
+    fn stale_queued_reviews_evicts_on_same_tick_due_starts_new_review_unless_sending_by_hand() {
+        let mut r = Reviewer::default();
+        let cfg = own();
+        let maker = Session { status: Status::Idle, last_activity: NOW, live: true, ..fixtures::session(MAKER) };
+        let b1 = board(vec![mine(7, HEAD)], vec![maker.clone()]);
+        let j = r.due(&b1, &cfg, NOW).pop().unwrap();
+        r.told(&j, Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
+        let done = board(vec![mine(7, HEAD)], vec![maker.clone(), session(Status::Unread, NOW + 10_000)]);
+        read(&mut r, &done, &cfg, NOW + 11_000, "Bug.\n\nVerdict: request changes", "Codex");
+        let post = r.due(&done, &cfg, NOW + 12_000).pop().unwrap();
+        r.told(&post, Went::Kept(None), NOW + 13_000).unwrap();
+        let send = r.due(&done, &cfg, NOW + 14_000).pop().unwrap();
+        assert!(matches!(send, Job::Send { by_hand: false, .. }));
+        r.told(&send, Went::Sent(MAKER.into()), NOW + 15_000).unwrap();
+
+        let queued = vec![("https://github.com/o/r/pull/7".to_string(), short(HEAD).to_string())];
+        assert!(r.stale_queued_reviews(&done, &queued).is_empty(), "current commit is not stale");
+
+        // PR advances to NEXT; `due` starts a new `Job::Review` (putting o/r#7 into `busy`),
+        // yet `stale_queued_reviews` on the same tick still flags HEAD as stale immediately.
+        let b2 = board(vec![mine(7, NEXT)], vec![maker]);
+        let _ = r.due(&b2, &cfg, NOW + 20_000);
+        let jobs = r.due(&b2, &cfg, NOW + 20_000 + QUIET_MS);
+        assert!(matches!(jobs.as_slice(), [Job::Review { head, .. }] if head == NEXT), "{jobs:?}");
+        assert!(r.busy.contains("o/r#7"));
+        assert!(r.stale_queued_reviews(&b2, &queued).contains(&queued[0]), "new Job::Review in `busy` must not block evicting stale queued review");
+
+        // An in-flight manual `send_now` (`sending_by_hand`) does protect it from eviction.
+        r.sending_by_hand.insert("o/r#7".into());
+        assert!(r.stale_queued_reviews(&b2, &queued).is_empty());
     }
 }

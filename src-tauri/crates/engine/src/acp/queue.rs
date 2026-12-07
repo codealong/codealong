@@ -20,7 +20,7 @@
 //! (and on disk in `hosted.json`) until `session/prompt` is actually written, so a Stop or crash
 //! during `ready_model` still recovers it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 use std::sync::Arc;
@@ -177,6 +177,26 @@ pub(super) fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
         return None;
     }
     g.pr?.url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty())
+}
+
+/// Returns `(pr_url, short_head)` if `entry` is a Codealong-bylined own-PR review (`About::Review`
+/// via `glance::of_single`, respecting schedule/nudge/helper precedence) carrying both a PR URL
+/// and commit SHA. Returns `None` for user/agent prompts, batches, held notices, or messages
+/// merely quoting review text.
+pub(super) fn review_pr_head(entry: &HeldPrompt) -> Option<(String, String)> {
+    if !is_codealong(entry) {
+        return None;
+    }
+    let body = crate::send::from_codealong(&entry.text)?;
+    let body = body.trim();
+    let body = body.strip_prefix(crate::send::RESUMED_TO_TELL).map_or(body, str::trim_start);
+    if parse_batch_items(body).is_some() || crate::autoreview::is_held_notice(body) {
+        return None;
+    }
+    if crate::glance::of_single(body).about != crate::glance::About::Review {
+        return None;
+    }
+    crate::autoreview::review_ref(body)
 }
 
 /// Builds a new queued prompt with a unique id across turns and restarts (`author: None`).
@@ -1412,6 +1432,192 @@ pub fn unqueue(key: &str, id: &str) -> Result<Unqueued> {
     drop(sync);
     notify(Change::Board);
     Ok(Unqueued { message: "Took it out of what Codealong holds: it won't be sent.".into(), requeued: Vec::new() })
+}
+
+fn is_stale_review_entry(entry: &HeldPrompt, stale: &HashSet<(String, String)>) -> bool {
+    review_pr_head(entry).is_some_and(|r| stale.contains(&r))
+}
+
+fn push_unique_review_ref(entry: &HeldPrompt, out: &mut Vec<(String, String)>) {
+    if let Some(r) = review_pr_head(entry) {
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    }
+}
+
+fn steering_has_stale_review(h: &Hosted, stale: &HashSet<(String, String)>) -> (bool, bool) {
+    let steer_stale = h.steering.as_ref().is_some_and(|sc| !sc.superseded && is_stale_review_entry(&sc.msg, stale));
+    let mut rec_stale = false;
+    if let Some((_, rec)) = &h.steer_recovery {
+        super::steer::visit_recovery_chain(rec, |r| {
+            if !r.superseded
+                && (r.queued.as_ref().is_some_and(|(m, _, _)| is_stale_review_entry(m, stale))
+                    || r.direct.as_ref().is_some_and(|m| is_stale_review_entry(m, stale)))
+            {
+                rec_stale = true;
+            }
+        });
+    }
+    (steer_stale, rec_stale)
+}
+
+fn session_has_stale_review(h: &Hosted, stale: &HashSet<(String, String)>) -> bool {
+    if h.queue.iter().any(|m| is_stale_review_entry(m, stale)) || h.priority_next.iter().any(|m| is_stale_review_entry(m, stale)) {
+        return true;
+    }
+    let (steer_stale, rec_stale) = steering_has_stale_review(h, stale);
+    steer_stale || rec_stale
+}
+
+fn mark_stale_steering(h: &mut Hosted, stale: &HashSet<(String, String)>) -> usize {
+    let mut marked = 0usize;
+    if let Some(sc) = h.steering.as_mut() {
+        if !sc.superseded && is_stale_review_entry(&sc.msg, stale) {
+            sc.superseded = true;
+            marked += 1;
+        }
+    }
+    if let Some((_, rec)) = &h.steer_recovery {
+        super::steer::visit_recovery_chain(rec, |r| {
+            if !r.superseded
+                && (r.queued.as_ref().is_some_and(|(m, _, _)| is_stale_review_entry(m, stale))
+                    || r.direct.as_ref().is_some_and(|m| is_stale_review_entry(m, stale)))
+            {
+                r.superseded = true;
+                marked += 1;
+            }
+        });
+    }
+    marked
+}
+
+/// Lists distinct `(pr_url, short_head)` pairs for own-PR reviews currently waiting in any hosted
+/// ACP session's queue, `priority_next`, or unsuperseded in-flight steering claim.
+pub fn queued_review_refs() -> Vec<(String, String)> {
+    let st = state();
+    let mut out = Vec::new();
+    for h in st.sessions.values() {
+        for m in h.queue.iter().chain(&h.priority_next) {
+            push_unique_review_ref(m, &mut out);
+        }
+        if let Some(sc) = h.steering.as_ref().filter(|sc| !sc.superseded) {
+            push_unique_review_ref(&sc.msg, &mut out);
+        }
+        if let Some((_, rec)) = &h.steer_recovery {
+            super::steer::visit_recovery_chain(rec, |r| {
+                if !r.superseded {
+                    if let Some((m, _, _)) = &r.queued {
+                        push_unique_review_ref(m, &mut out);
+                    }
+                    if let Some(m) = &r.direct {
+                        push_unique_review_ref(m, &mut out);
+                    }
+                }
+            });
+        }
+    }
+    out
+}
+
+fn drop_stale_reviews_for_session(key: &str, stale: &HashSet<(String, String)>) -> Option<(usize, Option<String>)> {
+    let sync = lock_turn_sync();
+    let (next_queue, next_priority, omit_steering, write) = {
+        let st = state();
+        if HANDING_OVER.load(Ordering::SeqCst) {
+            return None;
+        }
+        let h = st.sessions.get(key)?;
+        if super::handover::is_handing_over_account(&h.account) {
+            return None;
+        }
+        let next_queue: Vec<HeldPrompt> = h.queue.iter().filter(|m| !is_stale_review_entry(m, stale)).cloned().collect();
+        let next_priority: Vec<HeldPrompt> = h.priority_next.iter().filter(|m| !is_stale_review_entry(m, stale)).cloned().collect();
+        let q_changed = next_queue.len() != h.queue.len();
+        let p_changed = next_priority.len() != h.priority_next.len();
+        let (omit_steering, rec_stale) = steering_has_stale_review(h, stale);
+        if !q_changed && !p_changed && !omit_steering && !rec_stale {
+            return None;
+        }
+        let write = queue_write_for_opts(key, h, q_changed.then_some(&next_queue), p_changed.then_some(&next_priority), None, omit_steering);
+        (next_queue, next_priority, omit_steering, write)
+    };
+    if write_queue_opt(&sync, key, write.as_ref()).is_err() {
+        return None;
+    }
+    let (dropped, retire_account, needs_resync) = {
+        let mut st = state();
+        let hand_over = HANDING_OVER.load(Ordering::SeqCst);
+        let Some(h) = st.sessions.get_mut(key) else {
+            drop(st);
+            note_queue_locked(&sync, key);
+            return None;
+        };
+        if hand_over || super::handover::is_handing_over_account(&h.account) {
+            drop(st);
+            note_queue_locked(&sync, key);
+            return None;
+        }
+        let q_before = h.queue.len();
+        let p_before = h.priority_next.len();
+        h.queue.retain(|m| !is_stale_review_entry(m, stale));
+        h.priority_next.retain(|m| !is_stale_review_entry(m, stale));
+        let q_dropped = q_before - h.queue.len();
+        let p_dropped = p_before - h.priority_next.len();
+        let s_marked = mark_stale_steering(h, stale);
+        let total = q_dropped + p_dropped + s_marked;
+        let drifted = h.queue != next_queue || h.priority_next != next_priority || (omit_steering && s_marked == 0);
+        if total == 0 {
+            (0, None, drifted)
+        } else {
+            if q_dropped > 0 || p_dropped > 0 {
+                h.queue_gen = h.queue_gen.wrapping_add(1);
+            }
+            super::options::reconcile_after_prompt_switch(h);
+            super::handover::clear_idle_if_empty_locked(key, h);
+            let retire = (!h.running && !super::handover::has_idle_work(h)).then(|| h.account.clone());
+            (total, retire, drifted)
+        }
+    };
+    if needs_resync {
+        note_queue_locked(&sync, key);
+    }
+    drop(sync);
+    (dropped > 0).then_some((dropped, retire_account))
+}
+
+/// Removes queued own-PR reviews matching `stale` (`(pr_url, short_head)`) across hosted ACP
+/// sessions before they run as wasted turns, persisting `hosted.json` under `TURN_SYNC` before
+/// mutating live state. Returns the number of queued/steering review entries dropped or marked
+/// superseded.
+pub fn drop_stale_reviews(stale: &HashSet<(String, String)>) -> usize {
+    if stale.is_empty() {
+        return 0;
+    }
+    let keys: Vec<String> = {
+        let st = state();
+        st.sessions.iter().filter(|(_, h)| session_has_stale_review(h, stale)).map(|(k, _)| k.clone()).collect()
+    };
+    if keys.is_empty() {
+        return 0;
+    }
+    let mut dropped = 0usize;
+    let mut retire_accounts: HashSet<String> = HashSet::new();
+    for key in keys {
+        if let Some((n, acct)) = drop_stale_reviews_for_session(&key, stale) {
+            dropped += n;
+            if let Some(a) = acct {
+                retire_accounts.insert(a);
+            }
+        }
+    }
+    if dropped > 0 {
+        notify(Change::Board);
+        for account in retire_accounts {
+            super::retire_if_stale(&account);
+        }
+    }
+    dropped
 }
 
 /// Drops returned queued prompt `ids` that a window has durably saved to its reply box draft.
@@ -4097,6 +4303,213 @@ done
         assert_eq!(content.matches("Sibling notice B must survive repark").count(), 1);
         assert_eq!(content.matches("2222222").count(), 1);
         drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn review_pr_head_extracts_codealong_own_reviews_and_ignores_user_edited_held_and_batches() {
+        let pr = sample_pr("northwind/atlas", 639);
+        let back = crate::autoreview::back_message(&pr, "88fe6ad1111111", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1);
+        let entry = make_as(crate::send::by_codealong(&back), Some(QueueAuthor::Codealong));
+        assert_eq!(review_pr_head(&entry), Some((pr.url.clone(), "88fe6ad".into())));
+
+        // Resumed-to-tell wrapper still resolves to the underlying PR review.
+        let resumed = make_as(crate::send::by_codealong(&format!("{}\n\n{back}", crate::send::RESUMED_TO_TELL)), Some(QueueAuthor::Codealong));
+        assert_eq!(review_pr_head(&resumed), Some((pr.url.clone(), "88fe6ad".into())));
+
+        // User-edited copy retaining the Codealong byline must NOT be auto-evicted.
+        let edited = make_as(crate::send::by_codealong(&back), Some(QueueAuthor::User));
+        assert_eq!(review_pr_head(&edited), None);
+
+        // Agent message, held notice, and coalesced batch return None.
+        let agent = make_as(crate::send::by_codealong(&back), Some(QueueAuthor::Agent));
+        assert_eq!(review_pr_head(&agent), None);
+        let held = make_as(crate::send::by_codealong(&crate::autoreview::held_message(&pr, "88fe6ad", "gwen", 6)), Some(QueueAuthor::Codealong));
+        assert_eq!(review_pr_head(&held), None);
+        let batch = make_as(format_batch(&[&back, "Another notice."]), Some(QueueAuthor::Codealong));
+        assert_eq!(review_pr_head(&batch), None);
+    }
+
+    #[test]
+    fn drop_stale_reviews_removes_stale_entries_persists_hosted_json_and_marks_steering_superseded() {
+        let acct = "test-drop-stale-reviews";
+        let key = format!("antigravity:{acct}:s1");
+        let dir = crate::store::test_dir("acp-drop-stale");
+        let hosted_path = dir.join("hosted.json");
+
+        let pr_stale = sample_pr("northwind/atlas", 639);
+        let pr_fresh = sample_pr("northwind/atlas", 640);
+        let pr_steer = sample_pr("northwind/atlas", 641);
+        let stale_body = crate::autoreview::back_message(&pr_stale, "88fe6ad1111111", "Codex, gpt-6.2-astra", "gwen", "[r639.md](files/a/r639.md)", 1);
+        let fresh_body = crate::autoreview::back_message(&pr_fresh, "15ba3e61111111", "Codex, gpt-6.2-astra", "gwen", "[r640.md](files/a/r640.md)", 1);
+        let steer_body = crate::autoreview::back_message(&pr_steer, "deadbee1111111", "Codex, gpt-6.2-astra", "gwen", "[r641.md](files/a/r641.md)", 1);
+
+        let user_msg = make_as("Please check this next.".into(), Some(QueueAuthor::User));
+        let stale_q = make_as(crate::send::by_codealong(&stale_body), Some(QueueAuthor::Codealong));
+        let fresh_q = make_as(crate::send::by_codealong(&fresh_body), Some(QueueAuthor::Codealong));
+        let stale_prio = make_as(crate::send::by_codealong(&stale_body), Some(QueueAuthor::Codealong));
+        let steer_msg = make_as(crate::send::by_codealong(&steer_body), Some(QueueAuthor::Codealong));
+
+        {
+            let mut h = Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                running: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                queue: vec![user_msg.clone(), stale_q.clone(), fresh_q.clone()],
+                priority_next: vec![stale_prio.clone()],
+                steering: Some(super::super::steer::SteerClaim::new(steer_msg.clone(), Vec::new(), Vec::new())),
+                ..Default::default()
+            };
+            h.queue_gen = 5;
+            state().sessions.insert(key.clone(), h);
+        }
+
+        let refs = queued_review_refs();
+        assert!(refs.contains(&(pr_stale.url.clone(), "88fe6ad".into())));
+        assert!(refs.contains(&(pr_fresh.url.clone(), "15ba3e6".into())));
+        assert!(refs.contains(&(pr_steer.url.clone(), "deadbee".into())));
+
+        let mut stale = HashSet::new();
+        stale.insert((pr_stale.url.clone(), "88fe6ad".into()));
+        stale.insert((pr_steer.url.clone(), "deadbee".into()));
+
+        // During handover, drop_stale_reviews refuses to mutate live state.
+        {
+            let _ho = super::super::handover::enter_handing_over_account_for_test(acct);
+            assert_eq!(drop_stale_reviews(&stale), 0);
+            assert_eq!(state().sessions[&key].queue.len(), 3);
+        }
+
+        let dropped = drop_stale_reviews(&stale);
+        assert_eq!(dropped, 3, "should drop queue item, priority_next item, and supersede steering");
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![user_msg.id.as_str(), fresh_q.id.as_str()]);
+            assert!(h.priority_next.is_empty());
+            assert!(h.steering.as_ref().is_some_and(|sc| sc.superseded));
+            assert_eq!(h.queue_gen, 6);
+        }
+        // `hosted.json` reflects the evicted queue (user + fresh review only; stale + superseded steer gone).
+        let on_disk: Vec<super::super::Remembered> = crate::store::read_or_default(&hosted_path);
+        assert_eq!(on_disk.len(), 1);
+        assert_eq!(on_disk[0].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![user_msg.id.as_str(), fresh_q.id.as_str()]);
+        assert!(on_disk[0].priority_next_ids.is_empty());
+
+        // Calling again with the same stale set is a no-op.
+        assert_eq!(drop_stale_reviews(&stale), 0);
+
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// Passive background waits (`Session::waits_in_background`, e.g. a Claude Monitor or background
+    /// shell after `end_turn`) must clear `autonomous_busy` and drain queued prompts (such as an
+    /// urgent PR review), while still tracking `background_waiting` so stale adapters aren't retired
+    /// out from under the running background task.
+    #[test]
+    fn passive_background_wait_clears_autonomous_busy_and_drains_queued_review_while_protecting_stale_adapter() {
+        super::super::init(|_| {});
+        let acct = "test-bg-wait-drains-queue";
+        let key = format!("claude:{acct}:s1");
+        let dir = crate::store::test_dir("acp-bg-wait");
+        let log = dir.join("prompt.log");
+        let script = format!(
+            r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"session/prompt"'*)
+      printf 'PROMPT:%s\n' "$line" >> '{}'
+      echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+      ;;
+  esac
+done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let pr = sample_pr("northwind/atlas", 638);
+        let review_text = crate::send::by_codealong(&crate::autoreview::back_message(&pr, "15ba3e6", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/a/r.md)", 1));
+        let queued = make_as(review_text, Some(QueueAuthor::Codealong));
+
+        {
+            let mut st = state();
+            st.sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    running: false,
+                    autonomous_busy: true,
+                    autonomous_at: 1_000,
+                    dispatch_idle: true,
+                    queue: vec![queued],
+                    ..Default::default()
+                },
+            );
+        }
+        // Register parked idle dispatch as `run_turn_loop` does when `promo_blocked` saw `autonomous_busy`.
+        let acct_cfg = super::super::tests::test_account(acct, "claude");
+        assert!(!super::super::handover::dispatch_idle_session(&key, Some(true), Some(Box::new(move |_, _| Ok(acct_cfg.clone())))));
+        assert!(super::super::handover::has_waiting_idle_dispatch(&key));
+        assert!(state().sessions[&key].autonomous_busy);
+        assert!(!log.exists(), "queued review must stay parked while autonomous_busy is true");
+
+        // An active autonomous turn (Working with no left_running) keeps autonomous_busy true.
+        let mut active_turn = crate::fixtures::session(&key);
+        active_turn.status = crate::model::Status::Working;
+        super::super::overlay_at(&mut active_turn, 1_500, 1_500);
+        assert!(state().sessions[&key].autonomous_busy);
+        assert!(!state().sessions[&key].background_waiting);
+        assert!(!log.exists(), "active autonomous turn must still block queued review");
+
+        // Once the turn ends and only a background Monitor/shell remains (`waits_in_background`),
+        // `overlay_at` clears `autonomous_busy`, sets `background_waiting`, and drains the queued review.
+        let mut bg_wait = crate::fixtures::session(&key);
+        bg_wait.status = crate::model::Status::Working;
+        bg_wait.background = Some("gh pr view 638".into());
+        assert!(bg_wait.waits_in_background());
+        super::super::overlay_at(&mut bg_wait, 2_000, 2_000);
+        assert!(!state().sessions[&key].autonomous_busy, "passive background wait must clear autonomous_busy");
+        assert!(state().sessions[&key].background_waiting, "passive background wait must set background_waiting");
+
+        super::super::tests::wait_until("queued review drained while waiting on background Monitor", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("15ba3e6"))
+        });
+
+        // While `background_waiting` is still true, a capability-stale adapter must NOT be retired.
+        assert!(state().sessions[&key].background_waiting);
+        let stale_ag = Arc::new(Agent {
+            account: acct.into(),
+            who: None,
+            packages: None,
+            told: Some(serde_json::json!({ "old": true })),
+            client: {
+                let cmd = super::super::tests::stand_in_sh(&script);
+                let rpc_log = std::fs::File::create(dir.join("stale.log")).unwrap();
+                crate::rpc::Client::spawn_grouped(cmd, crate::rpc::Stderr::Log(rpc_log), crate::rpc::Wire::JsonRpc2, |_, _| {}).unwrap()
+            },
+            caps: std::sync::Mutex::new(serde_json::Value::Null),
+            leases: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let stale_pid = stale_ag.client.pid();
+        state().agents.insert(acct.into(), stale_ag);
+        drop(ag);
+        assert!(!super::super::retire_if_stale(acct), "stale adapter must stay alive while session waits on background task");
+        assert!(state().agents.contains_key(acct));
+        assert!(crate::procs::pid_alive(stale_pid));
+
+        // Once the background Monitor/shell finishes, `overlay_at` clears `background_waiting` and retires the stale adapter.
+        let mut done_bg = crate::fixtures::session(&key);
+        done_bg.status = crate::model::Status::Idle;
+        super::super::overlay_at(&mut done_bg, 3_000, 3_000);
+        assert!(!state().sessions[&key].background_waiting);
+        assert!(!state().agents.contains_key(acct), "stale adapter should retire once background wait ends");
+        super::super::tests::wait_until("retired stale adapter exited", 5, || !crate::procs::pid_alive(stale_pid));
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }
