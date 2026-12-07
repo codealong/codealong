@@ -43,6 +43,7 @@ import {
   sessionItemsOf,
   sessionTops,
   botTops,
+  unlistedHelpers,
   saidLinesOf,
   shownSessionsOf,
   todoInQuery,
@@ -676,8 +677,8 @@ describe('the Sessions view’s lists', () => {
     // As Sessions lists them, its bot's own session left out for its row in Bots (useBoardLists.ts):
     // what asks you, under what's listed, or on its own; the helper at work nowhere.
     const items = sessionItemsOf([lane('/r/a', [asks, itsOwn, itsStarted, busy, busyFailed, started, yours])]);
-    const rest = placeHelpers(items, false);
-    const unlisted = items.filter((r) => !rest.includes(r));
+    const rest = placeHelpers(items, false, new Set(), [...items, head]);
+    const unlisted = unlistedHelpers(items, new Set(keysOf(rest)), new Set());
 
     it('takes its helpers, whatever they wait on, and what’s listed under them, with Started sessions apart', () => {
       expect(keysOf(rest)).toEqual(['asks', 'its-own', 'its-started', 'busy-failed', 'started', 'yours']);
@@ -699,6 +700,20 @@ describe('the Sessions view’s lists', () => {
       expect(underOf(botTops([head], others, [], 'under'))).toEqual([]);
       expect(botTops([head], others, [], 'under').rest).toEqual(others);
       expect(botTops([], rest, unlisted, 'under')).toEqual({ under: new Map(), rest });
+    });
+
+    it('lists a run of the bot’s under it only while it needs you, or where you asked to see its runs', () => {
+      const run = (key: string, status: Session['status']) => session(key, { status, headless: true, origin: { key: 'bot', how: 'started' } });
+      const runs = sessionItemsOf([lane('/r/a', [run('run', 'idle'), run('run-asks', 'needs')])]);
+      // The bot's session is on the board, though not among the rest: its runs aren't ones no
+      // session started, which are listed on their own.
+      const listed = placeHelpers(runs, false, new Set(), [...runs, head]);
+      expect(keysOf(listed)).toEqual(['run-asks']);
+      const under = (shown: Set<string>) => underOf(botTops([head], listed, unlistedHelpers(runs, new Set(keysOf(listed)), shown), 'apart'));
+      expect(under(new Set())).toEqual([['bot', ['run-asks']]]);
+      expect(under(new Set([runsShownKey('bot')]))).toEqual([['bot', ['run-asks', 'run']]]);
+      // Asking for all its helpers isn't asking for its runs.
+      expect(under(new Set(['bot']))).toEqual([['bot', ['run-asks']]]);
     });
 
     it('leaves a helper Sessions lists nowhere to the session among the rest it works for, as Sessions lists that one', () => {

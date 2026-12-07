@@ -705,6 +705,19 @@ export function sessionTops(shown: SessionItem[], pins: Pick<Pins, 'keys' | 'set
   return { listening, pinned, under, rest: shown.filter((r) => !listed.has(r.session.key)) };
 }
 
+/** The helpers and headless runs Sessions lists nowhere (`listed` has what it lists) that may go
+ *  under a bot's session (`botTops`'s `unlisted`), since that leads Sessions apart from the rest
+ *  `placeHelpers` lists them among: a helper at work, or any where you asked to see all of its
+ *  session's (`shown`), and a run where you asked to see its session's runs; otherwise a run is
+ *  only counted on its session's chip, as `placeHelpers` has it. */
+export function unlistedHelpers(all: readonly SessionItem[], listed: ReadonlySet<string>, shown: ReadonlySet<string>): SessionItem[] {
+  return all.filter(({ session: s }) => {
+    if (listed.has(s.key)) return false;
+    if (s.headless) return listedAll(s, shown);
+    return !!s.helper?.parent && (!['idle', 'stopped'].includes(s.status) || shown.has(s.helper.parent));
+  });
+}
+
 /** What goes under each bot's session in Bots (`heads`, its row there, which leads Sessions
  *  apart from the rest), and the `rest` of Sessions (`sessionTops`'s) that's left for its headings.
  *  Under a bot: its helpers, whatever they wait on (asked 2026-12-07: one that asks you goes under

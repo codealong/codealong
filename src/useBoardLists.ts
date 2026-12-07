@@ -31,6 +31,7 @@ import {
   sessionLabelOptions,
   sessionTops,
   botTops,
+  unlistedHelpers,
   shownSessionsOf,
   sideCounts,
   todoInFacets,
@@ -173,7 +174,10 @@ export function useBoardLists(input: ListsInput) {
   // Helpers under the sessions that started them, or out of sight while they don't need you.
   // The agents a session runs on narrow it after the rest, so each agent's count is of what it
   // would show.
-  const listedSessions = useMemo(() => placeHelpers(shownSessionsOf(sessionItems, cutoff, sessionPins.set, query, filter, said), !!query, helpersShown, sessionItems), [sessionItems, cutoff, sessionPins.set, query, filter, said, helpersShown]);
+  // A bot's session leads under Bots, out of the rest, and is on the board all the same: its runs
+  // aren't ones no session started, which are listed on their own.
+  const botHeads = useMemo(() => orchestratorRows.filter((r) => r.session.bot?.current), [orchestratorRows]);
+  const listedSessions = useMemo(() => placeHelpers(shownSessionsOf(sessionItems, cutoff, sessionPins.set, query, filter, said), !!query, helpersShown, [...sessionItems, ...botHeads]), [sessionItems, cutoff, sessionPins.set, query, filter, said, helpersShown, botHeads]);
   const shownSessions = useMemo(() => (facets.agents?.length || facets.sessionLabels?.length ? listedSessions.filter((r) => sessionInFacets(r, facets)) : listedSessions), [listedSessions, facets]);
   const agents = useMemo(() => agentOptions(listedSessions, facets), [listedSessions, facets]);
   const sessionLabels = useMemo(() => sessionLabelOptions(listedSessions, facets), [listedSessions, facets]);
@@ -195,13 +199,12 @@ export function useBoardLists(input: ListsInput) {
   const { listening: listeningRows, pinned: pinnedRows } = tops;
   // A bot's helpers go under its row in Bots, whatever they wait on, and with Started sessions
   // under their session, the sessions it started, leaving the rest (boardLists.ts `botTops`): its
-  // helpers at work, or all of them where you asked, from those Sessions lists nowhere else.
-  const botHeads = useMemo(() => orchestratorRows.filter((r) => r.session.bot?.current), [orchestratorRows]);
+  // helpers at work, or all of them where you asked, and its runs where you asked, from those
+  // Sessions lists nowhere else (`unlistedHelpers`).
   const botParts = useMemo(() => {
     if (botHeads.length === 0) return { under: tops.under, rest: tops.rest };
     const listed = new Set(shownSessions.map((r) => r.session.key));
-    const unlisted = sessionItemsOf(lanes).filter(({ session: s }) => !listed.has(s.key) && !!s.helper?.parent && (!['idle', 'stopped'].includes(s.status) || helpersShown.has(s.helper.parent)));
-    const bots = botTops(botHeads, tops.rest, unlisted, sessionStarted);
+    const bots = botTops(botHeads, tops.rest, unlistedHelpers(sessionItemsOf(lanes), listed, helpersShown), sessionStarted);
     return { under: new Map([...tops.under, ...bots.under]), rest: bots.rest };
   }, [botHeads, tops.under, tops.rest, shownSessions, lanes, helpersShown, sessionStarted]);
   const { under: topHelpers, rest: restRows } = botParts;
