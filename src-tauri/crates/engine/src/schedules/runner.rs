@@ -1554,10 +1554,15 @@ fn pick_for(board: &Board, cfg: &crate::config::Config, s: &Schedule, account: &
     }
 }
 
-/// The account bot `bot`'s latest session on the board ran on: its session now, else the last it
-/// had (`Session::bot`, numbered by the bot).
+/// The account bot `bot`'s latest session ran on: by the key the bot keeps (its session, the one its
+/// runs keep going, or its last before), which a session marked done or archived still has, though
+/// the board no longer lists it; else its latest on the board (`Session::bot`, numbered by the bot).
 fn bot_account_last<'a>(board: &'a Board, bot: &str) -> Option<&'a str> {
-    board.lanes.iter().flat_map(|l| l.sessions.iter()).filter_map(|x| Some((x, x.bot.as_ref().filter(|b| b.id == bot)?))).max_by_key(|(_, b)| (b.current, b.n)).map(|(x, _)| x.account.as_str())
+    let item = board.bots.iter().find(|b| b.bot.id == bot);
+    let key = item.and_then(|b| b.session.as_deref().or(b.kept.as_deref()).or_else(|| b.past.first().map(|p| p.key.as_str())));
+    key.and_then(crate::boundary::account_of_key).or_else(|| {
+        board.lanes.iter().flat_map(|l| l.sessions.iter()).filter_map(|x| Some((x, x.bot.as_ref().filter(|b| b.id == bot)?))).max_by_key(|(_, b)| (b.current, b.n)).map(|(x, _)| x.account.as_str())
+    })
 }
 
 /// A bot's start out of sight (`hidden`) for one where it said that can't be made (`asked`): taken
@@ -1960,6 +1965,17 @@ mod tests {
         let past = board(vec![on("a", "claude", Some(of(12, false))), on("b", "claude2", Some(of(13, false)))]);
         assert_eq!(bot_account_last(&past, "b-1"), Some("claude2"), "the last it had");
         assert_eq!(bot_account_last(&board(vec![on("c", "claude3", None)]), "b-1"), None);
+        // Its last marked done, off the board: the key it keeps says.
+        let item = |kept: Option<&str>, past: Option<&str>| crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-1".into(), ..Default::default() },
+            kept: kept.map(str::to_string),
+            past: past.map(|k| crate::schedules::PastSession { key: k.into(), n: 3, ..Default::default() }).into_iter().collect(),
+            ..Default::default()
+        };
+        let done = Board { bots: vec![item(Some("claude:claude2:d"), None)], ..board(vec![on("c", "claude3", None)]) };
+        assert_eq!(bot_account_last(&done, "b-1"), Some("claude2"), "the one it keeps");
+        let earlier = Board { bots: vec![item(None, Some("codex:codex:e"))], ..board(vec![]) };
+        assert_eq!(bot_account_last(&earlier, "b-1"), Some("codex"), "its last before");
     }
 
     fn schedule(id: &str, when: When) -> Schedule {
