@@ -180,6 +180,7 @@ interface ChipProps {
 
 function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSignIn, onPeek, onUnpeek, training, resets, sort }: ChipProps) {
   const plain = u.error?.replace(/`/g, '') ?? '';
+  const email = u.signedInAs?.email;
   // Signed out, the last reading of whether it's trained on still stands, and its card with it.
   const trainingPeeks = !!training && !measure;
   if (u.needsSignIn) {
@@ -188,7 +189,7 @@ function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSi
         type="button"
         className={cx('ca-uchip', 'is-attn', training && 'is-training', sort?.className)}
         style={sort?.style}
-        title={measure ? undefined : `${plain}. Click to sign in`}
+        title={measure ? undefined : [email, `${plain}. Click to sign in`].filter(Boolean).join(' · ')}
         onClick={onSignIn}
         onPointerDown={sort?.onPointerDown}
         onMouseEnter={trainingPeeks ? (e) => onPeek?.(e.currentTarget) : undefined}
@@ -204,7 +205,7 @@ function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSi
     );
   }
   const stale = isStale(u);
-  const about = [u.account, u.plan, asOfPhrase(u, now), stale ? plain : null].filter(Boolean).join(' · ');
+  const about = [u.account, u.plan, email, asOfPhrase(u, now), stale ? plain : null].filter(Boolean).join(' · ');
   // The label stands in for everything the chip shows, the note in place of meters included.
   const summary = u.meters.length ? u.meters.map((m) => meterTitle(m, now)).join('; ') : usageNote(u);
   const headline = fit !== 'all' ? headlineMeter(u.meters) : null;
@@ -218,7 +219,7 @@ function AccountChip({ usage: u, now, fit = 'all', measure = false, onOpen, onSi
       className={cx('ca-uchip', fit === 'tight' && 'is-tight', stale && 'is-stale', training && 'is-training', sort?.className)}
       style={sort?.style}
       title={measure || peeks ? undefined : `${about}. Show what it used and cost`}
-      aria-label={`${u.account}${u.plan ? `, ${u.plan}` : ''}${summary ? `. ${summary}` : ''}${stale ? `. ${plain}` : ''}${training ? `. ${cardTitle(training)}: ${training.note}` : ''}${resets ? `. ${resetsTitle(resets)}${!usable(resets) && resets.note ? `: ${resets.note}` : ''}` : ''}`}
+      aria-label={`${u.account}${u.plan ? `, ${u.plan}` : ''}${email ? `, ${email}` : ''}${summary ? `. ${summary}` : ''}${stale ? `. ${plain}` : ''}${training ? `. ${cardTitle(training)}: ${training.note}` : ''}${resets ? `. ${resetsTitle(resets)}${!usable(resets) && resets.note ? `: ${resets.note}` : ''}` : ''}`}
       onClick={onOpen}
       onPointerDown={sort?.onPointerDown}
       onMouseEnter={peeks ? (e) => onPeek?.(e.currentTarget) : undefined}
@@ -299,6 +300,7 @@ function UsageCard({ usage: u, now, anchor, meters, training: t, onStopTraining,
     card.style.top = `${Math.max(8, r.top - card.offsetHeight - 6)}px`;
   });
   const stale = isStale(u);
+  const email = u.signedInAs?.email;
   const asOf = asOfPhrase(u, now);
   const read = t && readNote(t, now);
   const early = r && earlyNote(u.meters);
@@ -313,9 +315,12 @@ function UsageCard({ usage: u, now, anchor, meters, training: t, onStopTraining,
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
     >
-      <div className="ca-ucard-head">
-        <span className="ca-uchip-name">{u.account}</span>
-        {u.plan && <span className="ca-ucard-plan">{u.plan}</span>}
+      <div className="ca-ucard-top">
+        <div className="ca-ucard-head">
+          <span className="ca-uchip-name">{u.account}</span>
+          {u.plan && <span className="ca-ucard-plan">{u.plan}</span>}
+        </div>
+        {email && <div className="ca-ucard-email">{email}</div>}
       </div>
       {t && (
         <div className="ca-training">
