@@ -154,5 +154,6 @@ mod transcript;
 mod turns;
 mod usage;
 pub mod views;
+mod wakeask;
 pub mod windowfeed;
 mod worktree;

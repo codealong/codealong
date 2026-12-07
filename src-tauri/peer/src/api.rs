@@ -1084,6 +1084,13 @@ pub struct Pending {
     /// don't know it show it as a call to allow, which comes to the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_to: Option<MoveAsk>,
+    /// It's another session's message held because this session isn't running (`wakeask.rs`):
+    /// `input` is the message, `from_key` names its sender, Allow resumes the session and sends
+    /// it, and Deny drops it and tells its sender. Only you allow it: at its Mac or from a phone,
+    /// not from another Mac. Devices that don't know it show it as a held message to deliver
+    /// (`message: true`), which comes to the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<WakeAsk>,
     /// Monotonic instance stamp for hosted ACP permissions/forms (`Permission::asked_at`), so
     /// answering a question card or side reply rejects a replacement form that reused the same
     /// connection-local JSON-RPC id (`form-1`).
@@ -1121,6 +1128,18 @@ pub struct HeldMessage {
     pub text: String,
     /// When it was sent (epoch ms).
     pub at: i64,
+}
+
+/// Another session's message waiting for your OK to resume a stopped session (`Pending::wake`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct WakeAsk {
+    /// Where resuming will open it, as a phrase ("in the background", "in Codealong", "in Rex").
+    pub place: String,
+    /// True when this session skips permission prompts (or may) where the sending session doesn't.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub escalates: bool,
 }
 
 /// Where a session's agent asks to move it (`Pending::move_to`).

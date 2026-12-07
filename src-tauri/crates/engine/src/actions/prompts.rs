@@ -44,8 +44,17 @@ fn pending_of_for(engine: &Handle, key: &str, intended_aside: Option<&str>) -> R
         let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
         harness::adapter(s.harness).pending(&harness::Ctx { account: &account }, s)
     };
+    let board = engine.board();
+    if pending.is_none() {
+        if let Ok(cfg) = cfg() {
+            pending = crate::wakeask::pending_for(&board, &cfg, key);
+        }
+    }
     if let Some(p) = &mut pending {
-        p.held = crate::outbox::held_for(&engine.board(), key);
+        p.held.extend(crate::outbox::held_for(&board, key));
+        if p.wake.is_none() && !is_answerable_question(p) {
+            p.held.extend(crate::wakeask::extra_held_for(&board, key));
+        }
     }
     Ok(pending)
 }
@@ -62,6 +71,7 @@ pub(crate) fn is_answerable_question(p: &api::Pending) -> bool {
         && !p.no_message_answer
         && p.terminal.is_none()
         && p.move_to.is_none()
+        && p.wake.is_none()
         && !p.plan
         && !p.message
         && !p.questions.iter().any(|q| q.form.as_ref().is_some_and(|f| f.choices_only || f.secret || f.hint.is_some()))
@@ -450,6 +460,13 @@ pub(crate) fn answer_question_from_side_with(
 pub(super) fn discard_held(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
     let p: params::DiscardHeld = c.read()?;
+    if crate::wakeask::is_id(&p.id) {
+        return match crate::wakeask::discard(engine, key, &p.id).map_err(words)? {
+            crate::wakeask::Discard::Removed(_) => Ok(json!("Discarded the held message.")),
+            crate::wakeask::Discard::Missing => Ok(json!("That held message is already gone.")),
+            crate::wakeask::Discard::Sending => Err("That message is being sent right now and couldn't be discarded.".into()),
+        };
+    }
     match crate::outbox::discard(engine, key, &p.id).map_err(words)? {
         crate::outbox::Discard::Removed(_) => Ok(json!("Discarded the held message.")),
         crate::outbox::Discard::Missing => Ok(json!("That held message is already gone.")),
@@ -599,6 +616,7 @@ pub(super) fn answer_here(engine: &Handle, c: &Call) -> Result<Value, String> {
     let saying = p.message.as_deref().map(str::trim).filter(|m| !m.is_empty() && answer == api::Answer::Deny && answers.is_none());
     if crate::terminal::is_id(&id) { return answer_run(engine, c, key, &id, answer, saying); }
     if crate::agentmove::is_id(&id) { return crate::agentmove::answer(engine, c, key, &id, answer, saying); }
+    if crate::wakeask::is_id(&id) { return crate::wakeask::answer(engine, c, key, &id, answer, saying); }
     if acp::hosts(key) {
         // What it asks of you there is a form (acp/forms.rs), answered with what you picked and
         // wrote, or questions its agent asked without waiting on them (actions/aside.rs).

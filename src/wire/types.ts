@@ -4053,6 +4053,14 @@ dialog?: boolean,
  */
 moveTo?: MoveAsk | null, 
 /**
+ * It's another session's message held because this session isn't running (`wakeask.rs`):
+ * `input` is the message, `from_key` names its sender, Allow resumes the session and sends
+ * it, and Deny drops it and tells its sender. Only you allow it: at its Mac or from a phone,
+ * not from another Mac. Devices that don't know it show it as a held message to deliver
+ * (`message: true`), which comes to the same.
+ */
+wake?: WakeAsk | null, 
+/**
  * Monotonic instance stamp for hosted ACP permissions/forms (`Permission::asked_at`), so
  * answering a question card or side reply rejects a replacement form that reused the same
  * connection-local JSON-RPC id (`form-1`).
@@ -7651,6 +7659,16 @@ note: string,
  * When it was marked; 0 when written by hand without a time.
  */
 since: number, };
+
+export type WakeAsk = { 
+/**
+ * Where resuming will open it, as a phrase ("in the background", "in Codealong", "in Rex").
+ */
+place: string, 
+/**
+ * True when this session skips permission prompts (or may) where the sending session doesn't.
+ */
+escalates?: boolean, };
 
 export type Way = { "kind": "typed", app: string, } | { "kind": "background" } | { "kind": "message" } | { "kind": "resume", app: string, } | { "kind": "claude-app" } | { "kind": "codex-app" } | { "kind": "opencode" } | { "kind": "antigravity" } | { "kind": "cursor" } | { "kind": "aside" };
 

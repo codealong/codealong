@@ -568,7 +568,11 @@ pub(super) fn session_pending(c: &mut Client, key: &str, json: bool) -> Result<(
         println!("Asks: {header}{} ({several}{})", q.question, choices.join(", "));
     }
     if p.questions.is_empty() {
-        println!("Waits to run: {} (id {})", p.label, p.id);
+        if p.wake.is_some() {
+            println!("Held message to resume and send: {} (id {})", p.label, p.id);
+        } else {
+            println!("Waits to run: {} (id {})", p.label, p.id);
+        }
     } else {
         println!("Their id: {} (for `session suggest --pick … --pending`)", p.id);
     }

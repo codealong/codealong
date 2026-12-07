@@ -184,6 +184,20 @@ pub fn apply_move_ask(s: &mut Session, at: i64, ready_at: i64, label: String) {
     s.asks = false;
 }
 
+/// Lays another session's held wake-and-send approval (`wakeask.rs`) over its target session: it
+/// needs you to approve resuming and delivering the message, unless the session is archived,
+/// actively taking a turn, or already waiting on you at a prompt.
+pub fn apply_wake_ask(s: &mut Session, at: i64, from: &str) {
+    if s.archived || s.status == Status::Working || s.waits_at_a_prompt() {
+        return;
+    }
+    s.status = Status::Needs;
+    s.status_since = Some(at);
+    s.excerpt = Some(format!("{}{from}", crate::model::HELD_MESSAGE));
+    s.stalled_since = None;
+    s.asks = false;
+}
+
 /// Lays a start that waits on you (`starting.rs`) over the session that asked for it, unless the
 /// session is archived, already needs you, failed, or is actively taking a turn.
 pub fn apply_start_waits(s: &mut Session, since: i64, excerpt: String) {
@@ -650,7 +664,9 @@ pub fn snoozes_woken(board: &Board, snoozed: &[Snooze], now: i64) -> Vec<String>
 /// when its status did, or where only its record is read, when its turn ended.
 pub fn snooze_called_back(s: &Session, at: i64) -> bool {
     let waits = s.stalled_since.or(s.status_since).or(s.turn_ended);
-    s.status == Status::Needs && s.input_at.is_some_and(|came| came > at && waits.is_some_and(|w| w >= came))
+    let from_turn = s.status == Status::Needs && s.input_at.is_some_and(|came| came > at && waits.is_some_and(|w| w >= came));
+    let held_message = s.status == Status::Needs && s.need() == Some(Need::Message) && s.status_since.is_some_and(|w| w > at);
+    from_turn || held_message
 }
 
 /// Applies a move to the top from Codealong to a session (`Session::raised`), after its snooze,
@@ -2270,5 +2286,46 @@ mod tests {
             apply_read_wait(&mut s, NOW - 900);
             assert_eq!(s.reading, None);
         }
+    }
+
+    /// A held wake-and-send approval puts a stopped session into Needs you as a held message,
+    /// wakes a snooze from before it arrived, and yields to a snooze set afterwards, an active
+    /// turn, an existing prompt, or archive.
+    #[test]
+    fn a_held_wake_surfaces_a_stopped_session_and_wakes_an_earlier_snooze() {
+        const MIN: i64 = 60_000;
+        let mut stopped = crate::fixtures::session("kestrel");
+        (stopped.live, stopped.status, stopped.status_since) = (false, Status::Stopped, Some(NOW - 60 * MIN));
+        apply_wake_ask(&mut stopped, NOW - 5 * MIN, "“Ask-you helper”");
+        assert_eq!(stopped.status, Status::Needs);
+        assert_eq!(stopped.status_since, Some(NOW - 5 * MIN));
+        assert_eq!(stopped.need(), Some(Need::Message));
+        assert_eq!(stopped.excerpt.as_deref(), Some("Held message from “Ask-you helper”"));
+
+        // An earlier snooze is woken when the held wake arrives afterwards; a later snooze stays.
+        let earlier = Snooze { key: stopped.key.clone(), at: NOW - 20 * MIN, until: NOW + 60 * MIN, room: false, wake: None };
+        let mut s1 = stopped.clone();
+        apply_snooze(&mut s1, Some(&earlier), 0, NOW);
+        assert_eq!(s1.snoozed_until, None);
+        assert!(snooze_called_back(&stopped, earlier.at));
+
+        let later = Snooze { key: stopped.key.clone(), at: NOW - MIN, until: NOW + 60 * MIN, room: false, wake: None };
+        let mut s2 = stopped.clone();
+        apply_snooze(&mut s2, Some(&later), 0, NOW);
+        assert_eq!(s2.snoozed_until, Some(later.until));
+        assert!(!snooze_called_back(&stopped, later.at));
+
+        // Never overwrites archived, working, or a session already waiting at a prompt.
+        let mut archived = Session { archived: true, live: false, status: Status::Stopped, ..crate::fixtures::session("a") };
+        apply_wake_ask(&mut archived, NOW, "“Helper”");
+        assert_eq!(archived.status, Status::Stopped);
+
+        let mut working = Session { status: Status::Working, ..crate::fixtures::session("w") };
+        apply_wake_ask(&mut working, NOW, "“Helper”");
+        assert_eq!(working.status, Status::Working);
+
+        let mut waiting = Session { status: Status::Needs, excerpt: Some("Bash · `ls`".into()), ..crate::fixtures::session("p") };
+        apply_wake_ask(&mut waiting, NOW, "“Helper”");
+        assert_eq!(waiting.excerpt.as_deref(), Some("Bash · `ls`"));
     }
 }

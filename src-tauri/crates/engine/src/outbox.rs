@@ -982,7 +982,12 @@ pub fn overlay(s: &mut crate::model::Session) {
         return;
     }
     if let Ok(out) = outbox().lock() {
-        s.held_stamp = out.stamp_for(&s.key);
+        if let Some(stamp) = out.stamp_for(&s.key) {
+            s.held_stamp = Some(match &s.held_stamp {
+                Some(existing) => format!("{existing}+{stamp}"),
+                None => stamp,
+            });
+        }
     }
 }
 
@@ -1133,6 +1138,12 @@ pub fn send_or_hold_outcome(engine: &Handle, key: &str, text: &str, sender: Send
     };
     let before_origins = crate::origins::current_checked();
     let sent = send::send_here(engine, key, text, sender, now);
+    if let (Some(By::Agent), true, Err(e)) = (&by, crate::wakeask::runs(), &sent) {
+        if let Some(wake) = e.downcast_ref::<crate::wakeask::NeedsWakeApproval>() {
+            let held = crate::wakeask::hold(engine, &wake.to, &wake.title, from, text, fyi, wake.escalates, wake.bot_slug.as_deref())?;
+            return Ok(SendOutcome::Held(held));
+        }
+    }
     let (Some(by), true, Err(e)) = (by, RUNS.load(Ordering::SeqCst), &sent) else {
         return sent.map(SendOutcome::Sent);
     };

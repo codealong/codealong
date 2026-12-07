@@ -15,6 +15,7 @@ fn with_runs(mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
     for s in &mut sessions {
         crate::terminal::overlay(s);
         crate::agentmove::overlay(s);
+        crate::wakeask::overlay(s);
         crate::terminal::overlay_running(s, now);
         crate::terminal::overlay_yours(s, now);
         crate::terminal::overlay_input(s, now, crate::terminals::asking);
@@ -497,6 +498,7 @@ impl Engine {
             crate::claude::asks::overlay(s);
             crate::terminal::overlay(s);
             crate::agentmove::overlay(s);
+            crate::wakeask::overlay(s);
             crate::outbox::overlay(s);
             // Another session's message it holds says whose it is, and Codealong's own what its
             // card says, as the conversation will.

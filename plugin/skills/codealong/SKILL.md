@@ -233,9 +233,12 @@ or Cursor.
   with your message, told it had stopped, and the answer says it was: it takes a while to
   start and spends its account's usage, so message a stopped session only when your user's
   task calls for it, such as sending the session that started you what it asked for, or
-  handing one you started more of its work rather than starting another. Its user may have
-  turned that off, for all sessions or all but those linked by `codealong start`; the error
-  says why when nothing went. A new session is `codealong start`, with your user's say-so.
+  handing one you started more of its work rather than starting another. When automatic
+  resumes are turned off (or the target skips permission prompts where your session doesn't),
+  Codealong holds your message for up to a day and shows a Resume & send card on the target
+  session for your user to approve or decline — the answer says it's held, so don't send it
+  again. Archived sessions are never resumed or held. A new session is `codealong start`, with
+  your user's say-so.
 - A session moved to another account or agent (Move to, in Codealong, or `codealong session
   handoff me --to <account>` for your own) goes on there as a new session with a key of its own. A message to the old key is turned away with the new one named (from one of
   its own helpers it goes on to the copy, with a note naming it), and `codealong session show`
