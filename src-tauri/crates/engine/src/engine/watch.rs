@@ -270,6 +270,7 @@ impl Engine {
             }
             // A bot's conversation or status, which its row and panel show (`bots::Item`).
             if crate::bots::voice::is_said(&config::support_dir(), &p) {
+                self.load_bot_asks();
                 self.mark_dirty("a bot's conversation");
                 continue;
             }

@@ -150,4 +150,9 @@ describe('a bot’s conversation', () => {
     expect(botViewOf('claude:c:back').session).toBe(false);
     expect(backToConversation(null)).toBe(false);
   });
+
+  it('shows a question it asked you with what you answered: the first you wrote after it, none while it’s open', () => {
+    const rows = botRows([entry('ask', 1, { text: 'Upgrade?', choices: ['Yes', 'No'] }), entry('turn', 2), entry('you', 3, { text: 'No' }), entry('ask', 4, { text: 'Pin it?' })]);
+    expect(rows.filter((r) => r.kind === 'ask').map((r) => (r.kind === 'ask' ? [r.entry.text, r.answered] : null))).toEqual([['Upgrade?', 'No'], ['Pin it?', null]]);
+  });
 });

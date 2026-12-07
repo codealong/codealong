@@ -88,6 +88,18 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "ask",
+            "description": "Ask your user something none of your helpers is already asking, with the choices you'd offer; they can write their own answer too. It doesn't stop you: go on with what doesn't wait on it. You're in their Needs you until they answer, and their answer comes to you as a message from them, with your question.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "question": { "type": "string", "description": "The question, in Markdown." },
+                    "choices": { "type": "array", "items": { "type": "string" }, "description": "The choices to offer, a few words each." },
+                },
+                "required": ["question"],
+            },
+        },
+        {
             "name": "status",
             "description": "Set your one-line status, which your user sees under your name and on your row in their list: what's at work, what waits on them, what's next (\"2 at work · 1 asks you · next sweep 9:00\"). Keep it current as that changes.",
             "inputSchema": {
@@ -104,6 +116,7 @@ fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
     let op = op_of(tool, args)?;
     let (key, board, cfg) = speaker(tools)?;
     match bots::apply_op(op, Some(&key), Some(&board), &cfg, now_ms()).map_err(crate::util::words)? {
+        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => Ok("Asked, in your conversation with your user: their answer comes to you as a message.".into()),
         OpResult::Said(_) => Ok("Said, in your conversation with your user.".into()),
         OpResult::Status(s) => Ok(format!("Your status: {}", s.line)),
         _ => Ok("Done.".into()),
@@ -119,6 +132,10 @@ fn op_of(tool: &str, args: &Value) -> Result<Op, String> {
             Ok(Op::Say { text: text("text")?, about })
         }
         "status" => Ok(Op::Status { line: text("line")? }),
+        "ask" => {
+            let choices = args.get("choices").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            Ok(Op::Ask { question: text("question")?, choices })
+        }
         _ => Err(format!("There's no tool {tool}.")),
     }
 }
@@ -202,7 +219,9 @@ mod tests {
         assert_eq!(op_of("status", &json!({ "line": "2 at work" })).unwrap(), Op::Status { line: "2 at work".into() });
         assert!(op_of("say", &json!({ "text": "  " })).is_err());
         assert!(op_of("status", &json!({})).is_err());
+        assert_eq!(op_of("ask", &json!({ "question": "Upgrade now?", "choices": ["Upgrade", "Wait"] })).unwrap(), Op::Ask { question: "Upgrade now?".into(), choices: vec!["Upgrade".into(), "Wait".into()] });
         assert!(op_of("ask", &json!({})).is_err());
+        assert!(op_of("rm", &json!({})).is_err());
     }
 
     /// It speaks for the bot by its session numbered `n` while that's the bot's now, as what's

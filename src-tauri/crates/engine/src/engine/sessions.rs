@@ -111,6 +111,19 @@ impl Engine {
     /// had, followed to where they moved, each with the bot's face beside its title (its picture or
     /// its emoji, emblems.rs `Store::of_bot`), as their helpers have, whatever their own emblem
     /// would be.
+    /// Each bot's open question to you over its session now (`board::apply_bot_ask`).
+    fn with_bot_asks(&self, sessions: &mut [Session]) {
+        if self.bot_asks.is_empty() {
+            return;
+        }
+        for s in sessions.iter_mut() {
+            let ask = s.bot.as_ref().filter(|b| b.current).and_then(|b| self.bot_asks.get(&b.id)).cloned();
+            if let Some(ask) = ask {
+                board::apply_bot_ask(s, ask.at, &ask.question);
+            }
+        }
+    }
+
     fn with_bots(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         let by = crate::bots::sessions(&self.bots, &self.schedule_runs);
         // What each kept watch over for a bot, its bot here or deleted (`Session::watched`).
@@ -553,6 +566,8 @@ impl Engine {
         let sessions = self.with_bots(sessions);
         let mut sessions = self.with_insights(sessions, now);
         sessions.iter_mut().for_each(board::quiet_orchestrator);
+        // A bot's open question to you, after an orchestrator's quieting, which would take it back.
+        self.with_bot_asks(&mut sessions);
         let sessions = with_runs(sessions, now);
         let sessions = self.with_starts(sessions, now);
         let sessions = self.with_suggestions(sessions);
@@ -871,6 +886,26 @@ mod tests {
         assert_eq!(faces(&e)["claude:claude:h"], drawn);
         e.bots.bots[0] = crate::bots::Bot { emoji: String::new(), drawn: None, ..bot };
         assert_eq!(faces(&e)["claude:claude:now"], Some(own), "no face: its own");
+    }
+
+    /// A bot's open question to you is laid over its session now, which needs you with it; its
+    /// sessions before, and any other, as they were.
+    #[test]
+    fn a_bots_open_question_puts_its_session_now_in_needs_you() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        e.bots = crate::bots::File { bots: vec![crate::bots::Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), ..crate::bots::Bot::default() }] };
+        let past = crate::schedules::PastSession { key: "claude:claude:old".into(), n: 13, ..Default::default() };
+        e.schedule_runs.of.insert("b-1".into(), crate::schedules::Track { thread: Some("claude:claude:now".into()), n: 14, was: vec![past], ..Default::default() });
+        e.bot_asks.insert("b-1".into(), crate::bots::voice::OpenAsk { at: 10, question: "Upgrade to v5 now?".into(), choices: vec!["Upgrade".into()] });
+        let idle = |id: &str| Session { status: Status::Idle, ..Session::new(Harness::Claude, "claude", id) };
+        let mut sessions = e.with_bots(vec![idle("now"), idle("old"), idle("else")]);
+        e.with_bot_asks(&mut sessions);
+        let by: HashMap<String, Session> = sessions.into_iter().map(|s| (s.key.clone(), s)).collect();
+        assert_eq!((by["claude:claude:now"].status, by["claude:claude:now"].asks, by["claude:claude:now"].excerpt.as_deref()), (Status::Needs, true, Some("Asks you · Upgrade to v5 now?")));
+        assert_eq!(by["claude:claude:old"].status, Status::Idle);
+        assert_eq!(by["claude:claude:else"].status, Status::Idle);
     }
 
     #[test]

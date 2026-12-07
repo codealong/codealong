@@ -39,6 +39,7 @@ import { runFolder } from './RunButton';
 import { SessionPanel, type SessionPanelProps } from './SessionPanel';
 import { StartingPanel, startingMenu } from './StartingPanel';
 import { waitingRunsFor } from '../schedules';
+import { botOf } from '../bots';
 
 /** What the card reads from the board: what's around the session, and what's pinned in Sessions. */
 export type CardBoard = Pick<Board, 'prs' | 'lanes' | 'todos' | 'sides' | 'starting' | 'nudgeAbout' | 'reviews' | 'repos' | 'teamFiles' | 'terminals'> & {
@@ -242,6 +243,7 @@ export function SessionCard({ lane, session, apps, now, board, there, can, canFo
       lineage={context.lineage}
       schedule={context.schedule}
       waiting={waitingRunsFor(board?.schedules, board?.bots, session.key)}
+      botAsk={botOf(board?.bots, session)}
       report={report}
       onShowSchedule={(id) => void showMain({ kind: 'schedule', id })}
       onShowSession={onShowSession}

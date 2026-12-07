@@ -443,7 +443,7 @@ mod tests {
         let args = tools_args(Some(&tools));
         assert!(args.starts_with(" --mcp-config='{\"mcpServers\":{\"codealong-bot\":{"), "{args}");
         assert!(args.contains("\"args\":[\"bot\",\"mcp\",\"b-sec\",\"--n\",\"14\"]"), "{args}");
-        assert!(args.ends_with(" --allowedTools='mcp__codealong-bot__say,mcp__codealong-bot__status'"), "{args}");
+        assert!(args.ends_with(" --allowedTools='mcp__codealong-bot__say,mcp__codealong-bot__ask,mcp__codealong-bot__status'"), "{args}");
         assert_eq!(tools_args(None), "");
         let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
         let job = resume_job_command(&a, "c0", None, None, "go on", None, None, Some(&tools));

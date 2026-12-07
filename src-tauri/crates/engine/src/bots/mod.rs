@@ -345,6 +345,16 @@ pub enum Op {
     },
     /// Its session sets its one-line status (`codealong bot status`).
     Status { line: String },
+    /// Its session asks you something, with choices besides what you'd write (`codealong bot
+    /// ask`): it goes on meanwhile, and the bot is in Needs you until you answer.
+    Ask {
+        question: String,
+        #[serde(default)]
+        choices: Vec<String>,
+    },
+    /// You answer the question it asked at `at` (`voice::OpenAsk`): your words go to it as yours,
+    /// the question with them.
+    Answer { id: String, at: i64, text: String },
 }
 
 /// What `apply_op` came to.
@@ -374,6 +384,39 @@ fn speaking<'a>(by: Option<&str>, board: Option<&'a Board>) -> Result<(&'a crate
         Some(bot) => bail!("This session isn't {}'s any more: another took over, which speaks for it now.", bot.name),
         None => bail!("This session isn't one of Codealong's bots: only a bot's session speaks in its conversation."),
     }
+}
+
+/// What the session `by` asks you for its bot (`Op::Ask`), with the choices it offers.
+fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, question: &str, choices: Vec<String>, now: i64) -> Result<voice::Entry> {
+    let (s, bot) = speaking(by, board)?;
+    if question.trim().is_empty() {
+        bail!("Say what to ask your user.");
+    }
+    let choices = choices.into_iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+    let asked = voice::Entry { kind: voice::Kind::Ask, at: now, text: question.trim().to_string(), session: s.key.clone(), n: bot.n, choices, ..voice::Entry::default() };
+    voice::append_in(support, &bot.id, std::slice::from_ref(&asked))?;
+    Ok(asked)
+}
+
+/// Your answer to the question bot `id` asked at `at` (`Op::Answer`): sent to it as yours, as `bot
+/// send` from you is, the question quoted ahead of it and your words a paragraph of their own, so
+/// its conversation takes its reply as the answer to them.
+fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, at: i64, text: &str, now: i64) -> Result<Fired> {
+    if by.is_some() {
+        bail!("Only its user answers a bot's question.");
+    }
+    let Some(bot) = load_in(support)?.find(id).cloned() else { bail!("There's no bot named {id}. `codealong bot list` lists them.") };
+    let text = text.trim();
+    if text.is_empty() {
+        bail!("Say what to answer it.");
+    }
+    let log = voice::read_in(support, &bot.id);
+    let Some(asked) = log.iter().rev().find(|e| e.kind == voice::Kind::Ask && e.at == at) else { bail!("{} asked no such question.", bot.name) };
+    let prompt = format!("Your user answered your question “{}”:\n\n{text}", asked.text.trim());
+    let fired = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: "From you".into(), text: prompt, by_hand: true, codealong: false, ..Fired::default() };
+    post_in(support, fired.clone())?;
+    voice::heard_in(support, &bot.id, "", 0, text, now)?;
+    Ok(fired)
 }
 
 /// What the session `by` says to you for its bot (`Op::Say`).
@@ -503,6 +546,8 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
         }
         Op::Say { text, about } => OpResult::Said(say_in(support, by, board, &text, about, now)?),
         Op::Status { line } => OpResult::Status(status_in(support, by, board, &line, now)?),
+        Op::Ask { question, choices } => OpResult::Said(ask_in(support, by, board, &question, choices, now)?),
+        Op::Answer { id, at, text } => OpResult::Sent(answer_in(support, by, &id, at, &text, now)?),
     };
     schedules::runner::poke();
     Ok(out)
@@ -664,6 +709,10 @@ pub struct Item {
     /// on: the server watches it (engine/watch.rs), whoever writes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub said: Option<i64>,
+    /// Its question to you still open (voice.rs `open_ask`): the engine's, as it last read its
+    /// conversation (publish.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<voice::OpenAsk>,
 }
 
 /// The bots as the windows show them.
@@ -711,6 +760,8 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
                 notes: notes.to_string_lossy().into_owned(),
                 status: voice::status_in(&support_dir(), &bot.id),
                 said: crate::util::mtime_ms(&voice::path_in(&support_dir(), &bot.id)),
+                // The engine's (publish.rs).
+                ask: None,
                 bot: bot.clone(),
             }
         })

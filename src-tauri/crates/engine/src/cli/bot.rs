@@ -41,6 +41,8 @@ pub(super) enum BotCmd {
     Notes { bot: String },
     /// From a bot's session: say something to your user in the bot's conversation, which is what they read of it rather than the session. A turn your user started is answered by your last words in it; any other turn (a schedule's run, a helper's report, another session's message) says nothing to them unless you say it here. Say what finished, failed or changed the plan, or ask what no helper of yours is already asking them; never relay a helper's question, which they see, or say that you're still working. Shows to them as news.
     Say(BotSayArgs),
+    /// From a bot's session: ask your user something none of your helpers is already asking, with the choices you'd offer (`--choice`, more than once); they can write their own answer too. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to you as a message from them, with your question.
+    Ask(BotAskArgs),
     /// From a bot's session: set the bot's one-line status, what it's at in a few words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot. Set it again as it changes.
     Status {
         /// The line; `-` reads it from stdin.
@@ -68,6 +70,16 @@ pub(super) struct BotSayArgs {
     /// A session, todo, PR or schedule it's about, by key, id or link: shown with it. Give it more than once for more.
     #[arg(long)]
     pub(super) about: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BotAskArgs {
+    /// The question, in Markdown; `-` reads it from stdin.
+    #[arg(allow_hyphen_values = true)]
+    pub(super) question: String,
+    /// A choice to offer, in a few words. Give it more than once for more.
+    #[arg(long = "choice")]
+    pub(super) choices: Vec<String>,
 }
 
 #[derive(Args, Debug)]
@@ -259,12 +271,13 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         }
         BotCmd::Say(a) => Op::Say { text: message_of(a.message, a.message_file)?, about: a.about },
         BotCmd::Status { line } => Op::Status { line: message_of(Some(line), None)? },
+        BotCmd::Ask(a) => Op::Ask { question: message_of(Some(a.question), None)?, choices: a.choices },
         // Run before the client is made, its stdout being the harness's connection (cli.rs `main`).
         BotCmd::Mcp { bot, n } => std::process::exit(super::mcp::bot_mcp(&bot, n)),
     };
     let by = match &op {
         Op::Save { bot } if bot.id.is_empty() => find_me(c)?.0,
-        Op::Send { .. } | Op::Say { .. } | Op::Status { .. } => find_me(c)?.0,
+        Op::Send { .. } | Op::Say { .. } | Op::Status { .. } | Op::Ask { .. } => find_me(c)?.0,
         _ => None,
     };
     // Whether a bot being removed has a session, for the line that says what becomes of it.
@@ -292,6 +305,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         OpResult::Removed { .. } => println!("Removed. Its notes are still in its folder."),
         OpResult::Sent(f) if c.app.is_none() => println!("{}. Codealong's server isn't running: it goes once the server starts.", if f.fresh { "Asked" } else { "Sent" }),
         OpResult::Sent(f) => println!("{}: it goes within a few seconds. `codealong bot show` has how it went.", if f.fresh { "Asked" } else { "Sent" }),
+        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => println!("Asked, in its conversation: your user answers there, and their answer comes to you."),
         OpResult::Said(_) => println!("Said, in its conversation."),
         OpResult::Status(st) => println!("Its status: {}", st.line),
     }

@@ -13,6 +13,7 @@ import { below, showContextMenu } from '../contextMenu';
 import { absolute, agoPhrase, count, duration } from '../format';
 import { LiveReply } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
+import { BotAsk } from './BotAsk';
 import { Markdown } from './Markdown';
 import { linkHost } from './PrLink';
 import { keysIn } from '../platform';
@@ -128,6 +129,7 @@ function Row({ row, bot, now, inSession }: { row: BotRow; bot: BotItem; now: num
   if (row.kind === 'you') return <Said item={said(row.entry, 'you')} now={now} who="You" foot={row.entry.at} />;
   if (row.kind === 'took-over') return <TookOver entry={row.entry} now={now} />;
   if (row.kind === 'quiet') return <Quiet entries={row.entries} now={now} inSession={inSession} />;
+  if (row.kind === 'ask') return <BotAsk bot={bot} ask={{ at: row.entry.at, question: row.entry.text ?? '', choices: row.entry.choices ?? [] }} answered={row.answered} />;
   return <BotSaid entry={row.entry} bot={bot} now={now} onShow={row.entry.kind === 'post' ? undefined : inSession(row.entry)} />;
 }
 

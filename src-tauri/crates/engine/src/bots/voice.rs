@@ -59,6 +59,9 @@ pub enum Kind {
     Turn,
     /// Another of its sessions took over.
     TookOver,
+    /// A question it asked you by itself (`codealong bot ask`), with the choices it offers: open,
+    /// keeping it in Needs you, until you write to it again (`open_ask`).
+    Ask,
 }
 
 /// One entry of a bot's conversation.
@@ -109,6 +112,10 @@ pub struct Entry {
     #[serde(skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub posts: u32,
+    /// The choices an ask offers, besides what you'd write yourself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub choices: Vec<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -122,7 +129,7 @@ impl Entry {
         match self.kind {
             Kind::Reply => !self.text.trim().is_empty() || self.failed || self.posts > 0,
             Kind::Turn => self.failed || self.posts > 0,
-            Kind::Post => true,
+            Kind::Post | Kind::Ask => true,
             Kind::You | Kind::TookOver => false,
         }
     }
@@ -188,6 +195,28 @@ pub fn read_in(support: &Path, id: &str) -> Vec<Entry> {
     // A file that can't be read yet has nothing to show; it's never written over.
     let Ok(text) = std::fs::read_to_string(path_in(support, id)) else { return Vec::new() };
     text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// A bot's question to you still open: its last ask, with nothing you wrote after it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BotAsk"))]
+#[serde(default, rename_all = "camelCase")]
+pub struct OpenAsk {
+    /// When it asked, which an answer names it by (`Op::Answer`).
+    pub at: i64,
+    pub question: String,
+    pub choices: Vec<String>,
+}
+
+/// The question in `entries` still open: the last ask, when nothing you wrote came after it.
+pub fn open_ask(entries: &[Entry]) -> Option<OpenAsk> {
+    let last = entries.iter().rposition(|e| e.kind == Kind::Ask)?;
+    if entries[last..].iter().any(|e| e.kind == Kind::You) {
+        return None;
+    }
+    let e = &entries[last];
+    Some(OpenAsk { at: e.at, question: e.text.clone(), choices: e.choices.clone() })
 }
 
 /// A page of a bot's conversation, as a window shows it.
@@ -583,7 +612,7 @@ fn take_in(support: &Path, bot: &str, key: &str, n: u32, from: i64, failed: bool
     let log = read_in(support, bot);
     let answered = log.iter().filter_map(|e| e.heard).max().unwrap_or(i64::MIN);
     let yours: Vec<(i64, String)> = log.iter().filter(|e| e.kind == Kind::You && e.at > answered).map(|e| (e.at, e.text.clone())).collect();
-    let posts: Vec<i64> = log.iter().filter(|e| e.kind == Kind::Post && same_session(e, key, n)).map(|e| e.at).collect();
+    let posts: Vec<i64> = log.iter().filter(|e| matches!(e.kind, Kind::Post | Kind::Ask) && same_session(e, key, n)).map(|e| e.at).collect();
     let entries = closing(&items, &yours, &posts, key, n, failed);
     if let Err(e) = append_in(support, bot, &entries) {
         eprintln!("codealong: couldn't write a bot's conversation: {e:#}");

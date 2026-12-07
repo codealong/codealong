@@ -576,3 +576,44 @@ fn a_bots_next_session_is_started_with_the_number_it_takes_over_with() {
     took_over(&mut t, "d", None, 20);
     assert_eq!((next, t.n), (4, 4));
 }
+
+/// A bot's session asks you something, with the choices it offers, which keeps its question open
+/// in its conversation; your answer goes to it as yours, the question quoted ahead of your words,
+/// and closes the question. Only its session now asks, and only you answer, a question it asked.
+#[test]
+fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
+    let dir = support("ask");
+    let cfg = atlas();
+    change_in(&dir, |f| {
+        f.bots.push(bot("b-1", "security"));
+        Ok(())
+    })
+    .unwrap();
+    let of = |n: u32, current: bool| crate::model::SessionBot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), n, current, ..Default::default() };
+    let board = Board {
+        lanes: vec![lane("/r", vec![Session { bot: Some(of(14, true)), ..session("claude:claude:now") }, Session { bot: Some(of(13, false)), ..session("claude:claude:before") }, session("claude:claude:plain")])],
+        ..Board::default()
+    };
+    let ask = |question: &str, by: &str| apply_op_in(&dir, Op::Ask { question: question.into(), choices: vec!["Upgrade now".into(), " ".into(), "Pin v4".into()] }, Some(by), Some(&board), &cfg, 20);
+    let asked = match ask(" Upgrade to v5 now, or pin v4? ", "claude:claude:now").unwrap() {
+        OpResult::Said(e) => e,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((asked.kind, asked.text.as_str(), asked.choices.clone(), asked.n), (voice::Kind::Ask, "Upgrade to v5 now, or pin v4?", vec!["Upgrade now".to_string(), "Pin v4".to_string()], 14));
+    assert!(asked.speaks());
+    let open = voice::open_ask(&voice::read_in(&dir, "b-1")).unwrap();
+    assert_eq!((open.at, open.question.as_str(), open.choices.len()), (20, "Upgrade to v5 now, or pin v4?", 2));
+    assert!(ask("Hi?", "claude:claude:before").is_err() && ask("Hi?", "claude:claude:plain").is_err() && ask("  ", "claude:claude:now").is_err());
+    let answer = |text: &str, at: i64, by: Option<&str>| apply_op_in(&dir, Op::Answer { id: "b-1".into(), at, text: text.into() }, by, Some(&board), &cfg, 30);
+    assert!(answer("Pin v4", 20, Some("claude:claude:plain")).is_err(), "another session's");
+    assert!(answer("Pin v4", 99, None).is_err(), "a question it didn't ask");
+    assert!(answer("  ", 20, None).is_err());
+    let sent = match answer(" Pin v4 ", 20, None).unwrap() {
+        OpResult::Sent(f) => f,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((sent.text.as_str(), sent.codealong, sent.by_hand), ("Your user answered your question “Upgrade to v5 now, or pin v4?”:\n\nPin v4", false, true));
+    let log = voice::read_in(&dir, "b-1");
+    assert_eq!(log.last().map(|e| (e.kind, e.text.as_str(), e.at)), Some((voice::Kind::You, "Pin v4", 30)));
+    assert_eq!(voice::open_ask(&log), None, "answered");
+}

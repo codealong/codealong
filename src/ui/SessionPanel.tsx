@@ -40,7 +40,7 @@ import { asideable, seenable, waitsOnYou } from '../lanes';
 import { CHORDS, chordSigns, doneLabel, doneTitle, type SessionActions } from '../menus';
 import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
-import type { Question, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
+import type { BotItem, Question, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
 import type { Report } from '../report';
 import type { WaitingRun } from '../schedules';
 import { WaitingRuns } from './WaitingRuns';
@@ -51,6 +51,7 @@ import { besideOf, homeTerminalOf, idleRunnerOf, setDrawer, useSessionView } fro
 import { useSideAnswering } from '../side';
 import { SessionTerminal, SessionViewSwitch, showView } from './terminal/SessionTerminal';
 import { useBotPanel } from './BotConversation';
+import { BotAskOver } from './BotAsk';
 import { cardZoom, scaleOf } from '../zoom';
 import { EditDialog, RewindDialog } from './EditFrom';
 import { MoveDialog } from './MoveAccount';
@@ -118,6 +119,9 @@ export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' 
   /** What waits for its turn to end (schedules.ts `waitingRunsFor`), under its conversation with
    *  Send now and Drop (WaitingRuns.tsx), where the window reports what came of them. */
   waiting?: readonly WaitingRun[];
+  /** The bot whose session it is, where a card shows it (the notch, the waiting window, the peek):
+   *  its question to you, while it's open, goes over the box (BotAsk.tsx). */
+  botAsk?: BotItem;
   report?: Report;
   /** A panel in the main window, or a card of its own (the bar's peek, the waiting
    *  window), where a right-click anywhere but the box gives the session's menu. */
@@ -514,7 +518,7 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   );
 }
 
-export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, report, ...header }: SessionPanelProps) {
+export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, accountLimit, waiting, botAsk, report, ...header }: SessionPanelProps) {
   const { lane, session: s, apps, now, onOpen, onMenu, device, renaming } = header;
   const listening = useListening(s.key);
   // A dialog opened from inside the card, from a PR's card over its conversation, say, covers it.
@@ -645,7 +649,16 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               sayKeys={!!hotkeys}
               moves={copy ? undefined : moves}
               onMove={copy ? undefined : ask}
-              above={copy ? <MovedNote to={copy} onShow={header.onShowSession} /> : <SnoozeSuggestion session={s} snooze={header.actions?.snooze} now={now} />}
+              above={
+                copy ? (
+                  <MovedNote to={copy} onShow={header.onShowSession} />
+                ) : (
+                  <>
+                    <BotAskOver bot={botAsk} session={s} />
+                    <SnoozeSuggestion session={s} snooze={header.actions?.snooze} now={now} />
+                  </>
+                )
+              }
             />
           )}
           {folder !== null && terminals && (

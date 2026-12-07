@@ -20,6 +20,8 @@ export type BotRow =
   | { kind: 'said'; entry: BotEntry }
   /** Turns in a row that said nothing to you, folded into one line. */
   | { kind: 'quiet'; entries: BotEntry[] }
+  /** A question it asked you, and what you answered: the first you wrote after it, none yet. */
+  | { kind: 'ask'; entry: BotEntry; answered: string | null }
   | { kind: 'took-over'; entry: BotEntry };
 
 /** Whether `e` says nothing to you: a turn something else woke it for that didn't fail (what it
@@ -32,7 +34,11 @@ export function isQuiet(e: BotEntry): boolean {
 /** The rows `entries` show as, oldest first: quiet turns in a row are one row. */
 export function botRows(entries: readonly BotEntry[]): BotRow[] {
   const rows: BotRow[] = [];
-  for (const entry of entries) {
+  for (const [i, entry] of entries.entries()) {
+    if (entry.kind === 'ask') {
+      rows.push({ kind: 'ask', entry, answered: entries.slice(i + 1).find((e) => e.kind === 'you')?.text ?? null });
+      continue;
+    }
     if (isQuiet(entry)) {
       const last = rows[rows.length - 1];
       if (last?.kind === 'quiet') last.entries.push(entry);
