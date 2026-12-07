@@ -258,14 +258,21 @@ fn is_prompt(it: &Item) -> bool {
     matches!(it.kind, "you" | "codealong" | "peer")
 }
 
-/// Whether a turn can be the one that takes what you wrote (`text`): it has your words whole (a
+/// Whether a turn can be the one that takes what you wrote (`text`): it has your words whole (`holds`: a
 /// new session's first prompt has what was sent with it word for word, prompt.rs `start`, and an
 /// agent's bot sends yours with Codealong's line), or a prompt that goes as yours (a window's box
 /// sends so). Not a schedule's run, though one you made goes as yours, nor a session that a
 /// schedule or a helper's report started.
 fn answers(t: &Turn, text: &str) -> bool {
-    let text = text.trim();
-    t.prompts.iter().any(|p| (!text.is_empty() && p.text.contains(text)) || (p.kind == "you" && crate::schedules::runner::glance(&p.text).is_none() && super::prompt::glance(&p.text).is_none()))
+    t.prompts.iter().any(|p| holds(&p.text, text) || (p.kind == "you" && crate::schedules::runner::glance(&p.text).is_none() && super::prompt::glance(&p.text).is_none()))
+}
+
+/// Whether a prompt has `text` as paragraphs of its own, as a send puts what's sent (prompt.rs
+/// `send`, `start`): not words of it within another's, such as a bot's own instructions naming
+/// `codealong bot status` when what you wrote was "status".
+fn holds(prompt: &str, text: &str) -> bool {
+    let (prompt, text) = (prompt.trim(), text.trim());
+    !text.is_empty() && (prompt == text || prompt.starts_with(&format!("{text}\n\n")) || prompt.ends_with(&format!("\n\n{text}")) || prompt.contains(&format!("\n\n{text}\n\n")))
 }
 
 /// A record's items as turns: prompts in a row begin one (what waited for a turn to end goes in
@@ -487,7 +494,10 @@ fn since(mut read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>, f
 /// when it couldn't.
 fn look(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n: u32, from: i64, failed: bool) -> Option<i64> {
     let cfg = crate::config::current().ok()?;
-    let items = match since(|before| engine.read(|b| crate::transcript::page(b, &cfg, key, before, LIMIT)), from) {
+    // Back past a copy's start into the session it was copied from (`page_with`): a copy goes on
+    // from where its original was read (`Voice::due`), whose record can hold a turn's prompt.
+    let archived = engine.archived();
+    let items = match since(|before| engine.read(|b| crate::transcript::page_with(b, &archived, &cfg, key, before, LIMIT, |_| Ok(()))), from) {
         Ok(items) => items,
         Err(e) => {
             eprintln!("codealong: couldn't read a bot's session for its conversation: {e:#}");

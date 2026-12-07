@@ -206,6 +206,14 @@ fn a_session_a_schedule_started_doesnt_take_what_you_wrote() {
     let yours = crate::bots::prompt::start("Security", "security", "Keep watch.", &dir.join("notes.md"), 2, None, &[], &["Is anything due?".into()]);
     let items = vec![item(1_000, "codealong", yours), item(2_000, "agent", "No.")];
     assert_eq!(closing(&items, &[(900, "Is anything due?".into())], &[], "k", 2, false)[0].kind, Kind::Reply);
+    // What you wrote is taken by its own paragraphs, not by words of it within another's: a bot's
+    // instructions name `codealong bot status`.
+    let items = vec![item(1_000, "codealong", opening), item(2_000, "agent", "Swept.")];
+    assert_eq!(closing(&items, &[(900, "status".into())], &[], "k", 2, false)[0].kind, Kind::Turn);
+    let started = crate::bots::prompt::start("Security", "security", "Keep watch.", &dir.join("notes.md"), 2, None, &[], &["status".into()]);
+    let items = vec![item(1_000, "codealong", started), item(2_000, "agent", "2 at work.")];
+    assert_eq!(closing(&items, &[(900, "status".into())], &[], "k", 2, false)[0].kind, Kind::Reply);
+    assert!(holds("status", " status ") && holds("Waited.\n\nstatus", "status") && !holds("Use `codealong bot status` for it.", "status") && !holds("yes it is", "yes"));
 }
 
 /// What you write goes in the conversation of the bot whose session it is now; one it had before
