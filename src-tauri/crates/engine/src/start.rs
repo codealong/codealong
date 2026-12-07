@@ -1167,7 +1167,7 @@ pub fn resume(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &s
             return Ok(resumed);
         }
     }
-    let (s, account, _, cwd) = to_fork(board, cfg, key)?;
+    let (s, account, _, cwd, folder) = to_fork(board, cfg, key)?;
     let title = format!("“{}”", s.title);
     if s.live {
         bail!("{title} is running already; send it a message instead.");
@@ -1183,7 +1183,7 @@ pub fn resume(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &s
     if let Some(c) = claim {
         c.keep();
     }
-    let sent = crate::send::Sent { message: with_instead(Some(resumed.sent.message), instead).unwrap_or_default(), ..resumed.sent };
+    let sent = crate::send::Sent { message: with_instead(with_instead(Some(resumed.sent.message), instead), folder).unwrap_or_default(), ..resumed.sent };
     Ok(Resumed { sent, ..resumed })
 }
 
@@ -1299,7 +1299,8 @@ pub fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &
     if let Some((_, s)) = board.session(key).filter(|(_, s)| !s.live && !s.hosted) {
         crate::send::ensure_may_resume(sender, &s.title)?;
     }
-    let (s, account, _, cwd) = to_fork(board, cfg, key)?;
+    // A worktree it had that's gone is made again, as for a resume; where it goes on says the rest.
+    let (s, account, _, cwd, _) = to_fork(board, cfg, key)?;
     let title = format!("“{}”", s.title);
     let adapter = crate::harness::adapter(s.harness);
     let offered = resume_places(account, &home());
@@ -1478,9 +1479,10 @@ pub fn note(engine: &Handle, spec: &StartSpec) {
     }
 }
 
-/// A session to fork, move or resume, with its account, the worktree it's in and the folder it
-/// goes on in: the session's own, or its worktree's when that's gone.
-fn to_fork<'a>(board: &'a Board, cfg: &'a Config, key: &str) -> Result<(&'a crate::model::Session, &'a AccountCfg, &'a crate::model::Lane, PathBuf)> {
+/// A session to fork, move or resume, with its account, the worktree it's in, the folder it goes on
+/// in and what to say of that folder when it isn't the session's own as it was
+/// (`worktree::goes_on_in`): its worktree made again where it's gone, or the lane's folder.
+fn to_fork<'a>(board: &'a Board, cfg: &'a Config, key: &str) -> Result<(&'a crate::model::Session, &'a AccountCfg, &'a crate::model::Lane, PathBuf, Option<String>)> {
     let (_, s) = board.session(key).ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
     let account = cfg.accounts.iter().find(|a| a.name == s.account).ok_or_else(|| anyhow!("{} can't be forked or resumed this way.", crate::send::quoted(&s.title)))?;
     account.ensure_on()?;
@@ -1492,22 +1494,22 @@ fn to_fork<'a>(board: &'a Board, cfg: &'a Config, key: &str) -> Result<(&'a crat
     let own = |l: &&crate::model::Lane| l.sessions.iter().any(|x| x.key == key && x.visitor.is_none());
     let holds = |l: &&crate::model::Lane| l.sessions.iter().any(|x| x.key == key);
     let lane = board.lanes.iter().find(own).or_else(|| board.lanes.iter().find(holds)).ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
-    let cwd = if Path::new(&s.cwd).is_dir() { PathBuf::from(&s.cwd) } else { PathBuf::from(&lane.path) };
+    let crate::worktree::GoesOn { cwd, said } = crate::worktree::goes_on_in(cfg, s, Path::new(&lane.path));
     // An app's session can run where its harness's command line would stop to ask about the folder.
     crate::harness::adapter(s.harness).before_start(account, &cwd);
-    Ok((s, account, lane, cwd))
+    Ok((s, account, lane, cwd, said))
 }
 
 /// Forks a session into a new terminal in its folder (`Adapter::fork`): the copy goes on from
 /// what the session had written, and the session itself carries on as it was.
 pub fn fork(board: &Board, cfg: &Config, key: &str) -> Result<Started> {
-    let (s, account, lane, cwd) = to_fork(board, cfg, key)?;
+    let (s, account, lane, cwd, folder) = to_fork(board, cfg, key)?;
     let fork = crate::harness::adapter(s.harness).fork(&crate::harness::Ctx { account }, s)?;
     let label = crate::board::tab_label(&board.lanes, &cwd, &s.title);
     let ran = in_terminal(board, cfg, &cwd, label.as_deref(), false, &fork.input, &fork.env)?;
     // One whose harness names the copy shows on the board once it's written.
     let said = fork.key.is_none().then(|| format!("{} is opening a fork of {} in {}.", s.harness.word(), s.title, lane.callsign));
-    let message = with_note(said, &ran, cfg);
+    let message = with_instead(with_note(said, &ran, cfg), folder);
     // Claude Code's transcript doesn't say what a fork into a terminal copied.
     if let Some(copy) = &fork.key {
         crate::origins::record(copy, key, crate::model::OriginHow::Fork);
@@ -1519,7 +1521,7 @@ pub fn fork(board: &Board, cfg: &Config, key: &str) -> Result<Started> {
 /// (`Adapter::fork_background`): on `prompt` when there's one, else waiting for one. You stay
 /// where you are; the copy shows on the board beside the session.
 pub fn fork_background(board: &Board, cfg: &Config, key: &str, prompt: &str) -> Result<Started> {
-    let (s, account, _, cwd) = to_fork(board, cfg, key)?;
+    let (s, account, _, cwd, folder) = to_fork(board, cfg, key)?;
     let copy = crate::harness::adapter(s.harness).fork_background(&crate::harness::Ctx { account }, s, &cwd, prompt)?;
     let message = if prompt.trim().is_empty() {
         format!("Forked in the background: the copy of “{}” waits for its first message.", s.title)
@@ -1529,7 +1531,7 @@ pub fn fork_background(board: &Board, cfg: &Config, key: &str, prompt: &str) -> 
     if let Some(copy) = &copy {
         crate::origins::record(copy, key, crate::model::OriginHow::Fork);
     }
-    Ok(Started { key: copy, message: Some(message) })
+    Ok(Started { key: copy, message: with_instead(Some(message), folder) })
 }
 
 /// Forks a session from before your prompt at `cursor`, `prompt` (your edit of it) in its place
@@ -1540,12 +1542,12 @@ pub fn fork_from(board: &Board, cfg: &Config, key: &str, cursor: u64, prompt: &s
     if prompt.trim().is_empty() {
         bail!("Write what the copy should start on.");
     }
-    let (s, account, _, cwd) = to_fork(board, cfg, key)?;
+    let (s, account, _, cwd, folder) = to_fork(board, cfg, key)?;
     let copy = crate::harness::adapter(s.harness).fork_from(&crate::harness::Ctx { account }, s, &cwd, cursor, prompt)?;
     if let Some(copy) = &copy {
         crate::origins::record(copy, key, crate::model::OriginHow::Fork);
     }
-    Ok(Started { key: copy, message: Some(format!("Forked from before that message: a copy of “{}” goes on from there with what you wrote in its place.", s.title)) })
+    Ok(Started { key: copy, message: with_instead(Some(format!("Forked from before that message: a copy of “{}” goes on from there with what you wrote in its place.", s.title)), folder) })
 }
 
 /// Native same-harness move or keep-open handoff (`Adapter::move_to`, `move_to_background`, or
@@ -1554,7 +1556,8 @@ pub fn fork_from(board: &Board, cfg: &Config, key: &str, cursor: u64, prompt: &s
 /// `takes_over` (the copy takes its place, though started beside it: handoff.rs `Ask::takes_over`).
 #[allow(clippy::too_many_arguments)]
 pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Place, prompt: &str, model: Option<&str>, effort: Option<&str>, keep: bool, takes_over: bool, author: Option<crate::acp::QueueAuthor>) -> Result<(Started, Option<u64>)> {
-    let (s, account, lane, cwd) = to_fork(board, cfg, key)?;
+    // A worktree it had that's gone is made again for the copy to go on in, as for a resume.
+    let (s, account, lane, cwd, _) = to_fork(board, cfg, key)?;
     let target = move_target(cfg, s, account, to)?;
     // A copy kept beside it isn't the bot's: its harness hands it none of the bot's tools
     // (bots/tools.rs `BotTools::of`), which a copy that takes its place goes on with, a deferred
@@ -2302,6 +2305,37 @@ mod tests {
         let (claude, claude2, codex) = (a("claude", "claude"), a("claude2", "claude"), a("codex", "codex"));
         assert_eq!(preferred_names(&[&codex, &claude, &claude2]), vec!["codex"]);
         assert_eq!(preferred_names(&[&claude, &codex, &claude2]), vec!["claude", "claude2"]);
+    }
+
+    /// A session whose worktree was removed once its work was done goes on (a resume, a fork, a
+    /// move) in it made again from its branch, and says so, where it used to go on in its lane's
+    /// folder without a word; one whose worktree can't be made again goes on there and says why.
+    #[test]
+    fn a_session_whose_worktree_is_gone_goes_on_in_it_made_again() {
+        let home = crate::fixtures::scratch("to-fork-gone-home");
+        let main = crate::fixtures::scratch("to-fork-gone-main");
+        let git = |args: &[&str]| {
+            let dir = main.to_string_lossy().into_owned();
+            crate::procs::run("git", &[&["-C", dir.as_str()], args].concat(), None, std::time::Duration::from_secs(30)).expect("git")
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"]);
+        let root = main.join(".claude/worktrees/brave-otter");
+        let root_s = root.to_string_lossy().into_owned();
+        git(&["worktree", "add", "-q", "-b", "worktree-brave-otter", &root_s]);
+        git(&["worktree", "remove", &root_s]);
+        let gone = |key: &str, cwd: &Path, branch: &str| crate::model::Session { live: false, cwd: cwd.to_string_lossy().into_owned(), branch: Some(branch.into()), ..crate::fixtures::session(key) };
+        let sibling = main.with_file_name("to-fork-gone-sibling");
+        let board = Board { lanes: vec![crate::fixtures::lane(&main.to_string_lossy(), vec![gone("again", &root, "worktree-brave-otter"), gone("elsewhere", &sibling, "fix")])], ..Board::default() };
+        let cfg = Config { accounts: vec![account("claude", "claude", &home.to_string_lossy(), Some("northwind-claude"))], ..Config::default() };
+
+        let (_, _, _, cwd, said) = to_fork(&board, &cfg, "again").unwrap();
+        assert_eq!(cwd, root);
+        assert!(root.is_dir());
+        assert!(said.as_deref().is_some_and(|s| s.starts_with("Its worktree, brave-otter, was gone, so Codealong made it again from worktree-brave-otter")), "{said:?}");
+        let (_, _, _, cwd, said) = to_fork(&board, &cfg, "elsewhere").unwrap();
+        assert_eq!(cwd, *main);
+        assert_eq!(said.as_deref(), Some(format!("Its folder, {}, is gone, so it goes on in {}.", tilde(&sibling), tilde(&main)).as_str()));
     }
 
     #[test]
