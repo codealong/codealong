@@ -898,6 +898,7 @@ resume_for_any_session = true  # the same for any session's message, telling it 
 resume_for_pr_news = true      # resume a PR's primary session that isn't running, out of sight, when its nudge has news that asks for work, or any news of a PR it watches, unless another of the PR's sessions runs (Settings › Automation)
 live_replies = false           # Claude Code sessions hand Codealong a reply as their terminal shows it, so Codealong shows it as it's written; their terminals then show a reply a paragraph at a time; new sessions only (Settings › Agents)
 hibernate_after = 0            # minutes a session in a terminal, a Claude Code background job, or a hosted ACP session sits idle, wanting nothing from you, before it closes to free what its agent holds; opening it or replying resumes it; 0 is off (Settings › Automation)
+keep_done_worktrees = 3        # days the worktree made for a session stays after you mark it done, before Codealong removes it where nothing in it would be lost; 0 removes it as it's done (Settings › Automation)
 show_started = false           # a session the quick panel starts in the background or in Codealong comes up in the main window as it starts, rather than only joining the list (the quick panel's agent menu, Settings › General)
 agent_move = "ask"             # an agent moving its own session to another account (`codealong session handoff me`): "ask" asks you in the session first; "move" moves it once its turn ends, still asking when that account skips permission prompts where this one doesn't (Settings › Automation)
 

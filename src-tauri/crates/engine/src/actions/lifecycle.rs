@@ -155,9 +155,10 @@ pub(super) fn close(engine: &Handle, c: &Call) -> Result<Value, String> {
 }
 
 /// Done with it, from its menu, its key or the strip: it ends as far as Codealong can end it
-/// without ending more than it (`idle::ending`), one that holds a worktree its harness made for
-/// it by its harness's own exit, which cleans that up, and is marked seen and archived, so it leaves
-/// every list but Archived. Work under way holds it unless `stop` ends that too: then nothing is
+/// without ending more than it (`idle::ending`), and is marked seen and archived, so it leaves
+/// every list but Archived. The worktree made for it stays a few days, to go later where nothing
+/// in it would be lost (worktree_sweep.rs), or with `[sessions] keep_done_worktrees = 0` goes now:
+/// one its harness made it exits from by its harness's own exit, which cleans that up. Work under way holds it unless `stop` ends that too: then nothing is
 /// done, and the answer's `done` is false, with what's under way. Its helpers go with it, but
 /// for those whose work isn't over that you didn't choose to end (`finish_helpers`). Says what
 /// happened, with the time of the board that shows it, as `archive` does. From the command it
@@ -204,12 +205,15 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     let cfg = cfg()?;
     let (board, archived_idx) = engine.snapshot();
     let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
-    let ends = match crate::idle::ending_in(&board, &archived_idx, s, stop) {
-        // Helpers you chose to keep may work in the worktree its harness made for it, which its
-        // own exit would remove when clean, though one finished its turn as you chose: it hangs
-        // up instead, leaving the worktree.
-        Ok(crate::idle::Ending::Exit(pid)) if !helpers.keep.is_empty() => crate::idle::Ending::Terminal(pid),
-        Ok(ends) => ends,
+    // The worktree made for it stays a few days (worktree_sweep.rs), unless config.toml says to
+    // remove it as it's done.
+    let leaves = cfg.sessions.keep_done_worktrees > 0;
+    let (ends, hangs_up) = match crate::idle::ending_in(&board, &archived_idx, s, stop) {
+        // Its harness's own exit would remove the worktree it made for it at once when clean: it
+        // hangs up instead, leaving the worktree, where that stays a while or helpers you chose to
+        // keep may work in it, though one finished its turn as you chose.
+        Ok(crate::idle::Ending::Exit(pid)) if leaves || !helpers.keep.is_empty() => (crate::idle::Ending::Terminal(pid), true),
+        Ok(ends) => (ends, false),
         Err(busy) => return to_value(api::Done { done: false, message: busy, noted: false }),
     };
     let (exits, stops_turn) = (matches!(ends, crate::idle::Ending::Exit(_)), matches!(ends, crate::idle::Ending::Turn));
@@ -217,6 +221,9 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     // How it stands now, before anything of it is ended (dismissed.rs): noted once it's archived.
     let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, c.from);
     let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, &who, true, leaving.clone());
+    // Hung up for the worktree to stay a while, it left it, to go later; hung up for helpers you
+    // kept, it leaves it to them.
+    let left_worktree = left_worktree || (hangs_up && leaves && ended.is_some());
     // Its harness asks first, something Codealong couldn't answer: it stays where you'll see the
     // question, and is archived once it has exited (`end`, `idle::finish_when_ended`). Archived
     // now, a terminal of Codealong's own would close with it (`Handle::archive`), hanging the
@@ -254,8 +261,11 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
         message = format!("{message} {kept}");
     }
     // Only once it's archived: a repo's own teardown can take a minute, and the session would
-    // come back to the lists meanwhile.
-    let worktree = own_worktree_after(engine, &cfg, s, left_worktree);
+    // come back to the lists meanwhile. Or it's noted to go in a few days.
+    let worktree = match leaves {
+        true => crate::worktree_sweep::leave_after(engine, &cfg, s, left_worktree),
+        false => own_worktree_after(engine, &cfg, s, left_worktree),
+    };
     if let Some((words, _)) = &worktree {
         message = format!("{message} {words}");
     }
@@ -535,13 +545,23 @@ pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<Strin
     let cfg = cfg()?;
     let (board, archived_idx) = engine.snapshot();
     let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
-    let ends = crate::idle::ending_in(&board, &archived_idx, s, false)?;
+    // As Mark as done: the worktree made for it stays a few days, which its harness's own exit would
+    // remove at once when clean, so it hangs up instead.
+    let leaves = cfg.sessions.keep_done_worktrees > 0;
+    let (ends, hangs_up) = match crate::idle::ending_in(&board, &archived_idx, s, false)? {
+        crate::idle::Ending::Exit(pid) if leaves => (crate::idle::Ending::Terminal(pid), true),
+        ends => (ends, false),
+    };
     let can_end = !matches!(ends, crate::idle::Ending::Nothing(_));
     // Its own agent asked, and a turn that has ended has nothing to stop.
     let who = "its own agent, with the codealong command";
     let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, &From::Command(Some(key.to_string())));
     let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, who, archive, leaving.clone());
-    let worktree = own_worktree_after(engine, &cfg, s, left_worktree);
+    let left_worktree = left_worktree || (hangs_up && ended.is_some());
+    let worktree = match leaves {
+        true => crate::worktree_sweep::leave_after(engine, &cfg, s, left_worktree),
+        false => own_worktree_after(engine, &cfg, s, left_worktree),
+    };
     let went_wrong = (can_end && note.is_some()) || worktree.as_ref().is_some_and(|(_, partly)| *partly);
     let mut said: Vec<String> = [ended.map(|e| format!("“{}”: {e}.", s.title)), note, worktree.map(|(words, _)| words)].into_iter().flatten().collect();
     if archive && went_wrong {

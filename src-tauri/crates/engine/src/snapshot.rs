@@ -70,6 +70,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--steer", takes: "<session key> <queued message id>", run: steer },
     Mode { flag: "--unqueue", takes: "<session key> <queued message id>", run: unqueue },
     Mode { flag: "--remove-worktree", takes: "<worktree folder> [--dry-run]", run: remove_worktree },
+    Mode { flag: "--sweep", takes: "", run: sweeping },
     Mode { flag: "--send", takes: "<session key> <text> [--now]", run: send_text },
     Mode { flag: "--tell", takes: "<session key> <text>", run: tell },
     Mode { flag: "--fork", takes: "<session key> [prompt] [--from <cursor>]", run: fork },
@@ -260,6 +261,13 @@ fn transcribe(_: &Args, rest: &[String]) -> Done {
         Some(why) => Err(Stop::Failed(why)),
         None => Ok(out.trim_end().to_string()),
     }
+}
+
+/// `codealong --snapshot --sweep`: the worktrees Mark as done left to remove later, and what the
+/// server's sweep would do with each now (worktree_sweep.rs `verdict`), removing none.
+fn sweeping(_: &Args, _: &[String]) -> Done {
+    let cfg = config::current().map_err(failed)?;
+    Ok(pretty(&crate::worktree_sweep::plan_now(&engine::snapshot(false, false), &cfg).map_err(failed)?))
 }
 
 /// `codealong --snapshot --hibernate [wait]`: the sessions that would hibernate now and why the

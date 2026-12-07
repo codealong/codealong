@@ -219,10 +219,25 @@ runs it, as Close does, and marks it seen and archives it, so it leaves every li
 Archived. It stays listed on the PRs it worked on (see *PRs*), and wherever an archived session
 shows, its status glyph is an archive box, unless it's still at work, waiting on you or failed. It closes nothing that would take more than the session with it: a terminal that shows
 other sessions too stays open, and a session in the Claude or Codex app is only archived, since the
-app has no way for another program to close it. A session that holds a worktree made for it (a
-Claude Code background job, or any harness whose worktree Codealong created under
-`.codealong/worktrees/` — see *New worktrees*) has its job stopped or terminal closed and the
-worktree removed after it, as Clean up worktree… does (see [Clean up worktrees](#clean-up-worktrees)),
+app has no way for another program to close it.
+
+The worktree made for a session (a Claude Code background job's, one Claude Code made for it with
+`--worktree` or EnterWorktree, or one Codealong created under `.codealong/worktrees/` — see *New
+worktrees*) doesn't go with it at once: it stays three days, so a session that comes back finds it
+as it was, and the toast says how long (Settings › Automation › Remove a done session's worktree,
+`[sessions] keep_done_worktrees`). A Claude Code session in a terminal that holds a worktree Claude
+Code made has its terminal closed rather than being sent Claude Code's own `/exit`, which would
+remove the worktree at once where it's unchanged. Once its days are up, Codealong removes it as
+Clean up worktree… does (see [Clean up worktrees](#clean-up-worktrees)), looking once an hour, even
+with the app closed: not while its pull request is open or another session listed there isn't
+done, nor where the repo has a `WorktreeRemove` hook that no account trusts, which git alone would
+leave half taken down; and not where something in it would be lost, which it looks at again a day
+later. A session at work there again (a reply, a resume) takes it off that list, and marking a
+session there done puts it back, its days counted again. A removal that fails is a notice.
+`codealong --snapshot --sweep` says what it would do with each now.
+
+Set to At once, a session that holds a worktree made for it has its job stopped or terminal closed
+and the worktree removed after it, as Clean up worktree… does (see [Clean up worktrees](#clean-up-worktrees)),
 unless something in it would be lost: then it stays, and the toast says why ("1 commit on no
 remote"). A Claude Code session in a terminal that holds a worktree Claude Code made is
 exited with Claude Code's own `/exit`, which removes a worktree that's unchanged and otherwise asks

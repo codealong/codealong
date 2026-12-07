@@ -252,6 +252,7 @@ export function board(over: Partial<Board> = {}): Board {
       resume_for_pr_news: false,
       live_replies: false,
       hibernate_after: 0,
+      keep_done_worktrees: 3,
       show_started: false,
       agent_move: 'ask',
     },

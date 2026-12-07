@@ -59,15 +59,18 @@ pub enum Trouble {
     HeldMessages,
     /// Why the last emblem drawn wasn't, until one is.
     Emblems,
+    /// Why a worktree Mark as done left to remove later failed to go, or done-worktrees.json
+    /// couldn't be read or saved (worktree_sweep.rs).
+    Sweep,
     /// What the engine's own thread fell over on, when it did and carried on (`run_guarded`).
     Engine,
 }
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 20] = {
+    const ALL: [Trouble; 21] = {
         use Trouble::*;
-        [Engine, Config, Watch, Repos, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, Emblems]
+        [Engine, Config, Watch, Repos, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, Emblems, Sweep]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -93,6 +96,7 @@ impl Trouble {
             Trouble::Helpers => ("helpers", "A session wasn't told what its helper did"),
             Trouble::HeldMessages => ("held-messages", "A message held for a session wasn't sent"),
             Trouble::Emblems => ("emblems", "An emblem wasn't drawn"),
+            Trouble::Sweep => ("worktree-sweep", "A worktree wasn't removed"),
         }
     }
 }
@@ -187,6 +191,7 @@ impl Engine {
             trouble(Trouble::Helpers),
             trouble(Trouble::HeldMessages),
             trouble(Trouble::Emblems),
+            trouble(Trouble::Sweep),
             said("reviews", "A pull request wasn't reviewed", review.map(|s| &s.text)).map(|n| Notice { review_again: review.and_then(|s| s.again.clone()), ..n }),
             said("team-files", "A repo's team settings aren't used", team_files.as_ref()),
             said("clones", "A repo wasn't cloned for its review", clones.as_ref()),
@@ -280,7 +285,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "repos", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "emblems"]
+            ["engine", "config", "watch", "repos", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "emblems", "worktree-sweep"]
         );
     }
 

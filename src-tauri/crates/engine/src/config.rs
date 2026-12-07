@@ -1345,7 +1345,7 @@ mod tests {
                     ..RoutingGroupCfg::default()
                 }],
             },
-            sessions: SessionsCfg { block_flagged_sessions: false, continue_after_network_error: false, continue_after_sign_in: false, continue_after_restart: false, resume_for_sessions_it_started: false, resume_for_any_session: false, resume_for_pr_news: false, live_replies: true, hibernate_after: 0, show_started: false, agent_move: AgentMove::Move },
+            sessions: SessionsCfg { block_flagged_sessions: false, continue_after_network_error: false, continue_after_sign_in: false, continue_after_restart: false, resume_for_sessions_it_started: false, resume_for_any_session: false, resume_for_pr_news: false, live_replies: true, hibernate_after: 0, keep_done_worktrees: 7, show_started: false, agent_move: AgentMove::Move },
             reviews: ReviewsCfg { auto: true, account: "claude".into(), model: "opus".into(), effort: String::new(), other_harness: true, drafts: true, prompt: "Start two subagents.\nThen combine their findings.".into(), start: ReviewStart::Codealong, post: ReviewPost::None, submit: ReviewSubmit::Approve, auto_approve: false, reviewers: Vec::new(), verify: true, verify_account: String::new(), verify_model: String::new(), own: OwnReviewsCfg::default(), team_instructions: String::new(), never_submit: Vec::new() },
             pull_requests: PullRequestsCfg { nudge_by_default: true, nudge_about: NudgeAbout::FeedbackAndChecks, triage_nudges: true, nudge_bots: Vec::new(), rerequest_after_fixes: false, reviews_first: true },
             repos: BTreeMap::from([("github.com/sprucehq/web".to_string(), RepoCfg { reviews: ReviewsPatch { auto: Some(true), account: Some("codex".into()), post: Some(ReviewPost::Draft), own: OwnReviewsPatch { send: Some(false), ..OwnReviewsPatch::default() }, ..ReviewsPatch::default() }, pull_requests: PullRequestsPatch { nudge_about: Some(NudgeAbout::Feedback), reviews_first: Some(false), ..PullRequestsPatch::default() } })]),
@@ -2320,6 +2320,25 @@ mod tests {
         assert!(out.contains("[sessions]\nblock_flagged_sessions = true\ncontinue_after_network_error = true\ncontinue_after_restart = true\nresume_for_sessions_it_started = false"), "{out}");
         assert_eq!(parse(&out).unwrap(), off);
         assert_eq!(parse(&render(&off)).unwrap(), off);
+    }
+
+    #[test]
+    fn a_done_sessions_worktree_stays_three_days_until_the_file_says_otherwise() {
+        assert_eq!(toml::from_str::<Config>("").unwrap().sessions.keep_done_worktrees, 3);
+        assert_eq!(toml::from_str::<Config>("[sessions]\nkeep_done_worktrees = 0\n").unwrap().sessions.keep_done_worktrees, 0);
+        // The default isn't written.
+        let mut three = Config::default();
+        three.sessions.hibernate_after = 60;
+        assert!(!with_config("", &three).unwrap().contains("keep_done_worktrees ="));
+        assert!(!render(&three).contains("keep_done_worktrees ="));
+        let mut once = three.clone();
+        once.sessions.keep_done_worktrees = 0;
+        let out = with_config("", &once).unwrap();
+        assert!(out.contains("\nkeep_done_worktrees = 0\n"), "{out}");
+        assert_eq!(parse(&out).unwrap(), once);
+        assert_eq!(parse(&render(&once)).unwrap(), once);
+        // Set back to three days, the line stays, saying so.
+        assert!(with_config(&out, &three).unwrap().contains("\nkeep_done_worktrees = 3\n"));
     }
 
     #[test]

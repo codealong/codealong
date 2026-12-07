@@ -76,6 +76,21 @@ export function hibernateOptions(current: number): { id: number; label: string }
   return [...waits, ...HIBERNATE.filter((o) => o.id === 0)];
 }
 
+/** How many days the worktree made for a session stays after you mark it done
+ *  (`[sessions] keep_done_worktrees`, worktree_sweep.rs); 0 removes it as it's done. */
+const KEEP_DONE_WORKTREES: { id: number; label: string }[] = [
+  { id: 0, label: 'At once' },
+  { id: 1, label: 'After a day' },
+  { id: 3, label: 'After 3 days' },
+  { id: 7, label: 'After a week' },
+];
+
+/** The choices, with the file's own wait among them when it says another. */
+export function keepDoneWorktreesOptions(current: number): { id: number; label: string }[] {
+  if (KEEP_DONE_WORKTREES.some((o) => o.id === current)) return KEEP_DONE_WORKTREES;
+  return [...KEEP_DONE_WORKTREES, { id: current, label: `After ${current} days` }].sort((a, b) => a.id - b.id);
+}
+
 export const WHEN_LIMITED: { id: WhenLimited; label: string; says: string }[] = [
   { id: 'suggest', label: 'Suggest a move', says: 'The session says which account has room, with a button that moves it there to carry on.' },
   { id: 'move', label: 'Move it', says: 'Codealong moves it to the account with room as soon as it stops, and it carries on there: in a new terminal, or as a background job if it was one.' },
