@@ -27,8 +27,8 @@
   background: var(--blocker-tint);
 }
 
-/* Heads-up when the session's account is at a usage limit, or a transient network error Codealong
-   carries on by itself. */
+/* Heads-up when the session's account is at a usage limit, a transient network error Codealong
+   carries on by itself, or a lifted usage limit Codealong is about to carry on. */
 .ca-blocker.is-warn {
   --blocker-tone: var(--attn);
   --blocker-tint: var(--attn-tint);

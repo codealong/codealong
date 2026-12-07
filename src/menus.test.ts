@@ -4,7 +4,7 @@ import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead } 
 import { getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, scheduleOp, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
-import { carryOnIn, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
+import { CARRY_ON_LIMIT, carryOnIn, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneLabel, doneTitle, fileMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
 import type { MergeForm } from './merge';
 import { openLabel } from './open';
 import { setPlatform } from './platform';
@@ -146,6 +146,44 @@ describe('Try again', () => {
     const stopped = { ...errored, key: 'claude:c:2', id: '2', live: false, pid: null };
     sessionActions(lane(), stopped, base).tryAgain?.run();
     await vi.waitFor(() => expect(resume).toHaveBeenCalledWith(stopped.key, { place: 'terminal', model: null, effort: null }, TRY_AGAIN));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Carry on after a usage limit lifts', () => {
+  afterEach(() => vi.mocked(startAccountsNow).mockReturnValue([]));
+
+  it('sends the limit carry-on message to a stopped session, resuming where Carry on would take one that isn’t running', async () => {
+    const send = vi.mocked(sendToSession).mockResolvedValue({ message: 'Sent.', opened: false });
+    const resume = vi.mocked(resumeSession).mockResolvedValue({ message: 'Resumed.', opened: false });
+    send.mockClear();
+    resume.mockClear();
+    const limited = session({ status: 'error', limit: { meter: 'session', resetsAt: 1000, at: 500, moveTo: null, continues: false } });
+    const acts = sessionActions(lane(), limited, base);
+    expect(acts.carryOnLimit?.label).toBe('Carry on');
+    acts.carryOnLimit?.run();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(limited.key, CARRY_ON_LIMIT, false));
+    // While Codealong carries it on by itself, the button lets you trigger it now.
+    expect(sessionActions(lane(), { ...limited, limit: { ...limited.limit!, continues: true } }, base).carryOnLimit?.label).toBe('Carry on now');
+    // Missing while working, archived, moved, without a known lift time, or without a limit.
+    expect(sessionActions(lane(), { ...limited, status: 'working' }, base).carryOnLimit).toBeUndefined();
+    expect(sessionActions(lane(), { ...limited, archived: true }, base).carryOnLimit).toBeUndefined();
+    expect(sessionActions(lane(), { ...limited, movedTo: 'claude:c:9' }, base).carryOnLimit).toBeUndefined();
+    expect(sessionActions(lane(), { ...limited, limit: { ...limited.limit!, resetsAt: null } }, base).carryOnLimit).toBeUndefined();
+    expect(sessionActions(lane(), session(), base).carryOnLimit).toBeUndefined();
+    // One that isn't running resumes where Carry on would take it, on the message.
+    vi.mocked(startAccountsNow).mockReturnValue([
+      fx.startAccount({
+        places: [
+          { place: 'background', label: 'Background' },
+          { place: 'terminal', label: 'Ghostty' },
+        ],
+        resumes: ['background', 'terminal'],
+      }),
+    ]);
+    const stopped = { ...limited, key: 'claude:c:3', id: '3', live: false, pid: null };
+    sessionActions(lane(), stopped, base).carryOnLimit?.run();
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledWith(stopped.key, { place: 'terminal', model: null, effort: null }, CARRY_ON_LIMIT));
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
