@@ -1068,6 +1068,7 @@ mod tests {
                     by_hand: false,
                     from: None,
                     diff_hash: None,
+                    held: None,
                 }],
                 origin: None,
             },

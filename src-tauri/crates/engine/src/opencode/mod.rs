@@ -37,7 +37,11 @@ pub struct SessionRow {
     /// When you last looked at it in OpenCode.
     pub viewed_at: Option<i64>,
     pub last_prompt: Option<String>,
+    /// When the user last typed a prompt (excluding Codealong's and other sessions' messages).
     pub last_prompt_at: Option<i64>,
+    /// When anything last came into the session as a `user` row (a prompt of yours, Codealong's
+    /// message, or another session's message).
+    pub input_at: Option<i64>,
     /// The latest assistant text, first line.
     pub last_text: Option<String>,
     /// The end of the latest assistant text, for Jev.
@@ -62,9 +66,9 @@ pub struct SessionRow {
 }
 
 impl SessionRow {
-    /// A prompt was sent after the last run ended.
+    /// A prompt or message was sent after the last run ended.
     pub fn turn_open(&self) -> bool {
-        match (self.last_prompt_at, self.idle_at) {
+        match (self.input_at.or(self.last_prompt_at), self.idle_at) {
             (Some(p), Some(i)) => p > i,
             (Some(_), None) => true,
             (None, _) => false,
@@ -75,6 +79,7 @@ impl SessionRow {
     pub fn has_turns(&self) -> bool {
         self.last_prompt.is_some()
             || self.last_prompt_at.is_some()
+            || self.input_at.is_some()
             || self.last_text.is_some()
             || self.last_tool.is_some()
             || self.idle_at.is_some()
@@ -179,32 +184,61 @@ fn read_sessions_from(db: &Connection, since_ms: i64, keep: &HashSet<String>) ->
     let messages = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?)))?;
     for (session_id, kind, created, updated, data) in messages.flatten() {
         let Some(row) = by_id.get_mut(&session_id) else { continue };
-        let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
-        row.last_ts = row.last_ts.max(updated).max(created);
-        match kind.as_str() {
-            "user" => {
-                row.last_prompt_at = Some(created);
-                row.last_prompt = v.get("text").and_then(Value::as_str).map(|t| one_line(crate::send::past_sender_lines(t), 140)).filter(|t| !t.is_empty());
-            }
-            "assistant" => {
-                let (text, tool) = assistant_summary(&v);
-                row.last_text = text;
-                row.last_text_tail = last_text_part(&v).map(|t| crate::util::tail(t, 600)).filter(|t| !t.is_empty());
-                row.last_tool = tool;
-                if row.agent.is_none() {
-                    row.agent = v.get("agent").and_then(Value::as_str).filter(|a| !a.is_empty()).map(str::to_string);
-                }
-                (row.model, row.effort) = model_and_effort(picked.get(&session_id), v.get("model"));
-            }
-            _ => {}
-        }
+        apply_latest_message(row, &kind, created, updated, &data, picked.get(&session_id));
     }
     for row in by_id.values_mut() {
+        if row.input_at.is_some() && row.last_prompt_at.is_none() {
+            row.last_prompt_at = last_user_prompt_at(db, &row.id);
+        }
         row.context = context_of(db, &row.id);
     }
     let mut out: Vec<SessionRow> = by_id.into_values().collect();
     out.sort_by(|a, b| b.last_ts.cmp(&a.last_ts));
     Ok(out)
+}
+
+/// Applies the newest `user` or `assistant` message row onto `row`.
+fn apply_latest_message(row: &mut SessionRow, kind: &str, created: i64, updated: i64, data: &str, picked: Option<&Value>) {
+    let v: Value = serde_json::from_str(data).unwrap_or(Value::Null);
+    row.last_ts = row.last_ts.max(updated).max(created);
+    match kind {
+        "user" => {
+            row.input_at = Some(created);
+            let text = v.get("text").and_then(Value::as_str).unwrap_or("");
+            row.last_prompt = Some(one_line(crate::send::past_sender_lines(text), 140)).filter(|t| !t.is_empty());
+            if crate::turns::whose(text).0 == crate::turns::Source::You {
+                row.last_prompt_at = Some(created);
+            }
+        }
+        "assistant" => {
+            let (text, tool) = assistant_summary(&v);
+            row.last_text = text;
+            row.last_text_tail = last_text_part(&v).map(|t| crate::util::tail(t, 600)).filter(|t| !t.is_empty());
+            row.last_tool = tool;
+            if row.agent.is_none() {
+                row.agent = v.get("agent").and_then(Value::as_str).filter(|a| !a.is_empty()).map(str::to_string);
+            }
+            (row.model, row.effort) = model_and_effort(picked, v.get("model"));
+        }
+        _ => {}
+    }
+}
+
+/// When the user last typed a prompt in `session_id`, skipping messages sent by Codealong or
+/// another session. Called only when the newest `user` row was not authored by the user.
+fn last_user_prompt_at(db: &Connection, session_id: &str) -> Option<i64> {
+    let mut stmt = db.prepare("SELECT time_created, data FROM session_message WHERE session_id = ?1 AND type = 'user' ORDER BY seq DESC").ok()?;
+    let mut rows = stmt.query([session_id]).ok()?;
+    while let Ok(Some(r)) = rows.next() {
+        let created: i64 = r.get(0).ok()?;
+        let data: String = r.get(1).ok()?;
+        let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+        let text = v.get("text").and_then(Value::as_str).unwrap_or("");
+        if crate::turns::whose(text).0 == crate::turns::Source::You {
+            return Some(created);
+        }
+    }
+    None
 }
 
 /// A session's model and effort, from the model picked for its next turn (`session_v2.model`)
@@ -2054,6 +2088,7 @@ mod tests {
         assert_eq!(a.title.as_deref(), Some("Fix the build"));
         assert_eq!(a.last_prompt.as_deref(), Some("Now the lint"));
         assert_eq!(a.last_prompt_at, Some(4500));
+        assert_eq!(a.input_at, Some(4500));
         assert_eq!(a.last_text.as_deref(), Some("Done."));
         assert_eq!(a.last_tool.as_deref(), Some("bash · `npm test`"));
         assert_eq!(a.last_ts, 5000);
@@ -2061,6 +2096,36 @@ mod tests {
         let mut done = a.clone();
         done.idle_at = Some(4600);
         assert!(!done.turn_open());
+
+        // A Codealong message after a user prompt advances `input_at` (and opens a turn) while
+        // keeping `last_prompt_at` on the user's prompt so automatic handbacks don't reset caps.
+        let auto = crate::send::by_codealong("Codex reviewed your pull request #7 “Fix queue” (https://github.com/northwind/atlas/pull/7) at 1111111. Its review is in [r.md](files/a/r.md).");
+        db.execute(
+            "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES ('msg_4', 'ses_a', 'user', 4, 5500, 5500, ?1)",
+            [serde_json::json!({ "text": auto }).to_string()],
+        )
+        .unwrap();
+        let after = read_sessions_from(&db, 100, &keep).unwrap();
+        let a2 = after.iter().find(|r| r.id == "ses_a").unwrap();
+        assert_eq!(a2.last_prompt_at, Some(4500), "Codealong message must not advance last_prompt_at");
+        assert_eq!(a2.input_at, Some(5500), "Codealong message advances input_at");
+        assert!(a2.turn_open(), "Codealong message after idle_at still opens a turn");
+        let account = AccountCfg {
+            name: "opencode".into(),
+            harness: "opencode".into(),
+            home: String::new(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+            effort: None,
+        };
+        let s = session::opencode_session(&account, a2, None, None, 0, 6000).unwrap();
+        assert_eq!((s.last_prompt_at, s.input_at), (4500, Some(5500)));
     }
 
     /// A reply OpenCode is still writing grows in its row, under the same `seq`: the panel's

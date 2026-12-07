@@ -169,7 +169,7 @@ pub(super) fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
         return None;
     }
     let body = crate::send::from_codealong(&entry.text)?;
-    if parse_batch_items(body).is_some() {
+    if parse_batch_items(body).is_some() || crate::autoreview::is_held_notice(body) {
         return None;
     }
     let g = crate::glance::of_single(body);
@@ -1706,6 +1706,13 @@ mod tests {
         assert_eq!(h.queue.len(), 6);
         assert_eq!(h.queue[0].id, quoted.id);
         assert_eq!(h.queue[1].id, r1_v2.id);
+
+        // A held-review notice for the same PR must NOT replace an earlier queued review.
+        let held = crate::send::by_codealong(&crate::autoreview::held_message(&sample_pr("codealong/codealong", 305), "eeeeeee", "gwen", 6));
+        let held_entry = enqueue(&mut h, held, Some(QueueAuthor::Codealong));
+        assert_eq!(h.queue.len(), 7);
+        assert_eq!(h.queue[1].id, r1_v2.id, "queued review must survive a later held-review notice");
+        assert_eq!(h.queue[6].id, held_entry.id);
     }
 
     #[test]
