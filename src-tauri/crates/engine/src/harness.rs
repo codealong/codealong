@@ -1299,9 +1299,19 @@ pub trait Adapter: Sync {
     }
 
     /// Who the account is signed in as and on what plan, from its own files alone (signin.rs):
-    /// fast, asked before every command a guard hook checks. None where Codealong can't read it.
-    fn local_sign_in(&self, _account: &AccountCfg) -> Option<crate::signin::Local> {
-        None
+    /// fast, asked before every command a guard hook checks. Defaults to the email `signed_in`
+    /// reads when signed in, so harnesses without plan verification still populate
+    /// `Usage::signed_in_as.email`; none where Codealong can't read it.
+    fn local_sign_in(&self, account: &AccountCfg) -> Option<crate::signin::Local> {
+        let (signed_in, email) = self.signed_in(&account.home_path());
+        if !signed_in {
+            return None;
+        }
+        let email = email.map(|e| e.trim().to_string()).filter(|e| !e.is_empty())?;
+        Some(crate::signin::Local {
+            identity: email.to_ascii_lowercase(),
+            said: crate::signin::Said { email: Some(email), ..Default::default() },
+        })
     }
 
     /// The same, asked of its provider with the account's own sign-in. It can take seconds.
@@ -2316,5 +2326,63 @@ mod tests {
             }
         });
         assert_eq!(seen, vec!["Work", "Dev"]);
+    }
+
+    #[test]
+    fn default_local_sign_in_uses_signed_in_email_only_when_signed_in() {
+        struct Stub {
+            signed: bool,
+            email: Option<&'static str>,
+        }
+        impl Adapter for Stub {
+            fn harness(&self) -> Harness {
+                Harness::Cursor
+            }
+            fn spec(&self) -> &'static crate::detect::Spec {
+                adapter(Harness::Cursor).spec()
+            }
+            fn records(&self, _account: &AccountCfg, _session: &Session) -> Vec<PathBuf> {
+                Vec::new()
+            }
+            fn targets(&self, _session: &Session, _opens: &Opens) -> Vec<Target> {
+                Vec::new()
+            }
+            fn signed_in(&self, _home: &Path) -> (bool, Option<String>) {
+                (self.signed, self.email.map(str::to_string))
+            }
+            fn sign_in_command(&self, _account: &AccountCfg) -> String {
+                String::new()
+            }
+            fn installed(&self, _home: &Path, _on_path: &dyn Fn(&str) -> bool) -> bool {
+                false
+            }
+            fn folder_use(&self, _home: &Path) -> FolderUse {
+                FolderUse::default()
+            }
+            fn reader(&self, _wake: Wake) -> Box<dyn Reader> {
+                unreachable!()
+            }
+        }
+        let account = AccountCfg {
+            name: "cursor".into(),
+            harness: "cursor".into(),
+            home: "~/.cursor".into(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+            effort: None,
+        };
+        let local = Stub { signed: true, email: Some(" Ada@Example.com ") }.local_sign_in(&account).expect("signed in with email");
+        assert_eq!(local.identity, "ada@example.com");
+        assert_eq!(local.said.email.as_deref(), Some("Ada@Example.com"));
+        assert!(!local.said.commercial);
+        assert!(Stub { signed: false, email: Some("ada@example.com") }.local_sign_in(&account).is_none());
+        assert!(Stub { signed: true, email: Some("   ") }.local_sign_in(&account).is_none());
+        assert!(Stub { signed: true, email: None }.local_sign_in(&account).is_none());
     }
 }
