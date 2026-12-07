@@ -310,9 +310,10 @@ fn make_again(cfg: &Config, main: &Path, root: &Path, branch: &str) -> std::resu
         std::fs::create_dir_all(parent).map_err(|e| Some(format!("couldn't make {}: {e}", tilde(parent))))?;
     }
     let main_s = main.to_string_lossy();
-    // Git may still list it, its folder gone, which would stand in its way. One left locked stays
-    // listed, and git says so below.
-    let _ = procs::run("git", &["-C", &main_s, "worktree", "prune"], None, CHECK_WAIT);
+    // Not `git worktree prune` first, which would drop every worktree whose folder is missing (one
+    // on a drive that isn't mounted, say), not only this one. One git still lists, its folder
+    // deleted by hand, stays where it is, and git says why below: Codealong's own removals unlist
+    // what they remove.
     match procs::run("git", &["-C", &main_s, "worktree", "add", &root.to_string_lossy(), branch], None, GIT_WAIT) {
         Ok(_) => Ok(()),
         // Another request for the same session made it first.
@@ -732,6 +733,13 @@ mod tests {
         assert!(goes.said.as_deref().is_some_and(|w| w.starts_with("Its worktree, brave-otter, was gone, so Codealong made it again from worktree-brave-otter")), "{goes:?}");
         // There now, so there's nothing to say.
         assert_eq!(goes_on_in(&cfg, &s, &main), GoesOn { cwd: root.join("src"), said: None });
+        // Another worktree whose folder went missing (a drive that isn't mounted) stays listed.
+        let away = main.join(".claude/worktrees/away");
+        git(&main, &["worktree", "add", "-b", "worktree-away", &away.to_string_lossy()]);
+        std::fs::remove_dir_all(&away).unwrap();
+        git(&main, &["worktree", "remove", &root.to_string_lossy()]);
+        assert_eq!(goes_on_in(&cfg, &s, &main).cwd, root.join("src"));
+        assert!(git(&main, &["worktree", "list", "--porcelain"]).contains(".claude/worktrees/away"), "its listing went");
         // A folder inside it that git doesn't keep is gone: it goes on in the worktree.
         let build = in_folder(&root.join("target/debug"), Some("worktree-brave-otter"));
         assert_eq!(goes_on_in(&cfg, &build, &main), GoesOn { cwd: root.clone(), said: None });
