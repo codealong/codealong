@@ -116,6 +116,7 @@ fn moment(s: &Session, now: i64, recent: bool) -> Option<(Kind, String)> {
     // answer read for the old one never applies.
     let since = s.status_since.filter(|_| s.status == Status::Needs).map(|t| t.to_string()).unwrap_or_default();
     let day: String;
+    let agents = if s.agents.is_empty() { String::new() } else { agents_summary(&s.agents) };
     let (kind, basis): (Kind, Vec<&str>) = if let Some(cmd) = s.background.as_deref() {
         let cmd = cmd.trim();
         if cmd.is_empty() {
@@ -123,7 +124,11 @@ fn moment(s: &Session, now: i64, recent: bool) -> Option<(Kind, String)> {
         }
         let reply = if reads_reply(s) { s.reply_tail.as_deref().unwrap_or("") } else { "" };
         let prompt = if reads_reply(s) { s.last_prompt.as_deref().unwrap_or("") } else { "" };
-        (Kind::Background, vec![cmd, reply, prompt, BACKGROUND_QUESTIONS])
+        let mut basis = vec![cmd, reply, prompt, BACKGROUND_QUESTIONS];
+        if !agents.is_empty() {
+            basis.push(agents.as_str());
+        }
+        (Kind::Background, basis)
     } else if s.stalled_since.is_some() {
         (Kind::Quiet, vec![command_in(s.excerpt.as_deref()?)?, QUIET_QUESTIONS])
     } else if s.status == Status::Needs && !s.asks {
@@ -142,8 +147,14 @@ fn moment(s: &Session, now: i64, recent: bool) -> Option<(Kind, String)> {
         // The same reply to another prompt is another moment: finished is asked about the prompt.
         // So is the same reply on another day: the days it names are counted from its own
         // (`waits_question`), so "nothing until tomorrow" said again waits for another morning.
+        // And running background agents go in the state too, so the read reflects whether any are
+        // still running.
         day = reply_day(s, &Local).to_string();
-        (Kind::Turn, vec![s.reply_tail.as_deref().filter(|t| !t.trim().is_empty())?, s.last_prompt.as_deref().unwrap_or(""), TURN_QUESTIONS, day.as_str()])
+        let mut basis = vec![s.reply_tail.as_deref().filter(|t| !t.trim().is_empty())?, s.last_prompt.as_deref().unwrap_or(""), TURN_QUESTIONS, day.as_str()];
+        if !agents.is_empty() {
+            basis.push(agents.as_str());
+        }
+        (Kind::Turn, basis)
     } else {
         return None;
     };
@@ -163,8 +174,8 @@ pub const LANDING: [(&str, &str); 6] = [
     ("pushed", "The change is pushed to a branch or a pull request that isn't merged yet."),
     ("committed", "The change is committed but not pushed."),
     ("uncommitted", "Files were changed but nothing is committed."),
-    ("blocked", "The agent couldn't finish: something failed, or it's waiting on something else."),
-    ("none", "No code change: an answer, research, a review, or a question."),
+    ("blocked", "The agent couldn't finish: something failed, or it's stuck waiting on the user or something external (not its own running background agent or command)."),
+    ("none", "No code change yet: an answer, research, a review, a question, or still waiting on its own background work."),
 ];
 
 /// How a reply can leave things with the user, by name, with what each means. Jev tells a
@@ -184,7 +195,7 @@ pub const ENDINGS: [(&str, &str); 6] = [
     ("blocked", "It can't go on until the user does something only they can do, such as signing in, connecting an account or granting access, and says to tell it when that's done."),
     ("offer", "Its work is done, and it offers more if the user wants it: 'Say if you want X', 'I can also do Y', 'If you want, I can…'."),
     ("handoff", "Its work is done, and it leaves next steps for the user to take themselves, needing no answer: merging, deploying, sending, reviewing, or telling it when something happened."),
-    ("waiting", "It isn't done, and goes on by itself without the user: it waits on something it started that will tell it when it's done (a build, tests, CI, a command or watch it left running in the background): 'Waiting on the build; the monitor will tell me when it finishes.'"),
+    ("waiting", "It isn't done, and goes on by itself without the user: it waits on something it started that will tell it when it's done (a subagent or background agent, a build, tests, CI, a command or watch it left running in the background): 'Waiting on the build; the monitor will tell me when it finishes.', 'Waiting on the agent's findings before editing.'"),
     ("report", "It reports what was done or found, and asks nothing."),
 ];
 
@@ -199,7 +210,7 @@ pub fn asking(ending: &str) -> bool {
 
 /// What a turn is asked, by name, in its signature: a change to the questions makes each recent
 /// turn a moment to ask about again, so what the board shows follows the new questions.
-const TURN_QUESTIONS: &str = "endings with waiting, the likeliest kept; the day it waits for; auto-snooze duration";
+const TURN_QUESTIONS: &str = "endings with waiting and background agents, the likeliest kept; the day it waits for; auto-snooze duration";
 /// What a background command is asked, in its signature: a change makes live ones asked again.
 const BACKGROUND_QUESTIONS: &str = "background kind, reply ending, finished, and auto-snooze duration";
 const QUIET_QUESTIONS: &str = "waits for input and auto-snooze duration";
@@ -224,6 +235,24 @@ fn snooze_for_question() -> Value {
         "instructions": "If the user chooses to snooze this session now so it comes back at the most useful time based on what the session is doing or waiting on, how long should it be snoozed?",
         "criteria": Value::Object(SNOOZE_FOR.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()),
     })
+}
+
+/// One-line summary of the background subagents a session left running (`Session::agents`), so
+/// the decision model knows a reply saying "waiting on the agent…" waits on its own running work
+/// rather than asking the user or being blocked.
+fn agents_summary(agents: &[String]) -> String {
+    let n = agents.len();
+    let head = if n == 1 {
+        "1 subagent still running (will notify this session when done)".to_string()
+    } else {
+        format!("{n} subagents still running (will notify this session when done)")
+    };
+    let named: Vec<String> = agents.iter().map(|a| crate::util::clip(a, 120)).filter(|a| !a.is_empty()).take(5).collect();
+    if named.is_empty() {
+        head
+    } else {
+        format!("{head}: {}", crate::util::clip(&named.join("; "), 480))
+    }
 }
 
 /// One-line PR status summary for the decision model's state (`request_with_pr`).
@@ -391,6 +420,9 @@ fn request_in(s: &Session, pr: Option<&Pr>, kind: Kind, model: &str, waiting: Op
     }
     if let Some(t) = s.reply_tail.as_deref().filter(|t| !t.trim().is_empty()) {
         state.insert("end of the agent's last reply".into(), json!(t));
+    }
+    if !s.agents.is_empty() {
+        state.insert("running background agents".into(), json!(agents_summary(&s.agents)));
     }
     if let Some(pr) = pr {
         state.insert("pull request".into(), json!(pr_summary(pr)));
@@ -865,6 +897,7 @@ mod tests {
         assert_eq!(turn["state"]["end of the agent's last reply"], "…tests pass. Should I also migrate the old table?");
         assert_eq!(turn["state"]["first prompt"], "Fix the login bug");
         assert!(turn["state"].get("latest prompt").is_none(), "none without one, and not the first again");
+        assert!(turn["state"].get("running background agents").is_none(), "omitted when no background agents run");
         assert_eq!(turn["questions"]["asks_you"]["type"], "choice");
         assert_eq!(turn["questions"]["asks_you"]["criteria"].as_object().unwrap().len(), 6);
         assert_eq!(turn["questions"]["landing"]["criteria"].as_object().unwrap().len(), 6);
@@ -887,6 +920,44 @@ mod tests {
         assert_eq!(turn["questions"]["finished"]["instructions"], "Is the task `latest prompt` asked for complete, with nothing left for the agent to do?");
         s.last_prompt = s.first_prompt.clone();
         assert!(request(&s, Kind::Turn, "m", None)["state"].get("latest prompt").is_none());
+    }
+
+    /// Running background subagents go into the state and the turn's signature so the decision
+    /// model knows a "waiting on the agent…" reply waits on its own running work.
+    #[test]
+    fn running_background_agents_go_into_state_and_signature() {
+        let mut s = session(Status::Working);
+        s.reply_tail = Some("The worktree is ready. Waiting on the agent's map before writing the server.".into());
+        s.agents = vec!["Map bot session starts and MCP".into()];
+        let (kind, sig) = ask(&s, NOW).unwrap();
+        assert_eq!(kind, Kind::Turn);
+        let req = request(&s, Kind::Turn, "m", None);
+        assert_eq!(
+            req["state"]["running background agents"],
+            "1 subagent still running (will notify this session when done): Map bot session starts and MCP"
+        );
+        // Changing or clearing the running agents produces a new moment.
+        let mut idle = Session { status: Status::Unread, agents: vec![], ..s.clone() };
+        assert_ne!(ask(&idle, NOW).unwrap().1, sig);
+        idle.agents = vec![String::new()];
+        let unnamed = request(&idle, Kind::Turn, "m", None);
+        assert_eq!(unnamed["state"]["running background agents"], "1 subagent still running (will notify this session when done)");
+        assert_ne!(ask(&idle, NOW).unwrap().1, sig);
+        idle.agents = vec!["Draft the drift corrections".into(), String::new()];
+        let multi = request(&idle, Kind::Turn, "m", None);
+        assert_eq!(
+            multi["state"]["running background agents"],
+            "2 subagents still running (will notify this session when done): Draft the drift corrections"
+        );
+        // If Jev still reads the reply as asking and `settle_background_insight` flips it to
+        // Needs (`asks = true`), the published board still hashes to the same turn moment.
+        let mut flipped = s.clone();
+        flipped.status_since = Some(NOW - 5_000);
+        let asks = SessionInsight { asks_you: Some(0.9), ..Default::default() };
+        crate::board::apply_insight(&mut flipped, &asks);
+        crate::board::settle_background_insight(&mut flipped, &asks, NOW - 10_000, NOW);
+        assert_eq!((flipped.status, flipped.asks), (Status::Needs, true));
+        assert_eq!(ask(&flipped, NOW), Some((Kind::Turn, sig)));
     }
 
     /// A reply that opens with the status line CLAUDE.md asks for says its landing itself: Jev
