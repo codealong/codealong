@@ -87,7 +87,9 @@ the question to answer. A yes to something else isn't a yes to starting sessions
    don't wait in a loop. Codealong messages you as each turn ends, several at once in one message,
    and about a child whose session hasn't shown up ten minutes after its start, which likely
    failed: start that part again unless it stopped at a usage limit (then tell your user when it
-   resets rather than retrying or starting other helpers on that account), or tell your user if it
+   resets rather than starting a replacement helper, scheduling a retry, or starting other helpers
+   on that account; when Codealong says it will carry the helper on when the limit lifts, let it
+   resume on its own), or tell your user if it
    fails again.
 
 ## When a child reports
