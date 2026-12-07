@@ -50,12 +50,14 @@ pub fn by_codealong(text: &str) -> String {
 }
 
 /// Text that `by_codealong` led, without its line: what Codealong said. A line as it was worded
-/// before (`FROM_CODEALONG_ITSELF_BEFORE`) is read too, which conversations keep.
+/// before (`FROM_CODEALONG_ITSELF_BEFORE`) is read too, which conversations keep. The line ends
+/// where its header does: a record that keeps a message on one line has what was said after a
+/// space (Claude Code's `last-prompt`, whose line breaks are spaces).
 pub fn from_codealong(text: &str) -> Option<&str> {
     let t = text.trim_start();
     if let Some(rest) = t.strip_prefix(HEADER_OPENS) {
-        let (line, said) = rest.split_once('\n').unwrap_or((rest, ""));
-        return line.trim_end().ends_with(HEADER_ENDS).then(|| said.trim());
+        let (line, said) = rest.split_once(HEADER_ENDS)?;
+        return (!line.contains('\n') && (said.is_empty() || said.starts_with(char::is_whitespace))).then(|| said.trim());
     }
     FROM_CODEALONG_ITSELF_BEFORE.iter().find_map(|first| t.strip_prefix(first)).map(str::trim)
 }
@@ -263,6 +265,11 @@ mod tests {
         assert_eq!(from_codealong(&by_codealong(news)), Some(news));
         assert_eq!(from_codealong("[Codealong · draft] notes"), None);
         assert_eq!(from_codealong("[Codealong · draft] notes\nnot from your user; reply here]"), None);
+        assert_eq!(from_codealong("[Codealong · PR news · not from your user; reply here]stuck on"), None);
+        // On one line, as Claude Code's `last-prompt` keeps it, what was said follows a space.
+        let helper_news = by_codealong(helper);
+        assert_eq!(from_codealong(&helper_news.replace('\n', " ")), Some(helper));
+        assert_eq!(from_codealong(helper_news.lines().next().unwrap()), Some(""));
     }
 
     /// A PR's news its session held while a turn ran showed on the Mac and the phone as a bubble of
