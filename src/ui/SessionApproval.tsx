@@ -332,48 +332,24 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
       />
     );
   }
-  // A plan or a held message reads as prose, and its answers say what they do to it. A command
-  // for your terminal says where it would run, and as whom. The box's tint says it waits on you,
-  // so its head is only what it wants, and what each answer does is on the button: the foot says
-  // only what changes how you'd answer (a command run as you, a call it can't allow once).
-  const plan = !!pending.plan;
-  const message = !!pending.message;
-  const run = pending.terminal ?? null;
-  const moveTo = pending.moveTo ?? null;
-  const says = run
-    ? `In a new ${run.app} tab in ${run.cwd}, as you, outside any sandbox`
-    : moveTo
-      ? moveTo.escalates
-        ? `${moveTo.account} skips permission prompts (this session doesn’t). ${moveTo.native ? 'Carries the conversation over.' : `Hands off to ${moveTo.harness} with a brief and transcript.`}`
-        : moveTo.native
-          ? `Carries the full conversation over to ${moveTo.account}`
-          : `Hands off to ${moveTo.account} (${moveTo.harness}) with a brief and full transcript`
-      : pending.noOnce
-        ? pending.always
-          ? 'Its agent allows calls like this only from now on'
-          : 'Its agent offers no way to allow this'
-        : null;
-  const denies = plan ? 'Keep it planning, or write below what to change' : run ? 'Tell it no, or write below what to do instead' : moveTo ? 'Stay on this account, or write below what to do instead' : message ? 'Drop it: its sender is told it was declined' : s.hosted || pending.noOnce ? 'Tell it no, and it carries on' : 'Stop the turn, or write below what to do instead';
-  const allows = run ? 'Run it: what it prints goes back to its agent' : moveTo ? `Move this session to ${moveTo.account}` : message ? 'Give it to the session as that session’s message' : plan ? 'Approve the plan' : 'Allow this call once';
+  const copy = approvalCopy(pending, s);
   return (
     <div className="ca-composer is-approval">
       <div className="ca-approval-head">
-        <Icon name={run ? 'terminal' : moveTo ? (moveTo.escalates ? 'alert' : 'arrow-up-right') : message ? 'message-circle' : plan ? 'list-check' : 'alert'} size={14} />
-        {run ? (
-          <span>Run in your terminal</span>
-        ) : plan ? (
-          <span>Plan</span>
+        <Icon name={copy.icon} size={14} />
+        {copy.head ? (
+          <span>{copy.head}</span>
         ) : (
           <span className="ca-approval-label">
             <PendingLabel pending={pending} session={s} />
           </span>
         )}
       </div>
-      {pending.input && pending.input !== pending.label && (plan || message || moveTo ? <Plan session={s} text={pending.input} /> : <CodeBlock text={pending.input} className="ca-approval-input" />)}
+      {pending.input && pending.input !== pending.label && (copy.prose ? <Plan session={s} text={pending.input} /> : <CodeBlock text={pending.input} className="ca-approval-input" />)}
       <HeldMessages session={s} held={heldList} busy={busy} onDiscard={discardHeld} />
       <div className="ca-composer-foot">
-        <span className={cx('ca-composer-note', (note?.error || (!note?.text && moveTo?.escalates)) && 'is-error')}>{busy ? 'Answering…' : (note?.text ?? says)}</span>
-        <Button size="sm" kbd={['⌘', '⌫']} disabled={busy} title={denies} onClick={() => answer('deny')}>
+        <span className={cx('ca-composer-note', (note?.error || (!note?.text && copy.warn)) && 'is-error')}>{busy ? copy.busy : (note?.text ?? copy.says)}</span>
+        <Button size="sm" kbd={['⌘', '⌫']} disabled={busy} title={copy.denies} onClick={() => answer('deny')}>
           Deny
         </Button>
         {pending.always && (
@@ -382,13 +358,125 @@ export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered,
           </Button>
         )}
         {!pending.noOnce && (
-          <Button variant="primary" size="sm" icon="check" kbd={['⌘', '⏎']} disabled={busy} title={allows} onClick={() => answer('allow')}>
-            {moveTo ? 'Move' : message ? 'Deliver' : 'Allow'}
+          <Button variant="primary" size="sm" icon={copy.allowIcon} kbd={['⌘', '⏎']} disabled={busy} title={copy.allows} onClick={() => answer('allow')}>
+            {copy.allowLabel}
           </Button>
         )}
       </div>
     </div>
   );
+}
+
+/** Head icon/title, footer note, warning state, and button copy for an approval card. */
+function approvalCopy(pending: Pending, s: Session): {
+  icon: 'terminal' | 'alert' | 'arrow-up-right' | 'message-circle' | 'list-check';
+  head: string | null;
+  prose: boolean;
+  says: string | null;
+  warn: boolean;
+  denies: string;
+  allows: string;
+  allowLabel: string;
+  allowIcon: 'check' | 'send';
+  busy: string;
+} {
+  if (pending.terminal) {
+    const run = pending.terminal;
+    return {
+      icon: 'terminal',
+      head: 'Run in your terminal',
+      prose: false,
+      says: `In a new ${run.app} tab in ${run.cwd}, as you, outside any sandbox`,
+      warn: false,
+      denies: 'Tell it no, or write below what to do instead',
+      allows: 'Run it: what it prints goes back to its agent',
+      allowLabel: 'Allow',
+      allowIcon: 'check',
+      busy: 'Answering…',
+    };
+  }
+  if (pending.moveTo) {
+    const mv = pending.moveTo;
+    const how = mv.native ? 'Carries the conversation over.' : `Hands off to ${mv.harness} with a brief and transcript.`;
+    return {
+      icon: mv.escalates ? 'alert' : 'arrow-up-right',
+      head: null,
+      prose: true,
+      says: mv.escalates
+        ? `${mv.account} skips permission prompts (this session doesn’t). ${how}`
+        : mv.native
+          ? `Carries the full conversation over to ${mv.account}`
+          : `Hands off to ${mv.account} (${mv.harness}) with a brief and full transcript`,
+      warn: !!mv.escalates,
+      denies: 'Stay on this account, or write below what to do instead',
+      allows: `Move this session to ${mv.account}`,
+      allowLabel: 'Move',
+      allowIcon: 'check',
+      busy: 'Answering…',
+    };
+  }
+  if (pending.wake) {
+    const w = pending.wake;
+    const live = s.live;
+    return {
+      icon: w.escalates ? 'alert' : 'message-circle',
+      head: null,
+      prose: true,
+      says: w.escalates
+        ? live
+          ? 'This session skips permission prompts (its sender doesn’t). Deliver to send as that session’s message.'
+          : `This session skips permission prompts (its sender doesn’t). Resumes ${w.place} with this message.`
+        : live
+          ? 'It’s running again. Deliver to send as that session’s message.'
+          : `It isn’t running. Resumes ${w.place} with this message.`,
+      warn: !!w.escalates,
+      denies: 'Drop it: its sender is told it was declined, or write below to reply yourself',
+      allows: live ? 'Deliver this message to the session as that session’s words' : `Resume this session ${w.place} and send this message as that session’s words`,
+      allowLabel: live ? 'Deliver' : 'Resume & send',
+      allowIcon: live ? 'check' : 'send',
+      busy: live ? 'Answering…' : 'Resuming…',
+    };
+  }
+  if (pending.plan) {
+    return {
+      icon: 'list-check',
+      head: 'Plan',
+      prose: true,
+      says: pending.noOnce ? (pending.always ? 'Its agent allows calls like this only from now on' : 'Its agent offers no way to allow this') : null,
+      warn: false,
+      denies: 'Keep it planning, or write below what to change',
+      allows: 'Approve the plan',
+      allowLabel: 'Allow',
+      allowIcon: 'check',
+      busy: 'Answering…',
+    };
+  }
+  if (pending.message) {
+    return {
+      icon: 'message-circle',
+      head: null,
+      prose: true,
+      says: null,
+      warn: false,
+      denies: 'Drop it: its sender is told it was declined',
+      allows: 'Give it to the session as that session’s message',
+      allowLabel: 'Deliver',
+      allowIcon: 'check',
+      busy: 'Answering…',
+    };
+  }
+  return {
+    icon: 'alert',
+    head: null,
+    prose: false,
+    says: pending.noOnce ? (pending.always ? 'Its agent allows calls like this only from now on' : 'Its agent offers no way to allow this') : null,
+    warn: false,
+    denies: s.hosted || pending.noOnce ? 'Tell it no, and it carries on' : 'Stop the turn, or write below what to do instead',
+    allows: 'Allow this call once',
+    allowLabel: 'Allow',
+    allowIcon: 'check',
+    busy: 'Answering…',
+  };
 }
 
 /** What a request says it is. A held message's names the session it's from, in quotes, as a link

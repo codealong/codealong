@@ -436,6 +436,10 @@ fn sessions(c: &Cast) -> Vec<Session> {
         Session { headless: true, origin: Some(SessionOrigin { key: claude("kestrel-hero"), how: OriginHow::Started }), ..c.session("claude", "kestrel-links", SITE, "Check every link on the site", Status::Working, 27, 16) },
         Session { excerpt: Some(format!("{HELD_MESSAGE}“Redo the home page's hero”")), ..c.session("claude", "forms-held", FORMS, "Build the contact form", Status::Needs, 16, 15) },
         Session {
+            excerpt: Some(format!("{HELD_MESSAGE}“Redo the home page's hero”")),
+            ..stopped(c.session("claude2", "forms-wake", FORMS, "Rebuild the contact launcher", Status::Needs, 240, 14))
+        },
+        Session {
             excerpt: Some(format!("{TERMINAL_ASKS}`Continue? [y/N]`")),
             running: Some(RunningIn { terminal: "Codealong".into(), command: "./scripts/seed.sh".into(), yours: true }),
             ..c.session("claude", "forms-seed", FORMS, "Seed the form's test data", Status::Needs, 18, 17)
@@ -1019,6 +1023,15 @@ pub fn pending(board: &Board, key: &str) -> Option<Pending> {
             }],
             ..Default::default()
         }),
+        Need::Message if !s.live => Some(Pending {
+            id: "wake-hero".into(),
+            label: "From “Redo the home page's hero”".into(),
+            input: Some("Production now runs `a9f4de8c5`; rebuild the contact-form launcher against it before Tuesday's sitting.".into()),
+            message: true,
+            from_key: Some("claude:claude:kestrel-hero".into()),
+            wake: Some(crate::api::WakeAsk { place: "in the background".into(), escalates: false }),
+            ..Default::default()
+        }),
         Need::Message => Some(Pending {
             id: "held-hero".into(),
             label,
@@ -1162,7 +1175,8 @@ mod tests {
         assert!(conversation.items.windows(2).all(|w| w[0].cursor < w[1].cursor));
         assert!(page(&b, &key("checkout-approval"), Some(100)).unwrap().items.is_empty());
         assert!(!pending(&b, &c.key("claude2", "checkout-question")).unwrap().questions.is_empty());
-        assert!(pending(&b, &key("forms-held")).is_some_and(|p| p.message && p.from_key.is_some()));
+        assert!(pending(&b, &key("forms-held")).is_some_and(|p| p.message && p.from_key.is_some() && p.wake.is_none()));
+        assert!(pending(&b, &c.key("claude2", "forms-wake")).is_some_and(|p| p.message && p.wake.is_some()));
         assert_eq!(pending(&b, &key("search-filters")), None);
         assert_eq!(page(&b, "claude:claude:nobody", None), None);
     }

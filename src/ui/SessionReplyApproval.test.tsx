@@ -141,4 +141,82 @@ describe('Reply approval box on another device', () => {
     expect(buttons.some((b) => b?.includes('Always'))).toBe(false);
     unmount();
   });
+
+  it('shows Resume & send and Deny for a held message to a stopped session, and delivers on click', async () => {
+    const wakePending: Pending = {
+      id: 'wake-1',
+      label: 'From “Launch checklist helper”',
+      input: 'Production now runs `a9f4de8c5`; rebuild the launcher before Tuesday.',
+      cannot: null,
+      message: true,
+      fromKey: 'claude:claude:868e1574',
+      wake: { place: 'in the background', escalates: false },
+    };
+    engine.answer('session_pending', () => wakePending);
+    engine.answer('session_way', () => ({ kind: 'resume', app: 'Rex' }));
+    engine.answer('session_answer', () => 'Resumed “workspace sso policy continuity” in the background.');
+    const { host, unmount } = renderReply(
+      waiting({ key: 'claude:claude2:67806074', harness: 'claude', account: 'claude2', live: false, need: 'message' }),
+    );
+    await settle();
+    await settle();
+
+    const box = host.querySelector('.ca-composer.is-approval');
+    expect(box?.querySelector('.ca-approval-head')?.textContent).toContain('From “Launch checklist helper”');
+    expect(box?.querySelector('.ca-approval-plan')?.textContent).toContain('Production now runs');
+    const note = box?.querySelector('.ca-composer-note');
+    expect(note?.classList.contains('is-error')).toBe(false);
+    expect(note?.textContent).toBe('It isn’t running. Resumes in the background with this message.');
+    const footButtons = [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])];
+    const resumeBtn = footButtons.find((b) => b.textContent?.includes('Resume & send'));
+    expect(resumeBtn).toBeDefined();
+    expect(footButtons.some((b) => b.textContent?.includes('Deny'))).toBe(true);
+    expect(footButtons.some((b) => b.textContent?.includes('Always'))).toBe(false);
+
+    act(() => (resumeBtn as HTMLElement).click());
+    await settle();
+    const call = engine.calls.filter((c) => c.cmd === 'session_answer').at(-1);
+    expect(call?.args).toMatchObject({ key: 'claude:claude2:67806074', id: 'wake-1', answer: 'allow' });
+    unmount();
+  });
+
+  it('highlights permission escalation on a held wake and switches to Deliver once the session is live', async () => {
+    const wakePending: Pending = {
+      id: 'wake-2',
+      label: 'From “Northwind Project”',
+      input: 'Rebuild against `a9f4de8c5`.',
+      cannot: null,
+      message: true,
+      fromKey: 'claude:claude:bot-1',
+      wake: { place: 'in Codealong', escalates: true },
+      held: [
+        { id: 'wake-3', from: 'Northwind Security', fromKey: 'claude:claude:sec-1', text: 'Follow-up note.', at: Date.now() - 60_000 },
+      ],
+    };
+    engine.answer('session_pending', () => wakePending);
+    engine.answer('session_way', () => ({ kind: 'resume', app: 'Rex' }));
+    const { host, unmount } = renderReply(
+      waiting({ key: 'claude:claude2:67806074', harness: 'claude', account: 'claude2', live: false, need: 'message' }),
+    );
+    await settle();
+    await settle();
+
+    const note = host.querySelector('.ca-composer.is-approval .ca-composer-note');
+    expect(note?.classList.contains('is-error')).toBe(true);
+    expect(note?.textContent).toContain('This session skips permission prompts (its sender doesn’t). Resumes in Codealong');
+    expect(host.querySelector('.ca-held')?.textContent).toContain('Follow-up note.');
+    unmount();
+
+    // If the target came back to life meanwhile, the button says Deliver instead of Resume & send.
+    engine.answer('session_way', () => ({ kind: 'background' }));
+    const liveRender = renderReply(
+      waiting({ key: 'claude:claude2:67806074', harness: 'claude', account: 'claude2', live: true, need: 'message' }),
+    );
+    await settle();
+    await settle();
+    const liveButtons = [...liveRender.host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')].map((b) => b.textContent?.trim());
+    expect(liveButtons.some((b) => b?.includes('Deliver'))).toBe(true);
+    expect(liveButtons.some((b) => b?.includes('Resume & send'))).toBe(false);
+    liveRender.unmount();
+  });
 });

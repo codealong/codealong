@@ -281,6 +281,9 @@ pub fn start() -> Result<Ctx, String> {
     // answers; what a server before this one held goes as the first boards allow, and a clock
     // retries and drops them while the board sits still.
     outbox::start(engine.clone());
+    // Agents' messages to stopped sessions whose automatic wake is off or blocked by permissions
+    // are held here for one-click "Resume & send" approval.
+    crate::wakeask::start(engine.clone());
     // Schedules (schedules/runner.rs): what's due, every few seconds.
     schedules::runner::spawn(engine.clone(), peers.clone());
     // Experiments (experiments/runner.rs): active bake-off runs, every few seconds.
@@ -1111,6 +1114,7 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(AgentDoneAutomation(None));
     supervisor.add(AgentMoveAutomation(None));
     supervisor.add(OutboxAutomation(None));
+    supervisor.add(WakeAskAutomation(None));
     supervisor
 }
 
@@ -1372,6 +1376,19 @@ impl automate::Automation for OutboxAutomation {
         match &self.0 {
             Some(state) => outbox::send_due_on(state, engine, board, util::now_ms()),
             None => outbox::send_due(engine, board, util::now_ms()),
+        }
+    }
+}
+
+struct WakeAskAutomation(Option<Arc<Mutex<crate::wakeask::Store>>>);
+impl automate::Automation for WakeAskAutomation {
+    fn name(&self) -> &'static str {
+        "wakeask"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
+        match &self.0 {
+            Some(state) => crate::wakeask::tick_on(state, engine, board, util::now_ms()),
+            None => crate::wakeask::tick(engine, board, util::now_ms()),
         }
     }
 }
@@ -1885,18 +1902,19 @@ mod tests {
         supervisor.add(AgentMoveAutomation(Some(poison::<agentmove::Queue>())));
         supervisor.add(AgentDoneAutomation(Some(poison::<agentdone::Waiting>())));
         supervisor.add(OutboxAutomation(Some(poison::<outbox::Outbox>())));
+        supervisor.add(WakeAskAutomation(Some(poison::<crate::wakeask::Store>())));
 
         let (handle, mut next_board) = engine::Handle::for_tests_engine();
         supervisor.on_board(&handle, &crate::model::Board { rev: 1, ..Default::default() });
         let b1 = next_board();
-        for key in ["automation-agentmove", "automation-agentdone", "automation-outbox"] {
+        for key in ["automation-agentmove", "automation-agentdone", "automation-outbox", "automation-wakeask"] {
             assert!(b1.notices.iter().any(|n| n.key == key), "missing {key} on board 1: {:?}", b1.notices);
         }
 
-        // Second board must keep all three outages visible rather than silently returning Ok(()).
+        // Second board must keep all four outages visible rather than silently returning Ok(()).
         supervisor.on_board(&handle, &crate::model::Board { rev: 2, ..Default::default() });
         let b2 = next_board();
-        for key in ["automation-agentmove", "automation-agentdone", "automation-outbox"] {
+        for key in ["automation-agentmove", "automation-agentdone", "automation-outbox", "automation-wakeask"] {
             assert!(b2.notices.iter().any(|n| n.key == key), "missing {key} on board 2: {:?}", b2.notices);
         }
     }

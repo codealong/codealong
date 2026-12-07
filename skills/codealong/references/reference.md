@@ -3564,9 +3564,14 @@ Commands:
               Its user can turn that off (`[sessions] resume_for_any_session`), and with
               only `resume_for_sessions_it_started` on it's done just for the session
               that started yours and the ones yours started (`codealong start`), or for
-              a bot's session whose user lets it wake sessions (`bot edit --may-wake`,
-              which also has sessions that skip permission prompts take its messages
-              without asking); the error says why when nothing was sent
+              a bot's own session whose user lets it wake sessions (`bot edit
+              --may-wake`, which also has sessions that skip permission prompts take its
+              messages without asking). When automatic resuming is off (or the target
+              skips permission prompts where your session doesn't), Codealong's server
+              holds the message for up to a day and puts a Resume & send confirmation on
+              the target session for its user to approve or decline (the answer says
+              it's held; don't send it again). Archived sessions are never resumed or
+              held
   pending     What a session waits on its user for, when Codealong can see it
               (`pending`): the tool call it asks to run (`id`, which `session answer`
               names; `label`, the call in a line; `input`, all of it; `cannot`, why
@@ -3840,9 +3845,13 @@ false) Codealong resumes out of sight with the message, telling it it had stoppe
 the answer says so: it takes a while to start, and spends its account's usage. Its user
 can turn that off (`[sessions] resume_for_any_session`), and with only
 `resume_for_sessions_it_started` on it's done just for the session that started yours
-and the ones yours started (`codealong start`), or for a bot's session whose user lets
-it wake sessions (`bot edit --may-wake`, which also has sessions that skip permission
-prompts take its messages without asking); the error says why when nothing was sent
+and the ones yours started (`codealong start`), or for a bot's own session whose user
+lets it wake sessions (`bot edit --may-wake`, which also has sessions that skip
+permission prompts take its messages without asking). When automatic resuming is off (or
+the target skips permission prompts where your session doesn't), Codealong's server
+holds the message for up to a day and puts a Resume & send confirmation on the target
+session for its user to approve or decline (the answer says it's held; don't send it
+again). Archived sessions are never resumed or held
 
 Usage: codealong session send [OPTIONS] <KEY> [MESSAGE]
 

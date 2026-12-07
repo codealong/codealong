@@ -5535,12 +5535,19 @@ messaging each other (four messages or more in two hours, changing direction at 
 warned as they send, the sender's answer asking it to keep one owner per branch, PR or deliverable;
 their chips say so too (*The session panel*), and so does `codealong changes`.
 
-`[sessions] resume_for_any_session = false` (Settings › Automation) keeps it to sessions linked by
-`codealong start`: the session that started another, and the ones it started, when the start said
-which session it made (as for helpers, below), as well as `--report` news from a session's helpers.
-`resume_for_sessions_it_started = false` as well turns it off, and nothing is sent to a session
-that isn't running, as for any other agent's message. A bot you let wake sessions (May wake
-sessions, below) has a stopped session resumed for its message whatever these say.
+`[sessions] resume_for_any_session = false` (Settings › Automation) keeps automatic resumes to
+sessions linked by `codealong start`: the session that started another, and the ones it started,
+when the start said which session it made (as for helpers, below), as well as `--report` news from
+a session's helpers. `resume_for_sessions_it_started = false` as well turns automatic resumes off.
+A bot you let wake sessions (May wake sessions, below) has a stopped session resumed automatically
+for its own session's messages whatever these say (helpers it starts do not inherit May wake
+sessions). When an agent messages a stopped, unarchived session that automatic waking doesn't
+resume — because those settings are off, or because the target skips permission prompts where the
+sender doesn't — Codealong's server holds the message for up to a day instead of refusing it
+outright, surfaces the target in Needs you (waking any earlier snooze), and shows a **Resume &
+send** / **Deny** card (from this Mac or your phone). Approving it resumes the session with the
+message attributed to its sender; denying it drops the message and notifies the sender if it's
+still running. Held wakes persist across restarts (`held-wakes.json`).
 
 Messages held for a session that waits on you: an agent's message (or a side conversation's, when
 it doesn't answer a question as above) for a session waiting on you to answer a prompt, a call to

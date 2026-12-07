@@ -588,7 +588,7 @@ fn to_its_helper(board: &Board, origins: &crate::origins::Store, sender: &Sender
 /// isn't sent: Claude Code's own hold of another session's message isn't one to lean on here,
 /// since a session in another mode, or set to take such messages (`crossSessionInbound`), takes
 /// it at once, and a held one's words show on the session that holds it (`held_pending`).
-fn leaves_boundary(board: &Board, cfg: &Config, sender: &Sender, to: &Session) -> Option<String> {
+pub(crate) fn leaves_boundary(board: &Board, cfg: &Config, sender: &Sender, to: &Session) -> Option<String> {
     let from = sender.agent_key()?;
     // By its key when the board doesn't list it yet, as a session just started.
     let account = board.session(from).map(|(_, s)| s.account.as_str()).or_else(|| crate::boundary::account_of_key(from))?;
@@ -1066,6 +1066,7 @@ static FLIGHTS: Mutex<Vec<Arc<Flight>>> = Mutex::new(Vec::new());
 struct Unsent {
     said: String,
     waits: Option<WaitsOnItsUser>,
+    wake: Option<crate::wakeask::NeedsWakeApproval>,
     uncertain: Option<DeliveryUncertain>,
     moved: Option<SessionMoved>,
 }
@@ -1075,6 +1076,7 @@ impl Unsent {
         Unsent {
             said: format!("{e:#}"),
             waits: e.downcast_ref::<WaitsOnItsUser>().cloned(),
+            wake: e.downcast_ref::<crate::wakeask::NeedsWakeApproval>().cloned(),
             uncertain: e.downcast_ref::<DeliveryUncertain>().cloned(),
             moved: e.downcast_ref::<SessionMoved>().cloned(),
         }
@@ -1083,6 +1085,8 @@ impl Unsent {
     fn error(self) -> anyhow::Error {
         if let Some(w) = self.waits {
             w.into()
+        } else if let Some(k) = self.wake {
+            k.into()
         } else if let Some(u) = self.uncertain {
             u.into()
         } else if let Some(m) = self.moved {
@@ -1156,7 +1160,7 @@ fn join_with_policy_hook(
     struct Landing<'a>(&'a Arc<Flight>, Option<std::result::Result<Sent, Unsent>>);
     impl Drop for Landing<'_> {
         fn drop(&mut self) {
-            let outcome = self.1.take().unwrap_or_else(|| Err(Unsent { said: "The send stopped partway.".to_string(), waits: None, uncertain: None, moved: None }));
+            let outcome = self.1.take().unwrap_or_else(|| Err(Unsent { said: "The send stopped partway.".to_string(), waits: None, wake: None, uncertain: None, moved: None }));
             *self.0.outcome.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
             self.0.landed.notify_all();
             FLIGHTS.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| !Arc::ptr_eq(f, self.0));
@@ -1263,11 +1267,11 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
     // run past a message it holds for your OK, only those that leave it held (`past_held_routes`).
     let adapter = crate::harness::adapter(session.harness);
     let past = (held == Held::GoesPast && !for_its_shell).then(|| past_held_routes(adapter, &account, session, msg.bypasses)).flatten();
-    if past.is_none() {
-        ensure_not_waiting(session, sender)?;
-    }
+    let has_past = past.is_some();
     let mut routes = past.unwrap_or_else(|| adapter.routes(&account, session));
-    if msg.from_agent() {
+    // For a stopped session, check `wakes` before `ensure_not_waiting` so a second agent message
+    // while a held Resume & send card is already up also goes to `wakeask` rather than `outbox`.
+    if !session.live && msg.from_agent() {
         let ctx = crate::harness::Ctx { account: &account };
         let holds = || adapter.would_hold_messages(&ctx, session);
         let out_of_sight = || crate::start::resume_out_of_sight(&account, &crate::util::home());
@@ -1275,6 +1279,11 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
             check_exact()?;
             return wake(engine, board, cfg, session, woken, &msg);
         }
+    }
+    if !has_past {
+        ensure_not_waiting(session, sender)?;
+    }
+    if msg.from_agent() {
         routes = agent_routes(session, routes)?;
     } else if *sender == Sender::Codealong {
         routes = codealong_routes(session, routes)?;
@@ -1409,6 +1418,16 @@ impl std::fmt::Display for DeliveryUncertain {
 
 impl std::error::Error for DeliveryUncertain {}
 
+/// Delivers an approved held wake (`wakeask.rs`) with `bypasses = true`: resumes or delivers live.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn send_approved_wake(engine: &crate::engine::Handle, board: &Board, cfg: &Config, origins: &crate::origins::Store, session: &Session, account: &AccountCfg, text: &str, sender: &Sender, resume_place: Option<Place>) -> Result<Sent> {
+    let mut msg = Message::new_with_origins(board, Some(origins), cfg, text, sender, false);
+    msg.bypasses = true;
+    if let Some(place) = resume_place { return wake(Some(engine), board, cfg, session, (place, Link::Neither), &msg); }
+    let routes = agent_routes(session, crate::harness::adapter(session.harness).routes(account, session))?;
+    through(&routes, &session.title, |route, untyped, passes| attempt(Some(engine), route, board, session, account, cfg, &msg, untyped, passes))
+}
+
 /// Typed error returned by `ensure_not_moved` when a session moved to a newer copy, so
 /// `outbox::send_now` (bound strictly to its claimed recipient) treats a mid-dispatch move as
 /// non-delivery rather than forwarding past a permission-escalating move.
@@ -1490,34 +1509,14 @@ fn wakes(cfg: &Config, origins: &crate::origins::Store, exists: impl Fn(&str) ->
     } else {
         Link::Neither
     };
-    let title = quoted(&session.title);
-    let instead = "Its user can resume it, or `codealong start` starts a new session.";
-    let sessions = &cfg.sessions;
-    let waking_bot = msg.from_bot.as_ref().is_some_and(|b| b.1);
-    if !sessions.resume_for_any_session && !waking_bot {
-        let whom = match link {
-            Link::Neither => match &msg.from_bot {
-                Some((slug, _)) => bail!("{title} isn't running, and its user turned off resuming a session for another session's message (`[sessions] resume_for_any_session`), so nothing was sent. {instead} Its user can let this bot's messages resume sessions in the bot's settings (May wake sessions), or with `codealong bot edit {slug} --may-wake` in their own terminal."),
-                None => bail!("{title} isn't running, and its user turned off resuming a session for another session's message (`[sessions] resume_for_any_session`), so nothing was sent. {instead}"),
-            },
-            _ if sessions.resume_for_sessions_it_started => None,
-            Link::StartedYours => Some("one it started"),
-            Link::YoursStarted => Some("the one that started it"),
-        };
-        if let Some(whom) = whom {
-            bail!("{title} isn't running, and its user turned off resuming a session for {whom}, or for any session (`[sessions] resume_for_sessions_it_started` and `resume_for_any_session`), so nothing was sent. {instead}");
-        }
-    }
-    if session.archived {
-        bail!("{title} isn't running, and its user archived it or marked it done, so Codealong doesn't resume it and nothing was sent. {instead}");
-    }
-    if !msg.bypasses && holds() {
-        bail!("{title} isn't running, and it skips permission prompts (or may: Codealong can't tell) where your session doesn't, so it would hold your message for its user: Codealong doesn't resume it on it, and nothing was sent. {instead}");
-    }
-    match place() {
-        Some(place) => Ok(Some((place, link))),
-        None => bail!("{title} isn't running, and its account can't resume it out of sight, so nothing was sent. {instead}"),
-    }
+    let linked_whom = match link {
+        Link::StartedYours => Some("one it started"),
+        Link::YoursStarted => Some("the one that started it"),
+        Link::Neither => None,
+    };
+    let bot = msg.from_bot.as_ref().map(|(s, w)| (s.as_str(), *w));
+    let place = crate::wakeask::check_auto_wake(cfg, session, linked_whom, bot, msg.bypasses, holds, place)?;
+    Ok(Some((place, link)))
 }
 
 /// The sessions being started or resumed lately (`wake`, `tell_waking`, `start::move_to`,
@@ -2573,6 +2572,27 @@ mod tests {
         let (bypasses, refused) = message(&with_bot(true, true), before, false);
         assert!(!bypasses);
         assert!(refused.as_ref().is_err_and(|e| !e.contains("--may-wake")), "{refused:?}");
+
+        // A helper spawned by a waking bot does NOT inherit `--may-wake`: its message needs
+        // approval (with `NeedsWakeApproval`) instead of auto-waking or claiming bypass class.
+        let helper_key = "claude:claude:ask-you-helper";
+        let mut helper_session = Session { key: helper_key.into(), title: "Ask-you helper".into(), live: true, status: Status::Working, ..Session::new(Harness::Claude, "claude", "ask-you") };
+        helper_session.helper = Some(crate::model::Helper { parent: Some(now.into()), report: true, yours: false, pr: None });
+        let mut board_with_helper = with_bot(true, true);
+        board_with_helper.lanes[0].sessions.push(helper_session);
+        let sender = Sender::Agent(Some(helper_key.into()));
+        let msg = Message::new(&board_with_helper, &cfg, "Rebuild launcher.", &sender, false);
+        assert!(!msg.bypasses, "helper of a waking bot must not inherit bypasses");
+        let err = wakes(&cfg, &origins, |k| board_with_helper.session(k).is_some(), &msg, &notes, &[Route::Resume], || true, || Some(Place::Background)).unwrap_err();
+        let wake = err.downcast_ref::<crate::wakeask::NeedsWakeApproval>().expect("helper wake refusal must carry NeedsWakeApproval");
+        assert!(wake.escalates, "target holding messages should mark escalates");
+        assert_eq!(wake.bot_slug, None, "helper is not the bot's own session");
+
+        // An archived stopped session never yields NeedsWakeApproval even when the setting is off.
+        let archived_notes = Session { archived: true, ..notes.clone() };
+        let err = wakes(&cfg, &origins, |k| board_with_helper.session(k).is_some(), &msg, &archived_notes, &[Route::Resume], || false, || Some(Place::Background)).unwrap_err();
+        assert!(err.downcast_ref::<crate::wakeask::NeedsWakeApproval>().is_none(), "archived sessions must never be held for Resume & send");
+        assert!(err.to_string().contains("archived it or marked it done"));
     }
 
     /// A session that isn't running is resumed out of sight for any session's message, as the
