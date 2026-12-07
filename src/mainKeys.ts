@@ -126,6 +126,9 @@ export interface MainKeys<V extends string> {
   /** Where ⌃` opens a terminal: the session whose conversation shows, or whose line is selected,
    *  else the worktree ⌘N starts in. */
   terminalAt: { lane: Lane; session: Session | null } | null;
+  /** The session whose panel shows, in any view (mainSelection.ts `shownSessionOf`): Esc goes back
+   *  from its bot's session's record to the conversation, as ⌃- does. */
+  shownSession: string | null;
   projects: ProjectSummary[];
   pinnedRows: SessionItem[];
   /** The worktree headings showing in Sessions grouped by worktree, by id, in display order. */
@@ -187,7 +190,7 @@ export interface MainKeys<V extends string> {
 
 /** Does what a key pressed in the main window does. */
 export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>): void {
-  const { view, views: VIEWS, settings, previewFor, renaming, panelMax, selected, visible, pickedRows, listPicks, selectedLane, startLaneId, terminalAt, projects, pinnedRows, orderedLanes, pinnedPrRows, sessionPins, prPins, searchRef, listRef, canvasKeys, kanbanKeys, gPending, todoKeys, travel, actionsRef, openSettings, runQueue, stepView, toggleSidebar, pickProject, startForTodos, startForTodo, newSession, openFind, setQuery, setCanvasFit, openRow, setView, togglePanelMax, togglePrPanelMax, movePinnedSession, moveGroupLane, move, focusBox, open, copy, say, markSeen, setSelectedKey, zoom, reload } = keys;
+  const { view, views: VIEWS, settings, previewFor, renaming, panelMax, selected, visible, pickedRows, listPicks, selectedLane, startLaneId, terminalAt, shownSession, projects, pinnedRows, orderedLanes, pinnedPrRows, sessionPins, prPins, searchRef, listRef, canvasKeys, kanbanKeys, gPending, todoKeys, travel, actionsRef, openSettings, runQueue, stepView, toggleSidebar, pickProject, startForTodos, startForTodo, newSession, openFind, setQuery, setCanvasFit, openRow, setView, togglePanelMax, togglePrPanelMax, movePinnedSession, moveGroupLane, move, focusBox, open, copy, say, markSeen, setSelectedKey, zoom, reload } = keys;
   const typing = document.activeElement === searchRef.current;
   // ⌘ held, whatever else is (Ctrl on Linux, platform.ts).
   const mod = cmd(e);
@@ -441,7 +444,7 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
   }
   // Esc from a bot's session's record goes back to its conversation (botConversation.ts), as ⌃-
   // does; the find bar the record opens with takes its own Esc first.
-  if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && selected?.kind === 'agent' && backToConversation(selected.session.key)) {
+  if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && backToConversation(shownSession)) {
     e.preventDefault();
     return;
   }

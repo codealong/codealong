@@ -14,6 +14,7 @@ import { SNOOZE_CHORDS } from './snooze';
 import * as fx from './testing/fixtures';
 import { todoItem } from './todos';
 import type { Lane, Session } from './types';
+import { botViewOf, showBotConversation, showBotSession } from './botConversation';
 
 // The main window's keyboard, as a key pressed on its page comes to it (mainKeys.ts `onMainKey`,
 // through `useMainKeys`): the window here is everything the keys read and do, each thing it's
@@ -119,6 +120,7 @@ function mainWindow(over: Partial<MainKeys<View>> = {}, lists: Lists = {}): Wind
     selectedLane: null,
     startLaneId: null,
     terminalAt: null,
+    shownSession: null,
     projects: [],
     pinnedRows: [],
     orderedLanes: lists.orderedLanes ?? [],
@@ -370,6 +372,22 @@ describe.each(PLATFORMS)('a session’s chords in the main window, as %s presses
     const w = onSession(wren(), {}, { picked: [wren(), wren({ key: 'claude:northwind:dune', title: 'Dune' })] });
     for (const chord of ['Ctrl+Cmd+R', 'Ctrl+Cmd+W', 'Shift+Cmd+M']) expect(press(chord).defaultPrevented, chord).toBe(true);
     expect(w.did).toEqual(['say “Rename one at a time: Esc goes back to one.”']);
+  });
+
+  it('go back from a bot’s session’s record to its conversation with Escape, for the session whose panel shows', () => {
+    setPlatform(platform);
+    // Canvas shows the record of one bot's session while the list's selection is another bot's.
+    showBotSession('claude:c:shown');
+    showBotSession('claude:c:selected');
+    onSession(fx.session({ key: 'claude:c:selected' }), { view: 'canvas', shownSession: 'claude:c:shown' });
+    press('Esc');
+    expect(botViewOf('claude:c:shown').session).toBe(false);
+    expect(botViewOf('claude:c:selected').session).toBe(true);
+    // With nothing shown, nothing else goes back.
+    mainWindow({ view: 'schedules', shownSession: null });
+    press('Esc');
+    expect(botViewOf('claude:c:selected').session).toBe(true);
+    showBotConversation('claude:c:selected');
   });
 
   it('pick the row below too with ⇧↓, every row with ⌘A, and go back to one with Escape', () => {
