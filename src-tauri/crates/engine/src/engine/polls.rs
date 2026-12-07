@@ -8,9 +8,11 @@
 use super::*;
 
 /// A read that failed for a reason other than sign-in keeps the last good numbers; its error
-/// says why they aren't fresh and `as_of` says how old they are.
+/// says why they aren't fresh and `as_of` says how old they are. An accepted response that
+/// reports no limits (`as_of.is_some()`) is fresh, not a failed refresh, so it replaces the
+/// previous reading instead of mixing old meters or email with a new account's plan.
 fn keep_last_good(prev: Option<&Usage>, mut fresh: Usage) -> Usage {
-    if fresh.error.is_some() && !fresh.needs_sign_in {
+    if fresh.error.is_some() && !fresh.needs_sign_in && fresh.as_of.is_none() {
         if let Some(prev) = prev.filter(|p| !p.meters.is_empty()) {
             fresh.meters = prev.meters.clone();
             fresh.plan = fresh.plan.or_else(|| prev.plan.clone());
@@ -305,6 +307,7 @@ mod tests {
     #[test]
     fn a_failed_usage_read_keeps_the_last_numbers() {
         let good = Usage {
+            plan: Some("Pro".into()),
             signed_in_as: Some(crate::model::SignedInAs { email: Some("cursor@example.com".into()), ..Default::default() }),
             ..usage(None, false, 47.0)
         };
@@ -317,6 +320,18 @@ mod tests {
         let signed_out = keep_last_good(Some(&good), usage(Some("Sign-in expired"), true, 0.0));
         assert!(signed_out.meters.is_empty());
         assert_eq!(signed_out.signed_in_as, None);
+        // An accepted reading that reports no limits (e.g., a CLI account with no meters after a
+        // metered desktop account) is fresh (`as_of.is_some()`), so old meters/email are cleared.
+        let no_limits = Usage {
+            plan: Some("Enterprise".into()),
+            as_of: Some(2),
+            ..usage(Some("Cursor reports no usage limits for this plan."), false, 0.0)
+        };
+        let accepted = keep_last_good(Some(&good), no_limits);
+        assert!(accepted.meters.is_empty());
+        assert_eq!(accepted.signed_in_as, None);
+        assert_eq!(accepted.plan.as_deref(), Some("Enterprise"));
+        assert_eq!(accepted.as_of, Some(2));
     }
 
     #[test]
