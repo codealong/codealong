@@ -135,6 +135,39 @@ fn what_you_send_a_bot_is_yours_and_another_sessions_is_codealongs() {
     assert!(fresh.fresh && fresh.by_hand);
     let runs = schedules::load_runs_in(&dir).unwrap();
     assert_eq!(runs.fired.iter().map(|f| f.id.clone()).collect::<Vec<_>>(), vec![yours.id, theirs.id, fresh.id]);
+    // What you wrote goes in its conversation as it's sent; another session's doesn't.
+    let log = voice::read_in(&dir, "b-1");
+    assert_eq!(log.iter().map(|e| (e.kind, e.text.as_str(), e.at)).collect::<Vec<_>>(), [(voice::Kind::You, "Look at the new advisory.", 10)]);
+}
+
+/// Only a bot's current session speaks for it: what it says goes in its conversation, with what
+/// it's about, and its status line is kept beside it.
+#[test]
+fn a_bots_session_says_something_in_its_conversation_and_sets_its_status() {
+    let dir = support("say");
+    let cfg = atlas();
+    let of = |n: u32, current: bool| crate::model::SessionBot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), n, current, ..Default::default() };
+    let board = Board {
+        lanes: vec![lane("/r", vec![Session { bot: Some(of(14, true)), ..session("claude:claude:now") }, Session { bot: Some(of(13, false)), ..session("claude:claude:before") }, session("claude:claude:plain")])],
+        ..Board::default()
+    };
+    let said = match apply_op_in(&dir, Op::Say { text: " The staging keys are rotated. ".into(), about: vec!["t-1".into(), " ".into()] }, Some("claude:claude:now"), Some(&board), &cfg, 20).unwrap() {
+        OpResult::Said(e) => e,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((said.kind, said.text.as_str(), said.session.as_str(), said.n, said.about.clone()), (voice::Kind::Post, "The staging keys are rotated.", "claude:claude:now", 14, vec!["t-1".to_string()]));
+    assert_eq!(voice::read_in(&dir, "b-1"), vec![said]);
+    let status = match apply_op_in(&dir, Op::Status { line: "  2 at work \n· next sweep 9:00 ".into() }, Some("claude:claude:now"), Some(&board), &cfg, 21).unwrap() {
+        OpResult::Status(s) => s,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(status.line, "2 at work · next sweep 9:00");
+    assert_eq!(voice::status_in(&dir, "b-1"), Some(status));
+    // Not from you, a session it had before, another session, or with nothing to say.
+    for (by, text) in [(None, "Hi"), (Some("claude:claude:before"), "Hi"), (Some("claude:claude:plain"), "Hi"), (Some("claude:claude:now"), "  ")] {
+        assert!(apply_op_in(&dir, Op::Say { text: text.into(), about: vec![] }, by, Some(&board), &cfg, 22).is_err(), "{by:?} {text:?}");
+    }
+    assert_eq!(voice::read_in(&dir, "b-1").len(), 1);
 }
 
 #[test]

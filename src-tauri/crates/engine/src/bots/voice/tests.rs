@@ -1,0 +1,131 @@
+use std::io::Write;
+
+use super::*;
+use crate::model::{Session, SessionBot};
+use crate::transcript::item;
+
+/// A turn you started (what you sent came before its prompt) is closed by its reply, its last
+/// words; one a helper's report started by a note of that, its words in brief, which says nothing.
+#[test]
+fn a_turn_of_yours_is_closed_by_its_reply_and_any_other_by_a_note_of_what_woke_it() {
+    let report = "Your helper “Rotate the keys” (claude:claude:h) ended its turn: `codealong session wait claude:claude:h` prints its reply.";
+    let items = vec![
+        item(1_000, "codealong", report),
+        item(2_000, "tool", "Bash · `codealong session wait claude:claude:h`"),
+        item(3_000, "agent", "The keys are rotated.\n\nThe old ones are revoked."),
+        item(10_000, "you", "Is anything due this month?"),
+        item(11_000, "agent", "Looking."),
+        item(12_000, "tool", "Bash · `codealong todo list`"),
+        item(13_000, "agent", "One: the signing key, due 12-27."),
+    ];
+    let got = closing(&items, &[(9_500, "Is anything due this month?".into())], &[], "claude:claude:s", 14, false);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!((got[0].kind, got[0].text.as_str(), got[0].from, got[0].to, got[0].n), (Kind::Turn, "The keys are rotated.", Some(1_000), Some(3_000), 14));
+    assert!(got[0].cause.contains("Rotate the keys"), "{}", got[0].cause);
+    assert!(!got[0].speaks());
+    assert_eq!((got[1].kind, got[1].text.as_str(), got[1].heard, got[1].at), (Kind::Reply, "One: the signing key, due 12-27.", Some(9_500), 13_000));
+    assert!(got[1].speaks());
+}
+
+/// Prompts in a row are one turn, whatever woke it (a schedule you made goes as yours, its line
+/// saying which); a turn that posted or failed speaks; what ended a turn read before is passed
+/// over; and what you sent while it worked is answered by the turn after, not the one going on.
+#[test]
+fn a_turn_that_posted_or_failed_speaks_and_what_you_sent_meanwhile_is_answered_next() {
+    let sched = "Sweep the obligations.\n\nThis comes from the schedule “Weekday sweep”: run by hand.";
+    let pr = "On your PR #61 “Rotate keys” (https://github.com/o/r/pull/61):\n- ken approved it.\nReady to merge. Not a go-ahead to merge.";
+    let items = vec![
+        item(500, "agent", "The end of a turn read before."),
+        item(1_000, "you", sched),
+        item(1_200, "peer", "Can you look at #61?"),
+        item(9_000, "agent", "Two need you."),
+        item(20_000, "codealong", pr),
+        item(21_000, "agent", "Noted."),
+        item(30_000, "you", "And the lodash one?"),
+        item(31_000, "agent", "Its helper asks you."),
+    ];
+    let got = closing(&items, &[(8_000, "And the lodash one?".into())], &[1_500], "k", 3, true);
+    assert_eq!(got.iter().map(|e| e.kind).collect::<Vec<_>>(), [Kind::Turn, Kind::Turn, Kind::Reply]);
+    assert!(got[0].cause.starts_with("Weekday sweep") && got[0].cause.ends_with("A message from another session"), "{}", got[0].cause);
+    assert_eq!((got[0].posts, got[0].failed), (1, false));
+    assert!(got[0].speaks(), "it posted");
+    assert!(got[1].cause.contains("ken approved"), "{}", got[1].cause);
+    assert!(!got[1].speaks());
+    assert_eq!((got[2].heard, got[2].failed), (Some(8_000), true), "sent at 8s, while the sweep's turn went on");
+    // An agent's bot sends your words with Codealong's line: its turn is yours by your words.
+    let headed = vec![item(1_000, "codealong", "Is anything due?"), item(2_000, "agent", "No.")];
+    assert_eq!(closing(&headed, &[(900, "Is anything due?".into())], &[], "k", 1, false)[0].kind, Kind::Reply);
+    assert_eq!(closing(&headed, &[(900, "Something else".into())], &[], "k", 1, false)[0].kind, Kind::Turn);
+}
+
+#[test]
+fn a_bots_log_knows_how_far_it_read_each_session() {
+    let you = Entry { kind: Kind::You, at: 1, text: "Hi".into(), ..Entry::default() };
+    let replied = Entry { kind: Kind::Reply, at: 50, session: "k1".into(), to: Some(50), ..Entry::default() };
+    let posted = Entry { kind: Kind::Post, at: 60, session: "k1".into(), ..Entry::default() };
+    let log = vec![you.clone(), replied, posted];
+    assert_eq!(known(&log, "k1"), Known::Read(50));
+    assert_eq!(known(&log, "k2"), Known::New, "another session of a bot it knows: read from its start");
+    assert_eq!(known(&[you], "k1"), Known::Nothing, "what you wrote before any session was there");
+}
+
+fn bot_session(key: &str, n: u32, status: Status, last: i64) -> Session {
+    let mut s = crate::fixtures::session(key);
+    s.bot = Some(SessionBot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), n, current: true, ..SessionBot::default() });
+    s.status = status;
+    s.last_activity = last;
+    s.status_since = Some(last - 100);
+    s
+}
+
+fn board(sessions: Vec<Session>) -> Board {
+    Board { lanes: vec![crate::fixtures::lane("/r/app", sessions)], ..Board::default() }
+}
+
+/// A bot's session is read once its turn ends, from where its log left off (a bot new to this,
+/// from now: no backfill), once while a look goes on; and a session taking over is noted, and read
+/// from its start.
+#[test]
+fn a_look_reads_a_bots_session_as_its_turns_end_and_notes_one_taking_over() {
+    let mut v = Voice::default();
+    let new_here = |_: &str, _: &str| Known::Nothing;
+    assert!(v.due(&board(vec![bot_session("k1", 1, Status::Idle, 1_000)]), new_here, |_| None).is_empty(), "what it did before isn't read");
+    assert_eq!(v.due(&board(vec![bot_session("k1", 1, Status::Working, 2_000)]), new_here, |_| None), vec![Job::Hush { key: "k1".into() }]);
+    let ended = board(vec![bot_session("k1", 1, Status::Unread, 3_000)]);
+    assert_eq!(v.due(&ended, new_here, |_| None), vec![Job::Read { bot: "b-1".into(), key: "k1".into(), n: 1, from: 1_000, failed: false }]);
+    assert!(v.due(&ended, new_here, |_| None).is_empty(), "once while it's read");
+    v.looked("k1", Some(3_000));
+    assert!(v.due(&ended, new_here, |_| None).is_empty(), "nothing new since");
+    // A turn that failed says so.
+    let failed = board(vec![bot_session("k1", 1, Status::Error, 4_000)]);
+    assert!(matches!(&v.due(&failed, new_here, |_| None)[..], [Job::Read { failed: true, from: 3_000, .. }]));
+    v.looked("k1", Some(4_000));
+    // Another session takes over.
+    let jobs = v.due(&board(vec![bot_session("k2", 2, Status::Unread, 5_000)]), |_, _| Known::New, |_| None);
+    assert_eq!(jobs[0], Job::TookOver { bot: "b-1".into(), key: "k2".into(), n: 2, at: 5_000 });
+    assert!(matches!(&jobs[1], Job::Read { key, from: 0, n: 2, .. } if key == "k2"), "{jobs:?}");
+    // After a restart, the log says which session it last had.
+    let mut after = Voice::default();
+    let jobs = after.due(&board(vec![bot_session("k2", 2, Status::Idle, 5_000)]), |_, _| Known::Read(5_000), |_| Some("k2".into()));
+    assert!(jobs.is_empty(), "{jobs:?}");
+    // Another bot's session, or one it had before, isn't its conversation's.
+    let mut earlier = bot_session("k0", 0, Status::Unread, 9_000);
+    earlier.bot.as_mut().unwrap().current = false;
+    assert!(Voice::default().due(&board(vec![earlier, crate::fixtures::session("plain")]), new_here, |_| None).is_empty());
+}
+
+#[test]
+fn a_bots_conversation_is_only_added_to_and_a_torn_line_is_passed_over() {
+    let dir = crate::fixtures::scratch("bot-voice");
+    heard_in(&dir, "b-1", "", 0, "  Is anything due?  ", 1_000).unwrap();
+    append_in(&dir, "b-1", &[Entry { kind: Kind::Post, at: 2_000, text: "Two are due.".into(), session: "k1".into(), n: 1, about: vec!["t-1".into()], ..Entry::default() }]).unwrap();
+    std::fs::OpenOptions::new().append(true).open(path_in(&dir, "b-1")).unwrap().write_all(b"{\"kind\":\"rep").unwrap();
+    let log = read_in(&dir, "b-1");
+    assert_eq!(log.iter().map(|e| (e.kind, e.text.as_str())).collect::<Vec<_>>(), [(Kind::You, "Is anything due?"), (Kind::Post, "Two are due.")]);
+    assert_eq!(log[1].about, ["t-1"]);
+    assert!(read_in(&dir, "b-none").is_empty());
+    assert_eq!(status_in(&dir, "b-1"), None);
+    let line = StatusLine { line: "2 at work · next sweep 9:00".into(), at: 3_000, session: "k1".into() };
+    set_status_in(&dir, "b-1", &line).unwrap();
+    assert_eq!(status_in(&dir, "b-1"), Some(line));
+}

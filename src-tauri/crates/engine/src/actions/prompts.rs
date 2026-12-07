@@ -778,6 +778,11 @@ pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
         }
     }
     note_talking(engine, c, key);
+    // What you write to a bot's session goes in its conversation (bots/voice.rs): its reply is
+    // the turn's last words.
+    if talks(c.from) == Some(true) && !sent.opened {
+        engine.read(|b| crate::bots::voice::heard(b, key, &p.text, crate::util::now_ms()));
+    }
     if matches!(c.from, From::Device | From::Phone) && sent.opened {
         return Err(format!("It needs someone at this device: {}", sent.message));
     }

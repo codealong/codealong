@@ -23,6 +23,7 @@
 //! where its bot lets it (`May`).
 
 pub mod prompt;
+pub mod voice;
 pub mod switch;
 pub(crate) mod run;
 
@@ -130,8 +131,9 @@ pub struct Bot {
     /// Once its session started this long ago (`1d`, `12h`), the next message starts another, from
     /// its notes; empty for never.
     pub fresh_after: String,
-    /// Its sessions are quiet: a turn they end is idle rather than Your turn, so it shows only
-    /// when it asks you something.
+    /// Its sessions are quiet as they start: a turn they end is idle rather than Your turn. Each
+    /// turn's end then decides it (voice.rs): idle for one that said nothing to you, Your turn for
+    /// a reply, a post or a failure.
     pub quiet: bool,
     /// Nothing wakes it: the schedules that would are skipped. You and other sessions can still
     /// write to it.
@@ -328,6 +330,15 @@ pub enum Op {
     Fresh { id: String },
     /// Sends it a message: to its session, once it can take it, or to a new one.
     Send { id: String, text: String },
+    /// Its session says something to you in its conversation (`codealong bot say`, voice.rs), with
+    /// what it's about: sessions, todos, PRs and schedules.
+    Say {
+        text: String,
+        #[serde(default)]
+        about: Vec<String>,
+    },
+    /// Its session sets its one-line status (`codealong bot status`).
+    Status { line: String },
 }
 
 /// What `apply_op` came to.
@@ -342,6 +353,45 @@ pub enum OpResult {
     Removed { removed: String },
     /// `Op::Fresh` and `Op::Send`: what's asked of it, which goes within a few seconds.
     Sent(Fired),
+    /// `Op::Say`: what it said, as its conversation has it.
+    Said(voice::Entry),
+    /// `Op::Status`: its status line.
+    Status(voice::StatusLine),
+}
+
+/// The bot whose session `by` is, now: only a bot's current session speaks for it.
+fn speaking<'a>(by: Option<&str>, board: Option<&'a Board>) -> Result<(&'a crate::model::Session, &'a crate::model::SessionBot)> {
+    let Some(by) = by else { bail!("Only a bot's session speaks in its conversation, and this command isn't running in one.") };
+    let Some((_, s)) = board.and_then(|b| b.session(by)) else { bail!("Codealong doesn't know the session {by}.") };
+    match s.bot.as_ref() {
+        Some(bot) if bot.current => Ok((s, bot)),
+        Some(bot) => bail!("This session isn't {}'s any more: another took over, which speaks for it now.", bot.name),
+        None => bail!("This session isn't one of Codealong's bots: only a bot's session speaks in its conversation."),
+    }
+}
+
+/// What the session `by` says to you for its bot (`Op::Say`).
+fn say_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, text: &str, about: Vec<String>, now: i64) -> Result<voice::Entry> {
+    let (s, bot) = speaking(by, board)?;
+    if text.trim().is_empty() {
+        bail!("Say what to tell your user.");
+    }
+    let about = about.into_iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
+    let said = voice::Entry { kind: voice::Kind::Post, at: now, text: text.trim().to_string(), session: s.key.clone(), n: bot.n, about, ..voice::Entry::default() };
+    voice::append_in(support, &bot.id, std::slice::from_ref(&said))?;
+    Ok(said)
+}
+
+/// The status line the session `by` sets for its bot (`Op::Status`).
+fn status_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, line: &str, now: i64) -> Result<voice::StatusLine> {
+    let (s, bot) = speaking(by, board)?;
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        bail!("Give it a line: what it's at, in a few words.");
+    }
+    let status = voice::StatusLine { line, at: now, session: s.key.clone() };
+    voice::set_status_in(support, &bot.id, &status)?;
+    Ok(status)
 }
 
 /// Makes a change to the bots. `by` is the session whose agent asked, from the command: a bot it
@@ -439,8 +489,14 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
             };
             let asked = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: from, text, by_hand: true, codealong: by.is_some(), ..Fired::default() };
             post_in(support, asked.clone())?;
+            // Yours goes in its conversation as you send it, whatever session takes it.
+            if by.is_none() {
+                voice::heard_in(support, &bot.id, "", 0, &asked.text, now)?;
+            }
             OpResult::Sent(asked)
         }
+        Op::Say { text, about } => OpResult::Said(say_in(support, by, board, &text, about, now)?),
+        Op::Status { line } => OpResult::Status(status_in(support, by, board, &line, now)?),
     };
     schedules::runner::poke();
     Ok(out)

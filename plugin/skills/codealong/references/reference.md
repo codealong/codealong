@@ -2460,6 +2460,16 @@ Commands:
           sight if it stopped, or a new session starts for it. From another session, it
           goes as that session's words, not your user's
   notes   Where a bot's notes are, and what they say
+  say     From a bot's session: say something to your user in the bot's conversation,
+          which is what they read of it rather than the session. A turn your user
+          started is answered by your last words in it; any other turn (a schedule's
+          run, a helper's report, another session's message) says nothing to them unless
+          you say it here. Say what finished, failed or changed the plan, or ask what no
+          helper of yours is already asking them; never relay a helper's question, which
+          they see, or say that you're still working. Shows to them as news
+  status  From a bot's session: set the bot's one-line status, what it's at in a few
+          words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot. Set it
+          again as it changes
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2916,6 +2926,70 @@ Usage: codealong bot notes [OPTIONS] <BOT>
 Arguments:
   <BOT>
           
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot say
+
+```
+From a bot's session: say something to your user in the bot's conversation, which is
+what they read of it rather than the session. A turn your user started is answered by
+your last words in it; any other turn (a schedule's run, a helper's report, another
+session's message) says nothing to them unless you say it here. Say what finished,
+failed or changed the plan, or ask what no helper of yours is already asking them; never
+relay a helper's question, which they see, or say that you're still working. Shows to
+them as news
+
+Usage: codealong bot say [OPTIONS] [MESSAGE]
+
+Arguments:
+  [MESSAGE]
+          What to say, in Markdown; `-` reads it from stdin
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --message-file <MESSAGE_FILE>
+          What to say, from a file
+
+      --about <ABOUT>
+          A session, todo, PR or schedule it's about, by key, id or link: shown with it.
+          Give it more than once for more
+
+      --table
+          Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot status
+
+```
+From a bot's session: set the bot's one-line status, what it's at in a few words (`2 at
+work · 1 asks you · next sweep 9:00`), shown with the bot. Set it again as it changes
+
+Usage: codealong bot status [OPTIONS] <LINE>
+
+Arguments:
+  <LINE>
+          The line; `-` reads it from stdin
 
 Options:
       --json

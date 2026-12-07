@@ -6420,8 +6420,8 @@ sight, as a helper's, unless you pick a place; `--in`; a new session of it start
 none of the accounts it starts on can start there, the place kept for later, and a start fails,
 saying so, where it can't start out of sight either), its standing prompt, how long a session of
 it goes on, what it keeps watch over as an orchestrator (*An orchestrator*; `--watch`), whether its
-sessions are quiet (a new bot's are, so a turn they end isn't Your turn; `--quiet=no`), and what
-it may do). Its face is what its sessions and their
+sessions are quiet (a new bot's are; whatever this says, a turn that says nothing to you isn't
+Your turn: see below; `--quiet=no`), and what it may do). Its face is what its sessions and their
 helpers show beside their titles, in place of emblems of their own, and the tile beside its name in
 its settings, which opens a picker. An emoji: the decision model picks one for its name once you've
 named it (one its account's boundary group and its folder's project let read it), and the picker shows
@@ -6465,6 +6465,20 @@ What's sent goes as whose it is: what you send as yours, what a schedule you mad
 its line, and what another session, a schedule or bot an agent made, or a helper sends as Codealong's. A bot's
 session may start sessions and message others (`--may-start`, `--may-send`, on for a new bot); it never
 merges, reviews or approves a PR, removes a worktree or archives a session, whatever it's told.
+
+What you read of a bot is its conversation, which Codealong keeps apart from its sessions'
+records, across them (`bots/<id>/conversation.jsonl`): what you wrote to it (from its session's box
+or `bot send`), its reply to each turn of yours (its last words in that turn), what it says by
+itself, a note of each turn you didn't start (what woke it, and its last words in brief), and where
+another of its sessions took over. A turn you didn't start (a schedule's run, a helper's report,
+another session's message) says nothing to you unless its session runs `codealong bot say "<what>"`
+(`--about` a session, todo, PR or schedule it's about), which its sessions are told to keep for what
+finished, failed or changed the plan, or a question none of its helpers is already asking; never to
+pass on a helper's question, nor to say it's still at work. So its session is quiet after a turn
+that said nothing to you, and Your turn after a reply, something it said, or a turn that failed. A
+helper of a bot's waiting on you isn't news to the bot: you see the helper in Needs you, as before.
+`codealong bot status "<line>"` keeps its one-line status beside its conversation;
+`codealong --snapshot --bot-conversation <bot>` prints both.
 
 May wake sessions (`--may-wake`, off for a new bot, and only with May message sessions on) lets a
 bot's messages go as yours would: a
