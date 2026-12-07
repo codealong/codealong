@@ -150,6 +150,12 @@ pub struct Item {
     /// stopped it when Codealong did (stops.rs `attribute`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stop: bool,
+    /// A prompt the session took in while its turn went on, rather than one that began a turn: a
+    /// message sent while it worked, which Claude Code hands to the turn (`queued_command`,
+    /// claude/conversation.rs). The engine's alone (a bot's conversation, bots/voice.rs `turns`):
+    /// never sent to a window.
+    #[serde(skip)]
+    pub queued: bool,
     /// The questions a call asks you (Claude Code's `AskUserQuestion`), so the panel shows them
     /// as questions rather than the call's input.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -627,7 +633,7 @@ fn items_of(line: &[u8], parse: Parse, cursor: u64) -> Vec<Item> {
 }
 
 pub fn item(at: i64, kind: &'static str, text: impl Into<String>) -> Item {
-    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, failed: false, shell: false, cwd: None, withdrawn: false, stop: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 0, n: 0 }
+    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, failed: false, shell: false, cwd: None, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 0, n: 0 }
 }
 
 /// A file a call names (`Item::file`), as a full path: one named from the folder the call worked
@@ -860,7 +866,7 @@ mod tests {
     /// A page goes to other devices as it is; the phone app reads it with codealong-peer's `Page`.
     #[test]
     fn pages_read_back_on_other_devices() {
-        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), output: output.map(String::from), failed: kind == "result", shell: false, cwd: None, withdrawn: false, stop: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 40, n: 2 };
+        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), output: output.map(String::from), failed: kind == "result", shell: false, cwd: None, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 40, n: 2 };
         let page = Page { items: vec![Item { withdrawn: true, ..item("you", None, None) }, item("agent", None, None), item("tool", Some("t1"), None), item("result", Some("t1"), Some("ok")), item("note", None, None), Item { from: Some("Review the parser".into()), ..item("peer", None, None) }], before: Some(12), after: 900 };
         let theirs: codealong_peer::api::Page = serde_json::from_value(serde_json::to_value(&page).unwrap()).unwrap();
         assert_eq!((theirs.before, theirs.after, theirs.items.len()), (Some(12), 900, 6));
@@ -1355,6 +1361,7 @@ mod tests {
             cwd: Some("/tmp/repo".into()),
             withdrawn: true,
             stop: true,
+            queued: true,
             questions: vec![crate::harness::Question {
                 question: "Continue?".into(),
                 header: Some("Check".into()),

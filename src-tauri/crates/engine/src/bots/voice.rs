@@ -270,7 +270,7 @@ pub fn closing(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: 
             let asked = t.prompts.iter().map(|p| p.at).max().unwrap_or(began);
             let ended = t.done.last().map_or(asked, |d| d.at.max(asked));
             let mut heard = None;
-            while let Some((y, _)) = unheard.next_if(|(y, text)| *y <= asked + SLACK_MS && answers(t, text)) {
+            while let Some((y, _)) = unheard.next_if(|(y, text)| takes(t, *y, text)) {
                 heard = Some(*y);
             }
             let words = t.done.iter().rev().find(|d| d.kind == "agent").map(|d| d.text.trim().to_string()).unwrap_or_default();
@@ -294,13 +294,20 @@ fn is_prompt(it: &Item) -> bool {
     matches!(it.kind, "you" | "codealong" | "peer")
 }
 
-/// Whether a turn can be the one that takes what you wrote (`text`): it has your words whole (`holds`: a
-/// new session's first prompt has what was sent with it word for word, prompt.rs `start`, and an
-/// agent's bot sends yours with Codealong's line), or a prompt that goes as yours (a window's box
-/// sends so). Not a schedule's run, though one you made goes as yours, nor a session that a
-/// schedule or a helper's report started.
-fn answers(t: &Turn, text: &str) -> bool {
-    t.prompts.iter().any(|p| holds(&p.text, text) || (p.kind == "you" && crate::schedules::runner::glance(&p.text).is_none() && super::prompt::glance(&p.text).is_none()))
+/// Whether prompt `p` can be what you wrote (`text`): it has your words whole (`holds`: a new
+/// session's first prompt has what was sent with it word for word, prompt.rs `start`, and an
+/// agent's bot sends yours with Codealong's line), or it goes as yours (a window's box sends so).
+/// Not a schedule's run, though one you made goes as yours, nor a session that a schedule or a
+/// helper's report started.
+fn answers(p: &Item, text: &str) -> bool {
+    holds(&p.text, text) || (p.kind == "you" && crate::schedules::runner::glance(&p.text).is_none() && super::prompt::glance(&p.text).is_none())
+}
+
+/// Whether turn `t` takes what you sent at `y` (`text`): by one of its prompts that came after it
+/// was sent (a moment before, as a harness writes its prompt) and can be it (`answers`), not by an
+/// earlier prompt of the turn while what you sent waited for it to end.
+fn takes(t: &Turn, y: i64, text: &str) -> bool {
+    t.prompts.iter().any(|p| y <= p.at + SLACK_MS && answers(p, text))
 }
 
 /// Whether a prompt has `text` as paragraphs of its own, as a send puts what's sent (prompt.rs
@@ -318,17 +325,18 @@ fn holds(prompt: &str, text: &str) -> bool {
 }
 
 /// A record's items as turns: prompts in a row begin one (what waited for a turn to end goes in
-/// together), and what follows them till the next prompt is its. A prompt that comes while the
-/// agent is still at work, its last call still running or its output not yet answered, goes into
-/// the turn going on, as Claude Code hands a message sent mid-turn to the turn (a helper's report
-/// with the output of the call that waited on it): that turn's last words are still its reply. What
-/// comes before the first prompt ended a turn read before.
+/// together), and what follows them till the next prompt is its. A prompt the session took in
+/// while its turn went on goes into that turn: one its record marks so (`Item::queued`: Claude
+/// Code hands a message sent mid-turn, a helper's report with the output of the call that waited
+/// on it, to the turn), or one that came while the agent's last call had no words after it. That
+/// turn's last words are still its reply. What comes before the first prompt ended a turn read
+/// before.
 fn turns(items: &[Item]) -> Vec<Turn<'_>> {
     let mut out: Vec<Turn> = Vec::new();
     for it in items {
         let prompt = is_prompt(it);
         match out.last_mut() {
-            Some(t) if prompt && (t.done.is_empty() || at_work(&t.done)) => t.prompts.push(it),
+            Some(t) if prompt && (t.done.is_empty() || it.queued || at_work(&t.done)) => t.prompts.push(it),
             Some(t) if !prompt => t.done.push(it),
             _ if prompt => out.push(Turn { prompts: vec![it], done: Vec::new() }),
             _ => {}
@@ -338,9 +346,9 @@ fn turns(items: &[Item]) -> Vec<Turn<'_>> {
 }
 
 /// Whether the agent is still at work in a turn that's done `done` so far: its last call, past any
-/// note (a compaction goes on with the turn), has no words of the agent's after it.
+/// note but a stop (a compaction goes on with the turn; a stop ends it), has no words after it.
 fn at_work(done: &[&Item]) -> bool {
-    done.iter().rev().find(|d| d.kind != "note").is_some_and(|d| matches!(d.kind, "tool" | "result"))
+    done.iter().rev().find(|d| d.kind != "note" || d.stop).is_some_and(|d| matches!(d.kind, "tool" | "result"))
 }
 
 /// What woke a turn, in a few words: each distinct prompt's, joined.

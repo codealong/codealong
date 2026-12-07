@@ -87,11 +87,11 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
                 return Vec::new();
             }
             if let Some(peer) = line_peer(v) {
-                return vec![peer_item(at, &peer)];
+                return vec![Item { queued: true, ..peer_item(at, &peer) }];
             }
             let said = text_of(v.pointer("/attachment/prompt").unwrap_or(&Value::Null));
             let Some(t) = prompt_words(&said) else { return Vec::new() };
-            vec![Item { images: images_of(v.pointer("/attachment/prompt"), v.pointer("/attachment/imagePasteIds")), link: artifact_about(&said), ..item(at, "you", &t) }]
+            vec![Item { images: images_of(v.pointer("/attachment/prompt"), v.pointer("/attachment/imagePasteIds")), link: artifact_about(&said), queued: true, ..item(at, "you", &t) }]
         }
         Some("assistant") => {
             if is_synthetic_placeholder(v) {
@@ -1171,7 +1171,11 @@ mod tests {
         let typed = serde_json::json!({ "type": "user", "origin": { "kind": "human" }, "message": { "content": "\n\n<pasted_content id=\"3c58\">\nI went over these mocks again.\n</pasted_content id=\"3c58\">\n" } });
         assert_eq!(said(typed), [("you", "I went over these mocks again.".to_string())]);
         let queued = serde_json::json!({ "type": "attachment", "attachment": { "type": "queued_command", "prompt": "<pasted_content id=\"9\">\nAlso the docs.\n</pasted_content id=\"9\">" } });
-        assert_eq!(said(queued), [("you", "Also the docs.".to_string())]);
+        assert_eq!(said(queued.clone()), [("you", "Also the docs.".to_string())]);
+        // Taken in while the turn went on: a turn's, not one of its own (bots/voice.rs `turns`).
+        assert!(conversation_items(&queued, 1).iter().all(|i| i.queued));
+        let typed = serde_json::json!({ "type": "user", "origin": { "kind": "human" }, "message": { "content": "Go on." } });
+        assert!(conversation_items(&typed, 1).iter().all(|i| !i.queued));
         let notified = serde_json::json!({ "type": "attachment", "attachment": { "type": "queued_command", "prompt": "<task-notification>\n<task-id>b1</task-id>\n</task-notification>" } });
         assert!(said(notified).is_empty(), "a background task's notification isn't yours");
     }

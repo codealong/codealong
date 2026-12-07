@@ -2,7 +2,7 @@ use std::io::Write;
 
 use super::*;
 use crate::model::{Session, SessionBot};
-use crate::transcript::item;
+use crate::transcript::{item, Item};
 
 /// A turn you started (what you sent came before its prompt) is closed by its reply, its last
 /// words; one a helper's report started by a note of that, its words in brief, which says nothing.
@@ -343,4 +343,49 @@ fn a_report_that_came_mid_turn_is_part_of_the_turn_you_started() {
     let steered = vec![item(1_000, "codealong", report), item(2_000, "tool", "Bash · `ls`"), item(5_000, "you", "And the lodash one?"), item(6_000, "result", ""), item(7_000, "agent", "Patched.")];
     let got = closing(&steered, &[(4_900, "And the lodash one?".into())], &[], "k", 1, false);
     assert_eq!((got.len(), got[0].kind, got[0].text.as_str()), (1, Kind::Reply, "Patched."));
+}
+
+/// A turn that was stopped ends there, whatever it was at: a report after the stop begins a turn of
+/// its own. A report its record marks as taken in mid-turn (`queued`) joins the turn going on even
+/// after the agent said something on the way, so the turn's last words are its reply. And what you
+/// sent while a turn went on, waiting for it to end, isn't taken by that turn's earlier prompt.
+#[test]
+fn a_turn_ends_at_a_stop_takes_in_what_came_mid_turn_and_leaves_what_waited_for_the_next() {
+    let report = "Your helper “release calendar review” (claude:claude-work:h) ended its turn.";
+    let stopped = vec![
+        item(1_000, "you", "Check the release calendar."),
+        item(2_000, "tool", "Bash · `codealong session wait claude:claude-work:h`"),
+        item(3_000, "result", ""),
+        Item { stop: true, ..item(4_000, "note", "Stopped") },
+        item(5_000, "codealong", report),
+        item(6_000, "agent", "The helper found nothing due."),
+    ];
+    let got = closing(&stopped, &[(900, "Check the release calendar.".into())], &[], "k", 1, false);
+    assert_eq!(got.iter().map(|e| e.kind).collect::<Vec<_>>(), [Kind::Reply, Kind::Turn], "{got:?}");
+    assert_eq!(got[0].text, "", "the stopped turn said nothing");
+
+    let on_the_way = vec![
+        item(1_000, "you", "Check the release calendar."),
+        item(2_000, "tool", "Bash · `ls`"),
+        item(3_000, "result", ""),
+        item(4_000, "agent", "Checking the lessons due next week."),
+        Item { queued: true, ..item(5_000, "codealong", report) },
+        item(6_000, "tool", "Bash · `git log`"),
+        item(7_000, "result", ""),
+        item(8_000, "agent", "One release item nobody was handling."),
+    ];
+    let got = closing(&on_the_way, &[(900, "Check the release calendar.".into())], &[], "k", 1, false);
+    assert_eq!((got.len(), got[0].kind, got[0].text.as_str()), (1, Kind::Reply, "One release item nobody was handling."), "{got:?}");
+
+    let waited = vec![
+        item(1_000, "you", "Check the release calendar."),
+        item(2_000, "tool", "Bash · `ls`"),
+        Item { queued: true, ..item(6_000, "codealong", report) },
+        item(7_000, "result", ""),
+        item(8_000, "agent", "Done with the calendar."),
+        item(10_000, "you", "And the changelog?"),
+        item(11_000, "agent", "Updated."),
+    ];
+    let got = closing(&waited, &[(900, "Check the release calendar.".into()), (4_000, "And the changelog?".into())], &[], "k", 1, false);
+    assert_eq!(got.iter().map(|e| (e.kind, e.heard)).collect::<Vec<_>>(), [(Kind::Reply, Some(900)), (Kind::Reply, Some(4_000))], "{got:?}");
 }
