@@ -107,6 +107,8 @@ describe('snooze', () => {
     expect(suggestedSnooze({ archived: false, insight: { waitsUntil: at(28, 9) } }, NOW)).toBeNull();
     expect(suggestedSnooze({ ...read, snoozedUntil: at(28, 15) }, NOW)).toBeNull();
     expect(suggestedSnooze({ ...read, archived: true }, NOW)).toBeNull();
+    // Nor a bot's session, whose reply names the day something it watches is due.
+    expect(suggestedSnooze({ ...read, bot: { id: 'b-1', slug: 'security', name: 'Security', n: 3, current: true } }, NOW)).toBeNull();
   });
 
   it('offers a snooze until the usage limit that stopped a session lifts, ahead of its reply’s time', () => {

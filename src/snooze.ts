@@ -119,12 +119,15 @@ const WORTH = 5 * MIN;
  * explicit usage limits or replies/tags that put work off to a later time, so it never nags on
  * ordinary turns.
  */
-export function suggestedSnooze(s: Pick<Session, 'insight' | 'snoozedUntil' | 'archived' | 'limit'> & Partial<Pick<Session, 'status'>>, now: number): SuggestedSnooze | null {
+export function suggestedSnooze(s: Pick<Session, 'insight' | 'snoozedUntil' | 'archived' | 'limit'> & Partial<Pick<Session, 'status' | 'bot'>>, now: number): SuggestedSnooze | null {
   if (s.snoozedUntil || s.archived) return null;
   const limit = s.status !== 'working' ? s.limit : null;
   const lifts = limit?.resetsAt;
   const latest = limit && (lifts ?? limit.at + ROOM_LONGEST);
   if (limit && latest && latest - now >= WORTH) return { until: latest, why: limit.spendCapped || lifts == null ? 'room' : 'limit' };
+  // A bot's reply is a turn of its conversation, which goes on as it's woken: a day it names is
+  // when something it watches is due, not when it next has something for you.
+  if (s.bot) return null;
   const until = s.insight?.waitsUntil;
   if (!until || until - now < WORTH) return null;
   // Who read the day: Jev's, under a tag that read something else, is said as Jev's.
