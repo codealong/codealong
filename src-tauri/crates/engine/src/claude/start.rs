@@ -599,6 +599,20 @@ mod tests {
         assert!(!super::super::ClaudeCode.move_to(&ctx, &fallback, &to, "", None, None).unwrap().input.contains("--name"));
         let prompt_only = Session { title: "Fix the billing chart".into(), first_prompt: Some("Fix the billing chart".into()), ..Session::new(Harness::Claude, "claude", id) };
         assert!(!super::super::ClaudeCode.move_to(&ctx, &prompt_only, &to, "", None, None).unwrap().input.contains("--name"));
+        // A bot's session moved goes on as the bot's, with its tools; one whose bot mark was taken
+        // off (a copy kept beside it, start.rs `move_to_with`) goes without.
+        let bot = crate::model::SessionBot { id: "b-sec".into(), n: 14, current: true, ..crate::model::SessionBot::default() };
+        let bots = Session { bot: Some(bot), ..Session::new(Harness::Claude, "claude", id) };
+        let moved = super::super::ClaudeCode.move_to(&ctx, &bots, &to, "", None, None).unwrap();
+        assert!(moved.input.starts_with("claude2 --mcp-config=") && moved.input.find("--allowedTools=").unwrap() < moved.input.find(" --resume ").unwrap(), "{}", moved.input);
+        assert!(moved.input.contains("\"args\":[\"bot\",\"mcp\",\"b-sec\",\"--n\",\"14\"]"), "{}", moved.input);
+        let kept = super::super::ClaudeCode.move_to(&ctx, &Session { bot: None, ..bots.clone() }, &to, "", None, None).unwrap();
+        assert!(!kept.input.contains("--mcp-config"), "{}", kept.input);
+        // A window's Resume of it in a terminal goes on with them too; another session's as its record says.
+        let typed = super::super::ClaudeCode.resume_typed(&from, &Session { resume_command: Some(format!("claude --resume {id}")), ..bots.clone() }).unwrap();
+        assert!(typed.starts_with("claude --mcp-config=") && typed.ends_with(&format!(" --resume {id}")), "{typed}");
+        assert_eq!(super::super::ClaudeCode.resume_typed(&from, &Session { resume_command: Some(format!("claude --resume {id}")), ..Session::new(Harness::Claude, "claude", id) }).as_deref(), Some(format!("claude --resume {id}").as_str()));
+        assert_eq!(super::super::ClaudeCode.resume_typed(&from, &bots), None, "none to resume by");
         // A live session that hasn't said anything has no transcript yet.
         let quiet = Session { live: true, ..Session::new(Harness::Claude, "claude", "0f5e1d2c") };
         assert!(super::super::ClaudeCode.move_to(&ctx, &quiet, &to, "", None, None).unwrap_err().to_string().contains("Nothing's been said"));

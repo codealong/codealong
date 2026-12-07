@@ -1036,8 +1036,14 @@ enum ServerCmd {
 /// itself: a server goes on running the binary that started it, and a debug build in a worktree
 /// goes when the worktree does (`codealong server start` still starts one from it).
 fn starts_server(cmd: &Cmd) -> bool {
+    may_start_server() && !matches!(cmd, Cmd::Status | Cmd::Server { .. } | Cmd::Config { .. } | Cmd::Install(_) | Cmd::Whoami { context: true })
+}
+
+/// Whether a command may start Codealong's server when none answers: an installed copy's, unless
+/// told not to (`NO_SERVER`).
+fn may_start_server() -> bool {
     let installed = !crate::os::is_macos() || crate::serve::this_binary().is_some_and(|exe| crate::install::in_a_bundle(&exe));
-    installed && !matches!(cmd, Cmd::Status | Cmd::Server { .. } | Cmd::Config { .. } | Cmd::Install(_) | Cmd::Whoami { context: true }) && std::env::var_os(NO_SERVER).is_none()
+    installed && std::env::var_os(NO_SERVER).is_none()
 }
 
 /// Set, a command never starts the server: it reads the files when none answers.

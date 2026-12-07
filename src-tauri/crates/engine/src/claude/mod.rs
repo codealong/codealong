@@ -579,7 +579,10 @@ impl crate::harness::Adapter for ClaudeCode {
     /// `-p`). Its first reply there reads the whole conversation uncached, since a prompt cache
     /// is its org's own.
     fn move_to(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, to: &AccountCfg, prompt: &str, model: Option<&str>, effort: Option<&str>) -> anyhow::Result<crate::harness::Typed> {
-        Ok(fork_as(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), &crate::start::new_session_id(), prompt, move_name(s), model, effort))
+        let mut typed = fork_as(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), &crate::start::new_session_id(), prompt, move_name(s), model, effort);
+        // A bot's session moved goes on as the bot's, with its tools.
+        typed.input = typed.input.replacen(" --resume ", &format!("{} --resume ", tools_args(crate::bots::tools::BotTools::of(s).as_ref())), 1);
+        Ok(typed)
     }
 
     fn supports_edit_from(&self) -> bool { true }
@@ -605,6 +608,8 @@ impl crate::harness::Adapter for ClaudeCode {
     /// 2026-10-02), its session ID the service's choice, as any `--bg` start's is.
     fn move_to_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, to: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> anyhow::Result<Option<String>> {
         let command = fork_command(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), prompt, move_name(s), model, effort);
+        // A bot's session moved goes on as the bot's, with its tools.
+        let command = command.replacen(" --resume ", &format!("{} --resume ", tools_args(crate::bots::tools::BotTools::of(s).as_ref())), 1);
         let (_, id) = start_background(to, cwd, &command)?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &to.name, &id)))
     }
@@ -968,6 +973,14 @@ impl crate::harness::Adapter for ClaudeCode {
     fn would_hold_messages(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> bool {
         let registry = session_entry(&ctx.account.home_path(), s);
         holds_in(live_mode(ctx.account, s, registry.as_ref()).as_deref())
+    }
+
+    /// What a window types to resume it in a terminal: a bot's session now goes on with its own
+    /// tools (bots/tools.rs), as a resume from Codealong does; any other as its record says.
+    fn resume_typed(&self, account: &AccountCfg, s: &Session) -> Option<String> {
+        let Some(tools) = crate::bots::tools::BotTools::of(s) else { return s.resume_command.clone() };
+        s.resume_command.as_ref()?;
+        Some(claude_resume_input(account, &resume_args(account, s, home_of_account), "", None, None, Some(&tools)).0.trim_end().to_string())
     }
 
     fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {

@@ -123,22 +123,26 @@ fn op_of(tool: &str, args: &Value) -> Result<Op, String> {
     }
 }
 
-/// The bot's session numbered `n`, while it's the bot's now, with the board and settings it's
-/// found by: waited for a moment, as a session that's just started shows on the board within
+/// The bot's session numbered `n`, while it's the bot's now, as what's saved has it (bots.json and
+/// the schedules' runs, which the board marks its sessions by), with the board and settings it
+/// speaks by: Codealong's server's board, started as any command starts it when none answers.
+/// Waited for a moment, as a session that's just started is the bot's once it shows, within
 /// seconds of its first words.
 fn speaker(tools: &BotTools) -> Result<(String, Board, crate::config::Config), String> {
     let deadline = Instant::now() + SHOWS;
-    loop {
-        let mut c = Client::new(false, false, false);
-        let cfg = c.cfg().map_err(crate::util::words)?.clone();
-        let board = c.raw_board().map_err(crate::util::words)?.clone();
-        match speaker_on(&board, tools) {
-            Ok(key) => return Ok((key, board, cfg)),
+    let key = loop {
+        let owned = crate::bots::sessions(&crate::bots::load().map_err(crate::util::words)?, &crate::schedules::load_runs().map_err(crate::util::words)?);
+        match speaker_in(&owned, tools) {
+            Ok(key) => break key,
             Err(Wait::Gone(why)) => return Err(why),
             Err(Wait::NotYet(why)) if Instant::now() >= deadline => return Err(why),
             Err(Wait::NotYet(_)) => std::thread::sleep(Duration::from_millis(500)),
         }
-    }
+    };
+    let mut c = Client::new(false, super::may_start_server(), false);
+    let cfg = c.cfg().map_err(crate::util::words)?.clone();
+    let board = c.raw_board().map_err(crate::util::words)?.clone();
+    Ok((key, board, cfg))
 }
 
 /// Why a call can't speak for the bot: for good, or until its session shows.
@@ -148,21 +152,21 @@ enum Wait {
     NotYet(String),
 }
 
-/// The key of the bot's session numbered `tools.n` on `board`, while it's the bot's now.
-fn speaker_on(board: &Board, tools: &BotTools) -> Result<String, Wait> {
-    let mut theirs = board.lanes.iter().flat_map(|l| l.sessions.iter()).filter_map(|s| Some((s, s.bot.as_ref().filter(|b| b.id == tools.bot)?)));
-    match theirs.find(|(_, b)| b.current) {
-        Some((s, b)) if b.n.max(1) == tools.n => Ok(s.key.clone()),
+/// The key of the bot's session numbered `tools.n` among the bots' sessions (`owned`, by key:
+/// `bots::sessions`), while it's the bot's now.
+fn speaker_in(owned: &std::collections::HashMap<String, crate::model::SessionBot>, tools: &BotTools) -> Result<String, Wait> {
+    match owned.iter().find(|(_, b)| b.id == tools.bot && b.current) {
+        Some((key, b)) if b.n.max(1) == tools.n => Ok(key.clone()),
         Some((_, b)) if b.n > tools.n => Err(Wait::Gone(format!("This session isn't {}'s any more: session {} took over, which speaks for it now.", b.name, b.n))),
         // Its session before this one is still the bot's until this one shows.
-        _ => Err(Wait::NotYet("This session isn't on Codealong's board yet, so it can't speak for its bot. Try again in a moment, or use `codealong bot say`.".into())),
+        _ => Err(Wait::NotYet("This session isn't its bot's yet, as Codealong has it, so it can't speak for it. Try again in a moment, or use `codealong bot say`.".into())),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{lane, session};
+    use crate::fixtures::session;
     use crate::model::{Session, SessionBot};
 
     fn bot_session(key: &str, n: u32, current: bool) -> Session {
@@ -201,17 +205,18 @@ mod tests {
         assert!(op_of("ask", &json!({})).is_err());
     }
 
-    /// It speaks for the bot by its session numbered `n` while that's the bot's now; one that took
-    /// over from it speaks instead, and one that hasn't shown yet is waited for.
+    /// It speaks for the bot by its session numbered `n` while that's the bot's now, as what's
+    /// saved has it; one that took over from it speaks instead, and one that hasn't shown yet is
+    /// waited for.
     #[test]
     fn it_speaks_for_the_bot_by_its_session_now_only() {
         let tools = BotTools { bot: "b-sec".into(), n: 14 };
-        let board = |sessions: Vec<Session>| Board { lanes: vec![lane("/r", sessions)], ..Board::default() };
-        assert_eq!(speaker_on(&board(vec![bot_session("before", 13, false), bot_session("now", 14, true)]), &tools), Ok("now".into()));
-        assert!(matches!(speaker_on(&board(vec![bot_session("later", 15, true)]), &tools), Err(Wait::Gone(_))));
-        assert!(matches!(speaker_on(&board(vec![bot_session("before", 13, true)]), &tools), Err(Wait::NotYet(_))), "not shown yet: 13 is still the bot's");
-        assert!(matches!(speaker_on(&board(vec![session("plain")]), &tools), Err(Wait::NotYet(_))));
+        let owned = |sessions: Vec<Session>| sessions.into_iter().filter_map(|s| Some((s.key.clone(), s.bot?))).collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(speaker_in(&owned(vec![bot_session("before", 13, false), bot_session("now", 14, true)]), &tools), Ok("now".into()));
+        assert!(matches!(speaker_in(&owned(vec![bot_session("later", 15, true)]), &tools), Err(Wait::Gone(_))));
+        assert!(matches!(speaker_in(&owned(vec![bot_session("before", 13, true)]), &tools), Err(Wait::NotYet(_))), "not shown yet: 13 is still the bot's");
+        assert!(matches!(speaker_in(&owned(vec![session("plain")]), &tools), Err(Wait::NotYet(_))));
         // A bot's first session, numbered 1, is the one it marks 0 before it's counted.
-        assert_eq!(speaker_on(&board(vec![bot_session("first", 0, true)]), &BotTools { bot: "b-sec".into(), n: 1 }), Ok("first".into()));
+        assert_eq!(speaker_in(&owned(vec![bot_session("first", 0, true)]), &BotTools { bot: "b-sec".into(), n: 1 }), Ok("first".into()));
     }
 }

@@ -1542,6 +1542,10 @@ pub fn fork_from(board: &Board, cfg: &Config, key: &str, cursor: u64, prompt: &s
 pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Place, prompt: &str, model: Option<&str>, effort: Option<&str>, keep: bool, author: Option<crate::acp::QueueAuthor>) -> Result<(Started, Option<u64>)> {
     let (s, account, lane, cwd) = to_fork(board, cfg, key)?;
     let target = move_target(cfg, s, account, to)?;
+    // A copy kept beside it isn't the bot's: its harness hands it none of the bot's tools
+    // (bots/tools.rs `BotTools::of`), which the copy that takes its place goes on with.
+    let kept = keep.then(|| crate::model::Session { bot: None, ..s.clone() });
+    let s = kept.as_ref().unwrap_or(s);
     if !keep && crate::harness::turn_running(s) {
         bail!("“{}” is in the middle of a turn. Stop it or let it finish, then move it.", s.title);
     }
