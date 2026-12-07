@@ -285,6 +285,9 @@ pub struct GroupPick {
     pub account: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The member has room short of its usage limit: a pick that leaves an account out takes
+    /// another only when it has (`pick_except`).
+    pub roomy: bool,
 }
 
 /// The sessions on this Mac's `lanes`, flattened.
@@ -428,7 +431,7 @@ pub fn pick_from_group_in(
             pool.retain(|m| m.harness != h);
         }
     }
-    let picked = |m: &Member| GroupPick { account: m.account.name.clone(), model: m.explicit_model.clone(), effort: m.effort.clone() };
+    let picked = |m: &Member| GroupPick { account: m.account.name.clone(), model: m.explicit_model.clone(), effort: m.effort.clone(), roomy: m.roomy };
     let by_usage = |slice: &[&Member]| -> Option<GroupPick> {
         let cs: Vec<Candidate> = slice
             .iter()
@@ -683,7 +686,8 @@ pub fn pick_except(cfg: &Config, board: Option<&Board>, account: &str, project: 
                 }
             }
         }
-        let other = except.and_then(|x| resolve_group(cfg, board, account, project, &places, model, None, false, now, |a| a.name != x)?.ok());
+        // Another member only with room to start it: with none, the left-out one stays first if it has room.
+        let other = except.and_then(|x| resolve_group(cfg, board, account, project, &places, model, None, false, now, |a| a.name != x)?.ok()).filter(|p| p.roomy);
         let picked = match other.map(Ok).or_else(|| resolve_group(cfg, board, account, project, &places, model, None, false, now, |_| true)) {
             Some(Ok(p)) => p,
             Some(Err(why)) if why.starts_with("no member of the boundary") => bail!("N{}.", &why[1..]),
@@ -2141,32 +2145,32 @@ mod tests {
         // First pick takes the first harness (Claude) and the account in it whose week resets soonest (claude).
         assert_eq!(
             pick_from_group_in(&alt, &cfg, &usages, &[], &[], &[], None, None, NOW, home, |_| true),
-            Some(GroupPick { account: "claude".into(), model: Some("opus".into()), effort: None })
+            Some(GroupPick { account: "claude".into(), model: Some("opus".into()), effort: None, roomy: true })
         );
         // After a Claude review, it switches to Codex.
         let recent = vec![("claude".to_string(), Harness::Claude, Some("opus".to_string()), NOW - 10)];
         assert_eq!(
             pick_from_group_in(&alt, &cfg, &usages, &[], &recent, &[], None, None, NOW, home, |_| true),
-            Some(GroupPick { account: "codex".into(), model: None, effort: None })
+            Some(GroupPick { account: "codex".into(), model: None, effort: None, roomy: true })
         );
         // After Codex ran more recently than Claude, it switches back to Claude, passing over claude when it hits its 80% usage_cap.
         let recent2 = vec![("claude".to_string(), Harness::Claude, Some("opus".to_string()), NOW - 20), ("codex".to_string(), Harness::Codex, None, NOW - 5)];
         let capped = [usage("claude", 20.0, 82.0, Some(40)), usage("claude2", 10.0, 20.0, Some(80)), usage("codex", 15.0, 25.0, Some(20))];
         assert_eq!(
             pick_from_group_in(&alt, &cfg, &capped, &[], &recent2, &[], None, None, NOW, home, |_| true),
-            Some(GroupPick { account: "claude2".into(), model: Some("sonnet".into()), effort: None })
+            Some(GroupPick { account: "claude2".into(), model: Some("sonnet".into()), effort: None, roomy: true })
         );
         // Avoiding Claude (for a PR Claude wrote) picks Codex even when Claude was used less recently.
         assert_eq!(
             pick_from_group_in(&alt, &cfg, &usages, &[], &recent2, &[], None, Some(Harness::Claude), NOW, home, |_| true),
-            Some(GroupPick { account: "codex".into(), model: None, effort: None })
+            Some(GroupPick { account: "codex".into(), model: None, effort: None, roomy: true })
         );
         // Round-robin rotates across every roomy member in order.
         let rr = RoutingGroupCfg { name: "rr".into(), strategy: RoutingStrategy::RoundRobin, members, ..RoutingGroupCfg::default() };
         let recent_rr = vec![("claude".to_string(), Harness::Claude, Some("opus".to_string()), NOW - 30), ("claude2".to_string(), Harness::Claude, Some("sonnet".to_string()), NOW - 10)];
         assert_eq!(
             pick_from_group_in(&rr, &cfg, &usages, &[], &recent_rr, &[], None, None, NOW, home, |_| true),
-            Some(GroupPick { account: "codex".into(), model: None, effort: None })
+            Some(GroupPick { account: "codex".into(), model: None, effort: None, roomy: true })
         );
         // Multiple members on the same account keep their own model when the second has more room,
         // and round-robin rotates across models on the same account.
@@ -2183,13 +2187,13 @@ mod tests {
         per_model.meters.push(Meter { model: Some("Opus".into()), ..meter("model:Opus", 80.0, None) });
         assert_eq!(
             pick_from_group_in(&same_acct, &cfg, &[per_model], &[], &[], &[], None, None, NOW, home, |_| true),
-            Some(GroupPick { account: "claude2".into(), model: Some("sonnet".into()), effort: None })
+            Some(GroupPick { account: "claude2".into(), model: Some("sonnet".into()), effort: None, roomy: true })
         );
         let rr_models = RoutingGroupCfg { strategy: RoutingStrategy::RoundRobin, ..same_acct };
         let after_opus = vec![("claude2".to_string(), Harness::Claude, Some("claude-opus-4-6".to_string()), NOW - 5)];
         assert_eq!(
             pick_from_group_in(&rr_models, &cfg, &usages, &[], &after_opus, &[], None, None, NOW, home, |_| true),
-            Some(GroupPick { account: "claude2".into(), model: Some("sonnet".into()), effort: None })
+            Some(GroupPick { account: "claude2".into(), model: Some("sonnet".into()), effort: None, roomy: true })
         );
         let after_sonnet = vec![
             ("claude2".to_string(), Harness::Claude, Some("claude-opus-4-6".to_string()), NOW - 10),
@@ -2197,7 +2201,7 @@ mod tests {
         ];
         assert_eq!(
             pick_from_group_in(&rr_models, &cfg, &usages, &[], &after_sonnet, &[], None, None, NOW, home, |_| true),
-            Some(GroupPick { account: "claude2".into(), model: Some("opus".into()), effort: None })
+            Some(GroupPick { account: "claude2".into(), model: Some("opus".into()), effort: None, roomy: true })
         );
     }
 
@@ -2235,8 +2239,8 @@ mod tests {
             ..RoutingGroupCfg::default()
         };
         let picked = |us: &[Usage]| pick_from_group_in(&group, &cfg, us, &[], &[], &[], None, None, NOW, home, |_| true);
-        assert_eq!(picked(&[]), Some(GroupPick { account: "claude".into(), model: None, effort: Some("high".into()) }));
-        assert_eq!(picked(&[usage("claude", 10.0, 88.0, Some(100))]), Some(GroupPick { account: "codex".into(), model: Some("gpt-5.5".into()), effort: None }));
+        assert_eq!(picked(&[]), Some(GroupPick { account: "claude".into(), model: None, effort: Some("high".into()), roomy: true }));
+        assert_eq!(picked(&[usage("claude", 10.0, 88.0, Some(100))]), Some(GroupPick { account: "codex".into(), model: Some("gpt-5.5".into()), effort: None, roomy: true }));
         // A member on Auto's model moves off a default whose own limit is nearly used.
         let mut u = usage("claude", 10.0, 20.0, Some(100));
         u.meters.push(Meter { model: Some("Fable".into()), ..meter("model:Fable", 95.0, None) });
@@ -2244,7 +2248,7 @@ mod tests {
         let mut fable = cfg.clone();
         fable.accounts[0].home = home_dir.to_string_lossy().into_owned();
         std::fs::write(fable.accounts[0].home_path().join("settings.json"), r#"{"model": "claude-fable-5-1"}"#).unwrap();
-        let pick = GroupPick { account: "claude".into(), model: None, effort: None };
+        let pick = GroupPick { account: "claude".into(), model: None, effort: None, roomy: true };
         assert_eq!(with_auto_model(pick.clone(), &fable, &[u.clone()]).model.as_deref(), Some("opus"));
         assert_eq!(with_auto_model(GroupPick { model: Some("sonnet".into()), ..pick.clone() }, &fable, &[u]).model.as_deref(), Some("sonnet"));
         assert_eq!(with_auto_model(pick, &fable, &[]).model, None);
@@ -2452,6 +2456,10 @@ mod tests {
         assert_eq!(on("auto", Some(&first)), other, "Auto's group too");
         assert_eq!(on("solo", Some("claude")), "claude", "no other to start it");
         assert_eq!(on("claude", Some("claude")), "claude", "an account named");
+        // The other at its limit: the last one, with room, takes it again.
+        let capped = Board { usage: vec![usage("claude", 10.0, 20.0, Some(100)), usage("claude2", 10.0, 99.0, Some(100))], ..Board::default() };
+        let pick = super::pick_except(&cfg, Some(&capped), "work", None, None, None, None, false, NOW, Path::new("/Users/me"), Some("claude")).unwrap();
+        assert_eq!(pick.account, "claude", "the other at its limit");
     }
 
     #[test]
