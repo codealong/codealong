@@ -389,3 +389,13 @@ fn a_turn_ends_at_a_stop_takes_in_what_came_mid_turn_and_leaves_what_waited_for_
     let got = closing(&waited, &[(900, "Check the release calendar.".into()), (4_000, "And the changelog?".into())], &[], "k", 1, false);
     assert_eq!(got.iter().map(|e| (e.kind, e.heard)).collect::<Vec<_>>(), [(Kind::Reply, Some(900)), (Kind::Reply, Some(4_000))], "{got:?}");
 }
+
+/// A run that ended with a dash, as orchestrators were once asked to when nothing was new, says
+/// nothing: its note has no words, only what woke it.
+#[test]
+fn a_dash_says_nothing_in_a_bots_conversation() {
+    let tick = "You're Codealong's orchestrator for All projects. Run a tick as the codealong skill's references/orchestrate.md says.";
+    let items = vec![item(1_000, "codealong", tick), item(2_000, "tool", "Bash · `codealong changes`"), item(3_000, "result", ""), item(4_000, "agent", "—")];
+    let got = closing(&items, &[], &[], "k", 1, false);
+    assert_eq!((got.len(), got[0].kind, got[0].text.as_str()), (1, Kind::Turn, ""), "{got:?}");
+}

@@ -6333,13 +6333,13 @@ would be; the quick panel's search finds it by the project's name. Its session l
 the Sessions of what it keeps watch over, above the pinned ones, under Bots (Bot when it's the only
 one), with your other bots: under a project, that project's; under All projects, every one that
 runs. It's quiet:
-its replies are digests of what other sessions want of you, which wait on you on their own, so no
-reply of its makes it wait on you (Jev doesn't read them); it waits on you only for what its
-harness holds it on, a question it asks with its question tool or a call to allow. A turn it ends is
-idle, with its first line as its headline. It speaks only for what you don't see already (agents in
-each other's way, a decision across sessions, what a stream of work comes to); a run with nothing
-to tell you answers with a dash, its row says Nothing new, and its conversation folds the run into a
-line (Looked: nothing new; several in a row, one line). Its header's bot chip says so (its tooltip: what it keeps watch over, and when it
+as a bot, what you read of it is its conversation, where each run is a turn you didn't start,
+folded into a line with the others in a row; it speaks to you only by `bot say`, for what you don't
+see already (agents in each other's way, a decision across sessions, what a stream of work comes
+to), and keeps its status line (`bot status`) as its row's headline. What other sessions want of you
+waits on you on its own, so nothing it says makes it wait on you (Jev doesn't read it); it waits on
+you only for a question it asks (`bot ask`), or what its harness holds it on, a call to allow. An
+older run that ended with a dash, as it was once asked to, says Nothing new on its row. Its header's bot chip says so (its tooltip: what it keeps watch over, and when it
 last looked, or paused), a click away from its bot's settings, whose Its work has its watch. Its menu has Look now, Start afresh (its session is marked
 done, and a new one takes over now from its notes), Edit bot… and Stop keeping watch, which
 removes its watch, as Keeps watch over no project in its settings does; what it kept watch over
