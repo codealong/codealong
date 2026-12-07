@@ -302,14 +302,15 @@ pub fn closing(items: &[Item], yours: &[(i64, String)], posts: &[i64], session: 
             while let Some((y, _)) = unheard.next_if(|(y, text)| takes(t, *y, text)) {
                 heard = Some(*y);
             }
-            // A dash says nothing (an orchestrator's run with nothing new answered with one, as it
-            // was once asked to: listen.rs `says_nothing`).
-            let words = t.done.iter().rev().find(|d| d.kind == "agent").map(|d| d.text.trim().to_string()).filter(|w| !crate::listen::says_nothing(w)).unwrap_or_default();
+            let words = t.done.iter().rev().find(|d| d.kind == "agent").map(|d| d.text.trim().to_string()).unwrap_or_default();
             let made = posts.iter().filter(|&&p| p + SLACK_MS >= began && p <= ended + SLACK_MS).count() as u32;
             let base = Entry { at: ended, session: session.to_string(), n, from: Some(began), to: Some(ended), failed: failed && i == last, posts: made, ..Entry::default() };
             match heard {
                 Some(_) => Entry { kind: Kind::Reply, text: words, heard, ..base },
-                None => Entry { kind: Kind::Turn, text: brief(&words), cause: woke_by(&t.prompts), ..base },
+                // A dash in a turn you didn't start says nothing (an orchestrator's run with nothing
+                // new answered with one, as it was once asked to: listen.rs `says_nothing`); your
+                // reply is what it said, whatever it was.
+                None => Entry { kind: Kind::Turn, text: if crate::listen::says_nothing(&words) { String::new() } else { brief(&words) }, cause: woke_by(&t.prompts), ..base },
             }
         })
         .collect()

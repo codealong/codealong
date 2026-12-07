@@ -432,7 +432,9 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
     let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
     cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude-work")], boundary: true, ..RoutingGroupCfg::default() }];
     let queued = schedules::Queued { at: 1, why: vec!["Its helpers".into()], messages: vec!["The key is in vault/prod.".into()], ..schedules::Queued::default() };
-    let item = |account: &str| Item { bot: Bot { id: "b-1".into(), account: account.into(), ..Bot::default() }, waiting: 1, queued: Some(queued.clone()), ..Item::default() };
+    let status = voice::StatusLine { line: "3 wait on you · the auth migration at risk".into(), at: 1, session: "k".into() };
+    let ask = voice::OpenAsk { at: 2, question: "Rotate the prod key now?".into(), choices: vec![] };
+    let item = |account: &str| Item { bot: Bot { id: "b-1".into(), account: account.into(), ..Bot::default() }, waiting: 1, queued: Some(queued.clone()), status: Some(status.clone()), ask: Some(ask.clone()), ..Item::default() };
     let outside = crate::boundary::Reader { account: "claude".into(), qualifies: true };
     let inside = crate::boundary::Reader { account: "claude-work".into(), qualifies: true };
     let mut items = vec![item("authorized"), item("claude-work"), item("claude")];
@@ -440,11 +442,14 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
     for i in &items[..2] {
         let q = i.queued.as_ref().unwrap();
         assert!(q.messages.is_empty() && q.why == ["Its helpers"] && i.waiting == 1, "{q:?}");
+        assert!(i.status.is_none() && i.ask.is_none(), "what it's at, and what it asks");
     }
+    assert!(items[2].status.is_some() && items[2].ask.is_some());
     assert_eq!(items[2].queued.as_ref().unwrap().messages.len(), 1, "a bot outside every boundary keeps its");
     let mut items = vec![item("authorized")];
     veil(&cfg, Some(&inside), &mut items);
     assert_eq!(items[0].queued.as_ref().unwrap().messages.len(), 1, "a reader inside reads it");
+    assert!(items[0].status.is_some() && items[0].ask.is_some());
     veil(&cfg, None, &mut items);
     assert_eq!(items[0].queued.as_ref().unwrap().messages.len(), 1, "your own terminal reads it");
 }

@@ -789,14 +789,17 @@ pub fn mark_status(lanes: &mut [crate::model::Lane], bots: &[Item]) {
 
 /// The bots as a reader its account's boundary group keeps out has them (`boundary::reads_for`):
 /// what was sent to each, waiting for its session (`Item::queued`'s messages, which can carry what
-/// a helper inside the group said), cleared; how many wait, and why each came, kept. Nothing
-/// changes for a person's own terminal (no reader).
+/// a helper inside the group said), its status line and its open question, which say what it's
+/// at, cleared; how many wait, and why each came, kept. Nothing changes for a person's own
+/// terminal (no reader).
 pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut [Item]) {
     let Some(r) = reader else { return };
     for i in items.iter_mut().filter(|i| !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies)) {
         if let Some(q) = i.queued.as_mut() {
             q.messages.clear();
         }
+        i.status = None;
+        i.ask = None;
     }
 }
 
