@@ -1350,8 +1350,9 @@ place?: Place | null,
  */
 freshAfter: string, 
 /**
- * Its sessions are quiet: a turn they end is idle rather than Your turn, so it shows only
- * when it asks you something.
+ * Its sessions are quiet as they start: a turn they end is idle rather than Your turn. Each
+ * turn's end then decides it (voice.rs): idle for one that said nothing to you, Your turn for
+ * a reply, a post or a failure.
  */
 quiet: boolean, 
 /**
@@ -1479,8 +1480,9 @@ place?: Place | null,
  */
 freshAfter: string, 
 /**
- * Its sessions are quiet: a turn they end is idle rather than Your turn, so it shows only
- * when it asks you something.
+ * Its sessions are quiet as they start: a turn they end is idle rather than Your turn. Each
+ * turn's end then decides it (voice.rs): idle for one that said nothing to you, Your turn for
+ * a reply, a post or a failure.
  */
 quiet: boolean, 
 /**
