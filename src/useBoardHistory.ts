@@ -12,6 +12,7 @@ import { useLatest } from './latest';
 import type { View } from './mainViews';
 import type { CanvasMode } from './ui/CanvasHost';
 import type { SessionItem } from './ui/SessionsView';
+import { backToConversation } from './botConversation';
 
 export interface BoardHistoryArgs {
   storageKey: string;
@@ -68,6 +69,9 @@ export function useBoardHistory(args: BoardHistoryArgs) {
     storageKey,
   );
   const travel = useLatest((dir: 'back' | 'forward', box: boolean) => {
+    // From a bot's session's record, back is to its conversation first, where the record was
+    // opened from (botConversation.ts).
+    if (dir === 'back' && backToConversation(args.shownSession)) return;
     const raw = dir === 'back' ? history.goBack() : history.goForward();
     travelToStop(raw, box, {
       boards: allBoards,

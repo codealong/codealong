@@ -2,10 +2,11 @@
 // the same bots): its status under its name, a post with what it's about, quiet turns folded, a
 // reply, a turn that failed, and its reply to your last question as it's written. With
 // `window.__BOT_SHOW__ = 'quiet'` set before, its start, with the first quiet turns opened; with
-// 'session', its session's record under the bar back to the conversation.
+// 'session', its session's record under the bar back to the conversation; with 'pill', the card of
+// the pill of the session it started that asks you something.
 //   PREVIEW_FIXTURE=1 PREVIEW_INIT=scripts/preview/bot-conversation-init.js PREVIEW_NAME=bot-conversation scripts/preview.sh sessions
 (function () {
-  window.__BOTS__ = { started: true };
+  window.__BOTS__ = { started: true, asks: true };
   localStorage.setItem('codealong.project', 'All projects');
   var step = 0;
   var tick = setInterval(function () {
@@ -22,6 +23,10 @@
         quiet.click();
         // From its start, where the first of them are.
         setTimeout(function () { var log = document.querySelector('.ca-botconv'); if (log) log.scrollTop = 0; }, 300);
+      }
+      if (window.__BOT_SHOW__ === 'pill') {
+        var pill = document.querySelector('.ca-botpill-chip.is-waiting');
+        if (pill) pill.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
       }
       if (window.__BOT_SHOW__ === 'session') {
         // Session 14's reply, in the session the panel shows.
