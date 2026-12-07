@@ -169,7 +169,10 @@ fn queued(v: &Value) -> Option<Came> {
     if task {
         return came(v, Source::Itself, "task", String::new()).map(mid);
     }
-    came(v, Source::You, "prompt", text.trim().to_string()).map(mid)
+    // Codealong types its own news and other agents' messages in as you'd type yours, so one
+    // taken in mid-turn is marked `human` too: whose it is is the line it opens with, as for a
+    // typed prompt.
+    typed(v, text.trim().to_string()).map(mid)
 }
 
 /// What a call's result says of you: your answer to a question it asked, the words you refused
@@ -306,6 +309,13 @@ mod tests {
         assert_eq!(step(&mut st, queued("q2", "task-notification", json!("<task-notification>…"))).map(|c| (c.source, c.mid)), Some((Source::Itself, true)));
         let from_peer = json!({"type": "attachment", "uuid": "q3", "timestamp": "2026-11-10T10:05:00.000Z", "attachment": {"type": "queued_command", "prompt": "<cross-session-message>…", "origin": {"kind": "peer", "name": "parser-review", "body": "Two findings."}}});
         assert_eq!(step(&mut st, from_peer).map(|c| (c.source, c.mid, c.text)), Some((Source::Agent, true, "Two findings.".into())));
+        // Codealong types another agent's message, or its own news, in as you'd type yours: taken
+        // in mid-turn, it's marked typed, and whose it is is the line it opens with.
+        let agent = "[Codealong · message from “Review the parser” (Codex on codex), not your user · answer only what it asks: `codealong session send codex:codex:t1 \"<answer>\"`]\n\nTwo findings.";
+        let typed_in = step(&mut st, queued("q4", "human", json!([{"type": "text", "text": agent}]))).unwrap();
+        assert_eq!((typed_in.source, typed_in.kind, typed_in.mid, typed_in.sender.as_deref(), typed_in.text.as_str()), (Source::Agent, "message", true, Some("codex:codex:t1"), "Two findings."));
+        let news = step(&mut st, queued("q5", "human", json!(crate::send::by_codealong("On your PR #7: ken approved it.")))).unwrap();
+        assert_eq!((news.source, news.kind, news.mid, news.text.as_str()), (Source::Codealong, "message", true, "On your PR #7: ken approved it."));
         // Another attachment is nothing.
         assert_eq!(step(&mut st, json!({"type": "attachment", "uuid": "f", "attachment": {"type": "file", "filename": "queued_command.txt"}})), None);
     }
