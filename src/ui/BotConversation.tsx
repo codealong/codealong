@@ -347,8 +347,9 @@ export function BotStatus({ status, now }: { status: BotStatusLine; now: number 
  *  panel; none otherwise): its conversation in place of the session's record, or, once the record
  *  is asked for, the bar over it and the words to find in it; and the header's button between the
  *  two (`button`). A search's hit in the record (`find`: the main window's search, the quick
- *  panel's) asks for it, on its words. */
-export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode } {
+ *  panel's) asks for it, on its words. While the panel shows its terminal (`terminal`), which
+ *  stands in for both, there's neither, nor the button. */
+export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode } {
   const view = useBotView(s.key);
   const has = !!bot;
   const [words, n] = [find?.words, find?.n];
@@ -356,6 +357,7 @@ export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, f
     if (has && words != null && n != null) showBotSessionFind(s.key, { words, n });
   }, [has, s.key, words, n]);
   if (!bot) return { shown: null, record: true, find: find ?? null };
+  if (terminal) return { shown: null, record: false, find: null };
   if (!view.session) return { shown: <BotConversation bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} />, record: false, find: null, button: <BotViewButton bot={bot} record={false} onClick={() => showBotSession(s.key, null)} /> };
   return { shown: <BotSessionBar bot={bot} now={now} />, record: true, find: view.find, button: <BotViewButton bot={bot} record onClick={() => showBotConversation(s.key)} /> };
 }
