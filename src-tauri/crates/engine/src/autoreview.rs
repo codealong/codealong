@@ -832,6 +832,9 @@ pub enum Job {
     /// Hand a PR of yours' review of commit `head`, written by `agent`, to `session`, its
     /// primary session.
     Send { pr: PrItem, head: String, session: String, review: String, agent: String },
+    /// Tell a PR of yours' primary session (`session`) once that the review of commit `head` is
+    /// held for its user after `handbacks` consecutive automatic review handbacks.
+    SendHeld { pr: PrItem, head: String, session: String, handbacks: usize },
     /// Submit a review of a PR that waits on your review as you, as `verdict`, for its round's
     /// review of `head` (`to_submit`): your draft review, else `text` (`without_draft`; none
     /// when only the draft would do).
@@ -852,7 +855,7 @@ impl Job {
     /// The PR it's for; none for a close, which is never told how it went (`told`).
     fn pr(&self) -> Option<&PrItem> {
         match self {
-            Job::Review { pr, .. } | Job::Read { pr, .. } | Job::CarryOn { pr, .. } | Job::Verify { pr, .. } | Job::Post { pr, .. } | Job::Send { pr, .. } | Job::Submit { pr, .. } | Job::Allow { pr, .. } => Some(pr),
+            Job::Review { pr, .. } | Job::Read { pr, .. } | Job::CarryOn { pr, .. } | Job::Verify { pr, .. } | Job::Post { pr, .. } | Job::Send { pr, .. } | Job::SendHeld { pr, .. } | Job::Submit { pr, .. } | Job::Allow { pr, .. } => Some(pr),
             Job::Close { .. } => None,
         }
     }
@@ -1227,17 +1230,6 @@ fn without_draft(r: &Round, pr: &PrItem, head: &str, verdict: Verdict) -> Option
         }
         _ => None,
     }
-}
-
-/// A round's review that's still to go back to its session: done, of commit `head`, not sent or
-/// given up on, with something to raise under `own_cfg`. The review and who wrote it.
-fn to_send(r: &Round, head: &str, own_cfg: &crate::config::OwnReviewsCfg) -> Option<(String, String)> {
-    if r.stage != ReviewStage::Kept || r.head != head || r.sent.is_some() || r.note.is_some() {
-        return None;
-    }
-    let p = r.parts.iter().find(|p| p.state == PartState::Done)?;
-    let review = p.review.clone().filter(|v| own::should_send(v, own_cfg))?;
-    Some((review, p.label()))
 }
 
 /// A session's turn ended after `at`: it's done, or waits on you only because its reply asks you
@@ -1736,8 +1728,9 @@ impl Reviewer {
         true
     }
 
-    /// Returns a `Job::Send` when due, defers if another in-flight send fills `max_rounds`, or
-    /// suppresses and annotates the round once `max_rounds` consecutive handbacks have completed.
+    /// Returns a `Job::Send` when due, defers if another in-flight send fills the session-wide
+    /// backstop (`2 * max_rounds`), or annotates the round and returns `Job::SendHeld` to tell the
+    /// session once when the backstop has been reached.
     fn send_or_cap(&mut self, board: &Board, cfg: &ReviewsCfg, pr: &PrItem, head: &str, now: i64, changed: &mut bool) -> Option<Job> {
         let job = self.send_due(board, cfg, pr, head)?;
         let Job::Send { ref session, .. } = job else { return Some(job) };
@@ -1745,11 +1738,12 @@ impl Reviewer {
         if by_hand {
             return Some(job);
         }
-        match own::check_send_cap(&mut self.store, pr, head, session, cfg.own.max_rounds, now, &mut self.sending_to) {
+        let prompted_at = board.session(session).and_then(|(_, s)| own::user_prompt_at(s));
+        match own::check_send_cap(&mut self.store, pr, head, session, prompted_at, cfg.own.max_rounds, now, &mut self.sending_to) {
             own::SendGate::Allow => Some(job),
-            own::SendGate::Capped => {
+            own::SendGate::Capped(handbacks) => {
                 *changed = true;
-                None
+                Some(Job::SendHeld { pr: pr.clone(), head: head.to_string(), session: session.clone(), handbacks })
             }
             own::SendGate::Defer => None,
         }
@@ -1763,7 +1757,7 @@ impl Reviewer {
         }
         // A round asked for by hand goes back as an automatic one would.
         let r = self.store.prs.get(&pr_key(&pr.key))?.rounds.last().filter(|r| cfg.own.auto || r.by_hand)?;
-        let (review, agent) = to_send(r, head, &cfg.own)?;
+        let (review, agent) = own::to_send(r, head, &cfg.own)?;
         let (_, s) = origin(&board.lanes, pr).filter(|(_, s)| can_take(s) && !board.automation_blocked(&s.key))?;
         Some(Job::Send { pr: pr.clone(), head: head.to_string(), session: s.key.clone(), review, agent })
     }
@@ -1904,6 +1898,7 @@ impl Reviewer {
                 said = Err(Said::from(format!("Codealong couldn't hand its review of {} to its primary session: {why}", pr.key)));
             }
             (Job::Send { .. }, _) => {}
+            (Job::SendHeld { .. }, _) => {}
             (Job::Submit { head, verdict, by_hand, .. }, Went::Submitted) => {
                 self.post_failures.remove(&key);
                 if let Some(r) = t.rounds.iter_mut().rev().find(|r| r.head == *head) {
@@ -2100,6 +2095,7 @@ mod tests {
                 Job::Verify { pr, part, .. } => format!("verify {} part {part}", pr.number),
                 Job::Post { pr, review, agent, .. } => format!("post {} {review:?} by {agent}", pr.number),
                 Job::Send { pr, head, session, agent, .. } => format!("send {} {} by {agent} to {session}", pr.number, short(head)),
+                Job::SendHeld { pr, head, session, handbacks } => format!("held {} {} ({handbacks}) to {session}", pr.number, short(head)),
                 Job::Submit { pr, head, verdict, text, .. } => format!("{} {} {}{}", verdict.verb(), pr.number, short(head), text.as_deref().map(|t| format!(" saying {t:?}")).unwrap_or_default()),
                 Job::Allow { pr, session } => format!("allow {} in {session}", pr.number),
                 Job::Close { key, session, .. } => format!("close {key} {session}"),
@@ -2788,6 +2784,22 @@ mod tests {
         let before = "Codex reviewed your pull request #7 “Fix (cache) at abc1234, then retry” at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [review-7.md](files/ab/review-7.md), with 3 comments on lines. It's that agent's review.";
         let g = glance(before).unwrap();
         assert_eq!((g.words(), g.pr), ("Codex reviewed it · 3 comments".to_string(), Some(crate::glance::Pr { number: 7, title: hashed.title.clone(), url: None })));
+        // A held-review notice (`held_message`) carries the `[Codealong · review · …]` header and
+        // reads back its PR and handback count even with quotes and hashes in the title.
+        let held = own::held_message(&mine(7, HEAD), HEAD, "gwen", 6);
+        assert_eq!(held, format!("The review of your pull request #7 “Add teams” ({}) at 1111111 is held for gwen after 6 automatic review handbacks in this session; don't wait for it.", mine(7, HEAD).url));
+        let wrapped = crate::glance::by_codealong(&held);
+        assert!(wrapped.starts_with("[Codealong · review · not from your user; reply here]\n"), "{wrapped}");
+        assert_eq!(crate::glance::from_codealong(&wrapped), Some(held.as_str()));
+        let hg = glance(&held).unwrap();
+        assert_eq!((hg.about, hg.words().as_str()), (crate::glance::About::Review, "review held after 6 handbacks"));
+        assert_eq!(hg.pr, Some(crate::glance::Pr { number: 7, title: "Add teams".into(), url: Some(mine(7, HEAD).url) }));
+        let held_one = own::held_message(&hashed, HEAD, "your user", 1);
+        let hg_one = glance(&held_one).unwrap();
+        assert_eq!((hg_one.about, hg_one.words().as_str()), (crate::glance::About::Review, "review held after 1 handback"));
+        assert_eq!(hg_one.pr.map(|p| (p.number, p.title, p.url)), Some((7, hashed.title.clone(), Some(hashed.url.clone()))));
+        let hg_odd = glance(&own::held_message(&odd, HEAD, "gwen", 4)).unwrap();
+        assert_eq!((hg_odd.words(), hg_odd.pr.unwrap().title), ("review held after 4 handbacks".to_string(), odd.title.clone()));
         let files = Reading { md: "[pr-7.md](files/a/pr-7.md)".into(), diff: "[pr-7.diff](files/b/pr-7.diff)".into(), changes: None };
         let first = first_prompt(&mine(7, HEAD), HEAD, None, true, "gwen", &Goes::Back("Claude Code, opus".into()), INSTRUCTIONS, &files);
         assert!(first.contains("for gwen, who opened it with another agent (Claude Code, opus): your review goes back to that agent, to act on."), "{first}");
@@ -5901,44 +5913,86 @@ mod tests {
     }
 
     #[test]
-    fn session_handback_cap_pauses_multi_pr_review_chains_and_resets_after_approval() {
+    fn session_handback_cap_pauses_multi_pr_review_chains_notifies_once_and_resets_on_user_actions() {
         let mut r = Reviewer::default();
-        let cfg = ReviewsCfg { verify: false, own: crate::config::OwnReviewsCfg { auto: true, max_rounds: 2, ..Default::default() }, ..ReviewsCfg::default() };
-        let maker = Session { status: Status::Idle, last_activity: NOW, live: true, ..fixtures::session(MAKER) };
-        let run_pr = |r: &mut Reviewer, num: u64, t: i64, review: &str| {
-            let b = board(vec![mine(num, HEAD)], vec![maker.clone()]);
+        // Default max_rounds = 3 -> session-wide backstop is 6.
+        let cfg = ReviewsCfg { verify: false, own: crate::config::OwnReviewsCfg { auto: true, max_rounds: 3, ..Default::default() }, ..ReviewsCfg::default() };
+        let maker_at = |prompted: i64, input: i64| Session {
+            status: Status::Idle,
+            last_activity: input,
+            last_prompt_at: prompted,
+            input_at: Some(input),
+            live: true,
+            ..fixtures::session(MAKER)
+        };
+        let run_pr = |r: &mut Reviewer, num: u64, head: &str, t: i64, review: &str, maker: &Session| {
+            let b = board(vec![mine(num, head)], vec![maker.clone()]);
             let j = r.due(&b, &cfg, t).pop().expect("review job");
-            r.told(&j, Went::StartedDiff { parts: vec![started(AUTO, S, t)], diff_hash: format!("hash-{num}") }, t).unwrap();
-            let done = board(vec![mine(num, HEAD)], vec![maker.clone(), session(Status::Unread, t + 10_000)]);
+            r.told(&j, Went::StartedDiff { parts: vec![started(AUTO, S, t)], diff_hash: format!("hash-{num}-{head}") }, t).unwrap();
+            let done = board(vec![mine(num, head)], vec![maker.clone(), session(Status::Unread, t + 10_000)]);
             read(r, &done, &cfg, t + 11_000, review, "Codex");
             let post = r.due(&done, &cfg, t + 12_000).pop().expect("post job");
             let note = own::not_sent_note(review, &cfg.own);
             r.told(&post, Went::Kept(note), t + 13_000).unwrap();
-            r.due(&done, &cfg, t + 14_000)
+            (r.due(&done, &cfg, t + 14_000), done)
         };
 
-        // PR #10 and PR #11 both request changes and hand back to MAKER (2 consecutive sends).
-        let s1 = run_pr(&mut r, 10, NOW, "Bug 1.\n\nVerdict: request changes");
-        assert_eq!(kinds(&s1), [format!("send 10 1111111 by Codex to {MAKER}")]);
-        r.told(&s1[0], Went::Sent(MAKER.into()), NOW + 15_000).unwrap();
+        // 2026-12-03 case: 6 successive PRs hand back to MAKER with no clean review and no user
+        // prompt; the 7th PR hits the backstop (6), annotates the round, and tells MAKER once.
+        let maker = maker_at(NOW - 60_000, NOW - 60_000);
+        for i in 0..6u64 {
+            let t = NOW + i as i64 * 60_000;
+            let (s, _) = run_pr(&mut r, 10 + i, HEAD, t, "Real bug.\n\nVerdict: request changes", &maker);
+            assert_eq!(kinds(&s), [format!("send {} 1111111 by Codex to {MAKER}", 10 + i)]);
+            r.told(&s[0], Went::Sent(MAKER.into()), t + 15_000).unwrap();
+        }
 
-        let s2 = run_pr(&mut r, 11, NOW + 60_000, "Bug 2.\n\nVerdict: request changes");
-        assert_eq!(kinds(&s2), [format!("send 11 1111111 by Codex to {MAKER}")]);
-        r.told(&s2[0], Went::Sent(MAKER.into()), NOW + 75_000).unwrap();
-
-        // PR #12 from the same session hits max_rounds = 2 consecutive handbacks: suppressed & noted.
-        let s3 = run_pr(&mut r, 12, NOW + 120_000, "Bug 3.\n\nVerdict: request changes");
-        assert!(s3.is_empty(), "3rd consecutive handback must be suppressed: {s3:?}");
+        // 7th PR: held at backstop of 6 -> emits Job::SendHeld once, annotates round, never repeats.
+        let t7 = NOW + 6 * 60_000;
+        let (s7, done7) = run_pr(&mut r, 16, HEAD, t7, "Bug 7.\n\nVerdict: request changes", &maker);
+        assert_eq!(kinds(&s7), [format!("held 16 1111111 (6) to {MAKER}")]);
         assert_eq!(
-            r.store.prs["o/r#12"].rounds[0].note.as_deref(),
-            Some("Automatic handback paused after 2 consecutive review handbacks in this session; review kept here for your call.")
+            r.store.prs["o/r#16"].rounds[0].note.as_deref(),
+            Some("Automatic handback paused after 6 consecutive review handbacks in this session; review kept here for your call.")
         );
+        r.told(&s7[0], Went::Later, t7 + 15_000).unwrap();
+        assert!(r.due(&done7, &cfg, t7 + 20_000).is_empty(), "held notice must never repeat on later ticks");
+        assert!(r.store.prs["o/r#16"].rounds[0].sent.is_none(), "held notice must not mark review as sent");
 
-        // PR #13 approves cleanly: resets the streak, so PR #14 can hand back again.
-        let s4 = run_pr(&mut r, 13, NOW + 180_000, "Looks good.\n\nVerdict: approve");
-        assert!(s4.is_empty());
-        let s5 = run_pr(&mut r, 14, NOW + 240_000, "Real bug.\n\nVerdict: request changes");
-        assert_eq!(kinds(&s5), [format!("send 14 1111111 by Codex to {MAKER}")]);
+        // User types a prompt after the 6th handback: resets streak so PR #17 hands back again.
+        let t8 = NOW + 7 * 60_000;
+        let prompted_maker = maker_at(t7 + 30_000, t7 + 30_000);
+        let (s8, _) = run_pr(&mut r, 17, HEAD, t8, "Bug 8.\n\nVerdict: request changes", &prompted_maker);
+        assert_eq!(kinds(&s8), [format!("send 17 1111111 by Codex to {MAKER}")]);
+        r.told(&s8[0], Went::Sent(MAKER.into()), t8 + 15_000).unwrap();
+
+        // 2026-12-05 case: 2 handbacks on one PR, then first reviews of two unrelated PRs all hand
+        // back (total 4 < 6); a by-hand approval resets the streak back to 0.
+        let mut r2 = Reviewer::default();
+        let m2 = maker_at(NOW - 60_000, NOW - 60_000);
+        let (a1, _) = run_pr(&mut r2, 1, HEAD, NOW, "Bug 1a.\n\nVerdict: request changes", &m2);
+        assert_eq!(kinds(&a1), [format!("send 1 1111111 by Codex to {MAKER}")]);
+        r2.told(&a1[0], Went::Sent(MAKER.into()), NOW + 15_000).unwrap();
+        // Second commit on PR #1 settles after OWN_QUIET_MS before starting round 2.
+        let settle_b = board(vec![mine(1, NEXT)], vec![m2.clone()]);
+        assert!(r2.due(&settle_b, &cfg, NOW + 20_000).is_empty());
+        let (a2, _) = run_pr(&mut r2, 1, NEXT, NOW + 20_000 + own::OWN_QUIET_MS, "Bug 1b.\n\nVerdict: request changes", &m2);
+        assert_eq!(kinds(&a2), [format!("send 1 2222222 by Codex to {MAKER}")]);
+        r2.told(&a2[0], Went::Sent(MAKER.into()), NOW + 75_000).unwrap();
+        // Unrelated PRs #2 and #3 both get their first reviews handed back.
+        let (a3, _) = run_pr(&mut r2, 2, HEAD, NOW + 120_000, "Bug 2.\n\nVerdict: request changes", &m2);
+        assert_eq!(kinds(&a3), [format!("send 2 1111111 by Codex to {MAKER}")]);
+        r2.told(&a3[0], Went::Sent(MAKER.into()), NOW + 135_000).unwrap();
+        let (a4, _) = run_pr(&mut r2, 3, HEAD, NOW + 180_000, "Bug 3.\n\nVerdict: request changes", &m2);
+        assert_eq!(kinds(&a4), [format!("send 3 1111111 by Codex to {MAKER}")]);
+        r2.told(&a4[0], Went::Sent(MAKER.into()), NOW + 195_000).unwrap();
+        // A by-hand approving review on PR #2 resets the streak so 6 more handbacks would be needed.
+        r2.store.prs.get_mut("o/r#2").unwrap().rounds.push(Round {
+            by_hand: true,
+            parts: vec![Part { state: PartState::Done, review: Some("LGTM.\n\nVerdict: approve".into()), ..Part::asked(AUTO, Some(S.to_string()), None, NOW + 210_000) }],
+            ..Round::new(NEXT, ReviewStage::Kept, NOW + 210_000)
+        });
+        assert_eq!(own::session_send_streak(&r2.store, "o/r", MAKER, own::user_prompt_at(&m2), NOW + 220_000), 0);
     }
 
     #[test]
@@ -5976,8 +6030,18 @@ mod tests {
     #[test]
     fn session_handback_cap_defers_second_send_in_same_scheduler_tick() {
         let mut r = Reviewer::default();
+        // max_rounds = 1 -> session-wide backstop is 2.
         let cfg = ReviewsCfg { verify: false, own: crate::config::OwnReviewsCfg { auto: true, max_rounds: 1, ..Default::default() }, ..ReviewsCfg::default() };
         let busy_maker = Session { status: Status::Needs, asks: true, last_activity: NOW, live: true, ..fixtures::session(MAKER) };
+        // Seed 1 prior completed handback so 1 more fills the backstop of 2.
+        r.store.prs.insert(
+            "o/r#9".into(),
+            Tracked {
+                origin: Some(MAKER.into()),
+                rounds: vec![Round { sent: Some(Sent { session: MAKER.into(), at: NOW - 10_000, failed: None }), ..Round::new(HEAD, ReviewStage::Kept, NOW - 10_000) }],
+                ..Default::default()
+            },
+        );
         // Finish reviews on both PR #10 and PR #11 while MAKER waits on the user (cannot take sends yet).
         for (num, t) in [(10u64, NOW), (11u64, NOW + 20_000)] {
             let b = board(vec![mine(num, HEAD)], vec![busy_maker.clone()]);
@@ -5990,20 +6054,23 @@ mod tests {
             let post = r.due(&done, &cfg, t + 7_000).pop().unwrap();
             r.told(&post, Went::Kept(None), t + 8_000).unwrap();
         }
-        // Now MAKER becomes Idle: both PRs are ready on the same tick, but max_rounds = 1 allows only 1 send!
+        // Now MAKER becomes Idle: both PRs are ready on the same tick, but only 1 slot remains before backstop = 2.
         let idle_maker = Session { status: Status::Idle, last_activity: NOW + 50_000, live: true, ..fixtures::session(MAKER) };
         let both = board(vec![mine(10, HEAD), mine(11, HEAD)], vec![idle_maker]);
         let batch = r.due(&both, &cfg, NOW + 51_000);
-        assert_eq!(batch.len(), 1, "must not exceed max_rounds=1 in a single tick: {batch:?}");
+        assert_eq!(batch.len(), 1, "must not exceed backstop=2 in a single tick: {batch:?}");
         assert!(matches!(batch[0], Job::Send { .. }));
         // A second board tick while the first send is still in flight must also keep #11 deferred.
         assert!(r.due(&both, &cfg, NOW + 51_500).is_empty(), "in-flight send reservation must hold across ticks");
         // The deferred PR was not prematurely annotated before the first send settled.
         assert_eq!(r.store.prs["o/r#11"].rounds[0].note, None);
-        // Once the first send succeeds, the next tick caps and annotates the second PR.
+        // Once the first send succeeds, the next tick caps #11, annotates it, and notifies MAKER once.
         r.told(&batch[0], Went::Sent(MAKER.into()), NOW + 52_000).unwrap();
-        assert!(r.due(&both, &cfg, NOW + 53_000).is_empty());
-        assert!(r.store.prs["o/r#11"].rounds[0].note.as_deref().is_some_and(|n| n.contains("Automatic handback paused")));
+        let held = r.due(&both, &cfg, NOW + 53_000);
+        assert_eq!(kinds(&held), [format!("held 11 1111111 (2) to {MAKER}")]);
+        assert!(r.store.prs["o/r#11"].rounds[0].note.as_deref().is_some_and(|n| n.contains("Automatic handback paused after 2 consecutive review handbacks")));
+        r.told(&held[0], Went::Later, NOW + 53_500).unwrap();
+        assert!(r.due(&both, &cfg, NOW + 54_000).is_empty(), "held notice must not repeat on subsequent ticks");
     }
 
     #[test]

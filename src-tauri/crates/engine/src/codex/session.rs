@@ -141,6 +141,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
             },
             last_prompt_at: th.last_prompt_at.or(th.started_at).unwrap_or(th.last_ts),
             last_activity: th.last_ts,
+            input_at: th.input_at,
             excerpt,
             resume_command: Some(format!("{} resume {}", account.command(), th.id)),
             app_account,

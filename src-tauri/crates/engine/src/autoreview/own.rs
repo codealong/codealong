@@ -60,6 +60,20 @@ pub fn back_message(pr: &PrItem, head: &str, agent: &str, login: &str, file: &st
     )
 }
 
+/// What a PR of yours' primary session is sent when automatic review handback pauses at the
+/// session-wide backstop (`check_send_cap`), so the session knows the review is held for its
+/// user rather than waiting for a handback that isn't coming.
+pub fn held_message(pr: &PrItem, head: &str, login: &str, handbacks: usize) -> String {
+    let rounds = if handbacks == 1 { "1 automatic review handback".to_string() } else { format!("{handbacks} automatic review handbacks") };
+    format!(
+        "The review of your pull request #{} “{}” ({}) at {} is held for {login} after {rounds} in this session; don't wait for it.",
+        pr.number,
+        pr.title.trim(),
+        pr.url,
+        short(head),
+    )
+}
+
 /// Why a review of a PR of yours that only left comments (`Verdict: comment`) isn't handed back
 /// automatically while `[reviews.own] send_comments` is off.
 pub(super) const COMMENTS_ONLY: &str = "It only left comments (no changes requested), so it isn't sent.";
@@ -75,6 +89,17 @@ pub(super) fn should_send(review: &str, cfg: &OwnReviewsCfg) -> bool {
         return false;
     }
     true
+}
+
+/// A round's review that's still to go back to its session: done, of commit `head`, not sent or
+/// given up on, with something to raise under `own_cfg`. The review and who wrote it.
+pub(super) fn to_send(r: &Round, head: &str, own_cfg: &OwnReviewsCfg) -> Option<(String, String)> {
+    if r.stage != ReviewStage::Kept || r.head != head || r.sent.is_some() || r.note.is_some() {
+        return None;
+    }
+    let p = r.parts.iter().find(|p| p.state == PartState::Done)?;
+    let review = p.review.clone().filter(|v| should_send(v, own_cfg))?;
+    Some((review, p.label()))
 }
 
 /// Whether a finished review part should run through `Job::Verify`: never when it is already clean,
@@ -96,18 +121,35 @@ pub(super) fn quiet_ms(mine: bool) -> i64 {
     if mine { OWN_QUIET_MS } else { super::QUIET_MS }
 }
 
-/// How far back `session_send_capped` looks for consecutive automatic review handbacks to the
+/// How far back `session_send_streak` looks for consecutive automatic review handbacks to the
 /// same session in a repo before pausing further automatic sends.
 pub(super) const CHAIN_WINDOW_MS: i64 = 2 * crate::util::DAY_MS;
 
+/// Session-wide consecutive automatic handback backstop across a repo's PRs, derived from
+/// `max_rounds` (0 = unlimited): twice `max_rounds` (6 by default), so unrelated PRs from a
+/// long-lived session each get their first reviews handed back while a review-fix chain across
+/// successive PRs still pauses for the user.
+pub(super) fn session_backstop(max_rounds: u32) -> usize {
+    (max_rounds as usize).saturating_mul(2)
+}
+
+/// When the user last typed a prompt to `s`, when its harness distinguishes typed prompts from
+/// Codealong's own messages and wakeups (`Session::input_at` is populated). Harnesses that leave
+/// `input_at` unset bump `last_prompt_at` on Codealong's own handbacks, which would falsely reset
+/// the streak after every send.
+pub(super) fn user_prompt_at(s: &Session) -> Option<i64> {
+    s.input_at.is_some().then_some(s.last_prompt_at).filter(|&at| at > 0)
+}
+
 /// The note kept on an own-PR round when automatic handback pauses because its origin session has
-/// already received `max_rounds` consecutive review handbacks in this repo without an approval.
-pub(super) fn session_cap_note(max_rounds: u32) -> String {
-    let rounds = if max_rounds == 1 { "1 consecutive review handback".to_string() } else { format!("{max_rounds} consecutive review handbacks") };
+/// already received `handbacks` consecutive review handbacks in this repo without a clean review
+/// or a prompt from its user.
+pub(super) fn session_cap_note(handbacks: usize) -> String {
+    let rounds = if handbacks == 1 { "1 consecutive review handback".to_string() } else { format!("{handbacks} consecutive review handbacks") };
     format!("Automatic handback paused after {rounds} in this session; review kept here for your call.")
 }
 
-/// Records the PR's primary session key on `Tracked::origin` so `session_send_capped` can see when
+/// Records the PR's primary session key on `Tracked::origin` so `session_send_streak` can see when
 /// a clean/approved PR resets a session's consecutive-handback streak.
 pub(super) fn note_origin(store: &mut Store, key: &str, lanes: &[Lane], pr: &PrItem) -> bool {
     let Some((_, s)) = origin(lanes, pr) else { return false };
@@ -120,17 +162,29 @@ pub(super) fn note_origin(store: &mut Store, key: &str, lanes: &[Lane], pr: &PrI
 }
 
 /// How many consecutive automatic review handbacks `session` has received across PRs of
-/// `repo_slug` within `CHAIN_WINDOW_MS` since its latest clean/approved automatic round.
-pub(super) fn session_send_streak(store: &Store, repo_slug: &str, session: &str, now: i64) -> usize {
+/// `repo_slug` within `CHAIN_WINDOW_MS` since its latest reset: an approving automatic review on
+/// one of its PRs in that repo, an approving or comment-only `by_hand` review on one of its PRs
+/// in that repo, or a prompt the user typed to `session` (`prompted_at`).
+pub(super) fn session_send_streak(store: &Store, repo_slug: &str, session: &str, prompted_at: Option<i64>, now: i64) -> usize {
     let prefix = format!("{}#", repo_slug.to_ascii_lowercase());
     let mut events: Vec<(i64, bool)> = Vec::new();
+    if let Some(at) = prompted_at.filter(|&at| now - at <= CHAIN_WINDOW_MS) {
+        events.push((at, false));
+    }
+    let clean_by_hand = |review: &str| clean(review) || verdict_of(review) == Some(Verdict::Comment);
     for (k, t) in &store.prs {
         if !k.starts_with(&prefix) {
             continue;
         }
-        let is_origin = t.origin.as_deref() == Some(session);
+        let is_origin = t.origin.as_deref() == Some(session) || t.rounds.iter().any(|r| r.sent.as_ref().is_some_and(|s| s.session == session));
         for r in &t.rounds {
             if r.by_hand {
+                if is_origin && r.stage == ReviewStage::Kept && r.parts.iter().any(|p| p.state == PartState::Done && p.review.as_deref().is_some_and(clean_by_hand)) {
+                    let at = r.ended_at.unwrap_or(r.at);
+                    if now - at <= CHAIN_WINDOW_MS {
+                        events.push((at, false));
+                    }
+                }
                 continue;
             }
             if let Some(sent) = r.sent.as_ref().filter(|s| s.failed.is_none() && s.session == session) {
@@ -145,46 +199,50 @@ pub(super) fn session_send_streak(store: &Store, repo_slug: &str, session: &str,
             }
         }
     }
-    // Newest first; a Clean event breaks ties before a Send at the exact same timestamp.
+    // Newest first; a Reset event (clean review or user prompt) breaks ties before a Send at the exact same timestamp.
     events.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     events.iter().take_while(|(_, is_send)| *is_send).count()
 }
 
-/// Whether `session` has reached `max_rounds` consecutive automatic review handbacks across PRs
-/// of `repo_slug` within `CHAIN_WINDOW_MS` (0 = unlimited).
+/// Whether `session` has reached the session-wide backstop (`2 * max_rounds`) of consecutive
+/// automatic review handbacks across PRs of `repo_slug` within `CHAIN_WINDOW_MS` (0 = unlimited).
 #[cfg(test)]
-pub(super) fn session_send_capped(store: &Store, repo_slug: &str, session: &str, max_rounds: u32, now: i64) -> bool {
-    max_rounds > 0 && session_send_streak(store, repo_slug, session, now) >= max_rounds as usize
+pub(super) fn session_send_capped(store: &Store, repo_slug: &str, session: &str, prompted_at: Option<i64>, max_rounds: u32, now: i64) -> bool {
+    let limit = session_backstop(max_rounds);
+    limit > 0 && session_send_streak(store, repo_slug, session, prompted_at, now) >= limit
 }
 
-/// Outcome of checking the per-session handback cap before emitting `Job::Send`.
+/// Outcome of checking the per-session handback backstop before emitting `Job::Send`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SendGate {
-    /// Under the cap: proceed with `Job::Send` and count it as in-flight for this scheduler pass.
+    /// Under the backstop: proceed with `Job::Send` and count it as in-flight for this scheduler pass.
     Allow,
-    /// Already reached `max_rounds` completed sends: suppress and annotate the round.
-    Capped,
-    /// Completed sends + sends already queued in this tick would exceed `max_rounds`: defer until
+    /// Already reached the backstop (`streak` completed sends): suppress the handback, annotate the
+    /// round, and notify the session once.
+    Capped(usize),
+    /// Completed sends + sends already queued in this tick would reach the backstop: defer until
     /// the in-flight send settles without prematurely annotating the round.
     Defer,
 }
 
-/// Enforces `max_rounds` across PRs of the same repo and session, including in-flight sends
-/// (`sending_to`) from earlier iterations of this tick or earlier ticks still running.
-pub(super) fn check_send_cap(store: &mut Store, pr: &PrItem, head: &str, session: &str, max_rounds: u32, now: i64, sending_to: &mut HashMap<String, (String, String)>) -> SendGate {
-    if max_rounds == 0 {
+/// Enforces the session-wide handback backstop (`2 * max_rounds`) across PRs of the same repo and
+/// session, including in-flight sends (`sending_to`) from earlier iterations of this tick or
+/// earlier ticks still running.
+pub(super) fn check_send_cap(store: &mut Store, pr: &PrItem, head: &str, session: &str, prompted_at: Option<i64>, max_rounds: u32, now: i64, sending_to: &mut HashMap<String, (String, String)>) -> SendGate {
+    let limit = session_backstop(max_rounds);
+    if limit == 0 {
         return SendGate::Allow;
     }
-    let streak = session_send_streak(store, &pr.repo_slug, session, now);
-    if streak >= max_rounds as usize {
+    let streak = session_send_streak(store, &pr.repo_slug, session, prompted_at, now);
+    if streak >= limit {
         if let Some(r) = store.prs.get_mut(&pr_key(&pr.key)).and_then(|t| t.rounds.iter_mut().rev().find(|r| r.head == head)) {
-            r.note = Some(session_cap_note(max_rounds));
+            r.note = Some(session_cap_note(streak));
         }
-        return SendGate::Capped;
+        return SendGate::Capped(streak);
     }
     let repo = pr.repo_slug.to_ascii_lowercase();
     let in_flight = sending_to.values().filter(|(r, s)| *r == repo && s == session).count();
-    if streak + in_flight >= max_rounds as usize {
+    if streak + in_flight >= limit {
         return SendGate::Defer;
     }
     sending_to.insert(pr_key(&pr.key), (repo, session.to_string()));
@@ -549,48 +607,100 @@ mod tests {
     }
 
     #[test]
-    fn session_send_capped_stops_multi_pr_chains_and_resets_on_approval() {
+    fn session_send_capped_uses_double_max_rounds_backstop_and_resets_on_user_actions() {
         use super::super::Sent;
         let now = 1_800_000_000_000i64;
-        let session = "claude:claude:worker";
+        let session = "claude:claude:kestrel";
         let sent_round = |head: &str, at: i64| Round {
             sent: Some(Sent { session: session.into(), at, failed: None }),
             ..Round::new(head, ReviewStage::Kept, at)
         };
-        let clean_round = |head: &str, at: i64| Round {
-            parts: vec![Part { state: PartState::Done, review: Some("All clear.\nVerdict: approve".into()), ..Part::asked("codex", None, None, at) }],
+        let review_round = |head: &str, at: i64, by_hand: bool, review: &str| Round {
+            by_hand,
+            parts: vec![Part { state: PartState::Done, review: Some(review.into()), ..Part::asked("codex", None, None, at) }],
             ..Round::new(head, ReviewStage::Kept, at)
         };
 
+        // Default max_rounds = 3 -> session-wide backstop is 6.
+        // Case 1 (unrelated PRs from a long-lived session): 2 handbacks on PR #1, then first
+        // reviews of PR #2 and PR #3 all hand back (streak 2, 3, 4 < 6).
         let mut store = Store::default();
-        // 1st PR handback: under cap of 2.
-        store.prs.insert("acme/app#10".into(), Tracked { origin: Some(session.into()), rounds: vec![sent_round("aaa", now - 60_000)], ..Default::default() });
-        assert!(!session_send_capped(&store, "acme/app", session, 2, now));
+        store.prs.insert(
+            "northwind/atlas#1".into(),
+            Tracked { origin: Some(session.into()), rounds: vec![sent_round("aaa", now - 600_000), sent_round("aab", now - 500_000)], ..Default::default() },
+        );
+        assert_eq!(session_send_streak(&store, "northwind/atlas", session, None, now), 2);
+        assert!(!session_send_capped(&store, "northwind/atlas", session, None, 3, now));
+        store.prs.insert("northwind/atlas#2".into(), Tracked { origin: Some(session.into()), rounds: vec![sent_round("bbb", now - 400_000)], ..Default::default() });
+        assert!(!session_send_capped(&store, "northwind/atlas", session, None, 3, now));
+        store.prs.insert("northwind/atlas#3".into(), Tracked { origin: Some(session.into()), rounds: vec![sent_round("ccc", now - 300_000)], ..Default::default() });
+        assert_eq!(session_send_streak(&store, "northwind/atlas", session, None, now), 4);
+        assert!(!session_send_capped(&store, "northwind/atlas", session, None, 3, now));
 
-        // 2nd PR handback in same repo: hits cap of 2 across PRs (prevents PR #11 -> #12 -> #30 chains).
-        store.prs.insert("acme/app#11".into(), Tracked { origin: Some(session.into()), rounds: vec![sent_round("bbb", now - 30_000)], ..Default::default() });
-        assert!(session_send_capped(&store, "acme/app", session, 2, now));
-        assert!(!session_send_capped(&store, "acme/app", session, 0, now), "0 means unlimited");
-        assert!(!session_send_capped(&store, "acme/other", session, 2, now), "different repo is independent");
+        // A by-hand approving review on any of the session's PRs in that repo resets the streak.
+        let mut with_hand_approve = store.clone();
+        with_hand_approve.prs.get_mut("northwind/atlas#2").unwrap().rounds.push(review_round("bb2", now - 200_000, true, "Looks solid.\n\nVerdict: approve"));
+        assert_eq!(session_send_streak(&with_hand_approve, "northwind/atlas", session, None, now), 0);
+
+        // A by-hand comment-only review also resets the streak (even if sent when send_comments is on).
+        let mut with_hand_comment = store.clone();
+        with_hand_comment.prs.get_mut("northwind/atlas#2").unwrap().rounds.push(Round {
+            sent: Some(Sent { session: session.into(), at: now - 200_000, failed: None }),
+            ..review_round("bb3", now - 200_000, true, "Small nit.\n\nVerdict: comment")
+        });
+        assert_eq!(session_send_streak(&with_hand_comment, "northwind/atlas", session, None, now), 0);
+
+        // A by-hand review requesting changes does NOT reset and does NOT add to the automatic streak.
+        let mut with_hand_changes = store.clone();
+        with_hand_changes.prs.get_mut("northwind/atlas#2").unwrap().rounds.push(Round {
+            sent: Some(Sent { session: session.into(), at: now - 200_000, failed: None }),
+            ..review_round("bb4", now - 200_000, true, "Fix panic.\n\nVerdict: request changes")
+        });
+        assert_eq!(session_send_streak(&with_hand_changes, "northwind/atlas", session, None, now), 4);
+
+        // Case 2 (overnight review-fix chain across successive PRs): 6 consecutive handbacks with
+        // no clean review and no user prompt hit the backstop of 6 (with default max_rounds = 3).
+        store.prs.insert("northwind/atlas#4".into(), Tracked { origin: Some(session.into()), rounds: vec![sent_round("ddd", now - 200_000)], ..Default::default() });
+        store.prs.insert("northwind/atlas#5".into(), Tracked { origin: Some(session.into()), rounds: vec![sent_round("eee", now - 100_000)], ..Default::default() });
+        assert_eq!(session_send_streak(&store, "northwind/atlas", session, None, now), 6);
+        assert!(session_send_capped(&store, "northwind/atlas", session, None, 3, now));
+        assert!(!session_send_capped(&store, "northwind/atlas", session, None, 0, now), "0 means unlimited");
+        assert!(!session_send_capped(&store, "northwind/other", session, None, 3, now), "different repo is independent");
+
+        // A user prompt after the last handback resets the streak to 0; one in the middle counts
+        // only handbacks after it; one before all handbacks does not reset.
+        assert_eq!(session_send_streak(&store, "northwind/atlas", session, Some(now - 50_000), now), 0);
+        assert!(!session_send_capped(&store, "northwind/atlas", session, Some(now - 50_000), 3, now));
+        assert_eq!(session_send_streak(&store, "northwind/atlas", session, Some(now - 250_000), now), 2);
+        assert_eq!(session_send_streak(&store, "northwind/atlas", session, Some(now - 900_000), now), 6);
+
+        // user_prompt_at trusts last_prompt_at only when the harness separates other inputs via input_at.
+        let with_input = Session { last_prompt_at: now - 50_000, input_at: Some(now - 10_000), ..crate::fixtures::session(session) };
+        let without_input = Session { last_prompt_at: now - 50_000, input_at: None, ..crate::fixtures::session(session) };
+        assert_eq!(user_prompt_at(&with_input), Some(now - 50_000));
+        assert_eq!(user_prompt_at(&without_input), None);
 
         // A failed send or by_hand send does not count toward the automatic streak.
         let mut store_manual = Store::default();
-        store_manual.prs.insert("acme/app#10".into(), Tracked {
-            rounds: vec![
-                Round { by_hand: true, ..sent_round("aaa", now - 60_000) },
-                Round { sent: Some(Sent { session: session.into(), at: now - 30_000, failed: Some("err".into()) }), ..Round::new("bbb", ReviewStage::Kept, now - 30_000) },
-            ],
-            ..Default::default()
-        });
-        assert!(!session_send_capped(&store_manual, "acme/app", session, 1, now));
+        store_manual.prs.insert(
+            "northwind/atlas#10".into(),
+            Tracked {
+                rounds: vec![
+                    Round { by_hand: true, ..sent_round("aaa", now - 60_000) },
+                    Round { sent: Some(Sent { session: session.into(), at: now - 30_000, failed: Some("err".into()) }), ..Round::new("bbb", ReviewStage::Kept, now - 30_000) },
+                ],
+                ..Default::default()
+            },
+        );
+        assert!(!session_send_capped(&store_manual, "northwind/atlas", session, None, 1, now));
 
-        // A newer clean/approved PR from the same session resets the streak.
-        store.prs.insert("acme/app#12".into(), Tracked { origin: Some(session.into()), rounds: vec![clean_round("ccc", now - 10_000)], ..Default::default() });
-        assert!(!session_send_capped(&store, "acme/app", session, 2, now), "approval resets streak");
+        // A newer clean/approved automatic PR from the same session resets the streak.
+        store.prs.insert("northwind/atlas#6".into(), Tracked { origin: Some(session.into()), rounds: vec![review_round("fff", now - 10_000, false, "All clear.\nVerdict: approve")], ..Default::default() });
+        assert!(!session_send_capped(&store, "northwind/atlas", session, None, 3, now), "approval resets streak");
 
         // Sends older than CHAIN_WINDOW_MS age out.
         let mut store_old = Store::default();
-        store_old.prs.insert("acme/app#1".into(), Tracked { rounds: vec![sent_round("aaa", now - CHAIN_WINDOW_MS - 1)], ..Default::default() });
-        assert!(!session_send_capped(&store_old, "acme/app", session, 1, now));
+        store_old.prs.insert("northwind/atlas#1".into(), Tracked { rounds: vec![sent_round("aaa", now - CHAIN_WINDOW_MS - 1), sent_round("aab", now - CHAIN_WINDOW_MS - 1)], ..Default::default() });
+        assert!(!session_send_capped(&store_old, "northwind/atlas", session, None, 1, now));
     }
 }
