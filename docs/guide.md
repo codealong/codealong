@@ -6411,9 +6411,10 @@ with it, its watch among them.
 
 In the app, the bots lead Sessions under Bots, with the orchestrators: under a project, the bots whose
 sessions start in it; under All projects, every one. A bot's row is its session's, saying what it's
-doing and where it works, with the helpers at work for it under it (those waiting on you are under
-Needs you instead) and, with Started sessions set to Under their session, the sessions it started as
-yours (`codealong start` without `--helper`), whatever they wait on, as under a pinned session; a bot with no session has a row of its own all the same, its glyph a dashed ring,
+doing and where it works, with its helpers under it, at work or waiting on you (one that asks you
+something is there, not in Needs you, though Next and the count of what waits still take it) and,
+with Started sessions set to Under their session, the sessions it started as yours (`codealong
+start` without `--helper`), whatever they wait on, as under a pinned session; a bot with no session has a row of its own all the same, its glyph a dashed ring,
 saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its face,
 its name and what it's named by, where its sessions start and on what, where they run (out of
 sight, as a helper's, unless you pick a place; `--in`; a new session of it starts out of sight when
@@ -6476,7 +6477,7 @@ another session's message) says nothing to you unless its session runs `codealon
 finished, failed or changed the plan, or a question none of its helpers is already asking; never to
 pass on a helper's question, nor to say it's still at work. So its session is quiet after a turn
 that said nothing to you, and Your turn after a reply, something it said, or a turn that failed. A
-helper of a bot's waiting on you isn't news to the bot: you see the helper in Needs you, as before.
+helper of a bot's waiting on you isn't news to the bot: you see the helper under the bot's row.
 `codealong bot status "<line>"` keeps its one-line status beside its conversation;
 `codealong --snapshot --bot-conversation <bot>` prints both.
 

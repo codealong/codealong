@@ -4,8 +4,9 @@
 // orchestrators with it (`botRows`); a bot with no session is listed by a stand-in (`standIn`),
 // a session that isn't one, keyed `bot:<id>`, whose panel is the bot's own (BotPanel.tsx) and
 // which nothing sends a session's request for (`isStandIn`). Its earlier sessions are archived,
-// listed only under it; its helpers at work go under its session, and with Started sessions under
-// their session, the sessions it started (`startedUnderBots`). What's done to a bot is a `botOp`.
+// listed only under it; its helpers go under its session, whatever they wait on, and with Started
+// sessions under their session, the sessions it started (boardLists.ts `botTops`). What's done to
+// a bot is a `botOp`.
 
 import { botOp } from './api';
 import type { MenuAction, MenuSpec } from './contextMenu';
@@ -81,53 +82,28 @@ export function botRowTarget(b: BotItem, lanes: readonly Lane[]): { key: string;
   return { key: `${lane.id}::${BOT_PREFIX}${b.id}`, laneId: lane.id, project: b.project ?? ALL_PROJECTS };
 }
 
-/** With Started sessions under their session, the rows that leave the rest of Sessions (`rows`) to
- *  go under a bot's session (`heads`, its row in Bots): those its agent started (`codealong start`),
- *  and what's listed under one of those, as deep as it goes, whatever they wait on, as under a
- *  pinned session (boardLists.ts `sessionTops`). Its own helpers keep their place, and what's listed
- *  under them stays with them: one that waits on you is listed with the rest, and the ones at work
- *  are already under it. */
-export function startedUnderBots(heads: readonly SessionItem[], rows: readonly SessionItem[]): SessionItem[] {
-  if (heads.length === 0) return [];
-  const isHead = new Set(heads.map((r) => r.session.key));
-  const byKey = new Map(rows.map((r) => [r.session.key, r]));
-  const goes = new Map<string, boolean>();
-  const goesUnder = (r: SessionItem): boolean => {
-    const key = r.session.key;
-    const known = goes.get(key);
-    if (known !== undefined) return known;
-    // Until it's known: a climb that comes back round to it reaches no bot.
-    goes.set(key, false);
-    const up = listedUnder(r.session, true);
-    const next = up ? byKey.get(up) : undefined;
-    const yes = !!up && (isHead.has(up) ? listedUnder(r.session, false) !== up : !!next && goesUnder(next));
-    goes.set(key, yes);
-    return yes;
-  };
-  return rows.filter((r) => !isHead.has(r.session.key) && goesUnder(r));
-}
-
 /** Of the helpers Sessions lists nowhere (`unlisted`), which a bot's own helpers at work are among,
  *  those that may go under a bot's session: not one that works, at whatever remove, for a session
- *  moved there (`moved`, `startedUnderBots`). Those go as Sessions lists them, its filters and all,
- *  so the moved rows hold the ones it lists already. */
-export function unlistedUnderBots(unlisted: readonly SessionItem[], moved: readonly SessionItem[]): SessionItem[] {
-  if (moved.length === 0) return [...unlisted];
-  const isMoved = new Set(moved.map((r) => r.session.key));
+ *  Sessions lists (`listed`, the rest of it, boardLists.ts `botTops`). Those go as Sessions lists
+ *  them, its filters and all, so the rows that go under a bot with that session hold the ones it
+ *  lists already. */
+export function unlistedUnderBots(unlisted: readonly SessionItem[], listed: readonly SessionItem[]): SessionItem[] {
+  if (listed.length === 0) return [...unlisted];
+  const isListed = new Set(listed.map((r) => r.session.key));
   const byKey = new Map(unlisted.map((r) => [r.session.key, r]));
-  const forMoved = (r: SessionItem): boolean => {
+  const forListed = (r: SessionItem): boolean => {
     const seen = new Set([r.session.key]);
     for (let at = r; ; ) {
       const up = listedUnder(at.session, true);
       if (!up || seen.has(up)) return false;
-      if (isMoved.has(up)) return true;
+      if (isListed.has(up)) return true;
       const next = byKey.get(up);
       if (!next) return false;
       seen.add(up);
       at = next;
     }
   };
-  return unlisted.filter((r) => !forMoved(r));
+  return unlisted.filter((r) => !forListed(r));
 }
 
 /** What a bot with no session is listed as: a session that isn't one, named for it, drawn as one

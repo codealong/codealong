@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botMenu, botOfStandIn, botPicked, botPlaces, botRowTarget, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, startedUnderBots, unlistedUnderBots, wakeWords } from './bots';
+import { botMenu, botOfStandIn, botPicked, botPlaces, botRowTarget, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, unlistedUnderBots, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem } from './types';
@@ -70,49 +70,25 @@ describe('the bots a view lists', () => {
   });
 });
 
-describe('what goes under a bot’s session', () => {
+describe('the helpers a bot’s session may list that Sessions lists nowhere', () => {
   const l = lane({ id: '/r', path: '/r', sessions: [] });
   const row = (key: string, over: Partial<SessionItem['session']> = {}): SessionItem => ({ kind: 'agent', key: `/r::${key}`, lane: l, session: session({ key, ...over }) });
-  const head = row('bot', { bot: { id: 'b-1', slug: 's', name: 'S', n: 1, current: true } });
-
-  it('takes the sessions it started, whatever they wait on, and what works for them', () => {
-    const started = row('started', { status: 'unread', origin: { key: 'bot', how: 'started' } });
-    const asks = row('asks', { status: 'needs', origin: { key: 'bot', how: 'started' } });
-    const theirs = row('theirs', { status: 'working', helper: { parent: 'started', report: true } });
-    const next = row('next', { origin: { key: 'started', how: 'started' } });
-    expect(startedUnderBots([head], [started, asks, theirs, next]).map((r) => r.session.key)).toEqual(['started', 'asks', 'theirs', 'next']);
-  });
-
-  it('leaves its own helpers, forks, other sessions’ and its own row where they are', () => {
-    const waitingHelper = row('helper', { status: 'needs', helper: { parent: 'bot', report: true } });
-    const helpersOwn = row('helpers-own', { origin: { key: 'helper', how: 'started' }, helper: { parent: 'helper', report: false } });
-    const fork = row('fork', { origin: { key: 'bot', how: 'fork' } });
-    const other = row('other', { origin: { key: 'someone', how: 'started' } });
-    // A session the waiting helper started stays under it, with the rest, and so does its own.
-    const helperStarted = row('helper-started', { status: 'needs', origin: { key: 'helper', how: 'started' } });
-    const itsHelper = row('its-helper', { status: 'working', helper: { parent: 'helper-started', report: true } });
-    expect(startedUnderBots([head], [head, waitingHelper, helpersOwn, fork, other, helperStarted, itsHelper])).toEqual([]);
-    expect(startedUnderBots([], [row('started', { origin: { key: 'bot', how: 'started' } })])).toEqual([]);
-  });
 
   it('goes round no loop of sessions that name each other', () => {
-    const a = row('a', { origin: { key: 'b', how: 'started' } });
-    const b = row('b', { origin: { key: 'a', how: 'started' } });
-    expect(startedUnderBots([head], [a, b])).toEqual([]);
     const c = row('c', { helper: { parent: 'd', report: true } });
     const d = row('d', { helper: { parent: 'c', report: true } });
     expect(unlistedUnderBots([c, d], [row('started')])).toEqual([c, d]);
   });
 
-  it('takes the helpers Sessions lists nowhere by its own helpers, not by a session moved under it', () => {
+  it('takes them by its own helpers, not by a session Sessions lists', () => {
     // Those Sessions lists nowhere: its own at work and theirs, and one of a session it started that
     // the filters leave out, with that one's own.
     const own = row('own', { status: 'working', helper: { parent: 'bot', report: true } });
     const ownsOwn = row('owns-own', { status: 'working', helper: { parent: 'own', report: true } });
     const filtered = row('filtered', { status: 'working', helper: { parent: 'started', report: true } });
     const filteredsOwn = row('filtereds-own', { status: 'working', helper: { parent: 'filtered', report: true } });
-    const moved = [row('started', { origin: { key: 'bot', how: 'started' } })];
-    expect(unlistedUnderBots([own, ownsOwn, filtered, filteredsOwn], moved).map((r) => r.session.key)).toEqual(['own', 'owns-own']);
+    const listed = [row('started', { origin: { key: 'bot', how: 'started' } })];
+    expect(unlistedUnderBots([own, ownsOwn, filtered, filteredsOwn], listed).map((r) => r.session.key)).toEqual(['own', 'owns-own']);
     expect(unlistedUnderBots([own, filtered], []).map((r) => r.session.key)).toEqual(['own', 'filtered']);
   });
 });
