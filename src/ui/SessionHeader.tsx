@@ -72,6 +72,7 @@ import { AccountLabel, BranchLabel, Button, cx, HarnessChip, headerMenu, Icon, P
 import { runFolder } from './RunButton';
 import { AddChip, LabelChip, TodoGlyph } from './TodoBits';
 import { keysIn } from '../platform';
+import { BotStatus } from './BotConversation';
 
 /** The PRs it worked on, and the pages it made, each shown as chips before a "+N": a long session
  *  can have made many of either. */
@@ -581,6 +582,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
           {onClose && <Button variant="ghost" size="sm" icon="x" aria-label="Close" title={keysIn(closeTitle ?? 'Close: it leaves the desktop (⌘W)')} onClick={onClose} />}
         </div>
       </div>
+      {bot?.status && s.bot?.current && <BotStatus status={bot.status} now={now} />}
       {came.length > 0 && (
         <div className="ca-sessinsp-kids" role="list" aria-label="What came of this session">
           {(allKin ? came : came.slice(0, 1)).map((line, i) => (

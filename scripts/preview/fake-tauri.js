@@ -704,8 +704,11 @@ function withBots(out, opts) {
       past: [past(13, 30 * hour, 6 * hour, 'stale'), past(12, 50 * hour, 30 * hour, 'fresh')],
       runs: [{ at: now - 14 * min, why: 'Vulnerability scan: Its watch found: GHSA-8m2c', outcome: 'sent', said: 'Sent.', session: key }, { at: now - 6 * hour, why: 'Weekday sweep: 9:00', outcome: 'started', said: 'On claude, opus', session: key }],
       project: home.lane.project, worktree: home.lane.id, notes: notes + 'b-sec/notes.md', notesAt: now - 12 * min,
+      // Its status line and its conversation (bots/voice.rs), which `bot_conversation` answers.
+      status: { line: '2 at work · 1 asks you · a PR to review · next sweep 9:00', at: now - 5 * min, session: key }, said: now - min,
     },
   ]);
+  window.__BOT_SAID__ = botSaid(key, now);
   out.schedules = (out.schedules || []).concat([
     schedule('s-bot-sweep', 'Weekday sweep', { kind: 'time', rule: 'weekdays 9:00' }, 'Weekdays at 9:00', 'b-sec', 'Go through what’s due this week, and start a helper for anything due in two days.', 17 * hour, [{ at: now - 6 * hour, why: '9:00', outcome: 'sent', said: 'To the bot “Security obligations”, which starts a session for it.', session: key }]),
     schedule('s-bot-scan', 'Vulnerability scan', { kind: 'watch', command: "osv-scanner --format json -r . | jq -c '.results[].packages[].vulnerabilities[].id'", every: '2h', mode: 'lines' }, 'When `osv-scanner --format json -r . | jq -c …` prints new lines, every 2h', 'b-sec', 'A new advisory showed up: triage it.', 106 * min, [{ at: now - 14 * min, why: 'Its watch found: GHSA-8m2c', outcome: 'sent', said: 'To the bot “Security obligations”, which is busy: its session gets this once its turn ends.', session: key }]),
@@ -713,6 +716,29 @@ function withBots(out, opts) {
   ]);
   return out;
 }
+// Security obligations' conversation (`bot_conversation`, bots/voice.rs `Entry`): session 14
+// taking over, a post about the helpers it started, three quiet turns, a question of yours and its
+// reply, a turn that failed, a post about a PR, and a question it's answering now.
+function botSaid(key, now) {
+  var min = 60e3;
+  var at = function (m) { return now - m * min; };
+  var of = { session: key, n: 14 };
+  var entry = function (kind, m, more) { return Object.assign({ kind: kind, at: at(m) }, kind === 'you' ? {} : of, more || {}); };
+  return [
+    entry('took-over', 360, { text: 'Session 14 took over' }),
+    entry('post', 355, { text: 'This week’s sweep: six obligations open, two due within two days. I’ve started a helper on each of those two; the other four have a schedule or a helper on them already. Nothing needs you yet.', about: ['claude:claude:search-filters', 'codex:codex:api-pagination'] }),
+    entry('turn', 300, { from: at(301), cause: 'Vulnerability scan', text: 'GHSA-8m2c: not in any lockfile we use.' }),
+    entry('turn', 260, { from: at(261), cause: 'Your helper “Check branch protection on every repo”', text: 'It reported 9 of 11 repos done, and it’s still at work.' }),
+    entry('turn', 215, { from: at(216), cause: 'A message from another session', text: 'Noted: the lodash patch waits on its CI image.' }),
+    entry('you', 182, { text: 'Is anything due this month that nothing will start?' }),
+    entry('reply', 181, { from: at(182), heard: at(182), text: 'One: the session-signing key rotation is due 12-27 and nothing starts it. I’ve added it to the weekday sweep, so a helper starts on it a week ahead, on 12-20. Everything else due this month has a helper or a schedule on it.' }),
+    entry('turn', 120, { from: at(122), cause: 'Weekday sweep', failed: true, text: 'gh: API rate limit exceeded for the installation.' }),
+    entry('turn', 60, { from: at(61), cause: 'Your helper “Rotate the staging API keys”', posts: 1 }),
+    entry('post', 61, { text: 'The staging API keys are rotated: the new keys are in the vault, the old ones are revoked, and staging deploys pass with them. Its PR waits on your review.', about: ['https://github.com/northwind/api/pull/61'] }),
+    entry('you', 1, { text: 'What’s left before Friday?' }),
+  ].sort(function (a, b) { return a.at - b.at; });
+}
+
 // A bot's notes (`read_markdown` of its notes.md), as `window.__BOTS__` has them.
 var BOT_NOTES = '## Open\n- Staging API keys: rotate by Friday (a helper is on it)\n- Image library advisory GHSA-4x9q: fix released upstream\n\n## Done this week\n- Monthly alert counts posted';
 
@@ -1123,6 +1149,13 @@ window.__TAURI_INTERNALS__ = {
       }));
     }
     // A new bot is given an id as the engine gives one (bots/mod.rs `save_in`).
+    // A bot's conversation, as `window.__BOTS__` has Security obligations' (`botSaid`).
+    if (cmd === 'bot_conversation') {
+      var said = (args || {}).bot === 'b-sec' && window.__BOT_SAID__ ? window.__BOT_SAID__ : [];
+      var end = (args || {}).before == null ? said.length : Math.min((args || {}).before, said.length);
+      var first = Math.max(0, end - ((args || {}).limit || 120));
+      return Promise.resolve({ entries: said.slice(first, end), start: first });
+    }
     if (cmd === 'bot_op') { var b = ((args || {}).op || {}).bot; var botDone = b ? Object.assign({}, b, { id: b.id || 'b-new', updatedAt: Date.now() }) : null; return new Promise(function (done) { setTimeout(function () { done(botDone); }, window.__BOT_OP_DELAY__ || 0); }); }
     // What a new bot that keeps watch is made as (orchestrate.rs `bot`).
     if (cmd === 'bot_template') {

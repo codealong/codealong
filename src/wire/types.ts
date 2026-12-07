@@ -1369,6 +1369,64 @@ may: BotMay, createdAt: number, updatedAt: number,
  */
 createdBy?: string | null, };
 
+export type BotConversation = { 
+/**
+ * Oldest first.
+ */
+entries: Array<BotEntry>, 
+/**
+ * Where they start among all of its entries: the page before is asked for from there, and
+ * there's none before 0.
+ */
+start: number, };
+
+export type BotEntry = { kind: BotEntryKind, 
+/**
+ * When (ms): when it was sent or said, or when the turn it closes ended.
+ */
+at: number, text?: string, 
+/**
+ * The session it's of; none for what you wrote before a session was there to take it.
+ */
+session?: string, 
+/**
+ * That session's number among the bot's, the first being 1.
+ */
+n?: number, 
+/**
+ * When the turn it closes began (`Reply`, `Turn`): where a window shows it in the session.
+ */
+from?: number | null, 
+/**
+ * How far its session's record was read for the turn it closes: the next look reads on from
+ * there.
+ */
+to?: number | null, 
+/**
+ * When the last of what you wrote that a reply answers was sent: what you wrote after is
+ * still to be answered.
+ */
+heard?: number | null, 
+/**
+ * What woke it, for a turn you didn't start: a schedule's run, a helper's news, another
+ * session's message, in a few words.
+ */
+cause?: string, 
+/**
+ * What a post is about: sessions, todos, PRs and schedules, by key, id or link.
+ */
+about?: Array<string>, 
+/**
+ * The turn it closes ended in an error: shown, never folded away.
+ */
+failed?: boolean, 
+/**
+ * How many posts the turn it closes made.
+ */
+posts?: number, };
+
+export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over";
+
 export type BotItem = { 
 /**
  * Its session, as the next message would find it (`runner::target`): none before its first,
@@ -1442,7 +1500,16 @@ problem?: string,
 /**
  * Its notes file, and when it was last written.
  */
-notes: string, notesAt?: number, id: string, 
+notes: string, notesAt?: number, 
+/**
+ * Its one-line status, as its session last set it (`codealong bot status`).
+ */
+status?: BotStatusLine, 
+/**
+ * When its conversation was last added to (voice.rs), which a window showing it reads again
+ * on: the server watches it (engine/watch.rs), whoever writes it.
+ */
+said?: number, id: string, 
 /**
  * What it's named by in a command or a message: `security`, written `bot:security`.
  */
@@ -1524,7 +1591,13 @@ export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, 
  */
 shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, };
 
-export type BotOpResult = Bot | { removed: string, } | ScheduleFired | Entry | StatusLine;
+export type BotOpResult = Bot | { removed: string, } | ScheduleFired | BotEntry | BotStatusLine;
+
+export type BotStatusLine = { line: string, at: number, 
+/**
+ * The session that wrote it.
+ */
+session: string, };
 
 export type BrowserCfg = { 
 /**
@@ -2282,51 +2355,6 @@ account: string,
  * own (`emblems::DRAWN_STYLE`).
  */
 prompt: string, };
-
-export type Entry = { kind: Kind, 
-/**
- * When (ms): when it was sent or said, or when the turn it closes ended.
- */
-at: number, text?: string, 
-/**
- * The session it's of; none for what you wrote before a session was there to take it.
- */
-session?: string, 
-/**
- * That session's number among the bot's, the first being 1.
- */
-n?: number, 
-/**
- * When the turn it closes began (`Reply`, `Turn`): where a window shows it in the session.
- */
-from?: number | null, 
-/**
- * How far its session's record was read for the turn it closes: the next look reads on from
- * there.
- */
-to?: number | null, 
-/**
- * When the last of what you wrote that a reply answers was sent: what you wrote after is
- * still to be answered.
- */
-heard?: number | null, 
-/**
- * What woke it, for a turn you didn't start: a schedule's run, a helper's news, another
- * session's message, in a few words.
- */
-cause?: string, 
-/**
- * What a post is about: sessions, todos, PRs and schedules, by key, id or link.
- */
-about?: Array<string>, 
-/**
- * The turn it closes ended in an error: shown, never folded away.
- */
-failed?: boolean, 
-/**
- * How many posts the turn it closes made.
- */
-posts?: number, };
 
 export type ExperimentCost = { totalApi: number, workerApi: number, reviewerApi: number, inputTokens: number, outputTokens: number, cacheReadTokens: number, unpricedCalls: number, };
 
@@ -3103,8 +3131,6 @@ series?: string,
 unplanned?: boolean, };
 
 export type KeyAction = "press" | "repeat" | "release";
-
-export type Kind = "you" | "reply" | "post" | "turn" | "took-over";
 
 export type Label = { id: string, name: string, 
 /**
@@ -6797,12 +6823,6 @@ pid: number | null,
 choices: Array<Choice>, };
 
 export type Status = "needs" | "error" | "working" | "unread" | "idle" | "stopped";
-
-export type StatusLine = { line: string, at: number, 
-/**
- * The session that wrote it.
- */
-session: string, };
 
 export type Stream = { key: string, 
 /**

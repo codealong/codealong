@@ -1,0 +1,175 @@
+/* A bot's conversation (BotConversation.tsx), in its panel in place of its session's record: its
+   status line under its name, what it said with who and when over it, quiet turns folded into a
+   line, where another session took over, its work going on, and the bar over its record. */
+
+/* Its status line, under its name in the header. */
+.ca-botconv-status {
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ca-botconv-earlier {
+  align-self: center;
+  font: var(--type-caption);
+}
+.ca-botconv-failed {
+  margin: 0;
+  color: var(--alert);
+  font: var(--type-caption);
+}
+
+/* What it said: who and when over its words, what it's about under them, and the way to its turn. */
+.ca-botconv-said {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: 6px;
+}
+.ca-botconv-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-botconv-who > b {
+  color: var(--ink);
+  font: var(--type-meta-strong);
+}
+.ca-botconv-cause {
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--neutral-tint);
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-botconv-error {
+  margin: 0;
+  color: var(--alert);
+  font: var(--type-caption-strong);
+}
+.ca-botconv-said.is-failed {
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--alert);
+}
+.ca-botconv-about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  font: var(--type-meta);
+}
+.ca-botconv-about p {
+  margin: 0;
+}
+.ca-botconv-foot {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--ink-3);
+  font: var(--type-meta);
+}
+.ca-botconv-foot .ca-linkbtn,
+.ca-botconv-quiet-list .ca-linkbtn,
+.ca-botconv-atwork .ca-linkbtn {
+  font: var(--type-meta);
+  white-space: nowrap;
+}
+
+/* Turns that said nothing to you: one line, open to a line each. */
+.ca-botconv-quiet {
+  display: grid;
+  gap: var(--space-1);
+}
+.ca-botconv-quiet-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font: var(--type-meta);
+  text-align: left;
+  cursor: pointer;
+}
+.ca-botconv-quiet-head:hover {
+  color: var(--ink-2);
+}
+.ca-botconv-quiet-count {
+  flex: none;
+  color: var(--ink-2);
+}
+.ca-botconv-quiet-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-botconv-quiet-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 0 18px;
+  list-style: none;
+}
+.ca-botconv-quiet-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: baseline;
+  font: var(--type-meta);
+  color: var(--ink-2);
+}
+.ca-botconv-quiet-note b {
+  font: var(--type-meta-strong);
+  color: var(--ink);
+}
+
+/* Where another of its sessions took over: a line across. */
+.ca-botconv-took {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-3);
+  font: var(--type-caption);
+}
+.ca-botconv-took::before,
+.ca-botconv-took::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+
+/* Its session at work on what you didn't write, with the way to watch it there. */
+.ca-botconv-atwork {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+
+/* Over its session's record: the way back, which session it is, and its earlier ones. */
+.ca-botconv-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-sunken);
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-botconv-bar-which {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -15,7 +15,7 @@ import { moveSubmenuLabel, moveTargetsFor, type MoveFollow, type MoveTarget } fr
 import { archiveAhead, asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead } from './ahead';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { shortOf } from './devices';
-import { count } from './format';
+import { agoPhrase, count } from './format';
 import { folderMenu, opensInEditor, terminalTarget } from './editors';
 import { EDITS, HARNESS_WORD, MOVES_FOLDERS, renames } from './harness';
 import { chromeLabel, openLabel } from './open';
@@ -24,7 +24,8 @@ import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './sn
 import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
 import { accountOf, startAccountsNow } from './startAccounts';
-import type { AccountInfo, Label, Lane, PrItem, Session, StartAccount, StartPlace, Started } from './types';
+import type { AccountInfo, Label, Lane, PrItem, SchedulePastSession, Session, StartAccount, StartPlace, Started } from './types';
+import { botViewOf, showBotConversation, showBotSession } from './botConversation';
 export { chordKeys, chordSigns } from './platform';
 import type { MergeForm } from './merge';
 import { prReady } from './prStatus';
@@ -69,6 +70,10 @@ export interface SessionCan {
   editBot?: (id: string) => void;
   /** Asks whether to delete it (botDialog.ts `openBotDelete`). */
   deleteBot?: (id: string) => void;
+  /** The earlier sessions of the bot whose session it is that the window can show, and what shows
+   *  one, where the window shows a bot's conversation in its session's panel (the main window):
+   *  its menu has Show the session there, and Earlier sessions. */
+  botSessions?: (id: string) => { past: SchedulePastSession[]; show: (key: string) => void } | undefined;
   /** The terminal app's name, for Open in Ghostty where the worktree doesn't name the target. */
   terminal: string;
   /** Starts the menu with the session's name and worktree, where what was clicked doesn't say
@@ -154,7 +159,7 @@ export interface SessionCan {
  *  conversation there links, is its part and `waitingNamed`. */
 export const SESSION_CAN = {
   /** The main window's lists and panels (mainCan.ts). */
-  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'labels', 'editBot', 'deleteBot'],
+  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'labels', 'editBot', 'deleteBot', 'botSessions'],
   /** A row of the quick panel (ui/Quick.tsx). */
   quick: ['doneHelpers', 'report', 'open', 'terminal', 'reveal', 'reply', 'rename', 'labels', 'worktrees', 'editors', 'desktop'],
   /** A pill on the floating bar (ui/Bar.tsx). */
@@ -299,6 +304,10 @@ export interface SessionActions {
    *  the bot, for its session now (`SessionCan.deleteBot`). */
   editBot?: MenuAction;
   deleteBot?: MenuAction;
+  /** For a bot's session now, whose panel shows its bot's conversation: its record instead, or
+   *  the conversation again, and its earlier sessions (`SessionCan.botSessions`). */
+  showSession?: MenuAction;
+  earlierSessions?: MenuGroup;
   /** Where it lives: missing for one on another device, which opens on its own Mac. */
   open?: MenuAction;
   /** A session on this Mac that isn't running: each place its account's sessions go on in, on
@@ -705,9 +714,21 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     look: orchestrating.look,
     fresh: orchestrating.fresh ?? botFresh,
     turnOff: keptByOrchestrator(s) ? undefined : orchestrating.turnOff,
+    ...botViews(lane, s, can),
     editBot: s.bot && !s.visitor && !lane.device && can.editBot ? { label: 'Edit bot…', run: () => can.editBot?.(s.bot!.id) } : undefined,
     deleteBot: s.bot?.current && !s.visitor && !lane.device && can.deleteBot ? { label: 'Delete bot…', run: () => can.deleteBot?.(s.bot!.id) } : undefined,
   };
+}
+
+/** Show the session (or the conversation again) and Earlier sessions, for a bot's session now,
+ *  whose panel shows its bot's conversation (botConversation.ts). */
+function botViews(lane: Lane, s: Session, can: SessionCan): { showSession?: MenuAction; earlierSessions?: MenuGroup } {
+  const sessions = s.bot?.current && !s.visitor && !lane.device ? can.botSessions?.(s.bot.id) : undefined;
+  if (!sessions) return {};
+  const showSession = botViewOf(s.key).session ? { label: 'Show the conversation', run: () => showBotConversation(s.key) } : { label: 'Show the session', run: () => showBotSession(s.key) };
+  const now = Date.now();
+  const past = sessions.past.slice(0, 12).map((p) => ({ label: `Session ${p.n} · ended ${agoPhrase(p.to, now)}`, run: () => sessions.show(p.key) }));
+  return { showSession, earlierSessions: past.length > 0 ? { label: 'Earlier sessions', items: past } : undefined };
 }
 
 /** What a button that runs Mark as done on `s` is called: Turn off for a session an orchestrator
@@ -839,7 +860,7 @@ const SESSION_MENU = [
   // An orchestrator's own (orchestrators.ts), and a bot's: first, since they're what its session is
   // for. For a session an orchestrator keeps going itself, Turn off is in Mark as done's place,
   // with its key.
-  ['look', 'fresh', 'turnOff', 'editBot', 'deleteBot'],
+  ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
   ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'close', 'done', 'mergeDone', 'archive'],

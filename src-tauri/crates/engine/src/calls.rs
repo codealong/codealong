@@ -1253,6 +1253,12 @@ calls! {
         crate::bots::apply_op(op, None, Some(&board), &cfg, util::now_ms()).map_err(words)
     }
 
+    /// A page of a bot's conversation (bots/voice.rs): its last `limit` entries, or those before
+    /// the `before`th.
+    fn bot_conversation(c, bot: String, before: Option<u32>, limit: u32) -> Result<crate::bots::voice::Conversation, String> {
+        Ok(crate::bots::voice::page_in(&config::support_dir(), &bot, before, limit.clamp(1, 1_000)))
+    }
+
     /// A change to a todo or to the labels. Returns the time of the first board that shows it.
     fn todo_op(c, op: todos::TodoOp) -> Result<i64, String> {
         c.engine.todo(op)

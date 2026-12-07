@@ -6441,11 +6441,12 @@ what a bot is. A bot's settings have Its work beside them: the schedules that wa
 schedules (Resume its schedules once paused, saved with the rest), the dashboards it keeps (a click
 shows one in Dashboards, *Dashboards*; `bot show` lists them too), the start of its notes
 (Open, Show in Finder), its sessions with why each earlier one was taken over from, and what came of
-what was sent to it lately. A bot's session's panel is a session's, its conversation, with a chip
-first among its header's chips that says whose it is (`bot:<slug>`; its tooltip says which of the
-bot's sessions it is, and for an orchestrator's what it keeps watch over), which opens the bot's
-settings. A bot with no session opens as its session would: its face, its name, where it works and its chip
-(which opens its settings) over an empty conversation that says what wakes it next, under a strip
+what was sent to it lately. A bot's session's panel is a session's, with the bot's status under its
+name and a chip first among its header's chips that says whose it is (`bot:<slug>`; its tooltip says
+which of the bot's sessions it is, and for an orchestrator's what it keeps watch over), which opens
+the bot's settings; in the main window, the bot's conversation (below) is in place of the session's
+record. A bot with no session opens as its session would: its face, its name, where it works and its chip
+(which opens its settings) over its conversation, or until there is one, an empty one that says what wakes it next, under a strip
 with Wake now, Pause its schedules and Edit, over its box, which starts its session with what you
 write. The box has what a session's has: where its sessions run (out of sight, or where its account
 starts sessions, a routing group's members, or on Auto the members of the group `[routing] auto`
@@ -6479,6 +6480,17 @@ that said nothing to you, and Your turn after a reply, something it said, or a t
 helper of a bot's waiting on you isn't news to the bot: you see the helper in Needs you, as before.
 `codealong bot status "<line>"` keeps its one-line status beside its conversation;
 `codealong --snapshot --bot-conversation <bot>` prints both.
+
+The panel of a bot's session now shows its conversation: what you wrote at the right, what it said
+to you whole under its name (a post's sessions, todos and PRs as links under it), the turns in a row
+that said nothing to you folded into a line (what woke the first, how many more; a click opens a line
+each), a turn that failed in full, and a line across where another session took over. While its
+session works on what you wrote, its reply shows as it's written, under its working line; while it
+works on anything else, a line says so, with Watch it in the session. Each reply and quiet turn has
+In the session, which shows the session's record in the conversation's place, found at that turn's
+words (the find bar opens on them), under a bar with Back to the conversation and its earlier
+sessions; a turn of an earlier session shows that session. The session's … menu has Show the session
+(Show the conversation while the record shows) and Earlier sessions.
 
 May wake sessions (`--may-wake`, off for a new bot, and only with May message sessions on) lets a
 bot's messages go as yours would: a

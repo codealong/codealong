@@ -291,3 +291,24 @@ fn a_turn_a_copy_ended_is_read_back_into_its_original_and_answers_what_you_wrote
     assert_eq!(replies.len(), 1, "{log:?}");
     assert_eq!((replies[0].kind, replies[0].text.as_str(), replies[0].heard, replies[0].session.as_str()), (Kind::Reply, answer, Some(you.at), key));
 }
+
+/// A window reads a bot's conversation a page at a time from its end, each entry keeping its
+/// place; and it's told when the conversation or the status changes, not what else the bot keeps.
+#[test]
+fn a_bots_conversation_is_read_a_page_at_a_time_and_watched_for_what_it_says() {
+    let support = crate::fixtures::scratch("voice-pages");
+    let said = |n: i64| Entry { kind: Kind::Post, at: n, text: format!("Post {n}"), ..Entry::default() };
+    append_in(&support, "b", &(1..=5).map(said).collect::<Vec<_>>()).unwrap();
+    let last = page_in(&support, "b", None, 2);
+    assert_eq!((last.entries.iter().map(|e| e.at).collect::<Vec<_>>(), last.start), (vec![4, 5], 3));
+    let before = page_in(&support, "b", Some(last.start), 2);
+    assert_eq!((before.entries.iter().map(|e| e.at).collect::<Vec<_>>(), before.start), (vec![2, 3], 1));
+    assert_eq!(page_in(&support, "b", Some(1), 2).entries.len(), 1, "the first");
+    assert_eq!(page_in(&support, "none", None, 2), Conversation::default());
+
+    assert!(is_said(&support, &path_in(&support, "b")));
+    assert!(is_said(&support, &status_path_in(&support, "b")));
+    assert!(!is_said(&support, &super::super::folder_in(&support, "b").join("notes.md")), "what else it keeps");
+    assert!(!is_said(&support, &super::super::folder_in(&support, "b").join("sub").join(LOG)), "only its own folder's");
+    assert!(!is_said(&support, &support.join(LOG)));
+}

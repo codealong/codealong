@@ -50,6 +50,7 @@ import { FileTerminalSession } from './fileActions';
 import { besideOf, homeTerminalOf, idleRunnerOf, setDrawer, useSessionView } from '../terminals';
 import { useSideAnswering } from '../side';
 import { SessionTerminal, SessionViewSwitch, showView } from './terminal/SessionTerminal';
+import { useBotPanel } from './BotConversation';
 import { cardZoom, scaleOf } from '../zoom';
 import { EditDialog, RewindDialog } from './EditFrom';
 import { MoveDialog } from './MoveAccount';
@@ -566,6 +567,9 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const home = variant === 'panel' && folder !== null ? homeTerminalOf(terminals) : null;
   const view = useSessionView(key);
   const inTerminal = !!home && view === 'terminal';
+  // A bot's session now shows its bot's conversation (BotConversation.tsx), and its record when
+  // asked for, from its menu or a turn's In the session, under a bar that goes back.
+  const botPart = useBotPanel(s, variant === 'panel' && s.bot?.current ? header.bot : undefined, now);
   const toBox = () => document.querySelector<HTMLTextAreaElement>(`[data-shows-session="${CSS.escape(key)}"] .ca-composer-field textarea`)?.focus();
   // Kept in a window of its own (kept.rs), the panel stays as it was, and its pop-out button shows
   // that its window is open and brings it forward on a click.
@@ -588,7 +592,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               }}
             />
           )}
-          {!inTerminal && <SessionThread
+          {!inTerminal && botPart.shown}
+          {!inTerminal && botPart.record && <SessionThread
             key={s.key}
             session={s}
             now={now}
@@ -598,7 +603,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             answeredBelow={replies}
             run={run}
             onMenu={onThreadMenu}
-            find={find}
+            find={botPart.find ?? find}
             tips={variant === 'panel'}
             onEdit={edit && ((prompt) => setEditing({ key, prompt }))}
             onRewind={edit && ((answered, questions) => setRewinding({ key, answered, questions }))}

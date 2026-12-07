@@ -1,0 +1,67 @@
+// Checks a bot's conversation (BotConversation.tsx, botConversation.ts) in its session's panel:
+// it shows in place of the session's record, with the bot's status under its name; what its
+// session said to you shows whole, with what a post is about as links; turns that said nothing to
+// you fold into a line that opens to a line each; a turn that failed shows; your last question is
+// answered as it's written; a reply's In the session shows the session's record under a bar,
+// finding the reply's words there, and the bar goes back; and a bot with no session and nothing
+// said still says what starts one.
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-conversation-check.js
+(function () {
+  window.__BOTS__ = { started: true };
+  localStorage.setItem('codealong.project', 'All projects');
+  var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
+  var rowOf = function (end) { return q('.ca-orchestrators [id$="::' + end + '"]'); };
+  say('bot conversation check: waiting for Sessions');
+  until(function () { return rowOf('claude:claude:api-openapi'); }, 20000, 'the bot’s session’s row')
+    .then(function (row) {
+      window.__stream = { key: window.__BOT_KEY__, text: 'Two things, and neither needs you yet.' };
+      press(row);
+      return until(function () { return q('.ca-botconv .ca-botconv-said'); }, 5000, 'its conversation');
+    })
+    .then(function () {
+      var panel = q('.ca-sessinsp');
+      var log = q('.ca-botconv', panel);
+      check('its conversation shows in place of its session’s record', !!log && !q('.ca-thread:not(.ca-botconv)', panel));
+      check('its status is under its name', /2 at work · 1 asks you/.test((q('.ca-sessinsp-head .ca-botconv-status', panel) || {}).textContent || ''));
+      check('where another session took over is a line across', /Session 14 took over/.test((q('.ca-botconv-took', log) || {}).textContent || ''));
+      var saids = all('.ca-botconv-said', log).map(function (s) { return s.textContent; });
+      check('what it said to you shows whole', saids.some(function (t) { return /This week’s sweep/.test(t); }) && saids.some(function (t) { return /One: the session-signing key rotation/.test(t); }), saids.join(' | ').slice(0, 300));
+      check('what a post is about shows as links to them', all('.ca-botconv-about .ca-sesslink', log).length >= 2, (q('.ca-botconv-about', log) || {}).innerHTML);
+      check('a turn that failed shows, saying so', !!q('.ca-botconv-said.is-failed', log) && /ended in an error/.test(q('.ca-botconv-said.is-failed', log).textContent));
+      var quiet = all('.ca-botconv-quiet', log);
+      check('turns that said nothing fold into a line each run of them', quiet.length === 2 && /3 quiet turns/.test(quiet[0].textContent) && /1 quiet turn(?!s)/.test(quiet[1].textContent), quiet.map(function (x) { return x.textContent; }).join(' | '));
+      check('folded, none shows its words', !/not in any lockfile/.test(log.textContent));
+      check('your messages show as yours', all('.ca-thread-said.is-you', log).some(function (y) { return /What’s left before Friday/.test(y.textContent); }));
+      check('your last question is answered as it’s written', /Two things, and neither needs you yet/.test((q('.ca-botconv-said.is-writing', log) || {}).textContent || ''));
+      q('.ca-botconv-quiet-head', quiet[0]).click();
+      return until(function () { return all('.ca-botconv-quiet-list li', log).length === 3; }, 3000, 'the quiet turns opened');
+    })
+    .then(function () {
+      var log = q('.ca-botconv');
+      check('opened, each says what woke it and its last words', /Vulnerability scan: GHSA-8m2c: not in any lockfile/.test(log.textContent));
+      var show = all('.ca-botconv-foot .ca-linkbtn', log).filter(function (b) { return /In the session/.test(b.textContent); })[0];
+      check('a reply has the way to its turn in the session', !!show);
+      show.click();
+      return until(function () { return q('.ca-botconv-bar'); }, 3000, 'the session’s record under its bar');
+    })
+    .then(function (bar) {
+      var panel = q('.ca-sessinsp');
+      check('the session’s record shows, the conversation gone', !q('.ca-botconv', panel) && !!q('.ca-thread', panel));
+      check('the bar says which session it is', /Session 14 · began/.test(bar.textContent), bar.textContent);
+      var field = q('.ca-findbar input');
+      check('the reply’s words are found in it', !!field && /One: the session-signing key/.test(field.value), field && field.value);
+      all('button', bar).filter(function (b) { return /Back to the conversation/.test(b.textContent); })[0].click();
+      return until(function () { return q('.ca-botconv'); }, 3000, 'the conversation again');
+    })
+    .then(function () {
+      check('the bar goes back to the conversation', !q('.ca-botconv-bar'));
+      press(rowOf('bot:b-rel'));
+      return until(function () { return q('.ca-botinsp'); }, 5000, 'the bot with no session’s panel');
+    })
+    .then(function (panel) {
+      check('a bot with nothing said still says what starts its session', !!q('.ca-botinsp-empty', panel) && !q('.ca-botconv', panel));
+      check('and its conversation isn’t asked for while there’s none', sent('bot_conversation').every(function (a) { return a.bot === 'b-sec'; }), JSON.stringify(sent('bot_conversation')));
+      done();
+    })
+    .catch(stopped);
+})();

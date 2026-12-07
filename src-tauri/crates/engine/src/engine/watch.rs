@@ -268,6 +268,11 @@ impl Engine {
                 self.mark_dirty("schedules file");
                 continue;
             }
+            // A bot's conversation or status, which its row and panel show (`bots::Item`).
+            if crate::bots::voice::is_said(&config::support_dir(), &p) {
+                self.mark_dirty("a bot's conversation");
+                continue;
+            }
             if p == previews_path {
                 self.load_previews();
                 self.mark_dirty("previews file");
@@ -367,6 +372,10 @@ impl Engine {
         self.missing_homes = self.cfg.accounts.iter().map(|a| a.home_path()).filter(|h| !h.exists()).collect();
         let _ = std::fs::create_dir_all(config::support_dir());
         paths.push((config::support_dir(), RecursiveMode::NonRecursive));
+        // The bots' folders, for what they say (`bots::voice::is_said`).
+        let bots = crate::bots::folders_in(&config::support_dir());
+        let _ = std::fs::create_dir_all(&bots);
+        paths.push((bots, RecursiveMode::Recursive));
         for r in &self.readers {
             for a in harness::accounts_of(&self.cfg, r.harness()) {
                 paths.extend(r.watch(&a).into_iter().map(|(p, deep)| (p, if deep { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive })));
