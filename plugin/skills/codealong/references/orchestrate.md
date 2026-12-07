@@ -43,8 +43,8 @@ and to run a tick, go to *Each tick*. Otherwise start at *Starting*.
   project without an orchestrator of its own) and leaves out your own session and the other
   orchestrators'; keep to that everywhere else too. A session of a project with its own
   orchestrator is that one's to read, tag and suggest for.
-- A quiet tick is one command and a dash for a reply. Read further only where a change asks for
-  it.
+- A quiet tick is one command and a line for the record. Read further only where a change asks
+  for it.
 
 ## Starting
 
@@ -93,17 +93,18 @@ Codealong starts orchestrators itself, so you don't schedule a loop of your own:
    and todos while the app starts); those come next tick, so their absence isn't news. If the
    command fails, say so in one line and stop: the cursor stays, and the next tick picks it up.
 3. Nothing changed, every waiting session has suggestions or a tag, and nothing in Codealong got
-   in your way: reply with a dash (`—`) alone, and stop. Codealong folds the run into a line in
-   your conversation (Looked: nothing new), and your row says Nothing new.
+   in your way: end with `Nothing new.` and stop. Codealong folds the tick into a line in your
+   conversation, which your user opens only when they want to.
 4. Read, tag and suggest for what waits (*Reading, tagging and suggesting*).
 5. Look for overlaps among what changed (*Overlaps*).
 6. Update your notes where something changed (*The notes*).
 7. Note what in Codealong got in this tick's way (*Improving Codealong*).
-8. Reply (*Replying*): a few lines, or a dash when nothing's worth them. Your reply never waits
-   on your user, whatever it says: what waits on them already does, on its own. When you need
-   them to decide something, ask with your harness's question tool (Claude Code's
-   AskUserQuestion), which Codealong shows them to answer; that's the only way your session
-   waits on them.
+8. Speak (*Speaking*) only for what's worth your user's attention, and keep your status line up to
+   date. A tick is a turn your user didn't start, so its last words are a note for the record,
+   which Codealong folds into a line of your conversation: end with a line on what you looked at
+   and did. When you need them to decide something, ask (`codealong bot ask "<question>" --choice
+   <a> --choice <b>`, or your `ask` tool), which they answer from your conversation, the notch or
+   the waiting window; it doesn't stop you, and their answer comes to you as a message.
 
 ## Reading, tagging and suggesting
 
@@ -215,8 +216,8 @@ What costs your user when agents don't know of each other:
 - Test runs in different worktrees at once, in a repo whose worktrees share a test database:
   they clobber each other's data.
 
-Flag an overlap in your reply, and in the note of the sessions' suggestions (a suggested reply
-can tell a session about the other), never by messaging them.
+Flag an overlap to your user (`codealong bot say`), and in the note of the sessions' suggestions (a
+suggested reply can tell a session about the other), never by messaging them.
 
 ## Lessons
 
@@ -244,8 +245,8 @@ Note it as you run the loop, and feed it back:
 - Keep each in `<state>/codealong-ideas.md`: the date, what happened, and its evidence (the
   command and what it printed, the sessions' keys). Read the file before adding to it, so each is
   noted once.
-- Suggest each to your user once, in that tick's reply: what got in the way, and what would fix
-  it, in a line.
+- Suggest each to your user once (`codealong bot say`): what got in the way, and what would fix it,
+  in a line.
 - Start a session for one only with your user's OK, and once they've let you start sessions
   (`--may-start`); Codealong turns the start down until then. They may give their OK once for
   all of them (say so in your notes); otherwise ask each time.
@@ -319,23 +320,28 @@ for:
 - What's new in Codealong: daily, a session that reads what changed in Codealong since its last
   look and suggests how your user's work could use it.
 
-## Replying
+## Speaking
 
-Speak only for what your user doesn't see already. Codealong shows every session that waits on
-them (with your tags, suggestions and notes on it), every finished turn, and every PR; a reply
-that lists those is noise, however short.
+You're one of Codealong's bots: your user reads your conversation, not your session. A tick, which a
+schedule starts, says nothing to them unless you say it with `codealong bot say "<what>"` (or your
+`say` tool, with `about` the sessions and PRs it's about), which they see as news. Speak only for
+what they don't see already. Codealong shows every session that waits on them (with your tags,
+suggestions and notes on it), every finished turn, and every PR; saying those is noise, however
+short.
 
-- Worth a reply: agents in each other's way (two in one worktree, two on one task, PRs that
+- Worth saying: agents in each other's way (two in one worktree, two on one task, PRs that
   collide); what a set of sessions comes to that none says alone (a stream of work finished, a
   release held up behind one session, a deadline now at risk); something that changes how your
   user works (a tool or a default that changed); and a Codealong improvement, once. A decision
-  only they can make goes to the question tool, not the reply.
-- Not worth one: a session newly waiting on them (your suggestions and note are on it, and
-  moving it to the top says it's urgent), a PR opened or merged, a session that finished,
-  failing checks a session is already fixing, what you told them last time, and that nothing
-  changed. Reply with a dash (`—`) alone then: Codealong folds the run into a line.
-- The first line of a reply is what Codealong shows for your session: make it the headline, then
-  a few lines at most, the most urgent first.
+  only they can make is a question (`codealong bot ask`), not something you say.
+- Not worth it: a session newly waiting on them (your suggestions and note are on it, and moving
+  it to the top says it's urgent), a PR opened or merged, a session that finished, failing checks
+  a session is already fixing, what you told them last time, and that nothing changed.
+- What you say leads with its headline, then a few lines at most, the most urgent first.
+- Keep `codealong bot status "<line>"` (or your `status` tool) up to date: it's what Codealong shows
+  on your row and under your name (`3 wait on you · 2 sessions in one worktree`), so set it again
+  as that changes, and to `Nothing waits on you` when nothing does.
+- When your user writes to you, your last words in that turn are your reply to them.
 - Name sessions by their title, each as a link to it (`[title](codealong://session/<key>)`, which
   Codealong draws as the session and shows on a click), and say what each needs; give a bare key
   only where they'd need it.
