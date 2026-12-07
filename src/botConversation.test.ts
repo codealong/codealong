@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aboutText, botRows, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, unanswered } from './botConversation';
+import { aboutText, answersYou, botRows, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
 import type { BotEntry } from './types';
 
 const entry = (kind: BotEntry['kind'], at: number, more: Partial<BotEntry> = {}): BotEntry => ({ kind, at, ...more });
@@ -46,6 +46,7 @@ describe('a bot’s conversation', () => {
   it('finds a turn in its session by the start of its last words, as they read once drawn', () => {
     expect(landingWords('**One:** the [signing key](https://x) is due 12-27 and nothing starts it.\n\nMore.')).toBe('One: the signing key is due 12-27 and');
     expect(landingWords('\n- `npm test` passes')).toBe('npm test passes');
+    expect(landingWords('Fixed `parse_config` in PR #625.')).toBe('Fixed parse_config in PR #625.');
     expect(landingWords('  ')).toBeNull();
     expect(landingWords(null)).toBeNull();
   });
@@ -62,5 +63,55 @@ describe('a bot’s conversation', () => {
     expect(botViewOf('claude:c:k')).toEqual({ session: true, find: null });
     showBotConversation('claude:c:k');
     expect(botViewOf('claude:c:k')).toEqual({ session: false });
+  });
+
+  it('answers what you wrote only with a turn that took it, not one that was going on when you wrote', () => {
+    const asked = [entry('reply', 1_000, { text: 'A', heard: 900 }), entry('you', 10_000, { text: 'What’s left?' })];
+    expect(answersYou(asked, { status: 'working', lastPromptAt: 10_400 })).toBe(true);
+    // Noted as it's sent, a moment before its prompt shows.
+    expect(answersYou(asked, { status: 'working', lastPromptAt: 9_000 })).toBe(true);
+    // A schedule's turn that began before you wrote: what you wrote waits for it to end.
+    expect(answersYou(asked, { status: 'working', lastPromptAt: 5_000 })).toBe(false);
+    expect(answersYou(asked, { status: 'idle', lastPromptAt: 10_400 })).toBe(false);
+    expect(answersYou(asked.slice(0, 1), { status: 'working', lastPromptAt: 10_400 })).toBe(false);
+    // Two waiting, the first taken: the turn answers it, the second waiting.
+    expect(answersYou([...asked, entry('you', 20_000, { text: 'And?' })], { status: 'working', lastPromptAt: 10_400 })).toBe(true);
+  });
+
+  it('reads back page by page to its first entry, however long it is, and keeps what it read as it’s added to', () => {
+    const log = Array.from({ length: 1_250 }, (_, i) => entry('post', i, { text: `Post ${i}` }));
+    const page = (before: number | null, limit: number) => {
+      const end = before ?? log.length;
+      const start = Math.max(0, end - limit);
+      return { entries: log.slice(start, end), start };
+    };
+    let shown: BotShown = withTail(null, 'b', page(null, 120));
+    expect(shown.start).toBe(1_130);
+    while (shown.start > 0) shown = withEarlier(shown, page(shown.start, 120));
+    expect(shown.entries.length).toBe(1_250);
+    expect(shown.entries[0].at).toBe(0);
+    expect(shown.entries.map((e) => e.at)).toEqual(log.map((e) => e.at));
+    // More added: its last page again, what was read before it kept.
+    log.push(entry('post', 1_250), entry('post', 1_251));
+    shown = withTail(shown, 'b', page(null, 120));
+    expect(shown.start).toBe(0);
+    expect(shown.entries.length).toBe(1_252);
+    expect(shown.entries[1_251].at).toBe(1_251);
+    // A page that doesn't end where what's read starts isn't put ahead of it.
+    expect(withEarlier(shown, page(10, 5))).toBe(shown);
+    // Another bot's, or a tail past what was read, is read alone.
+    expect(withTail(shown, 'other', page(null, 120)).start).toBe(1_132);
+    expect(withTail({ bot: 'b', start: 0, entries: log.slice(0, 10) }, 'b', page(null, 120)).start).toBe(1_132);
+  });
+
+  it('opens a bot’s session’s record on what a search found it by, once', () => {
+    showBotSessionFind('claude:c:found', { words: 'rate limit', n: 5 });
+    const shown = botViewOf('claude:c:found');
+    expect(shown.session && shown.find).toEqual({ words: 'rate limit', n: 5 });
+    showBotConversation('claude:c:found');
+    expect(botViewOf('claude:c:found').session).toBe(false);
+    showBotSessionFind('claude:c:found', { words: 'rate limit', n: 6 });
+    expect(botViewOf('claude:c:found').session).toBe(true);
+    showBotConversation('claude:c:found');
   });
 });

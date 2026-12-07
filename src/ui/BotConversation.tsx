@@ -6,8 +6,8 @@
 // while it works on anything else, a line says so, with a way to watch it in the session.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { botConversation, onHostedStream, sessionPage, sessionStream } from '../api';
-import { aboutText, BOT_PAGE, botRows, landingWords, showBotConversation, showBotSession, unanswered, useBotView, type BotRow } from '../botConversation';
+import { botConversation, onHostedStream, sessionPage, sessionStream, showMain } from '../api';
+import { aboutText, answersYou, BOT_PAGE, botRows, landingWords, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { absolute, agoPhrase, count, duration } from '../format';
@@ -15,18 +15,19 @@ import { LiveReply } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
 import { Markdown } from './Markdown';
 import { linkHost } from './PrLink';
+import { keysIn } from '../platform';
 import { Button, cx, Icon, SessionEmblem } from './primitives';
 import { Said, Writing } from './ThreadRows';
 import type { FindAsk } from './ThreadFind';
 import { Working, WorkingLine } from './Working';
 
-/** Shows the session `key` as a link to it would, where the window lists it: true if it did. */
-export function showSessionNamed(key: string): boolean {
+/** Shows session `key` in the main window, finding `words` in its record where there are some: as
+ *  a link to it would where the window lists it, and from the archive once it's been put away (a
+ *  bot's earlier session, once another took over). `lane` is where to look for it when the window
+ *  doesn't list it. The window comes forward on it, or stays as it was when it can't. */
+export function revealSessionKey(key: string, lane: string | null | undefined, words: string | null = null): void {
   const placed = sessionNamed(linkHost.sessions(), key);
-  const actions = linkHost.actions();
-  if (!placed || !actions) return false;
-  actions.showSession(placed.lane, placed.session);
-  return true;
+  void showMain({ kind: 'session', laneId: placed?.lane.id ?? lane ?? '', key, find: words ?? undefined });
 }
 
 export interface BotConversationProps {
@@ -39,43 +40,56 @@ export interface BotConversationProps {
 }
 
 export function BotConversation({ bot, session, now, onShowSession }: BotConversationProps) {
-  const [entries, setEntries] = useState<BotEntry[]>([]);
-  const [start, setStart] = useState(0);
-  const [pages, setPages] = useState(1);
+  const [shown, setShown] = useState<BotShown | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
-  // Whether the view is at its end, where what's added brings it along.
+  // Whether the view is at its end, where what's added brings it along; and how tall it was before
+  // a page further back went in ahead of it, which keeps what was in view where it was.
   const atEnd = useRef(true);
-  // Read again as it's added to (`said`, which the server watches) and as more is asked for.
+  const before = useRef<number | null>(null);
+  // Its last page, read again as it's added to (`said`, which the server watches).
   useEffect(() => {
     let live = true;
-    botConversation(bot.id, null, BOT_PAGE * pages).then(
-      (c) => {
+    botConversation(bot.id, null, BOT_PAGE).then(
+      (page) => {
         if (!live) return;
-        setEntries(c.entries);
-        setStart(c.start);
+        setShown((was) => withTail(was, bot.id, page));
         setFailed(null);
-        setLoaded(true);
       },
       (e: unknown) => live && setFailed(String(e)),
     );
     return () => {
       live = false;
     };
-  }, [bot.id, bot.said, pages]);
+  }, [bot.id, bot.said]);
+  const readEarlier = () => {
+    if (!shown) return;
+    botConversation(bot.id, shown.start, BOT_PAGE).then(
+      (page) => {
+        before.current = scroller.current?.scrollHeight ?? null;
+        setShown((was) => (was && was.bot === bot.id ? withEarlier(was, page) : was));
+      },
+      (e: unknown) => setFailed(String(e)),
+    );
+  };
+  const mine = shown?.bot === bot.id ? shown : null;
+  const entries = mine?.entries ?? NONE;
   const follow = useCallback(() => {
     const el = scroller.current;
     if (el && atEnd.current) el.scrollTop = el.scrollHeight;
   }, []);
-  useLayoutEffect(follow, [entries, follow]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && before.current != null) el.scrollTop += el.scrollHeight - before.current;
+    before.current = null;
+    follow();
+  }, [entries, follow]);
   const rows = botRows(entries);
-  const waiting = unanswered(entries);
-  const working = session?.status === 'working';
+  const answering = !!session && answersYou(entries, session);
   const current = (e: BotEntry) => !!session && (e.session === session.key || (e.n != null && e.n === bot.n));
   // A turn of its session now shows in its record, found by its words; one of another session's
-  // shows that session, as its link would.
-  const inSession = (e: BotEntry) => (current(e) ? onShowSession && (() => onShowSession(landingWords(e.text))) : e.session ? () => void showSessionNamed(e.session!) : undefined);
+  // shows that session, found the same way, from the archive once it's been put away.
+  const inSession = (e: BotEntry) => (current(e) ? onShowSession && (() => onShowSession(landingWords(e.text))) : e.session ? () => revealSessionKey(e.session!, bot.worktree, landingWords(e.text)) : undefined);
   return (
     <div
       ref={scroller}
@@ -87,8 +101,8 @@ export function BotConversation({ bot, session, now, onShowSession }: BotConvers
         atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
       }}
     >
-      {start > 0 && (
-        <button type="button" className="ca-linkbtn ca-botconv-earlier" onClick={() => setPages(pages + 1)}>
+      {!!mine && mine.start > 0 && (
+        <button type="button" className="ca-linkbtn ca-botconv-earlier" onClick={readEarlier}>
           Earlier in the conversation
         </button>
       )}
@@ -97,14 +111,16 @@ export function BotConversation({ bot, session, now, onShowSession }: BotConvers
           Codealong couldn’t read the conversation: {failed}
         </p>
       )}
-      {loaded && entries.length === 0 && <p className="ca-empty">Nothing said yet. What you write below goes to {bot.name}, and its replies show here; what else wakes it shows only when it has something to tell you.</p>}
+      {!!mine && entries.length === 0 && <p className="ca-empty">Nothing said yet. What you write below goes to {bot.name}, and its replies show here; what else wakes it shows only when it has something to tell you.</p>}
       {rows.map((r) => (
         <Row key={rowKey(r)} row={r} bot={bot} now={now} inSession={inSession} />
       ))}
-      {working && session && (waiting.length > 0 ? <Answering bot={bot} session={session} now={now} onGrow={follow} /> : <AtWork session={session} onWatch={onShowSession && (() => onShowSession(null))} />)}
+      {session?.status === 'working' && (answering ? <Answering bot={bot} session={session} now={now} onGrow={follow} /> : <AtWork session={session} onWatch={onShowSession && (() => onShowSession(null))} />)}
     </div>
   );
 }
+
+const NONE: BotEntry[] = [];
 
 const rowKey = (r: BotRow) => (r.kind === 'quiet' ? `q${r.entries[0].at}` : `${r.kind}${r.entry.at}${r.entry.kind}`);
 
@@ -280,23 +296,22 @@ function AtWork({ session: s, onWatch }: { session: Session; onWatch?: () => voi
 /** Over a bot's session's record in its panel: the way back to its conversation, which session
  *  this is, and its earlier ones, each shown as a link to it would. */
 export function BotSessionBar({ bot, now, onBack }: { bot: BotItem; now: number; onBack: () => void }) {
-  const earlier = bot.past.filter((p) => linkHost.sessions().has(p.key));
   return (
     <div className="ca-botconv-bar">
-      <Button size="sm" icon="chevron-left" onClick={onBack} title={`Back to your conversation with ${bot.name}`}>
+      <Button size="sm" icon="chevron-left" onClick={onBack} title={keysIn(`Back to your conversation with ${bot.name} (Esc, ⌃-)`)}>
         Back to the conversation
       </Button>
       <span className="ca-botconv-bar-which">
         Session {bot.n}
         {bot.since ? ` · began ${agoPhrase(bot.since, now)}` : ''}
       </span>
-      {earlier.length > 0 && (
+      {bot.past.length > 0 && (
         <Button
           size="sm"
           variant="ghost"
           icon="history"
           aria-haspopup="menu"
-          onClick={(e) => void showContextMenu(earlier.map((p) => ({ label: `Session ${p.n} · ended ${agoPhrase(p.to, now)}`, run: () => void showSessionNamed(p.key) })), below(e.currentTarget))}
+          onClick={(e) => void showContextMenu(bot.past.slice(0, 12).map((p) => ({ label: `Session ${p.n} · ended ${agoPhrase(p.to, now)}`, run: () => revealSessionKey(p.key, bot.worktree) })), below(e.currentTarget))}
         >
           Earlier sessions
         </Button>
@@ -316,10 +331,16 @@ export function BotStatus({ status, now }: { status: BotStatusLine; now: number 
 
 /** What a bot's session's panel shows of its bot (`bot`, for its session now in the main window's
  *  panel; none otherwise): its conversation in place of the session's record, or, once the record
- *  is asked for, the bar over it and the words to find in it. */
-export function useBotPanel(s: Session, bot: BotItem | undefined, now: number): { shown: ReactNode; record: boolean; find: FindAsk | null } {
+ *  is asked for, the bar over it and the words to find in it. A search's hit in the record (`find`:
+ *  the main window's search, the quick panel's) asks for it, on its words. */
+export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined): { shown: ReactNode; record: boolean; find: FindAsk | null } {
   const view = useBotView(s.key);
-  if (!bot) return { shown: null, record: true, find: null };
-  if (!view.session) return { shown: <BotConversation bot={bot} session={s} now={now} onShowSession={(words) => showBotSession(s.key, words)} />, record: false, find: null };
+  const has = !!bot;
+  const [words, n] = [find?.words, find?.n];
+  useEffect(() => {
+    if (has && words != null && n != null) showBotSessionFind(s.key, { words, n });
+  }, [has, s.key, words, n]);
+  if (!bot) return { shown: null, record: true, find: find ?? null };
+  if (!view.session) return { shown: <BotConversation bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} />, record: false, find: null };
   return { shown: <BotSessionBar bot={bot} now={now} onBack={() => showBotConversation(s.key)} />, record: true, find: view.find };
 }
