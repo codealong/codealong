@@ -1264,6 +1264,11 @@ impl crate::harness::Adapter for OpenCode {
         crate::opencode::signed_in(home)
     }
 
+    fn local_sign_in(&self, account: &crate::config::AccountCfg) -> Option<crate::signin::Local> {
+        let (ok, email) = crate::opencode::signed_in(&account.home_path());
+        ok.then_some(email).and_then(crate::signin::local_email)
+    }
+
     /// It signs in to the providers you bring, not to an account of its own.
     fn sign_in_note(&self, home: &Path) -> Option<String> {
         crate::opencode::sign_in_note(home)

@@ -52,6 +52,16 @@ pub struct Local {
     pub identity: String,
 }
 
+/// A local sign-in carrying only an email, for harnesses whose files record who is signed in
+/// without a verifiable commercial plan.
+pub fn local_email(email: Option<String>) -> Option<Local> {
+    let email = email?.trim().to_string();
+    if email.is_empty() {
+        return None;
+    }
+    Some(Local { identity: email.to_ascii_lowercase(), said: Said { email: Some(email), ..Default::default() } })
+}
+
 /// Why a provider didn't say what an account's sign-in is.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NotSaid {
@@ -417,5 +427,15 @@ mod tests {
         let asked = current_from(&a, &files, None, 1_000, Ask::IfStale, || Ok(said("org-a", "pro", false)));
         assert!(!asked.commercial && asked.verified);
         forget(&a);
+    }
+
+    #[test]
+    fn local_email_trims_and_rejects_blank() {
+        let local = local_email(Some(" Ada@Example.com ".into())).expect("non-empty email");
+        assert_eq!(local.identity, "ada@example.com");
+        assert_eq!(local.said.email.as_deref(), Some("Ada@Example.com"));
+        assert!(!local.said.commercial);
+        assert!(local_email(Some("   ".into())).is_none());
+        assert!(local_email(None).is_none());
     }
 }
