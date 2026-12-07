@@ -47,6 +47,13 @@
       var toggle = q('.ca-sessinsp-tools .ca-botconv-view');
       check('the header’s toggle is there, not pressed', !!toggle && toggle.getAttribute('aria-pressed') === 'false');
       check('the open button is left of it', !!toggle && !!toggle.previousElementSibling && toggle.previousElementSibling.classList.contains('ca-openin'));
+      check('the turn’s button is out of sight with nothing on it', getComputedStyle(show).opacity === '0');
+      show.focus();
+      return until(function () { return show.matches(':focus-visible') && getComputedStyle(show).opacity === '1' && show; }, 3000, 'the turn’s button in sight with the keyboard on it');
+    })
+    .then(function (show) {
+      check('the keyboard on a turn’s button shows it', true);
+      show.blur();
       show.click();
       return until(function () { return q('.ca-botconv-bar'); }, 3000, 'the session’s record under its bar');
     })

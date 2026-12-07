@@ -81,15 +81,18 @@
 }
 
 /* A turn's way to its session's record: an icon, there on the turn under the pointer or the
-   keyboard, so a list of turns doesn't repeat it on every line. */
+   keyboard, so a list of turns doesn't repeat it on every line. Hidden by one class, so each way of
+   showing it outweighs that; its size takes the small icon button's three. */
+.ca-botconv-show {
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+}
 .ca-botconv-show.ca-btn--sm.is-icon {
   width: 20px;
   height: 20px;
   margin: -3px 0;
   align-self: center;
   color: var(--ink-3);
-  opacity: 0;
-  transition: opacity var(--dur-fast);
 }
 .ca-botconv-said:hover .ca-botconv-show,
 .ca-botconv-quiet-list li:hover .ca-botconv-show,

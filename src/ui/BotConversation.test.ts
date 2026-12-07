@@ -55,6 +55,12 @@ describe('a bot’s session’s panel', () => {
     panel.unmount();
   });
 
+  it('shows neither, nor the header’s button, while the panel shows its terminal', () => {
+    const panel = mountHook(() => useBotPanel(s, bot, 0, null, true));
+    expect(panel.current).toEqual({ shown: null, record: false, find: null });
+    panel.unmount();
+  });
+
   it('is any other session’s record, with what a search found it by', () => {
     const other = fx.session({ key: 'claude:claude:plain' });
     const panel = mountHook(() => useBotPanel(other, undefined, 0, { words: 'x', n: 1 }));
