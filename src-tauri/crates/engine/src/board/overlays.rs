@@ -198,9 +198,9 @@ pub fn apply_start_waits(s: &mut Session, since: i64, excerpt: String) {
 }
 
 /// Lays a bot's open question to you (`codealong bot ask`, bots/voice.rs `OpenAsk`, asked at `at`)
-/// over its session now: Needs you with the question, as one whose reply asks you something is
-/// (`asks`, so what you write, your answer among it, goes to it rather than waiting for its
-/// turn), whatever else it's at, since asking doesn't stop it.
+/// over its session now, out of its turn (engine/sessions.rs `with_bot_asks`): Needs you with the
+/// question, as one whose reply asks you something is (`asks`, so what you write, your answer
+/// among it, goes to it rather than waiting).
 pub fn apply_bot_ask(s: &mut Session, at: i64, question: &str) {
     let since = if s.status == Status::Needs { s.status_since.unwrap_or(0).max(at) } else { at };
     s.status = Status::Needs;

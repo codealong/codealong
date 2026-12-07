@@ -616,4 +616,11 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
     let log = voice::read_in(&dir, "b-1");
     assert_eq!(log.last().map(|e| (e.kind, e.text.as_str(), e.at)), Some((voice::Kind::You, "Pin v4", 30)));
     assert_eq!(voice::open_ask(&log), None, "answered");
+    assert!(answer("Upgrade now", 20, None).is_err(), "answered already");
+    // Asked again: only the newer question takes an answer.
+    let ask_at = |question: &str, at: i64| apply_op_in(&dir, Op::Ask { question: question.into(), choices: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, at).unwrap();
+    ask_at("Which branch?", 40);
+    ask_at("Which branch, main or release?", 41);
+    assert!(apply_op_in(&dir, Op::Answer { id: "b-1".into(), at: 40, text: "main".into() }, None, Some(&board), &cfg, 50).is_err(), "asked again since");
+    assert!(apply_op_in(&dir, Op::Answer { id: "b-1".into(), at: 41, text: "main".into() }, None, Some(&board), &cfg, 51).is_ok());
 }

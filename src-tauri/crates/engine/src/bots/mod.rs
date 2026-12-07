@@ -410,9 +410,11 @@ fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, at: i64, tex
     if text.is_empty() {
         bail!("Say what to answer it.");
     }
-    let log = voice::read_in(support, &bot.id);
-    let Some(asked) = log.iter().rev().find(|e| e.kind == voice::Kind::Ask && e.at == at) else { bail!("{} asked no such question.", bot.name) };
-    let prompt = format!("Your user answered your question “{}”:\n\n{text}", asked.text.trim());
+    // Only the question still open: one it asked again since, or you've answered, takes none.
+    let Some(asked) = voice::open_ask(&voice::read_in(support, &bot.id)).filter(|a| a.at == at) else {
+        bail!("That question of {}'s isn't open any more: it asked again since, or it's been answered.", bot.name)
+    };
+    let prompt = format!("Your user answered your question “{}”:\n\n{text}", asked.question.trim());
     let fired = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: "From you".into(), text: prompt, by_hand: true, codealong: false, ..Fired::default() };
     post_in(support, fired.clone())?;
     voice::heard_in(support, &bot.id, "", 0, text, now)?;

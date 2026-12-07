@@ -111,12 +111,16 @@ impl Engine {
     /// had, followed to where they moved, each with the bot's face beside its title (its picture or
     /// its emoji, emblems.rs `Store::of_bot`), as their helpers have, whatever their own emblem
     /// would be.
-    /// Each bot's open question to you over its session now (`board::apply_bot_ask`).
+    /// Each bot's open question to you over its session now (`board::apply_bot_ask`), once it's out
+    /// of its turn (`automate::in_turn`): while it works on, or waits on you for what its harness
+    /// holds it on (a call to allow), it's that, and its bot's conversation reads its turn as one
+    /// going on (bots/voice.rs `Voice::due`); the question shows in its conversation and over its
+    /// box meanwhile, and in Needs you once the turn is over.
     fn with_bot_asks(&self, sessions: &mut [Session]) {
         if self.bot_asks.is_empty() {
             return;
         }
-        for s in sessions.iter_mut() {
+        for s in sessions.iter_mut().filter(|s| !crate::automate::in_turn(s)) {
             let ask = s.bot.as_ref().filter(|b| b.current).and_then(|b| self.bot_asks.get(&b.id)).cloned();
             if let Some(ask) = ask {
                 board::apply_bot_ask(s, ask.at, &ask.question);
@@ -906,6 +910,16 @@ mod tests {
         assert_eq!((by["claude:claude:now"].status, by["claude:claude:now"].asks, by["claude:claude:now"].excerpt.as_deref()), (Status::Needs, true, Some("Asks you · Upgrade to v5 now?")));
         assert_eq!(by["claude:claude:old"].status, Status::Idle);
         assert_eq!(by["claude:claude:else"].status, Status::Idle);
+        // In its turn it's that: at work (its conversation reads the turn once it's over, its last
+        // words then its reply), or waiting on you to allow a call, which stays one to allow.
+        let working = Session { status: Status::Working, ..idle("now") };
+        let allowing = Session { status: Status::Needs, asks: false, excerpt: Some("Wants to run · rm -rf build".into()), ..idle("now") };
+        for s in [working, allowing] {
+            let mut sessions = e.with_bots(vec![s.clone()]);
+            e.with_bot_asks(&mut sessions);
+            assert_eq!((sessions[0].status, sessions[0].asks, sessions[0].excerpt.clone()), (s.status, false, s.excerpt.clone()), "{:?}", s.status);
+            assert!(crate::automate::in_turn(&sessions[0]), "still in its turn, for its conversation's reader");
+        }
     }
 
     #[test]

@@ -20,8 +20,9 @@ export type BotRow =
   | { kind: 'said'; entry: BotEntry }
   /** Turns in a row that said nothing to you, folded into one line. */
   | { kind: 'quiet'; entries: BotEntry[] }
-  /** A question it asked you, and what you answered: the first you wrote after it, none yet. */
-  | { kind: 'ask'; entry: BotEntry; answered: string | null }
+  /** A question it asked you, and what you answered: the first you wrote after it, none yet; or,
+   *  asked again before you answered, `superseded`, which takes no answer (bots/mod.rs `answer_in`). */
+  | { kind: 'ask'; entry: BotEntry; answered: string | null; superseded: boolean }
   | { kind: 'took-over'; entry: BotEntry };
 
 /** Whether `e` says nothing to you: a turn something else woke it for that didn't fail (what it
@@ -36,7 +37,8 @@ export function botRows(entries: readonly BotEntry[]): BotRow[] {
   const rows: BotRow[] = [];
   for (const [i, entry] of entries.entries()) {
     if (entry.kind === 'ask') {
-      rows.push({ kind: 'ask', entry, answered: entries.slice(i + 1).find((e) => e.kind === 'you')?.text ?? null });
+      const next = entries.slice(i + 1).find((e) => e.kind === 'you' || e.kind === 'ask');
+      rows.push({ kind: 'ask', entry, answered: next?.kind === 'you' ? (next.text ?? '') : null, superseded: next?.kind === 'ask' });
       continue;
     }
     if (isQuiet(entry)) {
