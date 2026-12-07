@@ -517,7 +517,7 @@ pub(super) fn normalize(queue: &mut Vec<HeldPrompt>) {
 /// line inside each body is indented by two spaces under `### Message k of n` (as `glance::item`
 /// indents list items), so a body quoting a `### Message …` heading can never collide with a real
 /// boundary.
-fn format_batch(bodies: &[&str]) -> String {
+pub(crate) fn format_batch(bodies: &[&str]) -> String {
     let n = bodies.len();
     let mut out = format!("{n}{BATCH_LEAD_SUFFIX}");
     for (i, body) in bodies.iter().enumerate() {
@@ -539,7 +539,7 @@ fn format_batch(bodies: &[&str]) -> String {
 /// Parses a `format_batch` body (past `FROM_CODEALONG_ITSELF`) back into its `n` unindented item
 /// bodies. Rejects counts outside `2..=MAX_BATCH_ITEMS` before allocating and rejects malformed
 /// boundaries or unindented lines.
-fn parse_batch_items(text: &str) -> Option<Vec<String>> {
+pub fn parse_batch_items(text: &str) -> Option<Vec<String>> {
     let mut lines = text.split('\n');
     let first = lines.next()?;
     let n: usize = first.strip_suffix(BATCH_LEAD_SUFFIX)?.parse().ok()?;

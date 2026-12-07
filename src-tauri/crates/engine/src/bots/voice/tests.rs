@@ -226,3 +226,68 @@ fn what_you_write_to_a_session_a_bot_had_before_isnt_noted() {
     assert_eq!(speaks_for(&b, "k1").map(|bot| (bot.id, bot.n)), Some(("b-1".into(), 2)));
     assert!(speaks_for(&b, "k0").is_none() && speaks_for(&b, "plain").is_none() && speaks_for(&b, "gone").is_none());
 }
+
+/// An agent's bot is sent your words with Codealong's line, and Codealong's messages that waited
+/// for a turn go in as one, each indented under its heading (acp/queue.rs `format_batch`): what
+/// you wrote is still found there, as one of them, not as words within another.
+#[test]
+fn what_you_wrote_is_found_among_messages_that_went_in_together() {
+    let pr = "On your PR #61 “Rotate keys” (https://github.com/o/r/pull/61):\n- ken approved it.";
+    let batch = crate::acp::format_batch(&["status", pr]);
+    let body = crate::send::from_codealong(&batch).unwrap();
+    let items = vec![item(1_000, "codealong", body), item(2_000, "agent", "All green, and #61 is approved.")];
+    let got = closing(&items, &[(900, "status".into())], &[], "k", 1, false);
+    assert_eq!((got[0].kind, got[0].heard, got[0].text.as_str()), (Kind::Reply, Some(900), "All green, and #61 is approved."), "{got:?}");
+    assert_eq!(closing(&items, &[(900, "approved".into())], &[], "k", 1, false)[0].kind, Kind::Turn, "a word within one");
+}
+
+/// A turn that began in a bot's session and ended in its copy (Claude Code copies a session on
+/// from a compaction): the copy goes on from where the original was read, and its reader goes
+/// back into the original's record, where what you wrote went in, so your words are answered
+/// by the copy's last ones, once.
+#[test]
+fn a_turn_a_copy_ended_is_read_back_into_its_original_and_answers_what_you_wrote() {
+    use crate::model::{Harness, OriginHow, SessionOrigin};
+    let home = crate::fixtures::scratch("voice-copy-reads-back");
+    let dir = home.join("projects").join("-x");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ms = |at: &str| crate::util::parse_rfc3339_ms(&format!("2026-12-05T{at}Z")).unwrap();
+    let line = |kind: &str, uuid: &str, parent: Option<&str>, at: &str, rest: serde_json::Value| {
+        let mut v = serde_json::json!({ "type": kind, "uuid": uuid, "parentUuid": parent, "timestamp": format!("2026-12-05T{at}Z") });
+        v.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+        v.to_string()
+    };
+    let title = || r#"{"type":"custom-title","customTitle":"Security","sessionId":"s"}"#.to_string();
+    let prompt = |uuid: &str, parent: Option<&str>, at: &str, text: &str| line("user", uuid, parent, at, serde_json::json!({ "origin": { "kind": "human" }, "message": { "role": "user", "content": text } }));
+    let reply = |uuid: &str, parent: &str, at: &str, text: &str| line("assistant", uuid, Some(parent), at, serde_json::json!({ "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] } }));
+    let call = |uuid: &str, parent: &str, at: &str| line("assistant", uuid, Some(parent), at, serde_json::json!({ "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "codealong todo list" } }] } }));
+    let result = |uuid: &str, parent: &str, at: &str| line("user", uuid, Some(parent), at, serde_json::json!({ "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "1 todo" }] } }));
+    let boundary = |at: &str| line("system", "c1", None, at, serde_json::json!({ "subtype": "compact_boundary", "compactMetadata": { "trigger": "auto", "preTokens": 369303, "postTokens": 18849 } }));
+    let summary = |at: &str| line("user", "s1", Some("c1"), at, serde_json::json!({ "isCompactSummary": true, "message": { "role": "user", "content": "This session is being continued from a previous conversation." } }));
+    let asked = "Is anything due this month?";
+    let answer = "One: the signing key, due 12-27.";
+    let original = [title(), prompt("p0", None, "19:30:00", "Morning"), reply("a0", "p0", "19:31:00", "Morning."), prompt("p1", Some("a0"), "19:44:00", asked), call("a1", "p1", "19:44:05"), result("r1", "a1", "19:44:06"), boundary("19:45:00"), summary("19:45:00")];
+    let copy = [title(), boundary("19:45:00"), summary("19:45:00"), reply("a2", "s1", "19:46:00", answer)];
+    for (id, lines) in [("o1", &original[..]), ("k1", &copy[..])] {
+        std::fs::write(dir.join(format!("{id}.jsonl")), lines.join("\n") + "\n").unwrap();
+    }
+    let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: home.to_string_lossy().into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+    let cfg = crate::config::Config { accounts: vec![account], ..Default::default() };
+    let archived = crate::archived::ArchivedIndex::default();
+    let copied = Some(SessionOrigin { key: "claude:claude:o1".into(), how: OriginHow::Fork });
+    let sessions = [("o1", None), ("k1", copied)].map(|(id, origin)| Session { cwd: "/x".into(), origin, ..Session::new(Harness::Claude, "claude", id) });
+    let board = Board { lanes: vec![crate::fixtures::lane("/x", sessions.to_vec())], ..Default::default() };
+
+    // The original was read through its first exchange; then you wrote, and its turn went on
+    // into the copy.
+    let support = crate::fixtures::scratch("voice-copy-reads-back-support");
+    let you = Entry { kind: Kind::You, at: ms("19:43:59"), text: asked.into(), session: "claude:claude:o1".into(), n: 1, ..Entry::default() };
+    append_in(&support, "b", std::slice::from_ref(&you)).unwrap();
+    let key = "claude:claude:k1";
+    let read = || take_in(&support, "b", key, 1, ms("19:31:00"), false, pages(|f| f(&board), &archived, &cfg, key));
+    assert_eq!(read(), Some((ms("19:46:00"), Some(true))), "read to the copy's answer, which speaks");
+    let log = read_in(&support, "b");
+    let replies: Vec<&Entry> = log.iter().filter(|e| e.kind != Kind::You).collect();
+    assert_eq!(replies.len(), 1, "{log:?}");
+    assert_eq!((replies[0].kind, replies[0].text.as_str(), replies[0].heard, replies[0].session.as_str()), (Kind::Reply, answer, Some(you.at), key));
+}

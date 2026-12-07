@@ -63,7 +63,9 @@ pub use permissions::{answer, answer_form, form_instance, pending};
 use permissions::{on_form, on_permission, on_withdrawn, reply_to_instance, Permission};
 #[cfg(test)]
 use permissions::{offered, pending_of, pick, Offered, PLAN};
-pub use queue::{ack_returned, glance as glance_batched, unqueue, QueueAuthor};
+pub use queue::{ack_returned, glance as glance_batched, parse_batch_items as batched, unqueue, QueueAuthor};
+#[cfg(test)]
+pub(crate) use queue::format_batch;
 use queue::HeldPrompt;
 pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, is_live, release, send_live_if};
 pub(crate) use release::KeepWorktree;
