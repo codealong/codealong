@@ -720,8 +720,8 @@ function withBots(out, opts) {
   ]);
   return out;
 }
-// Security obligations' conversation (`bot_conversation`, bots/voice.rs `Entry`): session 14
-// taking over, a post about the helpers it started, three quiet turns, a question of yours and its
+// Security obligations' conversation (`bot_conversation`, bots/voice.rs `Entry`): a question of
+// yours that session 13 answered, session 14 taking over, a post about the helpers it started, three quiet turns, a question of yours and its
 // reply, a turn that failed, a post about a PR, and a question it's answering now.
 function botSaid(key, now) {
   var min = 60e3;
@@ -729,6 +729,9 @@ function botSaid(key, now) {
   var of = { session: key, n: 14 };
   var entry = function (kind, m, more) { return Object.assign({ kind: kind, at: at(m) }, kind === 'you' ? {} : of, more || {}); };
   return [
+    // Session 13's, which the archive has once 14 took over.
+    entry('you', 401, { text: 'Anything due today?' }),
+    entry('reply', 400, { session: 'claude:claude:sec-13', n: 13, from: at(401), heard: at(401), text: 'Session 13 kept the triage notes current; nothing is due today.' }),
     entry('took-over', 360, { text: 'Session 14 took over' }),
     entry('post', 355, { text: 'This week’s sweep: six obligations open, two due within two days. I’ve started a helper on each of those two; the other four have a schedule or a helper on them already. Nothing needs you yet.', about: ['claude:claude:search-filters', 'codex:codex:api-pagination'] }),
     entry('turn', 300, { from: at(301), cause: 'Vulnerability scan', text: 'GHSA-8m2c: not in any lockfile we use.' }),

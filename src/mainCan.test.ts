@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
-import './testing/dom';
+import { engine, settle } from './testing/dom';
 import * as fx from './testing/fixtures';
 import { laneCanOf, sessionCanOf, type MainHas, type MovingSession } from './mainCan';
 import type { MoveFollow } from './handoff';
 import * as menus from './menus';
 import type { Pins } from './pins';
 import { sessionItemOf } from './boardLists';
+import type { MenuAction, MenuGroup } from './contextMenu';
+import type { BotItem } from './types';
 
 // What the main window can do to a session and a worktree (mainCan.ts), from what a render of
 // it has: what its menus and keys then run is menus.ts's, tested there.
@@ -70,6 +72,20 @@ function has(over: Partial<MainHas> = {}): MainHas {
 const labelOf = (spec: unknown) => (spec as { label: string }[])[0].label;
 
 describe('what the main window can do to a session', () => {
+  it('lists a bot’s earlier sessions in its session’s menu, one put away in the archive too, and shows one from there', async () => {
+    const sec = fx.session({ key: 'claude:claude:sec-14', title: 'Security', bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 14, current: true, paused: false } });
+    const api = fx.lane({ id: '/r/northwind/api', project: 'Northwind', callsign: 'api', sessions: [sec] });
+    // Session 13 went to the archive once 14 took over: the board doesn't list it.
+    const bot = { id: 'b-sec', worktree: api.id, past: [{ key: 'claude:claude:sec-13', n: 13, from: 1, to: Date.now() - 3_600_000, ended: 'stale' }] } as unknown as BotItem;
+    const can = sessionCanOf(has({ board: fx.board({ lanes: [api], bots: [bot] }) }), api, sec, 'session');
+    const earlier = menus.sessionMenu(api, sec, can).find((m): m is MenuGroup => typeof m === 'object' && 'items' in m && m.label === 'Earlier sessions');
+    const thirteen = earlier?.items[0] as MenuAction | undefined;
+    expect(thirteen?.label).toBe('Session 13 · ended 1h ago');
+    thirteen?.run();
+    await settle();
+    expect(engine.sent('show_main')).toEqual([{ reveal: { kind: 'session', laneId: api.id, key: 'claude:claude:sec-13' } }]);
+  });
+
   it('passes every capability on the main window’s list', () => {
     const can = sessionCanOf(has(), app, kestrel, 'session');
     expect(Object.keys(can).sort()).toEqual([...menus.SESSION_CAN.main].sort());
