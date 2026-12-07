@@ -269,9 +269,15 @@ fn answers(t: &Turn, text: &str) -> bool {
 
 /// Whether a prompt has `text` as paragraphs of its own, as a send puts what's sent (prompt.rs
 /// `send`, `start`): not words of it within another's, such as a bot's own instructions naming
-/// `codealong bot status` when what you wrote was "status".
+/// `codealong bot status` when what you wrote was "status". Codealong's messages that waited for a
+/// turn together go as one, each indented under a heading of its own (acp/queue.rs
+/// `format_batch`): what you wrote is one of them, or paragraphs of one.
 fn holds(prompt: &str, text: &str) -> bool {
     let (prompt, text) = (prompt.trim(), text.trim());
+    let prompt = prompt.strip_prefix(crate::send::RESUMED_TO_TELL).map_or(prompt, str::trim_start);
+    if let Some(bodies) = crate::acp::batched(prompt) {
+        return bodies.iter().any(|body| holds(body, text));
+    }
     !text.is_empty() && (prompt == text || prompt.starts_with(&format!("{text}\n\n")) || prompt.ends_with(&format!("\n\n{text}")) || prompt.contains(&format!("\n\n{text}\n\n")))
 }
 
@@ -494,10 +500,27 @@ fn since(mut read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>, f
 /// when it couldn't.
 fn look(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n: u32, from: i64, failed: bool) -> Option<i64> {
     let cfg = crate::config::current().ok()?;
-    // Back past a copy's start into the session it was copied from (`page_with`): a copy goes on
-    // from where its original was read (`Voice::due`), whose record can hold a turn's prompt.
     let archived = engine.archived();
-    let items = match since(|before| engine.read(|b| crate::transcript::page_with(b, &archived, &cfg, key, before, LIMIT, |_| Ok(()))), from) {
+    let (to, speaks) = take_in(support, bot, key, n, from, failed, pages(|f| engine.read(f), &archived, &cfg, key))?;
+    if let Some(speaks) = speaks {
+        engine.quiet(vec![key.to_string()], !speaks);
+    }
+    Some(to)
+}
+
+/// Session `key`'s pages as its bot reads them, `on` reading by the board: back past a copy's
+/// start into the session it was copied from (`page_with`), since a copy goes on from where its
+/// original was read (`Voice::due`), and the original's record can hold the prompt of a turn the
+/// copy ended.
+fn pages<'a>(on: impl Fn(&dyn Fn(&Board) -> Result<crate::transcript::Page>) -> Result<crate::transcript::Page> + 'a, archived: &'a crate::archived::ArchivedIndex, cfg: &'a crate::config::Config, key: &'a str) -> impl FnMut(Option<u64>) -> Result<crate::transcript::Page> + 'a {
+    move |before| on(&|b: &Board| crate::transcript::page_with(b, archived, cfg, key, before, LIMIT, |_| Ok(())))
+}
+
+/// Reads session `key`'s turns since `from`, `read` reading its pages, into bot `bot`'s
+/// conversation: how far it read, and whether what it added speaks to you (none when it added
+/// nothing). None when it couldn't.
+fn take_in(support: &Path, bot: &str, key: &str, n: u32, from: i64, failed: bool, read: impl FnMut(Option<u64>) -> Result<crate::transcript::Page>) -> Option<(i64, Option<bool>)> {
+    let items = match since(read, from) {
         Ok(items) => items,
         Err(e) => {
             eprintln!("codealong: couldn't read a bot's session for its conversation: {e:#}");
@@ -513,10 +536,8 @@ fn look(engine: &crate::engine::Handle, support: &Path, bot: &str, key: &str, n:
         eprintln!("codealong: couldn't write a bot's conversation: {e:#}");
         return None;
     }
-    if !entries.is_empty() {
-        engine.quiet(vec![key.to_string()], !entries.iter().any(Entry::speaks));
-    }
-    Some(items.iter().map(|i| i.at).max().unwrap_or(from).max(from))
+    let speaks = (!entries.is_empty()).then(|| entries.iter().any(Entry::speaks));
+    Some((items.iter().map(|i| i.at).max().unwrap_or(from).max(from), speaks))
 }
 
 #[cfg(test)]
