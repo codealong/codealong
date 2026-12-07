@@ -660,7 +660,7 @@ function withBots(out, opts) {
   var sec = { id: 'b-sec', slug: 'security', name: 'Security obligations', emoji: '🛡️', n: 14, current: true, paused: !!opts.paused };
   // Its face, as the engine gives it (emblems.rs `Store::of_bot`): its picture once drawn, else its emoji.
   var secFace = opts.drawn ? { emoji: sec.emoji, picture: 'stamp.png', name: sec.name } : { emoji: sec.emoji, name: sec.name };
-  Object.assign(home.session, { title: sec.name, status: 'working', live: true, statusSince: now - 3 * min, lastActivity: now - 30e3, excerpt: 'Bash · `gh api repos/northwind/api/dependabot/alerts`', quiet: true, asks: false, bot: sec, emblem: secFace, steerable: !!opts.waiting || home.session.steerable });
+  Object.assign(home.session, { title: sec.name, status: 'working', live: true, statusSince: now - 3 * min, lastActivity: now - 30e3, lastPromptAt: now - 59e3, excerpt: 'Bash · `gh api repos/northwind/api/dependabot/alerts`', quiet: true, asks: false, bot: sec, emblem: secFace, steerable: !!opts.waiting || home.session.steerable });
   window.__BOT_KEY__ = key;
   // Its helpers: the next sessions after it, not its own.
   var others = all.filter(function (x) { return x.session.key !== key; }).sort(function (a, b) { return b.session.lastActivity - a.session.lastActivity; });

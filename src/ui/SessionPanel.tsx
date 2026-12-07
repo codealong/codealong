@@ -569,7 +569,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const inTerminal = !!home && view === 'terminal';
   // A bot's session now shows its bot's conversation (BotConversation.tsx), and its record when
   // asked for, from its menu or a turn's In the session, under a bar that goes back.
-  const botPart = useBotPanel(s, variant === 'panel' && s.bot?.current ? header.bot : undefined, now);
+  const botPart = useBotPanel(s, variant === 'panel' && s.bot?.current ? header.bot : undefined, now, find);
   const toBox = () => document.querySelector<HTMLTextAreaElement>(`[data-shows-session="${CSS.escape(key)}"] .ca-composer-field textarea`)?.focus();
   // Kept in a window of its own (kept.rs), the panel stays as it was, and its pop-out button shows
   // that its window is open and brings it forward on a click.
@@ -603,7 +603,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             answeredBelow={replies}
             run={run}
             onMenu={onThreadMenu}
-            find={botPart.find ?? find}
+            find={botPart.find}
             tips={variant === 'panel'}
             onEdit={edit && ((prompt) => setEditing({ key, prompt }))}
             onRewind={edit && ((answered, questions) => setRewinding({ key, answered, questions }))}

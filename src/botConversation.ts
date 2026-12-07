@@ -6,7 +6,8 @@
 
 import { useSyncExternalStore } from 'react';
 import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
-import type { BotEntry } from './types';
+import { plainOf } from './threadFind';
+import type { BotConversation, BotEntry, Session } from './types';
 
 /** How many of its entries a read brings, and each read further back. */
 export const BOT_PAGE = 120;
@@ -49,6 +50,36 @@ export function unanswered(entries: readonly BotEntry[]): BotEntry[] {
   return entries.filter((e) => e.kind === 'you' && e.at > heard);
 }
 
+/** How long before what you wrote shows as its turn's prompt it may have been noted (voice.rs
+ *  `SLACK_MS`): it's noted as it's sent. */
+const SLACK_MS = 2_000;
+
+/** Whether session `s`'s turn now answers what you wrote: it's at work, something you wrote is
+ *  unanswered, and its turn began once the first of that was sent. What you wrote while another
+ *  turn went on (a schedule's) waits for that turn to end, and that turn isn't its reply. */
+export function answersYou(entries: readonly BotEntry[], s: Pick<Session, 'status' | 'lastPromptAt'>): boolean {
+  const first = unanswered(entries)[0];
+  return s.status === 'working' && !!first && s.lastPromptAt != null && s.lastPromptAt >= first.at - SLACK_MS;
+}
+
+/** What a window has read of a bot's conversation: a run of its entries, from the `start`th. */
+export type BotShown = BotConversation & { bot: string };
+
+/** What's read with its last page read again (`tail`, as it's added to): what was read before it
+ *  kept, the tail in place of what it covers. A tail past what was read (more was added than a page
+ *  since) is read alone, as is another bot's. */
+export function withTail(shown: BotShown | null, bot: string, tail: BotConversation): BotShown {
+  if (!shown || shown.bot !== bot || tail.start < shown.start || tail.start > shown.start + shown.entries.length) return { bot, ...tail };
+  return { bot, start: shown.start, entries: [...shown.entries.slice(0, tail.start - shown.start), ...tail.entries] };
+}
+
+/** What's read with the page before it (`page`, read from `shown.start` back): ahead of it, when it
+ *  ends where what's read starts. */
+export function withEarlier(shown: BotShown, page: BotConversation): BotShown {
+  if (page.start + page.entries.length !== shown.start) return shown;
+  return { ...shown, start: page.start, entries: [...page.entries, ...shown.entries] };
+}
+
 /** What a post is about (`Entry.about`: keys, ids or links), as bare links its Markdown shows as
  *  chips: a session, todo, schedule or bot by its link, a PR by its address. What's none of
  *  those is left out. */
@@ -70,7 +101,13 @@ export function aboutText(about: readonly string[] | null | undefined): string {
  *  in the record, the words to find (ThreadFind.tsx), from a turn's In the session: its last words,
  *  which its record has. Back to the conversation when another session takes over, whose key is
  *  another. The same wherever the window shows the session. */
-export type BotView = { session: false } | { session: true; find: { words: string; n: number } | null };
+export type BotView = { session: false } | { session: true; find: FindWords | null };
+
+/** Words to find in a session's record, asked for the `n`th time (ThreadFind.tsx `FindAsk`). */
+export interface FindWords {
+  words: string;
+  n: number;
+}
 
 const CONVERSATION: BotView = { session: false };
 const views = new Map<string, BotView>();
@@ -91,15 +128,20 @@ export function showBotSession(key: string, words: string | null = null): void {
   emit();
 }
 
+/** Shows session `key`'s record in its bot's panel, finding what a search found it by (the main
+ *  window's, the quick panel's). The same ask again changes nothing. */
+export function showBotSessionFind(key: string, find: FindWords): void {
+  const was = botViewOf(key);
+  if (was.session && was.find?.words === find.words && was.find.n === find.n) return;
+  views.set(key, { session: true, find });
+  emit();
+}
+
 /** The words a find lands on a turn by in its session's record: the start of its last words, as
  *  they read once their Markdown is drawn. */
 export function landingWords(text: string | null | undefined): string | null {
   const line = (text ?? '').split('\n').find((l) => l.trim()) ?? '';
-  const plain = line
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[*_`#>~]/g, '')
-    .replace(/^\s*(?:[-+]|\d+\.)\s+/, '')
-    .trim();
+  const plain = plainOf(line.replace(/^\s*(?:[-+*]|\d+\.)\s+/, '')).trim();
   const words = plain.split(/\s+/).filter(Boolean).slice(0, 8).join(' ');
   return words || null;
 }
