@@ -2155,7 +2155,9 @@ pub(super) mod tests {
     fn the_latest_prompt_is_what_codealong_said_past_its_line() {
         let told = serde_json::json!({ "type": "user", "timestamp": "2026-10-15T20:47:20.000Z", "origin": { "kind": "human" }, "message": { "content": crate::send::by_codealong("On your PR #7: ken approved it.") } });
         assert_eq!(parse_lines(HEAD, &format!("{told}\n")).last_prompt.as_deref(), Some("On your PR #7: ken approved it."));
-        let recorded = serde_json::json!({ "type": "last-prompt", "lastPrompt": crate::send::by_codealong("On your PR #7: ken approved it.") });
+        // Claude Code writes `lastPrompt` on one line, its line breaks spaces (none of 12,934 here
+        // had one, 2026-12-07): the header is followed by a space there.
+        let recorded = serde_json::json!({ "type": "last-prompt", "lastPrompt": crate::send::by_codealong("On your PR #7: ken approved it.").replace('\n', " ") });
         assert_eq!(parse_lines(HEAD, &format!("{recorded}\n")).last_prompt.as_deref(), Some("On your PR #7: ken approved it."));
     }
 
