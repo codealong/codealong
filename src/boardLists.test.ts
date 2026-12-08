@@ -6,6 +6,7 @@ import {
   ageListingPr,
   ageListingSession,
   archivedIn,
+  archivedListed,
   chainOf,
   currentProject,
   deviceCountsOf,
@@ -68,14 +69,14 @@ import {
 import { canvasLabelOptions, cardMatches, columnShown, kanbanColumns, kanbanOf, kanbanSessionCards } from './boardKanban';
 import { entitiesOf } from './canvas/model';
 import { needsOn } from './devices';
-import { bayOf, runsShownKey, selfShownKey, sessionHomes, unattended } from './lanes';
+import { bayOf, doneThisWeek, runsShownKey, selfShownKey, sessionHomes, unattended } from './lanes';
 import { ALL_PROJECTS } from './quick';
 import { blankSchedule } from './schedules';
 import { todoItem, type TodoItem } from './todos';
 import * as fx from './testing/fixtures';
 import { prSections } from './ui/PrsView';
 import type { Board, HarnessSchedule, Label, Lane, Pr, PrItem, ProjectSummary, ScheduleItem, Session, SideGlance, TextHit, Todo } from './types';
-import { familiesOf, groupHeadRows, groupSessions, helpersUnder, sessionSections, type SessionItem } from './ui/SessionsView';
+import { familiesOf, groupHeadRows, groupSessions, helpersUnder, recentlyDone, sessionSections, type SessionItem } from './ui/SessionsView';
 import { GROUP_SHOWN, groupsOf, type GroupOptions } from './groups';
 
 const NOW = fx.NOW;
@@ -449,6 +450,24 @@ describe('the Sessions view’s lists', () => {
   it('lists the project’s archived sessions, the latest first, without visitors', () => {
     expect(archivedIn([a, b], 'Acme').map((r) => r.key)).toEqual(['/r/a::claude:claude:gone']);
     expect(archivedIn([a, b], ALL_PROJECTS).map((r) => r.key)).toEqual(['/r/b::claude:claude:gone2', '/r/a::claude:claude:gone']);
+  });
+
+  it('splits the archived sessions active this week from the rest, keeping their order', () => {
+    const now = new Date(2026, 9, 14, 12).getTime();
+    const at = (key: string, t: number): SessionItem => ({ kind: 'agent', key, lane: lane('/r/a'), session: session(key, { archived: true, lastActivity: t }) });
+    const rows = [at('today', now - 3_600_000), at('monday', new Date(2026, 9, 8, 0, 1).getTime()), at('last week', new Date(2026, 9, 7, 23, 59).getTime()), at('august', new Date(2026, 7, 2).getTime())];
+    const { recent, earlier } = recentlyDone(rows, now);
+    expect([recent.map((r) => r.key), earlier.map((r) => r.key)]).toEqual([
+      ['today', 'monday'],
+      ['last week', 'august'],
+    ]);
+    // Only an archived session is done: one still listed isn't, however recent.
+    expect(doneThisWeek({ lastActivity: now, archived: false }, now)).toBe(false);
+    // Open, Archived lists them all; shut, a search lists the Recently done it finds, and no search none.
+    expect(archivedListed(rows, true, false, now)).toBe(rows);
+    expect(archivedListed(rows, true, true, now)).toBe(rows);
+    expect(archivedListed(rows, false, true, now).map((r) => r.key)).toEqual(['today', 'monday']);
+    expect(archivedListed(rows, false, false, now)).toEqual([]);
   });
 
   it('lists the archived sessions a search finds, as Sessions searches the rest', () => {

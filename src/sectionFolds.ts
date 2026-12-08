@@ -4,7 +4,8 @@
 // (`PERSISTED_SECTION_FOLDS`) remember their state across launches via stored.ts; urgent sections
 // (Needs you, Your turn, Listening) start open each launch; Archived starts folded each launch
 // (`showArchived`). While a search query is active, folded active sections open temporarily and
-// can't be toggled so matching rows are never hidden; Archived stays controlled by `showArchived`.
+// can't be toggled so matching rows are never hidden; Archived opens too, on the Recently done
+// sessions the search finds (boardLists.ts `archivedListed`), and `showArchived` lists the rest.
 
 import { useCallback, useMemo, useState } from 'react';
 import { DAYS } from './days';
@@ -31,13 +32,16 @@ export interface SessionSectionParts {
   topHelpers: ReadonlyMap<string, readonly SessionItem[]>;
   sections: readonly SessionSection[];
   groups: GroupedSessions | null;
+  /** The archived sessions listed under Archived when it's open (boardLists.ts `archivedListed`):
+   *  while a search is on with `showArchived` off, only its Recently done matches. */
   archived: readonly SessionItem[];
 }
 
 /** Whether section `id` is currently folded. Searching temporarily opens active sections so
- *  matches aren't hidden; Archived stays controlled by `showArchived`; day dividers never fold. */
+ *  matches aren't hidden, Archived on its Recently done ones (`SessionSectionParts.archived`, which
+ *  `showArchived` makes all of them); day dividers never fold. */
 export function isSectionFolded(id: string, folded: ReadonlySet<string>, showArchived: boolean, searching: boolean): boolean {
-  if (id === 'archived') return !showArchived;
+  if (id === 'archived') return !showArchived && !searching;
   if (NON_FOLDABLE_SECTIONS.has(id)) return false;
   return !searching && folded.has(id);
 }
@@ -81,11 +85,11 @@ export function activeSessionRows(parts: SessionSectionParts): SessionItem[] {
 
 /** Whether the Sessions view has any section or group to show (even if every one is folded), so the
  *  empty-list message only shows when there is genuinely nothing listed. */
-export function hasSessionSections(parts: SessionSectionParts, showArchived: boolean): boolean {
+export function hasSessionSections(parts: SessionSectionParts, showArchived: boolean, searching = false): boolean {
   const { orchestrators, listening, pinned, sections, groups, archived } = parts;
   if (orchestrators.length > 0 || listening.length > 0 || pinned.length > 0) return true;
   if (groups ? groups.groups.length > 0 || groups.apart.length > 0 : sections.length > 0) return true;
-  return showArchived && archived.length > 0;
+  return (showArchived || searching) && archived.length > 0;
 }
 
 /** Which section holds row `key`, or null when it isn't in a foldable section (e.g. a row inside

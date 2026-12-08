@@ -64,7 +64,9 @@ describe('useSectionFolds', () => {
     const view = mountHook((searching: boolean) => useSectionFolds(searching), true);
 
     expect(view.current.isFolded('working')).toBe(false);
-    expect(view.current.isFolded('archived')).toBe(true);
+    // Archived opens on the Recently done sessions the search finds; showArchived adds the rest.
+    expect(view.current.isFolded('archived')).toBe(false);
+    expect(view.current.showArchived).toBe(false);
     expect(view.current.toggleFor('working')).toBeUndefined();
     expect(view.current.toggleFor('archived')).toBeTypeOf('function');
 
@@ -75,7 +77,7 @@ describe('useSectionFolds', () => {
       view.current.toggle('archived');
     });
     expect(JSON.parse(window.localStorage.getItem(SESSION_FOLDS_KEY) ?? '[]')).toEqual(['working']);
-    expect(view.current.isFolded('archived')).toBe(false);
+    expect(view.current.showArchived).toBe(true);
     view.unmount();
   });
 });

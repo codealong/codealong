@@ -713,6 +713,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 onUnpin={sessionPins.remove}
                 desktop={(r) => (r.lane.device || r.session.archived ? null : { ref: 'session', key: r.session.key })}
                 archived={archivedItems}
+                archivedRecentOnly={!!query && !sectionFolds.showArchived}
                 archivedCount={lists.archivedTotal}
                 archivedHasMore={archivedState.hasMore}
                 archivedLoading={archivedState.loading}

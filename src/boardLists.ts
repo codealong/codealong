@@ -17,7 +17,7 @@ import { scheduleProject } from './schedules';
 import type { Board, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, TextHit, Todo } from './types';
 import type { ActionCounts } from './ui/ProjectSwitcher';
 import { prIsOpen, prPlaces, type PrRowItem, prSessionsNow } from './ui/PrsView';
-import { helpersUnder, type SessionItem, type StartedPlace } from './ui/SessionsView';
+import { helpersUnder, recentlyDone, type SessionItem, type StartedPlace } from './ui/SessionsView';
 
 const ELSEWHERE = 'Elsewhere';
 
@@ -400,6 +400,14 @@ export function archivedIn(lanes: Lane[], project: string, query = '', said: Sai
     .flatMap((lane) => lane.sessions.filter((s) => !s.visitor && s.archived).map((s): SessionItem => ({ kind: 'agent', key: `${lane.id}::${s.key}`, lane, session: s })))
     .filter((r) => sessionInQuery(r, query, said))
     .sort((a, b) => b.session.lastActivity - a.session.lastActivity);
+}
+
+/** The archived sessions the Sessions view lists, of those loaded: every one with Archived open;
+ *  with it shut, while a search is on, the Recently done ones it finds, so what you finished this
+ *  week is found as the sessions still listed are; else none. */
+export function archivedListed<T extends { session: Session }>(rows: readonly T[], open: boolean, searching: boolean, now: number): readonly T[] {
+  if (open) return rows;
+  return searching ? recentlyDone(rows, now).recent : [];
 }
 
 /** The archived sessions in a board's project that it has by hand: a board shows what you put on

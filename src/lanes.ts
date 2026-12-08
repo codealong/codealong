@@ -5,6 +5,7 @@
 // worktree's sessions from before its latest work (`earlier`) are left out of its status, as
 // archived ones are.
 
+import { weekStart } from './days';
 import { shortOf } from './devices';
 import { agoPhrase, duration, withTimes } from './format';
 import type { InsightLabel } from './insights';
@@ -292,6 +293,14 @@ export function unreadable(s: Pick<Session, 'status' | 'asks' | 'archived'>): bo
  *  work, waiting on you or failing still shows that. */
 export function archivedShows(s: Pick<Session, 'status'> & Partial<Pick<Session, 'archived'>>): boolean {
   return !!s.archived && (s.status === 'idle' || s.status === 'stopped' || s.status === 'unread');
+}
+
+/** Whether an archived session was done this week: its last activity since where the Last 7 days
+ *  heading starts (days.ts `weekStart`). Its row in Archived has a check for its box
+ *  (ui/primitives `SessionGlyph`), and a search finds it with Archived shut (boardLists.ts
+ *  `archivedListed`). */
+export function doneThisWeek(s: Pick<Session, 'lastActivity'> & Partial<Pick<Session, 'archived'>>, now: number): boolean {
+  return !!s.archived && s.lastActivity >= weekStart(now);
 }
 
 /** Whether Codealong can close a session from its menu (idle.rs `close_one`): one running on

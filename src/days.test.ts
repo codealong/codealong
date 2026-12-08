@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { byDay, newestFirst } from './days';
+import { byDay, newestFirst, weekStart } from './days';
 
 describe('byDay', () => {
   // Noon on a Wednesday, local time.
@@ -20,6 +20,14 @@ describe('byDay', () => {
       ['week', 'Last 7 days', ['d']],
       ['older', 'Older', ['e']],
     ]);
+  });
+});
+
+describe('weekStart', () => {
+  it('is where Last 7 days starts: local midnight six days before today', () => {
+    const now = new Date(2026, 9, 14, 12).getTime();
+    expect(weekStart(now)).toBe(new Date(2026, 9, 8, 0).getTime());
+    expect(byDay([{ t: weekStart(now) }, { t: weekStart(now) - 1 }], (r) => r.t, now).map((d) => d.rows.length)).toEqual([0, 0, 1, 1]);
   });
 });
 
