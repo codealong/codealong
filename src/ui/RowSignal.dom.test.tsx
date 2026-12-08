@@ -136,6 +136,19 @@ describe('AgentRow signal cleanup', () => {
       quiet: true,
       orchestrator: { schedule: 's-1', project: 'Atlas' },
     });
+    const bot = fx.session({
+      key: 'c:bot',
+      title: 'Security Watch',
+      status: 'idle',
+      bot: { id: 'b-1', slug: 'security', name: 'Security Watch', n: 2, current: true },
+      insight: { landing: 'uncommitted' },
+    });
+    const dirty = fx.session({
+      key: 'c:dirty',
+      title: 'WIP feature',
+      status: 'idle',
+      insight: { landing: 'uncommitted' },
+    });
     const idleHelpers: HelperCount = { count: 2, working: 0, waiting: 0, each: [glance('idle', 'h1'), glance('idle', 'h2')] };
     const activeHelpers: HelperCount = { count: 2, working: 0, waiting: 1, each: [glance('needs', 'h1'), glance('idle', 'h2')] };
     const answeredSides: SideCount = { count: 4, working: 0, waiting: 0, each: [glance('idle', 's1')] };
@@ -177,6 +190,26 @@ describe('AgentRow signal cleanup', () => {
           onSelect={() => {}}
           onOpen={() => {}}
         />
+        <AgentRow
+          lane={lane}
+          session={bot}
+          domId="row-bot"
+          now={fx.NOW}
+          slim
+          selected={false}
+          onSelect={() => {}}
+          onOpen={() => {}}
+        />
+        <AgentRow
+          lane={lane}
+          session={dirty}
+          domId="row-dirty"
+          now={fx.NOW}
+          slim
+          selected={false}
+          onSelect={() => {}}
+          onOpen={() => {}}
+        />
       </>,
     );
     try {
@@ -195,6 +228,12 @@ describe('AgentRow signal cleanup', () => {
 
       const r3 = view.el.querySelector('#row-orch')!;
       expect(r3.querySelector('.ca-quietchip')).toBeNull();
+
+      // Bots never display a code-landing chip, while regular sessions still do.
+      const rBot = view.el.querySelector('#row-bot')!;
+      expect(rBot.querySelector('.ca-insight')).toBeNull();
+      const rDirty = view.el.querySelector('#row-dirty')!;
+      expect(rDirty.querySelector('.ca-insight')?.textContent).toBe('Not committed');
     } finally {
       view.unmount();
     }
