@@ -5764,7 +5764,7 @@ done
 
     /// PR #505 review #2: `switch_mode` writes through the session's `ConfigOwner` write sequence so
     /// an older model switch reply with a stale permissive mode cannot overwrite a newer restrictive
-    /// mode (which `on_permission` / `acp_auto_allows` read from `h.options`).
+    /// mode (which `on_permission` / `Acp::auto_allows` read from `h.options`).
     #[test]
     fn switch_mode_ordered_through_config_owner_prevents_stale_model_reply_from_clobbering_mode() {
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));

@@ -479,7 +479,7 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   so it stays loaded, its MCP servers running, until the adapter exits. An ephemeral thread
   leaves no rollout; its id is in `logs_2.sqlite` (`logs.thread_id`, beside `process_uuid`
   `pid:<app-server pid>:…`). An adapter that ran four days held 23 such sets, ~75 MB each
-  (2026-12-08), which is why an idle Codex adapter is retired (`acp_retire_idle_after`). The app's app-server (a child of the app, spoken to over its stdio) holds
+  (2026-12-08), which is why an idle Codex adapter is retired (`Acp::retire_idle_after`). The app's app-server (a child of the app, spoken to over its stdio) holds
   the writer lock of every thread the app has opened while it runs: one opened at 17:01 was
   still held at 17:20, its turn long over, and Codex 0.169's `thread/archive` from another
   app-server was refused at once (2026-11-18). Its windows' socket has no archive (the

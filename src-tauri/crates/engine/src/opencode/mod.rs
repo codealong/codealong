@@ -1334,9 +1334,8 @@ impl crate::harness::Adapter for OpenCode {
         Some(crate::util::home().join(".config/opencode/skills"))
     }
 
-    /// Its command may set its data folder; `acp` is its own subcommand.
-    fn acp_command(&self, account: &crate::config::AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
-        Ok((format!("{} acp", account.command()), Vec::new()))
+    fn acp(&self) -> Option<&dyn crate::harness::Acp> {
+        Some(self)
     }
 
     fn places(&self, _account: &crate::config::AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
@@ -1555,6 +1554,14 @@ impl crate::harness::Adapter for OpenCode {
 
     fn reader(&self, wake: Wake) -> Box<dyn crate::harness::Reader> {
         Box::new(Reader::new(wake))
+    }
+}
+
+/// `opencode acp` (`.claude/rules/opencode.md`).
+impl crate::harness::Acp for OpenCode {
+    /// Its command may set its data folder; `acp` is its own subcommand.
+    fn launch(&self, account: &crate::config::AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
+        Ok((format!("{} acp", account.command()), Vec::new()))
     }
 }
 

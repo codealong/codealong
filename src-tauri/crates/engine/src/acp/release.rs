@@ -93,8 +93,14 @@ pub fn send_live_if(
 
 /// Whether `key` is held by an alive ACP adapter whose `session/close` frees its per-session
 /// worker without keeping an on-disk lock (`agy acp --process-per-session`, `claude-agent-acp`).
+/// Whether a session `harness`'s ACP adapter picked up still holds its on-disk lock after
+/// `session/close` (`Acp::holds_lock_after_close`).
+fn holds_lock_after_close(harness: Harness) -> bool {
+    crate::harness::adapter(harness).acp().is_some_and(|a| a.holds_lock_after_close())
+}
+
 pub fn can_close(key: &str, harness: Harness) -> bool {
-    if crate::harness::adapter(harness).acp_holds_lock_after_close() {
+    if holds_lock_after_close(harness) {
         return false;
     }
     let st = state();
@@ -105,7 +111,7 @@ pub fn can_close(key: &str, harness: Harness) -> bool {
 /// Whether `key` can be closed while idle and still picked back up seamlessly on the next prompt
 /// (`can_close`, plus the adapter offers `session/resume` or `session/load`).
 pub fn can_hibernate(key: &str, harness: Harness) -> bool {
-    if crate::harness::adapter(harness).acp_holds_lock_after_close() {
+    if holds_lock_after_close(harness) {
         return false;
     }
     let st = state();
@@ -118,7 +124,7 @@ pub fn can_hibernate(key: &str, harness: Harness) -> bool {
 /// while a turn or permission prompt is active.
 pub fn close(key: &str, harness: Harness) -> Result<bool> {
     check_not_handing_over()?;
-    if crate::harness::adapter(harness).acp_holds_lock_after_close() {
+    if holds_lock_after_close(harness) {
         return Ok(false);
     }
     let (ag, id) = {
@@ -154,7 +160,7 @@ pub fn close_when_idle(key: &str) {
     if check_not_handing_over().is_err() {
         return;
     }
-    if harness_of(key).is_none_or(|h| crate::harness::adapter(h).acp_holds_lock_after_close()) {
+    if harness_of(key).is_none_or(holds_lock_after_close) {
         return;
     }
     let claimed = {
@@ -251,7 +257,7 @@ pub(super) fn claim_deferred_close(st: &mut State, key: &str, expected_loading: 
 /// the session `loaded = false, teardown = TearDown::Closing` so nothing races in before
 /// `finish_close`.
 pub(super) fn claim_close(st: &mut State, key: &str) -> Option<(Arc<Agent>, String)> {
-    if harness_of(key).is_none_or(|h| crate::harness::adapter(h).acp_holds_lock_after_close()) {
+    if harness_of(key).is_none_or(holds_lock_after_close) {
         return None;
     }
     let h = st.sessions.get(key)?;
@@ -363,7 +369,7 @@ fn check_releasable(st: &State, h: &Hosted, harness: Harness) -> Result<()> {
     if !h.returned.is_empty() {
         bail!("Codealong still holds unsent prompts to put back in this session's reply box: open the session first so they aren't lost.");
     }
-    if h.held && alive(st, &h.account) && crate::harness::adapter(harness).acp_holds_lock_after_close() {
+    if h.held && alive(st, &h.account) && holds_lock_after_close(harness) {
         bail!("{}'s Codealong agent holds this session's lock while it runs, so another terminal or its app can't write to it.", harness.word());
     }
     Ok(())
@@ -568,7 +574,7 @@ pub(super) fn teardown_fresh(
         }
         return true;
     }
-    let holds_lock = crate::harness::adapter(harness).acp_holds_lock_after_close();
+    let holds_lock = holds_lock_after_close(harness);
     let close_attempted = !holds_lock && ag.can("close");
     if close_attempted && send_close(ag, id).is_ok() {
         let mut st = state();

@@ -1243,15 +1243,9 @@ impl crate::harness::Adapter for Antigravity {
         Some(crate::util::home().join(".gemini/config/skills"))
     }
 
-    fn acp_command(&self, account: &AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
-        acp::command(account)
+    fn acp(&self) -> Option<&dyn crate::harness::Acp> {
+        Some(self)
     }
-
-    fn acp_auto_allows(&self, home: &Path, mode: Option<&str>, call: &Value) -> bool {
-        acp::auto_allows(home, mode, call)
-    }
-
-    fn acp_start_mode(&self, home: &Path) -> Option<String> { acp::start_mode(home) }
     fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool { acp::starts_skipping_permissions(account) }
     fn unconditionally_skips_permissions(&self, account: &AccountCfg, _place: crate::start::Place) -> bool {
         account.command.as_deref().is_some_and(|cmd| {
@@ -1707,6 +1701,21 @@ impl crate::harness::Adapter for Antigravity {
 
     fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
         Box::new(Reader::default())
+    }
+}
+
+/// `agy acp` (antigravity/acp.rs).
+impl crate::harness::Acp for Antigravity {
+    fn launch(&self, account: &AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
+        acp::command(account)
+    }
+
+    fn auto_allows(&self, home: &Path, mode: Option<&str>, call: &Value) -> bool {
+        acp::auto_allows(home, mode, call)
+    }
+
+    fn start_mode(&self, home: &Path) -> Option<String> {
+        acp::start_mode(home)
     }
 }
 
@@ -3681,13 +3690,13 @@ mod tests {
         assert_eq!(cli_args("/Users/me/.local/bin/agy acp --worker --log-file=/tmp/agy-acp.log"), None);
 
         let a: AccountCfg = serde_json::from_value(serde_json::json!({ "name": "antigravity", "harness": "antigravity", "home": "~/.gemini/antigravity" })).unwrap();
-        let (cmd, env) = Antigravity.acp_command(&a).unwrap();
+        let (cmd, env) = crate::harness::Acp::launch(&Antigravity, &a).unwrap();
         assert!(cmd.starts_with("agy acp --process-per-session --log-file ") && cmd.contains("agy-acp-antigravity.log"), "{cmd}");
         assert!(env.is_empty());
         assert_eq!(crate::detect::program_of(&cmd), Some("agy"));
 
         let custom: AccountCfg = serde_json::from_value(serde_json::json!({ "name": "ag", "harness": "antigravity", "home": "~/.gemini/antigravity", "command": "FOO=1 /opt/agy" })).unwrap();
-        let (cmd, _) = Antigravity.acp_command(&custom).unwrap();
+        let (cmd, _) = crate::harness::Acp::launch(&Antigravity, &custom).unwrap();
         assert!(cmd.starts_with("FOO=1 /opt/agy acp --process-per-session --log-file "), "{cmd}");
 
         assert_eq!(Antigravity.places(&a, Path::new("/Users/me")).unwrap(), vec![Place::Codealong, Place::Terminal, Place::Background]);

@@ -72,7 +72,8 @@ pub fn adapter_command(a: &AccountCfg) -> std::result::Result<(String, Vec<(Stri
     if let Some(cmd) = a.acp.as_deref().filter(|c| !c.trim().is_empty()) {
         return Ok((cmd.to_string(), Vec::new()));
     }
-    crate::harness::of(a).ok_or_else(|| format!("{} has no Agent Client Protocol adapter.", a.harness))?.acp_command(a)
+    let adapter = crate::harness::of(a).ok_or_else(|| format!("{} has no Agent Client Protocol adapter.", a.harness))?;
+    adapter.acp().ok_or_else(|| format!("{} has no Agent Client Protocol adapter.", adapter.harness().word()))?.launch(a)
 }
 
 /// An adapter package's program, quoted for the shell, or what to run to install it.
