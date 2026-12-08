@@ -28,17 +28,21 @@ describe('the bots a view lists', () => {
   it('moves a bot’s row among the bots’, the bots another project lists keeping their places', () => {
     const l = lane({ id: '/r', path: '/r', sessions: [] });
     const own: SessionItem = { kind: 'agent', key: '/r::k', lane: l, session: session({ key: 'k', status: 'working', bot: { id: 'b', slug: 'b', name: 'B', n: 1, current: true } }) };
-    const bots = ['a', 'b', 'c'].map((id) => bot(id, { worktree: '/r', name: id }));
-    const rows = (order: string[]) => botRows(botsIn(bots, ALL_PROJECTS, order), [own], [l], NOW);
+    // Atlas's bot sits between Northwind's by name, in no worktree the board has here.
+    const bots = [bot('a', { name: 'a', project: 'Northwind', worktree: '/r' }), bot('atlas', { name: 'atlas', project: 'Atlas' }), bot('b', { name: 'b', project: 'Northwind', worktree: '/r' }), bot('c', { name: 'c', project: 'Northwind', worktree: '/r' })];
+    const rows = (order: string[], current = 'Northwind') => botRows(botsIn(bots, current, order), [own], [l], NOW);
     // Its live session's row, by its session's key, to the top; a stand-in's by the bot's key.
-    expect(botOrderAfter([], rows([]), 'k', 0)).toEqual(['b', 'a', 'c']);
-    expect(botOrderAfter([], rows([]), 'bot:a', 3)).toEqual(['b', 'c', 'a']);
-    // Under a project, Atlas's bot listed elsewhere stays where it was among yours.
-    const saved = ['c', 'atlas', 'a', 'b'];
-    expect(botOrderAfter(saved, rows(saved), 'bot:a', 0)).toEqual(['a', 'atlas', 'c', 'b']);
+    expect(botOrderAfter([], bots, rows([]), 'k', 0)).toEqual(['b', 'atlas', 'a', 'c']);
+    expect(botOrderAfter([], bots, rows([]), 'bot:a', 3)).toEqual(['b', 'atlas', 'c', 'a']);
+    // With nothing saved, a bot this project doesn't list keeps its place among them all: All
+    // projects then lists c, atlas, a, b, as it listed a, atlas, b, c before.
+    expect(botOrderAfter([], bots, rows([]), 'bot:c', 0)).toEqual(['c', 'atlas', 'a', 'b']);
+    // And so with an order saved, which a bot made since isn't in yet.
+    const saved = ['c', 'atlas', 'a'];
+    expect(botOrderAfter(saved, bots, rows(saved), 'bot:a', 0)).toEqual(['a', 'atlas', 'c', 'b']);
     // Dropped where it was, or not a bot's row, nothing moves.
-    expect(botOrderAfter(['a', 'b', 'c'], rows([]), 'k', 1)).toBeNull();
-    expect(botOrderAfter(['a', 'b', 'c'], rows([]), 'other', 0)).toBeNull();
+    expect(botOrderAfter(['a', 'b', 'c'], bots, rows(['a', 'b', 'c']), 'k', 1)).toBeNull();
+    expect(botOrderAfter([], bots, rows([]), 'other', 0)).toBeNull();
   });
 
   it('is its session’s row where the board lists it, else a stand-in in its worktree that’s no session', () => {

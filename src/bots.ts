@@ -63,20 +63,22 @@ export function botsIn(bots: readonly BotItem[] | undefined, current: string, or
 export const BOT_ORDER_KEY = 'codealong.botOrder';
 
 /** Your order of the bots after one of their rows under Bots (`rows`, as `botRows` lists them)
- *  moved, by its session's key, to insertion point `index` among them: the bots listed elsewhere
- *  (another project's) keep their places. Null when nothing moves, or the key is no bot's row. */
-export function botOrderAfter(order: readonly string[], rows: readonly SessionItem[], key: string, index: number): string[] | null {
+ *  moved, by its session's key, to insertion point `index` among them: every bot (`bots`) in the
+ *  order All projects lists them, the ones listed elsewhere (another project's) keeping their
+ *  places. Null when nothing moves, or the key is no bot's row. */
+export function botOrderAfter(order: readonly string[], bots: readonly BotItem[], rows: readonly SessionItem[], key: string, index: number): string[] | null {
   const shown = rows.flatMap((r) => (r.session.bot ? [r.session.bot.id] : []));
   const id = rows.find((r) => r.session.key === key)?.session.bot?.id;
   if (!id) return null;
-  const next = reorderGroup(shown, order, id, index);
-  return next.length === order.length && next.every((x, i) => x === order[i]) ? null : next;
+  const listed = botsIn(bots, ALL_PROJECTS, order).map((b) => b.id);
+  const next = reorderGroup(shown, listed, id, index);
+  return next.every((x, i) => x === listed[i]) ? null : next;
 }
 
 /** Your order of the bots (`botsIn`), and moving one in it (`botOrderAfter`). */
-export function useBotOrder(): { order: string[]; move: (rows: readonly SessionItem[], key: string, index: number) => void } {
+export function useBotOrder(): { order: string[]; move: (bots: readonly BotItem[], rows: readonly SessionItem[], key: string, index: number) => void } {
   const [order, setOrder] = useStored(BOT_ORDER_KEY, strings, [] as string[]);
-  const move = useCallback((rows: readonly SessionItem[], key: string, index: number) => setOrder((prev) => botOrderAfter(prev, rows, key, index) ?? prev), [setOrder]);
+  const move = useCallback((bots: readonly BotItem[], rows: readonly SessionItem[], key: string, index: number) => setOrder((prev) => botOrderAfter(prev, bots, rows, key, index) ?? prev), [setOrder]);
   return useMemo(() => ({ order, move }), [order, move]);
 }
 
