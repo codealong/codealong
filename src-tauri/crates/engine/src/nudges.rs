@@ -12,7 +12,10 @@
 //! send take a moment. One here that isn't running is resumed out of sight with it
 //! (`send::tell_waking`) by `[sessions] resume_for_pr_news`, and told then only what asks for work,
 //! or everything where the PR is watched (`for_stopped`), unless another of the PR's sessions runs
-//! or you archived it (`stopped_primaries`). The PR's other
+//! or you archived it before this week (`stopped_primaries`). One you marked done this week stays
+//! an open PR's primary while none of its sessions is listed (board/prs.rs `done_primaries`): off
+//! the board, it's found in the archive (`Nudger::due_with`), and taken out of it before it's
+//! resumed (`bring_back`). The PR's other
 //! sessions (helpers, reviewers, ones that came to its branch) are
 //! told nothing. What you did to the PR yourself, which is what its agent did through `gh` too, is
 //! never told back. `[pull_requests] nudge_about` can keep it to what asks for work (`keep`):
@@ -37,6 +40,7 @@ pub mod filter;
 mod merged;
 pub mod triage;
 
+use crate::archived::ArchivedIndex;
 use crate::automate::{CopyTracker, RetryBackoff, WakeTimer};
 use crate::config::NudgeAbout;
 use crate::engine::{Handle, Trouble};
@@ -156,14 +160,17 @@ pub enum Stopped {
 /// its branch on another device of yours that's connected (`elsewhere`, `running_elsewhere`),
 /// unless that one is a helper or a review (`Session::helper`), since the PR's work may have gone
 /// on there and two agents on one branch get in each other's way; and never with the setting off,
-/// for one you archived or marked done, or one that goes on only with someone at this Mac (a
-/// Claude app session). `reaches` is asked only where nothing else rules it out.
-pub fn stopped_primaries(board: &Board, elsewhere: &BTreeSet<String>, on: bool, reaches: impl Fn(&Session) -> bool) -> BTreeMap<String, Stopped> {
+/// for one you archived or marked done before this week (one done since, at `now`, is Recently
+/// done: board/prs.rs `recently_done`, `done_primaries`), or one that goes on only with someone at
+/// this Mac (a Claude app session). `reaches` is asked only where nothing else rules it out. The
+/// board is the one composed, with its archived sessions still in it (engine/publish.rs).
+pub fn stopped_primaries(board: &Board, elsewhere: &BTreeSet<String>, on: bool, now: i64, reaches: impl Fn(&Session) -> bool) -> BTreeMap<String, Stopped> {
     let runs = |k: &str| board.session(k).is_some_and(|(_, s)| s.live && !s.archived && s.helper.is_none());
+    let since = crate::util::week_start(now);
     let stopped = |pr: &PrItem| {
         let key = pr.primary.as_deref()?;
         let (_, s) = board.session(key).filter(|(lane, s)| lane.device.is_none() && !s.live)?;
-        Some(if !on || s.archived {
+        Some(if !on || (s.archived && !crate::board::recently_done(s, since)) {
             Stopped::Never
         } else if elsewhere.contains(&crate::prlinks::pr_key(&pr.key)) || pr.sessions.iter().any(|o| o.key != key && runs(&o.key)) {
             Stopped::Beside
@@ -321,7 +328,15 @@ impl Nudger {
     /// of what happens from then on (and of an approval it has already, when turned on for that
     /// PR: turning `nudge_by_default` on doesn't tell every approved PR of yours to merge); a PR
     /// the board no longer lists is forgotten, though what's owed for it is still told.
+    #[cfg(test)]
     pub fn due(&mut self, board: &Board, now: i64) -> Vec<Job> {
+        self.due_with(board, &ArchivedIndex::default(), now)
+    }
+
+    /// `due`, with the archived sessions the board was published with (`Handle::snapshot`): a
+    /// PR's primary session you marked done this week (board/prs.rs `done_primaries`) is told
+    /// from there, as it isn't on the board.
+    pub fn due_with(&mut self, board: &Board, archived: &ArchivedIndex, now: i64) -> Vec<Job> {
         self.wake.observe(board.rev);
         let resumes = |pr: &PrItem| board.pr_stopped.get(&pr.key) == Some(&Stopped::Resumes);
         self.copies.prune(now);
@@ -412,13 +427,19 @@ impl Nudger {
         let listed: HashMap<String, &PrItem> = board.prs.iter().map(|p| (crate::prlinks::pr_key(&p.key), p)).collect();
         self.approvals.retain(|(pr, _), at| listed.get(pr).is_some_and(|p| p.state == PrState::Approved || p.updated_at <= *at));
         self.read.retain(|(pr, _), _| listed.contains_key(pr));
-        self.more(board, now)
+        self.more_with(board, archived, now)
     }
 
     /// The jobs due now of what's owed (`due`), by `board`, without looking for what's new on it:
     /// what one job at a time held back, which the thread that sent the last ones asks for as it
     /// ends (`send_now`) rather than waiting for a board that changed.
+    #[cfg(test)]
     pub fn more(&mut self, board: &Board, now: i64) -> Vec<Job> {
+        self.more_with(board, &ArchivedIndex::default(), now)
+    }
+
+    /// `more`, with the archived sessions the board was published with, as `due_with`.
+    pub fn more_with(&mut self, board: &Board, archived: &ArchivedIndex, now: i64) -> Vec<Job> {
         let resumes = |pr: &PrItem| board.pr_stopped.get(&pr.key) == Some(&Stopped::Resumes);
         self.copies.prune(now);
         let copies = &self.copies;
@@ -439,14 +460,16 @@ impl Nudger {
         // A send already under way to a session is let finish first: two typing into one terminal
         // at once would interleave, and one that isn't running would be resumed twice.
         let mut busy: HashSet<String> = self.owed.iter().filter(|(_, o)| o.sending.is_some()).map(|((_, s), _)| s.clone()).collect();
-        let waits = |k: &str| board.session(k).is_some_and(|(_, s)| crate::send::waits_on_you(s));
+        // On the board, or done this week and archived (`due_with`).
+        let session_of = |k: &str| board.session(k).or_else(|| archived.get(k));
+        let waits = |k: &str| session_of(k).is_some_and(|(_, s)| crate::send::waits_on_you(s));
         let mut settle_wake: Option<i64> = None;
         let mut out = Vec::new();
         for ((pr_key, s), o) in self.owed.iter_mut() {
             if o.sending.is_some() || o.why == Why::default() || o.retry.is_waiting(now) || busy.contains(s) || waits(s) {
                 continue;
             }
-            let Some((_, session)) = board.session(s) else { continue };
+            let Some((_, session)) = session_of(s) else { continue };
             o.user_merged |= o.why.ended == Some(PrState::Merged) && board.merged_here.contains(pr_key);
             // Hold a merge nudge while the session is in a turn, and let it settle briefly after
             // recent activity or a turn ending, so an agent that just merged the PR finishes its
@@ -515,8 +538,14 @@ impl Nudger {
 
     /// The wake asked for at `at` came, with the board as it is then: what's due on it, unless a
     /// later board was looked at meanwhile, and when to wake next.
+    #[cfg(test)]
     pub fn woke(&mut self, at: i64, board: &Board, now: i64) -> (Vec<Job>, Option<i64>) {
-        let due = if self.wake.on_woke(at, board.rev) { self.due(board, now) } else { Vec::new() };
+        self.woke_with(at, board, &ArchivedIndex::default(), now)
+    }
+
+    /// `woke`, with the archived sessions the board was published with, as `due_with`.
+    pub fn woke_with(&mut self, at: i64, board: &Board, archived: &ArchivedIndex, now: i64) -> (Vec<Job>, Option<i64>) {
+        let due = if self.wake.on_woke(at, board.rev) { self.due_with(board, archived, now) } else { Vec::new() };
         (due, self.wake())
     }
 
@@ -1010,7 +1039,7 @@ fn deliver(engine: &Handle, job: &Job, text: &str) -> Result<Delivered, String> 
     let told = if !job.stopped {
         crate::send::tell(engine, &job.session, text).map(|_| Delivered::Sent(None))
     } else if engine.read(|b| still_due(b, job)) {
-        crate::send::tell_waking(engine, &job.session, text).map(|resumed| match resumed {
+        bring_back(engine, &job.session).and_then(|_| crate::send::tell_waking(engine, &job.session, text)).map(|resumed| match resumed {
             Some(r) => Delivered::Sent(r.key.filter(|k| *k != job.session)),
             None => Delivered::Skipped,
         })
@@ -1021,6 +1050,19 @@ fn deliver(engine: &Handle, job: &Job, text: &str) -> Result<Delivered, String> 
         let title = engine.read(|b| b.session(&job.session).map(|(_, s)| s.title.clone())).unwrap_or_else(|| job.session.clone());
         format!("“{title}” wasn't told what's new on {}: {e}", job.pr.key)
     })
+}
+
+/// Takes a PR's primary session that you marked done this week (board/prs.rs `done_primaries`)
+/// out of the archive before it's resumed for the PR's news, as a message of yours would
+/// (actions/prompts.rs `unarchive_to_send`): it's back in your list, Recently done no longer,
+/// and a harness may not go on with one it archived (Codex resumes no archived thread).
+fn bring_back(engine: &Handle, key: &str) -> anyhow::Result<()> {
+    if !engine.find_session(key).is_some_and(|(_, s)| s.archived) {
+        return Ok(());
+    }
+    engine.archive(key, false).map_err(|e| anyhow::anyhow!("it couldn't be taken out of the archive to be told: {e:#}"))?;
+    crate::dismissed::undone(key);
+    Ok(())
 }
 
 /// `send_now`, reading a PR's detail with `read`, checking whether the session already merged the
@@ -1124,7 +1166,8 @@ fn send_all_with(
         }
         // What a session was owed besides, which one job at a time held back, goes now rather than
         // with the next board that changed.
-        jobs = nudger.lock().unwrap_or_else(|e| e.into_inner()).more(&engine.board(), now());
+        let (board, archived) = engine.snapshot();
+        jobs = nudger.lock().unwrap_or_else(|e| e.into_inner()).more_with(&board, &archived, now());
     }
     outcomes.notice()
 }
@@ -1347,7 +1390,7 @@ mod tests {
     /// isn't running one Codealong can reach.
     fn resuming(prs: Vec<PrItem>, sessions: Vec<Session>) -> Board {
         let mut b = board(prs, sessions);
-        b.pr_stopped = stopped_primaries(&b, &BTreeSet::new(), true, |_| true);
+        b.pr_stopped = stopped_primaries(&b, &BTreeSet::new(), true, NOW, |_| true);
         b
     }
 
@@ -1377,12 +1420,37 @@ mod tests {
         assert_eq!(jobs.iter().map(|j| (j.stopped, j.about, j.why.approved)).collect::<Vec<_>>(), [(false, NudgeAbout::Everything, true)]);
     }
 
+    /// A PR's primary session you marked done this week (board/prs.rs `done_primaries`) is off the
+    /// board once it's published, in the archive: it's found there, and resumed for what asks for
+    /// work, as one that stopped is.
+    #[test]
+    fn a_primary_done_this_week_is_found_in_the_archive_and_told_what_asks_for_work() {
+        let done = Session { archived: true, last_activity: NOW - 3_600_000, ..stopped(A) };
+        let published = |updated: i64| {
+            let mut b = resuming(vec![PrItem { updated_at: updated, ..pr("o/r#1", PrState::Open, &[A]) }], vec![done.clone()]);
+            let archived = ArchivedIndex::extract(&mut b);
+            (b, archived)
+        };
+        let (first, archived) = published(UPDATED);
+        assert!(first.session(A).is_none() && archived.get(A).is_some());
+        assert_eq!(first.pr_stopped.get("o/r#1"), Some(&Stopped::Resumes));
+        let mut nudger = Nudger::default();
+        assert!(nudger.due_with(&first, &archived, NOW).is_empty());
+        let (commented, archived) = published(UPDATED + 1);
+        let jobs = nudger.due_with(&commented, &archived, NOW);
+        assert_eq!(jobs.iter().map(|j| (j.session.as_str(), j.stopped, j.about)).collect::<Vec<_>>(), [(A, true, NudgeAbout::FeedbackAndChecks)]);
+        // Without the archive, the board alone doesn't have it, and nothing went.
+        let mut nudger = Nudger::default();
+        nudger.due(&first, NOW);
+        assert!(nudger.due(&commented, NOW).is_empty());
+    }
+
     /// What becomes of a PR's news while its primary session isn't running, as the engine works it
     /// out for each board.
     #[test]
     fn a_stopped_primary_is_resumed_unless_another_of_its_prs_sessions_runs() {
         use crate::model::Helper;
-        let of = |b: &Board, on: bool, reaches: bool| stopped_primaries(b, &BTreeSet::new(), on, |_| reaches).get("o/r#1").copied();
+        let of = |b: &Board, on: bool, reaches: bool| stopped_primaries(b, &BTreeSet::new(), on, NOW, |_| reaches).get("o/r#1").copied();
         let with = |sessions: Vec<Session>| board(vec![pr("o/r#1", PrState::Open, &[A, B])], sessions);
         assert_eq!(of(&with(vec![stopped(A), stopped(B)]), true, true), Some(Stopped::Resumes));
         assert_eq!(of(&with(vec![stopped(A), live(B)]), true, true), Some(Stopped::Beside), "the work may have gone on in B");
@@ -1391,10 +1459,15 @@ mod tests {
         assert_eq!(of(&with(vec![stopped(A), helper]), true, true), Some(Stopped::Resumes));
         // A session on its branch on another device, which this Mac's board doesn't list.
         let elsewhere = BTreeSet::from(["o/r#1".to_string()]);
-        assert_eq!(stopped_primaries(&with(vec![stopped(A)]), &elsewhere, true, |_| true).get("o/r#1"), Some(&Stopped::Beside));
-        // Never with the setting off, for one you archived, or one Codealong can't reach.
+        assert_eq!(stopped_primaries(&with(vec![stopped(A)]), &elsewhere, true, NOW, |_| true).get("o/r#1"), Some(&Stopped::Beside));
+        // Never with the setting off, for one you archived before this week, or one Codealong
+        // can't reach. One you marked done this week is resumed as one that stopped is.
+        let done = |at: i64| Session { archived: true, last_activity: at, ..stopped(A) };
         assert_eq!(of(&with(vec![stopped(A)]), false, true), Some(Stopped::Never));
-        assert_eq!(of(&with(vec![Session { archived: true, ..stopped(A) }]), true, true), Some(Stopped::Never));
+        assert_eq!(of(&with(vec![done(NOW - 8 * crate::util::DAY_MS)]), true, true), Some(Stopped::Never));
+        assert_eq!(of(&with(vec![done(NOW - 3_600_000)]), true, true), Some(Stopped::Resumes));
+        assert_eq!(of(&with(vec![done(NOW - 3_600_000), live(B)]), true, true), Some(Stopped::Beside));
+        assert_eq!(of(&with(vec![done(NOW - 3_600_000)]), false, true), Some(Stopped::Never));
         assert_eq!(of(&with(vec![stopped(A)]), true, false), Some(Stopped::Never));
         // Nothing for a primary that runs, nor for a PR with its nudge off.
         assert_eq!(of(&with(vec![live(A)]), true, true), None);

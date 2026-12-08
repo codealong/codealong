@@ -775,6 +775,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
     }
     lanes.sort_by(lane_order);
     let mut pr_list = pr_items(seeds, &lanes, prs, requested, made, github_login, pr_links);
+    done_primaries(&mut pr_list, &lanes, pr_links, crate::util::week_start(now));
     crate::autoreview::asked_again(&mut pr_list, auto_reviews.0, read_now(seeds, made), machines);
     merge_waits(&mut pr_list, &lanes, working_elsewhere);
     apply_review_snoozes(&mut pr_list, review_snoozes, now);

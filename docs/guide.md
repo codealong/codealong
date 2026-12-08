@@ -1740,8 +1740,12 @@ something, changes asked for, failing checks and a conflict, never an approval, 
 whatever the nudge tells of while it runs, unless the PR is watched. It isn't resumed while another of the PR's sessions runs
 on this Mac, or a session runs in a worktree on the PR's branch on another of your devices that's
 connected, unless that one is a helper or a review, since the work may have gone on there and two
-agents on one branch get in each other's way; then nobody is told until it runs. Nor is one you archived or marked done, or one on an account you turned off, and a
-Claude app session, which goes on only in its app, isn't told until it runs. Resumed as a copy
+agents on one branch get in each other's way; then nobody is told until it runs. Nor is one you
+archived or marked done before this week, or one on an account you turned off, and a Claude app
+session, which goes on only in its app, isn't told until it runs. A session you marked done this
+week (Recently done, with a check in Archived) is still the PR's primary session while none of
+the PR's sessions is still listed: news on it that asks for work takes it out of the archive and
+resumes it with it, as a message of yours would, so it's back in your list. Resumed as a copy
 (Claude Code copies a session a background job had into a new job), the copy becomes the PR's
 primary session. The PR's card says which of these it is under its switch. Settings › Automation ›
 Resume a stopped session for its pull request's news (`[sessions] resume_for_pr_news`, on unless

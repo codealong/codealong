@@ -141,4 +141,16 @@ describe('OtherOwnerChips', () => {
     act(() => chips[0].click());
     expect(onShowSession).toHaveBeenCalledWith(lane, owner);
   });
+
+  it('names no PR owner the window doesn’t list, as one marked done this week and kept the PR’s', () => {
+    const current: Session = fx.session({ key: 'codex:codex:side', title: 'Side check' });
+    const lane = fx.lane({ sessions: [current] });
+    const item = fx.prItem({ number: 12, state: 'open', primary: 'claude:claude:done-this-week' });
+    const el = mount(
+      <Host lanes={[lane]} prs={[item]}>
+        <OtherOwnerChips session={current} prs={[fx.pr({ number: 12, state: 'open' })]} />
+      </Host>,
+    );
+    expect(el.querySelectorAll('.ca-ownerchip')).toHaveLength(0);
+  });
 });

@@ -125,7 +125,9 @@ export function OtherOwnerChips({
     else if (!o.what.includes(what)) o.what.push(what);
   };
   if (todo?.primary && todo.primary.session !== session.key) owns('Todo', todo.primary.session);
-  for (const p of prOwners) owns(p.what, p.ownerKey);
+  // A PR's owner the window doesn't list isn't named by its key: one you marked done this week,
+  // which the PR keeps (board/prs.rs `done_primaries`), is in the archive.
+  for (const p of prOwners) if (sessionNamed(names, p.ownerKey)) owns(p.what, p.ownerKey);
   if (owners.length === 0) return null;
 
   return (

@@ -606,32 +606,16 @@ pub fn turn_of(p: &PrRaw, mine: bool, login: Option<&str>, agent_posts: &HashSet
 /// too) goes to the session that started the helper (`helper_parent`), if you haven't archived
 /// that one: an agent hands work to a helper, which opens the PR, reports
 /// and is marked done (`codealong session done`), and the PR would otherwise have nobody to tell
-/// of a review or a failing check, and no session to merge it from.
+/// of a review or a failing check, and no session to merge it from. Failing that, an open one goes
+/// to the session of it you marked done this week (`done_primaries`).
 fn pr_primary(lanes: &[Lane], sessions: &[PrSession], key: &str, links: &PrLinks) -> Option<(String, PrimaryBy)> {
     let archived = |k: &str| home(lanes, k).is_some_and(|(_, s)| s.archived);
     let live: Vec<&PrSession> = sessions.iter().filter(|s| !archived(&s.key)).collect();
     if let Some(k) = links.picked.get(key).filter(|k| live.iter().any(|s| &s.key == *k)) {
         return Some((k.clone(), PrimaryBy::Picked));
     }
-    let reviews = |k: &str| home(lanes, k).is_some_and(|(_, s)| s.helper.as_ref().is_some_and(|h| h.pr.is_some()));
-    let started = |k: &str| home(lanes, k).map_or(i64::MAX, |(_, s)| s.started_at.unwrap_or(s.last_activity));
-    // When its records first show it.
-    let mark = |k: &str| links.made.get(key).into_iter().flatten().find(|(m, _)| m == k).map(|(_, at)| crate::prlinks::mark_order(*at));
-    // The one of `sessions` that did the most of the PR's work, and how.
-    let ranked = |sessions: Vec<&PrSession>| -> Option<(String, PrimaryBy)> {
-        let opener = sessions.iter().filter_map(|s| Some((mark(&s.key)?, started(&s.key), s.key.as_str()))).min().map(|(_, _, k)| k);
-        let pushes = |s: &PrSession| if Some(s.key.as_str()) == opener { s.pushes.max(1) } else { s.pushes };
-        // A session without a mark after every one with one.
-        let best = sessions.iter().min_by_key(|s| (Reverse(pushes(s)), mark(&s.key).unwrap_or((true, i64::MAX)), started(&s.key), s.key.as_str()))?;
-        let by = if Some(best.key.as_str()) == opener {
-            PrimaryBy::Opened
-        } else if best.pushes > 0 {
-            PrimaryBy::Pushed
-        } else {
-            PrimaryBy::Started
-        };
-        Some((best.key.clone(), by))
-    };
+    let reviews = |k: &str| reviews_pr(lanes, k);
+    let ranked = |sessions: Vec<&PrSession>| most_worked(lanes, sessions, key, links);
     if let Some(found) = ranked(live.into_iter().filter(|s| !reviews(&s.key)).collect()) {
         return Some(found);
     }
@@ -641,6 +625,56 @@ fn pr_primary(lanes: &[Lane], sessions: &[PrSession], key: &str, links: &PrLinks
     let parent = |k: &str| helper_parent(lanes, k).filter(|p| !links.unlinked.contains(&(key.to_string(), p.clone())));
     let (best, _) = ranked(sessions.iter().filter(|s| !reviews(&s.key)).collect())?;
     Some((parent(&best)?, PrimaryBy::Helper))
+}
+
+/// Whether the session `key` is an automatic review of a PR (`Helper::pr`), which reads a PR's
+/// work rather than doing it.
+fn reviews_pr(lanes: &[Lane], key: &str) -> bool {
+    home(lanes, key).is_some_and(|(_, s)| s.helper.as_ref().is_some_and(|h| h.pr.is_some()))
+}
+
+/// The one of `sessions` that did the most of PR `key`'s work, and how, as `pr_primary` ranks
+/// them: the most pushes, the one that opened it counting as one; then the earliest its records
+/// mark, then the first started.
+fn most_worked(lanes: &[Lane], sessions: Vec<&PrSession>, key: &str, links: &PrLinks) -> Option<(String, PrimaryBy)> {
+    let started = |k: &str| home(lanes, k).map_or(i64::MAX, |(_, s)| s.started_at.unwrap_or(s.last_activity));
+    // When its records first show it.
+    let mark = |k: &str| links.made.get(key).into_iter().flatten().find(|(m, _)| m == k).map(|(_, at)| crate::prlinks::mark_order(*at));
+    let opener = sessions.iter().filter_map(|s| Some((mark(&s.key)?, started(&s.key), s.key.as_str()))).min().map(|(_, _, k)| k);
+    let pushes = |s: &PrSession| if Some(s.key.as_str()) == opener { s.pushes.max(1) } else { s.pushes };
+    // A session without a mark after every one with one.
+    let best = sessions.iter().min_by_key(|s| (Reverse(pushes(s)), mark(&s.key).unwrap_or((true, i64::MAX)), started(&s.key), s.key.as_str()))?;
+    let by = if Some(best.key.as_str()) == opener {
+        PrimaryBy::Opened
+    } else if best.pushes > 0 {
+        PrimaryBy::Pushed
+    } else {
+        PrimaryBy::Started
+    };
+    Some((best.key.clone(), by))
+}
+
+/// Whether `s` is a session you marked done (archived) since `since` (util.rs `week_start`): by its
+/// last activity, Recently done, as the windows have it (src/lanes.ts `doneThisWeek`).
+pub fn recently_done(s: &Session, since: i64) -> bool {
+    s.archived && s.last_activity >= since
+}
+
+/// An open PR none of whose sessions is still listed, nor a helper's parent (`pr_primary`), goes
+/// to the one of them you marked done this week (`recently_done`, since `since`) that did the most
+/// of its work, as `pr_primary` ranks them: news on it that asks for work brings that one back
+/// (nudges.rs `stopped_primaries`), as a reply of yours would, while it's Recently done. Not an
+/// automatic review, nor a helper: nobody comes back to a helper. A PR that has ended keeps none,
+/// as one whose sessions you archived before this week does.
+pub fn done_primaries(prs: &mut [PrItem], lanes: &[Lane], links: &PrLinks, since: i64) {
+    let done = |k: &str| home(lanes, k).is_some_and(|(_, s)| recently_done(s, since) && s.helper.is_none());
+    for p in prs.iter_mut().filter(|p| p.primary.is_none() && p.state.is_open()) {
+        let key = crate::prlinks::pr_key(&p.key);
+        let found = most_worked(lanes, p.sessions.iter().filter(|s| done(&s.key)).collect(), &key, links);
+        if let Some((k, by)) = found {
+            (p.primary, p.primary_by) = (Some(k), Some(by));
+        }
+    }
 }
 
 /// The session that started the helper `key` (`Helper::parent`), where the board lists it and you
@@ -1121,6 +1155,33 @@ mod tests {
         assert_eq!(primary(&["review"], &links), None);
         let picked = PrLinks { picked: HashMap::from([("o/r#1".to_string(), "review".to_string())]), ..Default::default() };
         assert_eq!(primary(&["review", "b"], &picked).as_deref(), Some("review"));
+    }
+
+    #[test]
+    fn an_open_pr_whose_sessions_are_all_archived_goes_to_the_one_done_this_week() {
+        use crate::util::DAY_MS;
+        let s = |key: &str, at: i64| Session { cwd: "/r/spark-portal".into(), branch: Some("portal".into()), started_at: Some(at - 60_000), last_activity: at, archived: true, ..crate::fixtures::session(key) };
+        let lane = |sessions: Vec<Session>| vec![Lane { repo_slug: Some("sprucehq/spark".into()), branch: Some("portal".into()), ..crate::fixtures::lane("/r/spark-portal", sessions) }];
+        let seeds = vec![seed("/r/spark-portal", "portal")];
+        let since = NOW - 2 * DAY_MS;
+        let primary = |lanes: &[Lane], state: PrState| {
+            let mut p = vec![pr_card(&seeds, lanes, "sprucehq/spark", &HashMap::new(), &pr(state, 0), Some("gwen"), &PrLinks::default(), &BTreeSet::new())];
+            let before = p[0].primary.clone();
+            done_primaries(&mut p, lanes, &PrLinks::default(), since);
+            (before, p[0].primary.clone(), p[0].primary_by)
+        };
+        // Marked done an hour ago: none of its sessions is listed, so it goes to that one.
+        let done = lane(vec![s("done", NOW - 3_600_000)]);
+        assert_eq!(primary(&done, PrState::Open), (None, Some("done".to_string()), Some(PrimaryBy::Started)));
+        // Not one done before the week began, nor for a PR that ended.
+        assert_eq!(primary(&lane(vec![s("done", since - 1)]), PrState::Open), (None, None, None));
+        assert_eq!(primary(&done, PrState::Merged), (None, None, None));
+        // A session still listed keeps it, as before.
+        let listed = lane(vec![s("done", NOW - 3_600_000), Session { archived: false, ..s("on", NOW - 7_200_000) }]);
+        assert_eq!(primary(&listed, PrState::Open).1.as_deref(), Some("on"));
+        // Nor a helper, which nobody comes back to.
+        let helper = Session { helper: Some(Helper { parent: Some("gone".into()), ..Default::default() }), ..s("helper", NOW - 3_600_000) };
+        assert_eq!(primary(&lane(vec![helper]), PrState::Open), (None, None, None));
     }
 
     /// From a real PR: one session opened a small PR from its worktree, with a quiet

@@ -438,6 +438,15 @@ pub fn today_local() -> i64 {
     days_from_civil(tm.tm_year as i64 + 1900, tm.tm_mon as i64 + 1, tm.tm_mday as i64)
 }
 
+/// Where the Last 7 days heading starts on this Mac's clock: midnight six days before the day of
+/// `now` (epoch ms), as src/days.ts `weekStart` has it. A session marked done since is Recently
+/// done (board/prs.rs `recently_done`).
+pub fn week_start(now: i64) -> i64 {
+    let tm = crate::os::system::localtime(now.div_euclid(1000));
+    let (y, m, d) = civil_from_days(days_from_civil(tm.tm_year as i64 + 1900, tm.tm_mon as i64 + 1, tm.tm_mday as i64) - 6);
+    local_ms(y, m, d, 0, 0, 0, 0).unwrap_or(now - 7 * DAY_MS)
+}
+
 /// A time on this Mac's clock, in its time zone as it was on that day, as epoch milliseconds.
 pub fn local_ms(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64, millis: i64) -> Option<i64> {
     // SAFETY: a zeroed tm is a valid one.
@@ -1117,6 +1126,16 @@ mod tests {
         assert_eq!(ms % 1000, 928);
         let tm = crate::os::system::localtime(ms / 1000);
         assert_eq!((tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec), (2026, 10, 14, 17, 45, 37));
+    }
+
+    #[test]
+    fn a_week_starts_at_midnight_six_days_back_on_this_macs_clock() {
+        // A Wednesday noon: the week starts on the Thursday before, as the Last 7 days heading does.
+        let noon = local_ms(2026, 10, 14, 12, 0, 0, 0).unwrap();
+        assert_eq!(week_start(noon), local_ms(2026, 10, 8, 0, 0, 0, 0).unwrap());
+        // Across a month's end, and at a day's first and last moments.
+        assert_eq!(week_start(local_ms(2026, 11, 3, 0, 0, 0, 0).unwrap()), local_ms(2026, 10, 28, 0, 0, 0, 0).unwrap());
+        assert_eq!(week_start(local_ms(2026, 11, 3, 23, 59, 59, 999).unwrap()), local_ms(2026, 10, 28, 0, 0, 0, 0).unwrap());
     }
 
     #[test]
