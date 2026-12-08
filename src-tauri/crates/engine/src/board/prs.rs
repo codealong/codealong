@@ -153,9 +153,12 @@ fn made_item(repos: &HashMap<&str, (&str, &str, Option<&str>)>, owners: &HashMap
 /// none. The engine reads the ones in repos whose PRs aren't read by their numbers (ghpoll.rs
 /// `made_to_read`), which are listed only with such a session (`made_item`). Links aren't put
 /// first: every PR an automatic review was started on has one, hundreds of them a month in a busy
-/// repo, and put first they kept the latest PRs from being read.
-pub fn worked_prs(links: &PrLinks, lanes: &[Lane]) -> Vec<String> {
-    let on_board: HashSet<&str> = lanes.iter().flat_map(|l| l.sessions.iter().map(|s| s.key.as_str())).collect();
+/// repo, and put first they kept the latest PRs from being read. The sessions you marked done this
+/// week (`done`: `recently_done`, in the archive the board leaves them to) count as listed: news on
+/// a PR of theirs brings one back (`done_primaries`), so it's read for that.
+pub fn worked_prs(links: &PrLinks, lanes: &[Lane], done: &HashSet<&str>) -> Vec<String> {
+    let mut on_board: HashSet<&str> = lanes.iter().flat_map(|l| l.sessions.iter().map(|s| s.key.as_str())).collect();
+    on_board.extend(done);
     let mut prs: Vec<(Reverse<i64>, &String)> = links
         .worked
         .iter()
@@ -192,10 +195,10 @@ pub fn owned_elsewhere(machines: &crate::shared::Machines, lanes: &[Lane]) -> Ve
 /// The PRs to read by their numbers where their repos' PRs aren't read (ghpoll.rs `made_to_read`,
 /// which reads only so many, the first it's given): the ones another machine owns first
 /// (`owned_elsewhere`), a few at most, and kept from this machine's reviews for that one by
-/// however many PRs its sessions worked on; then those (`worked_prs`).
-pub fn read_by_number(links: &PrLinks, lanes: &[Lane], machines: &crate::shared::Machines) -> Vec<String> {
+/// however many PRs its sessions worked on; then those (`worked_prs`, with `done`).
+pub fn read_by_number(links: &PrLinks, lanes: &[Lane], done: &HashSet<&str>, machines: &crate::shared::Machines) -> Vec<String> {
     let mut keys = owned_elsewhere(machines, lanes);
-    for key in worked_prs(links, lanes) {
+    for key in worked_prs(links, lanes, done) {
         if !keys.contains(&key) {
             keys.push(key);
         }
@@ -664,10 +667,11 @@ pub fn recently_done(s: &Session, since: i64) -> bool {
 /// to the one of them you marked done this week (`recently_done`, since `since`) that did the most
 /// of its work, as `pr_primary` ranks them: news on it that asks for work brings that one back
 /// (nudges.rs `stopped_primaries`), as a reply of yours would, while it's Recently done. Not an
-/// automatic review, nor a helper: nobody comes back to a helper. A PR that has ended keeps none,
+/// automatic review, nor a helper: nobody comes back to a helper; nor one moved to another
+/// account (`Session::moved_to`), whose copy went on with its work. A PR that has ended keeps none,
 /// as one whose sessions you archived before this week does.
 pub fn done_primaries(prs: &mut [PrItem], lanes: &[Lane], links: &PrLinks, since: i64) {
-    let done = |k: &str| home(lanes, k).is_some_and(|(_, s)| recently_done(s, since) && s.helper.is_none());
+    let done = |k: &str| home(lanes, k).is_some_and(|(_, s)| recently_done(s, since) && s.helper.is_none() && s.moved_to.is_none());
     for p in prs.iter_mut().filter(|p| p.primary.is_none() && p.state.is_open()) {
         let key = crate::prlinks::pr_key(&p.key);
         let found = most_worked(lanes, p.sessions.iter().filter(|s| done(&s.key)).collect(), &key, links);
@@ -1092,7 +1096,7 @@ mod tests {
         let sessions = ["a"].map(crate::fixtures::session);
         let lanes = vec![Lane { repo_slug: Some("o/r".into()), ..crate::fixtures::lane("/w", sessions.to_vec()) }];
         let links = PrLinks { worked: (1..=80).map(|n| (format!("o/r#{n}"), vec!["a".to_string()])).collect(), ..PrLinks::default() };
-        let keys = read_by_number(&links, &lanes, &studio(vec![card("o/r#500", "open", true), card("o/r#3", "open", true)]));
+        let keys = read_by_number(&links, &lanes, &HashSet::new(), &studio(vec![card("o/r#500", "open", true), card("o/r#3", "open", true)]));
         assert_eq!(&keys[..2], ["o/r#3", "o/r#500"]);
         assert_eq!(keys.len(), 81, "#3 once");
     }
@@ -1120,10 +1124,14 @@ mod tests {
         links.worked.insert("o/r#7".into(), vec!["linked".into()]);
         links.linked_at.extend([("o/r#4".to_string(), 400), ("o/r#6".to_string(), 500), ("o/r#7".to_string(), 1)]);
         // By the latest mark or link: an old link no longer goes before a newer mark.
-        assert_eq!(worked_prs(&links, &lanes), ["o/r#6", "o/r#4", "o/r#2", "o/r#3", "o/r#1", "o/r#7"]);
+        let none = HashSet::new();
+        assert_eq!(worked_prs(&links, &lanes, &none), ["o/r#6", "o/r#4", "o/r#2", "o/r#3", "o/r#1", "o/r#7"]);
         // Every session it had unlinked by hand: it's no one's.
         links.unlinked.insert(("o/r#3".into(), "c".into()));
-        assert_eq!(worked_prs(&links, &lanes), ["o/r#6", "o/r#4", "o/r#2", "o/r#1", "o/r#7"]);
+        assert_eq!(worked_prs(&links, &lanes, &none), ["o/r#6", "o/r#4", "o/r#2", "o/r#1", "o/r#7"]);
+        // One marked done this week, which the board leaves to the archive, as if it were listed:
+        // news on #5 would bring it back.
+        assert_eq!(worked_prs(&links, &lanes, &HashSet::from(["gone"])), ["o/r#5", "o/r#6", "o/r#4", "o/r#2", "o/r#1", "o/r#7"]);
     }
 
     #[test]
@@ -1182,6 +1190,10 @@ mod tests {
         // Nor a helper, which nobody comes back to.
         let helper = Session { helper: Some(Helper { parent: Some("gone".into()), ..Default::default() }), ..s("helper", NOW - 3_600_000) };
         assert_eq!(primary(&lane(vec![helper]), PrState::Open), (None, None, None));
+        // Nor one moved to another account, though it started first: its copy, marked done since,
+        // went on with the work.
+        let moved = lane(vec![Session { moved_to: Some("copy".into()), ..s("original", NOW - 7_200_000) }, s("copy", NOW - 3_600_000)]);
+        assert_eq!(primary(&moved, PrState::Open).1.as_deref(), Some("copy"));
     }
 
     /// From a real PR: one session opened a small PR from its worktree, with a quiet

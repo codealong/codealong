@@ -487,7 +487,9 @@ function PrCard({ card, prRef: ref, url, onBrowse, clickShows }: CardProps) {
           <p className="ca-hovercard-meta">
             {nudgeWords(listed, nudges, nudgedOf(listed, primary), nudgeAbout, watches)}
           </p>
-          {nudges && listed.primary && (
+          {/* Not for a primary you marked done this week, which isn't listed (board/prs.rs
+              `done_primaries`): a watch is on a session picked from the list (`PrItem::watched`). */}
+          {nudges && listed.primary && primary && (
             <label className="ca-check ca-prhover-watch">
               <CheckBox checked={watches} onChange={(on) => setWatch(listed.key, on)} />
               <span>Watch this PR: tell it everything, even if it has stopped</span>

@@ -9,11 +9,13 @@
 //! (delivers the original message) if the harness doesn't support side forks, times out, or
 //! returns unparseable output.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use crate::archived::ArchivedIndex;
 use crate::config::NudgeAbout;
 use crate::engine::Handle;
-use crate::model::PrItem;
+use crate::model::{Board, Lane, PrItem};
 use crate::nudges::{left_out_line, Why, ENDED, NOT_A_MERGE};
 
 /// Maximum time a side-fork triage helper may run before failing open.
@@ -159,10 +161,11 @@ pub fn triage_nudge(engine: &Handle, job: &crate::nudges::Job, raw_message: Stri
         return Some(raw_message);
     }
     let Ok(cfg) = crate::config::current() else { return Some(raw_message) };
-    let board = engine.board();
+    let (board, archived) = engine.snapshot();
     if !board.repo_settings.pull_requests(&cfg.pull_requests, &job.pr).triage_nudges {
         return Some(raw_message);
     }
+    let board = with_archived(board, &archived, &job.session);
     let prompt = nudge_prompt(&job.pr, &job.why, &raw_message);
     let label = format!("Triage: PR #{} {}", job.pr.number, job.pr.title.trim());
     let Ok(reply) = crate::side::run_session_once(&board, &cfg, &job.session, &prompt, Some(&label), TIMEOUT) else {
@@ -173,6 +176,23 @@ pub fn triage_nudge(engine: &Handle, job: &crate::nudges::Job, raw_message: Stri
         Some(Decision::Notify(digest)) => Some(format_triaged_nudge(&job.pr, &digest, job.runs_about)),
         None => Some(raw_message),
     }
+}
+
+/// The board a triage copy of `key` is made from: a PR's primary session you marked done this
+/// week (board/prs.rs `done_primaries`) is in the archive until it's told (nudges.rs `bring_back`),
+/// so it's put on a copy of the board for the copy to be made from, and stays archived when the
+/// triage says to let it be.
+fn with_archived(board: Arc<Board>, archived: &ArchivedIndex, key: &str) -> Arc<Board> {
+    if board.session(key).is_some() {
+        return board;
+    }
+    let Some((lane, s)) = archived.get(key) else { return board };
+    let mut copy = (*board).clone();
+    match copy.lanes.iter_mut().find(|l| l.id == lane.id) {
+        Some(l) => l.sessions.push(s.clone()),
+        None => copy.lanes.push(Lane { sessions: vec![s.clone()], ..lane.clone() }),
+    }
+    Arc::new(copy)
 }
 
 /// Runs the side-fork triage helper for an automatic own-PR review handback (`[reviews.own]`).
@@ -192,7 +212,28 @@ pub fn triage_own_review(engine: &Handle, pr: &PrItem, head: &str, session: &str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::PrState;
+    use crate::model::{PrState, Session};
+
+    /// A PR's primary session marked done this week is triaged from the archive, on a copy of the
+    /// board in its worktree, leaving the board as it was; one the board lists, from the board.
+    #[test]
+    fn a_primary_done_this_week_is_triaged_from_the_archive() {
+        let done = |key: &str| Session { archived: true, ..crate::fixtures::session(key) };
+        let mut b = Board { lanes: vec![crate::fixtures::lane("/w", vec![done("a"), crate::fixtures::session("b")]), crate::fixtures::lane("/v", vec![done("c")])], ..Board::default() };
+        let archived = ArchivedIndex::extract(&mut b);
+        let board = Arc::new(b);
+        let lanes = |b: &Board| b.lanes.iter().map(|l| (l.path.clone(), l.sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let before = lanes(&board);
+        assert!(board.session("a").is_none() && board.session("c").is_none());
+        let copy = with_archived(Arc::clone(&board), &archived, "a");
+        assert_eq!(copy.session("a").map(|(l, s)| (l.path.as_str(), s.archived)), Some(("/w", true)), "in its worktree, still archived");
+        assert_eq!(copy.lanes.len(), board.lanes.len());
+        let copy = with_archived(Arc::clone(&board), &archived, "c");
+        assert_eq!(copy.session("c").map(|(l, _)| l.path.as_str()), Some("/v"), "a worktree with nothing else listed comes with it");
+        assert_eq!(lanes(&board), before);
+        assert!(Arc::ptr_eq(&with_archived(Arc::clone(&board), &archived, "b"), &board));
+        assert!(Arc::ptr_eq(&with_archived(Arc::clone(&board), &archived, "gone"), &board));
+    }
 
     fn sample_pr() -> PrItem {
         PrItem {
