@@ -78,8 +78,9 @@ const SHARED: &str = "shared:";
 /// How a PR's move is told apart (`found`): one that's yours doesn't wait out the gap either, as
 /// its states in between would go unnoted, and the one it ends at be told against the last.
 const PR_MOVE: &str = "pr:";
-/// Its session is started afresh this often, its notes carrying what the last one knew.
-pub const FRESH_AFTER: &str = "1d";
+/// How long its session goes on, as a new bot's does (bots/mod.rs `FRESH_AFTER`): for good, its
+/// harness compacting it as it fills, unless it's set to start afresh.
+pub const FRESH_AFTER: &str = crate::bots::FRESH_AFTER;
 
 /// Whether a schedule is an orchestrator that runs: one that's paused or finished keeps watch over
 /// nothing, and what it kept watch over goes to All projects'.

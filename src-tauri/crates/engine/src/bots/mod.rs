@@ -2,9 +2,11 @@
 //! standing prompt that says who it is and what it may do, notes it keeps between its sessions,
 //! and the schedules that wake it (`To::Bot`). The bot is what lasts; its session doesn't. A bot has
 //! one session at a time: the first message to it starts one, the rest go to it (once its turn
-//! ends, when it's at work or waiting on you), and once that session has gone on long enough
-//! (`fresh_after`, a day for a new bot), or you start it afresh, or it's marked done, the next
-//! message starts another, which goes on from the notes and is told of the one before it. The one
+//! ends, when it's at work or waiting on you). That session goes on, its harness compacting its
+//! conversation as it fills, and is handed its standing prompt again once it has (bots/prompt.rs
+//! `compacted`). When it's set to go on only so long (`fresh_after`, none for a new bot), or you
+//! start it afresh, or it's marked done, the next message starts another, which goes on from the
+//! notes and is told of the one before it. The one
 //! it took over from is marked done once the new one has shown (runner.rs `retire`), and the bot
 //! keeps a list of them (`Track::was`), so its earlier sessions are a click away and never among
 //! your sessions.
@@ -39,8 +41,9 @@ use crate::model::Board;
 use crate::schedules::{self, rule::Zone, Fired, Leaving, PastSession, RunRecord, Runs, Schedule, To, Track, When};
 use crate::start::Place;
 
-/// How long a new bot's session goes on before the next message starts another.
-pub const FRESH_AFTER: &str = "1d";
+/// How long a new bot's session goes on before the next message starts another: for good, its
+/// harness compacting its conversation as it fills. A bot is set to start afresh only when asked.
+pub const FRESH_AFTER: &str = "";
 /// What a bot is named by where a session could be: `bot:security`.
 pub const PREFIX: &str = "bot:";
 const WHAT: &str = "a list of bots";

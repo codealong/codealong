@@ -2438,10 +2438,11 @@ Commands:
           own (`bot:security`), one session at a time. Give it a name and a standing
           prompt (--prompt or --prompt-file): who it is, what it looks after and how,
           what each of its sessions starts from. Its sessions start in the worktree
-          you're in (--worktree for another, --chat for none), are quiet, and a new one
-          takes over after a day (--fresh-after), going on from its notes. Wake it with
-          schedules (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made
-          by an agent, it's that agent's. Prints it
+          you're in (--worktree for another, --chat for none), are quiet, and go on in
+          one session that's compacted as it fills, unless --fresh-after says how long
+          one goes on before the next takes over from its notes. Wake it with schedules
+          (`schedule add --to-bot <bot>`), or write to it (`bot send`). Made by an
+          agent, it's that agent's. Prints it
   edit    Change a bot in place: it keeps its id, its sessions and its notes. Only
           what's given changes; a yes-or-no option is turned off with `=no`
           (`--quiet=no`). Prints it
@@ -2552,9 +2553,10 @@ A new bot: an agent Codealong keeps going for your user under a name of its own
 (`bot:security`), one session at a time. Give it a name and a standing prompt (--prompt
 or --prompt-file): who it is, what it looks after and how, what each of its sessions
 starts from. Its sessions start in the worktree you're in (--worktree for another,
---chat for none), are quiet, and a new one takes over after a day (--fresh-after), going
-on from its notes. Wake it with schedules (`schedule add --to-bot <bot>`), or write to
-it (`bot send`). Made by an agent, it's that agent's. Prints it
+--chat for none), are quiet, and go on in one session that's compacted as it fills,
+unless --fresh-after says how long one goes on before the next takes over from its
+notes. Wake it with schedules (`schedule add --to-bot <bot>`), or write to it (`bot
+send`). Made by an agent, it's that agent's. Prints it
 
 Usage: codealong bot add [OPTIONS] <NAME>
 
@@ -2625,8 +2627,9 @@ Options:
             adapter
 
       --fresh-after <FRESH_AFTER>
-          Once its session started this long ago (`1d`, a new bot's, or `12h`), the next
-          message starts another, from its notes; empty for never
+          Once its session started this long ago (`1d`, `12h`), the next message starts
+          another, from its notes; empty for never (a new bot's), its session compacted
+          as it fills
 
       --quiet[=<YES|NO>]
           Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so
@@ -2743,8 +2746,9 @@ Options:
             adapter
 
       --fresh-after <FRESH_AFTER>
-          Once its session started this long ago (`1d`, a new bot's, or `12h`), the next
-          message starts another, from its notes; empty for never
+          Once its session started this long ago (`1d`, `12h`), the next message starts
+          another, from its notes; empty for never (a new bot's), its session compacted
+          as it fills
 
       --quiet[=<YES|NO>]
           Its sessions are quiet (a new bot's are): a turn they end isn't Your turn, so

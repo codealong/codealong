@@ -1173,7 +1173,7 @@ pub fn reference_text() -> String {
 /// prints nothing, so the harness's own prompt stays the way to answer.
 fn session_hook(event: &str) {
     let starting = event.strip_prefix("session-start:");
-    if starting.is_none() && !matches!(event, "permission-request" | "message-display" | "codex-permission-request" | "chrome-ready") {
+    if starting.is_none() && !matches!(event, "permission-request" | "message-display" | "codex-permission-request" | "chrome-ready" | "bot-compacted") {
         return;
     }
     let mut input = String::new();
@@ -1181,6 +1181,14 @@ fn session_hook(event: &str) {
     if let Some(harness) = starting {
         if read_ok {
             whoami::session_start(harness, &input);
+        }
+        return;
+    }
+    // Claude Code's `SessionStart` once it has compacted a session's conversation (its `compact`
+    // matcher): a bot's session is handed its standing prompt again.
+    if event == "bot-compacted" {
+        if read_ok {
+            whoami::bot_compacted("claude", &input);
         }
         return;
     }

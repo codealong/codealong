@@ -6415,8 +6415,11 @@ sent to it: by the schedules that wake it, by you, by other sessions and by the 
 The bot is what lasts; its session doesn't. The first message to it starts one, the rest go to it
 (while it's at work, or waits on you for something its harness holds, once its turn ends or that's
 answered, as a schedule's runs do; several in one message, or going on with it out of sight when
-it stopped), and once that session has gone on long enough (a day, for a new
-bot; `--fresh-after`, or empty for never), is started afresh (`bot fresh`), or is marked done, the
+it stopped). That session goes on for good, its harness compacting its conversation as it fills:
+once a Claude Code session of a bot's has been compacted, it's handed again what it was told as it
+started (its standing prompt, what it is, where its notes are), which the summary may have cut
+short. Once it has gone on as long as the bot is set to let it (How long a session of it goes on, or
+`--fresh-after`; none for a new bot), is started afresh (`bot fresh`), or is marked done, the
 next message starts another. A new session starts from the standing prompt, then is told what it is
 (a bot's session that a later one takes over from), where its notes are (`bots/<id>/notes.md`, to
 read first and keep up to date), that what it hands off goes to helpers (`codealong start --helper

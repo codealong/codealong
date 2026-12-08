@@ -55,9 +55,9 @@ fn a_bot_needs_a_name_a_slug_and_a_standing_prompt() {
 }
 
 #[test]
-fn a_new_bot_keeps_its_sessions_quiet_a_day_and_may_start_and_send_but_not_wake() {
+fn a_new_bot_keeps_one_quiet_session_and_may_start_and_send_but_not_wake() {
     let b = Bot::default();
-    assert_eq!(b.fresh_after, "1d");
+    assert_eq!(b.fresh_after, "", "one session, compacted as it fills, unless it's set to start afresh");
     assert!(b.quiet && b.may.send && b.may.start && !b.may.wake && !b.paused);
 }
 
@@ -358,7 +358,7 @@ fn a_bot_never_merges_and_starts_or_sends_only_where_it_may() {
 
 #[test]
 fn a_bots_session_that_has_gone_on_long_enough_is_taken_over_from_only_once_its_turn_ends() {
-    let s = schedule(&Bot { account: "atlas".into(), ..bot("b-1", "security") });
+    let s = schedule(&Bot { account: "atlas".into(), fresh_after: "1d".into(), ..bot("b-1", "security") });
     let now = 3 * DAY_MS;
     let track = Track { thread: Some("k".into()), thread_since: Some(DAY_MS), n: 3, armed_at: 1, ..Track::default() };
     let on = |status: Status| Board { lanes: vec![lane("/r", vec![Session { status, account: "atlas".into(), ..session("k") }])], github_polled: true, ..Board::default() };
@@ -367,8 +367,11 @@ fn a_bots_session_that_has_gone_on_long_enough_is_taken_over_from_only_once_its_
     assert!(matches!(runner::step(&on(Status::Needs), &cfg, &s, &track, "x", &[], now), Step::Wait { key, needs_you: true } if key == "k"));
     assert!(matches!(runner::step(&on(Status::Idle), &cfg, &s, &track, "x", &[], now), Step::Start { .. }));
     // Not a day on, it's sent to.
-    let lately = Track { thread_since: Some(now - 1000), ..track };
+    let lately = Track { thread_since: Some(now - 1000), ..track.clone() };
     assert!(matches!(runner::step(&on(Status::Idle), &cfg, &s, &lately, "x", &[], now), Step::Send { key } if key == "k"));
+    // A new bot's goes on for good, its harness compacting it: two days on, it's sent to.
+    let kept = schedule(&Bot { account: "atlas".into(), ..bot("b-1", "security") });
+    assert!(matches!(runner::step(&on(Status::Idle), &cfg, &kept, &track, "x", &[], now), Step::Send { key } if key == "k"));
 }
 
 #[test]

@@ -10,6 +10,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/codealong\" session hook bot-compacted 2>/dev/null || true",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "PreToolUse": [
