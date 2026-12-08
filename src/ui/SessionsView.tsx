@@ -345,7 +345,7 @@ export function NewBotButton() {
 
 /** The drag of the bots' own rows under Bots (`botKeys`, in your order), among themselves and
  *  nowhere else (bots.ts `useBotOrder`). What's under a bot is dragged as it is in the list
- *  (`listed`): the bots' list, marked theirs, is none of its. */
+ *  (`listed`), and lands there: the bots' list, marked theirs, is passed over. */
 function useBotDrag(rows: readonly SessionItem[], keys: readonly string[] = [], onPlace?: (key: string, index: number) => void) {
   const drag = useRowDrag({ onPlace, label: (key) => rows.find((r) => r.session.key === key)?.session.bot?.name ?? '' });
   /** How the rows of `head`'s family under Bots are dragged. */

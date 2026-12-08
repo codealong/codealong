@@ -1,7 +1,8 @@
 // Checks reordering the bots under Bots in Sessions (bots.ts `useBotOrder`, SessionsView.tsx
 // `botDrag`): they start by name, a bot's row dragged above another's moves there and stays in
 // that order, kept as yours, with what's under it going along; it's no pin, and a helper under a
-// bot dragged up among the bots pins nothing and moves no bot. ⌃⌘↓ on a bot's row moves it down.
+// bot dragged up is pinned, as any session dragged up the list is, moving no bot. ⌃⌘↓ on a bot's
+// row moves it down.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-order-check.js
 (function () {
   window.__BOTS__ = {};
@@ -49,12 +50,16 @@
       var first = heads()[0];
       var nested = first.nextElementSibling;
       check('its helpers went with it', !!nested && nested.classList.contains('is-nested'), nested && nested.className);
-      // A helper under it, dragged up above the bots, is dropped in no list: no pin, no move.
+      // A helper under it, dragged up above the bots, lands in the list around them: it's pinned.
       var helper = all('.ca-orchestrators .ca-lane.is-nested')[0];
-      return drag(helper, box(first).top + 2);
+      var key = helper.id.split('::').pop();
+      return drag(helper, box(first).top + 2).then(function (shown) {
+        var pins = sent('set_pinned').map(function (a) { return a.keys; });
+        check('a helper dragged up from under a bot says Pin', /Pin/.test(shown.ghost), shown.ghost);
+        check('and is pinned first', pins.length === 1 && pins[0][0] === key, JSON.stringify(pins) + ' ' + key);
+      });
     })
     .then(function () {
-      check('a helper dragged among the bots pins nothing', sent('set_pinned').length === 0, JSON.stringify(sent('set_pinned')));
       check('and moves no bot', names().join(',') === 'sec,rel' && saved().join(',') === 'b-sec,b-rel', names().join(',') + ' ' + JSON.stringify(saved()));
       // ⌃⌘↓ on the first bot's row moves it below the other.
       heads()[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));

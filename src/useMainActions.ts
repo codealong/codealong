@@ -464,7 +464,7 @@ export function useMainActions(deps: MainActionsDeps) {
   const orderedLanes = useMemo(() => (sessionGroup === 'worktree' ? orderedGroupKeys(groupedSecs) : NO_PICKS), [sessionGroup, groupedSecs]);
   const moveGroupLane = useCallback((id: string, index: number) => groupPrefs.placeGroup('worktree', orderedLanes, id, index), [groupPrefs, orderedLanes]);
   /** Moves a bot's row under Bots, by its session's key, to insertion point `index` among the bots'. */
-  const moveBot = useCallback((key: string, index: number) => botOrder.move(lists.botsListed, key, index), [botOrder, lists.botsListed]);
+  const moveBot = useCallback((key: string, index: number) => botOrder.move(board?.bots ?? [], lists.botsListed, key, index), [botOrder, board?.bots, lists.botsListed]);
 
   /** Shows a worktree: on the canvas its card; in Sessions grouped by worktree its heading,
    *  selected; else its panel in place of the one beside the list, with the way back to it
