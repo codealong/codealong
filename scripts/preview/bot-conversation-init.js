@@ -3,7 +3,7 @@
 // reply, a turn that failed, and its reply to your last question as it's written. With
 // `window.__BOT_SHOW__ = 'quiet'` set before, its start, with the first quiet turns opened; with
 // 'session', its session's record under the bar back to the conversation; with 'pill', the card of
-// the pill of the session it started that asks you something.
+// the row in its header's tree of the session it started that asks you something.
 //   PREVIEW_FIXTURE=1 PREVIEW_INIT=scripts/preview/bot-conversation-init.js PREVIEW_NAME=bot-conversation scripts/preview.sh sessions
 (function () {
   window.__BOTS__ = { started: true, asks: true };
@@ -25,7 +25,8 @@
         setTimeout(function () { var log = document.querySelector('.ca-botconv'); if (log) log.scrollTop = 0; }, 300);
       }
       if (window.__BOT_SHOW__ === 'pill') {
-        var pill = document.querySelector('.ca-botpill-chip.is-waiting');
+        var pill = Array.prototype.filter.call(document.querySelectorAll('.ca-sessinsp-kid'), function (k) { return !!k.querySelector('.ca-insight'); })[0];
+        pill = pill && pill.querySelector('.ca-sessinsp-kin');
         if (pill) pill.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
       }
       if (window.__BOT_SHOW__ === 'session') {

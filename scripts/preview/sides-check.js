@@ -8,8 +8,9 @@
 // it there; a double-click on the chip lists them all under it, and a row at the end says how
 // many would leave the list and takes them away, as a double-click on the helpers' chip and its
 // row do for the helper that's done; once the answer comes, its row leaves the list; and the
-// session's header names what came of it, the latest first: the side conversation, then the
-// rest under "+N more", the helpers among them.
+// session's header has what came of it in a tree (lineage.ts `cameTree`): the side conversation
+// answering and the helper at work in sight, the rest, the helper that's done among them, under
+// Show N finished.
 //   PREVIEW_INIT=scripts/preview/sides-init.js PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/sides-check.js
 (function () {
   var dblclick = function (el) { el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); };
@@ -72,15 +73,18 @@
       await until(function () { return !helperRow(1); }, 5000, 'the helper that’s done gone again');
       check('which takes it away again', !!helperRow(0) && folds().length === 0);
 
-      // The session's header: what came of it, the latest first.
+      // The session's header: what came of it in a tree, what's at work or answering in sight.
       var kin = function () { return all('.ca-sessinsp-head .ca-sessinsp-kid'); };
       var more = function () { return q('.ca-sessinsp-head .ca-sessinsp-kids-more'); };
-      check('the header names the latest of what came of it, the side conversation', kin().length === 1 && !!q('.ca-sessinsp-kin.is-side', kin()[0]) && /Can we parallelize this\?/.test(kin()[0].textContent), kin().map(function (el) { return el.textContent; }).join(' | '));
-      check('and has the rest under +4 more, the helpers among them', !!more() && more().textContent === '+4 more' && /Its helper Review the queue change/.test(more().title) && /On the side: Is the queue tested\?/.test(more().title), more() && more().title);
+      var texts = function () { return kin().map(function (el) { return el.textContent; }); };
+      var at = function (lines, re) { return lines.findIndex(function (t) { return re.test(t); }); };
+      var inSight = texts();
+      check('the header’s tree has in sight the side conversation answering and the helper at work', at(inSight, /Can we parallelize this\?/) >= 0 && !!q('.ca-sessinsp-kin.is-side', kin()[at(inSight, /Can we parallelize this\?/)]) && at(inSight, /Review the queue change/) >= 0 && at(inSight, /Check the migration/) < 0, inSight.join(' | '));
+      check('and the rest under Show N finished, the helper that’s done among them', !!more() && /^Show \d+ finished$/.test(more().textContent.trim()) && /Its helper Check the migration/.test(more().title), more() && more().title);
       more().click();
-      await until(function () { return kin().length === 5; }, 5000, 'every one in the header');
-      var lines = kin().map(function (el) { return el.textContent; });
-      check('which opens them all, the latest started first', /Review the queue change/.test(lines[1]) && /Check the migration/.test(lines[2]) && /Why a queue\?/.test(lines[3]) && /Is the queue tested\?/.test(lines[4]), lines.join(' | '));
+      await until(function () { return at(texts(), /Check the migration/) >= 0; }, 5000, 'what’s finished in the header');
+      var lines = texts();
+      check('which opens what’s finished under what’s in sight', at(lines, /Check the migration/) >= inSight.length && at(lines, /Review the queue change/) < inSight.length, lines.join(' | '));
       more().click();
 
       // The answer comes: it's answered, and leaves the list.

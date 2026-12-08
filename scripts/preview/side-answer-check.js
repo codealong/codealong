@@ -105,8 +105,13 @@
       await go(a);
       check('seen while it showed another session, it’s gone by the time you’re back', !strip() && !aside());
 
-      // One you picked is yours to put away, seen or not.
-      var line = await until(function () { return all('.ca-sessinsp-kin.is-side').filter(function (el) { return /Why a queue\?/.test(el.textContent); })[0]; }, 5000, 'its line in the header');
+      // One you picked is yours to put away, seen or not. Seen, it's finished: under Show N
+      // finished in the header's tree, which opens to it.
+      var line = await until(function () {
+        var more = q('.ca-sessinsp-head .ca-sessinsp-kids-more');
+        if (more && /^Show \d+ finished$/.test(more.textContent.trim())) more.click();
+        return all('.ca-sessinsp-kin.is-side').filter(function (el) { return /Why a queue\?/.test(el.textContent); })[0];
+      }, 5000, 'its line in the header');
       line.click();
       await until(strip, 3000, 'the side conversation picked from the header');
       await go(b);

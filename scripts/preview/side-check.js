@@ -155,14 +155,19 @@
       await until(function () { return calls('send_to_session').length > sends; }, 5000);
       check('which plain text goes to again', calls('side_ask').length === 3);
 
+      // Closed and read, it's finished: the header's tree has it under Show 1 finished.
+      await until(function () { return more() && /^Show 1 finished$/.test(more().textContent.trim()) && sideLines().length === 0; }, 5000);
+      more().click();
       await until(function () { return sideLines().length === 1; }, 5000);
-      check('the header names the one kept under its title', sideLines()[0].textContent.indexOf('why a queue?') >= 0 && !sideLines()[0].querySelector('.ca-glyph--working'), sideLines()[0].textContent);
+      check('the header keeps the one kept under Show finished', sideLines()[0].textContent.indexOf('why a queue?') >= 0 && !sideLines()[0].querySelector('.ca-glyph--working'), sideLines()[0].textContent);
       sideLines()[0].click();
       await until(function () { return turns().length === 3; }, 5000);
       check('which a click shows, to read', turns()[0].indexOf('why a queue?') === 0 && q('.ca-sidestrip-title').title.indexOf('closed') > 0, strip().textContent.slice(0, 120));
       headButton('Close').click();
       await until(function () { return !strip(); }, 5000);
       check('and its Close puts away', calls('side_ask').length === 3);
+      await until(function () { return more() && /^Hide finished$/.test(more().textContent.trim()); }, 5000);
+      more().click();
 
       // What was closed is kept, with one from before.
       window.__past.push({ id: 'old', key: key, title: 'x', startedAt: Date.now() - 7200000, lastAt: Date.now() - 7200000, turns: [{ question: 'is the queue tested?\nand where?', answer: 'In `send.rs`.', tools: ['Grep · `in_order`'], done: true }] });
@@ -176,9 +181,9 @@
       var rows = Array.prototype.map.call(strip().querySelectorAll('.ca-sidestrip-kept'), function (r) { return r.textContent; });
       check('/side alone lists the ones kept, the latest first', rows[0].indexOf('why a queue?') === 0 && rows[0].indexOf('3 questions') > 0 && rows[1].indexOf('is the queue tested?') === 0 && rows[1].indexOf('and where') < 0 && rows[1].indexOf('2h ago · 1 question') > 0, rows.join(' / '));
       check('asking and sending nothing', calls('side_ask').length === askedBefore && calls('send_to_session').length === sentBefore && box().value === '', box().value);
-      // The session may have helpers and forks of its own, which come under "+N more" too.
+      // The session may have helpers and forks of its own, which fold with them once finished.
       await until(function () { return more() && more().title.indexOf('On the side: is the queue tested?') >= 0; }, 5000);
-      check('the header names the latest, and has the other under +N more', sideLines().length === 1 && sideLines()[0].textContent.indexOf('why a queue?') >= 0, more().title);
+      check('the header has both under Show N finished', sideLines().length === 0 && /^Show 2 finished$/.test(more().textContent.trim()) && more().title.indexOf('On the side: why a queue?') >= 0, more().title);
       check('while the list shows, the box asks on the side too', box().getAttribute('aria-placeholder') === 'Ask on the side');
       strip().querySelectorAll('.ca-sidestrip-kept')[1].click();
       await until(function () { return turns().length === 1; }, 5000);
@@ -190,7 +195,7 @@
       await until(function () { return !strip(); }, 5000);
       check('Close puts the list away', calls('side_close').length === 1);
       await until(function () { return !more() || more().title.indexOf('is the queue tested?') < 0; }, 5000);
-      check('the header names the one that’s left', sideLines().length === 1 && sideLines()[0].textContent.indexOf('why a queue?') >= 0, sideLines().map(function (b) { return b.textContent; }).join(' / '));
+      check('the header has the one that’s left under Show 1 finished', /^Show 1 finished$/.test(more().textContent.trim()) && more().title.indexOf('On the side: why a queue?') >= 0, more().title);
 
       type(box(), '/side once more?');
       await wait(50);

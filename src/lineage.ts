@@ -9,7 +9,7 @@
 // both on one side, bowing out past the cards.
 
 import { shortOf } from './devices';
-import { sideTitle, type Placed } from './lanes';
+import { AGENT_BAY, heldBack, listedStatus, sideTitle, type Placed } from './lanes';
 import type { Board, Session, SessionOrigin, SideGlance, Starting } from './types';
 
 export interface Pt {
@@ -189,6 +189,35 @@ export function cameLines(lineage: Pick<Lineage, 'to' | 'runs' | 'sides' | 'star
   if (runs.length > 0) lines.push({ kind: 'runs', runs, at: started(runs[0].session) });
   const waits = (l: CameLine) => l.kind === 'starting' && l.starting.stuck;
   return lines.sort((a, b) => Number(waits(b)) - Number(waits(a)) || b.at - a.at);
+}
+
+/** Whether `s` waits on you for something, as the board lists it: it asks you, wants an approval
+ *  or ended in an error, and isn't held back (snoozed, set aside for its side conversation, its
+ *  reply being read: lanes.ts `heldBack`, `listedStatus`). */
+export function kinWaits(s: Pick<Session, 'status' | 'snoozedUntil' | 'aside' | 'reading'>): boolean {
+  const status = listedStatus(s);
+  return !heldBack(s) && (status === 'needs' || status === 'error');
+}
+
+/** Whether a line of what came of a session stays in sight in its header's tree, as Sessions keeps
+ *  a helper listed under its session (lanes.ts `staysListed`): a session at work, waiting on you or
+ *  with a turn to see; the headless runs while one is at work or waits on you; a side conversation
+ *  answering, open above the box, or with an answer you haven't read (`answeredAt`); a start on its
+ *  way. */
+function inSight(l: CameLine): boolean {
+  const active = (s: Session) => !s.archived && AGENT_BAY[listedStatus(s)] != null;
+  if (l.kind === 'kin') return active(l.kin.session);
+  if (l.kind === 'runs') return l.runs.some((k) => active(k.session) && listedStatus(k.session) !== 'unread');
+  return l.kind === 'side' ? l.side.running || l.side.open || l.side.answeredAt != null : true;
+}
+
+/** What came of a session as its header's tree lists it (SessionHeader.tsx): the lines in sight
+ *  (`inSight`), what waits on you first, then as `cameLines` has them; and the rest, finished,
+ *  which open under them on asking (`folded`). */
+export function cameTree(lineage: Pick<Lineage, 'to' | 'runs' | 'sides' | 'starting'> | null | undefined): { shown: CameLine[]; folded: CameLine[] } {
+  const lines = cameLines(lineage);
+  const waits = (l: CameLine) => (l.kind === 'kin' && kinWaits(l.kin.session)) || (l.kind === 'starting' && !!l.starting.stuck);
+  return { shown: lines.filter(inSight).sort((a, b) => Number(waits(b)) - Number(waits(a))), folded: lines.filter((l) => !inSight(l)) };
 }
 
 /** A line of what came of a session in words, for the tooltip that lists the ones folded away. */

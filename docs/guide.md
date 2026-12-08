@@ -5496,11 +5496,16 @@ harnesses record (Claude Code's `/fork`, `/background` and forked background job
 the threads its app makes for an agent; OpenCode's forks) and notes what they don't: a session
 started by an agent's `codealong start`, and a fork into a terminal made from Codealong or a move to
 another account. A session's panel names the session it was forked from, moved from or started by
-over its title, and shows the latest of what came of it under the title, with its status and a "+N
-more" for the rest: the sessions forked from it or that its agent started (its helpers among them,
+over its title, and what came of it under the title in a tree, as Sessions lists a session's
+helpers under it: the sessions forked from it or that its agent started (its helpers among them,
 *Its helper*), its headless runs on one line with how many, its side conversations, each by what
 it was first asked, and the starts its agent asked for whose sessions aren't there yet, each by how
-its prompt opens, *Starting* until its session shows. A click shows a session and a right-click gives its menu, so Pin to desktop there
+its prompt opens, *Starting* until its session shows. What's at work, waits on you or has a turn
+to see is in sight, the ones waiting on you first, each marked with what it waits for (*Asks you*,
+*Limit*), and resting the pointer on one at work or waiting shows what it asks in its own words
+and what's suggested you answer, and by whom; so are runs while one works or waits, a side
+conversation answering or with an answer you haven't read, and a start on its way. The rest,
+finished, fold under *Show N finished*. A click shows a session and a right-click gives its menu, so Pin to desktop there
 puts its card beside the one you're on; a click on the runs shows the latest, listed under the
 session in Sessions, and one on a side conversation shows it above the box. The bar's peek and the waiting window have the same header, and
 its card's popover on the canvas lists them too. On the canvas, hovering or selecting a session
@@ -6551,10 +6556,8 @@ the pointer, that shows the record found at that turn's words (the find bar open
 of an earlier session shows that session. The session's … menu has Show the session (Show the
 conversation while the record shows) and Earlier sessions. A bot's session isn't offered a snooze
 for a day its reply names: that's when something it watches is due, not when it has something for
-you. Under the bot's status are pills for what its session started that's at work or
-waits on you, the waiting ones first and marked with what they wait for (in place of their lines
-under its title; one snoozed or set aside isn't marked): resting the pointer on one shows what it
-asks in its own words and what's suggested you answer, and by whom, and a click shows it, at its
+you. What its session started hangs under the bot's title in a tree, as any session's does (one
+snoozed or set aside isn't marked as waiting), and a click on one that asks you shows it at its
 question box. The bot's row in the list, and its session's
 everywhere else, says its status as what it's doing, unless it waits on you.
 
