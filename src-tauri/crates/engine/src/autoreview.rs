@@ -156,7 +156,7 @@ use format::*;
 use project::*;
 pub(crate) use execute::review_ref;
 pub use execute::{again, begun, glance, is_held_notice, plan, review_now, run, send_now, submit_now, Begun};
-pub use format::{again_prompt, comment_body, commentable, draft_plan, first_prompt, marker, numbered, parse_reply, reply_after, skipped, Reading};
+pub use format::{again_prompt, comment_body, commentable, draft_plan, first_prompt, numbered, parse_reply, reply_after, skipped, Reading};
 pub use own::{back_message, nest_own, review_file};
 #[cfg(test)]
 pub use own::held_message;
