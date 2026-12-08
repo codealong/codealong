@@ -1075,8 +1075,9 @@ static HELD_STEERS: OnceLock<Mutex<HashMap<String, HeldSteer>>> = OnceLock::new(
 
 #[derive(Default)]
 struct HeldSteer {
-    /// When the last one went in: the next waits for a prompt in the records since, so it goes
-    /// after that one's reply rather than with it.
+    /// When the last one went in: the next waits for the board to show that one's reply, by a
+    /// prompt in the records since or by the session's turn no longer held (the entry goes), so
+    /// it goes after the reply rather than with it.
     at: i64,
     /// One is on its way.
     in_flight: bool,
@@ -1088,30 +1089,52 @@ fn held_steers() -> std::sync::MutexGuard<'static, HashMap<String, HeldSteer>> {
     HELD_STEERS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What came of putting a message that waited into a held turn (`steer_held_head`).
+#[derive(Debug, PartialEq)]
+enum HeldSteered {
+    /// It went in, or nothing was due after all.
+    Went,
+    /// The adapter wouldn't take it (`id`), and it's back at the head of the queue.
+    Refused(String),
+    /// It left the queue, but whether it reached the agent isn't known: said as a notice.
+    Unknown(String),
+}
+
 /// Puts the first message waiting for each hosted session's turn into it where its adapter holds
 /// that turn open only for agents it left running in the background, as a message sent then goes
 /// in (`steer_into`): one at a time, each after the last one's reply. Runs on each board
-/// (serve.rs), the steers on threads of their own.
-pub fn steer_held_queues(board: &crate::model::Board) {
-    for key in held_queues_due(board) {
-        let done = key.clone();
+/// (serve.rs), the steers on threads of their own, each telling `report` how it went: an error
+/// only when a message left the queue without its delivery being known.
+pub fn steer_held_queues(board: &crate::model::Board, report: impl Fn(std::result::Result<(), String>) + Clone + Send + 'static) {
+    for (key, title) in held_queues_due(board) {
+        let (done, report) = (key.clone(), report.clone());
         let account = |name: &str| crate::config::current().ok()?.accounts.iter().find(|a| a.name == name).cloned();
-        crate::throttle::background("acp-held-queue", move || steer_held_head(&key, account), move |refused| {
+        crate::throttle::background("acp-held-queue", move || steer_held_head(&key, account), move |went| {
             if let Some(e) = held_steers().get_mut(&done) {
                 e.in_flight = false;
-                if let Some(Some(id)) = refused {
-                    e.refused = Some(id);
+                if let Some(HeldSteered::Refused(id)) = &went {
+                    e.refused = Some(id.clone());
                 }
+            }
+            match went {
+                Some(HeldSteered::Went) => report(Ok(())),
+                Some(HeldSteered::Unknown(why)) => {
+                    eprintln!("codealong: a message held for {done}'s turn left the queue without an answer: {why}");
+                    report(Err(format!("A message that waited for “{title}” went into its turn, but no answer came to say it got there. Look in its conversation before sending it again.")));
+                }
+                _ => {}
             }
         });
     }
 }
 
-/// The hosted sessions on `board` whose turn, ended by its records with agents left running
-/// (`Session::agents`), has messages waiting for it that one can go in from now, each marked as
-/// on its way; it forgets the sessions no longer so.
-fn held_queues_due(board: &crate::model::Board) -> Vec<String> {
-    let held: Vec<&crate::model::Session> = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.hosted && !s.agents.is_empty() && !s.queued.is_empty()).collect();
+/// The hosted sessions on `board` (with their titles) whose turn, ended by its records with
+/// agents left running (`Session::agents`) and not on an error, has messages waiting for it that
+/// one can go in from now, each marked as on its way; it forgets the sessions no longer so. A turn
+/// that ends on an error sends nothing that waited (`return_on_error`), and those the records say
+/// (an API error, a usage limit) are left to that; a refusal or the token limit they don't say.
+fn held_queues_due(board: &crate::model::Board) -> Vec<(String, String)> {
+    let held: Vec<&crate::model::Session> = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.hosted && !s.agents.is_empty() && !s.queued.is_empty() && s.api_error.is_none() && s.limit.is_none()).collect();
     let ready: Vec<&crate::model::Session> = {
         let st = state();
         held.iter().copied().filter(|s| st.sessions.get(&s.key).is_some_and(takes_held_steer)).collect()
@@ -1123,7 +1146,7 @@ fn held_queues_due(board: &crate::model::Board) -> Vec<String> {
         let e = steers.entry(s.key.clone()).or_default();
         if !e.in_flight && s.last_prompt_at >= e.at && e.refused.as_deref() != s.queued.first().map(|m| m.id.as_str()) {
             e.in_flight = true;
-            due.push(s.key.clone());
+            due.push((s.key.clone(), s.title.clone()));
         }
     }
     due
@@ -1138,22 +1161,34 @@ fn takes_held_steer(h: &Hosted) -> bool {
 
 /// Puts the first message waiting for the hosted session `key`'s held turn into it, as Send now
 /// does (`steer_queued`) on its `account`, once the reply the turn streamed last is let go
-/// (`take_held_turn`). Returns the one its adapter wouldn't take, if it wouldn't.
-fn steer_held_head(key: &str, account: impl Fn(&str) -> Option<AccountCfg>) -> Option<String> {
-    let (name, id) = {
+/// (`take_held_turn`).
+fn steer_held_head(key: &str, account: impl Fn(&str) -> Option<AccountCfg>) -> HeldSteered {
+    let Some((name, id)) = (|| {
         let mut st = state();
         let h = st.sessions.get_mut(key).filter(|h| takes_held_steer(h))?;
         let id = h.queue.first()?.id.clone();
         h.text.clear();
         h.tool = None;
-        (h.account.clone(), id)
-    };
+        Some((h.account.clone(), id))
+    })() else { return HeldSteered::Went };
     notify(Change::Stream(super::Stream { key: key.to_string(), text: String::new(), tool: None }));
-    let a = account(&name)?;
+    let Some(a) = account(&name) else { return HeldSteered::Went };
     if let Some(e) = held_steers().get_mut(key) {
         e.at = crate::util::now_ms();
     }
-    steer_queued(&a, key, &id, None).err().map(|_| id)
+    let result = steer_queued(&a, key, &id, None);
+    held_steered(result.map(|_| ()), state().sessions.get(key).is_some_and(|h| h.queue.iter().any(|m| m.id == id)), id)
+}
+
+/// What came of steering the message `id` that waited (`result`): one that failed and is still
+/// in the queue (`queued`) was refused and put back; one that failed and isn't left it without
+/// its delivery known, as a timeout after it was written does.
+fn held_steered(result: Result<()>, queued: bool, id: String) -> HeldSteered {
+    match result {
+        Ok(()) => HeldSteered::Went,
+        Err(_) if queued => HeldSteered::Refused(id),
+        Err(e) => HeldSteered::Unknown(format!("{e:#}")),
+    }
 }
 
 /// Sends a message Codealong holds in `Hosted::queue` (`id`) into the running turn now via
@@ -2422,9 +2457,11 @@ mod tests {
     }
 
     /// Messages that waited for a turn its adapter now holds open for background agents go into
-    /// it as a send then would: the first at once, the next only once the records have the
-    /// first's prompt (after its reply), none while one is on its way, and not one the adapter
-    /// refused, which waits for the turn's end; a session no longer held is forgotten.
+    /// it as a send then would: the first at once, the next only once the board shows the first's
+    /// reply (its prompt in the records, or its turn seen open, which a message from Codealong or
+    /// an agent, whose prompt the records leave out, shows), none while one is on its way, not
+    /// one the adapter refused, which waits for the turn's end, and none after a turn the records
+    /// say ended on an error; a session no longer held is forgotten.
     #[test]
     fn what_waited_goes_into_a_turn_held_open_for_background_agents_one_at_a_time() {
         let mut s = held_session("test-held-due", "claude:test-held-due:s1");
@@ -2440,17 +2477,29 @@ mod tests {
         assert!(held_queues_due(&board(&s)).is_empty(), "an effort picked meanwhile goes first, at the turn's end");
         state().sessions.get_mut(&s.key).unwrap().pending_effort = None;
 
-        assert_eq!(held_queues_due(&board(&s)), vec![s.key.clone()], "nothing waits on the session's own turn");
+        let due = |s: &crate::model::Session| vec![(s.key.clone(), s.title.clone())];
+        assert_eq!(held_queues_due(&board(&s)), due(&s), "nothing waits on the session's own turn");
         assert!(held_queues_due(&board(&s)).is_empty(), "one is on its way");
         entry(&|e| (e.in_flight, e.at) = (false, 5_000));
         s.last_prompt_at = 4_000;
         assert!(held_queues_due(&board(&s)).is_empty(), "the records don't have the last one's prompt yet");
         s.last_prompt_at = 5_100;
-        assert_eq!(held_queues_due(&board(&s)), vec![s.key.clone()]);
+        assert_eq!(held_queues_due(&board(&s)), due(&s));
+        // One whose prompt the records leave out: its reply's turn, seen open, lets the next go.
+        entry(&|e| (e.in_flight, e.at) = (false, 6_000));
+        assert!(held_queues_due(&board(&s)).is_empty());
+        let agents = std::mem::take(&mut s.agents);
+        assert!(held_queues_due(&board(&s)).is_empty(), "its reply's turn is open");
+        s.agents = agents;
+        assert_eq!(held_queues_due(&board(&s)), due(&s), "and has ended");
         entry(&|e| (e.in_flight, e.refused) = (false, Some("q1".into())));
         assert!(held_queues_due(&board(&s)).is_empty(), "the refused one waits for the turn's end");
         s.queued.remove(0);
-        assert_eq!(held_queues_due(&board(&s)), vec![s.key.clone()]);
+        assert_eq!(held_queues_due(&board(&s)), due(&s));
+        entry(&|e| e.in_flight = false);
+        s.api_error = Some(crate::model::ApiError::default());
+        assert!(held_queues_due(&board(&s)).is_empty(), "a turn that ended on an error sends nothing that waited");
+        s.api_error = None;
         s.agents.clear();
         assert!(held_queues_due(&board(&s)).is_empty());
         assert!(!held_steers().contains_key(&s.key), "forgotten once its turn isn't held");
@@ -2474,11 +2523,11 @@ mod tests {
             h.pending_model = Some(super::super::options::OrderedSwitch::new("haiku", 1));
             h.text = "Shall I go on?".into();
         }
-        assert_eq!(steer_held_head(&key, found), None);
+        assert_eq!(steer_held_head(&key, found), HeldSteered::Went);
         assert!(heard(&dir).is_empty(), "the model picked meanwhile goes first, at the turn's end");
         state().sessions.get_mut(&key).unwrap().pending_model = None;
 
-        assert_eq!(steer_held_head(&key, found), None);
+        assert_eq!(steer_held_head(&key, found), HeldSteered::Went);
         assert!(heard(&dir).iter().any(|l| l.contains("_session/steering") && l.contains("first")), "{:?}", heard(&dir));
         {
             let st = state();
@@ -2496,9 +2545,18 @@ mod tests {
             let mut st = state();
             queue::enqueue(st.sessions.get_mut(&key).unwrap(), "/plugin list".into(), Some(QueueAuthor::User)).id
         };
-        assert_eq!(steer_held_head(&key, |_| Some(a.clone())), Some(id.clone()));
+        assert_eq!(steer_held_head(&key, |_| Some(a.clone())), HeldSteered::Refused(id.clone()));
         assert_eq!(state().sessions[&key].queue.first().map(|m| m.id.clone()), Some(id));
         cleanup(acct, &key, &dir);
+    }
+
+    /// A steer that failed with its message still queued was refused; one whose message left the
+    /// queue anyway (a timeout after it was written) isn't known to have arrived, and says so.
+    #[test]
+    fn a_held_steer_that_failed_is_refused_or_unknown_by_whether_its_message_is_still_queued() {
+        assert_eq!(held_steered(Ok(()), false, "q1".into()), HeldSteered::Went);
+        assert_eq!(held_steered(Err(anyhow!("refused")), true, "q1".into()), HeldSteered::Refused("q1".into()));
+        assert_eq!(held_steered(Err(anyhow!("timed out")), false, "q1".into()), HeldSteered::Unknown("timed out".into()));
     }
 
     #[test]
