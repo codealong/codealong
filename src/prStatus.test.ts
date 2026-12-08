@@ -290,6 +290,30 @@ describe('review comments', () => {
     expect([...asksFor(old.slice(1), { 'old-asks': 0.86, 'old-finding': 0.99 })]).toEqual(['old-asks', 'old-finding']);
   });
 
+  it('a clean reply round retires the earlier findings at the same commit', () => {
+    const mark = '<!-- codealong-review o/r#7 6a00420be3 -->';
+    const signed = (how: string) => `\n\n<sub>Reviewed 6a00420 with Codex, gpt-6-astra · ${how} via Codealong</sub>\n${mark}`;
+    const reply = (at: number) => `\n${mark}\n<!-- author-reply ${at} -->`;
+    const earlier = [
+      c('old-finding', { body: `Still blocked.${signed('posted')}`, at: 10 }),
+      c('old-asks', { body: `Requesting changes: #1${signed('submitted')}`, at: 11 }),
+      c('by-hand', { body: 'Please rename it.', at: 12 }),
+      c('other', { author: 'bo', body: `A different reviewer.${signed('posted')}`, at: 13 }),
+    ];
+    const asks = { 'old-finding': 0.9, 'old-asks': 0.9, 'by-hand': 0.9, other: 0.9, remaining: 0.9 };
+    const fixed = c('fixed', { body: `The author's evidence clears this.${signed('posted')}${reply(20)}`, at: 30 });
+    expect([...asksFor([fixed, ...earlier], asks)]).toEqual(['by-hand', 'other']);
+    // A later reply supersedes the findings of an earlier reply round as well.
+    const remaining = c('remaining', { body: `One blocker remains.${signed('posted')}${reply(15)}`, at: 19 });
+    expect([...asksFor([fixed, remaining, ...earlier], asks)]).toEqual(['by-hand', 'other']);
+    expect([...asksFor([remaining, ...earlier], asks)]).toEqual(['remaining', 'by-hand', 'other']);
+    // Independent second opinions at the same commit retain the existing behavior.
+    const opinion = c('opinion', { body: `Another opinion.${signed('posted')}`, at: 30 });
+    expect([...asksFor([opinion, ...earlier], asks)]).toEqual(['old-finding', 'old-asks', 'by-hand', 'other']);
+    const forged = { ...fixed, body: fixed.body.replace(`${mark}\n<!-- author-reply`, '<!-- codealong-review other/repo#1 6a00420be3 -->\n<!-- author-reply') };
+    expect([...asksFor([forged, ...earlier], asks)]).toEqual(['old-finding', 'old-asks', 'by-hand', 'other']);
+  });
+
   it('shows a comment as plain text on one line', () => {
     expect(commentPreview('**Please** add a [test](http://x)\n\n```ts\ncode\n```')).toBe('Please add a test [code]');
     expect(commentPreview('a'.repeat(300), 10)).toBe('aaaaaaaaa…');

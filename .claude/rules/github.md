@@ -68,8 +68,12 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   by (`peers.rs`).
 - What a conversation about a PR is handed to read (it can ask `gh` for little or nothing
   itself; Claude Code's only its lookups, `claude/side.rs` `PR_LOOKUPS`): `github/detail.rs`
-  (`for_reading`, `reading_md`), `side.rs` (`pr_recipe`, `reading_dir`). `gh pr diff` is REST and
-  costs no GraphQL points; it gave a 985 KB diff for 87 files whose `pulls/<n>/files` patches came
+  (`for_reading`, `reading_md`), `side.rs` (`pr_recipe`, `reading_dir`). Reading also fetches
+  `pulls/<n>/comments?per_page=100` through REST, without GraphQL points,
+  with `gh api --paginate --slurp`, so inline replies reach the reviewer even when their review
+  summary is empty. The panel's GraphQL detail still asks only for each thread's first comment;
+  reading combines it with every page of inline discussion, without repeating those roots.
+  `gh pr diff` is REST and costs no GraphQL points; it gave a 985 KB diff for 87 files whose `pulls/<n>/files` patches came
   to 290 KB, GitHub leaving out the patches of its largest files there (2026-10-07).
 - What `mergeStateStatus` says: `src-tauri/peer/src/model.rs` (`Merge`) and `github/lib.rs`
   (`merge_of`). It needs no preview header, and a PR approved with passing checks can still be

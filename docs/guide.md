@@ -1974,10 +1974,11 @@ one (`calm` before `busy`), then go in an order every one of them agrees on. A m
 its sessions open. A machine is around while
 it's connected and for five minutes after it was last heard from, so a moment's drop hands nothing
 on; one asleep, closed or off for longer is passed over, and a review it was writing is taken up by
-the next. A commit goes to the machine with a review of it that got done, else the one whose review
+the next. A commit goes to the machine with a review of it that got done and considered the latest
+author reply, else the one whose review
 of it began first, so a machine that comes back to find another took its commit up drops its own
 (and takes it up again should that one go away before it's done). So while your machines can reach
-each other, one review of a commit goes on GitHub and is submitted for you; one already there, in
+each other, one review of each commit and its new discussion goes on GitHub and is submitted for you; one already there, in
 your draft or as a comment, isn't posted again. Two that can't reach each other, each finishing a
 review of the same commit within moments, can both post. A machine that turns its reviews off, or
 whose review didn't get done, holds nothing: another may review the commit. A PR stays with the machine whose
@@ -2104,10 +2105,15 @@ box or on GitHub, ends the request as GitHub has it. A PR whose author answers i
 you, or your agent, wrote on it (Author replied) waits on you from then too, on any of your Macs
 that reads it (see Author replied for what answers it). With automatic reviews on, a new author
 reply starts another review even when the commit is unchanged, once the discussion has held still
-for five minutes. The reviewer gets the updated discussion and reconsiders its earlier findings.
+for five minutes. The reviewer gets the updated discussion, including inline replies with no
+review summary, and reconsiders its earlier findings. If the previous reviewing Mac is asleep,
+another available Mac can take the reply. A follow-up whose reviewer errors gets one retry of its
+own; the successful earlier review does not use that retry.
 Each round records the reply it was given, so a reply arriving during a review is picked up by
 the next round, and the same discussion is not reviewed repeatedly. The revised review follows
-your normal posting and submission settings. Without a draft, a
+your normal posting and submission settings. A posted follow-up replaces the earlier agent's
+findings in the Reviews tab's open count, even at the same commit; their history stays readable.
+Without a draft, a
 request for changes or a comment links to the agent's review posted as a comment, or with posting
 off carries the review itself; one whose draft went (submitted or thrown away) isn't submitted. Not
 when your draft holds words of yours (the part of its text that isn't the agent's), which is said

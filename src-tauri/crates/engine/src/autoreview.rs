@@ -603,12 +603,17 @@ pub struct Tracked {
 }
 
 impl Tracked {
-    /// An author reply the latest round was not given. The recorded reply, rather than
-    /// the round's end time, catches one that arrived while the reviewer was still working.
-    fn reply_due(&self, pr: &PrItem) -> Option<i64> {
+    /// An author reply the latest round was not given, or whose failed attempt gets its retry.
+    /// The recorded reply, rather than the round's end time, catches one that arrived while the
+    /// reviewer was still working. Retrying keeps that discussion in the prompt and bypasses
+    /// the unchanged-diff shortcut, just as the first attempt did.
+    fn reply_due(&self, pr: &PrItem, answered: Option<i64>) -> Option<i64> {
         let reply = author_reply(pr)?;
         let r = self.rounds.last()?;
-        (reply > r.reply_at.unwrap_or(r.at)).then_some(reply)
+        let head = pr.head_oid.as_deref()?;
+        // A push after a failed attempt still owes the reply, even at a head not tried yet.
+        let retry = self.retries(head, answered) || r.stage == ReviewStage::Failed && r.head != head;
+        (reply > r.reply_at.unwrap_or(r.at) || r.reply_at == Some(reply) && retry).then_some(reply)
     }
 
     /// Every session a round of its reviews asked, and the one kept for its next round.
@@ -690,15 +695,16 @@ impl Tracked {
         took
     }
 
-    /// Commit `head` is reviewed once more by itself: its only round (one that gave way to another
-    /// machine's aside), the latest, an automatic one, ended because its reviewer's turn stopped
-    /// with an error (`Round::errored`), and the next goes to another account where one can take it
+    /// Commit `head` and its author reply are reviewed once more by themselves: their only round
+    /// (one that gave way to another machine's aside), the latest, an automatic one, ended because
+    /// its reviewer's turn stopped with an error (`Round::errored`), and the next goes to another account where one can take it
     /// (`past_error`); or it never started for want of GitHub (`Round::unreached`), and GitHub has
     /// answered since, at `answered` (`Board::github_at`). Any answer will do: what failed was
     /// the network, and a repo's own time (`github_current`) stays as it was once the repo is no
     /// longer read, while the search for the reviews asked of you still answers for its PRs.
     fn retries(&self, head: &str, answered: Option<i64>) -> bool {
-        let mut of = self.rounds.iter().filter(|r| r.head == head && !gave_way(r));
+        let reply = self.rounds.last().and_then(|r| r.reply_at).unwrap_or(0);
+        let mut of = self.rounds.iter().filter(|r| r.head == head && r.reply_at.unwrap_or(0) == reply && !gave_way(r));
         let again = |r: &Round| r.errored() || (r.unreached() && answered.is_some_and(|t| t > r.ended_at.unwrap_or(r.at)));
         self.rounds.last().is_some_and(|r| r.head == head && !r.by_hand && again(r)) && of.next().is_some() && of.next().is_none()
     }
@@ -1057,7 +1063,8 @@ fn has_checkout(lanes: &[Lane], pr: &PrItem) -> bool {
 /// the same rules, among the machines that would review it for the one that owns it
 /// (`own::reviewer`). In this order:
 ///
-/// 1. The PR's commit goes to a machine with a round of it: one that got done, wherever it is,
+/// 1. The PR's commit goes to a machine with a round of it: one that got done and considered
+///    the latest author reply, wherever it is,
 ///    else the first begun of those under way on machines around that would still review it, a
 ///    machine's key settling a tie. So a machine that went away partway is passed over, and one
 ///    that comes back to find another took the commit up drops its own (`due`), and takes it up
@@ -1092,7 +1099,10 @@ pub fn reviewer_of<'a>(pr: &PrItem, mine: &SharedReview, machines: &'a Machines,
             seats.push(Seat { machine: Some(m), key: m.key.as_str(), rank: m.rank, load: m.load, around: m.around(now), merged: c.state == PrState::Merged, said });
         }
     }
-    let at_head = |s: &SharedReview| s.round.as_ref().filter(|c| c.head == head).map(|c| (c.state, c.at));
+    // Keep an active round with its reviewer; a completed round only owns the discussion it
+    // received. An offline machine's older review must not prevent an awake one taking a reply.
+    let reply = author_reply(pr);
+    let at_head = |s: &SharedReview| s.round.as_ref().filter(|c| c.head == head && (c.state == ClaimState::UnderWay || reply.is_none_or(|at| at <= c.reply_at.unwrap_or(c.at)))).map(|c| (c.state, c.at));
     let shown = |m: &'a Machine| (m, m.pr(&pr.key).and_then(|c| c.auto_review.as_ref()));
     // 1. A round of the commit: one done before one under way, then the first begun, then by key.
     let first = seats
@@ -1155,7 +1165,7 @@ fn shared_review(t: Option<&Tracked>, head: &str, would: bool) -> SharedReview {
     let rounds: Vec<&Round> = t.map(|t| t.rounds.iter().filter(|r| r.from.is_none()).collect()).unwrap_or_default();
     SharedReview {
         would,
-        round: rounds.iter().rev().find(|r| r.head == head).map(|r| Claim { head: r.head.clone(), state: claim_state(r.stage, gave_way(r)), at: r.ended_at.unwrap_or(r.at) }),
+        round: rounds.iter().rev().find(|r| r.head == head).map(|r| Claim { head: r.head.clone(), state: claim_state(r.stage, gave_way(r)), at: r.ended_at.unwrap_or(r.at), reply_at: Some(r.reply_at.unwrap_or(r.at)) }),
         last_done: rounds.iter().rev().find(|r| claim_state(r.stage, false) == ClaimState::Done).map(|r| r.ended_at.unwrap_or(r.at)),
         submitted: t.and_then(submitted_for_you),
         ..SharedReview::default()
@@ -2704,14 +2714,34 @@ mod tests {
     fn reply_review_boundaries_survive_old_records_and_keep_manual_reviews_manual() {
         let mut t = Tracked::default();
         t.rounds.push(Round::new(HEAD, ReviewStage::Posted, NOW));
-        assert_eq!(t.reply_due(&author_replied(NOW - 1)), None, "an older record already covered earlier discussion");
-        assert_eq!(t.reply_due(&author_replied(NOW + 1)), Some(NOW + 1));
-        assert_eq!(t.reply_due(&PrItem { mine: true, ..author_replied(NOW + 1) }), None);
-        assert_eq!(t.reply_due(&PrItem { head_oid: Some(NEXT.into()), ..author_replied(NOW + 1) }), Some(NOW + 1), "a push does not make the new reply already considered");
+        assert_eq!(t.reply_due(&author_replied(NOW - 1), None), None, "an older record already covered earlier discussion");
+        assert_eq!(t.reply_due(&author_replied(NOW + 1), None), Some(NOW + 1));
+        assert_eq!(t.reply_due(&PrItem { mine: true, ..author_replied(NOW + 1) }, None), None);
+        assert_eq!(t.reply_due(&PrItem { head_oid: Some(NEXT.into()), ..author_replied(NOW + 1) }, None), Some(NOW + 1), "a push does not make the new reply already considered");
         let mut r = Reviewer::default();
         r.store.prs.insert("o/r#7".into(), t);
         let b = board(vec![author_replied(NOW + 1)], vec![]);
         assert!(r.due(&b, &ReviewsCfg::default(), NOW + QUIET_MS).is_empty(), "automatic reviews remain off");
+    }
+
+    #[test]
+    fn a_failed_reply_review_gets_one_retry_with_the_same_discussion() {
+        for (failed_head, head) in [(HEAD, HEAD), (NEXT, NEXT), (HEAD, NEXT)] {
+            let reply = NOW + 1;
+            let earlier = Round { diff_hash: Some("same diff".into()), ..Round::new(HEAD, ReviewStage::Posted, NOW - 60_000) };
+            let failed = Round { reply_at: Some(reply), parts: vec![Part::failed(AUTO, ERRORED.into(), reply)], ..Round::new(failed_head, ReviewStage::Failed, reply) };
+            let mut r = Reviewer::default();
+            r.store.prs.insert("o/r#7".into(), Tracked { rounds: vec![earlier, failed], ..Tracked::default() });
+            let b = board(vec![PrItem { head_oid: Some(head.into()), ..author_replied(reply) }], vec![]);
+            assert!(r.due(&b, &on(), reply).is_empty());
+            let now = reply + QUIET_MS;
+            let job = r.due(&b, &on(), now).pop().expect("a failed reply round gets its own retry");
+            assert!(matches!(&job, Job::Review { since: Some(since), prev_diff_hash: None, .. } if since == HEAD), "the retry still reconsiders the reply, even after a rebase: {job:?}");
+            if failed_head != head { continue; } // A new commit has a retry budget of its own.
+            assert!(r.told(&job, Went::Started(vec![Part::failed(AUTO, ERRORED.into(), now)]), now).is_err());
+            assert_eq!(r.store.prs["o/r#7"].rounds.last().unwrap().reply_at, Some(reply));
+            assert!(r.due(&b, &on(), now + QUIET_MS).is_empty(), "one retry, not a loop");
+        }
     }
 
     #[test]
@@ -4685,7 +4715,7 @@ mod tests {
     fn studio(rank: Rank, cards: Vec<(PrItem, bool, Option<AutoReview>)>) -> Machine {
         let said = |would: bool, r: Option<&AutoReview>| SharedReview {
             would,
-            round: r.map(|r| Claim { head: r.head.clone(), state: claim_state(r.stage, false), at: r.at }),
+            round: r.map(|r| Claim { head: r.head.clone(), state: claim_state(r.stage, false), at: r.at, reply_at: None }),
             last_done: r.filter(|r| claim_state(r.stage, false) == ClaimState::Done).map(|r| r.at),
             ..SharedReview::default()
         };
@@ -4702,6 +4732,42 @@ mod tests {
     /// Whose a review is, by the machine's name and the commit of its round there.
     fn named(r: Option<(&Machine, Option<&codealong_peer::pr::AutoReview>)>) -> Option<(String, Option<String>)> {
         r.map(|(m, r)| (m.name.clone(), r.map(|r| r.head.clone())))
+    }
+
+    #[test]
+    fn an_unanswered_reply_can_move_from_an_offline_reviewers_machine() {
+        let reply = NOW + 1;
+        let p = author_replied(reply);
+        let away = Machine { online: false, last_seen: Some(NOW - shared::AWAY_AFTER_MS), ..studio(Rank::First, vec![(p.clone(), true, round("posted", HEAD, NOW))]) };
+        let m = machines(Rank::Backup, vec![away.clone()]);
+        assert_eq!(named(reviewer(&p, None, true, &m, reply)), None, "an offline Mac's earlier review does not own the new discussion");
+
+        let mut r = Reviewer::default();
+        let mut b = board(vec![p.clone()], vec![]);
+        b.lanes[0].repo_slug = Some("o/r".into());
+        b.machines = std::sync::Arc::new(m);
+        apply(&mut b.prs, &r.store, &on(), &Default::default(), &Default::default(), &b.lanes, &b.machines, reply);
+        assert!(!b.prs[0].auto_review.as_ref().is_some_and(|a| a.machine.is_some()));
+        assert!(r.due(&b, &on(), reply).is_empty(), "a takeover still lets the author's replies settle");
+        let job = r.due(&b, &on(), reply + QUIET_MS).pop().expect("the awake Mac reviews the reply");
+        r.told(&job, Went::Started(vec![started(AUTO, S, reply + QUIET_MS)]), reply + QUIET_MS).unwrap();
+        let said = shared_review(r.store.prs.get("o/r#7"), HEAD, true);
+        assert_eq!(said.round.as_ref().unwrap().reply_at, Some(reply));
+
+        // An available reviewer finishes its current turn, even if the reply arrived during it.
+        let working = studio(Rank::First, vec![(p.clone(), true, round("reviewing", HEAD, NOW))]);
+        assert!(reviewer(&p, None, true, &machines(Rank::Backup, vec![working]), reply).is_some());
+        // The end time alone cannot say whether the reply was read. A newer peer records the
+        // actual boundary; a done review that covered this reply still wins even while offline.
+        for (covered, owns) in [(0, false), (reply, true)] {
+            let mut them = away.clone();
+            let claim = them.prs[0].shared_review.as_mut().unwrap().round.as_mut().unwrap();
+            claim.at = reply + 10;
+            claim.reply_at = Some(covered);
+            assert_eq!(reviewer(&p, None, true, &machines(Rank::Backup, vec![them]), reply + 11).is_some(), owns);
+        }
+        let legacy: Claim = serde_json::from_value(serde_json::json!({"head": HEAD, "state": "done", "at": NOW})).unwrap();
+        assert_eq!(legacy.reply_at, None, "older peers remain readable");
     }
 
     #[test]
@@ -5325,7 +5391,7 @@ mod tests {
         let peer_reviewing = Machine {
             prs: crate::peerfeed::pr_cards(&Board {
                 generated_at: NOW,
-                prs: vec![PrItem { shared_review: SharedReview { would: true, round: Some(Claim { head: HEAD.into(), state: ClaimState::UnderWay, at: NOW }), ..Default::default() }, auto_review: round("reviewing", HEAD, NOW), ..own_pr.clone() }],
+                prs: vec![PrItem { shared_review: SharedReview { would: true, round: Some(Claim { head: HEAD.into(), state: ClaimState::UnderWay, at: NOW, reply_at: None }), ..Default::default() }, auto_review: round("reviewing", HEAD, NOW), ..own_pr.clone() }],
                 ..Board::default()
             }),
             ..studio(Rank::First, vec![])
@@ -5341,7 +5407,7 @@ mod tests {
         let peer_done = Machine {
             prs: crate::peerfeed::pr_cards(&Board {
                 generated_at: NOW,
-                prs: vec![PrItem { shared_review: SharedReview { would: true, handed: Some(handed), round: Some(Claim { head: HEAD.into(), state: ClaimState::Done, at: NOW + 60_000 }), ..Default::default() }, auto_review: round("kept", HEAD, NOW + 60_000), ..own_pr.clone() }],
+                prs: vec![PrItem { shared_review: SharedReview { would: true, handed: Some(handed), round: Some(Claim { head: HEAD.into(), state: ClaimState::Done, at: NOW + 60_000, reply_at: None }), ..Default::default() }, auto_review: round("kept", HEAD, NOW + 60_000), ..own_pr.clone() }],
                 ..Board::default()
             }),
             ..studio(Rank::First, vec![])
@@ -5373,7 +5439,7 @@ mod tests {
     #[test]
     fn a_change_in_what_a_machines_reviews_come_to_is_a_change_to_publish() {
         let board = |state: ClaimState| {
-            let said = SharedReview { would: true, round: Some(Claim { head: HEAD.into(), state, at: NOW }), ..SharedReview::default() };
+            let said = SharedReview { would: true, round: Some(Claim { head: HEAD.into(), state, at: NOW, reply_at: None }), ..SharedReview::default() };
             Board { prs: vec![PrItem { shared_review: said, ..pr(7, HEAD) }], ..Board::default() }
         };
         let (mut under_way, mut gave_way) = (board(ClaimState::UnderWay), board(ClaimState::GaveWay));
