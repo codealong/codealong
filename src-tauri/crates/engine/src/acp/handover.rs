@@ -8,7 +8,7 @@
 //! `session/prompt` request IDs, pending permission requests, queued prompts, and queued
 //! model/effort switches). Any account that can't be handed over cleanly (still mid-control-RPC)
 //! is skipped and falls back to the existing `hosted.json` `cut_off` + `Carry on` path. An
-//! adapter whose managed npm package stamp or `initialize` client capabilities differ from this
+//! adapter whose managed npm package stamp, or what it was told (`start_mode::told_for`), differ from this
 //! build restarts at once when it has no active work, or is kept until none of its hosted sessions
 //! has an open turn, pending permission/form, or queued work and then retired cleanly without
 //! cutting any turn.
@@ -35,7 +35,7 @@ pub(super) use recovered::{
     flush_deferred_idle_dispatches_with, pending_idle_dispatch_keys, resume_unblocked_idle_dispatches, set_after_cold_idle_dequeue_hook, set_after_idle_recheck_eval_hook, take_over_recovered_queues_with,
 };
 
-use super::{client_capabilities, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, State, TurnMark, HANDING_OVER};
+use super::{hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, State, TurnMark, HANDING_OVER};
 use crate::model::{Harness, QueuedMessage};
 use crate::os::procs::Fd;
 use crate::rpc;
@@ -791,9 +791,9 @@ impl Agent {
         AgentLease(self.clone())
     }
 
-    /// Whether this adapter was told different `clientCapabilities` than this build sends.
+    /// Whether this adapter was told otherwise than this build tells one (`start_mode::told_for`).
     pub(super) fn caps_stale(&self) -> bool {
-        self.told.as_ref() != Some(&client_capabilities())
+        self.told.as_ref() != Some(&super::start_mode::told_for(self.who.as_ref().map(|(harness, _)| *harness)))
     }
 
     /// Whether this adapter was launched on an older managed npm package stamp.
@@ -1498,7 +1498,6 @@ struct RetiringAdapter {
 pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, retire_grace: Duration) -> usize {
     let notify_override = (!notify_ready).then_some(false);
     let expected_packages = package_stamp();
-    let told = client_capabilities();
     let any_pkg_stale = handed.iter().any(|h| h.packages.as_deref().is_some_and(|was| was != expected_packages));
     let global_pkgs_ready = !any_pkg_stale || super::install::packages_ready();
     let mut taken = 0;
@@ -1515,7 +1514,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
             unreattached.push((h.account, std::mem::take(&mut h.sessions), snap));
             continue;
         }
-        let stale_told = h.told.as_ref() != Some(&told);
+        let stale_told = h.told.as_ref() != Some(&super::start_mode::told_for(h.who.as_ref().map(|(harness, _)| *harness)));
         let stale_packages = h.packages.as_deref().is_some_and(|was| was != expected_packages);
         if stale_told || stale_packages {
             let reason = if stale_told {
@@ -1987,6 +1986,7 @@ fn finish_retiring_and_unreattached(
 
 #[cfg(test)]
 mod tests {
+    use super::super::client_capabilities;
     use super::*;
     use serde_json::json;
     use std::process::Command;
@@ -3130,6 +3130,8 @@ done
         assert_eq!(handed.len(), 1);
         handed[0].packages = Some(super::super::package_stamp());
         handed[0].who = Some((crate::model::Harness::Claude, dir.clone()));
+        // As this build tells a Claude Code adapter, so it's taken over rather than restarted.
+        handed[0].told = Some(super::super::start_mode::told_for(Some(crate::model::Harness::Claude)));
         assert!(handed[0].sessions[0].priority_next.is_empty(), "priority_next must stay empty on wire so PR #367 rollback doesn't double-dispatch");
         assert_eq!(handed[0].sessions[0].priority_next_ids, vec![prio.id.clone()]);
         let (stdin_fd, stdout_fd, lifeline_fd) = (handed[0].stdin_fd, handed[0].stdout_fd, handed[0].lifeline_fd);
@@ -3228,6 +3230,8 @@ done
         assert_eq!(handed.len(), 1);
         handed[0].packages = Some("@agentclientprotocol/claude-agent-acp@0.63.0".into());
         handed[0].who = Some((crate::model::Harness::Claude, dir.clone()));
+        // As this build tells a Claude Code adapter, so it's taken over rather than restarted.
+        handed[0].told = Some(super::super::start_mode::told_for(Some(crate::model::Harness::Claude)));
         state().sessions.remove(&key);
         drop(ag);
 

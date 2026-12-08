@@ -253,6 +253,16 @@ impl crate::harness::Adapter for ClaudeCode {
         Ok(acp_launch(crate::acp::package_program("claude-agent-acp", self.harness())?, &account.home_path()))
     }
 
+    /// claude-agent-acp hands `_meta.claudeCode.options` to the Claude Agent SDK as the query's
+    /// options, after its own. `perTaskStopAffordance` has Claude Code's interrupt (a Stop,
+    /// `session/cancel`) end only the turn, leaving running the agents it started in the
+    /// background; without it they're killed with the turn (2026-12-08: a Stop while a turn was
+    /// held open for its background agent ended the agent). The adapter still stops background
+    /// workflows after the interrupt (`stopsWorkflowsOnCancel`), `.claude/rules/acp.md`.
+    fn acp_session_meta(&self) -> Option<Value> {
+        Some(serde_json::json!({ "claudeCode": { "options": { "perTaskStopAffordance": true } } }))
+    }
+
     /// In Codealong by default; the Claude app runs the account in `~/.claude`.
     fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
         use crate::start::Place;

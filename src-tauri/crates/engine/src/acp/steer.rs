@@ -1069,6 +1069,93 @@ fn take_held_turn(s: &crate::model::Session) -> bool {
     true
 }
 
+/// How the messages that waited for each hosted session's turn go into it while its adapter
+/// holds it open for its background agents (`steer_held_queues`), by session key.
+static HELD_STEERS: OnceLock<Mutex<HashMap<String, HeldSteer>>> = OnceLock::new();
+
+#[derive(Default)]
+struct HeldSteer {
+    /// When the last one went in: the next waits for a prompt in the records since, so it goes
+    /// after that one's reply rather than with it.
+    at: i64,
+    /// One is on its way.
+    in_flight: bool,
+    /// One the adapter wouldn't take into the held turn, which waits for the turn's end as before.
+    refused: Option<String>,
+}
+
+fn held_steers() -> std::sync::MutexGuard<'static, HashMap<String, HeldSteer>> {
+    HELD_STEERS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Puts the first message waiting for each hosted session's turn into it where its adapter holds
+/// that turn open only for agents it left running in the background, as a message sent then goes
+/// in (`steer_into`): one at a time, each after the last one's reply. Runs on each board
+/// (serve.rs), the steers on threads of their own.
+pub fn steer_held_queues(board: &crate::model::Board) {
+    for key in held_queues_due(board) {
+        let done = key.clone();
+        let account = |name: &str| crate::config::current().ok()?.accounts.iter().find(|a| a.name == name).cloned();
+        crate::throttle::background("acp-held-queue", move || steer_held_head(&key, account), move |refused| {
+            if let Some(e) = held_steers().get_mut(&done) {
+                e.in_flight = false;
+                if let Some(Some(id)) = refused {
+                    e.refused = Some(id);
+                }
+            }
+        });
+    }
+}
+
+/// The hosted sessions on `board` whose turn, ended by its records with agents left running
+/// (`Session::agents`), has messages waiting for it that one can go in from now, each marked as
+/// on its way; it forgets the sessions no longer so.
+fn held_queues_due(board: &crate::model::Board) -> Vec<String> {
+    let held: Vec<&crate::model::Session> = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.hosted && !s.agents.is_empty() && !s.queued.is_empty()).collect();
+    let ready: Vec<&crate::model::Session> = {
+        let st = state();
+        held.iter().copied().filter(|s| st.sessions.get(&s.key).is_some_and(takes_held_steer)).collect()
+    };
+    let mut steers = held_steers();
+    steers.retain(|k, _| held.iter().any(|s| &s.key == k));
+    let mut due = Vec::new();
+    for s in ready {
+        let e = steers.entry(s.key.clone()).or_default();
+        if !e.in_flight && s.last_prompt_at >= e.at && e.refused.as_deref() != s.queued.first().map(|m| m.id.as_str()) {
+            e.in_flight = true;
+            due.push(s.key.clone());
+        }
+    }
+    due
+}
+
+/// Whether a hosted session's held turn can take a message that waited for it now: it's running,
+/// no model or effort you picked waits for its end (the messages go after it), and nothing is
+/// asked of you or already on its way in.
+fn takes_held_steer(h: &Hosted) -> bool {
+    h.running && h.pending_model.is_none() && h.pending_effort.is_none() && h.permissions.is_empty() && h.steering.is_none()
+}
+
+/// Puts the first message waiting for the hosted session `key`'s held turn into it, as Send now
+/// does (`steer_queued`) on its `account`, once the reply the turn streamed last is let go
+/// (`take_held_turn`). Returns the one its adapter wouldn't take, if it wouldn't.
+fn steer_held_head(key: &str, account: impl Fn(&str) -> Option<AccountCfg>) -> Option<String> {
+    let (name, id) = {
+        let mut st = state();
+        let h = st.sessions.get_mut(key).filter(|h| takes_held_steer(h))?;
+        let id = h.queue.first()?.id.clone();
+        h.text.clear();
+        h.tool = None;
+        (h.account.clone(), id)
+    };
+    notify(Change::Stream(super::Stream { key: key.to_string(), text: String::new(), tool: None }));
+    let a = account(&name)?;
+    if let Some(e) = held_steers().get_mut(key) {
+        e.at = crate::util::now_ms();
+    }
+    steer_queued(&a, key, &id, None).err().map(|_| id)
+}
+
 /// Sends a message Codealong holds in `Hosted::queue` (`id`) into the running turn now via
 /// `_session/steering`, leaving any other queued messages waiting in order.
 pub fn steer_queued(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>) -> Result<Steered> {
@@ -2331,6 +2418,86 @@ mod tests {
 
         state().sessions.get_mut(&key).unwrap().queue.clear();
         assert!(crate::send::send(&held_board(&s), &cfg, &key, "now", crate::send::Sender::You, true).is_err());
+        cleanup(acct, &key, &dir);
+    }
+
+    /// Messages that waited for a turn its adapter now holds open for background agents go into
+    /// it as a send then would: the first at once, the next only once the records have the
+    /// first's prompt (after its reply), none while one is on its way, and not one the adapter
+    /// refused, which waits for the turn's end; a session no longer held is forgotten.
+    #[test]
+    fn what_waited_goes_into_a_turn_held_open_for_background_agents_one_at_a_time() {
+        let mut s = held_session("test-held-due", "claude:test-held-due:s1");
+        let queued = |id: &str| QueuedMessage::new(id, 1, id);
+        s.queued = vec![queued("q1"), queued("q2")];
+        let mut other = held_session("test-held-due", "claude:test-held-due:s2");
+        other.queued = Vec::new();
+        let board = |s: &crate::model::Session| crate::model::Board { lanes: vec![crate::fixtures::lane("/work/r", vec![s.clone(), other.clone()])], ..Default::default() };
+        let entry = |f: &dyn Fn(&mut HeldSteer)| f(held_steers().get_mut(&s.key).unwrap());
+        let hosted = Hosted { account: "test-held-due".into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, ..Default::default() };
+        state().sessions.insert(s.key.clone(), hosted);
+        state().sessions.get_mut(&s.key).unwrap().pending_effort = Some(super::super::options::OrderedSwitch::new("high", 1));
+        assert!(held_queues_due(&board(&s)).is_empty(), "an effort picked meanwhile goes first, at the turn's end");
+        state().sessions.get_mut(&s.key).unwrap().pending_effort = None;
+
+        assert_eq!(held_queues_due(&board(&s)), vec![s.key.clone()], "nothing waits on the session's own turn");
+        assert!(held_queues_due(&board(&s)).is_empty(), "one is on its way");
+        entry(&|e| (e.in_flight, e.at) = (false, 5_000));
+        s.last_prompt_at = 4_000;
+        assert!(held_queues_due(&board(&s)).is_empty(), "the records don't have the last one's prompt yet");
+        s.last_prompt_at = 5_100;
+        assert_eq!(held_queues_due(&board(&s)), vec![s.key.clone()]);
+        entry(&|e| (e.in_flight, e.refused) = (false, Some("q1".into())));
+        assert!(held_queues_due(&board(&s)).is_empty(), "the refused one waits for the turn's end");
+        s.queued.remove(0);
+        assert_eq!(held_queues_due(&board(&s)), vec![s.key.clone()]);
+        s.agents.clear();
+        assert!(held_queues_due(&board(&s)).is_empty());
+        assert!(!held_steers().contains_key(&s.key), "forgotten once its turn isn't held");
+        state().sessions.remove(&s.key);
+    }
+
+    /// The first message waiting for a held turn goes in as Send now puts it, the rest waiting,
+    /// and the reply the turn streamed last is let go; with a model picked meanwhile none goes;
+    /// one the adapter refuses stays first in the queue and is named.
+    #[test]
+    fn the_first_message_waiting_for_a_held_turn_goes_into_it() {
+        let acct = "test-held-head";
+        let (dir, key) = setup(acct, Harness::Claude, &steer_script("injected"), claude_steer_caps());
+        let a = account(acct, "claude");
+        let found = |name: &str| (name == acct).then(|| a.clone());
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            queue::enqueue(h, "first".into(), Some(QueueAuthor::User));
+            queue::enqueue(h, "second".into(), Some(QueueAuthor::User));
+            h.pending_model = Some(super::super::options::OrderedSwitch::new("haiku", 1));
+            h.text = "Shall I go on?".into();
+        }
+        assert_eq!(steer_held_head(&key, found), None);
+        assert!(heard(&dir).is_empty(), "the model picked meanwhile goes first, at the turn's end");
+        state().sessions.get_mut(&key).unwrap().pending_model = None;
+
+        assert_eq!(steer_held_head(&key, found), None);
+        assert!(heard(&dir).iter().any(|l| l.contains("_session/steering") && l.contains("first")), "{:?}", heard(&dir));
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert_eq!(h.queue.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["second"]);
+            assert_eq!(h.text, "");
+        }
+        cleanup(acct, &key, &dir);
+
+        let acct = "test-held-head-refused";
+        let script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32603,\"message\":\"A turn is still running\"}}";; esac; done"#;
+        let (dir, key) = setup(acct, Harness::Claude, script, claude_steer_caps());
+        let a = account(acct, "claude");
+        let id = {
+            let mut st = state();
+            queue::enqueue(st.sessions.get_mut(&key).unwrap(), "/plugin list".into(), Some(QueueAuthor::User)).id
+        };
+        assert_eq!(steer_held_head(&key, |_| Some(a.clone())), Some(id.clone()));
+        assert_eq!(state().sessions[&key].queue.first().map(|m| m.id.clone()), Some(id));
         cleanup(acct, &key, &dir);
     }
 

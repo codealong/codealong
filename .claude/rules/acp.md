@@ -108,10 +108,30 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   A `_session/steering` into a held turn moves its outcome into the steer lane and goes on with
   the message ("the steer resumes it"), so a send to such a session goes in that way rather than
   queueing behind agents nothing waits on (`acp/steer.rs` `steer_into`, send.rs); its CLI withholds
-  `idle` until the agents drain, so the steered turn too stays open until they end. A Stop
-  (`session/cancel`) during the hold ends the background agents as well: one writing a fix got a
-  `killed` task-notification, "stopped by the user or by the app connected to this session", and
-  its `subagents/agent-<id>.meta.json` `stoppedByUser: true` (2026-12-08).
+  `idle` until the agents drain, so the steered turn too stays open until they end. Messages that
+  waited in Codealong's queue when a hold began go in the same way, the first at once and each
+  next once the records have the last one's prompt (`steer_held_queues`, run on each board by
+  serve.rs); one the adapter refuses (its own commands, such as `/plugin`, during the hold) waits
+  for the turn's end.
+- `session/cancel` always ends in Claude Code's interrupt (`cancelTurns`, `query.interrupt()`),
+  which kills the agents and workflows running in the background too unless the query declared
+  `perTaskStopAffordance` (the SDK's `Options`, "Stop only aborts the turn"): a Stop during a hold
+  ended an agent writing a fix, its `killed` task-notification saying "stopped by the user or by
+  the app connected to this session" and its `subagents/agent-<id>.meta.json` `stoppedByUser:
+  true` (2026-12-08). claude-agent-acp 0.114.0 passes a client's `_meta.claudeCode.options` to the
+  SDK after its own options (`createSession`, `userProvidedOptions`), and declares it itself only
+  for the `rfd` subagent form; Codealong opens every Claude Code session with it
+  (`Adapter::acp_session_meta`, `start_mode::with_session_meta`), so a Stop ends only the turn
+  (checked 2026-12-08 against 0.114.0 over stdio: a Stop while a turn was held for its background
+  agent's `sleep 90` answered `cancelled` and left the agent running; the same without the option
+  marked it `stoppedByUser` and wrote a `killed` notification). The
+  adapter then still stops background workflows itself (`stopBackgroundWorkflows`,
+  `stopsWorkflowsOnCancel`, `local_workflow` tasks only). Claude Code's own interrupt request has
+  `spare_background_tasks` for the same, which the adapter doesn't send. With nothing in Codealong
+  to stop one background agent (the adapter offers that only to AIR, `_session/async_task/stop`),
+  one is stopped by asking the session, or by closing it. A session an adapter opened before
+  then keeps how it was opened: `start_mode::told_for` counts the session `_meta` with what the
+  adapter was told, so a hand-over restarts an adapter told otherwise once it's idle.
 - claude-agent-acp's modes are its config option `mode` (category `mode`), each `{value, name,
   description}` (`dist/session-mode.js` `buildAvailableModes`: default "Manual", acceptEdits,
   plan, auto when `allowAuto` is true, and bypassPermissions when bypass is allowed, as

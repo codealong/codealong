@@ -1117,6 +1117,7 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(AgentMoveAutomation(None));
     supervisor.add(OutboxAutomation(None));
     supervisor.add(WakeAskAutomation(None));
+    supervisor.add(HeldQueueAutomation);
     supervisor
 }
 
@@ -1405,6 +1406,19 @@ impl automate::Automation for WakeAskAutomation {
             Some(state) => crate::wakeask::tick_on(state, engine, board, util::now_ms()),
             None => crate::wakeask::tick(engine, board, util::now_ms()),
         }
+    }
+}
+
+/// What waited for a hosted session's turn goes into it while its adapter holds that turn open
+/// only for its background agents (`acp::steer_held_queues`).
+struct HeldQueueAutomation;
+impl automate::Automation for HeldQueueAutomation {
+    fn name(&self) -> &'static str {
+        "held-queue"
+    }
+    fn on_board(&mut self, _engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
+        crate::acp::steer_held_queues(board);
+        Ok(())
     }
 }
 
