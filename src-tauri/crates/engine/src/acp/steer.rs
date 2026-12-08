@@ -1075,9 +1075,9 @@ static HELD_STEERS: OnceLock<Mutex<HashMap<String, HeldSteer>>> = OnceLock::new(
 
 #[derive(Default)]
 struct HeldSteer {
-    /// When the last one went in: the next waits for the board to show that one's reply, by a
-    /// prompt in the records since or by the session's turn no longer held (the entry goes), so
-    /// it goes after the reply rather than with it.
+    /// When the last one went in: the next waits for the records to say a turn ended since
+    /// (`Session::turn_ended`), whoever's message began it, so it goes after that one's reply
+    /// rather than with it.
     at: i64,
     /// One is on its way.
     in_flight: bool,
@@ -1129,12 +1129,14 @@ pub fn steer_held_queues(board: &crate::model::Board, report: impl Fn(std::resul
 }
 
 /// The hosted sessions on `board` (with their titles) whose turn, ended by its records with
-/// agents left running (`Session::agents`) and not on an error, has messages waiting for it that
-/// one can go in from now, each marked as on its way; it forgets the sessions no longer so. A turn
-/// that ends on an error sends nothing that waited (`return_on_error`), and those the records say
-/// (an API error, a usage limit) are left to that; a refusal or the token limit they don't say.
+/// agents left running (`Session::agents`), has messages waiting for it that one can go in from
+/// now, each marked as on its way; it forgets the sessions no longer so. Whether that turn ended
+/// on an error isn't known here, where a turn ending on one otherwise sends nothing that waited
+/// (`return_on_error`): while the agents run, the session's busy registry hides the API error or
+/// usage limit its records have (claude/session.rs), and a refusal or the token limit they don't
+/// keep (`.claude/rules/acp.md`).
 fn held_queues_due(board: &crate::model::Board) -> Vec<(String, String)> {
-    let held: Vec<&crate::model::Session> = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.hosted && !s.agents.is_empty() && !s.queued.is_empty() && s.api_error.is_none() && s.limit.is_none()).collect();
+    let held: Vec<&crate::model::Session> = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.hosted && !s.agents.is_empty() && !s.queued.is_empty()).collect();
     let ready: Vec<&crate::model::Session> = {
         let st = state();
         held.iter().copied().filter(|s| st.sessions.get(&s.key).is_some_and(takes_held_steer)).collect()
@@ -1144,7 +1146,7 @@ fn held_queues_due(board: &crate::model::Board) -> Vec<(String, String)> {
     let mut due = Vec::new();
     for s in ready {
         let e = steers.entry(s.key.clone()).or_default();
-        if !e.in_flight && s.last_prompt_at >= e.at && e.refused.as_deref() != s.queued.first().map(|m| m.id.as_str()) {
+        if !e.in_flight && s.turn_ended.unwrap_or(0) >= e.at && e.refused.as_deref() != s.queued.first().map(|m| m.id.as_str()) {
             e.in_flight = true;
             due.push((s.key.clone(), s.title.clone()));
         }
@@ -2457,11 +2459,11 @@ mod tests {
     }
 
     /// Messages that waited for a turn its adapter now holds open for background agents go into
-    /// it as a send then would: the first at once, the next only once the board shows the first's
-    /// reply (its prompt in the records, or its turn seen open, which a message from Codealong or
-    /// an agent, whose prompt the records leave out, shows), none while one is on its way, not
-    /// one the adapter refused, which waits for the turn's end, and none after a turn the records
-    /// say ended on an error; a session no longer held is forgotten.
+    /// it as a send then would: the first at once, the next only once the records say a turn
+    /// ended since the first went in (its reply), whatever the first was (the records leave out
+    /// the prompt of a message from Codealong or an agent, so a prompt can't tell), none while
+    /// one is on its way, and not one the adapter refused, which waits for the turn's end; a
+    /// session no longer held is forgotten.
     #[test]
     fn what_waited_goes_into_a_turn_held_open_for_background_agents_one_at_a_time() {
         let mut s = held_session("test-held-due", "claude:test-held-due:s1");
@@ -2481,25 +2483,14 @@ mod tests {
         assert_eq!(held_queues_due(&board(&s)), due(&s), "nothing waits on the session's own turn");
         assert!(held_queues_due(&board(&s)).is_empty(), "one is on its way");
         entry(&|e| (e.in_flight, e.at) = (false, 5_000));
-        s.last_prompt_at = 4_000;
-        assert!(held_queues_due(&board(&s)).is_empty(), "the records don't have the last one's prompt yet");
-        s.last_prompt_at = 5_100;
-        assert_eq!(held_queues_due(&board(&s)), due(&s));
-        // One whose prompt the records leave out: its reply's turn, seen open, lets the next go.
-        entry(&|e| (e.in_flight, e.at) = (false, 6_000));
-        assert!(held_queues_due(&board(&s)).is_empty());
-        let agents = std::mem::take(&mut s.agents);
-        assert!(held_queues_due(&board(&s)).is_empty(), "its reply's turn is open");
-        s.agents = agents;
-        assert_eq!(held_queues_due(&board(&s)), due(&s), "and has ended");
+        (s.last_prompt_at, s.turn_ended) = (1_000, Some(4_000));
+        assert!(held_queues_due(&board(&s)).is_empty(), "the records don't have its reply yet");
+        s.turn_ended = Some(5_100);
+        assert_eq!(held_queues_due(&board(&s)), due(&s), "nor the prompt, but the turn it began has ended");
         entry(&|e| (e.in_flight, e.refused) = (false, Some("q1".into())));
         assert!(held_queues_due(&board(&s)).is_empty(), "the refused one waits for the turn's end");
         s.queued.remove(0);
         assert_eq!(held_queues_due(&board(&s)), due(&s));
-        entry(&|e| e.in_flight = false);
-        s.api_error = Some(crate::model::ApiError::default());
-        assert!(held_queues_due(&board(&s)).is_empty(), "a turn that ended on an error sends nothing that waited");
-        s.api_error = None;
         s.agents.clear();
         assert!(held_queues_due(&board(&s)).is_empty());
         assert!(!held_steers().contains_key(&s.key), "forgotten once its turn isn't held");
