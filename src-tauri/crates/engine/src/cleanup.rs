@@ -424,8 +424,10 @@ fn hidden_changes(path: &Path) -> Result<Vec<String>, String> {
 /// looked at for a `.git` (`ls-files`); or in an ignored folder, each of which an ignore pattern
 /// matches is looked through whole, links not followed: `--ignored=matching` lists one even when
 /// all it holds is a worktree whose repository is gone, which the default listing takes for empty
-/// and leaves out (git 2.50, 2026-10-12). Anywhere else it's an untracked folder, which status
-/// counts. Err when git can't say, a folder can't be read, or there are too many ignored files to
+/// and leaves out (git 2.50, 2026-10-12); or in an untracked folder, which status lists as one
+/// entry however much is in it, a repository whose own commits are there among them, so each is
+/// looked through the same way: Clean up keeps one anyway, as status counts it, but Delete would
+/// take it. Err when git can't say, a folder can't be read, or there are too many files in them to
 /// look through (`MOST_LOOKED_AT`).
 fn repo_inside(path: &Path) -> Result<Option<PathBuf>, String> {
     let dir = path.to_string_lossy();
@@ -442,7 +444,7 @@ fn repo_inside(path: &Path) -> Result<Option<PathBuf>, String> {
         .map_err(|e| format!("git couldn't say what it ignores ({})", last_line(&e.to_string())))?;
     let mut folders: Vec<PathBuf> = status
         .split('\0')
-        .filter_map(|entry| entry.strip_prefix("! "))
+        .filter_map(|entry| entry.strip_prefix("! ").or_else(|| entry.strip_prefix("? ")))
         .map(|p| path.join(p.trim_end_matches('/')))
         .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
         .collect();
@@ -452,7 +454,7 @@ fn repo_inside(path: &Path) -> Result<Option<PathBuf>, String> {
         for e in entries.flatten() {
             looked += 1;
             if looked > MOST_LOOKED_AT {
-                return Err("too many ignored files in it to look through for another repository".into());
+                return Err("too many ignored or untracked files in it to look through for another repository".into());
             }
             if e.file_name() == ".git" {
                 return Ok(Some(folder));
@@ -1218,6 +1220,18 @@ mod tests {
         std::fs::write(&exclude, "vendor/\n").unwrap();
         assert_eq!(planned().refused.as_deref(), Some("another repository is inside it (vendor/kestrel), with history of its own"));
         std::fs::remove_dir_all(wt.join("vendor")).unwrap();
+        // So has one in an untracked folder, which status lists as a single entry.
+        let scratch = wt.join("scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let in_scratch = |args: &[&str]| procs::run("git", &[&["-C", scratch.to_str().unwrap(), "-c", "user.name=t", "-c", "user.email=t@t"], args].concat(), None, Duration::from_secs(20)).unwrap();
+        in_scratch(&["init", "-q"]);
+        in_scratch(&["commit", "-q", "--allow-empty", "-m", "Only here"]);
+        let p = planned();
+        assert_eq!(p.refused.as_deref(), Some("another repository is inside it (scratch), with history of its own"));
+        let seen = p.lost.as_ref().unwrap().stamp.clone();
+        assert_eq!(throw_out(&p, &seen, &|| 0, &|| false), Err("brave-otter wasn't deleted: another repository is inside it (scratch), with history of its own.".into()));
+        assert!(in_scratch(&["log", "--format=%s"]).contains("Only here"));
+        std::fs::remove_dir_all(&scratch).unwrap();
         let p = planned();
         let seen = p.lost.as_ref().unwrap().stamp.clone();
         assert_eq!(
