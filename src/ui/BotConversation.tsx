@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { botConversation, onHostedStream, sessionPage, sessionStream, showMain } from '../api';
-import { aboutText, answersYou, BOT_PAGE, botRows, landingWords, toYouIn, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, type BotRow, type BotShown } from '../botConversation';
+import { aboutText, answersYou, BOT_PAGE, botRows, landingWords, toYouIn, type ToYou, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { absolute, agoPhrase, count, duration } from '../format';
@@ -333,7 +333,7 @@ export function BotStatus({ status, now }: { status: BotStatusLine; now: number 
  *  two (`button`). A search's hit in the record (`find`: the main window's search, the quick
  *  panel's) asks for it, on its words. While the panel shows its terminal (`terminal`), which
  *  stands in for both, there's neither, nor the button. */
-export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode; toYou?: ReadonlySet<string> } {
+export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode; toYou?: ToYou } {
   const view = useBotView(s.key);
   const toYou = useToYou(bot && !terminal && view.session ? bot : null, s.key);
   const has = !!bot;
@@ -349,21 +349,22 @@ export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, f
 
 /** What of session `key`'s record its bot's conversation has as its replies (`toYouIn`), from the
  *  conversation's last page, read again as it's added to; none while `bot` is none. */
-function useToYou(bot: BotItem | null, key: string): ReadonlySet<string> | undefined {
-  const [toYou, setToYou] = useState<ReadonlySet<string> | undefined>(undefined);
+function useToYou(bot: BotItem | null, key: string): ToYou | undefined {
+  const [toYou, setToYou] = useState<ToYou | undefined>(undefined);
   const id = bot?.id;
   const said = bot?.said;
+  const n = bot?.n ?? 0;
   useEffect(() => {
     if (!id) return setToYou(undefined);
     let live = true;
     botConversation(id, null, BOT_PAGE).then(
-      (page) => live && setToYou(toYouIn(page.entries, key)),
+      (page) => live && setToYou(toYouIn(page.entries, key, n)),
       // The record shows as it is, unmarked.
       () => live && setToYou(undefined),
     );
     return () => {
       live = false;
     };
-  }, [id, said, key]);
+  }, [id, said, key, n]);
   return toYou;
 }

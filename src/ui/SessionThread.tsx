@@ -75,6 +75,7 @@ import { addToDraft, putBack } from '../drafts';
 import { snippet } from '../todos';
 import { editsHeld, removesHeld, sendsHeldNow } from '../harness';
 import type { DeviceTag, Question, QueuedMessage, Session, TranscriptItem, TranscriptPage } from '../types';
+import { saidToYou, type ToYou } from '../botConversation';
 import type { MenuSpec } from '../contextMenu';
 import { ImagesFrom } from './DescriptionEditor';
 import { FollowUpContext } from './Markdown';
@@ -278,7 +279,7 @@ interface SessionThreadProps {
   find?: FindAsk | null;
   /** The agent's words that went to you elsewhere, as they are in the record: a bot's replies in its
    *  conversation (BotConversation.tsx `useBotPanel`), each drawn with an edge that says so. */
-  toYou?: ReadonlySet<string>;
+  toYou?: ToYou;
   /** While its agent works, a tip comes on the right of the line that says so now and then (Working.tsx). */
   tips?: boolean;
   /** Edit from here… on a prompt of yours (EditFrom.tsx), where the session's harness can fork
@@ -290,9 +291,6 @@ interface SessionThreadProps {
    *  the call isn't on a page read yet, whose questions the dialog would have none of. */
   onRewind?: (answered: TranscriptItem, questions: Question[]) => void;
 }
-
-/** Whether `it` is a reply of the agent's that went to you elsewhere (`toYou`, as the record has it). */
-const saidToYou = (toYou: ReadonlySet<string> | undefined, it: TranscriptItem) => it.kind === 'agent' && !!toYou?.has(it.text.trim());
 
 export function SessionThread({ session: s, now, onOpen, fallback, machine, onLoaded, answeredBelow, run, onMenu, find, toYou, tips = false, onEdit, onRewind }: SessionThreadProps) {
   const [items, setItems] = useState<TranscriptItem[]>([]);

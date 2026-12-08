@@ -65,7 +65,8 @@ describe('a bot’s session’s panel', () => {
     engine.answer('bot_conversation', {
       start: 0,
       entries: [
-        { kind: 'reply', at: 1_000, from: 900, session: s.key, n: 3, text: 'The deploy failed at the image gate.' },
+        { kind: 'reply', at: 1_000, from: 900, to: 1_000, session: s.key, n: 3, text: 'The deploy failed at the image gate.' },
+        { kind: 'reply', at: 500, from: 400, to: 500, session: 'claude:claude:sec-before-move', n: 3, text: 'Said before it moved.' },
         { kind: 'reply', at: 2_000, from: 1_900, session: 'claude:claude:sec-2', n: 2, text: 'An earlier session’s.' },
       ],
     });
@@ -76,7 +77,7 @@ describe('a bot’s session’s panel', () => {
     act(() => showBotSession(s.key, null));
     panel.rerender();
     await settle();
-    expect([...(panel.current.toYou ?? [])]).toEqual(['The deploy failed at the image gate.']);
+    expect([...(panel.current.toYou?.keys() ?? [])]).toEqual(['The deploy failed at the image gate.', 'Said before it moved.']);
     showBotConversation(s.key);
     panel.unmount();
   });

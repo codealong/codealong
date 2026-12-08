@@ -8,7 +8,7 @@ import { useSyncExternalStore } from 'react';
 import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
 import { heldBack, listedStatus } from './lanes';
 import { plainOf } from './threadFind';
-import type { BotConversation, BotEntry, Session } from './types';
+import type { BotConversation, BotEntry, Session, TranscriptItem } from './types';
 
 /** How many of its entries a read brings, and each read further back. */
 export const BOT_PAGE = 120;
@@ -52,11 +52,33 @@ export function botRows(entries: readonly BotEntry[]): BotRow[] {
   return rows;
 }
 
-/** What of session `key`'s record went to you in its bot's conversation: its replies' words, as the
- *  record has them (voice.rs `closing` takes a reply's from the turn's last words), for the record
- *  to mark where it shows (SessionThread.tsx `toYou`). */
-export function toYouIn(entries: readonly BotEntry[], key: string): ReadonlySet<string> {
-  return new Set(entries.filter((e) => e.kind === 'reply' && e.session === key && e.text?.trim()).map((e) => e.text!.trim()));
+/** The replies a bot's conversation has of its session's record, by their words as the record has
+ *  them (voice.rs `closing` takes a reply's from the turn's last words), each with when its turn
+ *  ran: the record marks what it says only where it said it then (SessionThread.tsx `toYou`). */
+export type ToYou = ReadonlyMap<string, readonly (readonly [number, number])[]>;
+
+/** Its replies of session `key`, or of a copy of it that goes on as the same session of its bot
+ *  (`n`, which a moved or resumed copy keeps, whose record has what came before), as voice.rs
+ *  `same_session` matches them. */
+export function toYouIn(entries: readonly BotEntry[], key: string, n: number): ToYou {
+  const out = new Map<string, [number, number][]>();
+  for (const e of entries) {
+    const words = e.text?.trim();
+    if (e.kind !== 'reply' || !words || !(e.session === key || (n > 0 && e.n === n))) continue;
+    out.set(words, [...(out.get(words) ?? []), [e.from ?? e.at, e.to ?? e.at]]);
+  }
+  return out;
+}
+
+/** A record's times and a reply's turn agree to the second (a record without a time goes by the
+ *  one before it). */
+const TO_YOU_SLACK = 1000;
+
+/** Whether `it` is a reply of the agent's that its bot's conversation has: its words, said while
+ *  that reply's turn ran, not the same words at the end of a turn that said nothing to you. */
+export function saidToYou(toYou: ToYou | undefined, it: Pick<TranscriptItem, 'kind' | 'text' | 'at'>): boolean {
+  if (it.kind !== 'agent' || !toYou) return false;
+  return (toYou.get(it.text.trim()) ?? []).some(([from, to]) => it.at >= from - TO_YOU_SLACK && it.at <= to + TO_YOU_SLACK);
 }
 
 /** What you wrote that no reply has answered yet, as the engine counts it (voice.rs `look`):
