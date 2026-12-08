@@ -3930,13 +3930,13 @@ mod tests {
         let round = |stage: ReviewStage, head: &str| Round::new(head, stage, NOW);
         let t = |rounds: Vec<Round>| Tracked { sessions: BTreeMap::new(), rounds, origin: None };
         let made_way = Round { note: Some(MADE_WAY.into()), ..round(ReviewStage::Failed, NEXT) };
-        assert_eq!(since_done(Some(&t(vec![made_way.clone()])), "3333333", false, "o/r#7", &Default::default()), None);
-        assert_eq!(since_done(Some(&t(vec![round(ReviewStage::Posted, HEAD), made_way.clone()])), "3333333", false, "o/r#7", &Default::default()).as_deref(), Some(HEAD));
+        assert_eq!(since_done(Some(&t(vec![made_way.clone()])), "3333333", None, "o/r#7", &Default::default()), None);
+        assert_eq!(since_done(Some(&t(vec![round(ReviewStage::Posted, HEAD), made_way.clone()])), "3333333", None, "o/r#7", &Default::default()).as_deref(), Some(HEAD));
         let done = t(vec![round(ReviewStage::Kept, HEAD), made_way]);
-        assert_eq!(since_done(Some(&done), HEAD, false, "o/r#7", &Default::default()), None, "of the commit itself");
-        assert_eq!(since_done(Some(&done), HEAD, true, "o/r#7", &Default::default()).as_deref(), Some(HEAD), "a reply reconsiders a review that exists");
-        assert_eq!(since_done(None, HEAD, false, "o/r#7", &Default::default()), None);
-        assert_eq!(since_done(None, HEAD, true, "o/r#7", &Default::default()), None);
+        assert_eq!(since_done(Some(&done), HEAD, None, "o/r#7", &Default::default()), None, "of the commit itself");
+        assert_eq!(since_done(Some(&done), HEAD, Some(NOW + 1), "o/r#7", &Default::default()).as_deref(), Some(HEAD), "a reply reconsiders a review that exists");
+        assert_eq!(since_done(None, HEAD, None, "o/r#7", &Default::default()), None);
+        assert_eq!(since_done(None, HEAD, Some(NOW + 1), "o/r#7", &Default::default()), None);
     }
 
     #[test]
@@ -4754,10 +4754,10 @@ mod tests {
         let away = Machine { online: false, last_seen: Some(NOW - shared::AWAY_AFTER_MS), ..studio(Rank::First, vec![(p.clone(), true, round("posted", HEAD, NOW))]) };
         let m = machines(Rank::Backup, vec![away.clone()]);
         assert_eq!(named(reviewer(&p, None, true, &m, reply)), None, "an offline Mac's earlier review does not own the new discussion");
-        assert_eq!(since_done(None, HEAD, false, &p.key, &m), None, "an independent opinion of this commit stays a full review");
+        assert_eq!(since_done(None, HEAD, None, &p.key, &m), None, "an independent opinion of this commit stays a full review");
         for (stage, head) in [("reviewing", HEAD), ("failed", HEAD), ("skipped", HEAD), ("posted", NEXT)] {
             let peers = machines(Rank::Backup, vec![studio(Rank::First, vec![(p.clone(), true, round(stage, head, NOW))])]);
-            assert_eq!(since_done(None, HEAD, true, &p.key, &peers), None, "only a completed review of this head supplies the reply's context");
+            assert_eq!(since_done(None, HEAD, Some(reply), &p.key, &peers), None, "only a completed review of this head supplies the reply's context");
         }
 
         let mut r = Reviewer::default();
@@ -4773,6 +4773,19 @@ mod tests {
         let files = Reading { md: "/tmp/pr.md".into(), diff: "/tmp/pr.diff".into(), changes: None };
         let prompt = first_prompt(&p, HEAD, since.as_deref(), false, "me", &Goes::Post(ReviewPost::Comment), "Review carefully.", &files);
         assert!(prompt.contains("Reconsider the earlier findings against their reply"), "{prompt}");
+        for stage in ["posted", "drafted", "kept"] {
+            let mut covered = studio(Rank::First, vec![(p.clone(), true, round(stage, HEAD, NOW))]);
+            covered.prs[0].shared_review.as_mut().unwrap().round.as_mut().unwrap().reply_at = Some(reply);
+            let old = Machine { key: "older-peer".into(), ..away.clone() };
+            let peers = machines(Rank::Backup, vec![old, covered]);
+            let local = Tracked { rounds: vec![Round::new(HEAD, ReviewStage::Posted, NOW)], ..Default::default() };
+            for t in [None, Some(&local)] {
+                let since = since_done(t, HEAD, Some(reply), &p.key, &peers);
+                assert_eq!(since, None, "a peer already covered the reply, even when a draft leaves Author replied showing");
+                let prompt = first_prompt(&p, HEAD, since.as_deref(), false, "me", &Goes::Post(ReviewPost::Comment), "Review carefully.", &files);
+                assert!(!prompt.contains("Only request changes for an unresolved earlier blocker"), "a manual second opinion gets a full review: {prompt}");
+            }
+        }
         r.told(&job, Went::Started(vec![started(AUTO, S, reply + QUIET_MS)]), reply + QUIET_MS).unwrap();
         let said = shared_review(r.store.prs.get("o/r#7"), HEAD, true);
         assert_eq!(said.round.as_ref().unwrap().reply_at, Some(reply));

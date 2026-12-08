@@ -79,10 +79,19 @@ pub(super) const NUMBERED: &str = "Each line of a diff has its number in the fil
 /// one its PR's last review that got done was of (`Tracked::done_head`). A reply can reconsider
 /// that same commit, including one reviewed on another Mac; a failed or skipped round left no
 /// review to use as the starting point.
-pub(super) fn since_done(t: Option<&Tracked>, head: &str, reply: bool, key: &str, machines: &Machines) -> Option<String> {
+pub(super) fn since_done(t: Option<&Tracked>, head: &str, reply: Option<i64>, key: &str, machines: &Machines) -> Option<String> {
     use codealong_peer::pr::ReviewStage as S;
     // A coordination claim also calls a skipped round Done; only a written review supplies context.
-    if reply && machines.others.iter().filter_map(|m| m.pr(key)?.auto_review.as_ref()).any(|r| r.head == head && matches!(r.stage, S::Posted | S::Drafted | S::Kept)) {
+    let covered = machines.others.iter().filter_map(|m| {
+        let pr = m.pr(key)?;
+        let r = pr.auto_review.as_ref()?;
+        let claim = pr.shared_review.as_ref()?.round.as_ref()?;
+        (r.head == head && claim.head == head && claim.state == ClaimState::Done && matches!(r.stage, S::Posted | S::Drafted | S::Kept)).then_some(claim.reply_at.unwrap_or(claim.at))
+    }).max();
+    // Drafts can leave Author replied showing after the answer was reviewed. A second opinion
+    // then gets the full prompt, even if another peer or this Mac still has an older review.
+    let reply = reply.is_some_and(|at| covered.is_none_or(|covered| at > covered));
+    if reply && covered.is_some() {
         return Some(head.to_string());
     }
     t.and_then(Tracked::done_head).filter(|h| *h != head || reply).map(String::from)

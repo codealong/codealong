@@ -553,7 +553,7 @@ pub fn plan(board: &Board, cfg: &Config, key: &str) -> anyhow::Result<Plan> {
     let store: Store = crate::store::read(&path(), WHAT)?.unwrap_or_default();
     let t = store.prs.get(&pr_key(key));
     let reply = t.map_or_else(|| author_reply(pr), |t| t.reply_due(pr, board.github_at));
-    let since = since_done(t, &head, reply.is_some(), &pr.key, &board.machines);
+    let since = since_done(t, &head, reply, &pr.key, &board.machines);
     let now = now_ms();
     // Paused for a flagged session before the kept reviewer is passed over for an error or its
     // limit, as `due` has it.
@@ -890,7 +890,7 @@ pub fn review_now(engine: &Handle, reviewer: &Mutex<Reviewer>, key: &str, accoun
             None => past_error(seat_for(&reviews, t, &board.lanes, pr), t, &board),
         };
         let reply = t.map_or_else(|| author_reply(pr), |t| t.reply_due(pr, board.github_at));
-        let since = since_done(t, &head, reply.is_some(), &pr.key, &board.machines);
+        let since = since_done(t, &head, reply, &pr.key, &board.machines);
         let job = Job::Review { pr: pr.clone(), head, since, prev_diff_hash: None, seat, by_hand: true };
         r.busy.insert(k.clone());
         job
