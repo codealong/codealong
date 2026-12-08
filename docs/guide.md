@@ -2108,7 +2108,9 @@ reply starts another review even when the commit is unchanged, once the discussi
 for five minutes. The reviewer gets the updated discussion, including inline replies with no
 review summary, kept under the finding each answers, and reconsiders its earlier findings. If the
 previous reviewing Mac is asleep, another available Mac can take the reply; its reviewer and
-verification pass use that completed review as their starting point. A follow-up whose reviewer
+verification pass use that completed review as their starting point. A new reviewer asked through
+Review with… gets the full review instructions if another Mac already reviewed that reply, even
+when its unsubmitted draft leaves Author replied showing. A follow-up whose reviewer
 errors gets one retry of its own; the successful earlier review does not use that retry.
 Each round records the reply it was given, so a reply arriving during a review is picked up by
 the next round, and the same discussion is not reviewed repeatedly. The revised review follows

@@ -320,7 +320,7 @@ impl Reviewer {
             running.insert(key.clone());
             active.insert(key.clone());
             self.busy.insert(key);
-            let since = since_done(t, &head, reply.is_some(), &pr.key, &board.machines);
+            let since = since_done(t, &head, reply, &pr.key, &board.machines);
             jobs.push(Job::Review { pr: pr.clone(), since, prev_diff_hash, head, seat, by_hand: false });
         }
         // Beside the PRs' jobs: a close changes nothing of their rounds.
