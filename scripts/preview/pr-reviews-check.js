@@ -9,7 +9,7 @@
 // short, without its HTML, until Show all, and Codealong's hidden mark never shows. The tab
 // counts what's still open from others. A PR of yours someone asked for changes to opens on
 // Reviews, without a review-of-yours section. A clean follow-up to an author reply at the same
-// commit clears the earlier agent findings from the count, keeping their history; one nobody
+// commit clears the earlier agent findings from the count, even after another opinion, keeping their history; one nobody
 // has looked at says so.
 // @fixture-run: scripts/preview.sh prs '' scripts/preview/pr-reviews-check.js
 // @fixture-run: PREVIEW_SCHEME=dark scripts/preview.sh prs '' scripts/preview/pr-reviews-check.js
@@ -50,6 +50,7 @@
   var REPLIED = Object.assign({}, EMPTY, {
     reviews: [{ author: 'ana', state: 'CHANGES_REQUESTED', at: now - 40 * 60e3, mine: false }],
     comments: [
+      c('second-opinion', 'ana', 5, { body: 'Another review found no blocker.' + signed('posted') }),
       c('clean-followup', 'ana', 10, { body: 'The companion change clears the finding.' + signed('posted') + '\n' + MARK + ' <!-- author-reply ' + (now - 20 * 60e3) + ' -->' }),
       c('old-asks', 'ana', 40, { body: 'Requesting changes: #1' + signed('submitted'), review: 'CHANGES_REQUESTED' }),
       c('old-finding', 'ana', 41, { body: 'The plan needs its register row.' + signed('posted') }),
@@ -168,8 +169,12 @@
     .then(function () {
       check('a PR of yours someone asked for changes to opens on Reviews', shownTab() === 'Reviews', shownTab());
       check('with no review of yours to show, only everyone’s', !q('.ca-prinsp [aria-label="Your review"]') && !!q('.ca-prrevs'), (q('.ca-prinsp [aria-label="Your review"]') || {}).textContent);
-      check('a clean reply follow-up clears the earlier findings at the same commit from the count', tabCount('Reviews') === null, tabCount('Reviews'));
-      check('the earlier finding and the reply follow-up remain readable as history', /The plan needs its register row/.test(person('ana').textContent) && /The companion change clears the finding/.test(person('ana').textContent), person('ana').textContent);
+      check('a later opinion keeps the reply follow-up’s earlier findings cleared from the count', tabCount('Reviews') === null, tabCount('Reviews'));
+      press(q('.ca-more-btn', person('ana')));
+      return until(function () { return all('.ca-prsaid', person('ana')).length === 4; }, 3000, 'Show more never expanded the review history');
+    })
+    .then(function () {
+      check('the finding, reply follow-up and later opinion remain readable as history', /The plan needs its register row/.test(person('ana').textContent) && /The companion change clears the finding/.test(person('ana').textContent) && /Another review found no blocker/.test(person('ana').textContent), person('ana').textContent);
       return show(picked[2]);
     })
     .then(function () {

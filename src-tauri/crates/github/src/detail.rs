@@ -1,6 +1,7 @@
 //! Single-PR detail, diffs, compare-since, and Markdown rendering for reading.
 
 use super::*;
+use std::collections::HashSet;
 
 // ---- One PR, for its detail panel ----
 
@@ -370,7 +371,8 @@ pub fn pr_diff(slug: &str, number: u64) -> Result<String> {
 
 /// A PR as Markdown, for a conversation about it to read (`for_reading`). `whole`: its diff is
 /// all there, not only the files GitHub showed a diff for. `inline` holds every page of REST's
-/// review comments, including replies whose submitted review has no summary of its own.
+/// review comments, including replies whose submitted review has no summary of its own. Replies
+/// stay under their parent finding; threads are ordered by their latest comment.
 pub fn reading_md(pr: &codealong_model::PrItem, d: &PrDetail, whole: bool, inline: &[Vec<Value>]) -> String {
     let mut md = format!("# #{} {}\n\n{} · by {} · {} into {} · {}\n", pr.number, pr.title, pr.repo_slug, pr.author.as_deref().unwrap_or("someone"), pr.head, pr.base.as_deref().unwrap_or("its base"), pr.url);
     md += &format!("\n## Description\n\n{}\n", if d.body.trim().is_empty() { "None." } else { d.body.trim() });
@@ -383,21 +385,35 @@ pub fn reading_md(pr: &codealong_model::PrItem, d: &PrDetail, whole: bool, inlin
             md += &format!("- {who}: review requested\n");
         }
     }
-    let mut comments: Vec<_> = d.comments.iter().map(|c| (c.at, c.author.as_str(), c.path.as_deref(), c.resolved, c.body.as_str())).collect();
-    for c in inline.iter().flatten() {
+    let inline: Vec<_> = inline.iter().flatten().collect();
+    let ids: HashMap<_, _> = inline.iter().filter_map(|c| Some((c.get("node_id")?.as_str()?, c.get("id")?.as_u64()?))).collect();
+    let parents: HashSet<_> = ids.values().copied().collect();
+    let mut replies: HashMap<u64, Vec<&Value>> = HashMap::new();
+    let at = |c: &Value| c.get("created_at").and_then(Value::as_str).and_then(parse_rfc3339_ms);
+    let mut comments: Vec<_> = d.comments.iter().map(|c| (c.at, c.author.as_str(), c.path.as_deref(), c.resolved, c.body.as_str(), ids.get(c.id.as_str()).copied())).collect();
+    for c in inline {
+        if let Some(parent) = c.get("in_reply_to_id").and_then(Value::as_u64).filter(|id| parents.contains(id)) {
+            replies.entry(parent).or_default().push(c);
+            continue;
+        }
         if d.comments.iter().any(|known| c.get("node_id").and_then(Value::as_str) == Some(known.id.as_str())) { continue; }
         let Some(body) = c.get("body").and_then(Value::as_str).filter(|body| !body.trim().is_empty()) else { continue };
         let author = c.pointer("/user/login").and_then(Value::as_str).unwrap_or("ghost");
-        let at = c.get("created_at").and_then(Value::as_str).and_then(parse_rfc3339_ms);
-        comments.push((at, author, c.get("path").and_then(Value::as_str), false, body));
+        comments.push((at(c), author, c.get("path").and_then(Value::as_str), false, body, c.get("id").and_then(Value::as_u64)));
     }
-    comments.sort_by(|a, b| b.0.cmp(&a.0));
+    for thread in replies.values_mut() { thread.sort_by_key(|c| at(c)); }
+    comments.sort_by_key(|(time, _, _, _, _, id)| std::cmp::Reverse((*time).max(id.and_then(|id| replies.get(&id)?.last().and_then(|c| at(c))))));
     if !comments.is_empty() {
         md += "\n## Comments, newest first\n";
-        for (_, author, path, resolved, body) in comments {
+        for (_, author, path, resolved, body, id) in comments {
             let on = path.map(|p| format!(" on `{p}`")).unwrap_or_default();
             let resolved = if resolved { " (resolved)" } else { "" };
             md += &format!("\n### {author}{on}{resolved}\n\n{}\n", body.trim());
+            for reply in id.and_then(|id| replies.get(&id)).into_iter().flatten() {
+                let author = reply.pointer("/user/login").and_then(Value::as_str).unwrap_or("ghost");
+                let body = reply.get("body").and_then(Value::as_str).unwrap_or_default();
+                md += &format!("\n#### {author} replied\n\n{}\n", body.trim());
+            }
         }
     }
     md += &format!("\n## Files changed ({})\n\n", pr.changed_files);

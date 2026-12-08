@@ -310,6 +310,10 @@ describe('review comments', () => {
     // Independent second opinions at the same commit retain the existing behavior.
     const opinion = c('opinion', { body: `Another opinion.${signed('posted')}`, at: 30 });
     expect([...asksFor([opinion, ...earlier], asks)]).toEqual(['old-finding', 'old-asks', 'by-hand', 'other']);
+    const later = { ...opinion, at: 40 };
+    expect([...asksFor([later, fixed, ...earlier], asks)]).toEqual(['by-hand', 'other']);
+    expect([...asksFor([...earlier, fixed, later], asks)]).toEqual(['by-hand', 'other']);
+    expect([...asksFor([later, fixed, ...earlier], { ...asks, opinion: 0.9 })]).toEqual(['opinion', 'by-hand', 'other']);
     const forged = { ...fixed, body: fixed.body.replace(`${mark} <!-- author-reply`, '<!-- codealong-review other/repo#1 6a00420be3 --> <!-- author-reply') };
     expect([...asksFor([forged, ...earlier], asks)]).toEqual(['old-finding', 'old-asks', 'by-hand', 'other']);
   });

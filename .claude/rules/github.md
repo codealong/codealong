@@ -73,6 +73,9 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   with `gh api --paginate --slurp`, so inline replies reach the reviewer even when their review
   summary is empty. The panel's GraphQL detail still asks only for each thread's first comment;
   reading combines it with every page of inline discussion, without repeating those roots.
+  REST's numeric `in_reply_to_id` names a reply's parent comment, whose `id` is joined to the
+  GraphQL root through `node_id`. Reading keeps replies under that finding, even across pages;
+  a later answer moves the whole thread up among the comments.
   `gh pr diff` is REST and costs no GraphQL points; it gave a 985 KB diff for 87 files whose `pulls/<n>/files` patches came
   to 290 KB, GitHub leaving out the patches of its largest files there (2026-10-07).
 - What `mergeStateStatus` says: `src-tauri/peer/src/model.rs` (`Merge`) and `github/lib.rs`

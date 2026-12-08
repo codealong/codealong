@@ -77,8 +77,12 @@ pub(super) const NUMBERED: &str = "Each line of a diff has its number in the fil
 
 /// The commit a round of `head` reads what changed since (`first_prompt`, `again_prompt`): the
 /// one its PR's last review that got done was of (`Tracked::done_head`). A reply can reconsider
-/// that same commit; a failed or skipped round left no review to use as the starting point.
-pub(super) fn since_done(t: Option<&Tracked>, head: &str, reply: bool) -> Option<String> {
+/// that same commit, including one reviewed on another Mac; a failed or skipped round left no
+/// review to use as the starting point.
+pub(super) fn since_done(t: Option<&Tracked>, head: &str, reply: bool, key: &str, machines: &Machines) -> Option<String> {
+    if reply && machines.others.iter().filter_map(|m| m.pr(key)?.shared_review.as_ref()?.round.as_ref()).any(|r| r.head == head && r.state == ClaimState::Done) {
+        return Some(head.to_string());
+    }
     t.and_then(Tracked::done_head).filter(|h| *h != head || reply).map(String::from)
 }
 

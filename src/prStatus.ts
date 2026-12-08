@@ -507,15 +507,26 @@ function agentsReview(c: PrComment): { posted: boolean; commit: string; reply: s
  * until it's resolved: what someone wrote later can't be told for a new pass.
  */
 export function asksFor(comments: PrComment[], asks: Record<string, number>): Set<string> {
-  const latest = new Map<string, { at: number; commit: string; reply: string | null }>();
+  const latest = new Map<string, { at: number; commit: string }>();
+  const replies = new Map<string, Map<string, { at: number; reply: string }>>();
   for (const c of comments) {
     const review = agentsReview(c);
-    if (review?.posted && c.at != null && c.at >= (latest.get(c.author)?.at ?? 0)) latest.set(c.author, { at: c.at, commit: review.commit, reply: review.reply });
+    if (!review?.posted || c.at == null) continue;
+    if (c.at >= (latest.get(c.author)?.at ?? 0)) latest.set(c.author, { at: c.at, commit: review.commit });
+    if (review.reply) {
+      const byCommit = replies.get(c.author) ?? new Map();
+      if (c.at >= (byCommit.get(review.commit)?.at ?? 0)) byCommit.set(review.commit, { at: c.at, reply: review.reply });
+      replies.set(c.author, byCommit);
+    }
   }
   const stands = (c: PrComment) => {
     const review = agentsReview(c);
     const last = latest.get(c.author);
-    return !review || !last || c.at == null || c.at >= last.at || (review.commit === last.commit && (!last.reply || review.reply === last.reply));
+    if (!review || !last || c.at == null || c.at >= last.at) return true;
+    // An independent opinion keeps its own findings, but cannot undo a reply round that
+    // already superseded the earlier findings at this commit.
+    const reply = replies.get(c.author)?.get(review.commit);
+    return review.commit === last.commit && (!reply || c.at >= reply.at || review.reply === reply.reply);
   };
   return new Set(commentsToAsk(comments).filter((c) => (asks[c.id] ?? 0) >= ASKS_AT && stands(c)).map((c) => c.id));
 }
