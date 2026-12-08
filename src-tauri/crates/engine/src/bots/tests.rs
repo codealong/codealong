@@ -423,7 +423,7 @@ fn the_windows_have_each_bot_with_its_sessions_triggers_and_what_waits() {
     assert_eq!(item.waiting, 3, "two waiting for its turn, one asked of it, and a start afresh isn't a message");
     assert_eq!(item.past.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), vec!["a"]);
     assert!(item.next_at.is_some_and(|at| at > now));
-    assert!(item.notes.ends_with("b-1/notes.md"), "{}", item.notes);
+    assert!(std::path::Path::new(&item.notes).ends_with(std::path::Path::new("b-1").join("notes.md")), "{}", item.notes);
 }
 
 /// What was sent to a bot of a boundary group, waiting for its session, is cut for a reader the

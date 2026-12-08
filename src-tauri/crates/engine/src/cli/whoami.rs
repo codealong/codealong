@@ -1030,7 +1030,7 @@ mod tests {
         let runs = crate::schedules::Runs { of: [("b-sec".to_string(), track)].into(), ..crate::schedules::Runs::default() };
         let told = compacted_bot(&bots, &runs, "claude:claude:sec-14").unwrap();
         assert!(told.starts_with("Your conversation has just been compacted."), "{told}");
-        assert!(told.contains("Keep watch over the release calendar.") && told.contains("(bot:security), in its session 14") && told.contains("b-sec/notes.md"), "{told}");
+        assert!(told.contains("Keep watch over the release calendar.") && told.contains("(bot:security), in its session 14") && told.contains(&crate::bots::notes("b-sec").display().to_string()), "{told}");
         assert_eq!(compacted_bot(&bots, &runs, "claude:claude:sec-13"), None, "a session it took over from");
         assert_eq!(compacted_bot(&bots, &runs, "claude:claude:plain"), None, "a session of no bot");
     }
