@@ -932,6 +932,9 @@ pub(super) fn tag(engine: &Handle, c: &Call) -> Result<Value, String> {
     let Some(session) = engine.read(|b| b.session(key).map(|(_, s)| s.clone())) else {
         return Err("Codealong doesn't list that session.".into());
     };
+    if session.bot.is_some() && p.landing.as_deref().is_some_and(|l| !l.trim().is_empty()) {
+        return Err("Bots don't have a code-landing state; leave --landing off.".into());
+    }
     let now = crate::util::now_ms();
     // The words again, from when its last reply was written, which only this Mac knows: what
     // the command counted them from may have moved since.
