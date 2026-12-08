@@ -821,10 +821,33 @@ mod tests {
         use super::*;
         use std::sync::atomic::{AtomicBool, Ordering};
 
+        // `Engine::publish` calls `link_origins` (which reads/writes under the support folder),
+        // so run in a subprocess with an isolated temporary home like the adjacent publish tests.
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-publish-evict-wake-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::publish::tests::publish_evicts_stale_queued_review_before_waking_parked_queue_and_drains_fresh_sibling", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("APPDATA", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(home(), std::path::PathBuf::from(own), "never the real home folder");
+
         let acct = "test-publish-evict-before-wake";
         let id = "s1";
         let key = format!("claude:{acct}:{id}");
-        let dir = crate::store::test_dir("publish-evict-before-wake");
+        let dir = home().join("work");
         let work = dir.join("repo");
         std::fs::create_dir_all(&work).unwrap();
         let work_s = work.to_string_lossy().into_owned();
@@ -911,6 +934,7 @@ mod tests {
         let in_bg = Arc::new(AtomicBool::new(false));
         let saw_stale_in_emit = Arc::new(AtomicBool::new(false));
         let saw_stale_ref = Arc::clone(&saw_stale_in_emit);
+        let key_for_emit = key.clone();
         let log_for_emit = log.clone();
         let reviewer = Arc::new(std::sync::Mutex::new(crate::autoreview::Reviewer::default()));
         let reviewer_ref = Arc::clone(&reviewer);
@@ -920,6 +944,8 @@ mod tests {
                 let queued = crate::acp::queued_review_refs();
                 let stale = reviewer_ref.lock().unwrap().stale_queued_reviews(board, &queued);
                 if !stale.is_empty() {
+                    assert!(!crate::acp::is_running(&key_for_emit), "parked queue must not start running before emit evicts stale reviews");
+                    assert!(crate::acp::tests::has_waiting_idle_dispatch(&key_for_emit), "idle dispatch must stay parked until emit finishes");
                     assert!(!log_for_emit.exists(), "parked queue must not dispatch before emit evicts stale reviews");
                     saw_stale_ref.store(true, Ordering::SeqCst);
                     crate::acp::drop_stale_reviews(&stale);
@@ -1038,5 +1064,6 @@ mod tests {
         assert!(!sent.contains("77aa111"), "stale review must NEVER reach adapter: {sent}");
 
         crate::acp::tests::cleanup_session(acct, &key, &dir);
+        std::fs::write(home().join("ran"), "").unwrap();
     }
 }
