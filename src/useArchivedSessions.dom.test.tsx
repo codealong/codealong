@@ -995,6 +995,7 @@ describe('useArchivedSessions', () => {
         sessionStarted: 'apart',
         sessionGroup: 'none',
         groupOrders: { project: [], repo: [], worktree: [] },
+        botOrder: [],
         openGroups: new Set(),
         prGroup: 'none',
         openPrGroups: new Set(),

@@ -38,6 +38,7 @@ import { Resizer } from './ui/Resizer';
 import { headItem, type SessionItem } from './ui/SessionsView';
 import type { RepoName } from './groups';
 import { useGroupPrefs } from './groupPrefs';
+import { useBotOrder } from './bots';
 import { FilterChips } from './ui/ListBar';
 import { HarnessSchedulePanel, SchedulePanel } from './ui/SchedulePanel';
 import { scheduleOf } from './schedules';
@@ -141,6 +142,7 @@ export function App() {
   const [savedViews, keepSaved] = useSavedViews();
   const sectionFolds = useSectionFolds(!!query);
   const groupPrefs = useGroupPrefs(!!query);
+  const botOrder = useBotOrder();
   const [showDonePrs, setShowDonePrs] = useState(false);
   // What went wrong with something you did here, what's under way, and the ways back (Toasts.tsx),
   // said in the usage bar.
@@ -267,6 +269,7 @@ export function App() {
     sessionStarted: prefs.sessionStarted,
     sessionGroup: prefs.sessionGroup,
     groupOrders: groupPrefs.orders,
+    botOrder: botOrder.order,
     groupCollapsed: groupPrefs.isCollapsed,
     openGroups,
     prGroup: prefs.prGroup,
@@ -646,7 +649,7 @@ export function App() {
   });
 
   const mainActs = useMainActions({
-    board, prefs, lists, boards, toasts, todoStore, todoView, groupPrefs, mainCanvas, columnOpen,
+    board, prefs, lists, boards, toasts, todoStore, todoView, groupPrefs, botOrder, mainCanvas, columnOpen,
     selected, setSelectedKey, panelFrom, drill, setDrill, moving, setMoving, activeSessions,
     unfoldSessionRow, clearFilters, setQuery, open, openRow, setArchived, newSession, reveal, queue, leftAndOn,
     picks, sessionPins, lanePins, onDesktop, keptSessions, mergingDone, doneHelpers, boardItems: boardEdits.boardItems,
@@ -742,6 +745,7 @@ export function App() {
     shownSession,
     projects,
     pinnedRows: lists.pinnedRows,
+    botsListed: lists.botsListed,
     orderedLanes: mainActs.orderedLanes,
     pinnedPrRows: lists.pinnedPrRows,
     sessionPins,
@@ -770,6 +774,7 @@ export function App() {
     togglePanelMax: prefs.togglePanelMax,
     togglePrPanelMax: prefs.togglePrPanelMax,
     movePinnedSession: mainActs.movePinnedSession,
+    moveBot: mainActs.moveBot,
     moveGroupLane: mainActs.moveGroupLane,
     move,
     focusBox,

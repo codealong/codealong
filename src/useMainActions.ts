@@ -24,7 +24,7 @@ import { reorderKey } from './mainKeys';
 import type { useMainPrefs } from './mainPrefs';
 import type { View } from './mainViews';
 import * as menus from './menus';
-import { botMenu, botOfStandIn, isStandIn } from './bots';
+import { botMenu, botOfStandIn, isStandIn, type useBotOrder } from './bots';
 import { openBotDelete, openBotDialog } from './botDialog';
 import { openWhere, where } from './open';
 import type { usePins } from './pins';
@@ -182,6 +182,7 @@ export interface MainActionsDeps {
   todoStore: ReturnType<typeof useTodoStore>;
   todoView: ReturnType<typeof useTodoView>;
   groupPrefs: ReturnType<typeof useGroupPrefs>;
+  botOrder: ReturnType<typeof useBotOrder>;
   mainCanvas: ReturnType<typeof useMainCanvas>;
   columnOpen: (c: KanbanColumn) => boolean;
   selected: Row | null;
@@ -230,6 +231,7 @@ export function useMainActions(deps: MainActionsDeps) {
     todoStore,
     todoView,
     groupPrefs,
+    botOrder,
     mainCanvas,
     columnOpen,
     selected,
@@ -461,6 +463,8 @@ export function useMainActions(deps: MainActionsDeps) {
   // The worktree headings showing in Sessions grouped by worktree, for ⌃⌘↑ / ⌃⌘↓ reordering.
   const orderedLanes = useMemo(() => (sessionGroup === 'worktree' ? orderedGroupKeys(groupedSecs) : NO_PICKS), [sessionGroup, groupedSecs]);
   const moveGroupLane = useCallback((id: string, index: number) => groupPrefs.placeGroup('worktree', orderedLanes, id, index), [groupPrefs, orderedLanes]);
+  /** Moves a bot's row under Bots, by its session's key, to insertion point `index` among the bots'. */
+  const moveBot = useCallback((key: string, index: number) => botOrder.move(lists.botsListed, key, index), [botOrder, lists.botsListed]);
 
   /** Shows a worktree: on the canvas its card; in Sessions grouped by worktree its heading,
    *  selected; else its panel in place of the one beside the list, with the way back to it
@@ -522,6 +526,7 @@ export function useMainActions(deps: MainActionsDeps) {
     kanbanActs,
     kanbanKeys,
     movePinnedSession,
+    moveBot,
     orderedLanes,
     moveGroupLane,
     focusLane,

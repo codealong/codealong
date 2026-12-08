@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botMenu, botOfStandIn, botPicked, botPlaces, botRowTarget, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, unlistedUnderBots, wakeWords } from './bots';
+import { botMenu, botOfStandIn, botOrderAfter, botPicked, botPlaces, botRowTarget, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, unlistedUnderBots, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem } from './types';
@@ -16,6 +16,29 @@ describe('the bots a view lists', () => {
     const bots = [bot('b', { name: 'Zed', project: 'Northwind' }), bot('a', { name: 'Atlas helper', project: 'Atlas' }), bot('c', { name: 'Chat bot' })];
     expect(botsIn(bots, ALL_PROJECTS).map((b) => b.id)).toEqual(['a', 'c', 'b']);
     expect(botsIn(bots, 'northwind').map((b) => b.id)).toEqual(['b']);
+  });
+
+  it('goes in your order, those it doesn’t name after them by name', () => {
+    const bots = [bot('b', { name: 'Zed' }), bot('a', { name: 'Atlas' }), bot('c', { name: 'Chat' }), bot('d', { name: 'Dune' })];
+    expect(botsIn(bots, ALL_PROJECTS, ['c', 'b']).map((b) => b.id)).toEqual(['c', 'b', 'a', 'd']);
+    // A bot deleted since is nothing to the order.
+    expect(botsIn(bots, ALL_PROJECTS, ['gone', 'd']).map((b) => b.id)).toEqual(['d', 'a', 'c', 'b']);
+  });
+
+  it('moves a bot’s row among the bots’, the bots another project lists keeping their places', () => {
+    const l = lane({ id: '/r', path: '/r', sessions: [] });
+    const own: SessionItem = { kind: 'agent', key: '/r::k', lane: l, session: session({ key: 'k', status: 'working', bot: { id: 'b', slug: 'b', name: 'B', n: 1, current: true } }) };
+    const bots = ['a', 'b', 'c'].map((id) => bot(id, { worktree: '/r', name: id }));
+    const rows = (order: string[]) => botRows(botsIn(bots, ALL_PROJECTS, order), [own], [l], NOW);
+    // Its live session's row, by its session's key, to the top; a stand-in's by the bot's key.
+    expect(botOrderAfter([], rows([]), 'k', 0)).toEqual(['b', 'a', 'c']);
+    expect(botOrderAfter([], rows([]), 'bot:a', 3)).toEqual(['b', 'c', 'a']);
+    // Under a project, Atlas's bot listed elsewhere stays where it was among yours.
+    const saved = ['c', 'atlas', 'a', 'b'];
+    expect(botOrderAfter(saved, rows(saved), 'bot:a', 0)).toEqual(['a', 'atlas', 'c', 'b']);
+    // Dropped where it was, or not a bot's row, nothing moves.
+    expect(botOrderAfter(['a', 'b', 'c'], rows([]), 'k', 1)).toBeNull();
+    expect(botOrderAfter(['a', 'b', 'c'], rows([]), 'other', 0)).toBeNull();
   });
 
   it('is its session’s row where the board lists it, else a stand-in in its worktree that’s no session', () => {
