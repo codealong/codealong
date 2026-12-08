@@ -512,3 +512,26 @@ describe('SessionThread message the session shows no sign of', () => {
     forget(run);
   });
 });
+
+describe('a bot’s session’s record', () => {
+  it('marks the replies that went to you in its conversation, and no other words of the agent’s', async () => {
+    engine.answer('session_page', () => ({
+      items: [item(0, 'you', 'Anything new?'), item(1, 'agent', 'Nothing since this morning.'), item(2, 'you', 'What was the last deploy?'), item(3, 'tool', 'Bash', { input: 'gh run list' }), item(4, 'agent', 'The last deploy was **a9f4de8c**.')],
+      before: null,
+      after: 5,
+    }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 5 }));
+    engine.answer('session_stream', () => null);
+    const s = session({ key: 'claude:claude:bot-said', status: 'idle' });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(SessionThread, { session: s, now: 1_700_000_500_000, onOpen: () => {}, fallback: null, toYou: new Set(['The last deploy was **a9f4de8c**.']) })));
+    for (let i = 0; i < 4; i++) await settle();
+    const marked = [...host.querySelectorAll('.ca-thread-said.is-to-you')];
+    expect(marked.map((el) => el.textContent)).toEqual([expect.stringContaining('The last deploy was a9f4de8c.')]);
+    // Another reply, one the conversation doesn't have, shows as it was.
+    const other = [...host.querySelectorAll('.ca-thread-said.is-agent')].find((el) => el.textContent?.includes('Nothing since this morning.'));
+    expect(other?.classList.contains('is-to-you')).toBe(false);
+    act(() => root.unmount());
+  });
+});

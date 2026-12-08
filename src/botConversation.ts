@@ -52,6 +52,13 @@ export function botRows(entries: readonly BotEntry[]): BotRow[] {
   return rows;
 }
 
+/** What of session `key`'s record went to you in its bot's conversation: its replies' words, as the
+ *  record has them (voice.rs `closing` takes a reply's from the turn's last words), for the record
+ *  to mark where it shows (SessionThread.tsx `toYou`). */
+export function toYouIn(entries: readonly BotEntry[], key: string): ReadonlySet<string> {
+  return new Set(entries.filter((e) => e.kind === 'reply' && e.session === key && e.text?.trim()).map((e) => e.text!.trim()));
+}
+
 /** What you wrote that no reply has answered yet, as the engine counts it (voice.rs `look`):
  *  what you sent after the last a reply heard. */
 export function unanswered(entries: readonly BotEntry[]): BotEntry[] {

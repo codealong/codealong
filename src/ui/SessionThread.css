@@ -60,6 +60,12 @@
   display: grid;
   gap: var(--space-1);
 }
+/* A reply that went to you elsewhere (a bot's, in its conversation): an edge at its left, in
+   Codealong's own color, so its words stand out among the turn's work. */
+.ca-thread-said.is-to-you {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--brand);
+}
 /* Yours sits at the right, as wide as what it says up to an inset at the left, so it reads as
    yours by where it is as well as by its tint; what's under it (when, what it made, Taken back)
    goes at the right with it. So does a side conversation's question (`YourPrompt`, SideStrip.tsx).

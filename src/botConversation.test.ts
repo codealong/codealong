@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aboutText, answersYou, backToConversation, botPillsOf, botRows, pillWaits, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
+import { aboutText, answersYou, backToConversation, botPillsOf, botRows, pillWaits, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, toYouIn, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
 import type { BotEntry, Session } from './types';
 
 const entry = (kind: BotEntry['kind'], at: number, more: Partial<BotEntry> = {}): BotEntry => ({ kind, at, ...more });
@@ -157,5 +157,16 @@ describe('a bot’s conversation', () => {
     // Asked again before you answered: the first takes no answer.
     const again = botRows([entry('ask', 1, { text: 'Which branch?' }), entry('ask', 2, { text: 'Main or release?' }), entry('you', 3, { text: 'main' })]);
     expect(again.filter((r) => r.kind === 'ask').map((r) => (r.kind === 'ask' ? [r.answered, r.superseded] : null))).toEqual([[null, true], ['main', false]]);
+  });
+
+  it('has what of a session’s record went to you: its replies there, as the record has them', () => {
+    const entries: BotEntry[] = [
+      { kind: 'reply', at: 1, session: 'k', text: ' The deploy failed. ' },
+      { kind: 'reply', at: 2, session: 'other', text: 'Not this one.' },
+      { kind: 'turn', at: 3, session: 'k', text: 'A quiet turn.' },
+      { kind: 'post', at: 4, session: 'k', text: 'A post is a call in the record.' },
+      { kind: 'reply', at: 5, session: 'k', text: '' },
+    ];
+    expect([...toYouIn(entries, 'k')]).toEqual(['The deploy failed.']);
   });
 });

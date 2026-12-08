@@ -6537,15 +6537,16 @@ an account's settings, where every session would have it, so Codex app threads a
 harnesses' sessions use the commands.
 
 The panel of a bot's session now shows its conversation: what you wrote at the right, what it said
-to you whole under its name (a post's sessions, todos and PRs as links under it), the turns in a row
+to you whole at the left, as a session's replies read, with no name over each (a post's sessions,
+todos and PRs as links under it), the turns in a row
 that said nothing to you folded into a line (what woke the first, how many more; a click opens a line
 each), a turn that failed in full, and a line across where another session took over. While its
 session works on what you wrote, its reply shows as it's written, under its working line; while it
 works on anything else, a line says so, with Watch it in the session. A quiet turn's words show
 with their marks (bold, code, links). The page button to the right of the header's open button
 shows the session's record in the conversation's place, under a bar that says which session it is
-and has its earlier ones; pressed there, it goes back (as Esc, once the find bar is closed, and ⌃-
-do, in any view that shows it). Each reply and quiet turn has a button of its own, there under
+and has its earlier ones, and each reply the conversation has marked by an edge at its left; pressed there, it goes
+back (as Esc, once the find bar is closed, and ⌃- do, in any view that shows it). Each reply and quiet turn has a button of its own, there under
 the pointer, that shows the record found at that turn's words (the find bar opens on them); a turn
 of an earlier session shows that session. The session's … menu has Show the session (Show the
 conversation while the record shows) and Earlier sessions. A bot's session isn't offered a snooze

@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { botConversation, onHostedStream, sessionPage, sessionStream, showMain } from '../api';
-import { aboutText, answersYou, BOT_PAGE, botRows, landingWords, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, type BotRow, type BotShown } from '../botConversation';
+import { aboutText, answersYou, BOT_PAGE, botRows, landingWords, toYouIn, showBotConversation, showBotSession, showBotSessionFind, useBotView, withEarlier, withTail, type BotRow, type BotShown } from '../botConversation';
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { absolute, agoPhrase, count, duration } from '../format';
@@ -17,7 +17,7 @@ import { BotAsk } from './BotAsk';
 import { inline, Markdown } from './Markdown';
 import { linkHost } from './PrLink';
 import { keysIn } from '../platform';
-import { Button, cx, Icon, SessionEmblem } from './primitives';
+import { Button, cx, Icon } from './primitives';
 import { Said, Writing } from './ThreadRows';
 import type { FindAsk } from './ThreadFind';
 import { Working, WorkingLine } from './Working';
@@ -130,7 +130,7 @@ function Row({ row, bot, now, inSession }: { row: BotRow; bot: BotItem; now: num
   if (row.kind === 'took-over') return <TookOver entry={row.entry} now={now} />;
   if (row.kind === 'quiet') return <Quiet entries={row.entries} now={now} inSession={inSession} />;
   if (row.kind === 'ask') return <BotAsk bot={bot} ask={{ at: row.entry.at, question: row.entry.text ?? '', choices: row.entry.choices ?? [] }} answered={row.answered} superseded={row.superseded} />;
-  return <BotSaid entry={row.entry} bot={bot} now={now} onShow={row.entry.kind === 'post' ? undefined : inSession(row.entry)} />;
+  return <BotSaid entry={row.entry} now={now} onShow={row.entry.kind === 'post' ? undefined : inSession(row.entry)} />;
 }
 
 /** An entry as a conversation's row draws it. */
@@ -138,39 +138,24 @@ function said(e: BotEntry, kind: 'you' | 'agent'): TranscriptItem {
   return { at: e.at, kind, text: e.text ?? '', failed: !!e.failed, cursor: 0, n: 0 };
 }
 
-/** Who said it and when, over what the bot said. */
-function Who({ bot, at, now, children }: { bot: BotItem; at: number; now: number; children?: React.ReactNode }) {
-  return (
-    <div className="ca-botconv-who">
-      <SessionEmblem emblem={bot.face} of={bot.id} size={14} />
-      <b>{bot.name}</b>
-      <span className="ca-meta" title={absolute(at)}>
-        {agoPhrase(at, now)}
-      </span>
-      {children}
-    </div>
-  );
-}
-
-/** A reply, a post, or a turn that failed: what it says to you, what it's about, and the way to
- *  its turn in the session. */
-function BotSaid({ entry: e, bot, now, onShow }: { entry: BotEntry; bot: BotItem; now: number; onShow?: () => void }) {
+/** A reply, a post, or a turn that failed, as a session's reply shows in its record: its words,
+ *  what it's about, and under them when, how long its turn took, what woke a turn that failed, and
+ *  the way to its turn in the session. Who said it goes without saying: everything at the left is
+ *  the bot's, as everything at the right is yours. */
+function BotSaid({ entry: e, now, onShow }: { entry: BotEntry; now: number; onShow?: () => void }) {
   const about = aboutText(e.about);
   const took = e.from != null && e.kind !== 'post' ? Math.max(0, e.at - e.from) : null;
   return (
     <div className={cx('ca-botconv-said', e.failed && 'is-failed')}>
-      <Who bot={bot} at={e.at} now={now}>
-        {e.kind === 'turn' && e.cause && <span className="ca-botconv-cause">{e.cause}</span>}
-      </Who>
       {e.failed && <p className="ca-botconv-error">{e.kind === 'turn' ? 'This turn ended in an error.' : 'Its turn ended in an error before it was done.'}</p>}
       {e.text && <Markdown text={e.text} className="ca-thread-agent" />}
       {about && <Markdown text={about} className="ca-botconv-about" />}
-      {(onShow || took != null) && (
-        <div className="ca-botconv-foot">
-          {took != null && <span>Worked {duration(e.at - took, e.at)}</span>}
-          {onShow && <ShowTurn onShow={onShow} />}
-        </div>
-      )}
+      <div className="ca-botconv-foot">
+        <span title={absolute(e.at)}>{agoPhrase(e.at, now)}</span>
+        {took != null && <span>Worked {duration(e.at - took, e.at)}</span>}
+        {e.kind === 'turn' && e.cause && <span className="ca-botconv-cause">{e.cause}</span>}
+        {onShow && <ShowTurn onShow={onShow} />}
+      </div>
     </div>
   );
 }
@@ -265,7 +250,6 @@ function Answering({ bot, session: s, now, onGrow }: { bot: BotItem; session: Se
   useLayoutEffect(onGrow, [recorded, onGrow]);
   return (
     <div className="ca-botconv-said is-writing">
-      <Who bot={bot} at={now} now={now} />
       <Working session={s} tips={false} reply={reply} onGrow={onGrow} />
       {recorded && <Markdown text={recorded} className="ca-thread-agent" />}
       <Writing reply={reply} active recorded={recorded} now={now} who={bot.name} onShown={onGrow} />
@@ -349,8 +333,9 @@ export function BotStatus({ status, now }: { status: BotStatusLine; now: number 
  *  two (`button`). A search's hit in the record (`find`: the main window's search, the quick
  *  panel's) asks for it, on its words. While the panel shows its terminal (`terminal`), which
  *  stands in for both, there's neither, nor the button. */
-export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode } {
+export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, find: FindAsk | null | undefined, terminal = false): { shown: ReactNode; record: boolean; find: FindAsk | null; button?: ReactNode; toYou?: ReadonlySet<string> } {
   const view = useBotView(s.key);
+  const toYou = useToYou(bot && !terminal && view.session ? bot : null, s.key);
   const has = !!bot;
   const [words, n] = [find?.words, find?.n];
   useEffect(() => {
@@ -359,5 +344,26 @@ export function useBotPanel(s: Session, bot: BotItem | undefined, now: number, f
   if (!bot) return { shown: null, record: true, find: find ?? null };
   if (terminal) return { shown: null, record: false, find: null };
   if (!view.session) return { shown: <BotConversation bot={bot} session={s} now={now} onShowSession={(w) => showBotSession(s.key, w)} />, record: false, find: null, button: <BotViewButton bot={bot} record={false} onClick={() => showBotSession(s.key, null)} /> };
-  return { shown: <BotSessionBar bot={bot} now={now} />, record: true, find: view.find, button: <BotViewButton bot={bot} record onClick={() => showBotConversation(s.key)} /> };
+  return { shown: <BotSessionBar bot={bot} now={now} />, record: true, find: view.find, button: <BotViewButton bot={bot} record onClick={() => showBotConversation(s.key)} />, toYou };
+}
+
+/** What of session `key`'s record its bot's conversation has as its replies (`toYouIn`), from the
+ *  conversation's last page, read again as it's added to; none while `bot` is none. */
+function useToYou(bot: BotItem | null, key: string): ReadonlySet<string> | undefined {
+  const [toYou, setToYou] = useState<ReadonlySet<string> | undefined>(undefined);
+  const id = bot?.id;
+  const said = bot?.said;
+  useEffect(() => {
+    if (!id) return setToYou(undefined);
+    let live = true;
+    botConversation(id, null, BOT_PAGE).then(
+      (page) => live && setToYou(toYouIn(page.entries, key)),
+      // The record shows as it is, unmarked.
+      () => live && setToYou(undefined),
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, said, key]);
+  return toYou;
 }

@@ -61,6 +61,26 @@ describe('a bot’s session’s panel', () => {
     panel.unmount();
   });
 
+  it('marks its replies in its session’s record, once that shows', async () => {
+    engine.answer('bot_conversation', {
+      start: 0,
+      entries: [
+        { kind: 'reply', at: 1_000, from: 900, session: s.key, n: 3, text: 'The deploy failed at the image gate.' },
+        { kind: 'reply', at: 2_000, from: 1_900, session: 'claude:claude:sec-2', n: 2, text: 'An earlier session’s.' },
+      ],
+    });
+    showBotConversation(s.key);
+    const panel = mountHook(() => useBotPanel(s, bot, 0, null));
+    await settle();
+    expect(panel.current.toYou).toBeUndefined();
+    act(() => showBotSession(s.key, null));
+    panel.rerender();
+    await settle();
+    expect([...(panel.current.toYou ?? [])]).toEqual(['The deploy failed at the image gate.']);
+    showBotConversation(s.key);
+    panel.unmount();
+  });
+
   it('is any other session’s record, with what a search found it by', () => {
     const other = fx.session({ key: 'claude:claude:plain' });
     const panel = mountHook(() => useBotPanel(other, undefined, 0, { words: 'x', n: 1 }));
@@ -107,6 +127,10 @@ describe('a bot’s session’s panel', () => {
     const root = createRoot(host);
     act(() => root.render(createElement(BotConversation, { bot: bot14, session: now14, now: 3_000, onShowSession: () => {} })));
     await settle();
+    // Its words as a session's reply reads, with no name over them: when, under them.
+    const reply = host.querySelector('.ca-botconv-said')!;
+    expect(reply.textContent).not.toContain('Security');
+    expect(reply.querySelector('.ca-botconv-foot')?.textContent).toMatch(/^just now/);
     const link = host.querySelector<HTMLButtonElement>('.ca-botconv-foot .ca-botconv-show[aria-label="Show it in the session"]');
     expect(link).toBeDefined();
     act(() => link!.click());
