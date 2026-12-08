@@ -76,11 +76,10 @@ pub(super) const HANDS_OFF: &str = "Don't change any files, commit, push, or pos
 pub(super) const NUMBERED: &str = "Each line of a diff has its number in the file's new version in a column on its left; a removed line has none.";
 
 /// The commit a round of `head` reads what changed since (`first_prompt`, `again_prompt`): the
-/// one its PR's last review that got done was of, when that's another (`Tracked::done_head`). A
-/// round that ended without a review, one that made way for new commits say, left none among the
-/// PR's comments to start from.
-pub(super) fn since_done(t: Option<&Tracked>, head: &str) -> Option<String> {
-    t.and_then(Tracked::done_head).filter(|h| *h != head).map(String::from)
+/// one its PR's last review that got done was of (`Tracked::done_head`). A reply can reconsider
+/// that same commit; a failed or skipped round left no review to use as the starting point.
+pub(super) fn since_done(t: Option<&Tracked>, head: &str, reply: bool) -> Option<String> {
+    t.and_then(Tracked::done_head).filter(|h| *h != head || reply).map(String::from)
 }
 
 /// The first prompt of a review's own session. `holds`: its folder has the PR's branch checked

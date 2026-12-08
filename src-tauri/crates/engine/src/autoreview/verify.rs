@@ -94,7 +94,7 @@ pub(super) fn verifier_rules(pr: &PrItem, holds: bool, reads: &Path, team_instru
         format!("The folder you're in is a checkout of {} without the PR's branch; the PR's changes are in {reads}/pr.diff.", pr.repo_slug)
     };
     let rereview = if is_rereview {
-        "\n\nThis is a follow-up review of new commits after an earlier review. Verify whether earlier findings are resolved, and ONLY keep `Verdict: request changes` for an unresolved earlier blocker or a concrete, high-impact regression introduced by the new commits. DROP or downgrade to `Verdict: comment` rarer variants of already-handled cases and deeper corner cases inside defensive fixes."
+        "\n\nThis is a follow-up review after an earlier review. Verify whether earlier findings are resolved by the current code and discussion, including evidence in the author's replies, and ONLY keep `Verdict: request changes` for an unresolved earlier blocker or a concrete, high-impact regression introduced since that review. DROP or downgrade to `Verdict: comment` rarer variants of already-handled cases and deeper corner cases inside defensive fixes."
     } else {
         ""
     };
@@ -269,6 +269,8 @@ mod tests {
 
         let rereview_rules = verifier_rules(&pr, true, Path::new("/tmp/reads"), "Check migrations.", true);
         assert!(rereview_rules.contains("follow-up review"));
+        assert!(rereview_rules.contains("current code and discussion, including evidence in the author's replies"));
+        assert!(!rereview_rules.contains("of new commits"), "a reply can be reconsidered without a push");
         assert!(rereview_rules.contains("acme/web's team review rules (.codealong/config.toml)"));
         assert!(rereview_rules.contains("Check migrations."));
 

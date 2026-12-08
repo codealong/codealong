@@ -603,12 +603,12 @@ pub struct Tracked {
 }
 
 impl Tracked {
-    /// An author reply this commit's latest round was not given. The recorded reply, rather than
+    /// An author reply the latest round was not given. The recorded reply, rather than
     /// the round's end time, catches one that arrived while the reviewer was still working.
     fn reply_due(&self, pr: &PrItem) -> Option<i64> {
         let reply = author_reply(pr)?;
         let r = self.rounds.last()?;
-        (pr.head_oid.as_deref() == Some(r.head.as_str()) && reply > r.reply_at.unwrap_or(r.at)).then_some(reply)
+        (reply > r.reply_at.unwrap_or(r.at)).then_some(reply)
     }
 
     /// Every session a round of its reviews asked, and the one kept for its next round.
@@ -630,8 +630,8 @@ impl Tracked {
     }
 
     /// It had a round of commit `head` that holds it here: any but one that gave way to another
-    /// machine's (`gave_way`). No automatic round of that commit starts again (`due`), but once
-    /// after an error (`retries`).
+    /// machine's (`gave_way`). Another automatic round needs an unread author reply (`reply_due`)
+    /// or its one retry after an error (`retries`).
     fn had_round_of(&self, head: &str) -> bool {
         self.rounds.iter().any(|r| r.head == head && !gave_way(r))
     }
@@ -2392,6 +2392,23 @@ mod tests {
     }
 
     #[test]
+    fn a_manual_second_opinion_keeps_full_verification_while_a_reply_reconsiders() {
+        let cfg = ReviewsCfg { verify: true, ..on() };
+        for by_hand in [true, false] {
+            let p = if by_hand { pr(7, HEAD) } else { author_replied(NOW + 1) };
+            let now = NOW + QUIET_MS + 1;
+            let mut r = Reviewer::default();
+            r.store.prs.insert("o/r#7".into(), Tracked { rounds: vec![Round::new(HEAD, ReviewStage::Posted, NOW)], ..Tracked::default() });
+            let job = Job::Review { pr: p.clone(), head: HEAD.into(), since: (!by_hand).then(|| HEAD.into()), prev_diff_hash: None, seat: named_seat("codex", "", "", None), by_hand };
+            r.told(&job, Went::Started(vec![started(AUTO, S, now)]), now).unwrap();
+            let b = board(vec![p], vec![session(Status::Unread, now + 10)]);
+            read(&mut r, &b, &cfg, now + 11, "A concrete blocker.\nVerdict: request changes", "Codex");
+            let verify = r.due(&b, &cfg, now + 12).pop().unwrap();
+            assert!(matches!(verify, Job::Verify { is_rereview, .. } if is_rereview == !by_hand), "a manual second opinion must be allowed to find new blockers: {verify:?}");
+        }
+    }
+
+    #[test]
     fn own_pr_gates_comment_only_reviews_caps_automatic_rounds_and_records_triage_suppression() {
         let maker = Session { status: Status::Idle, ..fixtures::session(MAKER) };
         let b1 = board(vec![mine(7, HEAD)], vec![maker.clone(), session(Status::Unread, NOW + 60_000)]);
@@ -2690,11 +2707,35 @@ mod tests {
         assert_eq!(t.reply_due(&author_replied(NOW - 1)), None, "an older record already covered earlier discussion");
         assert_eq!(t.reply_due(&author_replied(NOW + 1)), Some(NOW + 1));
         assert_eq!(t.reply_due(&PrItem { mine: true, ..author_replied(NOW + 1) }), None);
-        assert_eq!(t.reply_due(&PrItem { head_oid: Some(NEXT.into()), ..author_replied(NOW + 1) }), None, "a push follows the normal commit path");
+        assert_eq!(t.reply_due(&PrItem { head_oid: Some(NEXT.into()), ..author_replied(NOW + 1) }), Some(NOW + 1), "a push does not make the new reply already considered");
         let mut r = Reviewer::default();
         r.store.prs.insert("o/r#7".into(), t);
         let b = board(vec![author_replied(NOW + 1)], vec![]);
         assert!(r.due(&b, &ReviewsCfg::default(), NOW + QUIET_MS).is_empty(), "automatic reviews remain off");
+    }
+
+    #[test]
+    fn a_reply_after_an_unfinished_round_starts_from_the_last_written_review() {
+        for stage in [Some(ReviewStage::Failed), Some(ReviewStage::Skipped), None] {
+            for prior in [true, false] {
+                if stage.is_none() && !prior { continue; }
+                let mut t = Tracked::default();
+                if prior {
+                    t.rounds.push(Round { diff_hash: Some("same diff".into()), ..Round::new(HEAD, ReviewStage::Posted, NOW - 60_000) });
+                }
+                if let Some(stage) = stage {
+                    t.rounds.push(Round { reply_at: Some(0), diff_hash: Some("same diff".into()), ..Round::new(NEXT, stage, NOW) });
+                }
+                let mut r = Reviewer::default();
+                r.store.prs.insert("o/r#7".into(), t);
+                let b = board(vec![PrItem { head_oid: Some(NEXT.into()), ..author_replied(NOW + 1) }], vec![]);
+                assert!(r.due(&b, &on(), NOW + 2).is_empty());
+                let job = r.due(&b, &on(), NOW + 2 + QUIET_MS).pop().expect("review the new discussion");
+                let Job::Review { since, prev_diff_hash, .. } = job else { panic!("{job:?}") };
+                assert_eq!(since.as_deref(), prior.then_some(HEAD), "{stage:?}: no review of NEXT was written");
+                assert_eq!(prev_diff_hash, None, "an unchanged diff must not skip the unread reply");
+            }
+        }
     }
 
     #[test]
@@ -3855,10 +3896,13 @@ mod tests {
         let round = |stage: ReviewStage, head: &str| Round::new(head, stage, NOW);
         let t = |rounds: Vec<Round>| Tracked { sessions: BTreeMap::new(), rounds, origin: None };
         let made_way = Round { note: Some(MADE_WAY.into()), ..round(ReviewStage::Failed, NEXT) };
-        assert_eq!(since_done(Some(&t(vec![made_way.clone()])), "3333333"), None);
-        assert_eq!(since_done(Some(&t(vec![round(ReviewStage::Posted, HEAD), made_way.clone()])), "3333333").as_deref(), Some(HEAD));
-        assert_eq!(since_done(Some(&t(vec![round(ReviewStage::Kept, HEAD), made_way])), HEAD), None, "of the commit itself");
-        assert_eq!(since_done(None, HEAD), None);
+        assert_eq!(since_done(Some(&t(vec![made_way.clone()])), "3333333", false), None);
+        assert_eq!(since_done(Some(&t(vec![round(ReviewStage::Posted, HEAD), made_way.clone()])), "3333333", false).as_deref(), Some(HEAD));
+        let done = t(vec![round(ReviewStage::Kept, HEAD), made_way]);
+        assert_eq!(since_done(Some(&done), HEAD, false), None, "of the commit itself");
+        assert_eq!(since_done(Some(&done), HEAD, true).as_deref(), Some(HEAD), "a reply reconsiders a review that exists");
+        assert_eq!(since_done(None, HEAD, false), None);
+        assert_eq!(since_done(None, HEAD, true), None);
     }
 
     #[test]
