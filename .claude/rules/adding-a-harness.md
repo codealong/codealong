@@ -97,7 +97,8 @@ lists, a subject each). Adding one:
      like Aside), `installed`, `signed_in`, `local_sign_in`, `verify_sign_in` (signin.rs),
      `sign_in_command`, `folder_use`, `skills_dir`,
      `copies_settings` with `copy_settings` (what a new account takes from another's folder),
-     `installs_plugin` (Codealong goes in as a plugin, not a skill copy), `acp_command`,
+     `installs_plugin` (Codealong goes in as a plugin, not a skill copy), `acp` (its Agent
+     Client Protocol adapter, an `Acp` of its own: `launch`, and what differs about it),
      `session_cwds` (first run's projects), `chats` (the folder of sessions it starts without a
      folder of yours, which get one lane), `no_limits`, `polls_usage` with `read_usage` for
      usage asked from somewhere slow, `training` with `stop_training` for whether its

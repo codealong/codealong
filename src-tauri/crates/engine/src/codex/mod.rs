@@ -236,9 +236,8 @@ impl crate::harness::Adapter for Codex {
         Some(format!("${name}"))
     }
 
-    fn acp_command(&self, account: &crate::config::AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
-        let program = crate::acp::package_program("codex-acp", self.harness())?;
-        Ok((program, vec![("CODEX_HOME".into(), account.home_path().to_string_lossy().into_owned())]))
+    fn acp(&self) -> Option<&dyn crate::harness::Acp> {
+        Some(self)
     }
 
     /// In Codealong by default; the Codex app also runs the account in `~/.codex`.
@@ -1071,10 +1070,22 @@ impl crate::harness::Adapter for Codex {
         true
     }
 
+    fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
+        Box::new(Reader::default())
+    }
+}
+
+/// codex-acp (`.claude/rules/acp.md`).
+impl crate::harness::Acp for Codex {
+    fn launch(&self, account: &crate::config::AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
+        let program = crate::acp::package_program("codex-acp", crate::model::Harness::Codex)?;
+        Ok((program, vec![("CODEX_HOME".into(), account.home_path().to_string_lossy().into_owned())]))
+    }
+
     /// codex-acp's own app-server keeps the thread's writer lock even after `session/close`
     /// (1.13.1, checked 2026-10-11), so another terminal or the Codex app can't write to a thread
     /// it loaded while that adapter runs.
-    fn acp_holds_lock_after_close(&self) -> bool {
+    fn holds_lock_after_close(&self) -> bool {
         true
     }
 
@@ -1084,12 +1095,8 @@ impl crate::harness::Adapter for Codex {
     /// turn, codex-acp starts an ephemeral thread in its folder to write its title and never
     /// unsubscribes it (`TitleGenerator`, 1.13.1 and 2.13.0, checked 2026-12-08). Retired when
     /// idle, it lets go of them all; the next use starts it again and loads the session back.
-    fn acp_retire_idle_after(&self) -> Option<std::time::Duration> {
+    fn retire_idle_after(&self) -> Option<std::time::Duration> {
         Some(std::time::Duration::from_secs(15 * 60))
-    }
-
-    fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
-        Box::new(Reader::default())
     }
 }
 

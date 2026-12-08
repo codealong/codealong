@@ -127,7 +127,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   true` (2026-12-08). claude-agent-acp 0.114.0 passes a client's `_meta.claudeCode.options` to the
   SDK after its own options (`createSession`, `userProvidedOptions`), and declares it itself only
   for the `rfd` subagent form; Codealong opens every Claude Code session with it
-  (`Adapter::acp_session_meta`, `start_mode::with_session_meta`, beside a fork's own `_meta`),
+  (`Acp::session_meta`, `start_mode::with_session_meta`, beside a fork's own `_meta`),
   so a Stop ends only the turn
   (checked 2026-12-08 against 0.114.0 over stdio: a Stop while a turn was held for its background
   agent's `sleep 90` answered `cancelled` and left the agent running; the same without the option
@@ -171,7 +171,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   `revise_plan` (reject_once). Which option each of Codealong's answers gives: `acp/permissions.rs`
   (`pick`, `clears_context`).
 - `@agentclientprotocol/codex-acp` 1.13.1 runs `codex app-server` from the `@openai/codex` it
-  depends on, with `CODEX_HOME` (`codex/mod.rs`, `acp_command`). It asks for 0.156.1, which
+  depends on, with `CODEX_HOME` (`codex/mod.rs`, `Acp::launch`). It asks for 0.156.1, which
   OpenAI's server doesn't offer GPT-6.2-Astra or -Sol to ("not supported when using Codex with a
   ChatGPT account"), so the adapters' package.json overrides it to 0.169.0, which 1.13.1 runs
   (`acp/install.rs` `OVERRIDES`, 2026-11-17). A model Codex's own terminal offers and a session in
@@ -197,7 +197,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
 - `opencode acp` (built in) is a client of OpenCode's service; its ids are the `ses_…` rows.
   Where it's installed and the PATH it gets: `acp.rs` (`adapter_path`).
 - `agy acp` (built in, checked on `agy` 1.5.14–1.5.15, 2026-11-22/23; `antigravity/mod.rs`
-  `acp_command`, with `--process-per-session` to isolate workspace roots/rules/hooks per session
+  `Acp::launch`, with `--process-per-session` to isolate workspace roots/rules/hooks per session
   and `--log-file` in Codealong's logs folder) runs Antigravity sessions without a presence lock,
   writing the usual `antigravity-cli` records (`conversation_summaries.db`, `conversations/<id>.db`,
   `transcript_full.jsonl`) and passing `ANTIGRAVITY_CONVERSATION_ID` to commands it runs. Its
@@ -205,10 +205,10 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   in `acp.rs` `overlay` and split in `acp/options.rs` `set_model` for harnesses with no separate effort picker), and
   offer `mode` (`default`, `accept-edits`, `auto`, `plan`); `session/new` and `session/resume`
   start a session in `default` whatever `settings.json`'s `agentMode` says, so Codealong switches it
-  (`acp/start_mode.rs`, `Adapter::acp_start_mode`). Its `session/request_permission` puts
+  (`acp/start_mode.rs`, `Acp::start_mode`). Its `session/request_permission` puts
   shell commands in `rawInput.CommandLine` and forwards `PreToolUse` `force_ask` confirmations even
   under `always-proceed` or `--dangerously-skip-permissions`; `acp/permissions.rs` `on_permission` delegates to
-  `Adapter::acp_auto_allows` so Antigravity matches its terminal UI in `default` mode under
+  `Acp::auto_allows` so Antigravity matches its terminal UI in `default` mode under
   `toolPermission: "always-proceed"` (never for plans). It offers `session/resume`, `session/load`,
   `session/close`, `additionalDirectories` and `promptCapabilities.image`, and no `session/fork`;
   `session/resume` resets `configOptions` to the default model. Rather than `_session/steering`,
@@ -230,7 +230,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   queued work is kept until every hosted session on that account is idle, preserving its original
   stamp/capabilities across further hand-overs too, and then retired cleanly so the next use
   starts the updated package (`acp/handover.rs` `take_over` and `retire_if_stale`). One whose
-  harness keeps what it loaded (`Adapter::acp_retire_idle_after`: Codex, 15 minutes) is retired
+  harness keeps what it loaded (`Acp::retire_idle_after`: Codex, 15 minutes) is retired
   the same way once it has sat that long unleased with no session's turn begun or ended, and
   nothing under way on it: not while a session on it left a command running (the board's
   `tasks`, which `account_busy` doesn't see), while its account is off, or if it can't load a

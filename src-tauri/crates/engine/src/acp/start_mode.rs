@@ -1,8 +1,8 @@
 //! What a session Codealong runs is opened with and put in, by its harness, as it starts and as
 //! it's picked up again: the options its adapter takes from the client in `_meta`
-//! (`Adapter::acp_session_meta`: Claude Code's `perTaskStopAffordance`), and the mode, where its
+//! (`Acp::session_meta`: Claude Code's `perTaskStopAffordance`), and the mode, where its
 //! agent starts every session in a default of its own whatever the account's settings start its
-//! terminal UI in (`Adapter::acp_start_mode`: Antigravity's `agentMode`, which `agy acp`'s
+//! terminal UI in (`Acp::start_mode`: Antigravity's `agentMode`, which `agy acp`'s
 //! `session/new` passes over and `session/resume` puts back to `default`).
 
 use anyhow::Result;
@@ -19,16 +19,16 @@ use crate::model::Harness;
 /// again as this build opens them.
 pub(super) fn told_for(harness: Option<Harness>) -> Value {
     let caps = client_capabilities();
-    match harness.and_then(|h| crate::harness::adapter(h).acp_session_meta()) {
+    match harness.and_then(|h| crate::harness::adapter(h).acp().and_then(|a| a.session_meta())) {
         Some(sessions) => serde_json::json!({ "clientCapabilities": caps, "sessions": sessions }),
         None => caps,
     }
 }
 
 /// `params` for a session `ag` opens, with the `_meta` its harness opens every session with
-/// (`Adapter::acp_session_meta`).
+/// (`Acp::session_meta`).
 pub(super) fn with_session_meta(ag: &Agent, mut params: Value) -> Value {
-    if let Some(meta) = ag.who.as_ref().and_then(|(h, _)| crate::harness::adapter(*h).acp_session_meta()) {
+    if let Some(meta) = ag.who.as_ref().and_then(|(h, _)| crate::harness::adapter(*h).acp().and_then(|a| a.session_meta())) {
         add_meta(&mut params, meta);
     }
     params
@@ -49,7 +49,7 @@ pub(super) fn add_meta(params: &mut Value, more: Value) {
 /// or `(answer, None)` when already in mode, not offered, or superseded by a newer mode switch.
 pub(super) fn start_mode_for(ag: &Agent, key: &str, id: &str, mut answer: Value, gate: &SwitchGate<'_>) -> Result<(Value, Option<u64>)> {
     let Some((harness, home)) = &ag.who else { return Ok((answer, None)) };
-    let Some(mode) = crate::harness::adapter(*harness).acp_start_mode(home) else { return Ok((answer, None)) };
+    let Some(mode) = crate::harness::adapter(*harness).acp().and_then(|a| a.start_mode(home)) else { return Ok((answer, None)) };
     let options = answer.get("configOptions").cloned().unwrap_or(Value::Null);
     if current_option(&options, "mode").as_deref() == Some(mode.as_str()) {
         return Ok((answer, None));

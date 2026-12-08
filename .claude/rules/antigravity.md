@@ -317,7 +317,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
   session with `sub: true`. Hub app conversations (`~/.gemini/antigravity`) had no token fields in
   their transcripts (2026-11-19).
 - `agy acp` (checked on 1.5.14–1.5.15, 2026-11-22 and 2026-11-23) is built in and runs
-  Antigravity sessions In Codealong (`Antigravity::acp_command`, `agy acp --process-per-session
+  Antigravity sessions In Codealong (`Antigravity`'s `Acp::launch`, `agy acp --process-per-session
   --log-file <logs_dir>/agy-acp-<account>.log`): `initialize` offers `loadSession`,
   `promptCapabilities.image`, `sessionCapabilities.{resume, close, load, list,
   additionalDirectories}` (no `fork`). Without `--process-per-session`, one server process
@@ -337,7 +337,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
   sets `agentMode`, and `session/resume` puts a session back in `default`): `acp/options.rs`
   (`set_model`) and `acp.rs` (`overlay`) split and recombine them, `Antigravity::mode` names the four modes, and
   `acp/start_mode.rs` switches a session to the settings' `agentMode` as it starts and as it's picked up
-  (`Antigravity::acp_start_mode`). `agy` 1.5.16 deletes `agentMode` from settings.json in nearly
+  (`Antigravity`'s `Acp::start_mode`). `agy` 1.5.16 deletes `agentMode` from settings.json in nearly
   every run that isn't its terminal UI or `agy acp` (print runs, `agy models`), which Codealong
   starts every few minutes, so it puts the mode back after each (`antigravity/kept_mode.rs`). In `auto` the worker still asked (`session/request_permission`)
   about commands its `agy_tool_safety` monitor flagged for `unquoted_shell_operators` (a heredoc,
@@ -353,7 +353,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
   `agy acp` forwards a `PreToolUse` hook's `force_ask` as `session/request_permission` even with
   `--dangerously-skip-permissions` (while a hook's `deny` still blocks before any permission
   request); Codealong matches the terminal UI in `acp/permissions.rs` `on_permission` via
-  `Antigravity::acp_auto_allows` when the session is in `default` mode and `settings.json` has
+  `Antigravity`'s `Acp::auto_allows` when the session is in `default` mode and `settings.json` has
   `toolPermission: "always-proceed"` with no non-default `agentMode` (never for plans or
   `ask_question`). Shell commands it runs receive `ANTIGRAVITY_CONVERSATION_ID=<id>`
   (`Antigravity::session_var`, `cli/whoami.rs` `hosted_above`). `session/resume` reopens a CLI

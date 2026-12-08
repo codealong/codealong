@@ -6941,7 +6941,7 @@ done
     }
 
     /// When fresh-start teardown cannot close the session (rejected `session/close`) or the
-    /// harness retains its on-disk lock after close (Codex `acp_holds_lock_after_close`),
+    /// harness retains its on-disk lock after close (Codex `Acp::holds_lock_after_close`),
     /// `start_inner` must mark the error `KeepWorktree` so `start_at` keeps any new worktree and
     /// preserve retryable ownership in `state().sessions`.
     #[test]
@@ -6972,7 +6972,7 @@ done
         state().agents.remove(acct1);
         let _ = std::fs::remove_dir_all(&dir1);
 
-        // Case 2: Codex retains its writer lock after close (`acp_holds_lock_after_close`).
+        // Case 2: Codex retains its writer lock after close (`Acp::holds_lock_after_close`).
         let dir2 = store::test_dir("acp-fresh-codex-lock");
         let hosted2 = dir2.join("hosted.json");
         std::fs::write(&hosted2, "{corrupt json").unwrap();

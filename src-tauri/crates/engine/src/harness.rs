@@ -272,19 +272,6 @@ pub trait Adapter: Sync {
         None
     }
 
-    /// Whether a session picked up by this harness's ACP adapter still holds its on-disk lock
-    /// after `session/close`, so another terminal or its app can't take it over while the adapter
-    /// process keeps running (`acp::release`).
-    fn acp_holds_lock_after_close(&self) -> bool {
-        false
-    }
-
-    /// How long this harness's ACP adapter may sit unused before it's retired (`acp::spawn_idle_retirer`),
-    /// for one that keeps what it loaded while it runs. None: it runs on.
-    fn acp_retire_idle_after(&self) -> Option<std::time::Duration> {
-        None
-    }
-
     /// The command that, typed into a running session's terminal with one of `models` after it,
     /// switches that session to the model, and only that session (`send::switch_model`). None
     /// where there's no such command.
@@ -917,31 +904,9 @@ pub trait Adapter: Sync {
         false
     }
 
-    /// How Codealong runs its sessions itself (acp.rs): the adapter's command and what goes in its
-    /// environment, or why it can't. An account's own `acp` in config.toml comes before this.
-    fn acp_command(&self, _account: &AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
-        Err(format!("{} has no Agent Client Protocol adapter.", self.harness().word()))
-    }
-
-    /// What every session Codealong runs is opened with in `_meta` (`session/new`,
-    /// `session/resume`, `session/load`, `session/fork`; acp.rs `session_params`), for options its
-    /// ACP adapter takes from the client there. None for none.
-    fn acp_session_meta(&self) -> Option<serde_json::Value> {
-        None
-    }
-
-    /// Whether Codealong answers a hosted session's `session/request_permission` itself rather
-    /// than holding it for you (acp.rs `on_permission`), where its ACP server asks for what its
-    /// own terminal UI auto-approves under the account's settings in `home` and current ACP
-    /// `mode`. Plans (`is_plan`) never reach this.
-    fn acp_auto_allows(&self, _home: &Path, _mode: Option<&str>, _call: &serde_json::Value) -> bool {
-        false
-    }
-
-    /// The mode a session Codealong runs is put in as it starts or is picked up again (acp.rs
-    /// `start_mode`), where its ACP server starts every session in its own default, whatever the
-    /// account's settings in `home` start its terminal UI in. None leaves it as its agent starts it.
-    fn acp_start_mode(&self, _home: &Path) -> Option<String> {
+    /// Its Agent Client Protocol adapter, through which Codealong runs its sessions itself
+    /// (acp.rs), and what differs about it (`Acp`). None where it has none.
+    fn acp(&self) -> Option<&dyn Acp> {
         None
     }
 
@@ -1664,6 +1629,8 @@ impl DatabaseMarks {
 /// The longest name a session takes: Claude Code's own limit.
 pub const NAME_MAX: usize = 200;
 
+mod acp;
+pub use acp::Acp;
 mod caps;
 pub use caps::{caps, DrawsOn, HarnessCaps, RenameSupport};
 

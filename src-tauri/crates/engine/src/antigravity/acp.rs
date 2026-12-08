@@ -122,7 +122,7 @@ pub(super) fn starts_skipping_permissions(account: &AccountCfg) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::{Antigravity, APP_DIR, CLI_DIR};
-    use crate::harness::Adapter;
+    use crate::harness::Acp;
 
     /// Each session's worker leaves a log beside the front's; those a week old go as `agy acp`
     /// starts, and the front's own log, newer workers' and other files stay.
@@ -161,29 +161,29 @@ mod tests {
         let ask_call = serde_json::json!({ "name": "ask_question" });
 
         // Missing or non-always-proceed settings never auto-allow.
-        assert!(!Antigravity.acp_auto_allows(&app_home, Some("default"), &cmd_call));
+        assert!(!Antigravity.auto_allows(&app_home, Some("default"), &cmd_call));
         for perm in ["request-review", "strict", "proceed-in-sandbox"] {
             std::fs::write(&settings, serde_json::json!({ "toolPermission": perm }).to_string()).unwrap();
-            assert!(!Antigravity.acp_auto_allows(&app_home, Some("default"), &cmd_call), "{perm}");
+            assert!(!Antigravity.auto_allows(&app_home, Some("default"), &cmd_call), "{perm}");
         }
         std::fs::write(&settings, "{not json").unwrap();
-        assert!(!Antigravity.acp_auto_allows(&app_home, Some("default"), &cmd_call));
+        assert!(!Antigravity.auto_allows(&app_home, Some("default"), &cmd_call));
 
         // always-proceed in default mode auto-allows tool calls, for both app and CLI homes.
         std::fs::write(&settings, serde_json::json!({ "toolPermission": "always-proceed" }).to_string()).unwrap();
-        assert!(Antigravity.acp_auto_allows(&app_home, Some("default"), &cmd_call));
-        assert!(Antigravity.acp_auto_allows(&cli_home, Some("default"), &cmd_call));
+        assert!(Antigravity.auto_allows(&app_home, Some("default"), &cmd_call));
+        assert!(Antigravity.auto_allows(&cli_home, Some("default"), &cmd_call));
         // Non-default modes and ask_question stay manual.
         for mode in [None, Some("accept-edits"), Some("auto"), Some("plan")] {
-            assert!(!Antigravity.acp_auto_allows(&app_home, mode, &cmd_call), "{mode:?}");
+            assert!(!Antigravity.auto_allows(&app_home, mode, &cmd_call), "{mode:?}");
         }
-        assert!(!Antigravity.acp_auto_allows(&app_home, Some("default"), &ask_call));
+        assert!(!Antigravity.auto_allows(&app_home, Some("default"), &ask_call));
 
         // A saved non-default agentMode overrides always-proceed, while "default" keeps it.
         std::fs::write(&settings, serde_json::json!({ "toolPermission": "always-proceed", "agentMode": "accept-edits" }).to_string()).unwrap();
-        assert!(!Antigravity.acp_auto_allows(&app_home, Some("default"), &cmd_call));
+        assert!(!Antigravity.auto_allows(&app_home, Some("default"), &cmd_call));
         std::fs::write(&settings, serde_json::json!({ "toolPermission": "always-proceed", "agentMode": "default" }).to_string()).unwrap();
-        assert!(Antigravity.acp_auto_allows(&app_home, Some("default"), &cmd_call));
+        assert!(Antigravity.auto_allows(&app_home, Some("default"), &cmd_call));
     }
 
     /// A session Codealong runs starts in the agent mode the terminal UI would, from the command
@@ -196,13 +196,13 @@ mod tests {
         std::fs::create_dir_all(&app_home).unwrap();
         std::fs::create_dir_all(&cli_home).unwrap();
         let settings = cli_home.join("settings.json");
-        assert_eq!(Antigravity.acp_start_mode(&app_home), None, "no settings");
+        assert_eq!(Antigravity.start_mode(&app_home), None, "no settings");
         std::fs::write(&settings, "{not json").unwrap();
-        assert_eq!(Antigravity.acp_start_mode(&app_home), None, "settings that don't read");
+        assert_eq!(Antigravity.start_mode(&app_home), None, "settings that don't read");
         for (saved, mode) in [(serde_json::json!({}), None), (serde_json::json!({ "agentMode": "" }), None), (serde_json::json!({ "agentMode": "default" }), None), (serde_json::json!({ "agentMode": "auto" }), Some("auto")), (serde_json::json!({ "agentMode": "accept-edits" }), Some("accept-edits"))] {
             std::fs::write(&settings, saved.to_string()).unwrap();
-            assert_eq!(Antigravity.acp_start_mode(&app_home).as_deref(), mode, "{saved}");
-            assert_eq!(Antigravity.acp_start_mode(&cli_home).as_deref(), mode, "{saved}");
+            assert_eq!(Antigravity.start_mode(&app_home).as_deref(), mode, "{saved}");
+            assert_eq!(Antigravity.start_mode(&cli_home).as_deref(), mode, "{saved}");
         }
     }
 }
