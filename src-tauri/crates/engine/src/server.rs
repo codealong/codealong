@@ -372,6 +372,12 @@ const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 /// request cannot starve other connections on the single poller thread.
 const MAX_READ_PER_TURN: usize = 64 * 1024;
 
+/// How much longer than the apps' quitting (5 s at most) a server that's ending or becoming a new
+/// build waits for the search index to be saved for the next one (`search::saved_while`): a save
+/// of 41 MB took 0.06 s (2026-12-08), and the two together stay inside the 10 s a server asked
+/// to quit has before launchd ends it (serve.rs `QUIT_WAIT`). One cut short leaves the last save.
+const SEARCH_SAVE_WAIT: Duration = Duration::from_secs(3);
+
 /// Bounded worker pool for handling incoming socket RPC requests without spawning an unbounded
 /// OS thread per burst or losing workers on panics.
 struct RpcPool<T: Send + 'static> {
@@ -1438,7 +1444,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_millis(200));
                 eprintln!("Codealong's server quitting, as asked.");
-                crate::views::quit_all(Duration::from_secs(5), None);
+                crate::search::saved_while(SEARCH_SAVE_WAIT, || crate::views::quit_all(Duration::from_secs(5), None));
                 // What the listenings were in the middle of hearing is written first.
                 crate::listen::shut_down();
                 std::process::exit(0);
@@ -1450,7 +1456,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             // After the reply is on its way, and the apps gone first, as for `Quit`.
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(200));
-                crate::views::quit_all(Duration::from_secs(5), None);
+                crate::search::saved_while(SEARCH_SAVE_WAIT, || crate::views::quit_all(Duration::from_secs(5), None));
                 if hands {
                     eprintln!("Codealong's server becoming the build at its path, its terminals and agents handed over.");
                     let why = crate::serve::hand_over(lifelines);
@@ -1465,6 +1471,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::Restart => {
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_millis(200));
+                crate::search::saved_while(SEARCH_SAVE_WAIT, || ());
                 eprintln!("Codealong's server quitting to be started again, as asked.");
                 std::process::exit(0);
             });

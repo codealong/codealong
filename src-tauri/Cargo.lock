@@ -633,6 +633,7 @@ dependencies = [
  "notify",
  "plist",
  "png",
+ "postcard",
  "rusqlite",
  "serde",
  "serde_json",

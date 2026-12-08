@@ -6816,7 +6816,11 @@ changes` cursor among them); what's
 happened to each (the session it keeps going, its earlier ones, what waits for it) is in
 `schedule-runs.json` under its id, beside the schedules'.
 Cached GitHub PR data and merged worktree heads live under `github/` (`merged-heads.json`), and
-cached GitHub organization avatars under `org-avatars/`, in the cache folder.
+cached GitHub organization avatars under `org-avatars/`, in the cache folder. So does
+`search-index`, what the search index has read of recent sessions (your prompts and the agents'
+replies, for `[search] days`), only yours to read: a server that starts, as one does for each new
+build, takes it back and reads only what the sessions wrote since. It's removed when searching
+what was said is off (`days = 0`), and one that's missing or won't read is built again.
 Attachments are kept by their content: images in `images/`, other files in `files/<hash>/<name>`;
 ones no todo uses are cleared after 30 days. The devices this one is linked with are in
 `devices.json`, and what each last said in `device-feeds.json`; this device's key is in the login
