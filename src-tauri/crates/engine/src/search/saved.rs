@@ -7,8 +7,10 @@
 //! It holds what was said in sessions, so it's in Codealong's cache folder, only yours to read,
 //! written whole in one step (store.rs `write_private`). A file's part is taken back only while
 //! it's the same file, which `catch_up` checks before it reads on: its device and inode
-//! (`os::files::id`), at least as long as it was read to, and the bytes just before where the read
-//! stopped as they were (`FileState::mark`); otherwise it's read again from the start. What the
+//! (`os::files::id`), at least as long as it was read to, not written since unless it grew, and
+//! the bytes just before where the read stopped as they were, kept as a digest since they're as
+//! often a tool's output, which isn't kept (`FileState::mark`); otherwise it's read again from the
+//! start. What the
 //! warmer doesn't list now (older than `[search] days`, or gone) isn't taken back, so it isn't
 //! saved again either. A saved index that doesn't read as this build's is passed over, and the
 //! index built as if there were none.
@@ -56,8 +58,9 @@ struct Out<'a> {
     path: &'a str,
     key: &'a str,
     id: (u64, u64),
+    modified: Option<i64>,
     offset: u64,
-    mark: &'a [u8],
+    mark: [u8; 32],
     entries: Vec<(i64, bool, &'a str)>,
 }
 
@@ -67,8 +70,9 @@ pub(super) struct Kept {
     path: String,
     pub(super) key: String,
     id: (u64, u64),
+    modified: Option<i64>,
     offset: u64,
-    mark: Vec<u8>,
+    mark: [u8; 32],
     entries: Vec<(i64, bool, String)>,
 }
 
@@ -85,7 +89,7 @@ impl Kept {
         if !entries.is_empty() {
             text.chunks.push(Arc::from(entries));
         }
-        FileState { harness, offset: self.offset, id: Some(self.id), mark: self.mark, text: Arc::new(text) }
+        FileState { harness, offset: self.offset, id: Some(self.id), modified: self.modified, mark: self.mark, text: Arc::new(text) }
     }
 }
 
@@ -93,8 +97,9 @@ impl Kept {
 pub(super) struct Keep {
     pub(super) path: PathBuf,
     pub(super) id: (u64, u64),
+    pub(super) modified: Option<i64>,
     pub(super) offset: u64,
-    pub(super) mark: Vec<u8>,
+    pub(super) mark: [u8; 32],
     pub(super) text: Arc<FileText>,
 }
 
@@ -118,8 +123,9 @@ pub(super) fn save(at: &Path, saved_at: i64, files: &[Keep]) -> Result<u64> {
                 path: f.path.to_str()?,
                 key: &f.text.key,
                 id: f.id,
+                modified: f.modified,
                 offset: f.offset,
-                mark: &f.mark,
+                mark: f.mark,
                 entries: f.text.entries().map(|e| (e.at, e.you, e.text.as_str())).collect(),
             })
         })
