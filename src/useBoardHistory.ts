@@ -30,9 +30,8 @@ export interface BoardHistoryArgs {
   current: string;
   cutoff: number;
   pinnedKeys: ReadonlySet<string>;
-  showArchived: boolean;
   activeSessions: readonly SessionItem[];
-  archivedItems: readonly SessionItem[];
+  archivedListed: readonly SessionItem[];
   homeOf: (key: string) => Placed | undefined;
   pickProject: (project: string) => void;
   pickBoard: (id: string, inProject?: string) => void;
@@ -76,9 +75,8 @@ export function useBoardHistory(args: BoardHistoryArgs) {
     travelToStop(raw, box, {
       boards: allBoards,
       current: args.current,
-      showArchived: args.showArchived,
       activeSessions: args.activeSessions,
-      archivedItems: args.archivedItems,
+      archivedListed: args.archivedListed,
       homeOf,
       pickProject: args.pickProject,
       pickBoard: args.pickBoard,

@@ -20,6 +20,7 @@ import {
   projectOfCard,
   laneInQuery,
   placeHelpers,
+  recentAllLoaded,
   revealing,
   toggleShown,
   sessionItemOf,
@@ -463,6 +464,10 @@ describe('the Sessions view’s lists', () => {
     ]);
     // Only an archived session is done: one still listed isn't, however recent.
     expect(doneThisWeek({ lastActivity: now, archived: false }, now)).toBe(false);
+    // Every one of this week's has loaded once none is left, or a page reached an older one.
+    expect(recentAllLoaded(rows.slice(0, 2), true, now)).toBe(false);
+    expect(recentAllLoaded(rows.slice(0, 3), true, now)).toBe(true);
+    expect(recentAllLoaded(rows.slice(0, 2), false, now)).toBe(true);
     // Open, Archived lists them all; shut, a search lists the Recently done it finds, and no search none.
     expect(archivedListed(rows, true, false, now)).toBe(rows);
     expect(archivedListed(rows, true, true, now)).toBe(rows);

@@ -26,7 +26,7 @@ function archivedText(el: HTMLElement): string[] {
   return [...rows, ...more];
 }
 
-function render(props: { archived: SessionItem[]; count?: number; recentOnly?: boolean; open: boolean; hasMore?: boolean; toggle?: () => void }) {
+function render(props: { archived: SessionItem[]; count?: number; recentOnly?: boolean; recentLoaded?: boolean; open: boolean; hasMore?: boolean; error?: string; toggle?: () => void }) {
   const el = document.body.appendChild(document.createElement('div'));
   const root = createRoot(el);
   act(() =>
@@ -53,9 +53,12 @@ function render(props: { archived: SessionItem[]; count?: number; recentOnly?: b
         desktop={() => null}
         archived={props.archived}
         archivedRecentOnly={props.recentOnly}
+        archivedRecentLoaded={props.recentLoaded}
         archivedCount={props.count}
         archivedHasMore={props.hasMore}
+        archivedError={props.error}
         onLoadMoreArchived={noop}
+        onRetryArchived={noop}
         sectionFolded={(id) => id === 'archived' && !props.open}
         sectionToggle={(id) => (id === 'archived' ? props.toggle : undefined)}
       />,
@@ -77,11 +80,26 @@ describe('Recently done, in Archived', () => {
   it('lists only what a search found done this week with Archived shut, and offers the rest', () => {
     const toggle = vi.fn();
     // Six found: two this week, and of the four before it one has loaded.
-    const { el, folded, unmount } = render({ archived: rows.slice(0, 3), count: 6, recentOnly: true, open: true, toggle });
+    const { el, folded, unmount } = render({ archived: rows.slice(0, 3), count: 6, recentOnly: true, recentLoaded: true, open: true, toggle });
     expect(folded()).toBe(false);
     expect(archivedText(el)).toEqual(['✓ Retry the export', '✓ Rename the setting', '[Show 4 earlier]']);
     act(() => el.querySelector<HTMLButtonElement>('.ca-archived-more')?.click());
     expect(toggle).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it('loads more before counting what’s earlier while the engine has more of this week’s to give', () => {
+    // An older one listed beside the pages (a linked machine's) doesn't say the week's are all in.
+    const { el, unmount } = render({ archived: rows.slice(0, 3), count: 61, recentOnly: true, recentLoaded: false, open: true, hasMore: true });
+    expect(archivedText(el)).toEqual(['✓ Retry the export', '✓ Rename the setting', '[Show more]']);
+    unmount();
+  });
+
+  it('shows why a search of the archive failed, with Retry, though nothing from this week loaded', () => {
+    const { el, folded, unmount } = render({ archived: [], count: 0, recentOnly: true, open: true, error: 'The engine didn’t answer.' });
+    expect(folded()).toBe(false);
+    expect(el.querySelector('.ca-archived-error')?.textContent).toContain('The engine didn’t answer.');
+    expect(archivedText(el)).toEqual(['[Retry]']);
     unmount();
   });
 

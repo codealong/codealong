@@ -612,7 +612,7 @@ export function App() {
   const { history: sessionHistory, travel, historyTitle } = useBoardHistory({
     storageKey: HISTORY_KEY, view, shownBoard, boardBarLayout, shownSession, selected, selectedKey,
     pendingKanbanNonAgent, setPendingKanbanNonAgent, kanbanVisible: lists.kanbanVisible, boardsOn, allBoards: boards.all,
-    current, cutoff, pinnedKeys: sessionPins.set, showArchived: sectionFolds.showArchived, activeSessions, archivedItems: lists.archivedItems,
+    current, cutoff, pinnedKeys: sessionPins.set, activeSessions, archivedListed: lists.sessionParts.archived,
     homeOf: (key) => homes.get(key) ?? allHomes.get(key), pickProject, pickBoard: boards.pick, setView, setCanvasMode, setSelectedKey,
     clearDrill: () => setDrill(null), setCanvasSelection, focusCanvas: (id) => focusCanvasIds([id]),
     clearCanvasSelection: () => { mainCanvas.setFocus(null); canvasSelCtrl.current?.clear(); },

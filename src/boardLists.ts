@@ -4,7 +4,7 @@
 // React hook that wires them lives in useBoardLists.ts; these rules are pure functions with
 // tests (boardLists.test.ts).
 
-import { AGENT_BAY, bySession, filterByAge, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, unattended, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
+import { AGENT_BAY, bySession, doneThisWeek, filterByAge, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, unattended, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
 import type { Pins } from './pins';
 import type { RefKind } from './canvas/model';
 import type { BoardDoc } from './boards/model';
@@ -400,6 +400,14 @@ export function archivedIn(lanes: Lane[], project: string, query = '', said: Sai
     .flatMap((lane) => lane.sessions.filter((s) => !s.visitor && s.archived).map((s): SessionItem => ({ kind: 'agent', key: `${lane.id}::${s.key}`, lane, session: s })))
     .filter((r) => sessionInQuery(r, query, said))
     .sort((a, b) => b.session.lastActivity - a.session.lastActivity);
+}
+
+/** Whether every archived session done this week that the engine's pages hold for the search has
+ *  loaded (`archived_sessions`, newest first): none is left to load, or a page has reached one from
+ *  before this week. Not by the rows listed: a linked machine's older ones come whole, beside the
+ *  pages, and would say so too soon. */
+export function recentAllLoaded(pages: readonly SessionItem[], hasMore: boolean, now: number): boolean {
+  return !hasMore || pages.some((r) => !doneThisWeek(r.session, now));
 }
 
 /** The archived sessions the Sessions view lists, of those loaded: every one with Archived open;

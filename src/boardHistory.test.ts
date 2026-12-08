@@ -52,9 +52,8 @@ describe('boardHistory', () => {
     const ctx = {
       boards: [securityBoard, opsBoard],
       current: 'Northwind',
-      showArchived: false,
       activeSessions: [],
-      archivedItems: [],
+      archivedListed: [],
       homeOf: (k: string) => (k === kestrel.key ? { lane: app, session: kestrel } : undefined),
       pickProject,
       pickBoard,
@@ -102,6 +101,40 @@ describe('boardHistory', () => {
     travelToStop(boardHistoryStop('b-ops', 'kanban'), false, ctx);
     expect(setSelectedKey).toHaveBeenLastCalledWith(null);
     expect(setPendingKanbanNonAgent).toHaveBeenLastCalledWith('b-ops');
+  });
+
+  it('goes back to an archived session the list shows in place, keeping the search', () => {
+    const done = { ...kestrel, archived: true };
+    const row = { kind: 'agent' as const, key: `${app.id}::${done.key}`, lane: app, session: done };
+    const ctx = {
+      boards: [],
+      current: 'Northwind',
+      activeSessions: [],
+      archivedListed: [row],
+      homeOf: (k: string) => (k === done.key ? { lane: app, session: done } : undefined),
+      pickProject: vi.fn(),
+      pickBoard: vi.fn(),
+      setView: vi.fn(),
+      setCanvasMode: vi.fn(),
+      setSelectedKey: vi.fn(),
+      kanbanNonAgentKey: () => null,
+      setPendingKanbanNonAgent: vi.fn(),
+      clearDrill: vi.fn(),
+      setCanvasSelection: vi.fn(),
+      focusCanvas: vi.fn(),
+      clearCanvasSelection: vi.fn(),
+      unfoldSessionRow: vi.fn(),
+      revealSession: vi.fn(),
+      sayQueue: vi.fn(),
+      setBoxFocus: vi.fn(),
+    };
+    // Listed (Recently done, found by a search with Archived shut): selected where it is.
+    travelToStop(done.key, false, ctx);
+    expect(ctx.setSelectedKey).toHaveBeenCalledWith(row.key);
+    expect(ctx.revealSession).not.toHaveBeenCalled();
+    // Not listed: revealed, which opens Archived.
+    travelToStop(done.key, false, { ...ctx, archivedListed: [] });
+    expect(ctx.revealSession).toHaveBeenCalledWith(app.id, done.key);
   });
 
   it('resolves non-agent Kanban keys from saved per-board state or current visible rows', () => {

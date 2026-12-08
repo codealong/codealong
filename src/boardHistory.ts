@@ -73,9 +73,10 @@ export function historyStopTitle(
 export interface TravelContext {
   boards: readonly BoardDoc[];
   current: string;
-  showArchived: boolean;
   activeSessions: readonly SessionItem[];
-  archivedItems: readonly SessionItem[];
+  /** The archived sessions Sessions lists now (boardLists.ts `archivedListed`): every one with
+   *  Archived open, and with it shut, the Recently done ones a search finds. */
+  archivedListed: readonly SessionItem[];
   homeOf: (key: string) => Placed | undefined;
   pickProject: (project: string) => void;
   pickBoard: (id: string, inProject?: string) => void;
@@ -152,7 +153,7 @@ export function travelToStop(raw: string | null, box: boolean, ctx: TravelContex
   ctx.setPendingKanbanNonAgent(null);
   const home = ctx.homeOf(stop.key);
   if (!home) return;
-  const row = ctx.activeSessions.find((r) => r.session.key === stop.key) ?? (ctx.showArchived ? ctx.archivedItems.find((r) => r.session.key === stop.key) : undefined);
+  const row = ctx.activeSessions.find((r) => r.session.key === stop.key) ?? ctx.archivedListed.find((r) => r.session.key === stop.key);
   if (row) {
     ctx.unfoldSessionRow(row.key);
     ctx.setView('sessions');
