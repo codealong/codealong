@@ -1770,6 +1770,93 @@ mod tests {
     }
 
     #[test]
+    fn mark_as_done_leaves_a_worktree_to_stay_a_while_however_its_session_ended() {
+        use crate::idle::Ending;
+        // An exit its harness would remove a clean worktree on is a hang-up where it stays.
+        assert_eq!(hang_up_instead(Ending::Exit(7), true), Ending::Terminal(7));
+        assert_eq!(hang_up_instead(Ending::Exit(7), false), Ending::Exit(7));
+        assert_eq!(hang_up_instead(Ending::Terminal(7), true), Ending::Terminal(7));
+        // A terminal closed on one at work (a `claude -w` session, say) leaves it to the sweep
+        // too, as its ending alone wouldn't say it left it; with nothing ended, its ending says.
+        assert!(left_after(false, true, true));
+        assert!(!left_after(false, true, false));
+        assert!(left_after(true, true, false));
+        // Removed at once (0 days), only what its ending left goes.
+        assert!(!left_after(false, false, true));
+        assert!(left_after(true, false, false));
+    }
+
+    /// Mark as done keeps the worktree a session and its helper share a while, as it does the
+    /// session's own (`[sessions] keep_done_worktrees`): the helper done with it doesn't remove
+    /// it at once, and it's noted to go later. A real worktree Codealong made, in a home of the
+    /// test's own.
+    #[test]
+    fn mark_as_done_keeps_a_worktree_its_helper_shares_until_the_sweep() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-done-helper-wt-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["actions::tests::mark_as_done_keeps_a_worktree_its_helper_shares_until_the_sweep", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        let home = std::path::PathBuf::from(own);
+        assert_eq!(crate::util::home(), home, "never the real home folder");
+        let account = config::AccountCfg { name: "opencode".into(), harness: "opencode".into(), home: "~/.opencode".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        config::write(&config::Config { accounts: vec![account], ..Default::default() }).unwrap();
+        // A repo, and a worktree Codealong made in it.
+        let main = dunce::canonicalize(&home).unwrap().join("northwind-app");
+        let git = |args: &[&str]| crate::procs::run("git", &[&["-C", main.to_str().unwrap(), "-c", "user.name=t", "-c", "user.email=t@t"], args].concat(), None, Duration::from_secs(20)).unwrap();
+        std::fs::create_dir_all(&main).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(main.join(".gitignore"), ".codealong/\n").unwrap();
+        git(&["add", ".gitignore"]);
+        git(&["commit", "-q", "-m", "init"]);
+        // Pushed, so nothing in the worktree would be lost: the check alone wouldn't keep it.
+        let origin = home.join("origin.git");
+        crate::procs::run("git", &["init", "-q", "--bare", origin.to_str().unwrap()], None, Duration::from_secs(20)).unwrap();
+        git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(&["push", "-q", "origin", "main"]);
+        let wt = main.join(".codealong/worktrees/calm-otter");
+        git(&["worktree", "add", "-q", "-b", "calm-otter", wt.to_str().unwrap(), "main"]);
+        let wt_str = wt.to_string_lossy().into_owned();
+        let in_it = |key: &str, helper: Option<&str>| crate::model::Session {
+            harness: crate::model::Harness::Opencode,
+            account: "opencode".into(),
+            surface: crate::model::Surface::Cli,
+            live: false,
+            status: crate::model::Status::Idle,
+            cwd: wt_str.clone(),
+            own_worktree: Some(wt_str.clone()),
+            helper: helper.map(|p| crate::model::Helper { parent: Some(p.into()), ..Default::default() }),
+            ..crate::fixtures::session(key)
+        };
+        let parent = in_it("opencode:opencode:parent", None);
+        let helper = in_it("opencode:opencode:helper", Some("opencode:opencode:parent"));
+        let lane = crate::model::Lane { callsign: "calm-otter".into(), branch: Some("calm-otter".into()), origin: crate::model::Origin::Script, ..crate::fixtures::lane(&wt_str, vec![parent, helper]) };
+        let board = crate::model::Board { lanes: vec![crate::fixtures::lane(main.to_str().unwrap(), vec![]), lane], ..Default::default() };
+        let engine = Handle::for_tests_extracted(board);
+
+        let out = local(&engine, &From::Here, api::SESSION_DONE, "opencode:opencode:parent", api::params::Done::default()).unwrap();
+        let done: api::Done = typed(out).unwrap();
+        assert!(done.done, "{done:?}");
+        assert!(wt.exists(), "the worktree stays a while: {done:?}");
+        let noted = crate::worktree_sweep::load().unwrap().worktrees;
+        assert_eq!(noted.iter().map(|l| (l.worktree.as_str(), l.branch.as_deref())).collect::<Vec<_>>(), [(wt_str.as_str(), Some("calm-otter"))], "{done:?}");
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    #[test]
     fn peer_answer_enforces_boundary_on_archived_transcript_and_search_and_hints_devices() {
         // 1. Rejection hint for `api::ARCHIVED_SESSIONS` directs users to `--devices`.
         let err = command_may_ask(api::ARCHIVED_SESSIONS, &serde_json::json!({})).unwrap_err();

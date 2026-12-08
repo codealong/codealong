@@ -4,7 +4,7 @@
 use anyhow::Result;
 
 pub use codealong_github::{
-    add_to_draft, authored_by_with, busy, changes_since, comment, current_slug, detail, display_name, draft_review, drop_draft_comment, edit_draft, edit_draft_comment, for_reading, head_key, head_of_key, heads_file, keep_heads, kept_heads, merged_heads, merged_pr, pending_review, pr_diff, request_review, review, review_with, since, unreachable, your_review, Answer, Ask, ChangesAsked, Draft, Failure, Glance, Head, LineComment, Made, PendingReview, Points, PrComment, PrDetail, PrRaw, RepoPrs, Requested, Reviewed, Said, Since, Stamp, Verdict, YourReview, HEAD_KEPT_MS, MADE, REQUESTED, RESERVE, REVIEW_MARK,
+    add_to_draft, authored_by_with, busy, changes_since, comment, current_slug, detail, display_name, draft_review, drop_draft_comment, edit_draft, edit_draft_comment, for_reading, has_open_pr, head_key, head_of_key, heads_file, keep_heads, kept_heads, merged_heads, merged_pr, pending_review, pr_diff, request_review, review, review_with, since, unreachable, your_review, Answer, Ask, ChangesAsked, Draft, Failure, Glance, Head, LineComment, Made, PendingReview, Points, PrComment, PrDetail, PrRaw, RepoPrs, Requested, Reviewed, Said, Since, Stamp, Verdict, YourReview, HEAD_KEPT_MS, MADE, REQUESTED, RESERVE, REVIEW_MARK,
 };
 // What only tests name through this module.
 #[cfg(test)]

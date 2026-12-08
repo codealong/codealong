@@ -10,7 +10,9 @@
 //! (claude/session.rs), so the board can't say it later. The server looks once an hour (`spawn`),
 //! and a worktree noted there stays (`verdict`):
 //! - for its days, counted from when its session was marked done;
-//! - while its pull request is open, which is when work most often comes back;
+//! - while its pull request is open, which is when work most often comes back: one the board
+//!   shows none for is asked of GitHub (`open_pr`), as a poll reads only a repo's most recently
+//!   updated PRs, and none until its first goes through;
 //! - while another session listed in it isn't done;
 //! - while the check keeps it (anything uncommitted, a commit on no remote…), looked at again a
 //!   day later;
@@ -18,7 +20,8 @@
 //!   would leave what the hook set up.
 //!
 //! It's forgotten, never to be removed by this, once a session listed in it is at work again
-//! (Mark as done notes it again), and once its folder is gone.
+//! (Mark as done notes it again), once its folder is gone, and once it holds another branch than
+//! it did: the folder was made again for other work.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -28,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::cleanup::{Plan, Removed};
 use crate::config::{support_dir, Config};
 use crate::engine::{Handle, Trouble};
-use crate::model::{Board, PrState, Session};
+use crate::model::{Board, Lane, PrState, Session};
 use crate::store;
 
 const DAY_MS: i64 = 86_400_000;
@@ -60,6 +63,9 @@ pub struct Left {
     pub session: String,
     /// When.
     pub at: i64,
+    /// The branch it held then: one holding another since is another worktree in the same folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     /// When the check last kept it, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<Kept>,
@@ -103,17 +109,17 @@ pub fn leave_after(engine: &Handle, cfg: &Config, s: &Session, left: bool) -> Op
     }
     let (board, _) = engine.snapshot();
     let lane = crate::cleanup::own_lane(&board.lanes, s)?;
-    let (name, worktree) = (lane.callsign.clone(), lane.id.clone());
-    Some(match change(|store| leave(store, &worktree, &s.key, crate::util::now_ms())) {
+    let (name, worktree, branch) = (lane.callsign.clone(), lane.id.clone(), lane.branch.clone());
+    Some(match change(|store| leave(store, Left { worktree, session: s.key.clone(), at: crate::util::now_ms(), branch, kept: None })) {
         Ok(_) => (format!("Its worktree, {name}, stays {}, then goes if nothing in it would be lost.", for_days(cfg.sessions.keep_done_worktrees)), false),
         Err(e) => (format!("Its worktree, {name}, stays: Codealong couldn't note it to remove later ({e:#})."), true),
     })
 }
 
-/// Notes `worktree` to go later, from `at`, in place of what was noted of it before.
-fn leave(store: &mut Store, worktree: &str, session: &str, at: i64) -> bool {
-    store.worktrees.retain(|l| l.worktree != worktree);
-    store.worktrees.push(Left { worktree: worktree.to_string(), session: session.to_string(), at, kept: None });
+/// Notes a worktree to go later, in place of what was noted of it before.
+fn leave(store: &mut Store, left: Left) -> bool {
+    store.worktrees.retain(|l| l.worktree != left.worktree);
+    store.worktrees.push(left);
     true
 }
 
@@ -150,6 +156,9 @@ pub fn verdict(left: &Left, board: &Board, wait_ms: i64, now: i64, exists: &dyn 
     let Some(lane) = board.lanes.iter().find(|l| l.id == left.worktree && l.device.is_none()) else {
         return Verdict::Stays("it isn't on the board here".into());
     };
+    if left.branch.is_some() && lane.branch != left.branch {
+        return Verdict::Forget("it holds another branch now".into());
+    }
     // Sessions you archived, or marked done, are off the lanes; any left there isn't done.
     if let Some(s) = lane.sessions.iter().find(|s| s.visitor.is_none() && !s.archived) {
         return if s.live || s.last_activity > left.at { Verdict::Forget(format!("“{}” is at work in it again", s.title)) } else { Verdict::Stays(format!("“{}” there isn't done", s.title)) };
@@ -167,6 +176,33 @@ pub fn verdict(left: &Left, board: &Board, wait_ms: i64, now: i64, exists: &dyn 
     }
 }
 
+/// Whether the branch of `lane`, whose board shows no pull request, has one open on GitHub, as
+/// `ask` (`github::has_open_pr`) says: the verdict for it then, or None where there's nothing
+/// to ask (no repo on GitHub, no branch) or GitHub says it has none. One GitHub couldn't answer
+/// for stays, to be asked again.
+fn open_pr(lane: &Lane, ask: &dyn Fn(&str, &str) -> Result<bool, String>) -> Option<Verdict> {
+    let (Some(slug), Some(branch), None) = (&lane.repo_slug, &lane.branch, &lane.pr) else { return None };
+    match ask(slug, branch) {
+        Ok(true) => Some(Verdict::Stays("its pull request is open".into())),
+        Ok(false) => None,
+        Err(why) => Some(Verdict::Stays(format!("GitHub couldn't say whether it has a pull request open ({why})"))),
+    }
+}
+
+/// The verdict, with GitHub asked about a worktree that's due and whose board shows no pull
+/// request (`open_pr`).
+fn decide(left: &Left, board: &Board, wait_ms: i64, now: i64, exists: &dyn Fn(&str) -> bool, ask: &dyn Fn(&str, &str) -> Result<bool, String>) -> Verdict {
+    match verdict(left, board, wait_ms, now, exists) {
+        Verdict::Goes => board.lanes.iter().find(|l| l.id == left.worktree && l.device.is_none()).and_then(|lane| open_pr(lane, ask)).unwrap_or(Verdict::Goes),
+        other => other,
+    }
+}
+
+/// GitHub, asked by the `gh` command, whether `branch` has a pull request open in `slug`.
+fn ask_github(slug: &str, branch: &str) -> Result<bool, String> {
+    crate::github::has_open_pr(slug, branch).map_err(|e| format!("{e:#}"))
+}
+
 /// What the sweep would do now with each worktree it was left, removing none: for
 /// `codealong --snapshot --sweep`.
 #[derive(Serialize)]
@@ -181,7 +217,7 @@ pub struct Planned {
 
 pub fn plan_now(board: &Board, cfg: &Config) -> anyhow::Result<Vec<Planned>> {
     let now = crate::util::now_ms();
-    Ok(load()?.worktrees.into_iter().map(|l| Planned { verdict: verdict(&l, board, wait_ms(cfg), now, &|p| Path::new(p).exists()), worktree: l.worktree, session: l.session, at: l.at }).collect())
+    Ok(load()?.worktrees.into_iter().map(|l| Planned { verdict: decide(&l, board, wait_ms(cfg), now, &|p| Path::new(p).exists(), &ask_github), worktree: l.worktree, session: l.session, at: l.at }).collect())
 }
 
 /// What came of trying to remove a worktree that was due.
@@ -221,10 +257,16 @@ fn look(engine: &Handle, cfg: &Config, now: i64) {
     let (board, _) = engine.snapshot();
     let (mut forget, mut kept, mut failed) = (Vec::new(), Vec::new(), None);
     let mut tried = 0;
+    let exists = |p: &str| Path::new(p).exists();
     for left in &store.worktrees {
-        match verdict(left, &board, wait_ms(cfg), now, &|p| Path::new(p).exists()) {
+        match verdict(left, &board, wait_ms(cfg), now, &exists) {
             Verdict::Forget(_) => forget.push((left.worktree.clone(), left.at)),
             Verdict::Goes if tried < MOST_AT_ONCE => {
+                // GitHub is asked only of one that's due, and what it says holds for a day.
+                if let Verdict::Stays(why) = decide(left, &board, wait_ms(cfg), now, &exists, &ask_github) {
+                    kept.push((left.worktree.clone(), left.at, Kept { at: now, why }));
+                    continue;
+                }
                 tried += 1;
                 match try_removing(engine, cfg, &left.worktree) {
                     Tried::Gone(said) => {
@@ -287,7 +329,7 @@ mod tests {
     const WAIT: i64 = 3 * DAY_MS;
 
     fn left() -> Left {
-        Left { worktree: "/r/app/.claude/worktrees/brave-otter".into(), session: "claude:a:done".into(), at: AT, kept: None }
+        Left { worktree: "/r/app/.claude/worktrees/brave-otter".into(), session: "claude:a:done".into(), at: AT, branch: None, kept: None }
     }
 
     fn board_with(lanes: Vec<Lane>) -> Board {
@@ -352,13 +394,49 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_whose_folder_holds_another_branch_now_is_forgotten() {
+        let on = |branch: &str| board_with(vec![Lane { branch: Some(branch.into()), ..there(vec![]) }]);
+        let noted = Left { branch: Some("worktree-brave-otter".into()), ..left() };
+        assert_eq!(at(&on("worktree-brave-otter"), &noted, AT + WAIT), Verdict::Goes);
+        assert_eq!(at(&on("fix-dates"), &noted, AT + WAIT), Verdict::Forget("it holds another branch now".into()));
+        assert_eq!(at(&board_with(vec![Lane { branch: None, ..there(vec![]) }]), &noted, AT + WAIT), Verdict::Forget("it holds another branch now".into()));
+    }
+
+    #[test]
+    fn github_is_asked_about_a_due_worktree_the_board_shows_no_pr_for() {
+        let late = AT + WAIT;
+        let on_github = Lane { repo_slug: Some("acme/app".into()), branch: Some("worktree-brave-otter".into()), ..there(vec![]) };
+        let board = board_with(vec![on_github.clone()]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let says = |answer: Result<bool, String>| {
+            let asked = &asked;
+            move |slug: &str, branch: &str| {
+                asked.borrow_mut().push(format!("{slug} {branch}"));
+                answer.clone()
+            }
+        };
+        let decided = |board: &Board, now: i64, ask: &dyn Fn(&str, &str) -> Result<bool, String>| decide(&left(), board, WAIT, now, &|_| true, ask);
+        assert_eq!(decided(&board, late, &says(Ok(true))), Verdict::Stays("its pull request is open".into()));
+        assert_eq!(decided(&board, late, &says(Ok(false))), Verdict::Goes);
+        assert_eq!(decided(&board, late, &says(Err("gh: not signed in".into()))), Verdict::Stays("GitHub couldn't say whether it has a pull request open (gh: not signed in)".into()));
+        assert_eq!(asked.borrow().as_slice(), ["acme/app worktree-brave-otter"; 3]);
+        // Not asked before it's due, where the board has its PR, nor where there's no repo on GitHub.
+        let never = |_: &str, _: &str| -> Result<bool, String> { panic!("asked GitHub") };
+        assert_eq!(decided(&board, AT, &never), Verdict::Until(late));
+        let pr = Pr { number: 1, title: String::new(), url: String::new(), state: PrState::Merged, checks: Checks::default(), merge: Merge::Unknown, updated_at: 0, merged_at: None, closed_at: None, stale_approval: None };
+        assert_eq!(decided(&board_with(vec![Lane { pr: Some(pr), ..on_github.clone() }]), late, &never), Verdict::Goes);
+        assert_eq!(decided(&board_with(vec![Lane { repo_slug: None, ..on_github }]), late, &never), Verdict::Goes);
+    }
+
+    #[test]
     fn mark_as_done_notes_a_worktree_again_in_place_of_what_it_had() {
         let mut store = Store::default();
-        leave(&mut store, "/w/a", "claude:a:1", AT);
-        leave(&mut store, "/w/b", "claude:a:2", AT);
+        let noted = |worktree: &str, session: &str, at: i64| Left { worktree: worktree.into(), session: session.into(), at, branch: None, kept: None };
+        leave(&mut store, noted("/w/a", "claude:a:1", AT));
+        leave(&mut store, noted("/w/b", "claude:a:2", AT));
         store.worktrees[0].kept = Some(Kept { at: AT, why: "x".into() });
-        leave(&mut store, "/w/a", "claude:a:3", AT + 5);
-        assert_eq!(store.worktrees, vec![Left { worktree: "/w/b".into(), session: "claude:a:2".into(), at: AT, kept: None }, Left { worktree: "/w/a".into(), session: "claude:a:3".into(), at: AT + 5, kept: None }]);
+        leave(&mut store, noted("/w/a", "claude:a:3", AT + 5));
+        assert_eq!(store.worktrees, vec![noted("/w/b", "claude:a:2", AT), noted("/w/a", "claude:a:3", AT + 5)]);
         assert_eq!([for_days(1), for_days(3), for_days(7), for_days(14)], ["a day", "3 days", "a week", "14 days"]);
     }
 

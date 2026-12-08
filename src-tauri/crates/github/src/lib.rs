@@ -669,6 +669,24 @@ pub fn merged_pr(head: &str) -> Option<String> {
     kept_heads(&heads_file()).into_iter().find(|(key, h)| h.pr.is_some() && head_of_key(key) == Some(head)).and_then(|(_, h)| h.pr)
 }
 
+/// Whether `branch` heads a pull request open in the repo `slug`, as GitHub says now (`gh pr
+/// list --head`): what the worktree sweep asks before removing a worktree whose board shows no
+/// PR, as a poll reads only a repo's most recently updated open PRs. One from a fork whose
+/// branch has the same name isn't this branch's.
+pub fn has_open_pr(slug: &str, branch: &str) -> Result<bool> {
+    let o = procs::run_output("gh", &["pr", "list", "--repo", slug, "--head", branch, "--state", "open", "--json", "isCrossRepository", "--limit", "20"], None, Duration::from_secs(30))?;
+    if !o.ok {
+        return Err(anyhow!("gh {}", o.err.trim()));
+    }
+    open_here(&o.out).ok_or_else(|| anyhow!("gh's answer didn't read: {}", o.out.chars().take(200).collect::<String>()))
+}
+
+/// Whether `gh pr list --json isCrossRepository` listed a PR from the repo itself.
+fn open_here(json: &str) -> Option<bool> {
+    let prs: Vec<Value> = serde_json::from_str(json).ok()?;
+    Some(prs.iter().any(|pr| pr.get("isCrossRepository").and_then(Value::as_bool) == Some(false)))
+}
+
 /// A query for `n` commits of one repo, `c0` to `c<n-1>`, and the PRs each was in.
 fn heads_query(n: usize) -> String {
     let vars: Vec<String> = (0..n).map(|i| format!("$c{i}: GitObjectID!")).collect();
@@ -1120,6 +1138,15 @@ pub fn tally(contexts: &[Value]) -> Checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_branch_has_a_pr_open_only_from_the_repo_itself() {
+        assert_eq!(open_here("[]"), Some(false));
+        assert_eq!(open_here(r#"[{"isCrossRepository":false}]"#), Some(true));
+        // A fork's branch of the same name is another branch.
+        assert_eq!(open_here(r#"[{"isCrossRepository":true}]"#), Some(false));
+        assert_eq!(open_here("not json"), None);
+    }
 
     /// Minimal synthetic author matcher for testing trailer/credit parsing in isolation;
     /// real per-harness `Adapter::matches_author_line` rules are tested in `codealong-engine::github`.

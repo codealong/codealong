@@ -208,12 +208,10 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     // The worktree made for it stays a few days (worktree_sweep.rs), unless config.toml says to
     // remove it as it's done.
     let leaves = cfg.sessions.keep_done_worktrees > 0;
-    let (ends, hangs_up) = match crate::idle::ending_in(&board, &archived_idx, s, stop) {
-        // Its harness's own exit would remove the worktree it made for it at once when clean: it
-        // hangs up instead, leaving the worktree, where that stays a while or helpers you chose to
-        // keep may work in it, though one finished its turn as you chose.
-        Ok(crate::idle::Ending::Exit(pid)) if leaves || !helpers.keep.is_empty() => (crate::idle::Ending::Terminal(pid), true),
-        Ok(ends) => (ends, false),
+    // Where helpers you chose to keep may work in its worktree, though one finished its turn as
+    // you chose, it's left to them.
+    let ends = match crate::idle::ending_in(&board, &archived_idx, s, stop) {
+        Ok(ends) => hang_up_instead(ends, leaves || !helpers.keep.is_empty()),
         Err(busy) => return to_value(api::Done { done: false, message: busy, noted: false }),
     };
     let (exits, stops_turn) = (matches!(ends, crate::idle::Ending::Exit(_)), matches!(ends, crate::idle::Ending::Turn));
@@ -221,9 +219,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     // How it stands now, before anything of it is ended (dismissed.rs): noted once it's archived.
     let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, c.from);
     let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, &who, true, leaving.clone());
-    // Hung up for the worktree to stay a while, it left it, to go later; hung up for helpers you
-    // kept, it leaves it to them.
-    let left_worktree = left_worktree || (hangs_up && leaves && ended.is_some());
+    let left_worktree = left_after(left_worktree, leaves, ended.is_some());
     // Its harness asks first, something Codealong couldn't answer: it stays where you'll see the
     // question, and is archived once it has exited (`end`, `idle::finish_when_ended`). Archived
     // now, a terminal of Codealong's own would close with it (`Handle::archive`), hanging the
@@ -262,10 +258,7 @@ pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: 
     }
     // Only once it's archived: a repo's own teardown can take a minute, and the session would
     // come back to the lists meanwhile. Or it's noted to go in a few days.
-    let worktree = match leaves {
-        true => crate::worktree_sweep::leave_after(engine, &cfg, s, left_worktree),
-        false => own_worktree_after(engine, &cfg, s, left_worktree),
-    };
+    let worktree = worktree_after(engine, &cfg, s, left_worktree);
     if let Some((words, _)) = &worktree {
         message = format!("{message} {words}");
     }
@@ -340,10 +333,15 @@ pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, c
             }
             let Some(account) = harness::account_of(cfg, h) else { continue };
             let unfinished = h.unfinished();
+            // Its worktree stays a while as its session's does: one it shares with its session
+            // most of all, which would go at once with it otherwise.
+            let leaves = cfg.sessions.keep_done_worktrees > 0;
             match crate::idle::ending_in(&board, &archived_idx, h, unfinished) {
                 Ok(ends) => {
+                    let ends = hang_up_instead(ends, leaves);
                     let exits = matches!(ends, crate::idle::Ending::Exit(_));
                     let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, true, None);
+                    let left_worktree = left_after(left_worktree, leaves, ended.is_some());
                     // What didn't go for one whose work was over is left unsaid: it's archived
                     // either way, and its own panel says how it stands. Work that goes on isn't:
                     // an app's thread or a job that didn't stop, and a command you ran for it in
@@ -371,9 +369,10 @@ pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, c
                                 still_listed.push(format!("“{}” is archived in Codealong only. {kept}", h.title));
                             }
                             parents.push(helper.clone());
-                            // Its worktree goes once it's archived, as a session's does; one that
-                            // stays, or didn't all go, is said, as it is for the session.
-                            if let Some((words, true)) = own_worktree_after(engine, cfg, h, left_worktree) {
+                            // Its worktree goes once it's archived, or is noted to go later, as a
+                            // session's is; one that stays, or didn't all go, is said, as it is for
+                            // the session.
+                            if let Some((words, true)) = worktree_after(engine, cfg, h, left_worktree) {
                                 worktrees_kept.push(format!("“{}”: {words}", h.title));
                             }
                         }
@@ -548,20 +547,14 @@ pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<Strin
     // As Mark as done: the worktree made for it stays a few days, which its harness's own exit would
     // remove at once when clean, so it hangs up instead.
     let leaves = cfg.sessions.keep_done_worktrees > 0;
-    let (ends, hangs_up) = match crate::idle::ending_in(&board, &archived_idx, s, false)? {
-        crate::idle::Ending::Exit(pid) if leaves => (crate::idle::Ending::Terminal(pid), true),
-        ends => (ends, false),
-    };
+    let ends = hang_up_instead(crate::idle::ending_in(&board, &archived_idx, s, false)?, leaves);
     let can_end = !matches!(ends, crate::idle::Ending::Nothing(_));
     // Its own agent asked, and a turn that has ended has nothing to stop.
     let who = "its own agent, with the codealong command";
     let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, &From::Command(Some(key.to_string())));
     let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, who, archive, leaving.clone());
-    let left_worktree = left_worktree || (hangs_up && ended.is_some());
-    let worktree = match leaves {
-        true => crate::worktree_sweep::leave_after(engine, &cfg, s, left_worktree),
-        false => own_worktree_after(engine, &cfg, s, left_worktree),
-    };
+    let left_worktree = left_after(left_worktree, leaves, ended.is_some());
+    let worktree = worktree_after(engine, &cfg, s, left_worktree);
     let went_wrong = (can_end && note.is_some()) || worktree.as_ref().is_some_and(|(_, partly)| *partly);
     let mut said: Vec<String> = [ended.map(|e| format!("“{}”: {e}.", s.title)), note, worktree.map(|(words, _)| words)].into_iter().flatten().collect();
     if archive && went_wrong {
@@ -582,6 +575,34 @@ pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<Strin
         }
     }
     Ok(said.join(" "))
+}
+
+/// How Mark as done ends a session when its harness's own exit would remove the worktree it made
+/// for it at once, if clean, and that worktree is to stay (`keeps`: a while, or for helpers you
+/// kept): it hangs up instead, leaving the worktree.
+pub(super) fn hang_up_instead(ends: crate::idle::Ending, keeps: bool) -> crate::idle::Ending {
+    match ends {
+        crate::idle::Ending::Exit(pid) if keeps => crate::idle::Ending::Terminal(pid),
+        ends => ends,
+    }
+}
+
+/// Whether a session Mark as done ended left the worktree made for it to what comes after:
+/// `left` as its ending had it (a background job stopped, say). Where it stays a while
+/// (`leaves`), any ending that went leaves it, a hang-up and a terminal closed on one at work
+/// too, as nothing else would take it then.
+pub(super) fn left_after(left: bool, leaves: bool, ended: bool) -> bool {
+    left || (leaves && ended)
+}
+
+/// What becomes of the worktree made for `s`, which Mark as done ended (`left`, as `left_after`
+/// has it): noted to go in a few days (`[sessions] keep_done_worktrees`), or removed now where
+/// that's 0. What to say of it, and whether that's worth saying.
+fn worktree_after(engine: &Handle, cfg: &config::Config, s: &crate::model::Session, left: bool) -> Option<(String, bool)> {
+    match cfg.sessions.keep_done_worktrees > 0 {
+        true => crate::worktree_sweep::leave_after(engine, cfg, s, left),
+        false => own_worktree_after(engine, cfg, s, left),
+    }
 }
 
 /// Mark as done on a session that holds the worktree its harness made for it, once it has ended

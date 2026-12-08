@@ -229,11 +229,13 @@ as it was, and the toast says how long (Settings › Automation › Remove a don
 Code made has its terminal closed rather than being sent Claude Code's own `/exit`, which would
 remove the worktree at once where it's unchanged. Once its days are up, Codealong removes it as
 Clean up worktree… does (see [Clean up worktrees](#clean-up-worktrees)), looking once an hour, even
-with the app closed: not while its pull request is open or another session listed there isn't
-done, nor where the repo has a `WorktreeRemove` hook that no account trusts, which git alone would
-leave half taken down; and not where something in it would be lost, which it looks at again a day
-later. A session at work there again (a reply, a resume) takes it off that list, and marking a
-session there done puts it back, its days counted again. A removal that fails is a notice.
+with the app closed: not while its pull request is open (GitHub is asked first where Codealong
+shows none for its branch) or another session listed there isn't done, nor where the repo has a
+`WorktreeRemove` hook that no account trusts, which git alone would leave half taken down; and not
+where something in it would be lost, which it looks at again a day later. The worktrees of helpers
+done with it wait the same way. A session at work there again (a reply, a resume) takes it off
+that list, as does another branch checked out in its folder, and marking a session there done puts
+it back, its days counted again. A removal that fails is a notice.
 `codealong --snapshot --sweep` says what it would do with each now.
 
 Set to At once, a session that holds a worktree made for it has its job stopped or terminal closed
