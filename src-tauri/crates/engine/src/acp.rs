@@ -1006,7 +1006,7 @@ pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<
         }
         let mut params = session_params(&ag, cwd, Some(id), None);
         if let Some(message) = through {
-            params["_meta"] = fork_point(message);
+            start_mode::add_meta(&mut params, fork_point(message));
         }
         let r = ag.request("session/fork", params, Some(REQUEST_TIMEOUT))?;
         Ok(r.get("sessionId").and_then(Value::as_str).ok_or_else(|| anyhow!("{}'s agent made no copy.", a.name))?.to_string())
@@ -2079,9 +2079,16 @@ done"#,
         }
         assert!(!claude.caps_stale());
         assert!(agent_of(Some(Harness::Claude), Some(client_capabilities())).caps_stale(), "told by a build that opened sessions without it");
+        // A fork from a message (`fork`) is opened with them too, beside where it forks.
+        let mut fork = session_params(&claude, Path::new("/w"), Some("s1"), None);
+        start_mode::add_meta(&mut fork, fork_point("msg_1"));
+        assert_eq!((fork["_meta"]["claudeCode"]["options"]["perTaskStopAffordance"].clone(), fork["_meta"]["jetbrains"]["air"]["fork"]["messageId"].clone()), (json!(true), json!("msg_1")));
 
         let codex = agent_of(Some(Harness::Codex), Some(client_capabilities()));
         assert!(session_params(&codex, Path::new("/w"), None, None).get("_meta").is_none());
+        let mut fork = session_params(&codex, Path::new("/w"), Some("s1"), None);
+        start_mode::add_meta(&mut fork, fork_point("msg_1"));
+        assert_eq!(fork["_meta"], fork_point("msg_1"));
         assert!(!codex.caps_stale());
         assert_eq!(start_mode::told_for(None), client_capabilities());
     }

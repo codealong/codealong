@@ -110,9 +110,13 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   queueing behind agents nothing waits on (`acp/steer.rs` `steer_into`, send.rs); its CLI withholds
   `idle` until the agents drain, so the steered turn too stays open until they end. Messages that
   waited in Codealong's queue when a hold began go in the same way, the first at once and each
-  next once the records have the last one's prompt (`steer_held_queues`, run on each board by
-  serve.rs); one the adapter refuses (its own commands, such as `/plugin`, during the hold) waits
-  for the turn's end.
+  next once the board shows the last one's reply, by its prompt in the records or by its turn
+  seen open (the records leave out the prompt of a message from Codealong or an agent)
+  (`steer_held_queues`, run on each board by serve.rs); one the adapter refuses (its own commands,
+  such as `/plugin`, during the hold) waits for the turn's end, and one that left the queue
+  without an answer is a notice (`Trouble::HeldQueue`). A held turn that ended on an error sends
+  nothing that waited, as any does: the records say an API error or a usage limit, not a refusal
+  or the token limit, whose turns can also be held (`settleOrDefer` holds every outcome).
 - `session/cancel` always ends in Claude Code's interrupt (`cancelTurns`, `query.interrupt()`),
   which kills the agents and workflows running in the background too unless the query declared
   `perTaskStopAffordance` (the SDK's `Options`, "Stop only aborts the turn"): a Stop during a hold
@@ -121,7 +125,8 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   true` (2026-12-08). claude-agent-acp 0.114.0 passes a client's `_meta.claudeCode.options` to the
   SDK after its own options (`createSession`, `userProvidedOptions`), and declares it itself only
   for the `rfd` subagent form; Codealong opens every Claude Code session with it
-  (`Adapter::acp_session_meta`, `start_mode::with_session_meta`), so a Stop ends only the turn
+  (`Adapter::acp_session_meta`, `start_mode::with_session_meta`, beside a fork's own `_meta`),
+  so a Stop ends only the turn
   (checked 2026-12-08 against 0.114.0 over stdio: a Stop while a turn was held for its background
   agent's `sleep 90` answered `cancelled` and left the agent running; the same without the option
   marked it `stoppedByUser` and wrote a `killed` notification). The

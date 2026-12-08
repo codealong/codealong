@@ -29,9 +29,18 @@ pub(super) fn told_for(harness: Option<Harness>) -> Value {
 /// (`Adapter::acp_session_meta`).
 pub(super) fn with_session_meta(ag: &Agent, mut params: Value) -> Value {
     if let Some(meta) = ag.who.as_ref().and_then(|(h, _)| crate::harness::adapter(*h).acp_session_meta()) {
-        params["_meta"] = meta;
+        add_meta(&mut params, meta);
     }
     params
+}
+
+/// Adds what `more` holds to `params`' `_meta`, keeping what's there under other keys: a fork
+/// from a message (acp.rs `fork_point`) is still opened with its harness's options.
+pub(super) fn add_meta(params: &mut Value, more: Value) {
+    match (params.get_mut("_meta").and_then(Value::as_object_mut), more) {
+        (Some(meta), Value::Object(more)) => meta.extend(more),
+        (_, more) => params["_meta"] = more,
+    }
 }
 
 /// Puts session `id` in the mode its account's settings start a session in, as its agent offers

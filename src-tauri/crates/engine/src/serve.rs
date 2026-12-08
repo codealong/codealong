@@ -1416,8 +1416,9 @@ impl automate::Automation for HeldQueueAutomation {
     fn name(&self) -> &'static str {
         "held-queue"
     }
-    fn on_board(&mut self, _engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
-        crate::acp::steer_held_queues(board);
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
+        let engine = engine.clone();
+        crate::acp::steer_held_queues(board, move |went| engine.went(crate::engine::Trouble::HeldQueue, went));
         Ok(())
     }
 }

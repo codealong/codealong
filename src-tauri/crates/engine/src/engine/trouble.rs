@@ -57,6 +57,10 @@ pub enum Trouble {
     /// Which messages held for sessions that waited on their user were dropped, and why
     /// (outbox.rs).
     HeldMessages,
+    /// Which message that waited for a session's turn, put into it while its agent held it open
+    /// for its background agents, left the queue without its delivery being known
+    /// (`acp::steer_held_queues`).
+    HeldQueue,
     /// Why the last emblem drawn wasn't, until one is.
     Emblems,
     /// Why a worktree Mark as done left to remove later failed to go, or done-worktrees.json
@@ -68,9 +72,9 @@ pub enum Trouble {
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 21] = {
+    const ALL: [Trouble; 22] = {
         use Trouble::*;
-        [Engine, Config, Watch, Repos, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, Emblems, Sweep]
+        [Engine, Config, Watch, Repos, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, HeldQueue, Emblems, Sweep]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -95,6 +99,7 @@ impl Trouble {
             Trouble::Unlocked => ("unlocked", "A session didn't open in your terminal"),
             Trouble::Helpers => ("helpers", "A session wasn't told what its helper did"),
             Trouble::HeldMessages => ("held-messages", "A message held for a session wasn't sent"),
+            Trouble::HeldQueue => ("held-queue", "A message may not have reached its session"),
             Trouble::Emblems => ("emblems", "An emblem wasn't drawn"),
             Trouble::Sweep => ("worktree-sweep", "A worktree wasn't removed"),
         }
@@ -190,6 +195,7 @@ impl Engine {
             trouble(Trouble::Unlocked),
             trouble(Trouble::Helpers),
             trouble(Trouble::HeldMessages),
+            trouble(Trouble::HeldQueue),
             trouble(Trouble::Emblems),
             trouble(Trouble::Sweep),
             said("reviews", "A pull request wasn't reviewed", review.map(|s| &s.text)).map(|n| Notice { review_again: review.and_then(|s| s.again.clone()), ..n }),
@@ -285,7 +291,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "repos", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "emblems", "worktree-sweep"]
+            ["engine", "config", "watch", "repos", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "held-queue", "emblems", "worktree-sweep"]
         );
     }
 
