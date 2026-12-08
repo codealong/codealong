@@ -5,7 +5,27 @@
 
 import { useEffect, useState } from 'react';
 import { onServerWait, serverWait } from '../api';
+import { clearNotice, reportNotice } from '../notices';
+import { BUSY_FRESH_NOTICE, BUSY_NOTICE, busyNotice } from '../serverWait';
 import type { ServerWait } from '../types';
+
+/** Says a server too busy to answer in a notice (`busyNotice`) while `on`, the window showing a
+ *  board and so no loading screen, as of `now`; takes it back once the wait is over. */
+export function useBusyNotice(on: boolean, now: number): void {
+  const wait = useServerWait(on);
+  useEffect(() => {
+    const n = busyNotice(wait, now);
+    for (const key of [BUSY_NOTICE, BUSY_FRESH_NOTICE]) if (key !== n?.key) clearNotice(key);
+    if (n) reportNotice(n);
+  }, [wait, now]);
+  useEffect(
+    () => () => {
+      clearNotice(BUSY_NOTICE);
+      clearNotice(BUSY_FRESH_NOTICE);
+    },
+    [],
+  );
+}
 
 /** How often a wait is read again, for the load it says. */
 const AGAIN_MS = 10_000;

@@ -12,7 +12,7 @@
 // so, and offers Start fresh the same way.
 
 import { clock } from './listening';
-import type { Load, ServerWait } from './types';
+import type { Load, Notice, ServerWait } from './types';
 
 /** How long a switch goes before the screen says how long it has taken: it usually takes seconds. */
 export const SLOW_AFTER_MS = 15_000;
@@ -47,6 +47,22 @@ export function slowBecause(load: Load | null | undefined): string | null {
   if (load.level === 'strained') return 'This machine is strained, which slows it down.';
   if (load.level === 'busy') return 'This machine is busy, which can slow it down.';
   return null;
+}
+
+/** The notices a window that already shows a board gives a server too busy to answer (the app's
+ *  connection to it gone quiet), where no loading screen says so and its board stays, out of
+ *  date: one saying what's going on, and once that has gone on a minute, one with Start fresh
+ *  (notices.ts `noticeAction`), a notice of its own so it's said even where the first was
+ *  dismissed. */
+export const BUSY_NOTICE = 'server-busy';
+export const BUSY_FRESH_NOTICE = 'server-busy-fresh';
+
+/** The notice for `wait` at `now` in a window that shows a board: none but for a busy server. */
+export function busyNotice(wait: ServerWait | null, now: number): Notice | null {
+  if (wait?.kind !== 'busy') return null;
+  const fresh = offersFresh(wait, now);
+  const text = ['It’s running but too busy to answer, so what Codealong shows may be out of date. Your agents and terminals carry on in it.', slowBecause(wait.load), fresh ? freshAsks(wait) : null];
+  return { key: fresh ? BUSY_FRESH_NOTICE : BUSY_NOTICE, title: 'Codealong’s server isn’t answering', text: text.filter(Boolean).join(' ') };
 }
 
 /** What the loading screen says of `wait` at `now`. */

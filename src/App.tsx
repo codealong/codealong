@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import { showContextMenu } from './contextMenu';
 import type { BoardRow, Filter } from './lanes';
-import { openUrl, orderAccounts, refreshUsage, setPinned, setPinnedPrs, setPinnedWorktrees, showQuick, windowLabel, type Reveal } from './api';
+import { openUrl, orderAccounts, refreshUsage, setPinned, setPinnedPrs, setPinnedWorktrees, showQuick, startServerFresh, windowLabel, type Reveal } from './api';
 import * as menus from './menus';
 import { prRefOf } from './prLinks';
 import { seenAhead } from './ahead';
@@ -27,6 +27,7 @@ import { useKeptSessions } from './kept';
 import { shortOf, type DeviceFilter } from './devices';
 import { NEW_PROJECT } from './ui/SettingsDialog';
 import { useMergeDone } from './ui/MergeDone';
+import { useBusyNotice } from './ui/useServerWait';
 import { focusAtEnd } from './ui/focusTrap';
 import { useDoneHelpers } from './ui/DoneHelpers';
 import { Button, cx } from './ui/primitives';
@@ -169,6 +170,9 @@ export function App() {
     [setToast],
   );
   const now = useNow(15_000);
+  // A server too busy to answer, once this window shows a board and so has no loading screen to
+  // say it on (useServerWait.ts).
+  useBusyNotice(boardRead, now);
   // The list's find (useListFind.ts, ui/ListBar.tsx): open from ⌥⌘F or / until the keyboard leaves
   // it, and shown as long as it has words. It's over the list, so a panel taking the whole window
   // (⇧⌘F, `maxed` below) gives the list its place back as it opens.
@@ -1162,7 +1166,9 @@ export function App() {
               notices={notices}
               now={now}
               onDismiss={(n) => setDismissed((d) => [...d, noticeId(n)])}
-              onAction={(a) => ('opens' in a ? openSettings('file') : 'signsIn' in a ? startSignIn(a.signsIn) : tryAgain(a.reviews, { error: setToast, info: setToast, busy: track }))}
+              onAction={(a) =>
+                'opens' in a ? openSettings('file') : 'signsIn' in a ? startSignIn(a.signsIn) : 'startsFresh' in a ? void startServerFresh().catch((e: unknown) => setToast(errorText(e))) : tryAgain(a.reviews, { error: setToast, info: setToast, busy: track })
+              }
             />
           </>
         }

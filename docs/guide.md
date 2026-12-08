@@ -6772,8 +6772,10 @@ doing written to `stalls/handover-<time>.txt` beside the logs (the last ten are 
 machine under a load of hundreds can keep it from answering for a minute and more) is waited on,
 never replaced, since starting another would end it and the sessions it runs: the loading screen
 says Codealong is waiting for it to answer, and after a minute offers Start fresh, which ends it
-and starts a new one, as for a switch that hangs. A command waits 20 seconds for it, then says it's
-busy and reads Codealong's files instead. Where a command can't start the server (an agent's
+and starts a new one, as for a switch that hangs; a window that already shows a board keeps it,
+out of date, and says the same in a notice at the end of its usage bar, offering Start fresh there
+after a minute. A command waits up to two minutes for an answer, as it does for any, then 20
+seconds more, and then says the server is busy and reads Codealong's files instead. Where a command can't start the server (an agent's
 sandbox may not let it), it reads Codealong's files itself, as it did with the app closed: sessions
 show without git status or PRs, and what needs the server says so.
 
