@@ -6,7 +6,6 @@
 
 import { useSyncExternalStore } from 'react';
 import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
-import { heldBack, listedStatus } from './lanes';
 import { plainOf } from './threadFind';
 import type { BotConversation, BotEntry, Session, TranscriptItem } from './types';
 
@@ -116,25 +115,6 @@ export function withTail(shown: BotShown | null, bot: string, tail: BotConversat
 export function withEarlier(shown: BotShown, page: BotConversation): BotShown {
   if (page.start + page.entries.length !== shown.start) return shown;
   return { ...shown, start: page.start, entries: [...page.entries, ...shown.entries] };
-}
-
-/** Whether `s` waits on you for something, as the board lists it: it asks you, wants an approval
- *  or ended in an error, and isn't held back (snoozed, set aside for its side conversation, its
- *  reply being read: lanes.ts `heldBack`, `listedStatus`). */
-export function pillWaits(s: Pick<Session, 'status' | 'snoozedUntil' | 'aside' | 'reading'>): boolean {
-  const status = listedStatus(s);
-  return !heldBack(s) && (status === 'needs' || status === 'error');
-}
-
-/** The sessions a bot's session started (`Lineage.to`: its helpers, and what it started as yours)
- *  that its header shows as pills: those at work, as the board lists them (one set aside is), or
- *  waiting on you, the waiting ones first, the latest started first within each. What's done, or
- *  held back from what waits on you, is in its conversation and the list. */
-export function botPillsOf<K extends { session: Session }>(kin: readonly K[]): K[] {
-  const started = (s: Session) => s.startedAt ?? s.lastPromptAt ?? 0;
-  return kin
-    .filter((k) => !k.session.archived && (listedStatus(k.session) === 'working' || pillWaits(k.session)))
-    .sort((a, b) => Number(pillWaits(b.session)) - Number(pillWaits(a.session)) || started(b.session) - started(a.session));
 }
 
 /** What's suggested you answer a session that waits on you (`Session.suggestions`, from Jev or a

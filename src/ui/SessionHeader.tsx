@@ -13,8 +13,10 @@
 // device that can't be reached, it ends the line of where it stands, as it does on a row.
 //
 // A session that came of another (a fork, or started by its agent) names it in a line over the
-// title, and the latest of what came of it hangs under the title with its status; a quiet
-// "+N more" beside it lists the rest (lineage.ts `cameLines`). What came of it is the sessions
+// title, and what came of it hangs under the title in a tree, as Sessions lists a session's helpers
+// under it: what's at work, waits on you or has a turn to see in sight, waiting first, each with what
+// it waits on you for and, under a resting pointer, a card with what it asks; the rest folded under
+// Show N finished (lineage.ts `cameTree`). What came of it is the sessions
 // it was forked into and the ones its agent started, its helpers among them; its headless runs,
 // together on one line with how many; its side conversations (SideStrip.tsx); and the starts its
 // agent asked for whose sessions aren't here yet, starting, or stuck on what their terminal shows
@@ -46,7 +48,7 @@ import { absolute, ago, agoPhrase, duration, middleTruncate, tildePath } from '.
 import { sessionName, sessionPlace } from '../harness';
 import { archivedShows, raisedBy, seenable, setAside, sideTitle } from '../lanes';
 import { hearingShows } from '../listening';
-import { cameLines, cameLineWords, cameWord, originWord, startingState, startingTitle, type CameLine, type Kin, type Lineage } from '../lineage';
+import { cameLineWords, cameTree, cameWord, kinWaits, originWord, startingState, startingTitle, type CameLine, type Kin, type Lineage } from '../lineage';
 import { CHORDS, chordKeys, type SessionActions } from '../menus';
 import { scopeWords } from '../orchestrators';
 import { BotChip } from './BotFace';
@@ -60,7 +62,7 @@ import { ArtifactChip } from './ArtifactBits';
 import { BackgroundChip, BackgroundList } from './BackgroundBits';
 import { BrowserTabChip, tabOverflowLine, tabTarget } from './BrowserTabBits';
 import { DeviceBadge } from './DeviceBadge';
-import { InsightChips } from './InsightBits';
+import { FlagChip, InsightChips } from './InsightBits';
 import { OtherOwnerChips, PeerTalkChips, TodoOwnerTag } from './PeerTalkBits';
 import { LabelPicker } from './LabelPicker';
 import { ModeLabel } from './ModeLabel';
@@ -73,7 +75,8 @@ import { runFolder } from './RunButton';
 import { AddChip, LabelChip, TodoGlyph } from './TodoBits';
 import { keysIn } from '../platform';
 import { BotStatus } from './BotConversation';
-import { BotPills } from './BotPills';
+import { KinCard } from './KinCard';
+import { useHoverCard } from './HoverCard';
 
 /** The PRs it worked on, and the pages it made, each shown as chips before a "+N": a long session
  *  can have made many of either. */
@@ -222,12 +225,22 @@ function NameField({ title, onDone }: { title: string; onDone: (name: string | n
 function KinRow({ kin, now, parent = false, onShow, onMenu }: { kin: Kin; now: number; parent?: boolean; onShow?: (lane: Lane, session: Session) => void; onMenu?: (lane: Lane, session: Session) => void }) {
   const t = kin.session;
   const phrase = parent ? originWord(kin.how) : cameWord(kin.how);
+  // One under it at work or waiting on you has a card under a resting pointer (KinCard.tsx).
+  const c = useHoverCard();
+  const carded = !parent && (kinWaits(t) || t.status === 'working');
   return (
+    <>
     <button
       type="button"
+      ref={(el) => void (c.anchor.current = el)}
+      onPointerEnter={carded ? c.show : undefined}
+      onPointerLeave={carded ? c.hide : undefined}
       className={parent ? 'ca-sessinsp-kin is-parent' : 'ca-sessinsp-kin'}
       title={`${phrase} ${t.title}, in ${kin.lane.callsign}: ${STATUS_WORD[t.status].toLowerCase()}. Click to show it, right-click for its menu.`}
-      onClick={() => onShow?.(kin.lane, t)}
+      onClick={() => {
+        c.close();
+        onShow?.(kin.lane, t);
+      }}
       onContextMenu={
         onMenu &&
         ((e) => {
@@ -241,8 +254,11 @@ function KinRow({ kin, now, parent = false, onShow, onMenu }: { kin: Kin; now: n
       <SessionGlyph s={t} size={11} />
       <span className="ca-sessinsp-kin-title">{t.title}</span>
       {kin.how !== 'started' && !parent && <Icon name={kin.how === 'fork' ? 'git-fork' : kin.how === 'helper' ? 'subtask' : 'user'} size={11} />}
+      {!parent && kinWaits(t) && <FlagChip session={t} />}
       <span className="ca-sessinsp-kin-age">{t.status === 'working' && t.statusSince ? duration(t.statusSince, now) : ago(t.lastActivity, now)}</span>
     </button>
+    {c.open && c.anchor.current && <KinCard card={c} session={t} now={now} />}
+    </>
   );
 }
 
@@ -466,7 +482,8 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const [details, setDetails] = useState(false);
   const [allPrs, setAllPrs] = useState(false);
   const [allTodos, setAllTodos] = useState(false);
-  const [allKin, setAllKin] = useState(false);
+  // Whether its tree shows what's finished too.
+  const [finished, setFinished] = useState(false);
   const [allArtifacts, setAllArtifacts] = useState(false);
   const [allTabs, setAllTabs] = useState(false);
   const [allTasks, setAllTasks] = useState(false);
@@ -481,8 +498,8 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   // started, so the list holds still as they work.
   // A bot's session now shows what it started that's at work or waits on you as pills under its
   // status (BotPills.tsx), in place of their lines.
-  const botHead = !!bot && !!s.bot?.current;
-  const came = useMemo(() => cameLines(botHead && lineage ? { ...lineage, to: [] } : lineage), [lineage, botHead]);
+  const tree = useMemo(() => cameTree(lineage), [lineage]);
+  const came = finished ? [...tree.shown, ...tree.folded] : tree.shown;
   const listed = useMemo(() => panelTodos(todos ?? []), [todos]);
   // The todo it's on: one in progress, else one still to do. Done and archived ones wait behind
   // "+N", or a count that says what they are.
@@ -591,11 +608,10 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
         </div>
       </div>
       {bot?.status && s.bot?.current && <BotStatus status={bot.status} now={now} />}
-      {botHead && lineage && <BotPills kin={lineage.to} now={now} onShow={onShowSession} onMenu={onSessionMenu} />}
-      {came.length > 0 && (
+      {came.length + tree.folded.length > 0 && (
         <div className="ca-sessinsp-kids" role="list" aria-label="What came of this session">
-          {(allKin ? came : came.slice(0, 1)).map((line, i) => (
-            <div key={cameKey(line)} className="ca-sessinsp-kid" role="listitem">
+          {came.map((line, i) => (
+            <div key={cameKey(line)} className={cx('ca-sessinsp-kid', (i < came.length - 1 || tree.folded.length > 0) && 'goes-on')} role="listitem">
               {line.kind === 'kin' ? (
                 <KinRow kin={line.kin} now={now} onShow={onShowSession} onMenu={onSessionMenu} />
               ) : line.kind === 'runs' ? (
@@ -605,19 +621,15 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
               ) : (
                 <SideKinRow sessionKey={s.key} side={line.side} now={now} />
               )}
-              {i === 0 && came.length > 1 && (
-                <button
-                  type="button"
-                  className="ca-sessinsp-kids-more"
-                  aria-expanded={allKin}
-                  title={allKin ? 'Show only the latest' : came.slice(1).map(cameLineWords).join('\n')}
-                  onClick={() => setAllKin(!allKin)}
-                >
-                  {allKin ? 'fewer' : `+${came.length - 1} more`}
-                </button>
-              )}
             </div>
           ))}
+          {tree.folded.length > 0 && (
+            <button type="button" className="ca-sessinsp-kids-more" aria-expanded={finished} title={finished ? 'Hide what’s finished' : tree.folded.map(cameLineWords).join('\n')} onClick={() => setFinished(!finished)}>
+              <span className="ca-sessinsp-elbow" aria-hidden="true" />
+              <Icon name={finished ? 'chevron-up' : 'chevron-down'} size={11} />
+              {finished ? 'Hide finished' : `Show ${tree.folded.length} finished`}
+            </button>
+          )}
         </div>
       )}
       <div className="ca-sessinsp-meta">

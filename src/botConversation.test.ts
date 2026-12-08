@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aboutText, answersYou, backToConversation, botPillsOf, botRows, pillWaits, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
+import { aboutText, answersYou, backToConversation, botRows, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
 import type { BotEntry, Session } from './types';
 
 const entry = (kind: BotEntry['kind'], at: number, more: Partial<BotEntry> = {}): BotEntry => ({ kind, at, ...more });
@@ -113,19 +113,6 @@ describe('a bot’s conversation', () => {
     showBotSessionFind('claude:c:found', { words: 'rate limit', n: 6 });
     expect(botViewOf('claude:c:found').session).toBe(true);
     showBotConversation('claude:c:found');
-  });
-
-  it('shows as pills what a bot’s session started that’s at work or waits on you, the waiting ones first', () => {
-    const kin = (key: string, status: Session['status'], started: number, more: Partial<Session> = {}) => ({ session: { key, status, startedAt: started, lastPromptAt: started, archived: false, snoozedUntil: null, ...more } as Session });
-    const pills = botPillsOf([kin('a', 'working', 1), kin('b', 'needs', 2), kin('c', 'idle', 3), kin('d', 'working', 4), kin('e', 'error', 5), kin('f', 'unread', 6), kin('g', 'needs', 7, { archived: true })]);
-    expect(pills.map((k) => k.session.key)).toEqual(['e', 'b', 'd', 'a']);
-    // Held back from what waits on you, as the board has it: a snoozed question isn't a pill, and
-    // one set aside for its side conversation is listed with what's at work, unmarked.
-    const snoozed = kin('s', 'needs', 8, { snoozedUntil: 9_999 });
-    const aside = kin('x', 'needs', 9, { aside: 1 });
-    expect(pillWaits(snoozed.session)).toBe(false);
-    expect(pillWaits(aside.session)).toBe(false);
-    expect(botPillsOf([kin('a', 'working', 1), kin('b', 'needs', 2), snoozed, aside]).map((k) => k.session.key)).toEqual(['b', 'x', 'a']);
   });
 
   it('says what’s suggested you answer: the pick for the question it shows, with why, or its likeliest reply, and who suggested it', () => {

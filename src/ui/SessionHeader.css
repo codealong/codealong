@@ -299,6 +299,7 @@
 }
 /* The line from the title's glyph down and across to a session that came of it. */
 .ca-sessinsp-elbow {
+  position: relative;
   flex: none;
   width: 8px;
   height: 8px;
@@ -306,6 +307,16 @@
   border-left: 1.5px solid var(--line-strong);
   border-bottom: 1.5px solid var(--line-strong);
   border-bottom-left-radius: 4px;
+}
+/* One with another under it: its thread goes on down to the next one's (├ rather than └), across
+   the row's height and the gap between rows. */
+.ca-sessinsp-kid.goes-on .ca-sessinsp-elbow::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -1.5px;
+  height: 21px;
+  border-left: 1.5px solid var(--line-strong);
 }
 /* One that came of it and, beside the latest, the way to the rest: quiet until it's wanted. The
    pages it made have the same way to theirs, beside the latest one's chip among the links. */
@@ -318,11 +329,16 @@
 .ca-sessinsp-kid > .ca-sessinsp-kin {
   flex: 0 1 auto;
 }
+/* Under the tree, the way to what's finished: the last line of the tree, its elbow with it. */
 .ca-sessinsp-kids-more {
   appearance: none;
-  flex: none;
-  height: 18px;
-  padding: 0 5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  height: 20px;
+  margin: 0 -4px;
+  padding: 0 4px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;

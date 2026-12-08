@@ -1,0 +1,59 @@
+/* The card a resting pointer opens on a session in a header's tree of what came of it (KinCard.tsx):
+   what it asks you, in its own words, what Jev would answer, and what a click does. */
+.ca-kincard-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: var(--type-meta);
+}
+.ca-kincard-head > b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-meta-strong);
+}
+.ca-kincard-ask {
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-caption);
+}
+.ca-kincard-ask.is-asked {
+  color: var(--ink);
+  font: var(--type-body);
+}
+.ca-kincard-jev {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--line);
+}
+.ca-kincard-jev-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--suggest);
+  font: var(--type-meta);
+}
+.ca-kincard-jev-pick {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--suggest-tint);
+  color: var(--ink);
+  font: var(--type-meta);
+}
+.ca-kincard-jev-why {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-caption);
+}
+.ca-kincard-hint {
+  margin: 0;
+  color: var(--ink-3);
+  font: var(--type-meta);
+}

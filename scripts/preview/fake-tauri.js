@@ -668,6 +668,8 @@ function withBots(out, opts) {
   var kids = [
     { at: byKey('claude:claude:search-filters') || others[0], title: 'Rotate the staging API keys', status: 'working', ago: 2, origin: 'claude:claude:sec-13' },
     { at: byKey('codex:codex:api-pagination') || others[1], title: 'Check branch protection on every repo', status: 'working', ago: 4 },
+    // One that's finished, which its header's tree folds under Show 1 finished.
+    { at: byKey('claude:claude:tidy-imports') || others[4], title: 'Triage the weekly dependency scan', status: 'idle', ago: 40 },
   ];
   // With `asks`, a helper of its that asks you something.
   if (opts.asks) kids.push({ at: byKey('claude:claude:webhook-retries') || others[3], title: 'Ask which advisories to waive', status: 'needs', ago: 7, asks: true });

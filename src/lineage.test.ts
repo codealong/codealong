@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { arrowhead, cameLines, cameLineWords, cameOf, cameWord, connector, lineageOf, movedTargets, originWord, pathOf, pointAt, polyline, screenHeadline, sortStarting, startingState } from './lineage';
+import type { Session } from './types';
+import { arrowhead, cameLines, cameLineWords, cameOf, cameTree, kinWaits, cameWord, connector, lineageOf, movedTargets, originWord, pathOf, pointAt, polyline, screenHeadline, sortStarting, startingState } from './lineage';
 import * as fx from './testing/fixtures';
 
 const card = (x: number, y: number) => ({ x, y, w: 200, h: 50 });
@@ -117,6 +118,31 @@ describe('lineageOf', () => {
     expect(lineageOf(forkedHelper.session, homes).from?.session.key).toBe('claude:claude2:boss-moved');
     expect(originWord(lineageOf(forkedHelper.session, homes).from!.how)).toBe('Helper of');
     expect(lineageOf(movedBoss.session, homes).to.map((k) => `${cameWord(k.how)} ${k.session.key}`)).toEqual(['Its helper codex:codex:rev2', 'Its helper codex:codex:rev3']);
+  });
+});
+
+describe('cameTree', () => {
+  it('keeps in sight what’s at work, waits on you or has a turn to see, waiting first, and folds what’s finished', () => {
+    const lane = fx.lane();
+    const at = (n: number) => fx.NOW - n * 60_000;
+    const kin = (key: string, status: Session['status'], mins: number, more: Partial<Session> = {}) => ({ lane, how: 'helper' as const, session: fx.session({ key, title: key, status, startedAt: at(mins), lastPromptAt: at(mins), ...more }) });
+    const to = [kin('working', 'working', 1), kin('asks', 'needs', 5), kin('idle', 'idle', 2), kin('unread', 'unread', 3), kin('failed', 'error', 9), kin('stopped', 'stopped', 4), kin('put-away', 'needs', 6, { archived: true })];
+    const side = (id: string, running: boolean, more: { open?: boolean; answeredAt?: number } = {}) => ({ id, question: `why ${id}?`, asked: 1, running, open: false, startedAt: at(7), lastAt: at(7), ...more });
+    const run = (key: string, status: Session['status']) => ({ lane, how: 'started' as const, session: fx.session({ key, status, startedAt: at(8), headless: true }) });
+    const tree = cameTree({ to, runs: [run('r1', 'idle')], sides: [side('answering', true), side('answered', false), side('unread-answer', false, { answeredAt: at(6) }), side('open', false, { open: true })], starting: [] });
+    const keys = (lines: ReturnType<typeof cameTree>['shown']) => lines.map((l) => (l.kind === 'kin' ? l.kin.session.key : l.kind === 'side' ? l.side.id : l.kind));
+    expect(keys(tree.shown)).toEqual(['asks', 'failed', 'working', 'unread', 'answering', 'unread-answer', 'open']);
+    expect(keys(tree.folded).sort()).toEqual(['answered', 'idle', 'put-away', 'runs', 'stopped']);
+    // Runs come into sight while one waits on you.
+    expect(keys(cameTree({ to: [], runs: [run('r1', 'idle'), run('r2', 'needs')], sides: [], starting: [] }).shown)).toEqual(['runs']);
+  });
+
+  it('says one waits on you only when the board lists it so: not snoozed, nor set aside for its side conversation', () => {
+    expect(kinWaits({ status: 'needs', snoozedUntil: null })).toBe(true);
+    expect(kinWaits({ status: 'error', snoozedUntil: null })).toBe(true);
+    expect(kinWaits({ status: 'needs', snoozedUntil: 9_999 })).toBe(false);
+    expect(kinWaits({ status: 'needs', snoozedUntil: null, aside: 1 } as Parameters<typeof kinWaits>[0])).toBe(false);
+    expect(kinWaits({ status: 'working', snoozedUntil: null })).toBe(false);
   });
 });
 
