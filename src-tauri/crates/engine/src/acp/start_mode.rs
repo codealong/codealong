@@ -1,13 +1,38 @@
-//! The mode a session Codealong runs is put in as it starts and as it's picked up again, where
-//! its agent starts every session in a default of its own whatever the account's settings start
-//! its terminal UI in (`Adapter::acp_start_mode`: Antigravity's `agentMode`, which `agy acp`'s
+//! What a session Codealong runs is opened with and put in, by its harness, as it starts and as
+//! it's picked up again: the options its adapter takes from the client in `_meta`
+//! (`Adapter::acp_session_meta`: Claude Code's `perTaskStopAffordance`), and the mode, where its
+//! agent starts every session in a default of its own whatever the account's settings start its
+//! terminal UI in (`Adapter::acp_start_mode`: Antigravity's `agentMode`, which `agy acp`'s
 //! `session/new` passes over and `session/resume` puts back to `default`).
 
 use anyhow::Result;
 use serde_json::Value;
 
 use super::options::{set_config_for, ConfigApply, SwitchGate, SwitchSlotKind};
-use super::{current_option, offered_option, Agent};
+use super::{client_capabilities, current_option, offered_option, Agent};
+use crate::model::Harness;
+
+/// What Codealong tells an adapter of `harness`, which it goes by for as long as it runs
+/// (`Agent::told`): its `initialize`'s `clientCapabilities`, with the `_meta` every session it
+/// opens carries (`with_session_meta`) where its harness gives one, so an adapter started by a
+/// build that opened sessions otherwise is restarted once it's idle and its sessions are opened
+/// again as this build opens them.
+pub(super) fn told_for(harness: Option<Harness>) -> Value {
+    let caps = client_capabilities();
+    match harness.and_then(|h| crate::harness::adapter(h).acp_session_meta()) {
+        Some(sessions) => serde_json::json!({ "clientCapabilities": caps, "sessions": sessions }),
+        None => caps,
+    }
+}
+
+/// `params` for a session `ag` opens, with the `_meta` its harness opens every session with
+/// (`Adapter::acp_session_meta`).
+pub(super) fn with_session_meta(ag: &Agent, mut params: Value) -> Value {
+    if let Some(meta) = ag.who.as_ref().and_then(|(h, _)| crate::harness::adapter(*h).acp_session_meta()) {
+        params["_meta"] = meta;
+    }
+    params
+}
 
 /// Puts session `id` in the mode its account's settings start a session in, as its agent offers
 /// it and when it isn't in it already, gated and sequenced at the adapter writer lock by `gate`.

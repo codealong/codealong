@@ -76,7 +76,7 @@ pub(crate) use release::{with_held_running_for_test, with_unloaded_hosted_for_te
 use remember::{load_remembered_in, note_turn_in, remembered_path};
 use remember::{hosted_file_of, load_remembered, lock_turn_sync, note_cwd, note_queue, note_queue_locked, note_turn, remember, remember_for, remember_in, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
-pub use steer::{can_steer, steer, steer_aside_if, steer_into, steer_queued};
+pub use steer::{can_steer, steer, steer_aside_if, steer_held_queues, steer_into, steer_queued};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -610,7 +610,7 @@ fn connect_as(account: &str, who: Option<(Harness, PathBuf)>, packages: Option<S
         rpc::Heard::Line(msg) => hear(&of, link, msg),
         rpc::Heard::Closed(_) => stopped(&of, link),
     })?;
-    Ok(Arc::new(Agent { account: account.to_string(), who, packages, told: Some(client_capabilities()), client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) }))
+    Ok(Arc::new(Agent { told: Some(start_mode::told_for(who.as_ref().map(|(h, _)| *h))), account: account.to_string(), who, packages, client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) }))
 }
 
 /// The login shell's PATH, and where OpenCode's installer puts it, which only an interactive
@@ -750,7 +750,7 @@ fn session_params(ag: &Agent, cwd: &Path, id: Option<&str>, tools: Option<&crate
     if ag.can("additionalDirectories") {
         params["additionalDirectories"] = json!([crate::attachments::images_dir(), crate::attachments::files_dir()]);
     }
-    params
+    start_mode::with_session_meta(ag, params)
 }
 
 /// The content blocks `session/prompt` sends for `text`: kept images on disk go as ACP `image`
@@ -2059,6 +2059,31 @@ done"#,
         assert!(server["command"].as_str().is_some_and(|c| !c.is_empty()));
         assert_eq!(params["mcpServers"].as_array().map(Vec::len), Some(1));
         assert_eq!(session_params(&ag, Path::new("/w"), Some("s1"), None)["mcpServers"], json!([]));
+    }
+
+    /// Every Claude Code session Codealong runs is opened so a Stop ends only its turn, leaving
+    /// the agents it started in the background running (2026-12-08: a Stop while its turn was
+    /// held for one ended it); another harness's sessions are opened as before. An adapter an
+    /// earlier build told otherwise is stale, to be restarted once it's idle.
+    #[test]
+    fn a_claude_session_is_opened_so_a_stop_spares_its_background_agents() {
+        let agent_of = |who: Option<Harness>, told: Option<Value>| {
+            let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
+            cmd.args(["-c", "cat >/dev/null"]);
+            let client = rpc::Client::spawn(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+            Agent { account: "a".into(), who: who.map(|h| (h, PathBuf::from("/h"))), packages: None, told, client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) }
+        };
+        let claude = agent_of(Some(Harness::Claude), Some(start_mode::told_for(Some(Harness::Claude))));
+        for params in [session_params(&claude, Path::new("/w"), None, None), session_params(&claude, Path::new("/w"), Some("s1"), None)] {
+            assert_eq!(params["_meta"], json!({ "claudeCode": { "options": { "perTaskStopAffordance": true } } }));
+        }
+        assert!(!claude.caps_stale());
+        assert!(agent_of(Some(Harness::Claude), Some(client_capabilities())).caps_stale(), "told by a build that opened sessions without it");
+
+        let codex = agent_of(Some(Harness::Codex), Some(client_capabilities()));
+        assert!(session_params(&codex, Path::new("/w"), None, None).get("_meta").is_none());
+        assert!(!codex.caps_stale());
+        assert_eq!(start_mode::told_for(None), client_capabilities());
     }
 
     impl std::fmt::Debug for AgentLease {

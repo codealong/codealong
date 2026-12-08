@@ -923,6 +923,13 @@ pub trait Adapter: Sync {
         Err(format!("{} has no Agent Client Protocol adapter.", self.harness().word()))
     }
 
+    /// What every session Codealong runs is opened with in `_meta` (`session/new`,
+    /// `session/resume`, `session/load`, `session/fork`; acp.rs `session_params`), for options its
+    /// ACP adapter takes from the client there. None for none.
+    fn acp_session_meta(&self) -> Option<serde_json::Value> {
+        None
+    }
+
     /// Whether Codealong answers a hosted session's `session/request_permission` itself rather
     /// than holding it for you (acp.rs `on_permission`), where its ACP server asks for what its
     /// own terminal UI auto-approves under the account's settings in `home` and current ACP

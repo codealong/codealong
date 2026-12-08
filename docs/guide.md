@@ -1155,8 +1155,9 @@ or Antigravity session it runs, each has Send now (the bolt) too, which puts jus
 running turn and leaves the rest waiting; a Codex or OpenCode session's wait for the turn to end.
 A Claude Code session whose turn has ended, leaving agents it started running in the background,
 takes what you send at once, as it would in a terminal, though its agent keeps that turn open until
-they end; only when messages already wait does a new one go after them (Send now still sends any
-of them). A Stop then ends those background agents too. When the turn is stopped, or ends on an error (a refusal, the token limit), nothing that waited is
+they end, and messages that waited for that turn go in the same way, one at a time, each after the
+reply to the last. A Stop ends only the session's turn: agents it started in the background go on
+(to stop one, ask the session, or close it). When the turn is stopped, or ends on an error (a refusal, the token limit), nothing that waited is
 sent: your messages go back into the session's box, after what's written there, the next time it
 shows, and Codealong's and other agents' are dropped. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
 thread, after the turn that's running, whoever queued it: from Codealong, from the Codex app's own
