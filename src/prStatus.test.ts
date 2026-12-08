@@ -196,6 +196,13 @@ describe('nudgeWords', () => {
     expect(nudgeWords(item({}), true, { ...made, runs: false })).toBe('On for this PR. “marketing email broadcast”, its primary session, isn’t running here, so nobody is told until it is.');
     expect(nudgeWords(item({}), true, null)).toBe('On for this PR. No session of it is known here, so nobody is told.');
   });
+  it('says a primary session marked done this week is taken out of the archive to be told, unnamed', () => {
+    const done = { title: '', runs: false, stopped: 'resumes' as const, done: true };
+    expect(nudgeWords(item({}), true, done, 'feedback-and-checks')).toBe(
+      'On for this PR. Its primary session, which you marked done this week, is taken out of the archive and resumed out of sight to be told when someone else asks for changes or comments and when its checks fail or its branch conflicts with its base, never for an approval or a merge.',
+    );
+    expect(nudgeWords(item({}), false, done)).toMatch(/^Off for this PR\. Turned on, its primary session is told of/);
+  });
   it('says what turning it on would do, an approval it has already first', () => {
     expect(nudgeWords(item({ state: 'approved' }), false, made)).toBe('Off for this PR. It’s approved already: turning this on tells “marketing email broadcast” that now, then of what happens on it next.');
     expect(nudgeWords(item({}), false, null)).toBe('Off for this PR. Turned on, its primary session is told of reviews, comments, an approval, a merge, failing checks and conflicts.');

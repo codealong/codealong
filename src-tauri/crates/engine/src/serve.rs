@@ -1276,7 +1276,7 @@ impl automate::Automation for NudgesAutomation {
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         let (due, wake) = {
             let mut n = lock_automation(&self.0, self.name())?;
-            (n.due(board, board.generated_at), n.wake())
+            (n.due_with(board, &engine.archived(), board.generated_at), n.wake())
         };
         if !due.is_empty() {
             let (engine, nudger) = (engine.clone(), self.0.clone());
@@ -1285,8 +1285,8 @@ impl automate::Automation for NudgesAutomation {
         if let Some(at) = wake {
             let (engine, nudger) = (engine.clone(), self.0.clone());
             automate::spawn_wake_loop("codealong-nudges-wake", at, move |at| {
-                let board = engine.board();
-                let (due, next) = lock_wake(&nudger, "nudges", &engine)?.woke(at, &board, util::now_ms());
+                let (board, archived) = engine.snapshot();
+                let (due, next) = lock_wake(&nudger, "nudges", &engine)?.woke_with(at, &board, &archived, util::now_ms());
                 if !due.is_empty() {
                     let (engine, nudger) = (engine.clone(), nudger.clone());
                     automate::spawn_worker("codealong-nudges", move || nudges::send_now(&engine, &nudger, due));

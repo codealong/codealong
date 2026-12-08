@@ -318,6 +318,15 @@ interface CardProps {
 
 /** A switch for what the board says of a PR, set by its key: shown as just set until the board says
  *  so too, and as the board says again when setting it failed, which `failed` is told. */
+/** Who a PR's nudge tells, as its card says it (prStatus.ts `nudgeWords`): its primary session as
+ *  the window lists it; else, where the engine resumes one the window doesn't list, the one you
+ *  marked done this week (board/prs.rs `done_primaries`), which is in the archive. */
+function nudgedOf(pr: PrItem, primary: { lane: Lane; session: Session } | undefined) {
+  const stopped = host.nudges.prStopped?.[pr.key];
+  if (primary) return { title: primary.session.title, runs: primary.session.live && !primary.lane.device, stopped, blocked: !!primary.session.flagged && (host.nudges.sessions?.block_flagged_sessions ?? true) };
+  return pr.primary && stopped === 'resumes' ? { title: '', runs: false, stopped, done: true } : null;
+}
+
 function useBoardSwitch(said: boolean, send: (key: string, on: boolean) => Promise<void>, failed: (error: string | null) => void): [boolean, (key: string, on: boolean) => void, () => void] {
   const [wanted, setWanted] = useState<boolean | null>(null);
   useEffect(() => {
@@ -476,7 +485,7 @@ function PrCard({ card, prRef: ref, url, onBrowse, clickShows }: CardProps) {
             <span className={cx('ca-switch', nudges && 'is-on')} aria-hidden="true" />
           </button>
           <p className="ca-hovercard-meta">
-            {nudgeWords(listed, nudges, primary ? { title: primary.session.title, runs: primary.session.live && !primary.lane.device, stopped: host.nudges.prStopped?.[listed.key], blocked: !!primary.session.flagged && (host.nudges.sessions?.block_flagged_sessions ?? true) } : null, nudgeAbout, watches)}
+            {nudgeWords(listed, nudges, nudgedOf(listed, primary), nudgeAbout, watches)}
           </p>
           {nudges && listed.primary && (
             <label className="ca-check ca-prhover-watch">

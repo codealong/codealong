@@ -317,7 +317,8 @@ export function archivedShows(s: Pick<Session, 'status'> & Partial<Pick<Session,
 /** Whether an archived session was done this week: its last activity since where the Last 7 days
  *  heading starts (days.ts `weekStart`). Its row in Archived has a check for its box
  *  (ui/primitives `SessionGlyph`), and a search finds it with Archived shut (boardLists.ts
- *  `archivedListed`). */
+ *  `archivedListed`). The engine has it too (board/prs.rs `recently_done`): news on a PR that
+ *  asks for work brings such a session back (`done_primaries`). */
 export function doneThisWeek(s: Pick<Session, 'lastActivity'> & Partial<Pick<Session, 'archived'>>, now: number): boolean {
   return !!s.archived && s.lastActivity >= weekStart(now);
 }
