@@ -218,7 +218,8 @@ stays, as its adapter can't close one session alone); a message to it, or taking
 archive, starts it again. Mark as done (⇧⌘E, or Done on the strip) is for a session you're finished
 with: it closes the session's terminal, ends its background job or closes its agent where Codealong
 runs it, as Close does, and marks it seen and archives it, so it leaves every list but
-Archived, where it has a check for its box for a week (Recently done), and a search finds it
+Archived, where it has a check for its box while its last activity is from this week (Recently
+done: a session you mark done long after its last turn goes in with the box), and a search finds it
 without opening Archived. It stays listed on the PRs it worked on (see *PRs*), and wherever an archived session
 shows, its status glyph is an archive box, unless it's still at work, waiting on you or failed. It closes nothing that would take more than the session with it: a terminal that shows
 other sessions too stays open, and a session in the Claude or Codex app is only archived, since the
