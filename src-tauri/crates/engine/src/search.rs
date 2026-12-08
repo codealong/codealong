@@ -26,8 +26,8 @@ use crate::util::{now_ms, DAY_MS};
 const MAX_TEXT: usize = 32 * 1024;
 /// How long a list of files stands before a search lists them again.
 const RELIST_EVERY: Duration = Duration::from_secs(20);
-/// How many bytes before where a file was read to are kept to tell it's still the same file.
-const MARK: u64 = 64;
+/// How many bytes before where a file was read to tell it's still the same file (`mark_at`).
+const MARK: u64 = 1024;
 /// How old the saved index may get while the index changes (`Store::save_if_due`). It's saved
 /// as the server ends or becomes a new build too, but not when it's ended without a word (a
 /// crash, launchd's SIGTERM at logout): the next server then reads again what was written in
@@ -93,16 +93,25 @@ impl FileText {
 struct FileState {
     harness: Harness,
     offset: u64,
-    /// Which file was read (`os::files::id`), and its last `MARK` bytes before `offset`: a file at
-    /// the path that isn't that one, or whose bytes there changed, is read again from the start.
+    /// Which file was read (`os::files::id`), when it had last been written then (`written`), and
+    /// its bytes before `offset` (`mark_at`): a file at the path that isn't that one, one written
+    /// since without growing (a secret scrubbed from it, say), or one whose bytes there changed is
+    /// read again from the start (`catch_up`).
     id: Option<(u64, u64)>,
-    mark: Vec<u8>,
+    modified: Option<i64>,
+    mark: [u8; 32],
     text: Arc<FileText>,
 }
 
 impl FileState {
     fn new(key: String, harness: Harness) -> Self {
-        FileState { harness, offset: 0, id: None, mark: Vec::new(), text: Arc::new(FileText::new(key)) }
+        FileState { harness, offset: 0, id: None, modified: None, mark: [0; 32], text: Arc::new(FileText::new(key)) }
+    }
+
+    /// Whether the file, as `meta` has it now, may hold more or other than what was read: longer
+    /// or shorter, or written since without either.
+    fn behind(&self, meta: &std::fs::Metadata) -> bool {
+        meta.len() != self.offset || self.modified.is_some_and(|m| written(meta) != Some(m))
     }
 }
 
@@ -261,8 +270,9 @@ impl Store {
         let (files, held) = {
             let ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
             if ix.scope.days == 0 && ix.listed_at.is_some() {
-                // Search is off: nothing that was said is kept.
+                // Search is off: nothing that was said is kept, a save cut short neither.
                 let _ = std::fs::remove_file(at);
+                saved::clear_leftovers(at);
                 *saves = Saves::default();
                 return None;
             }
@@ -579,7 +589,7 @@ impl Index {
 
     /// The files read so far, for saving: the ones `catch_up` can tell again.
     fn kept(&self) -> Vec<saved::Keep> {
-        let kept = |(path, f): (&PathBuf, &FileState)| Some(saved::Keep { path: path.clone(), id: f.id?, offset: f.offset, mark: f.mark.clone(), text: Arc::clone(&f.text) });
+        let kept = |(path, f): (&PathBuf, &FileState)| Some(saved::Keep { path: path.clone(), id: f.id?, modified: f.modified, offset: f.offset, mark: f.mark, text: Arc::clone(&f.text) });
         self.files.iter().filter(|(_, f)| f.offset > 0).filter_map(kept).collect()
     }
 
@@ -635,7 +645,7 @@ impl Index {
         self.relist(false);
         let known: Vec<PathBuf> = self.listed.iter().map(|(p, _, _)| p.clone()).filter(|p| self.files.contains_key(p)).collect();
         for p in known {
-            let changed = self.files.get(&p).is_some_and(|f| std::fs::metadata(&p).is_ok_and(|m| m.len() != f.offset));
+            let changed = self.files.get(&p).is_some_and(|f| std::fs::metadata(&p).is_ok_and(|m| f.behind(&m)));
             if changed {
                 if let Some(f) = self.files.get_mut(&p) {
                     catch_up(&p, f);
@@ -887,10 +897,12 @@ fn catch_up_capped(path: &Path, f: &mut FileState, cap: usize) -> u64 {
     let Ok(file) = std::fs::File::open(path) else { return 0 };
     let Ok(meta) = file.metadata() else { return 0 };
     let id = crate::os::files::id(&file);
-    // Another file at the path (one written anew and moved there), or this one written over:
-    // what was read of it isn't what's there now.
+    // Another file at the path (one written anew and moved there), this one written over without
+    // growing, or written over before where the read stopped: what was read of it isn't what's
+    // there now.
     let other = matches!((f.id, id), (Some(was), Some(is)) if was != is);
-    if f.offset > 0 && (other || mark_at(&file, f.offset).as_deref() != Some(f.mark.as_slice())) {
+    let rewritten = meta.len() == f.offset && f.modified.is_some_and(|m| written(&meta) != Some(m));
+    if f.offset > 0 && (other || rewritten || mark_at(&file, f.offset) != Some(f.mark)) {
         *f = FileState::new(f.text.key.clone(), f.harness);
     }
     let Ok(probe) = file.try_clone() else { return 0 };
@@ -899,18 +911,29 @@ fn catch_up_capped(path: &Path, f: &mut FileState, cap: usize) -> u64 {
     if f.offset != before || f.id != id {
         f.id = id;
         f.mark = mark_at(&probe, f.offset).unwrap_or_default();
+        // After the read: what was written while it read is at or before `offset`, or makes the
+        // file longer than it.
+        f.modified = probe.metadata().ok().and_then(|m| written(&m));
     }
     read
 }
 
-/// A file's last `MARK` bytes before `offset` (fewer near its start), or none if it's shorter.
-fn mark_at(mut file: &std::fs::File, offset: u64) -> Option<Vec<u8>> {
+/// When a file was last written, in nanoseconds.
+fn written(meta: &std::fs::Metadata) -> Option<i64> {
+    Some(meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i64)
+}
+
+/// A digest of a file's last `MARK` bytes before `offset` (fewer near its start), or none if it's
+/// shorter. A digest, not the bytes, which are often a tool's output: the saved index keeps that
+/// out as the index does.
+fn mark_at(mut file: &std::fs::File, offset: u64) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
     use std::io::{Read, Seek, SeekFrom};
     let n = offset.min(MARK);
     file.seek(SeekFrom::Start(offset - n)).ok()?;
     let mut mark = vec![0; n as usize];
     file.read_exact(&mut mark).ok()?;
-    Some(mark)
+    Some(Sha256::digest(&mark).into())
 }
 
 fn catch_up_with(
@@ -1495,7 +1518,9 @@ mod tests {
         let dir = home.join("projects/p");
         std::fs::create_dir_all(&dir).unwrap();
         let a = transcript(&[(true, "light the harbor lantern"), (false, "The lantern is lit.")]);
-        let b = transcript(&[(true, "find the quartz compass")]);
+        // b ends on what a tool printed, which the index leaves out, and so does what's saved.
+        let tool = r#"{"type":"user","timestamp":"2026-12-01T10:00:06Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"token=hushhush-4471"}]}}"#;
+        let b = transcript(&[(true, "find the quartz compass")]) + tool + "\n";
         std::fs::write(dir.join("a.jsonl"), &a).unwrap();
         std::fs::write(dir.join("b.jsonl"), &b).unwrap();
 
@@ -1503,6 +1528,7 @@ mod tests {
         assert_eq!(first.warm_with(|| {}), (a.len() + b.len()) as u64);
         assert!(matches!(first.save_when(|_| true), Some(Ok((_, 2)))));
         assert!(first.save_when(|_| true).is_none(), "an index that hasn't changed isn't saved again");
+        assert!(!String::from_utf8_lossy(&std::fs::read(cache.join("search-index")).unwrap()).contains("hushhush"));
 
         // The next server, after more was said in one of them.
         let more = transcript(&[(false, "The lantern is trimmed.")]);
@@ -1528,6 +1554,9 @@ mod tests {
         for (id, said) in [("a", "anchor chain"), ("b", "beacon tower"), ("c", "cobalt kettle")] {
             std::fs::write(dir.join(format!("{id}.jsonl")), transcript(&[(true, said), (false, "Noted, and done.")])).unwrap();
         }
+        // d's reply is longer than the bytes `mark_at` looks at.
+        let reply = "Steady as she goes. ".repeat(80);
+        std::fs::write(dir.join("d.jsonl"), transcript(&[(true, "dune sand"), (false, &reply)])).unwrap();
         let first = saving_store(&cache, claude_scope(&home, 14));
         first.warm_with(|| {});
         first.save_when(|_| true).unwrap().unwrap();
@@ -1542,16 +1571,24 @@ mod tests {
         std::fs::write(dir.join("b.jsonl"), &b).unwrap();
         let c = transcript(&[(true, "copper kettle"), (false, "Noted, then done."), (true, "then tea")]);
         std::fs::write(dir.join("c.jsonl"), &c).unwrap();
+        // d: written over in place as long as it was, its end as it was: a word scrubbed from it.
+        let d = transcript(&[(true, "tide sand"), (false, &reply)]);
+        std::fs::write(dir.join("d.jsonl"), &d).unwrap();
+        crate::os::files::set_modified(&dir.join("d.jsonl"), std::time::SystemTime::now() + Duration::from_secs(60)).unwrap();
 
         let next = saving_store(&cache, claude_scope(&home, 14));
-        assert_eq!(next.warm_with(|| {}), (a.len() + b.len() + c.len()) as u64, "each is read whole");
-        for gone in ["anchor", "beacon", "cobalt"] {
-            assert!(found(&next, gone).is_empty(), "{gone} was said in a file that's gone");
-        }
+        assert_eq!(next.warm_with(|| {}), (a.len() + b.len() + c.len() + d.len()) as u64, "each is read whole");
         let key = |id: &str| crate::model::Session::key_for(Harness::Claude, "cc", id);
-        assert_eq!(found(&next, "anvil spark"), [key("a")]);
-        assert_eq!(found(&next, "bell"), [key("b")]);
-        assert_eq!(found(&next, "copper kettle"), [key("c")]);
+        for store in [&next, &first] {
+            // The server that was running reads them again too.
+            for gone in ["anchor", "beacon", "cobalt", "dune"] {
+                assert!(found(store, gone).is_empty(), "{gone} was said in a file that's gone");
+            }
+            assert_eq!(found(store, "anvil spark"), [key("a")]);
+            assert_eq!(found(store, "bell"), [key("b")]);
+            assert_eq!(found(store, "copper kettle"), [key("c")]);
+            assert_eq!(found(store, "tide sand"), [key("d")]);
+        }
     }
 
     #[test]
@@ -1611,11 +1648,13 @@ mod tests {
         fortnight.save_when(|_| true).unwrap().unwrap();
         assert_eq!(keys(), Some(vec![key("new")]));
 
-        // Searching turned off keeps nothing that was said.
+        // Searching turned off keeps nothing that was said, a save cut short neither.
+        let leftover = cache.join("search-index.99999999.3.tmp");
+        std::fs::copy(&saved_at, &leftover).unwrap();
         let off = saving_store(&cache, claude_scope(&home, 0));
         off.warm_with(|| {});
         assert!(off.save_when(|_| true).is_none());
-        assert!(!saved_at.exists());
+        assert!(!saved_at.exists() && !leftover.exists());
     }
 
     #[test]
