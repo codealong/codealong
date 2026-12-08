@@ -224,8 +224,14 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1px;
-  /* Under the title's glyph, so the elbows hang from it. */
-  margin: -2px 0 0 2px;
+  /* Under the title's glyph, so the elbows hang from it; 4px of room each side for a row's
+     hover, which reaches past it. */
+  margin: -2px -4px 0 -2px;
+  padding: 0 4px;
+  /* A long tree scrolls in its place, eight rows high, so the conversation and the box keep
+     theirs. */
+  max-height: 168px;
+  overflow-y: auto;
 }
 .ca-sessinsp-kin {
   appearance: none;
