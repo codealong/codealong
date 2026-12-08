@@ -5571,7 +5571,11 @@ An agent's message starts with one bracketed line naming the session it's from a
 answers it (`[Codealong · message from “Review the parser” (Claude Code on claude2), not your user ·
 answer only what it asks: …]`), so the session replies only to a question or a decision, not to
 acknowledge it, and `codealong session send --fyi` sends news that needs no reply: its line says
-`FYI from` and not to answer unless something is blocked. The rest (naming that session to you as a
+`FYI from` and not to answer unless something is blocked. `codealong session send --now` puts it
+into the turn the session is taking, as Send now does, rather than once that turn or its step ends:
+for what changes what it should be doing now (a constraint it's about to run into, a correction, a
+stop), which is what a bot's sessions are told to use it for with their helpers. Where the session's
+way in can't take it mid-turn, it waits as any send does, and the answer says so. The rest (naming that session to you as a
 link, no courtesy replies) is the codealong skill's to say, once. Two sessions that aren't a helper and its session, and keep
 messaging each other (four messages or more in two hours, changing direction at least twice), are
 warned as they send, the sender's answer asking it to keep one owner per branch, PR or deliverable;

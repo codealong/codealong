@@ -520,12 +520,19 @@ pub(super) fn session_send(c: &mut Client, a: SendArgs, json: bool) -> Result<()
     // Run by a copy answering in a side conversation, which is no session of the board's: its
     // secret, which the engine checks is that of a copy of `to` (side.rs `sent_by_copy`).
     let side = std::env::var(crate::side::SIDE_VAR).unwrap_or_default();
-    let sent = serde_json::from_value(c.act(api::SESSION_SEND, &to, params::Send { text, fyi: a.fyi, side, ..Default::default() }, from.clone())?).context("reading what the send said")?;
+    let sent = serde_json::from_value(c.act(api::SESSION_SEND, &to, send_params(text, a.fyi, a.now, side), from.clone())?).context("reading what the send said")?;
     if json {
         return print_json(&SendOut { to, from, sent });
     }
     println!("{}", sent.message);
     Ok(())
+}
+
+/// What `session send` asks of the server: the message, whether it's a notice that wants no
+/// answer (`--fyi`), whether it goes into the turn the session is taking (`--now`, as Send now
+/// does), and the side conversation sending it, when one is.
+pub(super) fn send_params(text: String, fyi: bool, now: bool, side: String) -> params::Send {
+    params::Send { text, fyi, now, side, ..Default::default() }
 }
 
 /// `session send` to a bot (`bot:<slug>`), as `bot send` sends it.
