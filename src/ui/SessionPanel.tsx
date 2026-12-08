@@ -609,6 +609,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             run={run}
             onMenu={onThreadMenu}
             find={botPart.find}
+            toYou={botPart.toYou}
             tips={variant === 'panel'}
             onEdit={edit && ((prompt) => setEditing({ key, prompt }))}
             onRewind={edit && ((answered, questions) => setRewinding({ key, answered, questions }))}

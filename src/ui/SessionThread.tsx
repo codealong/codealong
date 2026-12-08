@@ -276,6 +276,9 @@ interface SessionThreadProps {
   /** What the find bar opens on: the words a search found it by in what was said
    *  (ThreadFind.tsx `asked`). */
   find?: FindAsk | null;
+  /** The agent's words that went to you elsewhere, as they are in the record: a bot's replies in its
+   *  conversation (BotConversation.tsx `useBotPanel`), each drawn with an edge that says so. */
+  toYou?: ReadonlySet<string>;
   /** While its agent works, a tip comes on the right of the line that says so now and then (Working.tsx). */
   tips?: boolean;
   /** Edit from here… on a prompt of yours (EditFrom.tsx), where the session's harness can fork
@@ -288,7 +291,10 @@ interface SessionThreadProps {
   onRewind?: (answered: TranscriptItem, questions: Question[]) => void;
 }
 
-export function SessionThread({ session: s, now, onOpen, fallback, machine, onLoaded, answeredBelow, run, onMenu, find, tips = false, onEdit, onRewind }: SessionThreadProps) {
+/** Whether `it` is a reply of the agent's that went to you elsewhere (`toYou`, as the record has it). */
+const saidToYou = (toYou: ReadonlySet<string> | undefined, it: TranscriptItem) => it.kind === 'agent' && !!toYou?.has(it.text.trim());
+
+export function SessionThread({ session: s, now, onOpen, fallback, machine, onLoaded, answeredBelow, run, onMenu, find, toYou, tips = false, onEdit, onRewind }: SessionThreadProps) {
   const [items, setItems] = useState<TranscriptItem[]>([]);
   // Whether a read has something on screen to keep while it's on its way, or once it fails.
   const shown = useLatest(items.length > 0);
@@ -928,7 +934,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     // needn't render as it moves. A reply streaming in after it that goes on with its run
     // says when under it instead.
     const foot = goesOn && keyOf(it) === headings.open ? undefined : headings.footed.get(keyOf(it));
-    return <Said key={keyOf(it)} item={shown} result={r.result} now={foot === undefined ? 0 : now} label={label} who={it.kind === 'you' ? 'You' : (label ?? s.account)} head={head} foot={foot} onPutBack={again} onMenu={onMenu} onEdit={edit} />;
+    return <Said key={keyOf(it)} item={shown} result={r.result} now={foot === undefined ? 0 : now} label={label} who={it.kind === 'you' ? 'You' : (label ?? s.account)} head={head} foot={foot} toYou={saidToYou(toYou, it)} onPutBack={again} onMenu={onMenu} onEdit={edit} />;
   };
 
   if (failedView) {

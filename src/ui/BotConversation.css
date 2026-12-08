@@ -22,23 +22,12 @@
   font: var(--type-caption);
 }
 
-/* What it said: who and when over its words, what it's about under them, and the way to its turn. */
+/* What it said, as a session's reply reads: its words, what it's about under them, and when, how
+   long it took and the way to its turn under those. */
 .ca-botconv-said {
   display: grid;
   gap: var(--space-1);
   margin-top: 6px;
-}
-.ca-botconv-who {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--ink-2);
-  font: var(--type-meta);
-}
-.ca-botconv-who > b {
-  color: var(--ink);
-  font: var(--type-meta-strong);
 }
 .ca-botconv-cause {
   min-width: 0;

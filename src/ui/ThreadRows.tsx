@@ -276,8 +276,9 @@ export function TurnFoldView({ row, renderRow }: { row: Extract<ThreadRow, { kin
  *  the message for a moment once it's copied, and for a prompt of yours that can be gone back to,
  *  Edit from here… (`onEdit`). A command has its own Copy. Your answers to questions (`asked`,
  *  with `item` the call's result) are a message of yours too, whose `onEdit` is Rewind to this
- *  question…. */
-function SaidView({ item, result, asked, now, label, who, head, foot, onPutBack, onMenu, onEdit }: { item: TranscriptItem; result?: TranscriptItem; asked?: Question[]; now: number; label?: string; who: string; head?: number; foot?: number; onPutBack?: () => void; onMenu?: (items: MenuSpec) => void; onEdit?: () => void }) {
+ *  question…. A reply that went to you elsewhere (`toYou`: a bot's, in its conversation) has an
+ *  edge that says so. */
+function SaidView({ item, result, asked, now, label, who, head, foot, toYou, onPutBack, onMenu, onEdit }: { item: TranscriptItem; result?: TranscriptItem; asked?: Question[]; now: number; label?: string; who: string; head?: number; foot?: number; toYou?: boolean; onPutBack?: () => void; onMenu?: (items: MenuSpec) => void; onEdit?: () => void }) {
   const ran = item.kind === 'you' && item.input != null;
   const answers = item.kind === 'result' ? answeredOf(asked ?? [], item.answers ?? {}) : null;
   const words = answers ? answers.map((a) => `${a.header ?? a.question}: ${a.answer}`).join('\n') : item.text;
@@ -306,7 +307,7 @@ function SaidView({ item, result, asked, now, label, who, head, foot, onPutBack,
     onMenu(items);
   };
   return (
-    <div className={cx('ca-thread-said', answers ? 'is-you' : `is-${item.kind}`, item.withdrawn && 'is-withdrawn')} data-prompt={item.kind === 'you' ? keyOf(item) : undefined} onContextMenu={menu}>
+    <div className={cx('ca-thread-said', answers ? 'is-you' : `is-${item.kind}`, item.withdrawn && 'is-withdrawn', toYou && 'is-to-you')} data-prompt={item.kind === 'you' ? keyOf(item) : undefined} title={toYou ? 'Said to you in the conversation' : undefined} onContextMenu={menu}>
       {/* Who said it, out of sight but for a screen reader, ahead of it: a label under it (who sent
           it, Writing) comes only after it's been read. */}
       {head !== undefined && <span className="ca-sr">{who}</span>}

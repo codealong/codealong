@@ -761,6 +761,24 @@ function botSaid(key, now) {
   ].sort(function (a, b) { return a.at - b.at; });
 }
 
+// Session 14's record, as its panel shows it once Session is pressed: your question and its reply
+// as `botSaid` has them, the calls it made between, and a quiet turn's work after.
+function botRecord(now) {
+  var said = botSaid(window.__BOT_KEY__, now);
+  var asked = said.filter(function (e) { return e.kind === 'you'; })[1];
+  var reply = said.filter(function (e) { return e.kind === 'reply' && e.n === 14; })[0];
+  var item = function (n, at, kind, text, extra) { return Object.assign({ at: at, kind: kind, text: text, failed: false, cursor: n, n: 0 }, extra || {}); };
+  return { before: null, after: 7, items: [
+    item(1, asked.at, 'you', asked.text),
+    item(2, asked.at + 20e3, 'agent', 'I’ll check the obligations list against the schedules.'),
+    item(3, asked.at + 30e3, 'tool', 'Bash', { input: 'codealong schedules --json' }),
+    item(4, reply.at, 'agent', reply.text),
+    item(5, reply.at + 30 * 60e3, 'codealong', 'Weekday sweep'),
+    item(6, reply.at + 31 * 60e3, 'tool', 'Bash', { input: 'gh api repos/northwind/api/dependabot/alerts' }),
+    item(7, reply.at + 32 * 60e3, 'agent', 'Nothing new since the morning sweep.'),
+  ] };
+}
+
 // A bot's notes (`read_markdown` of its notes.md), as `window.__BOTS__` has them.
 var BOT_NOTES = '## Open\n- Staging API keys: rotate by Friday (a helper is on it)\n- Image library advisory GHSA-4x9q: fix released upstream\n\n## Done this week\n- Monthly alert counts posted';
 
@@ -1489,6 +1507,9 @@ window.__TAURI_INTERNALS__ = {
         // An orchestrator's (`window.__ORCHESTRATES__`): two runs that found nothing, answered with
         // a dash, one that told you something, and another that found nothing.
         if (window.__ORCHESTRATOR_KEY__ === key) return (args || {}).before == null ? orchestratorPage(s.lastActivity) : { items: [], before: null, after: 12 };
+        // A bot's (`window.__BOTS__`): your question, the calls it made, and its reply, which its
+        // conversation has (`botSaid`), then a turn something else woke it for.
+        if (window.__BOTS__ && window.__BOT_KEY__ === key) return (args || {}).before == null ? botRecord(Date.now()) : { items: [], before: null, after: 7 };
         var item = function (kind, text, n, extra) { return Object.assign({ at: s.lastActivity - (3 - n) * 60e3, kind: kind, text: text, failed: false, cursor: n, n: 0 }, extra || {}); };
         // The reply links the PR the session worked on, if the board has one, and an older PR in
         // its repo the board doesn't list (pr_card answers for that one); the tool's output links
