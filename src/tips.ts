@@ -122,7 +122,6 @@ export const TIPS: readonly Tip[] = [
   { id: 'merge-done', places: SESSION_KEYS, says: says`${key(CHORDS.mergeDone)} on a PR's primary session, once the PR is ready to merge, asks to merge it and then marks the session done.` },
   { id: 'rename', places: SESSION_KEYS, says: says`Double-click a session's name over its conversation, or press ${key(CHORDS.rename)}, to rename it where its harness keeps names, so it shows there too.` },
   { id: 'helpers', places: BOARD, says: says`Sessions an agent starts to help it, a review on another model say, show under its row in Sessions. Its helpers chip says how each is doing.` },
-  { id: 'coordinate', places: ['board', 'session', 'working'], says: says`${code('/codealong:coordinate')} and a piece of work, in a Claude Code session's box, has it split the work among helpers that report back to it.` },
   { id: 'suggested', places: ['session', 'waiting', 'end'], says: says`Suggested replies from an orchestrator or another agent show over each box: ${key(SUGGESTION_CHORDS[0])} to ${key(SUGGESTION_CHORDS[SUGGESTION_CHORDS.length - 1])} send them.` },
   { id: 'waiting-send', places: ['waiting'], says: says`${key('Enter')} sends and stays to watch the reply; ${key('Cmd+Enter')} sends and goes on to the next.` },
   { id: 'waiting-allow', places: ['waiting'], says: says`When a session asks to run something, ${key('Cmd+Enter')} allows it and ${key('Cmd+Backspace')} denies it.` },

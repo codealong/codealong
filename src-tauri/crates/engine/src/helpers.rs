@@ -65,7 +65,7 @@ const RETRY_MS: i64 = 30_000;
 /// can't be read is told of without.
 const SCREEN_WAIT_MS: i64 = 60_000;
 /// How long news owed to a session waits while another of its reporting helpers is still at work,
-/// from the first of it: a session coordinating several (skills/codealong/references/coordinate.md)
+/// from the first of it: a bot or session running several helpers
 /// hears of the ones that end close together in one message, rather than a turn for each.
 const GATHER_MS: i64 = 60_000;
 /// How long a reporting helper whose start knew its session's key (`origins::Entry::known`) may

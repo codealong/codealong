@@ -423,10 +423,8 @@ plugin offers it in Claude Code as `/codealong:orchestrate` (tauri.conf.json bun
 plugin's; Claude's plugin directory rejects symlinks, so `plugin/skills/` and
 `plugin/.claude-plugin/icon.png` keep real copies synced by `scripts/sync-plugin-skills.sh` and
 checked by a test in `skills.rs`). `references/visualize.md`, laying the work in progress out on a
-board's canvas, is packaged the same way, as `/codealong:visualize`, and so are
-`references/meetings.md`, working from a meeting Codealong heard, as `/codealong:meetings`, and
-`references/coordinate.md`, splitting a piece of work across helpers that report back, as
-`/codealong:coordinate`. A new one is a file there with a skill's frontmatter, its name in
+board's canvas, is packaged the same way, as `/codealong:visualize`, and so is
+`references/meetings.md`, working from a meeting Codealong heard, as `/codealong:meetings`. A new one is a file there with a skill's frontmatter, its name in
 `scripts/sync-plugin-skills.sh` (then run the script to write `plugin/skills/<name>/SKILL.md`),
 its line in tauri.conf.json, and its name in skills.rs's tests. So any edit under
 `skills/codealong/`, or to `src-tauri/icons/icon.png`, is followed by
