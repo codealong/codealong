@@ -45,6 +45,8 @@ describe('replyPlaceholder', () => {
     // though its adapter holds that turn open for the agents (send.rs).
     expect(replyPlaceholder(session({ hosted: true, status: 'working', agents: ['Draft the release notes'] }), 'Ghostty')).toBe('Send to claude');
     expect(replyPlaceholder(session({ hosted: true, status: 'working', background: 'npm run dev' }), 'Ghostty')).toBe('Send to claude');
+    // Unless messages already wait, which it takes first.
+    expect(replyPlaceholder(session({ hosted: true, status: 'working', agents: ['Draft the release notes'], queued: [{ id: 'q1', at: 1, text: 'And the changelog' }] }), 'Ghostty')).toBe('Send to claude: it takes this after its current turn');
   });
 });
 
