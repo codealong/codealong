@@ -153,9 +153,12 @@ export function travelToStop(raw: string | null, box: boolean, ctx: TravelContex
   ctx.setPendingKanbanNonAgent(null);
   const home = ctx.homeOf(stop.key);
   if (!home) return;
-  const row = ctx.activeSessions.find((r) => r.session.key === stop.key) ?? ctx.archivedListed.find((r) => r.session.key === stop.key);
+  const active = ctx.activeSessions.find((r) => r.session.key === stop.key);
+  const row = active ?? ctx.archivedListed.find((r) => r.session.key === stop.key);
   if (row) {
-    ctx.unfoldSessionRow(row.key);
+    // An archived one listed is shown already: unfolding its section would open Archived, which
+    // lists the rest too and stays open after the search.
+    if (active) ctx.unfoldSessionRow(row.key);
     ctx.setView('sessions');
     ctx.setSelectedKey(row.key);
   } else {

@@ -128,10 +128,16 @@ describe('boardHistory', () => {
       sayQueue: vi.fn(),
       setBoxFocus: vi.fn(),
     };
-    // Listed (Recently done, found by a search with Archived shut): selected where it is.
+    // Listed (Recently done, found by a search with Archived shut): selected where it is, Archived
+    // left shut.
     travelToStop(done.key, false, ctx);
     expect(ctx.setSelectedKey).toHaveBeenCalledWith(row.key);
     expect(ctx.revealSession).not.toHaveBeenCalled();
+    expect(ctx.unfoldSessionRow).not.toHaveBeenCalled();
+    // A session still listed has its section unfolded, as before.
+    const live = { kind: 'agent' as const, key: `${app.id}::${kestrel.key}`, lane: app, session: kestrel };
+    travelToStop(kestrel.key, false, { ...ctx, activeSessions: [live], homeOf: () => ({ lane: app, session: kestrel }) });
+    expect(ctx.unfoldSessionRow).toHaveBeenCalledWith(live.key);
     // Not listed: revealed, which opens Archived.
     travelToStop(done.key, false, { ...ctx, archivedListed: [] });
     expect(ctx.revealSession).toHaveBeenCalledWith(app.id, done.key);
