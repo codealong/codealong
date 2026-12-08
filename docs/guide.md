@@ -1146,7 +1146,10 @@ review of a PR takes the place of an older one still waiting, and Codealong's me
 after another go in one turn together, each still its own line to edit or remove. In a Claude Code
 or Antigravity session it runs, each has Send now (the bolt) too, which puts just that one into the
 running turn and leaves the rest waiting; a Codex or OpenCode session's wait for the turn to end.
-When the turn is stopped, or ends on an error (a refusal, the token limit), nothing that waited is
+A Claude Code session whose turn has ended, leaving agents it started running in the background,
+takes what you send at once, as it would in a terminal, though its agent keeps that turn open until
+they end; only when messages already wait does a new one go after them (Send now still sends any
+of them). A Stop then ends those background agents too. When the turn is stopped, or ends on an error (a refusal, the token limit), nothing that waited is
 sent: your messages go back into the session's box, after what's written there, the next time it
 shows, and Codealong's and other agents' are dropped. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
 thread, after the turn that's running, whoever queued it: from Codealong, from the Codex app's own

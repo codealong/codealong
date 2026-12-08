@@ -97,6 +97,21 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   did. On `session/cancel`, `cancelTurns` tracks `cancelledThrough` so prompts sent after a cancel
   aren't cancelled by it, and arms a 30 s `forceCancelTimer` (`DEFAULT_FORCE_CANCEL_GRACE_MS`)
   that forces `stopReason: "cancelled"` if a wedged SDK query doesn't yield to `interrupt()`.
+- A turn that starts subagents in the background (`Agent` with `run_in_background`) is held open
+  by claude-agent-acp 0.114.0 after its result until they've all ended (`Turn.deferredSettle`,
+  `settleOrDefer`, `turnAwaitingSubagents` in `dist/v1/acp-agent.js`): its `session/prompt` gets
+  no answer meanwhile, though the transcript has the turn's last reply and the registry says
+  `busy`, as it does while background agents run. Background shells never hold a turn. Only a
+  client in the `rfd` form of subagent sessions (`clientCapabilities.subagents`), or one
+  declaring AIR's `backgroundSubagents` (`_meta.jetbrains.air`, which makes the adapter treat it
+  as JetBrains AIR throughout), gets the turn answered at its result (`endsTurnsWithLiveSubagents`).
+  A `_session/steering` into a held turn moves its outcome into the steer lane and goes on with
+  the message ("the steer resumes it"), so a send to such a session goes in that way rather than
+  queueing behind agents nothing waits on (`acp/steer.rs` `steer_into`, send.rs); its CLI withholds
+  `idle` until the agents drain, so the steered turn too stays open until they end. A Stop
+  (`session/cancel`) during the hold ends the background agents as well: one writing a fix got a
+  `killed` task-notification, "stopped by the user or by the app connected to this session", and
+  its `subagents/agent-<id>.meta.json` `stoppedByUser: true` (2026-12-08).
 - claude-agent-acp's modes are its config option `mode` (category `mode`), each `{value, name,
   description}` (`dist/session-mode.js` `buildAvailableModes`: default "Manual", acceptEdits,
   plan, auto when `allowAuto` is true, and bypassPermissions when bypass is allowed, as

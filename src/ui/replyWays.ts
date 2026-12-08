@@ -62,8 +62,10 @@ export function typesCommands(way: Way | null | undefined): boolean {
  *  goes on where its place chip says (`resuming`), else in a terminal. */
 export function replyPlaceholder(s: Session, terminal: string, way?: Way | null, resuming?: { place: StartPlace; behind: boolean } | null): string {
   const to = s.asks ? `Answer ${s.account}` : `Send to ${s.account}`;
-  // A turn that ended on a reply asking you something is over: this starts the next one.
-  if (s.hosted) return s.status === 'working' || (s.status === 'needs' && needOf(s) !== 'reply' && !boxAnswers(s)) ? `${to}: it takes this after its current turn` : to;
+  // A turn that ended on a reply asking you something is over: this starts the next one. So does
+  // one that left only agents or a command running in the background, which goes on with it at
+  // once even where its adapter holds the turn open for them (send.rs).
+  if (s.hosted) return (s.status === 'working' && !waitsInBackground(s)) || (s.status === 'needs' && needOf(s) !== 'reply' && !boxAnswers(s)) ? `${to}: it takes this after its current turn` : to;
   // One working only on what its turn left in the background sits at its prompt: this starts a turn.
   const working = s.status === 'working' && !waitsInBackground(s) ? ': it takes this in as it works' : stuckMidTurn(s) ? ': it takes this once the step it’s stuck on ends' : '';
   switch (way?.kind) {
