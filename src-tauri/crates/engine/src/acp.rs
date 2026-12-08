@@ -76,7 +76,7 @@ pub(crate) use release::{with_held_running_for_test, with_unloaded_hosted_for_te
 use remember::{load_remembered_in, note_turn_in, remembered_path};
 use remember::{hosted_file_of, load_remembered, lock_turn_sync, note_cwd, note_queue, note_queue_locked, note_turn, remember, remember_for, remember_in, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
-pub use steer::{can_steer, steer, steer_aside_if, steer_now, steer_queued};
+pub use steer::{can_steer, steer, steer_aside_if, steer_into, steer_queued};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};

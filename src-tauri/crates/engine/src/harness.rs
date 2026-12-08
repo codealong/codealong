@@ -1695,7 +1695,9 @@ pub fn stoppable(s: &Session, account: Option<&AccountCfg>) -> bool {
 /// into.
 pub fn steerable(s: &Session, account: Option<&AccountCfg>) -> bool {
     if s.hosted {
-        return s.live && s.status == crate::model::Status::Working && crate::acp::can_steer(&s.key);
+        // A turn its adapter holds open for the agents it left running is still one to send
+        // into, though the board shows its reply asking you (`acp::steer_into`).
+        return s.live && (s.status == crate::model::Status::Working || !s.agents.is_empty()) && crate::acp::can_steer(&s.key);
     }
     s.live && s.status == crate::model::Status::Working && !s.left_running() && account.is_some_and(|account| adapter(s.harness).steers(&Ctx { account }, s))
 }

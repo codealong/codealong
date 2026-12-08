@@ -1248,11 +1248,11 @@ fn deliver_with(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Con
                 Err(e) => e,
             }
         };
-        if msg.now {
-            check_exact()?;
-            if let Some(sent_now) = crate::acp::steer_now(session_key, &expanded, crate::acp::QueueAuthor::from_sender(sender)).map_err(fill_title)? {
-                return Ok(sent_now);
-            }
+        // Into the turn with Send now, or one its adapter holds open only for agents it left
+        // running, as a terminal session's ended turn takes it (`acp::steer_into`).
+        check_exact()?;
+        if let Some(sent_now) = crate::acp::steer_into(session, &expanded, crate::acp::QueueAuthor::from_sender(sender), msg.now).map_err(fill_title)? {
+            return Ok(sent_now);
         }
         check_exact()?;
         let folder = crate::worktree::ready_to_wake(cfg, session, Path::new(&lane.path));

@@ -41,6 +41,10 @@ describe('replyPlaceholder', () => {
     // A turn that ended on a reply asking you something is over, though the reply ends on a call
     // that never ran: what's sent starts the next turn.
     expect(replyPlaceholder(session({ hosted: true, status: 'needs', asks: true }), 'Ghostty')).toBe('Answer claude');
+    // One waiting only on what its turn left running in the background goes on with it at once,
+    // though its adapter holds that turn open for the agents (send.rs).
+    expect(replyPlaceholder(session({ hosted: true, status: 'working', agents: ['Draft the release notes'] }), 'Ghostty')).toBe('Send to claude');
+    expect(replyPlaceholder(session({ hosted: true, status: 'working', background: 'npm run dev' }), 'Ghostty')).toBe('Send to claude');
   });
 });
 
