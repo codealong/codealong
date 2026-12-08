@@ -31,11 +31,11 @@ import { useBotWatch } from './useBotWatch';
 
 // Each says what it is, with no label beside it.
 const FRESH: { id: string; label: string }[] = [
+  { id: '', label: 'One session, compacted as it fills' },
   { id: '12h', label: 'New session after half a day' },
   { id: '1d', label: 'New session after a day' },
   { id: '3d', label: 'New session after three days' },
   { id: '7d', label: 'New session after a week' },
-  { id: '', label: 'Never a new session' },
 ];
 
 /** What a bot never does, whatever it may: said with what it may. */
@@ -62,7 +62,7 @@ function Select<T extends string>({ label, title, value, options, onPick }: { la
 
 /** A new bot's draft, starting in `folder`. */
 export function newBot(folder: string): Bot {
-  return { id: '', slug: '', name: '', prompt: '', folder, account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0 };
+  return { id: '', slug: '', name: '', prompt: '', folder, account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0 };
 }
 
 /** What a name comes to as a slug, as the engine makes one (bots/mod.rs `slug_of`). */
@@ -220,7 +220,7 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
           <Select label="What it keeps watch over" title={WATCH} value={watch.value} options={watch.choices} onPick={watch.pick} />
           <Select
             label="How long a session of it goes on"
-            title="How long a session of it goes on: a new one goes on from its notes, told of the one before; never while that one waits on you"
+            title="How long a session of it goes on: one for good, its harness compacting its conversation as it fills, unless you set a time for a new one to take over from its notes, told of the one before (never while that one waits on you)"
             value={draft.freshAfter}
             options={FRESH.some((f) => f.id === draft.freshAfter) ? FRESH : [...FRESH, { id: draft.freshAfter, label: `New session after ${draft.freshAfter}` }]}
             onPick={(freshAfter) => setDraft({ ...draft, freshAfter })}

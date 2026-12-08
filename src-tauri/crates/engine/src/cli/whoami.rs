@@ -428,6 +428,32 @@ pub(super) fn session_start(harness: &str, input: &str) {
     }
 }
 
+/// What a `SessionStart` hook that runs once a session's conversation has been compacted (Claude
+/// Code's `compact` matcher, plugin/hooks/hooks.json) hands it, for the session the hook's input
+/// names (`input`), as `session_start` finds it: a bot's session now, its standing prompt and how
+/// it works again (`compacted_bot`), which the summary may have cut short; nothing for any other.
+pub(super) fn bot_compacted(harness: &str, input: &str) {
+    let text = || -> Result<Option<String>> {
+        let hook: serde_json::Value = serde_json::from_str(input)?;
+        let Some(id) = hook["session_id"].as_str().filter(|id| !id.is_empty()) else { return Ok(None) };
+        let mut c = Client::new(false, false, false);
+        let Some(key) = started_key(c.cfg()?, harness, id, |var| std::env::var_os(var), crate::install::has_skill) else { return Ok(None) };
+        Ok(compacted_bot(c.board()?, &key))
+    };
+    if let Ok(Some(text)) = text() {
+        print!("{text}");
+    }
+}
+
+/// What session `key` is handed once compacted, where it's its bot's session now: what that
+/// session was told as it started (bots/prompt.rs `compacted`).
+fn compacted_bot(board: &Board, key: &str) -> Option<String> {
+    let (_, s) = board.session(key)?;
+    let b = s.bot.as_ref().filter(|b| b.current)?;
+    let item = board.bots.iter().find(|i| i.bot.id == b.id)?;
+    Some(crate::bots::prompt::compacted(&item.bot.name, &item.bot.slug, &item.bot.prompt, Path::new(&item.notes), b.n))
+}
+
 /// The key of session `id` of the `harness` account whose folder is the one the hook's environment
 /// names (`env`: the harness's own variable, `CODEX_HOME` for Codex, else its own folder), as the
 /// board keys it; None where config.toml lists no such account, or where Codealong's skill has
@@ -988,5 +1014,22 @@ mod tests {
         };
         let err = find_me_for(&mut c_err, std::process::id(), &[], None, now_ms()).unwrap_err();
         assert!(err.to_string().contains("page 2 timeout"), "{err}");
+    }
+
+    /// A bot's session, once its conversation is compacted, is handed what it was told as it
+    /// started: its standing prompt, who it is and where its notes are; any other session nothing.
+    #[test]
+    fn a_bots_session_now_is_told_again_who_it_is_once_compacted() {
+        let bot = |n: u32, current: bool| crate::model::SessionBot { id: "b-sec".into(), slug: "security".into(), name: "Security".into(), n, current, ..Default::default() };
+        let now = Session { bot: Some(bot(14, true)), ..session("claude:claude:sec-14", true, None) };
+        let before = Session { bot: Some(bot(13, false)), ..session("claude:claude:sec-13", false, None) };
+        let plain = session("claude:claude:plain", true, None);
+        let item = crate::bots::Item { bot: crate::bots::Bot { id: "b-sec".into(), slug: "security".into(), name: "Security".into(), prompt: "Keep watch over the release calendar.".into(), ..crate::bots::Bot::default() }, notes: "/Users/me/bots/b-sec/notes.md".into(), ..crate::bots::Item::default() };
+        let board = Board { lanes: vec![crate::fixtures::lane("/r/northwind", vec![now, before, plain])], bots: vec![item], ..Board::default() };
+        let told = compacted_bot(&board, "claude:claude:sec-14").unwrap();
+        assert!(told.starts_with("Your conversation has just been compacted."), "{told}");
+        assert!(told.contains("Keep watch over the release calendar.") && told.contains("(bot:security), in its session 14") && told.contains("/Users/me/bots/b-sec/notes.md"), "{told}");
+        assert_eq!(compacted_bot(&board, "claude:claude:sec-13"), None, "a session it took over from");
+        assert_eq!(compacted_bot(&board, "claude:claude:plain"), None, "a session of no bot");
     }
 }

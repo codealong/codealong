@@ -52,6 +52,13 @@ pub fn start(name: &str, slug: &str, standing: &str, notes: &Path, n: u32, befor
     parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
+/// What a bot's session is handed once its harness has compacted its conversation (whoami.rs
+/// `compacted_bot`, from the hook that runs as it goes on): who it is and how it works, its standing
+/// prompt above that, as its first message said them, which the summary may have cut short.
+pub fn compacted(name: &str, slug: &str, standing: &str, notes: &Path, n: u32) -> String {
+    format!("Your conversation has just been compacted. What this session was told as it started still holds:\n\n{}", start(name, slug, standing, notes, n, None, &[], &[]))
+}
+
 /// What a bot's session that's there already is sent: what's sent to it, in the order it came.
 pub fn send(messages: &[String]) -> String {
     messages.iter().map(|m| m.trim()).filter(|m| !m.is_empty()).collect::<Vec<_>>().join("\n\n")
