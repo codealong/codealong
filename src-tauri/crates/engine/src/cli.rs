@@ -506,7 +506,7 @@ struct SendArgs {
     /// One-way notice: tells the other session not to reply unless something is blocked.
     #[arg(long)]
     fyi: bool,
-    /// Put it into the turn the session is taking, as Send now does in Codealong, rather than once that turn (or the step it's on) ends: for what changes what it should be doing now (a constraint it's about to run into, a correction, a stop), not news or its next task. Where its way in can't, as an agent that holds what comes while it works, it waits for the turn to end as any send does, and the answer says where it went.
+    /// Put it into the turn the session is taking, as Send now does in Codealong. Without it, a session at work takes it where its way in puts it: a session Codealong runs, and Antigravity's `agy`, hold it till the turn ends; Claude Code and the Codex app may take it at their next step. For what changes what it should be doing now (a constraint it's about to run into, a correction, a stop), not news or its next task. Where its way in can't take it mid-turn, it waits for the turn to end as any send does, and the answer says where it went; a bot (`bot:<slug>`) takes its messages only once its session's turn ends.
     #[arg(long)]
     now: bool,
 }
@@ -1417,6 +1417,12 @@ mod tests {
         let Cmd::Session { cmd: SessionCmd::Send(s) } = cli.cmd else { panic!() };
         assert!(s.now && !s.fyi);
         assert_eq!(session::send_params("hi".into(), s.fyi, s.now, String::new()), crate::actions::params::Send { text: "hi".into(), now: true, ..Default::default() });
+        // To a bot, which takes messages only once its session's turn ends, the answer says so.
+        assert_eq!(session::bot_sent_words(false), "Sent to the bot: it goes within a few seconds.");
+        assert!(session::bot_sent_words(true).contains("never into the turn") && session::bot_sent_words(true).contains("--now"));
+        let json = session::bot_sent_json(serde_json::json!({ "sent": { "fresh": false } }), true);
+        assert!(json["notNow"].as_str().is_some_and(|w| w.contains("once its turn ends")) && json["sent"]["fresh"] == false);
+        assert!(session::bot_sent_json(serde_json::json!({ "sent": {} }), false).get("notNow").is_none());
         assert!(Cli::try_parse_from(["codealong", "session", "send", "abc", "hi", "--message-file", "m.txt"]).is_err());
         // What the command does to a session is what a window does, through the app's actions.
         let cli = Cli::try_parse_from(["codealong", "session", "answer", "abc", "toolu_1", "deny"]).unwrap();

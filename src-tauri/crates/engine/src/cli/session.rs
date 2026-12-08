@@ -538,16 +538,35 @@ pub(super) fn send_params(text: String, fyi: bool, now: bool, side: String) -> p
 /// `session send` to a bot (`bot:<slug>`), as `bot send` sends it.
 fn session_send_to_bot(c: &mut Client, bot: &str, a: SendArgs, json: bool) -> Result<()> {
     orchestrator_guard(c, api::SESSION_SEND)?;
+    let now = a.now;
     let text = with_attachments(read_text(a.message, a.message_file)?.unwrap_or_default(), &a.attach)?;
     let by = find_me(c)?.0;
     let cfg = c.cfg()?.clone();
     let board = c.board()?.clone();
     let done = crate::bots::apply_op(crate::bots::Op::Send { id: bot.to_string(), text }, by.as_deref(), Some(&board), &cfg, now_ms())?;
     if json {
-        return print_json(&done);
+        return print_json(&bot_sent_json(serde_json::to_value(&done)?, now));
     }
-    println!("Sent to the bot: it goes within a few seconds.");
+    println!("{}", bot_sent_words(now));
     Ok(())
+}
+
+/// Why `--now` does nothing for a bot: what's sent to one goes to its session once that session's
+/// turn ends (its runs hold it till then, bots/mod.rs), never into the turn.
+const BOT_NOT_NOW: &str = "A bot's messages go to its session once its turn ends, never into the turn: to put something into the turn it's taking, send it to its session's key (`codealong bot show` gives it) with --now.";
+
+/// What `session send` to a bot says it did, saying where `--now` (`now`) didn't go.
+pub(super) fn bot_sent_words(now: bool) -> String {
+    let sent = "Sent to the bot: it goes within a few seconds.";
+    if now { format!("{sent} {BOT_NOT_NOW}") } else { sent.to_string() }
+}
+
+/// The same for `--json`: what the bot's op did (`done`), with `notNow` saying why `--now` didn't go.
+pub(super) fn bot_sent_json(mut done: Value, now: bool) -> Value {
+    if let (true, Some(o)) = (now, done.as_object_mut()) {
+        o.insert("notNow".into(), json!(BOT_NOT_NOW));
+    }
+    done
 }
 
 #[derive(Serialize)]
