@@ -7,6 +7,7 @@ import {
   addedSessions,
   agentOptions,
   archivedIn,
+  archivedListed,
   archivedOn,
   boardPart,
   currentProject,
@@ -163,6 +164,8 @@ export function useBoardLists(input: ListsInput) {
       ),
     [board, current, localArchived, archived?.items, archived?.total, archived?.loading, query, facets.agents, facets.sessionLabels, devices, deviceFilter],
   );
+  // What Archived lists of them: all with it open, the Recently done ones a search finds with it shut.
+  const archivedShown = useMemo(() => archivedListed(archivedItems, showArchived, !!query, now), [archivedItems, showArchived, query, now]);
   // Worktrees active since the cutoff and pinned ones, each showing only its sessions active
   // since then.
   const recentLanes = useMemo(() => filterByAge(projectLanes, cutoff, lanePins.set, since), [projectLanes, cutoff, lanePins.set, since]);
@@ -220,11 +223,11 @@ export function useBoardLists(input: ListsInput) {
     [sessionGroup, sessionSecs, groupOrders, openGroups, query],
   );
   const sessionParts = useMemo<SessionSectionParts>(
-    () => ({ orchestrators: orchestratorRows, listening: listeningRows, pinned: pinnedRows, topHelpers, sections: sessionSecs, groups: groupedSecs, archived: archivedItems }),
-    [orchestratorRows, listeningRows, pinnedRows, topHelpers, sessionSecs, groupedSecs, archivedItems],
+    () => ({ orchestrators: orchestratorRows, listening: listeningRows, pinned: pinnedRows, topHelpers, sections: sessionSecs, groups: groupedSecs, archived: archivedShown }),
+    [orchestratorRows, listeningRows, pinnedRows, topHelpers, sessionSecs, groupedSecs, archivedShown],
   );
   const sessionRows = useMemo<ListRow[]>(() => visibleSessionRows(sessionParts, sectionFolded, groupCollapsed ? (g) => groupCollapsed('sessions', g) : undefined), [sessionParts, sectionFolded, groupCollapsed]);
-  const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived) || archivedTotal > 0 || !!archived?.error, [sessionParts, showArchived, archivedTotal, archived?.error]);
+  const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived, !!query) || archivedTotal > 0 || !!archived?.error, [sessionParts, showArchived, query, archivedTotal, archived?.error]);
   // What waits on you, for working through it from a session's panel (useWaitingQueue.ts).
   const waitingRows = useMemo(() => waitingQueue([...orchestratorRows, ...shownSessions]), [orchestratorRows, shownSessions]);
 

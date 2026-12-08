@@ -219,13 +219,23 @@ export function StatusGlyph({ status, size = 12, title, waiting = false }: { sta
 /** A session's status glyph, a clock while it waits on a command left running in the background
  *  or on its side conversation (set aside, lanes.ts `setAside`), a recording light while it's
  *  hearing a meeting (`Session.listening`, listening.ts `hearingShows`), and a box once it's
- *  archived (`archivedShows`), wherever the session shows. */
-export function SessionGlyph({ s, size = 12, title }: { s: Pick<Session, 'status' | 'background' | 'listening' | 'aside'> & Partial<Pick<Session, 'archived'>>; size?: number; title?: string }) {
+ *  archived (`archivedShows`), wherever the session shows; a check for the box where its row says
+ *  it was done this week (`recent`, lanes.ts `doneThisWeek`). */
+export function SessionGlyph({ s, size = 12, title, recent = false }: { s: Pick<Session, 'status' | 'background' | 'listening' | 'aside'> & Partial<Pick<Session, 'archived'>>; size?: number; title?: string; recent?: boolean }) {
   if (s.listening && hearingShows(s.status)) {
     return (
       <svg className="ca-glyph ca-glyph--listening" width={size} height={size} viewBox="0 0 12 12" role="img" aria-label={title === '' ? '' : 'Listening'}>
         <circle className="ca-g-hearing-ring" cx="6" cy="6" r="4.5" />
         <circle className="ca-g-hearing" cx="6" cy="6" r="2.5" />
+      </svg>
+    );
+  }
+  if (archivedShows(s) && recent) {
+    // Done this week (lanes.ts `doneThisWeek`), where a row in Archived says so: Tabler's
+    // circle-check (icons.ts), at half its size, for the box.
+    return (
+      <svg className="ca-glyph ca-glyph--done" width={size} height={size} viewBox="0 0 12 12" role="img" aria-label={title ?? 'Recently done'}>
+        <path className="ca-g-done" d="M1.5 6a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0 -9 0M4.5 6l1 1l2 -2" />
       </svg>
     );
   }

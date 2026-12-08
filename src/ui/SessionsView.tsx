@@ -27,7 +27,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { byDay, newestFirst } from '../days';
 import { groupOptions, groupRows, groupsOf, noneLabel, placeIn, type Grouped, type GroupOptions, type ListGroup, type ListGroupBy, type PlaceBy } from '../groups';
-import { bySession, byStatusTime, foldsOf, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, waitingSince, waitsFinished, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
+import { bySession, byStatusTime, doneThisWeek, foldsOf, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, waitingSince, waitsFinished, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
 import { sortStarting } from '../lineage';
 import { treeLines, type TreeLine } from '../treeLines';
 import type { SelectHow } from '../picks';
@@ -100,6 +100,18 @@ export function groupSessions(sections: SessionSection[], by: PlaceBy, o: Omit<G
     units: (rows) => familiesOf(rows).map(({ head, kids }) => [head, ...kids]),
     awake: (unit) => unit.some((r) => ATTENTION.some((g) => inGroup(g.statuses)(r))),
   });
+}
+
+/** The Archived list split at this week (lanes.ts `doneThisWeek`), keeping its order: Recently
+ *  done, whose rows have a check for their box, and the rest. A session marked done goes there at
+ *  once and stays a week, its worktree kept for part of it (`[sessions] keep_done_worktrees`) so
+ *  it can come back whole. With a search, the Recently done ones are listed with Archived shut
+ *  (boardLists.ts `archivedListed`). */
+export function recentlyDone<T extends { session: Session }>(rows: readonly T[], now: number): { recent: T[]; earlier: T[] } {
+  const recent: T[] = [];
+  const earlier: T[] = [];
+  for (const r of rows) (doneThisWeek(r.session, now) ? recent : earlier).push(r);
+  return { recent, earlier };
 }
 
 /** A worktree's heading as a row of the list: selected for its panel, and picked with others. */
@@ -409,8 +421,12 @@ interface SessionsViewProps {
   pinnedKeys: ReadonlySet<string>;
   /** What a session's row pins to the desktop when it's dragged out of the window, if it can be. */
   desktop: (row: SessionItem) => DesktopPinned | null;
-  /** Archived sessions, listed under a fold at the end. */
+  /** Archived sessions, listed under a fold at the end, those done this week with a check for
+   *  their box (`recentlyDone`). */
   archived: SessionItem[];
+  /** While a search is on with Archived shut: list only the Recently done ones of `archived`, and
+   *  offer the rest it found (boardLists.ts `archivedListed`). */
+  archivedRecentOnly?: boolean;
   /** Total archived sessions matching the current view/filters (shown on the section badge even
    *  while folded and before all pages have been loaded). Defaults to `archived.length`. */
   archivedCount?: number;
@@ -471,10 +487,72 @@ interface SessionsViewProps {
 
 const NO_KEYS: ReadonlySet<string> = new Set();
 
+interface ArchivedSectionProps {
+  archived: SessionItem[];
+  recentOnly: boolean;
+  count?: number;
+  hasMore?: boolean;
+  loading?: boolean;
+  loadingMore?: boolean;
+  error?: string | null;
+  onLoadMore?: () => void;
+  onRetry?: () => void;
+  now: number;
+  folded: boolean;
+  onToggle?: () => void;
+  row: (r: SessionItem) => ReactNode;
+}
+
+/** The Archived section at the end of Sessions, the latest first, as far as they've loaded, with
+ *  Show more for the rest; those done this week have a check for their box (`recentlyDone`). With
+ *  a search on and Archived shut, only the Recently done ones it found, and Show earlier for what
+ *  else it found; finding none done this week, it stays shut, its count saying how many it found. */
+function ArchivedSection({ archived, recentOnly, count, hasMore, loading, loadingMore, error, onLoadMore, onRetry, now, folded, onToggle, row }: ArchivedSectionProps) {
+  const total = count ?? archived.length;
+  const { recent, earlier } = recentlyDone(archived, now);
+  const shut = folded || (recentOnly && recent.length === 0);
+  if (total === 0 && !error) return null;
+  // What else a search found waits behind Show earlier, counted once a session from before this
+  // week has loaded or none is left to load (the newest come first).
+  const earlierLeft = recentOnly && (earlier.length > 0 || !hasMore) ? Math.max(0, total - recent.length) : 0;
+  const remaining = recentOnly ? 0 : Math.max(0, total - archived.length);
+  const foot = (label: string, onClick?: () => void, disabled?: boolean) => (
+    <div className="ca-archived-foot">
+      <button type="button" className="ca-btn ca-archived-more" disabled={disabled} onClick={onClick}>
+        {label}
+      </button>
+    </div>
+  );
+  return (
+    <section className="ca-bayblock ca-archived">
+      <SectionHeader icon="archive" label="Archived" count={total} folded={shut} onToggle={onToggle} />
+      {!shut && (
+        <div className="ca-bay-lanes">
+          {loading && archived.length === 0 ? (
+            <div className="ca-archived-loading">Loading archived sessions…</div>
+          ) : (
+            (recentOnly ? recent : archived).map(row)
+          )}
+          {error && (
+            <div className="ca-archived-error" role="alert">
+              <span>{error}</span>
+              {onRetry && (
+                <button type="button" className="ca-btn ca-archived-more" onClick={onRetry}>
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+          {!error && earlierLeft > 0 && foot(`Show ${earlierLeft} earlier`, onToggle)}
+          {!error && earlierLeft === 0 && hasMore && onLoadMore && foot(loadingMore ? 'Loading…' : remaining > 0 ? `Show more (${remaining} more)` : 'Show more', onLoadMore, loadingMore)}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], botKeys, onPlaceBot, listening, pinned, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
-  const archivedTotal = archivedCount ?? archived.length;
-  const archivedRemaining = Math.max(0, archivedTotal - archived.length);
+  const { orchestrators = [], botKeys, onPlaceBot, listening, pinned, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -685,37 +763,21 @@ export function SessionsView(props: SessionsViewProps) {
           )}
         </div>
       )}
-      {(archivedTotal > 0 || !!archivedError) && (
-        <section className="ca-bayblock ca-archived">
-          <SectionHeader icon="archive" label="Archived" count={archivedTotal} folded={isFolded('archived')} onToggle={toggleSection('archived')} />
-          {!isFolded('archived') && (
-            <div className="ca-bay-lanes">
-              {archivedLoading && archived.length === 0 ? (
-                <div className="ca-archived-loading">Loading archived sessions…</div>
-              ) : (
-                archived.map((r) => family(r, [], null, () => undefined))
-              )}
-              {archivedError && (
-                <div className="ca-archived-error" role="alert">
-                  <span>{archivedError}</span>
-                  {onRetryArchived && (
-                    <button type="button" className="ca-btn ca-archived-more" onClick={onRetryArchived}>
-                      Retry
-                    </button>
-                  )}
-                </div>
-              )}
-              {archivedHasMore && onLoadMoreArchived && !archivedError && (
-                <div className="ca-archived-foot">
-                  <button type="button" className="ca-btn ca-archived-more" disabled={archivedLoadingMore} onClick={onLoadMoreArchived}>
-                    {archivedLoadingMore ? 'Loading…' : archivedRemaining > 0 ? `Show more (${archivedRemaining} more)` : 'Show more'}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
+      <ArchivedSection
+        archived={archived}
+        recentOnly={archivedRecentOnly}
+        count={archivedCount}
+        hasMore={archivedHasMore}
+        loading={archivedLoading}
+        loadingMore={archivedLoadingMore}
+        error={archivedError}
+        onLoadMore={onLoadMoreArchived}
+        onRetry={onRetryArchived}
+        now={now}
+        folded={isFolded('archived')}
+        onToggle={toggleSection('archived')}
+        row={(r) => family(r, [], null, () => undefined)}
+      />
       {drag.ghost}
       {groupDrag.ghost}
       {botDrag.ghost}

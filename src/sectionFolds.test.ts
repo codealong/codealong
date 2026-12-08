@@ -10,7 +10,7 @@ function item(id: string, over: Parameters<typeof makeSession>[0] = {}, laneId =
 }
 
 describe('sectionFolds', () => {
-  it('folds active sections only when not searching, never folds day dividers, and keeps Archived under showArchived', () => {
+  it('folds active sections only when not searching, never folds day dividers, and opens Archived for a search', () => {
     const folded = new Set(['working', 'pinned', 'today', 'yesterday', 'week', 'older']);
     expect(isSectionFolded('working', folded, false, false)).toBe(true);
     expect(isSectionFolded('working', folded, false, true)).toBe(false);
@@ -18,9 +18,10 @@ describe('sectionFolds', () => {
     for (const day of ['today', 'yesterday', 'week', 'older']) {
       expect(isSectionFolded(day, folded, false, false)).toBe(false);
     }
-    // Archived starts folded and stays folded during search unless opened.
+    // Archived starts folded; a search opens it on what it finds done this week (boardLists.ts
+    // `archivedListed` says which), and showArchived on all of it.
     expect(isSectionFolded('archived', folded, false, false)).toBe(true);
-    expect(isSectionFolded('archived', folded, false, true)).toBe(true);
+    expect(isSectionFolded('archived', folded, false, true)).toBe(false);
     expect(isSectionFolded('archived', folded, true, false)).toBe(false);
   });
 

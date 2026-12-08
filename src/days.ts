@@ -11,17 +11,24 @@ export const DAYS: { id: DayId; label: string }[] = [
   { id: 'older', label: 'Older' },
 ];
 
+/** Local midnight `n` days before `now`'s day (0: today's). */
+function daysBack(now: number, n: number): number {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - n);
+  return d.getTime();
+}
+
+/** Where the Last 7 days heading starts: local midnight six days before today. What's after it is
+ *  this week's, the Archived list's Recently done among it (boardLists.ts `recentlyDone`). */
+export function weekStart(now: number): number {
+  return daysBack(now, 6);
+}
+
 /** `rows`, already in order, under each day heading by `at`; a heading with none under it is
  *  left in, with no rows, for the caller to drop. */
 export function byDay<T>(rows: T[], at: (r: T) => number, now: number): { id: DayId; label: string; rows: T[] }[] {
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  const daysBack = (n: number) => {
-    const d = new Date(today);
-    d.setDate(d.getDate() - n);
-    return d.getTime();
-  };
-  const [t0, t1, t6] = [today.getTime(), daysBack(1), daysBack(6)];
+  const [t0, t1, t6] = [daysBack(now, 0), daysBack(now, 1), weekStart(now)];
   const day = (r: T) => {
     const t = at(r);
     return t >= t0 ? 0 : t >= t1 ? 1 : t >= t6 ? 2 : 3;
