@@ -984,6 +984,41 @@ pub fn apply_read_wait(s: &mut Session, asked: i64) {
     }
 }
 
+/// Counts each parent session's active reporting helpers (`codealong start --helper --report`) and
+/// pending reporting starts (`pending`: `(parent_key, stuck, started_at)`), laying
+/// `Session::waiting_helpers` over non-archived parents. Leaves `Session::status` untouched so
+/// mid-turn rules (`Voice::due`, stop/steer, message queueing) still go by the session's own turn.
+pub fn apply_waiting_helpers(sessions: &mut [Session], pending: &[(String, bool, i64)]) {
+    let mut counts: HashMap<String, WaitingHelpers> = HashMap::new();
+    let mut bump = |parent: &str, waiting: bool, at: i64| {
+        let entry = counts.entry(parent.to_string()).or_insert(WaitingHelpers { working: 0, waiting: 0, since: at });
+        if waiting {
+            entry.waiting += 1;
+        } else {
+            entry.working += 1;
+        }
+        if at > 0 && (entry.since == 0 || at < entry.since) {
+            entry.since = at;
+        }
+    };
+    for s in sessions.iter().filter(|s| !s.archived && s.visitor.is_none()) {
+        let Some(h) = s.helper.as_ref().filter(|h| h.report && !h.yours) else { continue };
+        let Some(parent) = h.parent.as_deref() else { continue };
+        let at = s.status_since.unwrap_or(s.last_activity);
+        match s.status {
+            Status::Working => bump(parent, false, at),
+            Status::Needs | Status::Error => bump(parent, true, at),
+            Status::Unread | Status::Idle | Status::Stopped => {}
+        }
+    }
+    for (parent, stuck, at) in pending {
+        bump(parent, *stuck, *at);
+    }
+    for s in sessions.iter_mut() {
+        s.waiting_helpers = if s.archived { None } else { counts.get(&s.key).cloned() };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2380,5 +2415,43 @@ mod tests {
         let mut waiting = Session { status: Status::Needs, excerpt: Some("Bash · `ls`".into()), ..crate::fixtures::session("p") };
         apply_wake_ask(&mut waiting, NOW, "“Helper”");
         assert_eq!(waiting.excerpt.as_deref(), Some("Bash · `ls`"));
+    }
+
+    #[test]
+    fn active_reporting_helpers_mark_their_parent_without_changing_its_status() {
+        const MIN: i64 = 60_000;
+        let parent = Session { status: Status::Idle, status_since: Some(NOW - 10 * MIN), ..crate::fixtures::session("boss") };
+        let helper = |id: &str, status: Status, report: bool, yours: bool, archived: bool, since: i64| Session {
+            status,
+            status_since: Some(since),
+            archived,
+            helper: Some(Helper { parent: Some(parent.key.clone()), pr: None, report, yours }),
+            ..crate::fixtures::session(id)
+        };
+        let mut sessions = vec![
+            parent.clone(),
+            helper("h-work", Status::Working, true, false, false, NOW - 4 * MIN),
+            helper("h-need", Status::Needs, true, false, false, NOW - 7 * MIN),
+            helper("h-idle", Status::Idle, true, false, false, NOW - 20 * MIN),
+            // Non-reporting, user-taken-over, and archived helpers don't count.
+            helper("h-norep", Status::Working, false, false, false, NOW - 30 * MIN),
+            helper("h-yours", Status::Working, true, true, false, NOW - 30 * MIN),
+            helper("h-arch", Status::Working, true, false, true, NOW - 30 * MIN),
+        ];
+        // Pending reporting starts count too (non-stuck as working, stuck as waiting).
+        let pending = vec![(parent.key.clone(), false, NOW - 2 * MIN), (parent.key.clone(), true, NOW - 9 * MIN)];
+        apply_waiting_helpers(&mut sessions, &pending);
+        assert_eq!(sessions[0].status, Status::Idle, "parent status stays its own");
+        assert_eq!(sessions[0].waiting_helpers, Some(WaitingHelpers { working: 2, waiting: 2, since: NOW - 9 * MIN }));
+        assert!(sessions[0].waiting_on_helpers());
+
+        // Snoozed parents keep waiting_helpers data, but aren't considered waiting_on_helpers for listing.
+        sessions[0].snoozed_until = Some(NOW + 60 * MIN);
+        assert!(!sessions[0].waiting_on_helpers());
+
+        // Archived parents clear waiting_helpers.
+        sessions[0].archived = true;
+        apply_waiting_helpers(&mut sessions, &pending);
+        assert_eq!(sessions[0].waiting_helpers, None);
     }
 }

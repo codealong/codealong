@@ -87,6 +87,23 @@ describe('sortSessions by status', () => {
     const seen = { ...ended, session: { ...ended.session, status: 'idle' as const, reading: at(24, 14) } };
     expect(sessionSections([seen], 'status', now).map((s) => [s.label, keys(s.rows)])).toEqual([['Idle', ['ended']]]);
   });
+
+  it('keeps an idle parent waiting on reporting helpers in Working with its helpers nested under it', () => {
+    const now = new Date(2026, 8, 24, 15, 0).getTime();
+    const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
+    const boss = item('boss', at(24, 14), 'idle', at(24, 13), at(24, 14));
+    const coord: SessionItem = { ...boss, session: { ...boss.session, waitingHelpers: { working: 1, waiting: 0, since: at(24, 13) } } };
+    const helper: SessionItem = {
+      ...item('kid', at(24, 13), 'working', at(24, 13), at(24, 13)),
+      session: { ...item('kid', at(24, 13), 'working', at(24, 13), at(24, 13)).session, helper: { parent: 'boss', pr: null, report: true, yours: false } },
+    };
+    const busy = item('busy', at(24, 14), 'working', at(24, 14), at(24, 14));
+    const idle = item('plain', at(24, 14), 'idle', at(24, 14), at(24, 14));
+    expect(sessionSections([coord, helper, busy, idle], 'status', now).map((s) => [s.label, keys(s.rows)])).toEqual([
+      ['Working', ['boss', 'kid', 'busy']],
+      ['Idle', ['plain']],
+    ]);
+  });
 });
 
 describe('sortSessions by start', () => {

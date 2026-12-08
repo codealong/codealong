@@ -173,7 +173,7 @@ pub fn standing_of(s: &Session, work: &Work) -> Standing {
     if s.cut_short() {
         return Standing::CutShort;
     }
-    if s.background.is_some() || s.running.is_some() || s.stalled_since.is_some() || s.queued_at.is_some() || !s.queued.is_empty() || s.snoozed_until.is_some() {
+    if s.background.is_some() || s.running.is_some() || s.waiting_helpers.is_some() || s.stalled_since.is_some() || s.queued_at.is_some() || !s.queued.is_empty() || s.snoozed_until.is_some() {
         return Standing::ToCome;
     }
     if reply_asks(s) {
@@ -490,5 +490,10 @@ mod tests {
         let mut landed = vec![own(vec![says("Landed: 1a2b3c4 is in origin/main.")], GitInfo::default())];
         settle_finished(&mut landed, &[], &[]);
         assert_eq!(landed[0].sessions[0].finished.as_ref().map(|f| (f.sure, f.why.join(", "))), Some((true, "it says its change landed".to_string())));
+        // Active reporting helpers keep a session from reading as finished even when its PR merged.
+        let mut coordinating = vec![own(vec![Session { waiting_helpers: Some(WaitingHelpers { working: 2, waiting: 0, since: NOW - 60_000 }), ..done.clone() }], GitInfo::default())];
+        settle_finished(&mut coordinating, &[pr(10, PrState::Merged, &done)], &[]);
+        assert_eq!(coordinating[0].sessions[0].finished, None);
+        assert_eq!(standing_of(&coordinating[0].sessions[0], &Work { prs: vec![(10, PrState::Merged)], ..Default::default() }), Standing::ToCome);
     }
 }

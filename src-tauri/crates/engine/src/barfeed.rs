@@ -327,6 +327,7 @@ pub fn feed(shown: Shown) -> BarFeed {
             if s.visitor.is_some() || s.archived || s.unattended() {
                 continue;
             }
+            let waiting_helpers = s.waiting_on_helpers();
             let group = match group_of(s.status) {
                 Some(Group::Working) => Group::Working,
                 _ if s.snoozed_until.is_some() => Group::Snoozed,
@@ -335,6 +336,7 @@ pub fn feed(shown: Shown) -> BarFeed {
                 // reply, it's with what's working for the moment that takes.
                 _ if s.aside.is_some() || s.reading.is_some() => Group::Working,
                 Some(g) => g,
+                None if waiting_helpers => Group::Working,
                 None if board.generated_at - s.started_at.unwrap_or(s.last_activity) <= RECENT_MS => Group::Recent,
                 None => continue,
             };
@@ -349,13 +351,14 @@ pub fn feed(shown: Shown) -> BarFeed {
                 detail: t.detail.clone(),
                 disabled: t.disabled,
             });
-            // One set aside has been waiting on its side conversation since you set it aside.
-            let at = s.aside.unwrap_or(s.status_since.unwrap_or(s.last_activity));
+            // One set aside has been waiting on its side conversation since you set it aside;
+            // one waiting on reporting helpers since the earliest helper began.
+            let at = s.aside.or_else(|| waiting_helpers.then(|| s.waiting_helpers.as_ref().map(|w| w.since)).flatten()).unwrap_or(s.status_since.unwrap_or(s.last_activity));
             let item = BarItem {
                 key: s.key.clone(),
                 group,
-                status: if s.aside.is_some() || s.reading.is_some() { Status::Working } else { s.status },
-                waiting: s.waits_in_background() || s.aside.is_some(),
+                status: if s.aside.is_some() || s.reading.is_some() || waiting_helpers { Status::Working } else { s.status },
+                waiting: s.waits_in_background() || s.aside.is_some() || waiting_helpers,
                 asks: s.asks,
                 cut_off: s.cut_off,
                 title: s.title.clone(),
@@ -897,6 +900,21 @@ mod tests {
         let c = session("c", Status::Working, NOW - 50);
         let got: Vec<String> = feed(Shown::here(&board(vec![lane("/a", vec![a, c], false)], vec![]))).items.into_iter().map(|i| i.key).collect();
         assert_eq!(got, vec!["a".to_string(), "c".to_string()]);
+    }
+
+    #[test]
+    fn idle_session_waiting_on_helpers_appears_in_working_as_waiting() {
+        let mut coord = session("coord", Status::Idle, NOW - 200);
+        coord.waiting_helpers = Some(crate::model::WaitingHelpers { working: 2, waiting: 0, since: NOW - 60 });
+        let mut snoozed = session("snoozed", Status::Idle, NOW - 200);
+        snoozed.snoozed_until = Some(NOW + 60_000);
+        snoozed.waiting_helpers = Some(crate::model::WaitingHelpers { working: 1, waiting: 0, since: NOW - 50 });
+        let f = feed(Shown::here(&board(vec![lane("/a", vec![coord, snoozed], false)], vec![])));
+        let c = f.items.iter().find(|i| i.key == "coord").expect("coord pill");
+        assert_eq!((c.group, c.status, c.waiting, c.since), (Group::Working, Status::Working, true, NOW - 60));
+        assert!(f.items.iter().all(|i| i.key != "snoozed"));
+        let s = f.snoozed.iter().find(|i| i.key == "snoozed").expect("snoozed pill");
+        assert_eq!((s.group, s.waiting), (Group::Snoozed, false));
     }
 
     #[test]

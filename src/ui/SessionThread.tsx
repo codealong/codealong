@@ -82,7 +82,7 @@ import { FollowUpContext } from './Markdown';
 import { ThreadGrows } from './SentFiles';
 import { Button, cx, Icon, Rich } from './primitives';
 import { useAside } from '../side';
-import { needOf, waitsInBackground } from '../lanes';
+import { needOf } from '../lanes';
 import { showsCall, useShownCall } from '../questionsBox';
 import { RunContext, type RunPlace } from './RunButton';
 import { useReloads } from '../reload';
@@ -93,7 +93,7 @@ import { LiveReply } from '../liveReply';
 import { scaleOf } from '../zoom';
 import { useThreadFind, type FindAsk } from './ThreadFind';
 import { Reading } from './Tip';
-import { Waiting, Working } from './Working';
+import { SessionActivity } from './Working';
 import { held, keysIn } from '../platform';
 import { asCue, saysNothing, toldIn } from '../listening';
 import { foldQuietRuns, isScheduleStart } from '../orchestrators';
@@ -990,7 +990,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               {/* Not for one gone silent, which its header speaks for. One that waits on a command
                   you allowed in your terminal, or whose turn is over and waits on a command it left
                   running in the background, says what it waits on. */}
-              {loaded && s.status === 'working' && !s.stalledSince && (s.running || waitsInBackground(s) ? <Waiting session={s} onGrow={follow} /> : <Working session={s} tips={tips} reply={reply} pending={pending != null} onGrow={follow} />)}
+              {loaded && <SessionActivity session={s} tips={tips} reply={reply} pending={pending != null} onGrow={follow} />}
               {/* Not for a reply that asks you something: its excerpt is the reply's own question
                   (board.rs `needs_your_answer`), which ends the conversation just above. Nor while
                   the box below shows a call, which says what this would: a harness can hold back

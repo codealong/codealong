@@ -5780,6 +5780,13 @@ aside?: number | null,
  */
 reading?: number | null, 
 /**
+ * Active reporting helpers this session waits on (`board::apply_waiting_helpers`,
+ * `codealong start --helper --report`): its own turn may have ended, so its status stays its
+ * own while the windows list and draw it as waiting on them and keep it from reading as
+ * finished. None when no reporting helpers are active, and from Macs before 2026-12-08.
+ */
+waitingHelpers?: WaitingHelpers, 
+/**
  * Replies another session suggested you send it (`codealong session suggest`), shown above
  * its box to send with a click, while they still answer where it stands
  * (`board::suggestions_hold`). None from Macs before 2026-10-09.
@@ -7703,6 +7710,8 @@ note: string,
  * When it was marked; 0 when written by hand without a time.
  */
 since: number, };
+
+export type WaitingHelpers = { working: number, waiting: number, since: number, };
 
 export type WakeAsk = { 
 /**

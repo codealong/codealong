@@ -10,7 +10,7 @@ import { shortOf } from './devices';
 import { agoPhrase, duration, withTimes } from './format';
 import type { InsightLabel } from './insights';
 import { resetsPhrase } from './format';
-import type { Bay, Lane, Need, Pr, PrItem, Raised, Session, SessionLimit, SideGlance, Status } from './types';
+import type { Bay, Lane, Need, Pr, PrItem, Raised, Session, SessionLimit, SideGlance, Status, WaitingHelpers } from './types';
 
 /** The status filter an agent falls under, for the statuses that have one. */
 export const AGENT_BAY: Partial<Record<Status, Bay>> = { needs: 'needs', error: 'needs', working: 'working', unread: 'unread' };
@@ -35,12 +35,12 @@ export function waitingSince(s: Session): number | null {
   return s.status === 'needs' || s.status === 'error' ? (s.statusSince ?? s.lastActivity) : null;
 }
 
-/** When a session's status began. */
-const statusAt = (s: Session) => s.statusSince ?? s.lastActivity;
+/** When a session's status began (or when its earliest active reporting helper began). */
+const statusAt = (s: Session) => (waitingOnHelpers(s) && s.waitingHelpers!.since > 0 ? s.waitingHelpers!.since : (s.statusSince ?? s.lastActivity));
 
 /** Since when a working session has worked on what you last asked, as the engine counts it: a
  *  prompt sent while it works goes on in the same status. Null when its status doesn't say. */
-export const workingSince = (s: Session) => (s.statusSince != null ? Math.max(s.statusSince, s.lastPromptAt) : null);
+export const workingSince = (s: Session) => (waitingOnHelpers(s) ? (s.waitingHelpers!.since > 0 ? s.waitingHelpers!.since : null) : s.statusSince != null ? Math.max(s.statusSince, s.lastPromptAt) : null);
 
 /** A helper whose turns are for what it helps, not for you: every helper but one you're talking
  *  to (`Helper.yours`), which is listed and waits on you as a session of yours does. The
@@ -80,10 +80,29 @@ export function heldBack(s: Pick<Session, 'snoozedUntil' | 'aside' | 'status' | 
   return s.snoozedUntil != null || s.aside != null || readingReply(s);
 }
 
-/** The status a session is listed under: one set aside, or waiting for Jev's read of its reply, is
- *  with what's working (`setAside`, `readingReply`). */
-export function listedStatus(s: Pick<Session, 'status' | 'aside' | 'reading'>): Session['status'] {
-  return setAside(s) || readingReply(s) ? 'working' : s.status;
+/** Idle or stopped only in that its own turn ended while reporting helpers it started are still
+ *  active (`Session.waitingHelpers`, board/overlays.rs `apply_waiting_helpers`): listed with
+ *  working and drawn waiting, unless snoozed. The engine's `Session::waiting_on_helpers` says the
+ *  same. */
+export function waitingOnHelpers(s: Pick<Session, 'status'> & Partial<Pick<Session, 'waitingHelpers' | 'snoozedUntil'>>): boolean {
+  return s.waitingHelpers != null && (s.status === 'idle' || s.status === 'stopped') && s.snoozedUntil == null;
+}
+
+/** How a session describes the active reporting helpers it waits on (`Session.waitingHelpers`),
+ *  mirroring `board/headlines.rs` `waiting_helpers_words`. */
+export function waitingHelpersWords(w: Pick<WaitingHelpers, 'working' | 'waiting'>): string {
+  const total = w.working + w.waiting;
+  const base = total === 1 ? 'Waiting on 1 helper' : `Waiting on ${total} helpers`;
+  if (w.waiting === 0) return base;
+  if (total === 1) return `${base} · needs you`;
+  return `${base} · ${w.waiting} ${w.waiting === 1 ? 'needs' : 'need'} you`;
+}
+
+/** The status a session is listed under: one set aside, waiting for Jev's read of its reply, or
+ *  waiting on active reporting helpers is with what's working (`setAside`, `readingReply`,
+ *  `waitingOnHelpers`). */
+export function listedStatus(s: Pick<Session, 'status'> & Partial<Pick<Session, 'aside' | 'reading' | 'waitingHelpers' | 'snoozedUntil'>>): Session['status'] {
+  return setAside(s) || readingReply(s) || waitingOnHelpers(s) ? 'working' : s.status;
 }
 
 /** Snoozed and not running: it waits apart until its time, out of Needs you and Your turn, as on
@@ -553,8 +572,9 @@ export function sessionHeadline(s: Session): [string, string | null] {
     case 'idle':
     case 'stopped':
       // What it last said, as a finished turn's row says (an orchestrator's, what its last run came
-      // to): when it was is the row's own time, which "last turn 20m ago" only said again.
-      return [`${acct} · ${s.title}`, s.excerpt];
+      // to): when it was is the row's own time, which "last turn 20m ago" only said again. While
+      // active reporting helpers are running, say what it waits on instead of stale text.
+      return [`${acct} · ${s.title}`, waitingOnHelpers(s) ? waitingHelpersWords(s.waitingHelpers!) : s.excerpt];
   }
 }
 

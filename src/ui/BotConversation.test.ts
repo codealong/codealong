@@ -139,4 +139,19 @@ describe('a bot’s session’s panel', () => {
     expect(engine.sent('show_main')).toEqual([{ reveal: { kind: 'session', laneId: '/r/northwind/api', key: 'claude:claude:sec-13', find: 'One: the signing key is due 12-27.' } }]);
     act(() => root.unmount());
   });
+
+  it('shows a live waiting line below the conversation while an idle bot waits on reporting helpers', async () => {
+    engine.answer('bot_conversation', {
+      start: 0,
+      entries: [{ kind: 'reply', at: 1_000, from: 900, session: s.key, n: 3, text: 'Dispatched two helpers.' }],
+    });
+    const waiting = { ...s, status: 'idle' as const, waitingHelpers: { working: 2, waiting: 1, since: Date.now() - 120_000 } };
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(BotConversation, { bot: { ...bot, said: 1_000 } as BotItem, session: waiting, now: Date.now(), onShowSession: () => {} })));
+    await settle();
+    const line = host.querySelector('.ca-working.is-waiting');
+    expect(line?.textContent).toContain('Waiting on 3 helpers · 1 needs you');
+    act(() => root.unmount());
+  });
 });

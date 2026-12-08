@@ -1792,6 +1792,8 @@ mod tests {
             Session { live: false, ..at("idle", "stopped", Status::Stopped, 10, 500) },
             // An orchestrator's row says what its last run came to, not when it was.
             Session { orchestrator: Some(crate::model::Orchestrator { schedule: "orch".into(), ..Default::default() }), ..said(at("idle", "orchestrator", Status::Idle, 600, 600), NOTHING_NEW) },
+            // An idle session waiting on active reporting helpers says so in its detail.
+            Session { waiting_helpers: Some(WaitingHelpers { working: 2, waiting: 1, since: NOW - 15 * MIN }), ..said(at("idle", "waiting-helpers", Status::Idle, 50, 40), "Kicked off helpers.") },
             // A PR, in each state it can be in, speaks for a worktree whose agents are quiet,
             // and not for one where an agent works.
             said(at("review", "in-review", Status::Idle, 410, 400), "Opened the PR."),

@@ -244,4 +244,21 @@ describe('the session header’s browser tab chips', () => {
     act(() => root.unmount());
     el.remove();
   });
+
+  it('shows waiting-on-helpers status in the header meta line when an idle session waits on reporting helpers', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const session = fx.session({
+      status: 'idle',
+      waitingHelpers: { working: 2, waiting: 1, since: fx.NOW - 180_000 },
+    });
+
+    act(() => root.render(<SessionHeader lane={lane} session={session} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />));
+    const meta = el.querySelector('.ca-sessinsp-meta')?.textContent ?? '';
+    expect(meta).toContain('Waiting on 3 helpers · 1 needs you · for 3m');
+
+    act(() => root.unmount());
+    el.remove();
+  });
 });
