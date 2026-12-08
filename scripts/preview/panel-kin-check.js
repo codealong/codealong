@@ -1,7 +1,8 @@
 // Checks where a session came from and what came of it in its panel's header (SessionPanel.tsx):
 // the one it came from is a line over the title, the ones that came of it are rows under it, each
 // with its status; a right-click on one gives that session's menu, and a click shows its panel.
-// A session that started several lists the latest and "+N more" beside it, which lists the rest.
+// A session that started several has them in a tree (lineage.ts `cameTree`): those at work,
+// waiting on you or with a turn to see in sight, the rest under Show N finished, which opens to them.
 // @fixture-run: PREVIEW_WAIT=90000 scripts/preview.sh sessions '' scripts/preview/panel-kin-check.js
 // The bar's peek has the same header (SessionHeader.tsx); there a click on one opens it in the peek:
 //   PREVIEW_TRANSCRIPT=<key of a session with kin> PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/panel-kin-check.js
@@ -87,19 +88,20 @@
     if (!many || !(await select(many.title))) note('a session with several skipped');
     else {
       var shownRows = function () { return document.querySelectorAll('.ca-sessinsp-kids .ca-sessinsp-kin'); };
-      var more = document.querySelector('.ca-sessinsp-kids-more');
-      var latest = kids(many).slice().sort(function (a, b) { return (b.startedAt || b.lastPromptAt) - (a.startedAt || a.lastPromptAt); })[0];
-      check('several are cut to the latest and the rest counted', shownRows().length === 1 && !!more && more.textContent.trim() === '+' + (kids(many).length - 1) + ' more', shownRows().length + ' / ' + (more && more.textContent));
-      check('the one shown is the latest started', shownRows()[0].querySelector('.ca-sessinsp-kin-title').textContent === latest.title, latest.title);
-      var line = shownRows()[0].getBoundingClientRect();
-      check('the button is beside it, not under', !!more && Math.abs(more.getBoundingClientRect().top - line.top) < 6);
-      if (more) more.click();
-      await wait(300);
-      check('which lists them all', shownRows().length === kids(many).length);
-      var fewer = document.querySelector('.ca-sessinsp-kids-more');
-      if (fewer) fewer.click();
-      await wait(300);
-      check('and puts them away again', shownRows().length === 1);
+      var more = function () { return document.querySelector('.ca-sessinsp-kids-more'); };
+      var inSight = kids(many).filter(function (s) { return ['needs', 'error', 'working', 'unread'].indexOf(s.status) >= 0; });
+      var folded = kids(many).length - inSight.length;
+      check('those at work, waiting on you or with a turn to see are in the tree', shownRows().length === inSight.length && inSight.length > 0, shownRows().length + ' / ' + inSight.length);
+      check('the rest, finished, fold under Show N finished', folded === 0 ? !more() : !!more() && more().textContent.trim() === 'Show ' + folded + ' finished', more() && more().textContent);
+      check('each but the last goes on down to the next', Array.prototype.slice.call(document.querySelectorAll('.ca-sessinsp-kids .ca-sessinsp-kid'), 0, -1).every(function (k) { return k.classList.contains('goes-on'); }));
+      if (more()) {
+        more().click();
+        await wait(300);
+        check('which opens to them all', shownRows().length === kids(many).length);
+        more().click();
+        await wait(300);
+        check('and puts them away again', shownRows().length === inSight.length);
+      }
     }
     done();
   };

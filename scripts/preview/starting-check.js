@@ -76,10 +76,9 @@
     var title = r.querySelector('.ca-sessinsp-kin-title').getBoundingClientRect();
     check('its title, then its state, on one line', Math.abs(state.top - title.top) < 4 && state.left >= title.right - 1, Math.round(title.right) + ' / ' + Math.round(state.left));
 
-    var more = q('.ca-sessinsp-kids-more');
-    check('the older one waits behind “+1 more”', !!more && more.textContent === '+1 more' && /Started, starting: Codex on codex/.test(more.title), more && more.title);
-    more.click();
+    // A start on its way is never finished: both are in the header's tree, the stuck one first.
     await until(function () { return rows().length === 2; }, 3000, 'both starts');
+    check('the older one is in the tree under it, nothing folded', !q('.ca-sessinsp-kids-more') && rows()[0] === row(), rows().map(function (x) { return x.textContent; }).join(' | '));
     var second = rows()[1];
     check('opened, the older one says it is starting, titled by its harness without a prompt, and is clickable too', text(second, '.ca-sessinsp-kin-state') === 'Starting' && text(second, '.ca-sessinsp-kin-title') === 'Codex on codex' && !second.classList.contains('is-stuck') && second.tagName === 'BUTTON' && !second.disabled, second.tagName + ' ' + second.textContent);
 

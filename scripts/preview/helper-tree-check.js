@@ -36,6 +36,8 @@
       check('each but the last goes on down to the next', rows.slice(0, -1).every(function (p) { return p.classList.contains('goes-on'); }));
       var more = q('.ca-sessinsp-kids-more');
       check('what’s finished, if anything, folds under Show N finished', !more || /^Show \d+ finished$/.test(more.textContent.trim()), more && more.textContent);
+      var tree = getComputedStyle(q('.ca-sessinsp-kids'));
+      check('a long tree scrolls in its place, so the box keeps its own', tree.overflowY === 'auto' && parseFloat(tree.maxHeight) > 0 && parseFloat(tree.maxHeight) <= 200 && !!q('.ca-composer') && q('.ca-composer').getBoundingClientRect().bottom <= window.innerHeight, tree.overflowY + ' ' + tree.maxHeight);
       q('.ca-sessinsp-kin', lodash).dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
       return until(function () { return q('.ca-kincard'); }, 3000, 'its card');
     })
