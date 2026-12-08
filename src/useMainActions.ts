@@ -217,6 +217,7 @@ export interface MainActionsDeps {
   setPreviewFor: Dispatch<SetStateAction<string | null>>;
   openSettings: ReturnType<typeof useSettingsAt>['openSettings'];
   setCleaning: Dispatch<SetStateAction<Lane[] | null>>;
+  setDeleting: Dispatch<SetStateAction<Lane | null>>;
 }
 
 export function useMainActions(deps: MainActionsDeps) {
@@ -264,6 +265,7 @@ export function useMainActions(deps: MainActionsDeps) {
     setPreviewFor,
     openSettings,
     setCleaning,
+    setDeleting,
   } = deps;
   const { view, setView, sessionGroup, helpersShown, toggleHelpers, setHelpersShownList } = prefs;
   const { lanes, rawLanes, homes, allHomes, archivedItems, pinnedRows, groupedSecs, kanbanCols, helpersOf, runsOf, sidesOf } = lists;
@@ -370,6 +372,7 @@ export function useMainActions(deps: MainActionsDeps) {
     setPreviewFor,
     openSettings,
     setCleaning,
+    setDeleting,
   };
   /**
    * A session's right-click menu, as every window has it (menus.ts), with what only this window

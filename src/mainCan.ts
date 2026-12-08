@@ -75,10 +75,12 @@ export interface MainHas {
   helpersShown?: ReadonlySet<string>;
   toggleHelpers?: (shownKey: string) => void;
   todoStore: { labels: Label[] };
-  /** The worktree whose preview URL is being set, Settings at a section, and Clean up worktree…. */
+  /** The worktree whose preview URL is being set, Settings at a section, Clean up worktree… and
+   *  Delete worktree…. */
   setPreviewFor: (id: string) => void;
   openSettings: (section?: SettingsSection, focus?: string | null) => void;
   setCleaning: (lanes: Lane[]) => void;
+  setDeleting: (lane: Lane) => void;
 }
 
 /**
@@ -173,5 +175,6 @@ export function laneCanOf(has: MainHas, lane: Lane): menus.LaneCan {
     desktop: has.onDesktop,
     boards: has.boardItems('worktree', [lane.id]),
     cleanUp: has.setCleaning,
+    deleteWorktree: has.setDeleting,
   };
 }

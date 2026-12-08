@@ -3400,6 +3400,21 @@ export type LoadLevel = "calm" | "busy" | "strained";
 
 export type LogoStatus = "error" | "needs" | "unread" | "working" | "idle";
 
+export type Lost = { 
+/**
+ * Files by their path in the worktree, as git status lists them.
+ */
+files: Array<string>, fileCount: number, 
+/**
+ * Commits by subject, newest first.
+ */
+commits: Array<string>, commitCount: number, 
+/**
+ * What Delete worktree is asked with (`api::params::Remove::seen`): the worktree as this was
+ * read, its HEAD and its counts. One that changed since stays, to be looked at again.
+ */
+stamp: string, };
+
 export type MarkdownRead = { "kind": "text", text: string, } | { "kind": "asksFirst" };
 
 export type Mcp = { account: string, 
@@ -4694,7 +4709,11 @@ steps: Array<string>,
  * It went, but not all as asked: the rest of the repo's teardown failed, or a job's record
  * stayed. `message` says what, and it's worth showing where "removed" is said for several.
  */
-noted: boolean, };
+noted: boolean, 
+/**
+ * What only it has, which keeps it (a dry run) or Delete threw away; none from older Macs.
+ */
+lost?: Lost | null, };
 
 export type RepoCfg = { reviews?: ReviewsPatch, pull_requests?: PullRequestsPatch, };
 

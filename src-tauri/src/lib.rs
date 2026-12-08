@@ -234,8 +234,8 @@ fn add_settings_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 const SETTINGS_MENU_ID: &str = "settings";
 const SETUP_MENU_ID: &str = "setup";
 
-/// Puts New window (⌘⇧N) at the top of the File menu, and Close idle sessions… and Close stale
-/// terminals… under it. Choosing New window asks the front window for another window on the
+/// Puts New window (⌘⇧N) at the top of the File menu, and Close idle sessions…, Close stale
+/// terminals… and Clean up worktrees… under it. Choosing New window asks the front window for another window on the
 /// project it shows; without one (closing the main window only hides it), the main window comes
 /// back. The menu's shortcut works with no window open, where a page's own keys can't.
 fn add_new_window_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -249,10 +249,11 @@ fn add_new_window_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     let item = MenuItem::with_id(app, NEW_WINDOW_MENU_ID, "New window", true, Some("CmdOrCtrl+Shift+N"))?;
     let close_idle = MenuItem::with_id(app, CLOSE_IDLE_MENU_ID, "Close idle sessions…", true, None::<&str>)?;
     let close_stale = MenuItem::with_id(app, CLOSE_STALE_MENU_ID, "Close stale terminals…", true, None::<&str>)?;
-    file.prepend_items(&[&item, &PredefinedMenuItem::separator(app)?, &close_idle, &close_stale, &PredefinedMenuItem::separator(app)?])?;
+    let clean_up = MenuItem::with_id(app, CLEAN_UP_MENU_ID, "Clean up worktrees…", true, None::<&str>)?;
+    file.prepend_items(&[&item, &PredefinedMenuItem::separator(app)?, &close_idle, &close_stale, &clean_up, &PredefinedMenuItem::separator(app)?])?;
     app.on_menu_event(|app, event| {
         let id = event.id().as_ref();
-        if id != NEW_WINDOW_MENU_ID && id != CLOSE_IDLE_MENU_ID && id != CLOSE_STALE_MENU_ID {
+        if ![NEW_WINDOW_MENU_ID, CLOSE_IDLE_MENU_ID, CLOSE_STALE_MENU_ID, CLEAN_UP_MENU_ID].contains(&id) {
             return;
         }
         match front_window(app) {
@@ -261,8 +262,8 @@ fn add_new_window_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
             }
             None => {
                 let _ = front::show_main(app, None);
-                // Close idle sessions and Close stale terminals are dialogs, so the main window
-                // opens them.
+                // Close idle sessions, Close stale terminals and Clean up worktrees are dialogs,
+                // so the main window opens them.
                 if id != NEW_WINDOW_MENU_ID {
                     let _ = app.emit_to("main", id, ());
                 }
@@ -306,6 +307,7 @@ const WEBSITE_MENU_ID: &str = "website";
 const NEW_WINDOW_MENU_ID: &str = "new-window";
 const CLOSE_IDLE_MENU_ID: &str = "close-idle";
 const CLOSE_STALE_MENU_ID: &str = "close-stale";
+const CLEAN_UP_MENU_ID: &str = "clean-up-worktrees";
 
 /// Puts Analytics… (⇧⌘U) at the foot of the View menu: the window that says what sessions used and
 /// cost (src/ui/UsageDialog.tsx), a dialog the front board window opens, or the main window when

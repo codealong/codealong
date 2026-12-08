@@ -6179,6 +6179,23 @@ Worktrees outside your projects (Elsewhere) aren't read by git on the board, so 
 offer it; `codealong worktree remove <path> [--dry-run]` does, from the command line, and
 `codealong worktrees` says of each whether it can go.
 
+*File › Clean up worktrees…* lists this Mac's worktrees nothing happened in for a while (a week, or
+12 hours, a day or 3 days as you pick), oldest first, each as the check above finds it now, asked
+one at a time. Main checkouts, folders, reusable worktrees and ones a session runs in aren't listed.
+The ones with nothing in them to lose start ticked, to remove together. One the check keeps says
+why, and names what only it has: its uncommitted and untracked files by path, and its commits on no
+remote by subject, the first dozen of each.
+
+*A worktree's right-click menu › Delete worktree…*, and Delete… in that list, is for work you mean
+to throw away: it's offered for a worktree the check keeps, never a main checkout, a folder, a
+reusable worktree or one a session runs in. It names what would be lost as the list does, and
+what would run, and asks first. Then the repo's `WorktreeRemove` hook runs where it has one, as for
+Clean up, then `git worktree remove --force` takes what's left, and `git branch -D` its branch
+where no other worktree has it, whatever it holds; a Claude Code background job's record goes as
+it does for Clean up. One that changed since you were shown it (a new commit, another file) stays,
+to be looked at again. The command line has no way to do it: an agent removes only what loses
+nothing.
+
 ## Your other devices
 
 *Settings › Devices; off until you turn it on*

@@ -193,8 +193,9 @@ pub const IMAGE_MAX_BYTES: usize = 20 * 1024 * 1024;
 pub const IMAGE_READ: &str = "image-read";
 /// Removes a worktree (`key`, its lane's id) when nothing in it would be lost (the lane's
 /// `cleanup`), through the repo's own teardown when it declares one, answering `Removal`; with
-/// `dry_run`, only says whether it can go and what would run. It can't be undone, so another
-/// device needs remote control. Macs before 2026-10-12 refuse it as a request they don't know.
+/// `dry_run`, only says whether it can go and what would run; with `discard`, Delete worktree's
+/// (cleanup.rs `discard`). It can't be undone, so another device needs remote control. Macs
+/// before 2026-10-12 refuse it as a request they don't know.
 pub const WORKTREE_REMOVE: &str = "worktree-remove";
 /// The skills a session (`key`) could be asked to run by name, for its box's `/` list: its
 /// folder's and its account's, as its machine reads them, answering the engine's `skills::Listed`.
@@ -569,13 +570,19 @@ pub mod params {
         pub keys: Vec<String>,
     }
 
-    /// `worktree-remove`: whether only to say what would happen.
+    /// `worktree-remove`: whether only to say what would happen, and whether to throw away what
+    /// only it has (Delete worktree), as `seen` (its `Lost::stamp`) says you were shown. A Mac
+    /// before 2026-12-07 reads neither, and removes it only where nothing would be lost.
     #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
     #[serde(default)]
     pub struct Remove {
         #[serde(skip_serializing_if = "String::is_empty")]
         pub key: String,
         pub dry_run: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pub discard: bool,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub seen: String,
     }
 
     /// `image-keep`: the image's name, and its bytes in base64.
@@ -1399,6 +1406,9 @@ pub struct Removal {
     /// stayed. `message` says what, and it's worth showing where "removed" is said for several.
     #[serde(default)]
     pub noted: bool,
+    /// What only it has, which keeps it (a dry run) or Delete threw away; none from older Macs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<crate::model::Lost>,
 }
 
 /// How a message sent to a session would reach it, for its box to say before you send: the first

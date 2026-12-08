@@ -3,7 +3,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { Pushes, type BoardPush } from '../boardPush';
 import type { BoardDoc, BoardOp } from '../boards/model';
-import type { Board, EditorIcon, ServerWait, TextFound } from '../types';
+import type { Board, EditorIcon, Lost, ServerWait, TextFound } from '../types';
 import type { JsonValue } from '../wire/types';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
@@ -130,12 +130,13 @@ export async function setReusable(laneId: string, on: boolean): Promise<number |
 /** What removing a worktree came to, or with `dryRun` would (actions.rs `remove_worktree`):
  *  whether it's gone (or can go), what happened in a sentence, and what ran (or would), in order.
  *  `noted` when it went but not all as asked (the rest of the repo's teardown failed), which the
- *  message says. */
+ *  message says. `lost` names what only it has: what keeps it, or what Delete would throw away. */
 export interface Removal {
   removed: boolean;
   message: string;
   steps: string[];
   noted?: boolean;
+  lost?: Lost | null;
 }
 
 /** Removes a worktree when nothing in it would be lost, through the repo's own WorktreeRemove
@@ -144,6 +145,21 @@ export interface Removal {
 export async function removeWorktree(laneId: string, dryRun: boolean): Promise<Removal> {
   if (!inTauri) return { removed: false, message: '', steps: [] };
   return serverCall('remove_worktree', { laneId, dryRun });
+}
+
+/** Calls `cb` when File › Clean up worktrees… asks this window to show its dialog. */
+export function onCleanUpWorktrees(cb: () => void): () => void {
+  return onWindowEvent('clean-up-worktrees', () => cb());
+}
+
+/** Delete worktree: removes a worktree with what only it has, forced, and its branch (the
+ *  engine's cleanup.rs `discard`), once you've been shown what it would lose: `seen` is that
+ *  answer's `lost.stamp`, and one that changed since stays. With `dryRun`, says what it would lose
+ *  and what would run, `removed` false where it can't be deleted (a main checkout, a reusable
+ *  worktree, one a session runs in). */
+export async function deleteWorktree(laneId: string, dryRun: boolean, seen = ''): Promise<Removal> {
+  if (!inTauri) return { removed: false, message: '', steps: [] };
+  return serverCall('delete_worktree', { laneId, dryRun, seen });
 }
 
 /** A project's boards as they were made, without their canvases (boards.rs `list`). */

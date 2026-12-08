@@ -345,6 +345,13 @@ calls! {
         actions::typed(actions::run(&c.engine, &c.peers, api::WORKTREE_REMOVE, &lane_id, api::params::Remove { dry_run, ..Default::default() })?)
     }
 
+    /// Delete worktree: removes a worktree with what only it has, and its branch, once you've
+    /// been shown that (`seen`, the stamp of what a dry run said it would lose), or with `dry_run`
+    /// says what it would lose and what would run (cleanup.rs `discard`), on the device it's on.
+    fn delete_worktree(c, lane_id: String, dry_run: bool, seen: String) -> Result<api::Removal, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::WORKTREE_REMOVE, &lane_id, api::params::Remove { dry_run, discard: true, seen, ..Default::default() })?)
+    }
+
     fn set_pinned_worktrees(c, ids: Vec<String>) -> Result<(), String> {
         c.engine.set_pinned_worktrees(ids);
         Ok(())

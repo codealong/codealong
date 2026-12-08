@@ -1897,6 +1897,31 @@ window.__TAURI_INTERNALS__ = {
     // Close stale terminals: a shell and a dev server of its own, then a tab for each of the
     // board's live sessions in a terminal, quiet that long, the ones that need you unticked.
     // Nothing is closed. The first key asked to close stays open, as the tab you're in would.
+    // Clean up's check and Delete worktree, as the engine's cleanup.rs answers them: a worktree
+    // the board says can go can; one it keeps names made-up files and commits only it has. The
+    // board as the page has it, so an init that changes it is answered as it says.
+    if (cmd === 'remove_worktree' || cmd === 'delete_worktree') {
+      return window.__TAURI_INTERNALS__.invoke('get_board').then(function (board) {
+        var lane = board.lanes.find(function (l) { return l.id === args.laneId; }) || { callsign: args.laneId.split('/').pop(), cleanup: { ok: false, why: '2 uncommitted files, 1 commit on no remote' } };
+        var name = lane.callsign;
+        var main = '~/projects/' + (lane.repo || 'app');
+        var at = lane.path ? lane.path.replace(/^\/Users\/[^/]+/, '~') : args.laneId;
+        var branch = lane.branch || 'worktree-' + name;
+        var ok = !!(lane.cleanup && lane.cleanup.ok);
+        var why = (lane.cleanup && lane.cleanup.why) || '2 uncommitted files, 1 commit on no remote';
+        var files = /uncommitted/.test(why) ? ['src/parser.ts', 'notes/plan.md', 'scratch.sql'].slice(0, Number((why.match(/(\d+) uncommitted/) || [0, 1])[1])) : [];
+        var commits = /no remote/.test(why) ? ['Try the faster parser', 'Cache the token table', 'Sketch the retry queue'].slice(0, Number((why.match(/(\d+) commits? on no remote/) || [0, 1])[1])) : [];
+        var lost = { files: files, fileCount: files.length, commits: commits, commitCount: commits.length, stamp: 'stamp-' + name };
+        if (cmd === 'remove_worktree') {
+          var steps = ['git -C ' + main + ' worktree remove ' + at, 'git -C ' + main + ' branch -d ' + branch];
+          if (!args.dryRun) return { removed: true, message: 'Removed the worktree ' + name + ' and its branch, ' + branch + '.', steps: steps, noted: false };
+          return ok ? { removed: true, message: name + ' can go: nothing in it would be lost.', steps: steps, noted: false } : { removed: false, message: name + ' stays: ' + why + '.', steps: [], noted: false, lost: files.length + commits.length > 0 ? lost : null };
+        }
+        var forced = ['git -C ' + main + ' worktree remove --force ' + at, 'git -C ' + main + ' branch -D ' + branch];
+        if (args.dryRun) return { removed: true, message: 'Clean up keeps ' + name + ': ' + why + '.', steps: forced, noted: false, lost: lost };
+        return { removed: true, message: 'Deleted the worktree ' + name + ', with ' + why.replace(', ', ' and ') + '. Its branch, ' + branch + ', went too.', steps: forced, noted: false, lost: lost };
+      });
+    }
     if (cmd === 'stale_terminals' || cmd === 'close_stale_terminals') {
       return fetch('./board.json').then(function (r) { return r.json(); }).then(function (board) {
         var after = (args || {}).afterMs || 864e5;
