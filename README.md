@@ -642,11 +642,11 @@ Codealong wakes it only when something needs a look, at most every 15 minutes; i
 you, suggests replies and flags agents getting in each other's way, without messaging any of them,
 and speaks only for what you don't see already ([its skill](skills/codealong/references/orchestrate.md)).
 Each orchestrator is a bot: an agent Codealong keeps going under a name of its own, with notes it
-keeps between its sessions. Make your own with New bot at the end of Sessions' bar, or `codealong
-bot add`, and wake it with schedules or write to it by name (`bot:triage`).
-And a session you hand a bigger piece of work can coordinate it (`/codealong:coordinate`): it
-splits the work across helper sessions, each in a worktree of its own, that report back to it, and
-brings you what they come to ([its skill](skills/codealong/references/coordinate.md)).
+keeps between its sessions and a conversation view of its own apart from its sessions' records.
+Make your own with New bot at the end of Sessions' bar, or `codealong bot add`, and wake it with
+schedules or write to it by name (`bot:triage`). Any bot or session can delegate work across
+helper sessions (`codealong start --helper --report`, each in a worktree of its own when it changes
+code) that report back to it ([Helpers](skills/codealong/SKILL.md#helpers)).
 
 ### Boards and the canvas
 
