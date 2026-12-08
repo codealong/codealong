@@ -110,13 +110,15 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   queueing behind agents nothing waits on (`acp/steer.rs` `steer_into`, send.rs); its CLI withholds
   `idle` until the agents drain, so the steered turn too stays open until they end. Messages that
   waited in Codealong's queue when a hold began go in the same way, the first at once and each
-  next once the board shows the last one's reply, by its prompt in the records or by its turn
-  seen open (the records leave out the prompt of a message from Codealong or an agent)
-  (`steer_held_queues`, run on each board by serve.rs); one the adapter refuses (its own commands,
-  such as `/plugin`, during the hold) waits for the turn's end, and one that left the queue
-  without an answer is a notice (`Trouble::HeldQueue`). A held turn that ended on an error sends
-  nothing that waited, as any does: the records say an API error or a usage limit, not a refusal
-  or the token limit, whose turns can also be held (`settleOrDefer` holds every outcome).
+  next once the records say a turn ended since the last went in (`Session::turn_ended`; they
+  leave out the prompt of a message from Codealong or an agent) (`steer_held_queues`, run on each
+  board by serve.rs); one the adapter refuses (its own commands, such as `/plugin`, during the
+  hold) waits for the turn's end, and one that left the queue without an answer is a notice
+  (`Trouble::HeldQueue`). What waited goes in even when the held turn ended on an error, where a
+  turn ending on one otherwise sends nothing that waited: `settleOrDefer` holds every outcome,
+  the busy registry hides the transcript's API error or usage limit from the session while the
+  agents run (claude/session.rs `!working`), and a refusal or the token limit the records don't
+  keep.
 - `session/cancel` always ends in Claude Code's interrupt (`cancelTurns`, `query.interrupt()`),
   which kills the agents and workflows running in the background too unless the query declared
   `perTaskStopAffordance` (the SDK's `Options`, "Stop only aborts the turn"): a Stop during a hold
