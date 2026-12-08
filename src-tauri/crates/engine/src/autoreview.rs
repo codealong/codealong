@@ -4755,7 +4755,7 @@ mod tests {
         let m = machines(Rank::Backup, vec![away.clone()]);
         assert_eq!(named(reviewer(&p, None, true, &m, reply)), None, "an offline Mac's earlier review does not own the new discussion");
         assert_eq!(since_done(None, HEAD, false, &p.key, &m), None, "an independent opinion of this commit stays a full review");
-        for (stage, head) in [("reviewing", HEAD), ("failed", HEAD), ("posted", NEXT)] {
+        for (stage, head) in [("reviewing", HEAD), ("failed", HEAD), ("skipped", HEAD), ("posted", NEXT)] {
             let peers = machines(Rank::Backup, vec![studio(Rank::First, vec![(p.clone(), true, round(stage, head, NOW))])]);
             assert_eq!(since_done(None, HEAD, true, &p.key, &peers), None, "only a completed review of this head supplies the reply's context");
         }
