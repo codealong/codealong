@@ -293,7 +293,7 @@ describe('review comments', () => {
   it('a clean reply round retires the earlier findings at the same commit', () => {
     const mark = '<!-- codealong-review o/r#7 6a00420be3 -->';
     const signed = (how: string) => `\n\n<sub>Reviewed 6a00420 with Codex, gpt-6-astra · ${how} via Codealong</sub>\n${mark}`;
-    const reply = (at: number) => `\n${mark}\n<!-- author-reply ${at} -->`;
+    const reply = (at: number) => `\n${mark} <!-- author-reply ${at} -->`;
     const earlier = [
       c('old-finding', { body: `Still blocked.${signed('posted')}`, at: 10 }),
       c('old-asks', { body: `Requesting changes: #1${signed('submitted')}`, at: 11 }),
@@ -310,7 +310,7 @@ describe('review comments', () => {
     // Independent second opinions at the same commit retain the existing behavior.
     const opinion = c('opinion', { body: `Another opinion.${signed('posted')}`, at: 30 });
     expect([...asksFor([opinion, ...earlier], asks)]).toEqual(['old-finding', 'old-asks', 'by-hand', 'other']);
-    const forged = { ...fixed, body: fixed.body.replace(`${mark}\n<!-- author-reply`, '<!-- codealong-review other/repo#1 6a00420be3 -->\n<!-- author-reply') };
+    const forged = { ...fixed, body: fixed.body.replace(`${mark} <!-- author-reply`, '<!-- codealong-review other/repo#1 6a00420be3 --> <!-- author-reply') };
     expect([...asksFor([forged, ...earlier], asks)]).toEqual(['old-finding', 'old-asks', 'by-hand', 'other']);
   });
 

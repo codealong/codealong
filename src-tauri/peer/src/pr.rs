@@ -166,8 +166,10 @@ pub struct Claim {
     pub state: ClaimState,
     /// When it began, or ended once it has.
     pub at: i64,
-    /// Latest author reply its prompt included; zero when there was none. Older peers leave
-    /// this out, so their claim's time is the best boundary they provide.
+    /// Latest author reply its prompt included; zero when there was none, or the start time for
+    /// rounds recorded before replies were tracked. Older peers leave this out, so their claim's
+    /// time is the best boundary they provide. Retire that fallback once every linked Mac reads
+    /// feed::READS >= 47.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub reply_at: Option<i64>,

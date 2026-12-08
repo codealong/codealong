@@ -4462,12 +4462,20 @@ mod tests {
 
     #[test]
     fn a_comment_has_its_line_comments_written_in_under_links() {
-        let body = comment_body("  Looks right.\n", &[], &pr(7, HEAD), HEAD, "Claude Code, claude-opus-5-5");
+        let body = comment_body("  Looks right.\n", &[], &pr(7, HEAD), HEAD, "Claude Code, claude-opus-5-5", None);
         assert_eq!(body, "Looks right.\n\n<sub>Reviewed 1111111 with Claude Code, claude-opus-5-5 · posted via Codealong</sub>\n<!-- codealong-review o/r#7 1111111aaaa -->");
-        let body = comment_body("One thing.", &[c("src/a.rs", 2, "This panics.")], &pr(7, HEAD), HEAD, "Codex");
+        let body = comment_body("One thing.", &[c("src/a.rs", 2, "This panics.")], &pr(7, HEAD), HEAD, "Codex", None);
         assert!(body.starts_with("One thing.\n\n**`src/a.rs` line 2**\nhttps://github.com/o/r/blob/1111111aaaa/src/a.rs#L2\n\nThis panics.\n\n<sub>"), "{body}");
-        let long = comment_body(&"x".repeat(COMMENT_MAX + 10), &[], &pr(7, HEAD), HEAD, "Codex");
+        let long = comment_body(&"x".repeat(COMMENT_MAX + 10), &[], &pr(7, HEAD), HEAD, "Codex", None);
         assert!(long.len() < 65_536 && long.contains("cut short"));
+    }
+
+    #[test]
+    fn a_posted_reply_review_keeps_its_discussion_mark_on_one_line() {
+        // prStatus.ts reads this complete posted body to retire earlier findings at the same
+        // commit. Its tests use this layout, including the space between the discussion marks.
+        let body = comment_body("The author's evidence clears this.", &[], &pr(7, HEAD), HEAD, "Codex", Some(20));
+        assert_eq!(body, "The author's evidence clears this.\n\n<sub>Reviewed 1111111 with Codex · posted via Codealong</sub>\n<!-- codealong-review o/r#7 1111111aaaa -->\n<!-- codealong-review o/r#7 1111111aaaa --> <!-- author-reply 20 -->");
     }
 
     #[test]

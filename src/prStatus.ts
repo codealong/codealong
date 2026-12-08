@@ -483,7 +483,7 @@ export function commentsToAsk(comments: PrComment[]): PrComment[] {
  *  (`marker`). The line is the one written since 2026-10-26 or the one before, which the reviews
  *  already on GitHub keep. A follow-up's discussion mark repeats that same PR and commit,
  *  then names the author reply it considered. */
-const SIGNED = /\n\n<sub>(?:Reviewed \w+ with [^\n]* · (posted|submitted) via Codealong|An agent's review \([^\n]*\) of \w+, (posted|submitted) by Codealong\.)<\/sub>\n<!-- codealong-review (\S+) ([0-9a-f]{7,40}) -->(?:\n<!-- codealong-review \3 \4 -->\n<!-- author-reply (\d+) -->)?\s*$/;
+const SIGNED = /\n\n<sub>(?:Reviewed \w+ with [^\n]* · (posted|submitted) via Codealong|An agent's review \([^\n]*\) of \w+, (posted|submitted) by Codealong\.)<\/sub>\n<!-- codealong-review (\S+) ([0-9a-f]{7,40}) -->(?:\n<!-- codealong-review \3 \4 --> <!-- author-reply (\d+) -->)?\s*$/;
 
 /** An agent's review as Codealong wrote it, with nothing of its person's in it: one posted as a
  *  comment of its own, or a review submitted with one line of text (the link to a posted one;

@@ -50,7 +50,7 @@
   var REPLIED = Object.assign({}, EMPTY, {
     reviews: [{ author: 'ana', state: 'CHANGES_REQUESTED', at: now - 40 * 60e3, mine: false }],
     comments: [
-      c('clean-followup', 'ana', 10, { body: 'The companion change clears the finding.' + signed('posted') + '\n' + MARK + '\n<!-- author-reply ' + (now - 20 * 60e3) + ' -->' }),
+      c('clean-followup', 'ana', 10, { body: 'The companion change clears the finding.' + signed('posted') + '\n' + MARK + ' <!-- author-reply ' + (now - 20 * 60e3) + ' -->' }),
       c('old-asks', 'ana', 40, { body: 'Requesting changes: #1' + signed('submitted'), review: 'CHANGES_REQUESTED' }),
       c('old-finding', 'ana', 41, { body: 'The plan needs its register row.' + signed('posted') }),
     ],
