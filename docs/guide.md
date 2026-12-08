@@ -5701,8 +5701,11 @@ when the helper's turn ends or it starts waiting on you, so the agent can end it
 the message names the helper and the command that prints its reply, not the reply itself, so
 nothing the helper wrote is typed in as if you'd written it. It's sent while the session runs on
 this Mac, or is one Codealong runs whose process a server restart ended (the message takes it up
-again), and isn't waiting on you to answer a prompt, several helpers' news in one message, and a
-send that doesn't go is tried again a few times, then said in a notice. When the parent has stopped
+again), and isn't waiting on you to answer a prompt, several helpers' news in one message (reports
+that arrive while another reporting helper is still at work are gathered for up to a minute), and a
+send that doesn't go is tried again a few times, then said in a notice. A reporting helper whose
+start never made a session is told of to its parent ten minutes on, so a part doesn't sit
+unstarted. When the parent has stopped
 on this Mac (Claude Code's background service ends an idle job after an hour) and isn't archived or
 marked done, Codealong resumes it out of sight with the news when `[sessions]
 resume_for_sessions_it_started` or `resume_for_any_session` is on (both on by default), telling it
@@ -6665,25 +6668,6 @@ until its account is refused again. It's never moved without you, nor out of its
 group; a bot on one account isn't asked about. Until you answer, its session waits on you, so what's
 sent to it waits, as it would while its account is out; the question lapses once the limit lifts.
 The suggestion on a session a limit stopped (*Usage limits*) keeps to the bot's group too.
-
-### Coordinating work
-
-An agent can split a piece of work across sessions of its own. Hand a session the work and ask it
-to coordinate (in Claude Code, `/codealong:coordinate`): it plans the parts, starts a helper for
-each (*Helpers*) with `--report`, in a worktree of its own when the part changes code and on
-whichever account or model suits it, and keeps each going as it reports back. The children are
-listed under it, its helpers chip showing where each stands, and reach you only when they need you:
-a call to allow or a question is answered on the child, never by the coordinator for you, and a
-go-ahead you give the coordinator is quoted to the child it's for, word for word. Reports that come
-while another of its children is still at work are gathered for up to a minute, so it hears of
-several in one message. It speaks for the work: what the parts come to, and the decisions only you
-can make, which it asks with its question tool; a turn that only moves the work on is marked seen,
-so it doesn't wait on you. A child whose start never made a session is told of to it ten minutes
-on, so a part doesn't sit unstarted. Marking the coordinator done asks what becomes of its children
-whose work isn't over (*Helpers*). What it follows is the codealong skill's
-`references/coordinate.md`.
-Unlike an orchestrator, which keeps watch over every session in a project, a coordinator hears only
-from its own children, and an orchestrator leaves them to it.
 
 ### Experiments
 

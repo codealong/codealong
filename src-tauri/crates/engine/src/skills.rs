@@ -533,7 +533,7 @@ mod tests {
     #[test]
     fn the_shipped_skills_fit_the_agent_skills_limits() {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugin/skills");
-        for folder in ["codealong", "orchestrate", "visualize", "meetings", "coordinate"] {
+        for folder in ["codealong", "orchestrate", "visualize", "meetings"] {
             let text = std::fs::read_to_string(plugin.join(folder).join("SKILL.md")).unwrap();
             let (front, _) = front_matter(&text);
             assert!(front["name"].chars().count() <= 64, "{folder}'s name");
@@ -584,7 +584,7 @@ mod tests {
             "plugin/skills/codealong drifted from skills/codealong; run scripts/sync-plugin-skills.sh"
         );
 
-        for name in ["orchestrate", "visualize", "meetings", "coordinate"] {
+        for name in ["orchestrate", "visualize", "meetings"] {
             let src = std::fs::read(repo.join(format!("skills/codealong/references/{name}.md"))).unwrap();
             let dst = std::fs::read(plugin.join(format!("skills/{name}/SKILL.md"))).unwrap();
             assert_eq!(

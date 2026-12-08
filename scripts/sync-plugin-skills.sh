@@ -9,7 +9,7 @@ rm -rf plugin/skills/codealong
 mkdir -p plugin/skills/codealong
 cp -R skills/codealong/. plugin/skills/codealong/
 
-for name in orchestrate visualize meetings coordinate; do
+for name in orchestrate visualize meetings; do
   rm -f "plugin/skills/$name/SKILL.md"
   mkdir -p "plugin/skills/$name"
   cp "skills/codealong/references/$name.md" "plugin/skills/$name/SKILL.md"
