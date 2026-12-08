@@ -1029,15 +1029,21 @@ pub fn steer_now(key: &str, text: &str, author: Option<QueueAuthor>) -> Result<O
 
 /// What's sent to the hosted session `s` goes into the turn it's taking (`steer_now`) when you
 /// asked for that with Send now (`now`), or when its adapter holds the turn open only for agents
-/// it left running in the background (`holds_for_agents`); None otherwise, or when it couldn't,
+/// it left running in the background (`take_held_turn`); None otherwise, or when it couldn't,
 /// for the caller to send it after the turn.
 pub fn steer_into(s: &crate::model::Session, text: &str, author: Option<QueueAuthor>, now: bool) -> Result<Option<crate::send::Sent>> {
-    let held = !now && holds_for_agents(s);
+    let held = !now && take_held_turn(s);
     if !now && !held {
         return Ok(None);
     }
-    // A held turn was over by all it showed: the message went as the next one does.
-    Ok(steer_now(&s.key, text, author)?.map(|sent| if held && !sent.uncertain { crate::send::Sent { message: "Sent.".into(), ..sent } } else { sent }))
+    match steer_now(&s.key, text, author) {
+        // A held turn was over by all it showed: the message went as the next one does.
+        Ok(sent) => Ok(sent.map(|sent| if held && !sent.uncertain { crate::send::Sent { message: "Sent.".into(), ..sent } } else { sent })),
+        // Nothing went in (the adapter refused it, as it does a command during the hold, or the
+        // turn stopped meanwhile): unasked for, it goes as any send would.
+        Err(_) if held => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Whether the hosted session `s` has ended its turn by its records, leaving agents it started
@@ -1045,9 +1051,22 @@ pub fn steer_into(s: &crate::model::Session, text: &str, author: Option<QueueAut
 /// `session/prompt` open for them (claude-agent-acp's `Turn.deferredSettle`, `.claude/rules/acp.md`).
 /// Queued behind that turn, a message would wait until they all end, though nothing of the
 /// agent's own runs, where a terminal session takes it at once; steered into the held turn, the
-/// adapter goes on with it. Not while messages already wait in the queue: they go first.
-fn holds_for_agents(s: &crate::model::Session) -> bool {
-    s.hosted && !s.agents.is_empty() && state().sessions.get(&s.key).is_some_and(|h| h.running && h.queue.is_empty())
+/// adapter goes on with it. Not while messages already wait in the queue (they go first) or a
+/// model or effort you picked waits for the turn's end (the message goes after it). When it is,
+/// the reply the turn streamed last, which is in the records, is let go, so the next one streams
+/// on its own rather than run on from it (`on_update` appends until a tool call).
+fn take_held_turn(s: &crate::model::Session) -> bool {
+    if !s.hosted || s.agents.is_empty() {
+        return false;
+    }
+    {
+        let mut st = state();
+        let Some(h) = st.sessions.get_mut(&s.key).filter(|h| h.running && h.queue.is_empty() && h.pending_model.is_none() && h.pending_effort.is_none()) else { return false };
+        h.text.clear();
+        h.tool = None;
+    }
+    notify(Change::Stream(super::Stream { key: s.key.clone(), text: String::new(), tool: None }));
+    true
 }
 
 /// Sends a message Codealong holds in `Hosted::queue` (`id`) into the running turn now via
@@ -2229,28 +2248,53 @@ mod tests {
         cleanup(acct, &key, &dir);
     }
 
+    /// A hosted Claude session whose records say its turn ended asking you something, with an
+    /// agent it started still running in the background, on the board `held_board` gives.
+    fn held_session(acct: &str, key: &str) -> crate::model::Session {
+        let mut s = crate::fixtures::session(key);
+        (s.harness, s.account, s.hosted, s.live) = (Harness::Claude, acct.into(), true, true);
+        (s.status, s.asks) = (crate::model::Status::Needs, true);
+        s.agents = vec!["Trim the snapshot payload".into()];
+        s
+    }
+
+    fn held_board(s: &crate::model::Session) -> crate::model::Board {
+        crate::model::Board { lanes: vec![crate::fixtures::lane("/work/r", vec![s.clone()])], ..Default::default() }
+    }
+
     /// A hosted turn that ended by its records, asking you something, while its adapter holds the
     /// prompt open for an agent it left running in the background takes what you send at once,
     /// as a terminal session would, instead of queueing it until the agent ends (2026-12-08: a
     /// reply sat queued for ten minutes behind a background agent, with no Send now offered).
-    /// What already waits in the queue goes first, and Send now is offered for it.
+    /// What already waits goes first, as does a model picked meanwhile, and Send now is offered for it.
     #[test]
     fn a_send_goes_into_a_turn_held_open_for_background_agents() {
         let acct = "test-send-held-for-agents";
         let (dir, key) = setup(acct, Harness::Claude, &steer_script("injected"), claude_steer_caps());
         let a = account(acct, "claude");
         let cfg = crate::config::Config { accounts: vec![a.clone()], ..Default::default() };
-        let mut s = crate::fixtures::session(&key);
-        (s.harness, s.account, s.hosted, s.live) = (Harness::Claude, acct.into(), true, true);
-        (s.status, s.asks) = (crate::model::Status::Needs, true);
-        s.agents = vec!["Trim the snapshot payload".into()];
-        let board = |s: &crate::model::Session| crate::model::Board { lanes: vec![crate::fixtures::lane("/work/r", vec![s.clone()])], ..Default::default() };
+        let mut s = held_session(acct, &key);
+        let board = held_board;
         assert!(crate::harness::steerable(&s, Some(&a)), "Send now is offered while the turn is held");
+
+        // A model picked during the hold waits for the turn's end, and the message goes after it.
+        state().sessions.get_mut(&key).unwrap().pending_model = Some(super::super::options::OrderedSwitch::new("haiku", 1));
+        let after_switch = crate::send::send(&board(&s), &cfg, &key, "On the new model", crate::send::Sender::You, false).unwrap();
+        assert!(after_switch.queued.is_some());
+        assert!(heard(&dir).is_empty(), "{:?}", heard(&dir));
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            (h.pending_model, h.queue) = (None, Vec::new());
+            // The reply that ended the held turn, already in its records.
+            h.text = "Shall I draft it?".into();
+        }
 
         let sent = crate::send::send(&board(&s), &cfg, &key, "Yes, draft it", crate::send::Sender::You, false).unwrap();
         assert_eq!((sent.message.as_str(), sent.queued), ("Sent.", None));
         assert!(state().sessions[&key].queue.is_empty());
         assert!(heard(&dir).iter().any(|l| l.contains("_session/steering") && l.contains("Yes, draft it")), "{:?}", heard(&dir));
+        assert_eq!(state().sessions[&key].text, "", "the next reply streams on its own, not on from the last");
 
         // Something already queued goes first: a send waits behind it.
         {
@@ -2266,6 +2310,27 @@ mod tests {
         (s.status, s.asks, s.agents) = (crate::model::Status::Working, false, Vec::new());
         let waits = crate::send::send(&board(&s), &cfg, &key, "after it", crate::send::Sender::You, false).unwrap();
         assert!(waits.queued.is_some());
+        cleanup(acct, &key, &dir);
+    }
+
+    /// One the adapter won't take into the held turn (claude-agent-acp refuses a command there)
+    /// waits for the turn's end as before, unasked for; asked for with Send now, the refusal is
+    /// still said.
+    #[test]
+    fn a_send_the_held_turn_refuses_waits_for_its_end() {
+        let acct = "test-send-held-refused";
+        let script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32603,\"message\":\"A turn is still running\"}}";; esac; done"#;
+        let (dir, key) = setup(acct, Harness::Claude, script, claude_steer_caps());
+        let cfg = crate::config::Config { accounts: vec![account(acct, "claude")], ..Default::default() };
+        let s = held_session(acct, &key);
+
+        let sent = crate::send::send(&held_board(&s), &cfg, &key, "/plugin list", crate::send::Sender::You, false).unwrap();
+        assert!(sent.queued.is_some(), "{}", sent.message);
+        assert_eq!(state().sessions[&key].queue.len(), 1);
+        assert!(heard(&dir).iter().any(|l| l.contains("_session/steering")), "{:?}", heard(&dir));
+
+        state().sessions.get_mut(&key).unwrap().queue.clear();
+        assert!(crate::send::send(&held_board(&s), &cfg, &key, "now", crate::send::Sender::You, true).is_err());
         cleanup(acct, &key, &dir);
     }
 
