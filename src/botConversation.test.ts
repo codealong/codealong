@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aboutText, answersYou, backToConversation, botPillsOf, botRows, pillWaits, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, toYouIn, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
+import { aboutText, answersYou, backToConversation, botPillsOf, botRows, pillWaits, suggestedAnswer, botViewOf, isQuiet, landingWords, showBotConversation, showBotSession, showBotSessionFind, saidToYou, toYouIn, unanswered, withEarlier, withTail, type BotShown } from './botConversation';
 import type { BotEntry, Session } from './types';
 
 const entry = (kind: BotEntry['kind'], at: number, more: Partial<BotEntry> = {}): BotEntry => ({ kind, at, ...more });
@@ -159,14 +159,23 @@ describe('a bot’s conversation', () => {
     expect(again.filter((r) => r.kind === 'ask').map((r) => (r.kind === 'ask' ? [r.answered, r.superseded] : null))).toEqual([[null, true], ['main', false]]);
   });
 
-  it('has what of a session’s record went to you: its replies there, as the record has them', () => {
+  it('has what of a session’s record went to you: its replies there, and a copy’s before it, by their words and when', () => {
     const entries: BotEntry[] = [
-      { kind: 'reply', at: 1, session: 'k', text: ' The deploy failed. ' },
-      { kind: 'reply', at: 2, session: 'other', text: 'Not this one.' },
-      { kind: 'turn', at: 3, session: 'k', text: 'A quiet turn.' },
-      { kind: 'post', at: 4, session: 'k', text: 'A post is a call in the record.' },
-      { kind: 'reply', at: 5, session: 'k', text: '' },
+      { kind: 'reply', at: 1_500, from: 1_000, to: 1_500, session: 'k', n: 4, text: ' The deploy failed. ' },
+      // Before the session moved, under the key it had: the copy goes on as session 4, its record with it.
+      { kind: 'reply', at: 900, from: 800, to: 900, session: 'k-before', n: 4, text: 'Nothing is due today.' },
+      { kind: 'reply', at: 2, session: 'other', n: 3, text: 'Not this one.' },
+      { kind: 'turn', at: 3, session: 'k', n: 4, text: 'A quiet turn.' },
+      { kind: 'post', at: 4, session: 'k', n: 4, text: 'A post is a call in the record.' },
+      { kind: 'reply', at: 5, session: 'k', n: 4, text: '' },
     ];
-    expect([...toYouIn(entries, 'k')]).toEqual(['The deploy failed.']);
+    const toYou = toYouIn(entries, 'k', 4);
+    expect([...toYou.keys()]).toEqual(['The deploy failed.', 'Nothing is due today.']);
+    expect([...toYouIn(entries, 'k', 0).keys()]).toEqual(['The deploy failed.']);
+    // Said while the reply's turn ran; the same words at the end of a quiet turn later aren't it.
+    expect(saidToYou(toYou, { kind: 'agent', text: 'The deploy failed.', at: 1_400 })).toBe(true);
+    expect(saidToYou(toYou, { kind: 'agent', text: 'The deploy failed.', at: 60_000 })).toBe(false);
+    expect(saidToYou(toYou, { kind: 'you', text: 'The deploy failed.', at: 1_400 })).toBe(false);
+    expect(saidToYou(undefined, { kind: 'agent', text: 'The deploy failed.', at: 1_400 })).toBe(false);
   });
 });

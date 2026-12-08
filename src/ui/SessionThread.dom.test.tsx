@@ -516,19 +516,30 @@ describe('SessionThread message the session shows no sign of', () => {
 describe('a bot’s session’s record', () => {
   it('marks the replies that went to you in its conversation, and no other words of the agent’s', async () => {
     engine.answer('session_page', () => ({
-      items: [item(0, 'you', 'Anything new?'), item(1, 'agent', 'Nothing since this morning.'), item(2, 'you', 'What was the last deploy?'), item(3, 'tool', 'Bash', { input: 'gh run list' }), item(4, 'agent', 'The last deploy was **a9f4de8c**.')],
+      items: [
+        item(0, 'you', 'Anything new?'),
+        item(1, 'agent', 'Nothing since this morning.'),
+        item(2, 'you', 'What was the last deploy?'),
+        item(3, 'tool', 'Bash', { input: 'gh run list' }),
+        item(4, 'agent', 'The last deploy was **a9f4de8c**.'),
+        // A turn something else woke it for, which ends in the same words as the reply.
+        item(5, 'codealong', 'Deploy watch'),
+        item(6, 'agent', 'The last deploy was **a9f4de8c**.'),
+      ],
       before: null,
-      after: 5,
+      after: 7,
     }));
-    engine.answer('session_newer', () => ({ items: [], before: null, after: 5 }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 7 }));
     engine.answer('session_stream', () => null);
     const s = session({ key: 'claude:claude:bot-said', status: 'idle' });
     const host = document.body.appendChild(document.createElement('div'));
     const root = createRoot(host);
-    act(() => root.render(createElement(SessionThread, { session: s, now: 1_700_000_500_000, onOpen: () => {}, fallback: null, toYou: new Set(['The last deploy was **a9f4de8c**.']) })));
+    act(() => root.render(createElement(SessionThread, { session: s, now: 1_700_000_500_000, onOpen: () => {}, fallback: null, toYou: new Map([['The last deploy was **a9f4de8c**.', [[1_700_000_002_000, 1_700_000_004_000] as const]]]) })));
     for (let i = 0; i < 4; i++) await settle();
     const marked = [...host.querySelectorAll('.ca-thread-said.is-to-you')];
+    // The reply, said while its turn ran, and not the same words at the end of the turn after.
     expect(marked.map((el) => el.textContent)).toEqual([expect.stringContaining('The last deploy was a9f4de8c.')]);
+    expect([...host.querySelectorAll('.ca-thread-said.is-agent')].filter((el) => el.textContent?.includes('a9f4de8c')).length).toBe(2);
     // Another reply, one the conversation doesn't have, shows as it was.
     const other = [...host.querySelectorAll('.ca-thread-said.is-agent')].find((el) => el.textContent?.includes('Nothing since this morning.'));
     expect(other?.classList.contains('is-to-you')).toBe(false);
