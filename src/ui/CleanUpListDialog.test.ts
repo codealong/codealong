@@ -16,6 +16,13 @@ describe('cleanUpCandidates', () => {
     expect(fresh).toBe(1);
   });
 
+  it('goes by a later use its check found, as an archived session or a folder made since', () => {
+    const lanes = [wt('made-today', 30), wt('idle', 30)];
+    const { listed, fresh } = cleanUpCandidates(lanes, NOW, 7 * DAY, { [lanes[0].id]: NOW - DAY, [lanes[1].id]: NOW - 60 * DAY });
+    expect(listed.map((l) => l.callsign)).toEqual(['idle']);
+    expect(fresh).toBe(1);
+  });
+
   it('leaves out what neither Clean up nor Delete would take, and what isn’t read yet', () => {
     const lanes = [
       wt('main', 30, { origin: 'main' }),

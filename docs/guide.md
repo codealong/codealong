@@ -6181,19 +6181,23 @@ offer it; `codealong worktree remove <path> [--dry-run]` does, from the command 
 
 *File › Clean up worktrees…* lists this Mac's worktrees nothing happened in for a while (a week, or
 12 hours, a day or 3 days as you pick), oldest first, each as the check above finds it now, asked
-one at a time. Main checkouts, folders, reusable worktrees and ones a session runs in aren't listed.
+one at a time. A session you archived there counts as use, and so does making the worktree: one
+made today from an old commit isn't listed. Main checkouts, folders, reusable worktrees and ones a
+session runs in aren't listed.
 The ones with nothing in them to lose start ticked, to remove together. One the check keeps says
-why, and names what only it has: its uncommitted and untracked files by path, and its commits on no
-remote by subject, the first dozen of each.
+why, and names what only it has: its uncommitted and untracked files by path, each file in a new
+folder by itself, and its commits on no remote by subject, the first dozen of each.
 
 *A worktree's right-click menu › Delete worktree…*, and Delete… in that list, is for work you mean
 to throw away: it's offered for a worktree the check keeps, never a main checkout, a folder, a
-reusable worktree or one a session runs in. It names what would be lost as the list does, and
+reusable worktree or one a session runs in, and it refuses one with another repository inside it,
+whose history would go too, and one in the middle of a rebase or a merge. It names what would be
+lost as the list does, and
 what would run, and asks first. Then the repo's `WorktreeRemove` hook runs where it has one, as for
 Clean up, then `git worktree remove --force` takes what's left, and `git branch -D` its branch
 where no other worktree has it, whatever it holds; a Claude Code background job's record goes as
-it does for Clean up. One that changed since you were shown it (a new commit, another file) stays,
-to be looked at again. The command line has no way to do it: an agent removes only what loses
+it does for Clean up. One that changed since you were shown it (a new commit, a file added, changed
+or put in another's place, another branch checked out) stays, to be looked at again. The command line has no way to do it: an agent removes only what loses
 nothing.
 
 ## Your other devices

@@ -238,13 +238,13 @@ pub(super) fn remove_worktree(engine: &Handle, c: &Call) -> Result<Value, String
         };
         // What keeps it, by name, where that's what only it has.
         let lost = plan.lost.filter(|l| plan.kept.is_some() && l.file_count + l.commit_count > 0);
-        return to_value(api::Removal { removed: plan.kept.is_none(), message, steps, noted: false, lost });
+        return to_value(api::Removal { removed: plan.kept.is_none(), message, steps, noted: false, lost, used: Some(plan.used) });
     }
     // What failed partway, as what stays, is said, not an error: the worktree is still there.
     let done = crate::cleanup::remove(&|| engine.snapshot(), &*cfg()?, c.key, None)?;
     to_value(match done.result {
-        Ok(gone) => api::Removal { removed: true, message: gone.said, steps: done.plan.steps(), noted: gone.partly, lost: None },
-        Err(why) => api::Removal { removed: false, message: why, steps: Vec::new(), noted: false, lost: None },
+        Ok(gone) => api::Removal { removed: true, message: gone.said, steps: done.plan.steps(), noted: gone.partly, ..Default::default() },
+        Err(why) => api::Removal { removed: false, message: why, ..Default::default() },
     })
 }
 
@@ -253,7 +253,7 @@ pub(super) fn remove_worktree(engine: &Handle, c: &Call) -> Result<Value, String
 fn discard_worktree(engine: &Handle, lane_id: &str, dry_run: bool, seen: &str) -> Result<Value, String> {
     if dry_run {
         let (board, archived) = engine.snapshot();
-        let plan = crate::cleanup::plan(&board, &archived, &*cfg()?, lane_id, None)?;
+        let plan = crate::cleanup::plan_delete(&board, &archived, &*cfg()?, lane_id)?;
         let message = match (&plan.refused, &plan.lost) {
             (Some(why), _) => format!("{} can't be deleted: {why}.", plan.name),
             (None, None) => format!("{} can't be deleted: git couldn't read what's in it.", plan.name),
@@ -264,12 +264,12 @@ fn discard_worktree(engine: &Handle, lane_id: &str, dry_run: bool, seen: &str) -
         };
         let can = plan.refused.is_none() && plan.lost.is_some();
         let steps = if can { plan.discard_steps() } else { Vec::new() };
-        return to_value(api::Removal { removed: can, message, steps, noted: false, lost: plan.lost });
+        return to_value(api::Removal { removed: can, message, steps, noted: false, lost: plan.lost, used: Some(plan.used) });
     }
     let done = crate::cleanup::discard(&|| engine.snapshot(), &*cfg()?, lane_id, seen)?;
     to_value(match done.result {
-        Ok(gone) => api::Removal { removed: true, message: gone.said, steps: done.plan.discard_steps(), noted: gone.partly, lost: done.plan.lost },
-        Err(why) => api::Removal { removed: false, message: why, steps: Vec::new(), noted: false, lost: None },
+        Ok(gone) => api::Removal { removed: true, message: gone.said, steps: done.plan.discard_steps(), noted: gone.partly, lost: done.plan.lost, ..Default::default() },
+        Err(why) => api::Removal { removed: false, message: why, ..Default::default() },
     })
 }
 

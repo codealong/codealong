@@ -22,7 +22,9 @@
 //! Delete worktree is the one way past the check (`discard`): you're shown what only the worktree
 //! has (`Plan::lost`, its files and commits by name), and then it goes with them, forced, and its
 //! branch with `git branch -D`. Never a main checkout, a reusable worktree, or one a session runs
-//! in (`board::delete_refused`), and not one that changed since you were shown it.
+//! in (`board::delete_refused`), one with another repository inside it, whose history would go
+//! too, or one in the middle of a rebase or a merge (`plan_delete`); and not one that changed since
+//! you were shown it, by any file's version or its branch (`Lost::stamp`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -111,6 +113,8 @@ pub struct Plan {
     pub refused: Option<String>,
     /// What only it has, which Delete worktree would throw away; None when git couldn't read it.
     pub lost: Option<Lost>,
+    /// When it was last used, as far as this machine knows (`last_used`).
+    pub used: i64,
 }
 
 impl Plan {
@@ -206,7 +210,10 @@ pub fn plan(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Conf
         let leaving = Leaving { origin, chats: lane.starts_chats, reusable, git: git.as_ref(), running, holds, lock: lock.as_deref().filter(|_| held), merged: merged.is_some() };
         cleanup(&leaving).filter(|c| !c.ok).map(|c| c.why)
     };
-    let refused = delete_refused(&Leaving { origin, chats: lane.starts_chats, reusable, git: None, running, holds: listed_inside.as_deref(), lock: lock.as_deref().filter(|_| held), merged: false });
+    // What's under way keeps it from Delete too: a rebase's autostash, say, is kept only in the
+    // worktree's own git folder, which goes with it.
+    let refused = delete_refused(&Leaving { origin, chats: lane.starts_chats, reusable, git: None, running, holds: listed_inside.as_deref(), lock: lock.as_deref().filter(|_| held), merged: false })
+        .or_else(|| checked.as_ref().ok().and_then(|f| f.under_way).map(|what| format!("a {what} is under way in it; finish it or abort it first")));
     // A repository nothing lists is looked for last, as it can take a while (`repo_inside`): only
     // in a worktree that would otherwise go.
     let kept = match &checked {
@@ -230,33 +237,75 @@ pub fn plan(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Conf
             }
         }
     }
-    let lost = checked.as_ref().ok().and_then(|f| lost_in(&path, f, merged.is_some()).ok());
+    let lost = checked.as_ref().ok().and_then(|f| lost_in(&path, f, merged.is_some(), branch.as_deref()).ok());
     let head = checked.map(|f| f.head).unwrap_or_default();
-    Ok(Plan { name: lane.callsign.clone(), path, main, branch, head, lock, base, can_reuse, kept, unlock, ending: ends_first, hooks, skipped, branch_goes, merged, after, refused, lost })
+    let used = last_used(lane, archived, &path);
+    Ok(Plan { name: lane.callsign.clone(), path, main, branch, head, lock, base, can_reuse, kept, unlock, ending: ends_first, hooks, skipped, branch_goes, merged, after, refused, lost, used })
 }
 
-/// What only the worktree at `path` has, as `f` counted it: its uncommitted and untracked files
-/// and its commits on no remote (none at a merged PR's last commit, which GitHub keeps), the
-/// first few of each by name. Its stamp is what was counted, which must hold when it's deleted.
-fn lost_in(path: &Path, f: &Facts, merged: bool) -> Result<Lost, String> {
+/// `plan` for Delete worktree, which also looks for another repository inside it however much is
+/// uncommitted there (`repo_inside`): its own history would go with it, and only its git has
+/// that. Clean up's check looks only in a worktree that would otherwise go, as it can take a while.
+pub fn plan_delete(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, lane_id: &str) -> Result<Plan, String> {
+    let mut plan = plan(board, archived, cfg, lane_id, None)?;
+    if plan.refused.is_none() && plan.lost.is_some() {
+        plan.refused = match repo_inside(&plan.path) {
+            Ok(None) => None,
+            Ok(Some(inner)) => Some(format!("another repository is inside it ({}), with history of its own", inner.strip_prefix(&plan.path).unwrap_or(&inner).display())),
+            Err(why) => Some(why),
+        };
+    }
+    Ok(plan)
+}
+
+/// When the worktree at `path` was last used, as far as this machine knows: the board's last
+/// activity in it, which leaves out its archived sessions, theirs, and when its folder was made,
+/// as one made today from an old commit has nothing newer.
+fn last_used(lane: &Lane, archived: &crate::archived::ArchivedIndex, path: &Path) -> i64 {
+    let real = dunce::canonicalize(path).ok();
+    let archived = archived.iter().filter(|(l, s)| l.id == lane.id || path_in_worktree(&s.cwd, path, real.as_deref())).map(|(_, s)| s.last_activity);
+    let made = std::fs::metadata(path).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
+    archived.chain(made).fold(lane.last_activity, i64::max)
+}
+
+/// What only the worktree at `path` has: its uncommitted and untracked files, each file in a new
+/// folder by itself, and tracked files git is told not to look at that changed (`Facts::hidden`);
+/// and its commits on no remote (none at a merged PR's last commit, which GitHub keeps). The first
+/// few of each are named. Its stamp stands for all of it as it is now, every file by its size and
+/// when it last changed, its HEAD and its branch, and must still hold when it's deleted.
+fn lost_in(path: &Path, f: &Facts, merged: bool, branch: Option<&str>) -> Result<Lost, String> {
+    use sha2::Digest;
     let dir = path.to_string_lossy();
     let run = |args: &[&str]| procs::run("git", &[&["-C", dir.as_ref()], args].concat(), None, CHECK_WAIT).map_err(|e| last_line(&e.to_string()).to_string());
     let commit_count = if merged { 0 } else { f.unpushed };
-    let files = match f.dirty {
-        0 => Vec::new(),
-        _ => changed_files(&run(&["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none"])?),
-    };
+    let status = run(&["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"])?;
+    let changed: Vec<(String, String)> = changed_files(&status).into_iter().chain(f.hidden.iter().map(|h| ("h ".to_string(), h.clone()))).collect();
     let most = format!("--max-count={MOST_NAMED}");
     let commits = match commit_count {
         0 => Vec::new(),
         _ => run(&["log", "--format=%s", &most, "HEAD", "--not", "--remotes"])?.lines().map(String::from).collect(),
     };
-    Ok(Lost { files, file_count: f.dirty, commits, commit_count, stamp: format!("{} {} {}", f.head, f.dirty, f.unpushed) })
+    let mut stamp = sha2::Sha256::new();
+    stamp.update(format!("{}\0{}\0{}\0", f.head, branch.unwrap_or(""), f.unpushed));
+    for (code, file) in &changed {
+        stamp.update(format!("{code}\0{file}\0{}\0", version(&path.join(file))));
+    }
+    let stamp = stamp.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let files = changed.iter().take(MOST_NAMED).map(|(_, f)| f.clone()).collect();
+    Ok(Lost { files, file_count: changed.len() as u32, commits, commit_count, stamp })
 }
 
-/// The first few paths `git status --porcelain=v1 -z` lists, each once: a rename's or a copy's
-/// entry is followed by the path it came from, which is skipped.
-fn changed_files(status: &str) -> Vec<String> {
+/// A file as it is now, for telling whether it changed: its size and when it last changed, as git
+/// itself tells; "gone" when it isn't there.
+fn version(file: &Path) -> String {
+    let Ok(m) = std::fs::symlink_metadata(file) else { return "gone".into() };
+    let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    format!("{} {at}", m.len())
+}
+
+/// Each path `git status --porcelain=v1 -z` lists, once, with its two-letter code: a rename's or
+/// a copy's entry is followed by the path it came from, which is skipped.
+fn changed_files(status: &str) -> Vec<(String, String)> {
     let mut files = Vec::new();
     let mut entries = status.split('\0').filter(|e| !e.is_empty());
     while let Some(entry) = entries.next() {
@@ -264,9 +313,7 @@ fn changed_files(status: &str) -> Vec<String> {
         if code.contains(['R', 'C']) {
             entries.next();
         }
-        if files.len() < MOST_NAMED {
-            files.push(file.to_string());
-        }
+        files.push((code.to_string(), file.to_string()));
     }
     files
 }
@@ -280,6 +327,9 @@ fn changed_files(status: &str) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq)]
 struct Facts {
     dirty: u32,
+    /// Tracked files git is told not to look at whose contents changed (`hidden_changes`), which
+    /// `dirty` counts.
+    hidden: Vec<String>,
     unpushed: u32,
     under_way: Option<&'static str>,
     head: String,
@@ -296,21 +346,23 @@ impl Facts {
 fn facts(path: &Path, base: Option<&str>) -> Result<Facts, String> {
     let dir = path.to_string_lossy();
     let run = |args: &[&str]| procs::run("git", &[&["-C", dir.as_ref()], args].concat(), None, CHECK_WAIT).map_err(|e| last_line(&e.to_string()).to_string());
-    let status = run(&["status", "--porcelain=v2", "--untracked-files=normal", "--ignore-submodules=none"])?;
+    // Each untracked file by itself, as Delete names them: a new folder of twenty drafts is twenty.
+    let status = run(&["status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none"])?;
     let head = run(&["rev-parse", "--verify", "HEAD"])?.trim().to_string();
     let unpushed = crate::git::unpushed_by(&run, base)?;
-    let dirty = crate::git::parse_status(&status).dirty + hidden_changes(path)?;
-    Ok(Facts { dirty, unpushed, under_way: crate::git::under_way(path), head, locked: crate::git::locked(path) })
+    let hidden = hidden_changes(path)?;
+    let dirty = crate::git::parse_status(&status).dirty + hidden.len() as u32;
+    Ok(Facts { dirty, hidden, unpushed, under_way: crate::git::under_way(path), head, locked: crate::git::locked(path) })
 }
 
 /// Tracked files git is told not to look at (`update-index --assume-unchanged`, and
-/// `--skip-worktree` ones that are there anyway) whose contents aren't what the index has: status
-/// doesn't count them, and git's own removal wouldn't see them either. Read from `ls-files -v`,
+/// `--skip-worktree` ones that are there anyway) whose contents aren't what the index has, by
+/// name: status doesn't count them, and git's own removal wouldn't see them either. Read from `ls-files -v`,
 /// whose tag is a lower-case letter for the first and `S` for the second, and compared by hash: a
 /// file through the repo's filters as `add` would, and its mode (executable or not, a file where
 /// the index has a link), a link by where it points. One that's neither, or can't be read, counts
 /// as changed; one that isn't there (a sparse checkout's) has nothing to lose.
-fn hidden_changes(path: &Path) -> Result<u32, String> {
+fn hidden_changes(path: &Path) -> Result<Vec<String>, String> {
     let dir = path.to_string_lossy();
     let fail = |e: anyhow::Error| last_line(&e.to_string()).to_string();
     let git = |args: &[&str]| procs::run("git", &[&["-C", dir.as_ref()], args].concat(), None, CHECK_WAIT).map_err(fail);
@@ -322,12 +374,12 @@ fn hidden_changes(path: &Path) -> Result<u32, String> {
         .map(|(_, file)| file)
         .collect();
     if flagged.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     let indexed = git(&[&["ls-files", "-s", "-z", "--"][..], &flagged].concat())?;
     // Each one's mode and hash in the index.
     let staged = |file: &str| indexed.split('\0').find_map(|entry| entry.split_once('\t').filter(|(_, f)| *f == file).map(|(meta, _)| meta.split_whitespace().take(2).collect::<Vec<_>>()));
-    let (mut files, mut changed) = (Vec::new(), 0);
+    let (mut files, mut changed) = (Vec::new(), Vec::new());
     for file in flagged {
         match std::fs::symlink_metadata(path.join(file)) {
             Ok(m) if m.is_file() => {
@@ -335,17 +387,19 @@ fn hidden_changes(path: &Path) -> Result<u32, String> {
                 let mode = if crate::os::files::mode_of(&m) & 0o100 != 0 { "100755" } else { "100644" };
                 match staged(file) {
                     Some(s) if s.first() == Some(&mode) => files.push(file),
-                    _ => changed += 1,
+                    _ => changed.push(file.to_string()),
                 }
             }
             Ok(m) if m.file_type().is_symlink() => {
                 let to = std::fs::read_link(path.join(file)).map(|t| t.to_string_lossy().into_owned());
                 let hash = to.ok().and_then(|to| procs::run_stdin("git", &["-C", dir.as_ref(), "hash-object", "--stdin"], &to, CHECK_WAIT).ok());
                 let same = staged(file).is_some_and(|s| s.first() == Some(&"120000") && hash.as_deref().map(str::trim) == s.get(1).copied());
-                changed += u32::from(!same);
+                if !same {
+                    changed.push(file.to_string());
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            _ => changed += 1,
+            _ => changed.push(file.to_string()),
         }
     }
     if files.is_empty() {
@@ -358,7 +412,7 @@ fn hidden_changes(path: &Path) -> Result<u32, String> {
     for file in files {
         let hash = now.next().map(str::trim);
         if staged(file).and_then(|s| s.get(1).copied()).is_none_or(|s| Some(s) != hash) {
-            changed += 1;
+            changed.push(file.to_string());
         }
     }
     Ok(changed)
@@ -730,7 +784,7 @@ pub fn discard(
 ) -> Result<Removed, String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let (board, archived) = snapshot();
-    let plan = plan(&board, &archived, cfg, lane_id, None)?;
+    let plan = plan_delete(&board, &archived, cfg, lane_id)?;
     let result = throw_out(
         &plan,
         seen,
@@ -868,6 +922,7 @@ mod tests {
             after: vec!["claude rm 1df9ebbd".into()],
             refused: None,
             lost: None,
+            used: 0,
         }
     }
 
@@ -911,9 +966,9 @@ mod tests {
     #[test]
     fn names_each_changed_file_once() {
         let status = " M src/app.ts\0?? notes.txt\0R  new.ts\0old.ts\0A  added.ts\0";
-        assert_eq!(changed_files(status), ["src/app.ts", "notes.txt", "new.ts", "added.ts"]);
-        let many: String = (0..20).map(|i| format!("?? f{i}.txt\0")).collect();
-        assert_eq!(changed_files(&many).len(), MOST_NAMED);
+        let named: Vec<String> = changed_files(status).into_iter().map(|(_, f)| f).collect();
+        assert_eq!(named, ["src/app.ts", "notes.txt", "new.ts", "added.ts"]);
+        assert_eq!(changed_files("R  new.ts\0old.ts\0")[0].0, "R ");
     }
 
     #[test]
@@ -1110,26 +1165,64 @@ mod tests {
         in_wt(&["add", "first.txt"]);
         in_wt(&["commit", "-q", "-m", "Try the faster parser"]);
         std::fs::write(wt.join("notes.txt"), "").unwrap();
+        // A new folder's files each count, and each is named.
+        std::fs::create_dir_all(wt.join("drafts")).unwrap();
+        for i in 0..3 {
+            std::fs::write(wt.join(format!("drafts/d{i}.md")), "").unwrap();
+        }
         let lane = crate::model::Lane { callsign: "brave-otter".into(), origin: Origin::ClaudeApp, branch: Some("worktree-brave-otter".into()), ..crate::fixtures::lane(wt.to_str().unwrap(), vec![]) };
         let board = Board { lanes: vec![lane], ..Default::default() };
         let cfg = Config::default();
-        let planned = || plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap();
+        let planned = || plan_delete(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap()).unwrap();
         let p = planned();
-        assert_eq!(p.kept.as_deref(), Some("1 uncommitted file, 1 commit on no remote"));
+        assert_eq!(p.kept.as_deref(), Some("4 uncommitted files, 1 commit on no remote"));
         assert_eq!(p.refused, None);
         let lost = p.lost.clone().unwrap();
-        assert_eq!((lost.files, lost.file_count, lost.commits, lost.commit_count), (vec!["notes.txt".to_string()], 1, vec!["Try the faster parser".to_string()], 1));
-        // Never while a session runs in it, nor once it has changed since you looked.
+        let mut files = lost.files.clone();
+        files.sort();
+        assert_eq!((files, lost.file_count, lost.commits, lost.commit_count), (vec!["drafts/d0.md", "drafts/d1.md", "drafts/d2.md", "notes.txt"].into_iter().map(String::from).collect(), 4, vec!["Try the faster parser".to_string()], 1));
+        // Never while a session runs in it, nor once it has changed since you looked: a file
+        // added, one put in another's place with the counts the same, or another branch at the
+        // same commit.
         assert_eq!(throw_out(&p, &lost.stamp, &|| 1, &|| false), Err("brave-otter wasn't deleted: a session is running in it now.".into()));
+        let stale = Err("brave-otter wasn't deleted: it changed since you looked; look at it again.".to_string());
         std::fs::write(wt.join("later.txt"), "").unwrap();
-        let changed = planned();
-        assert_eq!(throw_out(&changed, &lost.stamp, &|| 0, &|| false), Err("brave-otter wasn't deleted: it changed since you looked; look at it again.".into()));
+        assert_eq!(throw_out(&planned(), &lost.stamp, &|| 0, &|| false), stale);
+        let seen = planned().lost.unwrap().stamp;
+        std::fs::remove_file(wt.join("later.txt")).unwrap();
+        std::fs::write(wt.join("final.txt"), "").unwrap();
+        assert_eq!(throw_out(&planned(), &seen, &|| 0, &|| false), stale);
+        let seen = planned().lost.unwrap().stamp;
+        std::fs::write(wt.join("final.txt"), "rewritten").unwrap();
+        assert_eq!(throw_out(&planned(), &seen, &|| 0, &|| false), stale);
+        let seen = planned().lost.unwrap().stamp;
+        in_wt(&["checkout", "-q", "-b", "worktree-other"]);
+        let moved = Board { lanes: vec![crate::model::Lane { branch: Some("worktree-other".into()), ..board.lanes[0].clone() }], ..Default::default() };
+        let p = plan_delete(&moved, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap()).unwrap();
+        assert_eq!(throw_out(&p, &seen, &|| 0, &|| false), stale);
+        in_wt(&["checkout", "-q", "worktree-brave-otter"]);
+        in_wt(&["branch", "-q", "-D", "worktree-other"]);
         assert!(wt.exists());
+        // In the middle of a rebase, what it would lose is in its git folder too.
+        let rebasing = PathBuf::from(in_wt(&["rev-parse", "--absolute-git-dir"]).trim()).join("rebase-merge");
+        std::fs::create_dir_all(&rebasing).unwrap();
+        assert_eq!(planned().refused.as_deref(), Some("a rebase is under way in it; finish it or abort it first"));
+        std::fs::remove_dir_all(&rebasing).unwrap();
+        // Another repository inside it, however much is uncommitted around it, has history only
+        // its own git has.
+        let inner = wt.join("vendor/kestrel");
+        std::fs::create_dir_all(&inner).unwrap();
+        procs::run("git", &["-C", inner.to_str().unwrap(), "init", "-q"], None, Duration::from_secs(20)).unwrap();
+        let exclude = PathBuf::from(in_wt(&["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim()).join("info/exclude");
+        std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+        std::fs::write(&exclude, "vendor/\n").unwrap();
+        assert_eq!(planned().refused.as_deref(), Some("another repository is inside it (vendor/kestrel), with history of its own"));
+        std::fs::remove_dir_all(wt.join("vendor")).unwrap();
         let p = planned();
         let seen = p.lost.as_ref().unwrap().stamp.clone();
         assert_eq!(
             throw_out(&p, &seen, &|| 0, &|| false),
-            Ok(Gone { said: "Deleted the worktree brave-otter, with 2 uncommitted files and 1 commit on no remote. Its branch, worktree-brave-otter, went too.".into(), partly: false })
+            Ok(Gone { said: "Deleted the worktree brave-otter, with 5 uncommitted files and 1 commit on no remote. Its branch, worktree-brave-otter, went too.".into(), partly: false })
         );
         assert!(!wt.exists());
         assert!(git(&["branch", "--list", "worktree-brave-otter"]).trim().is_empty());

@@ -1409,6 +1409,9 @@ pub struct Removal {
     /// What only it has, which keeps it (a dry run) or Delete threw away; none from older Macs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<crate::model::Lost>,
+    /// A dry run's: when it was last used, archived sessions and its folder's making counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<i64>,
 }
 
 /// How a message sent to a session would reach it, for its box to say before you send: the first
