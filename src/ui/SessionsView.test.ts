@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { placeHelpers } from '../boardLists';
 import * as fx from '../testing/fixtures';
 import type { Session } from '../types';
 import { helpersUnder, sessionSections, sortSessions, waitingQueue, type SessionItem, type SessionSection } from './SessionsView';
@@ -93,14 +94,15 @@ describe('sortSessions by status', () => {
     const at = (d: number, h: number) => new Date(2026, 8, d, h, 0).getTime();
     const boss = item('boss', at(24, 14), 'idle', at(24, 13), at(24, 14));
     const coord: SessionItem = { ...boss, session: { ...boss.session, waitingHelpers: { working: 1, waiting: 0, since: at(24, 13) } } };
-    const helper: SessionItem = {
-      ...item('kid', at(24, 13), 'working', at(24, 13), at(24, 13)),
-      session: { ...item('kid', at(24, 13), 'working', at(24, 13), at(24, 13)).session, helper: { parent: 'boss', pr: null, report: true, yours: false } },
-    };
+    const midBase = item('mid', at(24, 13), 'idle', at(24, 13), at(24, 13));
+    const mid: SessionItem = { ...midBase, session: { ...midBase.session, helper: { parent: 'boss', pr: null, report: true, yours: false }, waitingHelpers: { working: 1, waiting: 0, since: at(24, 13) } } };
+    const leafBase = item('leaf', at(24, 13), 'working', at(24, 13), at(24, 13));
+    const leaf: SessionItem = { ...leafBase, session: { ...leafBase.session, helper: { parent: 'mid', pr: null, report: true, yours: false } } };
     const busy = item('busy', at(24, 14), 'working', at(24, 14), at(24, 14));
     const idle = item('plain', at(24, 14), 'idle', at(24, 14), at(24, 14));
-    expect(sessionSections([coord, helper, busy, idle], 'status', now).map((s) => [s.label, keys(s.rows)])).toEqual([
-      ['Working', ['boss', 'kid', 'busy']],
+    const placed = placeHelpers([coord, mid, leaf, busy, idle], false);
+    expect(sessionSections(placed, 'status', now).map((s) => [s.label, keys(s.rows)])).toEqual([
+      ['Working', ['boss', 'mid', 'leaf', 'busy']],
       ['Idle', ['plain']],
     ]);
   });

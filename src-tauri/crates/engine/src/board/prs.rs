@@ -215,11 +215,12 @@ fn merge_ready(p: &PrItem) -> bool {
         && !(p.state == PrState::Approved && p.stale_approval.is_some())
 }
 
-/// Whether a session listed on a PR is actively working on it: working, or set aside for its side
-/// conversation, leaving out visitors, archived sessions and unattended automatic reviews.
+/// Whether a session listed on a PR is actively working on it: working, set aside for its side
+/// conversation, or waiting on active reporting helpers, leaving out visitors, archived sessions
+/// and unattended automatic reviews.
 fn pr_session_at_work(s: &Session) -> bool {
     let reviewing = s.helper.as_ref().is_some_and(|h| h.pr.is_some()) && s.helps_an_agent();
-    let at_work = s.status == Status::Working || (s.aside.is_some() && s.status == Status::Needs);
+    let at_work = s.status == Status::Working || (s.aside.is_some() && s.status == Status::Needs) || s.waiting_on_helpers();
     s.visitor.is_none() && !s.archived && at_work && !reviewing
 }
 
@@ -1443,6 +1444,15 @@ mod tests {
         // While its taken-over primary is working, it holds the PR out of the merge queue.
         taken[1] = infra(Status::Working);
         assert!(!waits(&taken, &ready, "gwen"));
+        // An idle primary waiting on an active reporting helper in another worktree holds the PR
+        // out of Ready to merge until the helper finishes.
+        let mut waiting = lanes(vec![Session {
+            waiting_helpers: Some(WaitingHelpers { working: 1, waiting: 0, since: NOW - 60_000 }),
+            ..s("maker", Status::Idle)
+        }]);
+        assert!(!waits(&waiting, &ready, "gwen"));
+        waiting[0].sessions[0].waiting_helpers = None;
+        assert!(waits(&waiting, &ready, "gwen"));
         // A session working on the PR on another online Mac holds it out too.
         assert!(!waits_with(&idle, &ready, "gwen", &BTreeSet::from(["sprucehq/spark#1037".to_string()])));
     }

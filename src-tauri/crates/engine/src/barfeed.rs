@@ -915,6 +915,17 @@ mod tests {
         assert!(f.items.iter().all(|i| i.key != "snoozed"));
         let s = f.snoozed.iter().find(|i| i.key == "snoozed").expect("snoozed pill");
         assert_eq!((s.group, s.waiting), (Group::Snoozed, false));
+        // The Dock / menu bar mark agrees with the floating bar when only a waiting parent and its
+        // unattended working helper are present (and stays idle when the parent is snoozed).
+        let mut parent = session("parent", Status::Idle, NOW - 200);
+        parent.waiting_helpers = Some(crate::model::WaitingHelpers { working: 1, waiting: 0, since: NOW - 60 });
+        let mut kid = session("kid", Status::Working, NOW - 60);
+        kid.helper = Some(crate::model::Helper { parent: Some(parent.key.clone()), pr: None, report: true, yours: false });
+        let active_lane = lane("/a", vec![parent.clone(), kid.clone()], false);
+        assert_eq!(crate::board::logo_status([&active_lane], &[]), crate::model::LogoStatus::Working);
+        parent.snoozed_until = Some(NOW + 60_000);
+        let snoozed_lane = lane("/a", vec![parent, kid], false);
+        assert_eq!(crate::board::logo_status([&snoozed_lane], &[]), crate::model::LogoStatus::Idle);
     }
 
     #[test]

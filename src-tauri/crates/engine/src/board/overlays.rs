@@ -984,38 +984,64 @@ pub fn apply_read_wait(s: &mut Session, asked: i64) {
     }
 }
 
+/// How an active reporting helper contributes to its parent's `waiting_helpers`:
+/// `Some((waiting_on_user, since))` when it is working, waiting on its user (including an idle
+/// helper whose sign-in was rejected), or itself waiting on its own reporting children.
+fn reporting_helper_state(s: &Session) -> Option<(bool, i64)> {
+    if s.status == Status::Working {
+        return Some((false, s.status_since.unwrap_or(s.last_activity)));
+    }
+    if s.waits_on_its_user() {
+        return Some((true, s.status_since.unwrap_or(s.last_activity)));
+    }
+    if s.waiting_on_helpers() {
+        let w = s.waiting_helpers.as_ref()?;
+        return Some((w.working == 0 && w.waiting > 0, w.since));
+    }
+    None
+}
+
 /// Counts each parent session's active reporting helpers (`codealong start --helper --report`) and
 /// pending reporting starts (`pending`: `(parent_key, stuck, started_at)`), laying
 /// `Session::waiting_helpers` over non-archived parents. Leaves `Session::status` untouched so
 /// mid-turn rules (`Voice::due`, stop/steer, message queueing) still go by the session's own turn.
 pub fn apply_waiting_helpers(sessions: &mut [Session], pending: &[(String, bool, i64)]) {
-    let mut counts: HashMap<String, WaitingHelpers> = HashMap::new();
-    let mut bump = |parent: &str, waiting: bool, at: i64| {
-        let entry = counts.entry(parent.to_string()).or_insert(WaitingHelpers { working: 0, waiting: 0, since: at });
-        if waiting {
-            entry.waiting += 1;
-        } else {
-            entry.working += 1;
-        }
-        if at > 0 && (entry.since == 0 || at < entry.since) {
-            entry.since = at;
-        }
-    };
-    for s in sessions.iter().filter(|s| !s.archived && s.visitor.is_none()) {
-        let Some(h) = s.helper.as_ref().filter(|h| h.report && !h.yours) else { continue };
-        let Some(parent) = h.parent.as_deref() else { continue };
-        let at = s.status_since.unwrap_or(s.last_activity);
-        match s.status {
-            Status::Working => bump(parent, false, at),
-            Status::Needs | Status::Error => bump(parent, true, at),
-            Status::Unread | Status::Idle | Status::Stopped => {}
-        }
-    }
-    for (parent, stuck, at) in pending {
-        bump(parent, *stuck, *at);
-    }
     for s in sessions.iter_mut() {
-        s.waiting_helpers = if s.archived { None } else { counts.get(&s.key).cloned() };
+        s.waiting_helpers = None;
+    }
+    for _ in 0..sessions.len().max(1) {
+        let mut counts: HashMap<String, WaitingHelpers> = HashMap::new();
+        let mut bump = |parent: &str, waiting: bool, at: i64| {
+            let entry = counts.entry(parent.to_string()).or_insert(WaitingHelpers { working: 0, waiting: 0, since: at });
+            if waiting {
+                entry.waiting += 1;
+            } else {
+                entry.working += 1;
+            }
+            if at > 0 && (entry.since == 0 || at < entry.since) {
+                entry.since = at;
+            }
+        };
+        for s in sessions.iter().filter(|s| !s.archived && s.visitor.is_none()) {
+            let Some(parent) = s.helper.as_ref().filter(|h| h.report && !h.yours).and_then(|h| h.parent.as_deref()) else { continue };
+            if let Some((waiting, at)) = reporting_helper_state(s) {
+                bump(parent, waiting, at);
+            }
+        }
+        for (parent, stuck, at) in pending {
+            bump(parent, *stuck, *at);
+        }
+        let mut changed = false;
+        for s in sessions.iter_mut() {
+            let next = if s.archived { None } else { counts.get(&s.key).cloned() };
+            if s.waiting_helpers != next {
+                s.waiting_helpers = next;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
     }
 }
 
@@ -2453,5 +2479,28 @@ mod tests {
         sessions[0].archived = true;
         apply_waiting_helpers(&mut sessions, &pending);
         assert_eq!(sessions[0].waiting_helpers, None);
+
+        // An idle helper whose sign-in was rejected still waits on its user, so its parent waits.
+        let signed_out = Session {
+            signed_out: Some(SignedOut { at: NOW - 3 * MIN, said: "Sign in again".into(), ..Default::default() }),
+            ..helper("h-auth", Status::Idle, true, false, false, NOW - 3 * MIN)
+        };
+        let mut auth_case = vec![parent.clone(), signed_out];
+        apply_waiting_helpers(&mut auth_case, &[]);
+        assert_eq!(auth_case[0].waiting_helpers, Some(WaitingHelpers { working: 0, waiting: 1, since: NOW - 3 * MIN }));
+
+        // Three-level chain: an idle helper waiting on its working reporting child keeps its own
+        // parent marked waiting too.
+        let mid = helper("mid", Status::Idle, true, false, false, NOW - 8 * MIN);
+        let leaf = Session {
+            status: Status::Working,
+            status_since: Some(NOW - 5 * MIN),
+            helper: Some(Helper { parent: Some(mid.key.clone()), pr: None, report: true, yours: false }),
+            ..crate::fixtures::session("leaf")
+        };
+        let mut chain = vec![parent.clone(), mid, leaf];
+        apply_waiting_helpers(&mut chain, &[]);
+        assert_eq!(chain[1].waiting_helpers, Some(WaitingHelpers { working: 1, waiting: 0, since: NOW - 5 * MIN }));
+        assert_eq!(chain[0].waiting_helpers, Some(WaitingHelpers { working: 1, waiting: 0, since: NOW - 5 * MIN }));
     }
 }

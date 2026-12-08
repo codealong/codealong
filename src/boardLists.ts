@@ -99,12 +99,13 @@ export function sessionInFilter(r: SessionItem, fs: readonly Filter[]): boolean 
 
 export function sessionIn(r: SessionItem, f: Filter): boolean {
   const pr = r.lane.pr;
+  const status = listedStatus(r.session);
   switch (f) {
     case 'needs':
-      return r.session.status === 'needs' || r.session.status === 'error';
+      return status === 'needs' || status === 'error';
     case 'working':
     case 'unread':
-      return r.session.status === f;
+      return status === f;
     case 'review':
       return !!pr && pr.state !== 'merged' && pr.state !== 'closed';
     case 'work':
@@ -512,7 +513,7 @@ function countsBy(items: SessionItem[], parentOf: (s: Session) => string | undef
         ({ lane, session: s }): HelperGlance => ({
           key: s.key,
           title: s.title,
-          status: s.status,
+          status: listedStatus(s),
           background: s.background ?? undefined,
           since: s.statusSince ?? s.lastActivity,
           review: s.helper?.pr ? `#${s.helper.pr.split('#')[1]}` : null,
@@ -524,7 +525,7 @@ function countsBy(items: SessionItem[], parentOf: (s: Session) => string | undef
         }),
       );
     const list = rows.map((r) => r.session);
-    out.set(parent, { count: list.length, working: list.filter((s) => s.status === 'working').length, waiting: list.filter((s) => s.status === 'needs' || s.status === 'error').length, each });
+    out.set(parent, { count: list.length, working: list.filter((s) => listedStatus(s) === 'working').length, waiting: list.filter((s) => s.status === 'needs' || s.status === 'error').length, each });
   }
   return out;
 }
@@ -576,7 +577,7 @@ function listedAll(s: Session, shown: ReadonlySet<string>): boolean {
 export function showingHelper(shown: string[], rows: readonly ListRow[], helper: SessionItem, all: readonly SessionItem[] = []): string[] {
   const s = helper.session;
   // A run is listed with the search cleared only while it needs you (`placeHelpers`).
-  const stays = s.headless ? !unattended(s) : AGENT_BAY[s.status] != null;
+  const stays = s.headless ? !unattended(s) : AGENT_BAY[listedStatus(s)] != null;
   const listed = rows.some((r) => 'session' in r && r.session.key === s.key);
   const [key, ...above] = chainOf(helper, all).flatMap(listingKey);
   if (!key || shown.includes(key) || (listed && stays)) return shown;
@@ -628,7 +629,7 @@ export function placeHelpers(rows: SessionItem[], searching: boolean, shown: Rea
     grew = false;
     for (const { session: s } of candidates) {
       const parent = workingFor(s);
-      if (listed.has(s.key) || !parent || !listed.has(parent) || !(listedAll(s, shown) || (!s.headless && AGENT_BAY[s.status] != null))) continue;
+      if (listed.has(s.key) || !parent || !listed.has(parent) || !(listedAll(s, shown) || (!s.headless && AGENT_BAY[listedStatus(s)] != null))) continue;
       listed.add(s.key);
       grew = true;
     }
@@ -730,7 +731,7 @@ export function unlistedHelpers(all: readonly SessionItem[], listed: ReadonlySet
   return all.filter(({ session: s }) => {
     if (listed.has(s.key)) return false;
     if (s.headless) return listedAll(s, shown);
-    return !!s.helper?.parent && (!['idle', 'stopped'].includes(s.status) || shown.has(s.helper.parent));
+    return !!s.helper?.parent && (!['idle', 'stopped'].includes(listedStatus(s)) || shown.has(s.helper.parent));
   });
 }
 
