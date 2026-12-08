@@ -293,6 +293,9 @@ pub fn start() -> Result<Ctx, String> {
     // Sessions left idle long enough to hibernate, where config.toml says to (hibernate.rs), on a
     // clock of their own: a board that sits still is what crossing the wait looks like.
     hibernate::spawn(engine.clone());
+    // Adapters of sessions Codealong runs that sat unused long enough to retire, where their
+    // harness's keeps what it loaded (acp/handover/idle.rs), on a clock of their own too.
+    acp::spawn_idle_retirer();
     // Worktrees Mark as done left for later go once their days are up (worktree_sweep.rs).
     crate::worktree_sweep::spawn(engine.clone());
     // Sessions waiting to be ended once their turn has, between the boards it publishes.

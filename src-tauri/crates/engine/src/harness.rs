@@ -279,6 +279,12 @@ pub trait Adapter: Sync {
         false
     }
 
+    /// How long this harness's ACP adapter may sit unused before it's retired (`acp::spawn_idle_retirer`),
+    /// for one that keeps what it loaded while it runs. None: it runs on.
+    fn acp_retire_idle_after(&self) -> Option<std::time::Duration> {
+        None
+    }
+
     /// The command that, typed into a running session's terminal with one of `models` after it,
     /// switches that session to the model, and only that session (`send::switch_model`). None
     /// where there's no such command.
