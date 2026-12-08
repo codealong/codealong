@@ -701,6 +701,60 @@ fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<S
     }
 }
 
+/// A server that didn't answer `running`'s ask, with no hand-over under way, but holds the run lock,
+/// which the system lets go of only as its process ends: one too busy to answer, or still starting.
+/// At a load of 690 one composed a board in 14 s, its engine 21 s behind, and the app, its
+/// connection silent for 20 s, found it answering nobody and started another (2026-12-08). Starting
+/// one takes the job out of launchd first, which ended the server and the 7 agents and 3
+/// terminals it ran. So a start waits for it to answer (`answer`, `since` saying how long it has
+/// waited), and starts one only once the lock is free (it went), or the one holding it was ended
+/// for a fresh one (`beside_forced`), or, for the app, you ask from the loading screen (`fresh`,
+/// `start_fresh`). Nothing ends it on its own: a server that holds its files is there, and only
+/// you can weigh what ending it ends. The wait goes `BUSY_ROUND` at a time and then says it's
+/// `BUSY`: the command's ends so, and it reads the files instead; the app's goes round again,
+/// letting go of the start lock meanwhile for the commands waiting on it. `app` is when the app's
+/// wait began (`busy_began`), for its windows to say; the command's is none, and says nothing.
+fn wait_out_busy(support: &std::path::Path, app: Option<i64>, mut answer: impl FnMut() -> Option<Status>, mut fresh: impl FnMut() -> bool, mut since: impl FnMut() -> Duration, waits: &mut dyn FnMut(Waiting)) -> Result<Option<Status>, String> {
+    let gone = || run_lock(support).is_ok() || beside_forced(forced_note(support).as_ref(), util::now_ms(), crate::procs::pid_alive);
+    if gone() {
+        return Ok(None);
+    }
+    if let Some(began) = app {
+        eprintln!("Codealong's server holds its files but hasn't answered for {} s: waiting for it rather than starting another, which would end it.", (util::now_ms() - began).max(0) / 1000);
+        // Start fresh ends it by taking its job out of launchd (`launch`), which only macOS has.
+        waits(Waiting::Busy { since: began, can_stop: os::is_macos() });
+    }
+    loop {
+        if let Some(s) = answer() {
+            return Ok(Some(s));
+        }
+        if gone() {
+            return Ok(None);
+        }
+        if app.is_some() && fresh() {
+            eprintln!("Starting Codealong's server afresh in place of the one too busy to answer, as you asked.");
+            return Ok(None);
+        }
+        if since() >= BUSY_ROUND {
+            return Err(BUSY.into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// When the app's wait on a server too busy to answer began: kept across its rounds, and now for
+/// one that begins, when a Start fresh asked of another wait goes too.
+fn busy_began() -> i64 {
+    let began = BUSY_SINCE.load(Ordering::SeqCst);
+    if began != 0 {
+        return began;
+    }
+    FRESH.store(false, Ordering::SeqCst);
+    let now = util::now_ms();
+    BUSY_SINCE.store(now, Ordering::SeqCst);
+    now
+}
+
 /// Whether a look `waited` into a wait for a server becoming a new build finds it in its exec: its
 /// list of what it hands over, in `support`, is there, written since `since` (`in_exec`), and
 /// while the last look found it in it (`exec`), the run lock is still held, looked at again every
@@ -883,17 +937,36 @@ pub enum Waiting {
     Switching { since: i64, can_stop: bool },
     /// A server of another build being stopped, ending what it runs, for this build's to start.
     Replacing { since: i64 },
+    /// The server running, holding its files, but too busy to answer (`wait_out_busy`): waited on
+    /// until it answers or goes, or you start fresh, which `can_stop` says can be done here.
+    Busy { since: i64, can_stop: bool },
 }
 
 /// Asked for by an app's loading screen (Start fresh) while its start waits on a server switching
-/// builds: the wait ends it and starts one of this build beside it (`force_out`).
+/// builds, or one too busy to answer: the wait ends it and starts one of this build in its place
+/// (`force_out`, `wait_out_busy`).
 static FRESH: AtomicBool = AtomicBool::new(false);
+
+/// What a start says when the server holds its files but doesn't answer (`wait_out_busy`): the
+/// command's, which then reads the files itself (cli/client.rs), and the app's at the end of each
+/// round of its wait, which it takes up again rather than counting it a failed start (view.rs).
+pub const BUSY: &str = "Codealong's server is running but too busy to answer. Try again in a moment.";
+
+/// How long one start waits on a server too busy to answer (`wait_out_busy`): the command once,
+/// the app round after round, letting go of the start lock between them. As long as a server just
+/// started has to answer.
+const BUSY_ROUND: Duration = START_WAIT;
+
+/// When the app's wait on a server too busy to answer began (ms), kept across its rounds for the
+/// loading screen's clock and Start fresh; 0 while it isn't waiting on one.
+static BUSY_SINCE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
 /// Stops waiting on a server switching to this build, which has taken minutes in its exec, where
 /// nothing gets through to it (`exec_waits`): it's ended, with the agents and terminals it carries
 /// over, and a server of this build starts beside it at once, so the app has a board in seconds.
+/// A server too busy to answer is ended so too, and one started in its place (`wait_out_busy`).
 /// The sessions cut off are carried on once it has, as after any server that ended. Taken by the
-/// wait under way; one that's not waiting on a switch ignores it.
+/// wait under way; one that's not waiting on a switch or a busy server ignores it.
 pub fn start_fresh() {
     FRESH.store(true, Ordering::SeqCst);
 }
@@ -987,10 +1060,20 @@ pub fn ensure_held(own: bool, since: Option<i64>, waits: &mut dyn FnMut(Waiting)
 }
 
 fn ensure_under(own: bool, since: Option<i64>, waits: &mut dyn FnMut(Waiting)) -> Result<Status, String> {
-    let found = running().or_else(|| {
+    let support = config::support_dir();
+    let found = match running().or_else(|| {
         let began = Instant::now();
-        wait_out_exec(&config::support_dir(), || running_within(Duration::from_secs(2)), move || began.elapsed(), waits)
-    });
+        wait_out_exec(&support, || running_within(Duration::from_secs(2)), move || began.elapsed(), waits)
+    }) {
+        Some(s) => Some(s),
+        None => {
+            let began = Instant::now();
+            let fresh = || FRESH.swap(false, Ordering::SeqCst);
+            wait_out_busy(&support, own.then(busy_began), || running_within(Duration::from_secs(2)), fresh, move || began.elapsed(), waits)?
+        }
+    };
+    // Whatever comes next, a wait on a server too busy to answer is over.
+    BUSY_SINCE.store(0, Ordering::SeqCst);
     match found {
         Some(s) if !is_server(&s) || !own || ours(&s) => return Ok(s),
         Some(s) if since.is_some_and(|me| s.views.iter().any(|v| v.since > me)) => return Err(GIVE_WAY.into()),
@@ -1522,6 +1605,92 @@ mod tests {
         // A list with no server's pid in it, as from a build before it was kept, can't be ended.
         assert_eq!(said, vec![Waiting::Switching { since: written, can_stop: false }]);
         drop(held);
+    }
+
+    /// A server that holds its files but didn't answer, with no hand-over under way, is too busy to
+    /// (at a load of 690 on 2026-12-08), and a start that launched one in its place took its job
+    /// out of launchd, ending it with the agents and terminals it ran. The command's start waits a
+    /// round for its answer and then says it's busy, starting nothing; one whose server has gone
+    /// (the run lock free) still starts one at once, as before.
+    #[test]
+    fn a_server_too_busy_to_answer_is_waited_on_and_never_started_over() {
+        let support = crate::fixtures::scratch("busy");
+        let held = std::cell::RefCell::new(Some(run_lock(&support).unwrap()));
+        let looks = std::cell::Cell::new(0u32);
+        // A made-up clock, five seconds a look.
+        let since = || Duration::from_secs(5) * looks.get();
+        let never = || false;
+        let mut said = Vec::new();
+        // It answers at the third look.
+        let answer = || {
+            looks.set(looks.get() + 1);
+            (looks.get() == 3).then(|| Status { pid: 7, ..Default::default() })
+        };
+        assert_eq!(wait_out_busy(&support, None, answer, never, since, &mut |w| said.push(w)).unwrap().map(|s| s.pid), Some(7));
+        // It doesn't: a round, then busy, with nothing started.
+        looks.set(0);
+        let silent = || {
+            looks.set(looks.get() + 1);
+            None
+        };
+        assert_eq!(wait_out_busy(&support, None, silent, never, since, &mut |w| said.push(w)).unwrap_err(), BUSY);
+        assert!(since() >= BUSY_ROUND && since() <= BUSY_ROUND + Duration::from_secs(5), "a round: {:?}", since());
+        assert!(said.is_empty(), "the command's wait has no windows to tell");
+        // It goes while it's waited on (the run lock let go of as its process ends): one is started.
+        looks.set(0);
+        let goes = || {
+            looks.set(looks.get() + 1);
+            if looks.get() == 2 {
+                held.borrow_mut().take();
+            }
+            None
+        };
+        assert!(matches!(wait_out_busy(&support, None, goes, never, since, &mut |_| {}), Ok(None)));
+        assert_eq!(looks.get(), 2);
+        // Gone already: one is started at once, without asking it.
+        let asked = std::cell::Cell::new(false);
+        let ask = || {
+            asked.set(true);
+            None
+        };
+        assert!(matches!(wait_out_busy(&support, None, ask, never, || Duration::ZERO, &mut |_| {}), Ok(None)));
+        assert!(!asked.get());
+    }
+
+    /// The app's wait tells its windows, as of when it began across its rounds, and starts one in
+    /// the busy server's place only when you ask (Start fresh), never by itself.
+    #[test]
+    fn the_app_waits_on_a_busy_server_round_after_round_until_you_start_fresh() {
+        let support = crate::fixtures::scratch("busy-app");
+        let _held = run_lock(&support).unwrap();
+        let looks = std::cell::Cell::new(0u32);
+        let since = || Duration::from_secs(5) * looks.get();
+        let silent = || {
+            looks.set(looks.get() + 1);
+            None
+        };
+        let began = util::now_ms() - 90_000;
+        let mut said = Vec::new();
+        for _ in 0..3 {
+            looks.set(0);
+            assert_eq!(wait_out_busy(&support, Some(began), silent, || false, since, &mut |w| said.push(w)).unwrap_err(), BUSY);
+        }
+        assert_eq!(said, vec![Waiting::Busy { since: began, can_stop: os::is_macos() }; 3], "the same wait each round, for the screen's clock and its Start fresh");
+        // Start fresh pressed at the second look: one is started in its place.
+        looks.set(0);
+        let pressed = || looks.get() >= 2;
+        assert!(matches!(wait_out_busy(&support, Some(began), silent, pressed, since, &mut |_| {}), Ok(None)));
+        assert_eq!(looks.get(), 2);
+        // The command's start takes no press for its own.
+        looks.set(0);
+        assert_eq!(wait_out_busy(&support, None, silent, || true, since, &mut |_| {}).unwrap_err(), BUSY);
+
+        // Its rounds keep when it began; a server that answers (`ensure_under`) ends it.
+        BUSY_SINCE.store(0, Ordering::SeqCst);
+        let first = busy_began();
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(busy_began(), first);
+        BUSY_SINCE.store(0, Ordering::SeqCst);
     }
 
     /// Start fresh on the loading screen ends a server stuck in its exec: the wait kills it, takes

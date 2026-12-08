@@ -173,6 +173,13 @@ pub fn follow(mirror: Mirror, me: views::Info, hooks: Hooks) {
                 (hooks.quit)();
                 return;
             }
+            // The server runs but is too busy to answer: no failed start, so no server in the app.
+            // The wait goes on, its loading screen as it was, with the start lock let go of a
+            // moment for the commands waiting on it.
+            if found.as_ref().is_err_and(|e| e == serve::BUSY) {
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            }
             // An app from before there were servers, opened after this one, quits this one as it
             // takes the socket; one that answers here anyway (it opened as this one did) runs its
             // own engine and takes no views, so this one, the last opened, takes over from it.
@@ -243,6 +250,7 @@ pub enum WaitKind {
     Starting,
     Switching,
     Replacing,
+    Busy,
 }
 
 impl ServerWait {
@@ -251,6 +259,7 @@ impl ServerWait {
             serve::Waiting::Starting { since } => (WaitKind::Starting, since, false),
             serve::Waiting::Switching { since, can_stop } => (WaitKind::Switching, since, can_stop),
             serve::Waiting::Replacing { since } => (WaitKind::Replacing, since, false),
+            serve::Waiting::Busy { since, can_stop } => (WaitKind::Busy, since, can_stop),
         };
         ServerWait { kind, since, can_stop, load: None }
     }

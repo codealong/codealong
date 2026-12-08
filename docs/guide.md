@@ -6768,7 +6768,12 @@ agents of the sessions Codealong runs mid-turn (see *Cut off*; not on Windows), 
 takes, the loading screen saying so, and a server of another build or place is replaced, which ends
 their turns. A switch still going after 15 seconds, and again at 45, has what the old server is
 doing written to `stalls/handover-<time>.txt` beside the logs (the last ten are kept), named in
-`server.log`, for a report of one that hung. Where a command can't start the server (an agent's
+`server.log`, for a report of one that hung. A server that's running but too busy to answer (a
+machine under a load of hundreds can keep it from answering for a minute and more) is waited on,
+never replaced, since starting another would end it and the sessions it runs: the loading screen
+says Codealong is waiting for it to answer, and after a minute offers Start fresh, which ends it
+and starts a new one, as for a switch that hangs. A command waits 20 seconds for it, then says it's
+busy and reads Codealong's files instead. Where a command can't start the server (an agent's
 sandbox may not let it), it reads Codealong's files itself, as it did with the app closed: sessions
 show without git status or PRs, and what needs the server says so.
 

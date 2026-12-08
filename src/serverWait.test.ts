@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { offersFresh, SLOW_AFTER_MS, slowBecause, STOP_AFTER_MS, waitWords } from './serverWait';
+import { freshAsks, offersFresh, SLOW_AFTER_MS, slowBecause, STOP_AFTER_MS, waitWords } from './serverWait';
 import type { Load, ServerWait } from './types';
 
 const load = (over: Partial<Load>): Load => ({ level: 'calm', perCpu: 0.5, cpus: 10, memoryFree: 50, memoryShort: false, ...over });
@@ -33,6 +33,24 @@ describe('waitWords', () => {
     const w: ServerWait = { kind: 'replacing', since: at, canStop: false };
     expect(waitWords(w, at + 1_000)).toEqual({ what: 'Replacing Codealong’s server with this build’s…', detail: 'The one another build ran is stopping first.' });
   });
+
+  it('says a server too busy to answer runs on, and why the machine may be slowing it from the first', () => {
+    const w: ServerWait = { kind: 'busy', since: at, canStop: true, load: load({ level: 'strained' }) };
+    expect(waitWords(w, at + 2_000)).toEqual({
+      what: 'Waiting for Codealong’s server to answer…',
+      detail: 'It’s running but too busy to answer. Your agents and terminals carry on in it. This machine is strained, which slows it down.',
+    });
+    expect(waitWords({ ...w, load: load({}) }, at + 75_000).detail).toBe('It’s running but too busy to answer. Your agents and terminals carry on in it. 1:15 so far.');
+  });
+});
+
+describe('freshAsks', () => {
+  it('says what a fresh start ends: the agents and terminals a switch carries over, or a busy server runs', () => {
+    expect(freshAsks({ kind: 'switching', since: at, canStop: true })).toBe(
+      'Start fresh ends Codealong’s server now, with the agents and terminals it’s carrying over, and starts a new one, so Codealong opens in seconds. Codealong carries their sessions on once it’s back.',
+    );
+    expect(freshAsks({ kind: 'busy', since: at, canStop: true })).toContain('with the agents and terminals it runs, and starts a new one');
+  });
 });
 
 describe('slowBecause', () => {
@@ -51,5 +69,12 @@ describe('offersFresh', () => {
     expect(offersFresh(w, at + STOP_AFTER_MS)).toBe(true);
     expect(offersFresh({ ...w, canStop: false }, at + 10 * STOP_AFTER_MS)).toBe(false);
     expect(offersFresh({ kind: 'starting', since: at, canStop: false }, at + 10 * STOP_AFTER_MS)).toBe(false);
+  });
+
+  it('offers it on a server too busy to answer the same way, where it can be ended', () => {
+    const w: ServerWait = { kind: 'busy', since: at, canStop: true };
+    expect(offersFresh(w, at + STOP_AFTER_MS - 1)).toBe(false);
+    expect(offersFresh(w, at + STOP_AFTER_MS)).toBe(true);
+    expect(offersFresh({ ...w, canStop: false }, at + 10 * STOP_AFTER_MS)).toBe(false);
   });
 });

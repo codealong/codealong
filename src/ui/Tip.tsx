@@ -16,7 +16,7 @@ import { quickShortcut, startServerFresh } from '../api';
 import { useLatest } from '../latest';
 import { chordKeys } from '../menus';
 import { readStored, strings, writeStored } from '../stored';
-import { FRESH_ASKS, offersFresh, waitWords } from '../serverWait';
+import { freshAsks, offersFresh, waitWords } from '../serverWait';
 import { nextTip, shortcutCaps, shownNow, tipShows, TIPS, type Tip as TipData, type TipPlace, type TipShortcuts } from '../tips';
 import type { ServerWait } from '../types';
 import { MarkLive } from './MarkLive';
@@ -203,7 +203,7 @@ function WaitLines({ wait, place }: { wait: ServerWait; place: ReadingPlace }) {
         <div className="ca-reading-fresh">
           {asking ? (
             <>
-              <p className="ca-reading-detail">{FRESH_ASKS}</p>
+              <p className="ca-reading-detail">{freshAsks(wait)}</p>
               <div className="ca-reading-actions">
                 <button type="button" className="ca-btn ca-btn--ghost" onClick={() => setAsking(false)}>
                   Keep waiting

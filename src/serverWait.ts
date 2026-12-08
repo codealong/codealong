@@ -6,7 +6,10 @@
 // ending the agents and terminals it carries over (serve.rs `exec_waits`), so the screen says
 // what's going on, for how long, and why it may be slow; once a switch has gone on a minute, past
 // what any should take, it offers Start fresh, which ends the server and what it carries over for
-// a fresh one (serve.rs `start_fresh`), so the app has a board in seconds.
+// a fresh one (serve.rs `start_fresh`), so the app has a board in seconds. So does a server that
+// runs but is too busy to answer (serve.rs `wait_out_busy`): starting another in its place ended
+// one with its agents and terminals at a load of 690 (2026-12-08), so the app waits for it, says
+// so, and offers Start fresh the same way.
 
 import { clock } from './listening';
 import type { Load, ServerWait } from './types';
@@ -18,12 +21,17 @@ export const SLOW_AFTER_MS = 15_000;
  *  would once have given up on it (serve.rs `HAND_OVER_WAIT`). */
 export const STOP_AFTER_MS = 60_000;
 
-/** What Start fresh asks before it ends the server. */
-export const FRESH_ASKS = 'Start fresh ends Codealong’s server now, with the agents and terminals it’s carrying over, and starts a new one, so Codealong opens in seconds. Codealong carries their sessions on once it’s back.';
+/** What Start fresh asks before it ends the server: one switching builds carries the agents and
+ *  terminals over, one too busy to answer runs them. */
+export function freshAsks(wait: ServerWait): string {
+  const them = wait.kind === 'busy' ? 'the agents and terminals it runs' : 'the agents and terminals it’s carrying over';
+  return `Start fresh ends Codealong’s server now, with ${them}, and starts a new one, so Codealong opens in seconds. Codealong carries their sessions on once it’s back.`;
+}
 
-/** Whether the screen offers Start fresh for `wait` at `now`: a switch that can be stopped, gone on a minute. */
+/** Whether the screen offers Start fresh for `wait` at `now`: a switch, or a server too busy to
+ *  answer, that can be stopped, gone on a minute. */
 export function offersFresh(wait: ServerWait, now: number): boolean {
-  return wait.kind === 'switching' && wait.canStop && now - wait.since >= STOP_AFTER_MS;
+  return (wait.kind === 'switching' || wait.kind === 'busy') && wait.canStop && now - wait.since >= STOP_AFTER_MS;
 }
 
 /** What the screen says: a line in place of what it reads, and one under it in place of a tip. */
@@ -57,5 +65,11 @@ export function waitWords(wait: ServerWait, now: number): WaitWords {
       return { what: 'Replacing Codealong’s server with this build’s…', detail: join('The one another build ran is stopping first.', sofar) };
     case 'starting':
       return { what: 'Starting Codealong’s server…', detail: join(sofar, slow ? slowBecause(wait.load) : null) };
+    case 'busy':
+      // Seconds go by before a start finds it so, and a machine's load is what makes it so.
+      return {
+        what: 'Waiting for Codealong’s server to answer…',
+        detail: join('It’s running but too busy to answer. Your agents and terminals carry on in it.', sofar, slowBecause(wait.load)),
+      };
   }
 }
