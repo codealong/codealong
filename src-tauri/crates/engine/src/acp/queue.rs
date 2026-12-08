@@ -4503,7 +4503,19 @@ done"#,
         assert!(state().agents.contains_key(acct));
         assert!(crate::procs::pid_alive(stale_pid));
 
-        // Once the background Monitor/shell finishes, `overlay_at` clears `background_waiting` and retires the stale adapter.
+        // After 15+ minutes quiet, Claude can report `Idle` while `s.background` still names a live
+        // command (`!waits_in_background()`, `left_running()`): the stale adapter must STILL stay alive.
+        let mut quiet_bg = crate::fixtures::session(&key);
+        quiet_bg.status = crate::model::Status::Idle;
+        quiet_bg.background = Some("gh pr view 638".into());
+        assert!(!quiet_bg.waits_in_background() && quiet_bg.left_running());
+        super::super::overlay_at(&mut quiet_bg, 2_500, 2_500);
+        assert!(state().sessions[&key].background_waiting, "quiet Idle scan with live background command must keep background_waiting");
+        assert!(!super::super::retire_if_stale(acct), "stale adapter must stay alive through quiet Idle scan while background command runs");
+        assert!(state().agents.contains_key(acct));
+        assert!(crate::procs::pid_alive(stale_pid));
+
+        // Once the background Monitor/shell finishes (`background = None`), `overlay_at` clears `background_waiting` and retires the stale adapter.
         let mut done_bg = crate::fixtures::session(&key);
         done_bg.status = crate::model::Status::Idle;
         super::super::overlay_at(&mut done_bg, 3_000, 3_000);

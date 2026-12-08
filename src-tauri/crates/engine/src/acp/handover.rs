@@ -26,12 +26,13 @@ use serde_json::Value;
 
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
+pub(crate) use recovered::OverlayWakes;
 pub(super) use recovered::{
-    abort_pickup_for_handover, attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, clear_idle_if_empty_locked, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, has_waiting_idle_dispatch, is_idle_dispatch_carried, let_go, on_cleanup_settled, on_close_finished, park_waiting_idle_dispatch_locked, resume_unblocked_idle_dispatches, schedule_idle_recheck, IdleAction,
+    abort_pickup_for_handover, attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, clear_idle_if_empty_locked, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, has_waiting_idle_dispatch, is_idle_dispatch_carried, let_go, on_cleanup_settled, on_close_finished, park_waiting_idle_dispatch_locked, schedule_idle_recheck, IdleAction,
 };
 #[cfg(test)]
 pub(super) use recovered::{
-    flush_deferred_idle_dispatches_with, pending_idle_dispatch_keys, set_after_cold_idle_dequeue_hook, set_after_idle_recheck_eval_hook, take_over_recovered_queues_with,
+    flush_deferred_idle_dispatches_with, pending_idle_dispatch_keys, resume_unblocked_idle_dispatches, set_after_cold_idle_dequeue_hook, set_after_idle_recheck_eval_hook, take_over_recovered_queues_with,
 };
 
 use super::{client_capabilities, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, State, TurnMark, HANDING_OVER};
@@ -13458,6 +13459,9 @@ done
 
     #[test]
     fn handover_preserves_background_waiting_and_counts_it_as_active_work() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
         super::super::init(|_| {});
         let account = "test-handover-bg-wait";
         let key = super::super::key_of(Harness::Claude, account, "s-bg");

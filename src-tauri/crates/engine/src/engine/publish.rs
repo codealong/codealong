@@ -116,6 +116,10 @@ impl Engine {
     }
 
     pub(super) fn compose_with_occupancy(&self) -> (Board, std::collections::BTreeMap<String, usize>) {
+        self.compose_with_occupancy_wakes(&mut crate::acp::OverlayWakes::default())
+    }
+
+    fn compose_with_occupancy_wakes(&self, wakes: &mut crate::acp::OverlayWakes) -> (Board, std::collections::BTreeMap<String, usize>) {
         let now = now_ms();
         let apps = AppNames {
             terminal: launch::terminal_name(&self.cfg.apps.terminal),
@@ -144,7 +148,7 @@ impl Engine {
             now,
             apps: &apps,
             seeds: &self.seeds,
-            sessions: self.sessions(now, &usage, &sides, &listenings),
+            sessions: self.sessions_with_wakes(now, &usage, &sides, &listenings, wakes),
             git: &self.git,
             prs: self.github.prs(),
             requested: self.github.requested(),
@@ -310,12 +314,13 @@ impl Engine {
     pub(super) fn publish(&mut self) {
         let t = Instant::now();
         self.store_warnings = crate::store::problems(&config::support_dir());
-        let (mut board, mut unlisted_running) = self.compose_with_occupancy();
+        let mut wakes = crate::acp::OverlayWakes::default();
+        let (mut board, mut unlisted_running) = self.compose_with_occupancy_wakes(&mut wakes);
         // Rare, so the board is composed again rather than patched. Before the todos' starts take
         // their sessions, so that a helper whose start an app made is known for one and isn't
         // taken (`todos::SessionRef::helper`).
         if self.link_origins(&board) {
-            (board, unlisted_running) = self.compose_with_occupancy();
+            (board, unlisted_running) = self.compose_with_occupancy_wakes(&mut wakes);
         }
         if self.link_pending(&board) {
             board.todos = todos::awake_at(self.todos.todos.clone(), board.generated_at);
@@ -335,16 +340,16 @@ impl Engine {
         // Rare too: a session or PR snoozed until an event (room back, CI finished, PR activity,
         // turn ended) whose event has happened.
         if self.wake_events(&board) {
-            (board, unlisted_running) = self.compose_with_occupancy();
+            (board, unlisted_running) = self.compose_with_occupancy_wakes(&mut wakes);
         }
         // A turn that just ended, whose reply Jev was just asked to read, waits for it with what's
         // working (`insights::ReadHolds`), rather than showing as Your turn first.
         if self.jev_look(&board) {
-            (board, unlisted_running) = self.compose_with_occupancy();
+            (board, unlisted_running) = self.compose_with_occupancy_wakes(&mut wakes);
         }
         // Rare too: a schedule's emblem coming, or a session of it showing.
         if self.look_emblems(&board) {
-            (board, unlisted_running) = self.compose_with_occupancy();
+            (board, unlisted_running) = self.compose_with_occupancy_wakes(&mut wakes);
         }
         let composed = t.elapsed();
         self.dirty = false;
@@ -414,6 +419,9 @@ impl Engine {
         {
             let t = Instant::now();
             (self.emit)(&board);
+            // Flush deferred ACP idle wakes after `emit` so `AutoreviewAutomation::on_board`
+            // evicts stale queued reviews for this board before parked dispatch workers wake.
+            wakes.flush();
             let emitted = t.elapsed();
             // A whole pass: read, composed and out (`run_guarded`).
             self.passed = true;
@@ -802,5 +810,233 @@ mod tests {
         );
 
         std::fs::write(home().join("ran"), "").unwrap();
+    }
+
+    /// When a single board scan observes both an advanced PR head and a hosted session entering
+    /// a passive background wait, `Engine::publish` defers waking the parked ACP queue until
+    /// `emit` (where `AutoreviewAutomation::on_board` evicts stale reviews) returns, so the stale
+    /// review never reaches the adapter while a fresh sibling review in the same queue still drains.
+    #[test]
+    fn publish_evicts_stale_queued_review_before_waking_parked_queue_and_drains_fresh_sibling() {
+        use super::*;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let acct = "test-publish-evict-before-wake";
+        let id = "s1";
+        let key = format!("claude:{acct}:{id}");
+        let dir = crate::store::test_dir("publish-evict-before-wake");
+        let work = dir.join("repo");
+        std::fs::create_dir_all(&work).unwrap();
+        let work_s = work.to_string_lossy().into_owned();
+        let log = dir.join("prompt.log");
+
+        let make_pr_item = |number: u64, title: &str| PrItem {
+            key: format!("northwind/publish-wake#{number}"),
+            repo_slug: "northwind/publish-wake".into(),
+            repo: "publish-wake".into(),
+            project: "Northwind".into(),
+            number,
+            title: title.into(),
+            url: format!("https://github.com/northwind/publish-wake/pull/{number}"),
+            state: PrState::Open,
+            author: Some("gwen".into()),
+            mine: true,
+            review_requested: false,
+            requested_by: None,
+            requested_at: None,
+            reviewers_asked: Vec::new(),
+            snoozed_until: None,
+            snoozed_wake: None,
+            nudge: true,
+            nudge_by_default: false,
+            watched: false,
+            review_first: false,
+            waits_to_merge: false,
+            taken_over: false,
+            primary: None,
+            primary_by: None,
+            head: format!("feat/{number}"),
+            base: Some("main".into()),
+            checks: Checks::default(),
+            merge: Merge::Unknown,
+            additions: 10,
+            deletions: 2,
+            changed_files: 1,
+            created_at: 1_000,
+            updated_at: 1_000,
+            merged_at: None,
+            closed_at: None,
+            lanes: Vec::new(),
+            sessions: Vec::new(),
+            head_oid: None,
+            authored_by: None,
+            labels: Vec::new(),
+            auto_review: None,
+            last_review: None,
+            stale_approval: None,
+            turn: None,
+            shared_review: Default::default(),
+        };
+        let pr_old = make_pr_item(739, "Stale PR");
+        let pr_fresh = make_pr_item(740, "Fresh PR");
+        let stale_msg = crate::send::by_codealong(&crate::autoreview::back_message(&pr_old, "77aa111", "Codex", "gwen", "[r1.md](files/a/r1.md)", 1));
+        let fresh_msg = crate::send::by_codealong(&crate::autoreview::back_message(&pr_fresh, "55bb222", "Codex", "gwen", "[r2.md](files/a/r2.md)", 1));
+
+        crate::acp::tests::seed_parked_queue_for_publish_test(acct, &key, id, &dir, &log, vec![stale_msg, fresh_msg]);
+
+        struct BgReader {
+            key: String,
+            cwd: String,
+            in_bg: Arc<AtomicBool>,
+        }
+        impl harness::Reader for BgReader {
+            fn harness(&self) -> Harness { Harness::Claude }
+            fn scan(&mut self, _: &[AccountCfg], _: &harness::Look) {}
+            fn watch(&self, _: &AccountCfg) -> Vec<(PathBuf, bool)> { Vec::new() }
+            fn owns(&self, _: &AccountCfg, _: &Path) -> bool { false }
+            fn apply(&mut self, _: &AccountCfg, _: &[PathBuf], _: &harness::Look) -> harness::Applied { harness::Applied::default() }
+            fn sessions(&self, _: &AccountCfg, _: &harness::Look) -> Vec<Session> {
+                let mut s = crate::fixtures::session(&self.key);
+                s.cwd = self.cwd.clone();
+                s.live = true;
+                s.status = Status::Working;
+                if self.in_bg.load(Ordering::SeqCst) {
+                    s.background = Some("gh pr view 739".into());
+                }
+                vec![s]
+            }
+            fn cwds(&self) -> Vec<String> { vec![self.cwd.clone()] }
+        }
+
+        let in_bg = Arc::new(AtomicBool::new(false));
+        let saw_stale_in_emit = Arc::new(AtomicBool::new(false));
+        let saw_stale_ref = Arc::clone(&saw_stale_in_emit);
+        let log_for_emit = log.clone();
+        let reviewer = Arc::new(std::sync::Mutex::new(crate::autoreview::Reviewer::default()));
+        let reviewer_ref = Arc::clone(&reviewer);
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(
+            Box::new(move |board: &Arc<Board>| {
+                let queued = crate::acp::queued_review_refs();
+                let stale = reviewer_ref.lock().unwrap().stale_queued_reviews(board, &queued);
+                if !stale.is_empty() {
+                    assert!(!log_for_emit.exists(), "parked queue must not dispatch before emit evicts stale reviews");
+                    saw_stale_ref.store(true, Ordering::SeqCst);
+                    crate::acp::drop_stale_reviews(&stale);
+                }
+            }),
+            tx,
+            Arc::default(),
+        );
+        engine.cfg.accounts.push(AccountCfg {
+            name: acct.into(),
+            harness: "claude".into(),
+            home: dir.join("acct").to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+            effort: None,
+        });
+        engine.seeds = vec![board::LaneSeed {
+            path: work.clone(),
+            project: "Northwind".into(),
+            repo: "publish-wake".into(),
+            repo_slug: Some("northwind/publish-wake".into()),
+            head_owners: Vec::new(),
+            callsign: "publish-wake".into(),
+            origin: crate::model::Origin::Main,
+            branch: Some("main".into()),
+            head: None,
+            default_branch: Some("main".into()),
+            elsewhere: false,
+            chats: false,
+            starts_chats: false,
+            exact: false,
+        }];
+        engine.readers = vec![Box::new(BgReader { key: key.clone(), cwd: work_s, in_bg: Arc::clone(&in_bg) })];
+
+        let raw_pr = |number: u64, title: &str, head_oid: &str| crate::github::PrRaw {
+            number,
+            title: title.into(),
+            url: format!("https://github.com/northwind/publish-wake/pull/{number}"),
+            state: PrState::Open,
+            head_ref: format!("feat/{number}"),
+            head_owner: Some("gwen".into()),
+            writes: Some(true),
+            merging: false,
+            head_oid: Some(head_oid.into()),
+            updated_at: 1_000,
+            merged_at: None,
+            closed_at: None,
+            checks: Checks::default(),
+            merge: Merge::Unknown,
+            author: Some("gwen".into()),
+            base_ref: Some("main".into()),
+            created_at: 1_000,
+            additions: 10,
+            deletions: 2,
+            changed_files: 1,
+            review_requested: false,
+            requested_by: None,
+            requested_at: None,
+            reviewers_asked: Vec::new(),
+            assigned: None,
+            authored_by: None,
+            labels: Vec::new(),
+            last_review: None,
+            stale_approval: None,
+            head_at: None,
+            said: Vec::new(),
+            said_from: None,
+            changes_asked: Vec::new(),
+        };
+
+        // Tick 1: active turn, both PRs at their queued commits -> nothing evicted or dispatched.
+        engine.on_github(ghpoll::Event::Repo(
+            "northwind/publish-wake".into(),
+            Ok(crate::github::RepoPrs {
+                login: Some("gwen".into()),
+                prs: vec![
+                    raw_pr(739, "Stale PR", "77aa111111111111111111111111111111111111"),
+                    raw_pr(740, "Fresh PR", "55bb222111111111111111111111111111111111"),
+                ],
+            }),
+            None,
+        ));
+        engine.publish();
+        assert!(!saw_stale_in_emit.load(Ordering::SeqCst));
+        assert!(!log.exists(), "queued reviews must stay parked during active autonomous turn");
+
+        // Tick 2: in the SAME scan, PR #739 advances to a newer head AND the session enters a
+        // passive background wait. `publish()` must run `emit` eviction BEFORE waking the queue,
+        // dropping #739 (77aa111) and draining only the fresh sibling #740 (55bb222).
+        in_bg.store(true, Ordering::SeqCst);
+        engine.on_github(ghpoll::Event::Repo(
+            "northwind/publish-wake".into(),
+            Ok(crate::github::RepoPrs {
+                login: Some("gwen".into()),
+                prs: vec![
+                    raw_pr(739, "Stale PR", "99cc333222222222222222222222222222222222"),
+                    raw_pr(740, "Fresh PR", "55bb222111111111111111111111111111111111"),
+                ],
+            }),
+            None,
+        ));
+        engine.publish();
+        assert!(saw_stale_in_emit.load(Ordering::SeqCst), "emit must see and evict the stale review before waking the queue");
+
+        crate::acp::tests::wait_until("fresh sibling review drained after stale review evicted", 5, || {
+            !crate::acp::is_running(&key) && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("55bb222"))
+        });
+        let sent = std::fs::read_to_string(&log).unwrap();
+        assert!(sent.contains("55bb222"), "fresh sibling must drain: {sent}");
+        assert!(!sent.contains("77aa111"), "stale review must NEVER reach adapter: {sent}");
+
+        crate::acp::tests::cleanup_session(acct, &key, &dir);
     }
 }

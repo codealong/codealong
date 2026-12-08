@@ -339,10 +339,12 @@ pub(super) fn is_queued_review_stale(
         return false;
     }
     let tracked = store_key.as_deref().and_then(|k| store.prs.get(k));
-    if tracked
-        .and_then(|t| t.rounds.iter().rev().find(|r| heads_match(&r.head, short_head)))
-        .is_some_and(|r| r.sent.as_ref().is_some_and(|s| s.by_hand && s.failed.is_none()))
-    {
+    let sent_idx = tracked.and_then(|t| {
+        t.rounds
+            .iter()
+            .rposition(|r| r.sent.as_ref().is_some_and(|s| s.failed.is_none()) && heads_match(&r.head, short_head))
+    });
+    if sent_idx.is_some_and(|i| tracked.unwrap().rounds[i].sent.as_ref().is_some_and(|s| s.by_hand)) {
         return false;
     }
     if let Some(pr) = pr {
@@ -353,10 +355,7 @@ pub(super) fn is_queued_review_stale(
             return true;
         }
     }
-    let Some(t) = tracked else { return false };
-    let Some(sent_idx) = t.rounds.iter().rposition(|r| r.sent.as_ref().is_some_and(|s| s.failed.is_none()) && heads_match(&r.head, short_head)) else {
-        return false;
-    };
+    let (Some(t), Some(sent_idx)) = (tracked, sent_idx) else { return false };
     t.rounds[sent_idx + 1..].iter().any(|r| {
         r.stage == ReviewStage::Kept
             && (!heads_match(&r.head, short_head) || (r.sent.is_none() && r.note.is_some() && r.held.is_none()))
@@ -987,12 +986,23 @@ mod tests {
         busy.insert("northwind/atlas#639".into());
         assert!(!is_queued_review_stale(&Board { prs: vec![advanced_open.clone()], ..Board::default() }, &store, &busy, url, "88fe6ad"));
 
-        // Explicitly sent by hand (`Sent::by_hand`) -> never auto-evicted even if PR moved on.
+        // Explicitly sent by hand (`Sent::by_hand`) -> never auto-evicted even if PR moved on
+        // or a later same-head review approved without sending.
         let mut by_hand_store = Store::default();
         by_hand_store.prs.insert(
             "northwind/atlas#639".into(),
-            Tracked { rounds: vec![sent_round("88fe6ad111111111111111111111111111111111", now - 60_000, true)], ..Default::default() },
+            Tracked {
+                rounds: vec![
+                    sent_round("88fe6ad111111111111111111111111111111111", now - 60_000, true),
+                    Round {
+                        note: Some(NOTHING_TO_RAISE.into()),
+                        ..Round::new("88fe6ad111111111111111111111111111111111", ReviewStage::Kept, now - 10_000)
+                    },
+                ],
+                ..Default::default()
+            },
         );
+        assert!(!is_queued_review_stale(&board, &by_hand_store, &empty_busy, url, "88fe6ad"));
         assert!(!is_queued_review_stale(&Board { prs: vec![advanced_open], ..Board::default() }, &by_hand_store, &empty_busy, url, "88fe6ad"));
 
         // Transiently absent from board.prs with no superseding store round -> NOT evicted.

@@ -16,6 +16,42 @@ use crate::model::QueuedMessage;
 use crate::rpc;
 use crate::util::now_ms;
 
+/// Post-overlay idle wakes collected while composing a board so stale queued reviews can be
+/// evicted against the composed board before parked dispatch workers wake.
+#[derive(Default)]
+pub(crate) struct OverlayWakes {
+    resume_accounts: Vec<String>,
+    recheck_keys: Vec<String>,
+}
+
+impl OverlayWakes {
+    pub(in crate::acp) fn record(&mut self, account: String, resume_idle: bool, close_key: Option<String>) {
+        if resume_idle && !self.resume_accounts.contains(&account) {
+            self.resume_accounts.push(account);
+        }
+        if let Some(key) = close_key {
+            if !self.recheck_keys.contains(&key) {
+                self.recheck_keys.push(key);
+            }
+        }
+    }
+
+    pub(crate) fn flush(&mut self) {
+        for account in self.resume_accounts.drain(..) {
+            resume_unblocked_idle_dispatches(&account);
+        }
+        for key in self.recheck_keys.drain(..) {
+            schedule_idle_recheck(key);
+        }
+    }
+}
+
+impl Drop for OverlayWakes {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 /// Queue recovery snapshot carried across `exec` in `serve.rs::Handover` when a steering rollback
 /// or queue persistence write couldn't flush to `hosted.json` before handover finished. Built from
 /// `queue_write_for` so `starting_prompt`, live `h.steering`, and parked `h.steer_recovery` drafts
