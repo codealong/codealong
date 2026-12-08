@@ -506,6 +506,9 @@ struct SendArgs {
     /// One-way notice: tells the other session not to reply unless something is blocked.
     #[arg(long)]
     fyi: bool,
+    /// Put it into the turn the session is taking, as Send now does in Codealong, rather than once that turn (or the step it's on) ends: for what changes what it should be doing now (a constraint it's about to run into, a correction, a stop), not news or its next task. Where its way in can't, as an agent that holds what comes while it works, it waits for the turn to end as any send does, and the answer says where it went.
+    #[arg(long)]
+    now: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1408,7 +1411,12 @@ mod tests {
         assert_eq!((s.key.as_str(), s.message.as_deref(), s.attach.len()), ("claude:claude2:abc", Some("Which test fails?"), 2));
         let cli = Cli::try_parse_from(["codealong", "session", "send", "abc", "--message-file", "-"]).unwrap();
         let Cmd::Session { cmd: SessionCmd::Send(s) } = cli.cmd else { panic!() };
-        assert_eq!((s.message, s.message_file.as_deref()), (None, Some("-")));
+        assert_eq!((s.message, s.message_file.as_deref(), s.now), (None, Some("-"), false));
+        // Into the turn it's taking, as Send now does.
+        let cli = Cli::try_parse_from(["codealong", "session", "send", "abc", "Production reads are refused to you", "--now"]).unwrap();
+        let Cmd::Session { cmd: SessionCmd::Send(s) } = cli.cmd else { panic!() };
+        assert!(s.now && !s.fyi);
+        assert_eq!(session::send_params("hi".into(), s.fyi, s.now, String::new()), crate::actions::params::Send { text: "hi".into(), now: true, ..Default::default() });
         assert!(Cli::try_parse_from(["codealong", "session", "send", "abc", "hi", "--message-file", "m.txt"]).is_err());
         // What the command does to a session is what a window does, through the app's actions.
         let cli = Cli::try_parse_from(["codealong", "session", "answer", "abc", "toolu_1", "deny"]).unwrap();

@@ -200,7 +200,11 @@ or Cursor.
   answers you (`codealong session send <your key> "<answer>"`), so an answer comes back to you as
   a new message.
   Add `--fyi` for a one-way notice (a merge commit, a handoff note) where the other session
-  should not reply unless blocked.
+  should not reply unless blocked. What you send a session at work waits for its turn (or the
+  step it's on) to end; add `--now` to put it into that turn, as Send now does in Codealong,
+  only when it changes what that session should be doing right now (a constraint it's about to
+  run into, a correction, a stop), never for news or its next task. Where its way in can't take
+  it mid-turn, it waits as any send does, and the answer says where it went.
   `--attach <file>` sends a screenshot or log with it (the session gets its path);
   `--message-file -` reads a long message from stdin.
 - A sandbox on your commands, such as Codex's, keeps the message from reaching the session

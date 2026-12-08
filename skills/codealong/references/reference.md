@@ -3889,6 +3889,14 @@ Options:
       --verbose
           Say on stderr whether Codealong's server or the files answered
 
+      --now
+          Put it into the turn the session is taking, as Send now does in Codealong,
+          rather than once that turn (or the step it's on) ends: for what changes what
+          it should be doing now (a constraint it's about to run into, a correction, a
+          stop), not news or its next task. Where its way in can't, as an agent that
+          holds what comes while it works, it waits for the turn to end as any send
+          does, and the answer says where it went
+
   -h, --help
           Print help
 ```
