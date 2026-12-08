@@ -6,14 +6,16 @@
 //! index of its own. Transcripts and rollouts only grow at the end, so each file is read whole
 //! once and after that from where the last read stopped. A background thread builds the index
 //! after launch (`spawn_warmer`), newest files first; a search catches up only files it has
-//! already read, so it never waits on a first read.
+//! already read, so it never waits on a first read. What it read is kept for the next server
+//! (saved.rs): the warmer's first pass takes it back and reads only what was written since.
+
+mod saved;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
-
 
 use crate::config::AccountCfg;
 use crate::harness;
@@ -24,6 +26,14 @@ use crate::util::{now_ms, DAY_MS};
 const MAX_TEXT: usize = 32 * 1024;
 /// How long a list of files stands before a search lists them again.
 const RELIST_EVERY: Duration = Duration::from_secs(20);
+/// How many bytes before where a file was read to are kept to tell it's still the same file.
+const MARK: u64 = 64;
+/// How old the saved index may get while the index changes (`Store::save_if_due`). It's saved
+/// as the server ends or becomes a new build too, but not when it's ended without a word (a
+/// crash, launchd's SIGTERM at logout): the next server then reads again what was written in
+/// at most this long, where it would read every record without it. Each save writes the whole
+/// index, so not every minute.
+const SAVE_EVERY: Duration = Duration::from_secs(30 * 60);
 
 /// What a search asks of the index: the accounts, and how many days back.
 #[derive(Clone, PartialEq, Default)]
@@ -83,12 +93,16 @@ impl FileText {
 struct FileState {
     harness: Harness,
     offset: u64,
+    /// Which file was read (`os::files::id`), and its last `MARK` bytes before `offset`: a file at
+    /// the path that isn't that one, or whose bytes there changed, is read again from the start.
+    id: Option<(u64, u64)>,
+    mark: Vec<u8>,
     text: Arc<FileText>,
 }
 
 impl FileState {
     fn new(key: String, harness: Harness) -> Self {
-        FileState { harness, offset: 0, text: Arc::new(FileText::new(key)) }
+        FileState { harness, offset: 0, id: None, mark: Vec::new(), text: Arc::new(FileText::new(key)) }
     }
 }
 
@@ -130,6 +144,10 @@ struct Index {
     rows_ready: bool,
     /// Every listed file has been read once and the initial database rows pass has completed.
     ready: bool,
+    /// The warmer has begun taking back the saved index for this scope (saved.rs), and hasn't
+    /// finished that pass: a save before then would leave out what it hasn't taken back yet.
+    saved_looked: bool,
+    saved_waiting: bool,
 }
 
 /// Single-writer ingestion state paired with a lock-free reader `Snapshot` slot.
@@ -137,6 +155,18 @@ struct Index {
 struct Store {
     writer: Mutex<Index>,
     snapshot: RwLock<Arc<Snapshot>>,
+    /// Where the index is kept between servers (saved.rs); none for a test's own store.
+    saved: Option<PathBuf>,
+    /// The last save, held through the next one so two never cross.
+    saves: Mutex<Saves>,
+}
+
+#[derive(Default)]
+struct Saves {
+    /// When the saved index was written, by this server or the one before it.
+    at: Option<i64>,
+    /// What the index held then (`Index::held`): one that hasn't changed isn't saved again.
+    held: Option<(usize, u64)>,
 }
 
 impl Store {
@@ -167,19 +197,32 @@ impl Store {
         self.warm_with(|| {});
     }
 
-    fn warm_with(&self, before_rows: impl FnOnce()) {
-        let pending: Vec<(PathBuf, String, Harness)> = {
+    /// `warm`, and how many bytes of the records it read. The first pass for a scope starts each
+    /// file from what the saved index has of it, if it's still the same file (`catch_up`).
+    fn warm_with(&self, before_rows: impl FnOnce()) -> u64 {
+        let (pending, look): (Vec<(PathBuf, String, Harness)>, bool) = {
             let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
             ix.relist(true);
             self.publish(ix.snapshot());
-            ix.listed.iter().filter(|(p, _, _)| !ix.files.contains_key(p)).cloned().collect()
+            let look = self.saved.is_some() && ix.scope.days > 0 && !std::mem::replace(&mut ix.saved_looked, true);
+            ix.saved_waiting |= look;
+            (ix.listed.iter().filter(|(p, _, _)| !ix.files.contains_key(p)).cloned().collect(), look)
         };
         let t = Instant::now();
-        let mut read = 0u64;
+        let mut kept = if look { self.take_saved() } else { HashMap::new() };
+        if look && kept.is_empty() {
+            // Nothing to take back, so nothing a save now would leave out.
+            self.writer.lock().unwrap_or_else(|e| e.into_inner()).saved_waiting = false;
+        }
+        let loaded = t.elapsed();
+        let (mut read, mut taken) = (0u64, 0usize);
         for (path, key, harness) in pending {
             // Read outside the writer lock, then insert and publish: readers never wait on I/O.
-            let mut file = FileState::new(key, harness);
-            read += catch_up(&path, &mut file);
+            let mut file = kept.remove(&path).filter(|k| k.key == key).map_or_else(|| FileState::new(key, harness), |k| k.into_state(harness));
+            let n = catch_up(&path, &mut file);
+            read += n;
+            // Less than all of it: the rest was the saved index's.
+            taken += usize::from(n < file.offset);
             let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
             if ix.listed.iter().any(|(p, _, _)| *p == path) {
                 ix.files.entry(path).or_insert(file);
@@ -190,10 +233,61 @@ impl Store {
             let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
             before_rows();
             ix.catch_up_rows();
+            ix.saved_waiting = false;
             self.publish(ix.snapshot());
             ix.files.len()
         };
-        crate::perf::log(&format!("search index: read {} MB in {:?}, {} files", read / (1024 * 1024), t.elapsed(), file_count));
+        let from_saved = if look { format!(", {taken} of them from the saved index, read in {loaded:?}") } else { String::new() };
+        crate::perf::log(&format!("search index: read {} MB in {:?}, {} files{from_saved}", read / (1024 * 1024), t.elapsed(), file_count));
+        read
+    }
+
+    /// What the last server saved of the index, by path.
+    fn take_saved(&self) -> HashMap<PathBuf, saved::Kept> {
+        let Some(at) = &self.saved else { return HashMap::new() };
+        let mut saves = self.saves.lock().unwrap_or_else(|e| e.into_inner());
+        // Under `saves`, so no save of this server's is under way.
+        saved::clear_leftovers(at);
+        let Some((saved_at, files)) = saved::load(at) else { return HashMap::new() };
+        saves.at = Some(saved_at);
+        files.into_iter().map(|k| (k.path(), k)).collect()
+    }
+
+    /// Saves the index for the next server when it has changed since the last save and `due`
+    /// says to, given when that was. How many bytes and files it saved; none when it didn't.
+    fn save_when(&self, due: impl FnOnce(Option<i64>) -> bool) -> Option<anyhow::Result<(u64, usize)>> {
+        let at = self.saved.as_ref()?;
+        let mut saves = self.saves.lock().unwrap_or_else(|e| e.into_inner());
+        let (files, held) = {
+            let ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+            if ix.scope.days == 0 && ix.listed_at.is_some() {
+                // Search is off: nothing that was said is kept.
+                let _ = std::fs::remove_file(at);
+                *saves = Saves::default();
+                return None;
+            }
+            if !ix.saved_looked || ix.saved_waiting {
+                return None;
+            }
+            let held = ix.held();
+            if saves.held == Some(held) || !due(saves.at) {
+                return None;
+            }
+            (ix.kept(), held)
+        };
+        let now = now_ms();
+        let saved = saved::save(at, now, &files).map(|bytes| (bytes, files.len()));
+        if saved.is_ok() {
+            *saves = Saves { at: Some(now), held: Some(held) };
+        }
+        Some(saved)
+    }
+
+    /// Saves the index when it has changed and the saved one is `SAVE_EVERY` old.
+    fn save_if_due(&self) {
+        let t = Instant::now();
+        let now = now_ms();
+        said_saved(self.save_when(|at| at.is_none_or(|at| now - at >= SAVE_EVERY.as_millis() as i64)), t.elapsed());
     }
 
     /// Refreshes already-indexed files and DB rows if no writer is currently ingesting; never
@@ -245,7 +339,8 @@ pub use codealong_peer::api::{Found, Hit};
 
 fn store() -> &'static Store {
     static STORE: OnceLock<Store> = OnceLock::new();
-    STORE.get_or_init(Store::default)
+    // Tests keep their saved indexes in folders of their own.
+    STORE.get_or_init(|| Store { saved: (!crate::os::in_tests()).then(saved::path), ..Store::default() })
 }
 
 fn warmer() -> &'static Mutex<Option<Sender<()>>> {
@@ -274,6 +369,7 @@ pub fn spawn_warmer(delay: Duration) {
         std::thread::sleep(delay);
         loop {
             warm();
+            store().save_if_due();
             // Caught up; wait for a new scope, or look for new files now and then.
             match rx.recv_timeout(Duration::from_secs(60)) {
                 Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -287,6 +383,35 @@ pub fn spawn_warmer(delay: Duration) {
 /// Reads every file not read yet, one at a time, letting searches in between.
 fn warm() {
     store().warm();
+}
+
+/// Saves the index for the next server while `meanwhile` runs, for a server about to end or
+/// become a new build (the apps quitting first), then waits up to `within` more for the save. One
+/// cut short leaves the saved index as it was, and the next server reads what it lacks.
+pub fn saved_while<T>(within: Duration, meanwhile: impl FnOnce() -> T) -> T {
+    let (tx, rx) = channel();
+    let saving = std::thread::Builder::new().name("codealong-search-save".into()).spawn(move || {
+        let t = Instant::now();
+        let saved = store().save_when(|_| true);
+        let _ = tx.send((saved, t.elapsed()));
+    });
+    let out = meanwhile();
+    if saving.is_ok() {
+        match rx.recv_timeout(within) {
+            Ok((saved, took)) => said_saved(saved, took),
+            Err(_) => eprintln!("The search index wasn't saved in time; the next server reads what the last save left out."),
+        }
+    }
+    out
+}
+
+/// Puts a save of the index in the perf log, or why it failed in the server's log.
+fn said_saved(saved: Option<anyhow::Result<(u64, usize)>>, took: Duration) {
+    match saved {
+        Some(Ok((bytes, files))) => crate::perf::log(&format!("search index: saved {} MB, {files} files, in {took:?}", bytes / (1024 * 1024))),
+        Some(Err(e)) => eprintln!("Couldn't save the search index: {e}"),
+        None => {}
+    }
 }
 
 /// Searches the index as it stands, after reading what's been added to files already read (if no
@@ -450,6 +575,17 @@ impl Index {
             files: self.files.values().map(|f| Arc::clone(&f.text)).collect(),
             rows: self.rows.values().flat_map(|a| a.sessions.values().cloned()).collect(),
         })
+    }
+
+    /// The files read so far, for saving: the ones `catch_up` can tell again.
+    fn kept(&self) -> Vec<saved::Keep> {
+        let kept = |(path, f): (&PathBuf, &FileState)| Some(saved::Keep { path: path.clone(), id: f.id?, offset: f.offset, mark: f.mark.clone(), text: Arc::clone(&f.text) });
+        self.files.iter().filter(|(_, f)| f.offset > 0).filter_map(kept).collect()
+    }
+
+    /// What the index holds, enough to tell it has changed: how many files, read how far.
+    fn held(&self) -> (usize, u64) {
+        (self.files.len(), self.files.values().map(|f| f.offset).sum())
     }
 
     fn update_ready(&mut self) {
@@ -750,7 +886,31 @@ fn catch_up(path: &Path, f: &mut FileState) -> u64 {
 fn catch_up_capped(path: &Path, f: &mut FileState, cap: usize) -> u64 {
     let Ok(file) = std::fs::File::open(path) else { return 0 };
     let Ok(meta) = file.metadata() else { return 0 };
-    catch_up_with(f, meta.len(), |start, on_event| crate::tailer::tail_file(file, start, cap, on_event))
+    let id = crate::os::files::id(&file);
+    // Another file at the path (one written anew and moved there), or this one written over:
+    // what was read of it isn't what's there now.
+    let other = matches!((f.id, id), (Some(was), Some(is)) if was != is);
+    if f.offset > 0 && (other || mark_at(&file, f.offset).as_deref() != Some(f.mark.as_slice())) {
+        *f = FileState::new(f.text.key.clone(), f.harness);
+    }
+    let Ok(probe) = file.try_clone() else { return 0 };
+    let before = f.offset;
+    let read = catch_up_with(f, meta.len(), |start, on_event| crate::tailer::tail_file(file, start, cap, on_event));
+    if f.offset != before || f.id != id {
+        f.id = id;
+        f.mark = mark_at(&probe, f.offset).unwrap_or_default();
+    }
+    read
+}
+
+/// A file's last `MARK` bytes before `offset` (fewer near its start), or none if it's shorter.
+fn mark_at(mut file: &std::fs::File, offset: u64) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let n = offset.min(MARK);
+    file.seek(SeekFrom::Start(offset - n)).ok()?;
+    let mut mark = vec![0; n as usize];
+    file.read_exact(&mut mark).ok()?;
+    Some(mark)
 }
 
 fn catch_up_with(
@@ -815,7 +975,7 @@ mod tests {
         if !entries.is_empty() {
             text.chunks.push(Arc::from(entries));
         }
-        FileState { harness: Harness::Claude, offset: 0, text: Arc::new(text) }
+        FileState { text: Arc::new(text), ..FileState::new(key.into(), Harness::Claude) }
     }
 
     fn test_account(name: &str, harness: &str, home: String) -> AccountCfg {
@@ -1297,5 +1457,218 @@ mod tests {
         assert_eq!(catch_up(&path, &mut f), 0);
         assert_eq!(f.offset, 0);
         assert_eq!(f.text.entries().count(), 0);
+    }
+
+    /// A transcript's lines saying `said`, yours or the agent's, as Claude Code writes them.
+    fn transcript(said: &[(bool, &str)]) -> String {
+        said.iter()
+            .map(|(you, text)| {
+                if *you {
+                    format!(r#"{{"type":"user","timestamp":"2026-12-01T10:00:00Z","origin":{{"kind":"human"}},"message":{{"role":"user","content":"{text}"}}}}"#) + "\n"
+                } else {
+                    format!(r#"{{"type":"assistant","timestamp":"2026-12-01T10:00:05Z","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}]}}}}"#) + "\n"
+                }
+            })
+            .collect()
+    }
+
+    /// A Claude Code account whose transcripts are in `home`, searched `days` back.
+    fn claude_scope(home: &Path, days: u32) -> Scope {
+        Scope { accounts: vec![test_account("cc", "claude", home.to_string_lossy().into_owned())], days }
+    }
+
+    /// A server's index, kept between servers in `cache`.
+    fn saving_store(cache: &Path, scope: Scope) -> Store {
+        let store = Store { saved: Some(cache.join("search-index")), ..Store::default() };
+        store.configure(scope);
+        store
+    }
+
+    fn found(store: &Store, said: &str) -> Vec<String> {
+        store.find(&words(said), 10).hits.into_iter().map(|h| h.key).collect()
+    }
+
+    #[test]
+    fn a_saved_index_is_taken_back_and_only_what_was_added_since_is_read() {
+        use std::io::Write;
+        let (home, cache) = (crate::fixtures::scratch("search-saved-home"), crate::fixtures::scratch("search-saved-cache"));
+        let dir = home.join("projects/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = transcript(&[(true, "light the harbor lantern"), (false, "The lantern is lit.")]);
+        let b = transcript(&[(true, "find the quartz compass")]);
+        std::fs::write(dir.join("a.jsonl"), &a).unwrap();
+        std::fs::write(dir.join("b.jsonl"), &b).unwrap();
+
+        let first = saving_store(&cache, claude_scope(&home, 14));
+        assert_eq!(first.warm_with(|| {}), (a.len() + b.len()) as u64);
+        assert!(matches!(first.save_when(|_| true), Some(Ok((_, 2)))));
+        assert!(first.save_when(|_| true).is_none(), "an index that hasn't changed isn't saved again");
+
+        // The next server, after more was said in one of them.
+        let more = transcript(&[(false, "The lantern is trimmed.")]);
+        std::fs::OpenOptions::new().append(true).open(dir.join("a.jsonl")).unwrap().write_all(more.as_bytes()).unwrap();
+        let next = saving_store(&cache, claude_scope(&home, 14));
+        assert_eq!(next.warm_with(|| {}), more.len() as u64, "only what was added is read");
+        let key = |id: &str| crate::model::Session::key_for(Harness::Claude, "cc", id);
+        assert_eq!(found(&next, "harbor lantern"), [key("a")]);
+        assert_eq!(found(&next, "lantern trimmed"), [key("a")]);
+        assert_eq!(found(&next, "quartz compass"), [key("b")]);
+        assert!(!next.find(&words("quartz"), 10).building);
+        // What it took back goes into its own save.
+        assert!(matches!(next.save_when(|_| true), Some(Ok((_, 2)))));
+        let (_, kept) = saved::load(&cache.join("search-index")).unwrap();
+        assert_eq!(kept.into_iter().find(|k| k.key == key("a")).unwrap().into_state(Harness::Claude).text.entries().count(), 3);
+    }
+
+    #[test]
+    fn a_shrunk_replaced_or_rewritten_file_is_read_again_from_the_start() {
+        let (home, cache) = (crate::fixtures::scratch("search-saved-replaced"), crate::fixtures::scratch("search-saved-replaced-cache"));
+        let dir = home.join("projects/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (id, said) in [("a", "anchor chain"), ("b", "beacon tower"), ("c", "cobalt kettle")] {
+            std::fs::write(dir.join(format!("{id}.jsonl")), transcript(&[(true, said), (false, "Noted, and done.")])).unwrap();
+        }
+        let first = saving_store(&cache, claude_scope(&home, 14));
+        first.warm_with(|| {});
+        first.save_when(|_| true).unwrap().unwrap();
+
+        // a: another, longer file moved into its place; b: written over, shorter; c: written over
+        // in place, longer, so only its bytes before where it was read to tell (a record's lines
+        // each have ids and times of their own, so another line never ends as the last read did).
+        let a = transcript(&[(true, "anvil spark"), (false, "Struck it twice."), (true, "and once more")]);
+        std::fs::write(dir.join("a.part"), &a).unwrap();
+        std::fs::rename(dir.join("a.part"), dir.join("a.jsonl")).unwrap();
+        let b = transcript(&[(true, "bell")]);
+        std::fs::write(dir.join("b.jsonl"), &b).unwrap();
+        let c = transcript(&[(true, "copper kettle"), (false, "Noted, then done."), (true, "then tea")]);
+        std::fs::write(dir.join("c.jsonl"), &c).unwrap();
+
+        let next = saving_store(&cache, claude_scope(&home, 14));
+        assert_eq!(next.warm_with(|| {}), (a.len() + b.len() + c.len()) as u64, "each is read whole");
+        for gone in ["anchor", "beacon", "cobalt"] {
+            assert!(found(&next, gone).is_empty(), "{gone} was said in a file that's gone");
+        }
+        let key = |id: &str| crate::model::Session::key_for(Harness::Claude, "cc", id);
+        assert_eq!(found(&next, "anvil spark"), [key("a")]);
+        assert_eq!(found(&next, "bell"), [key("b")]);
+        assert_eq!(found(&next, "copper kettle"), [key("c")]);
+    }
+
+    #[test]
+    fn a_saved_index_that_doesnt_read_is_passed_over() {
+        let (home, cache) = (crate::fixtures::scratch("search-saved-corrupt"), crate::fixtures::scratch("search-saved-corrupt-cache"));
+        let dir = home.join("projects/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = transcript(&[(true, "velvet rope")]);
+        std::fs::write(dir.join("a.jsonl"), &a).unwrap();
+        let saved_at = cache.join("search-index");
+        let first = saving_store(&cache, claude_scope(&home, 14));
+        first.warm_with(|| {});
+        first.save_when(|_| true).unwrap().unwrap();
+        let whole = std::fs::read(&saved_at).unwrap();
+
+        // Cut short, not an index at all, and none: each is read again from the records. A save
+        // this process or one that's gone didn't finish is taken away, and one a process still
+        // there is writing (the server, for a command searching without it) is left alone.
+        let leftover = |pid: u32| cache.join(format!("search-index.{pid}.7.tmp"));
+        let (alive, _) = crate::procs::parent_and_name(std::process::id()).unwrap();
+        for bad in [whole[..whole.len() / 2].to_vec(), b"not an index".to_vec(), Vec::new()] {
+            std::fs::write(&saved_at, &bad).unwrap();
+            for pid in [std::process::id(), 99_999_999, alive] {
+                std::fs::write(leftover(pid), &whole).unwrap();
+            }
+            let next = saving_store(&cache, claude_scope(&home, 14));
+            assert_eq!(next.warm_with(|| {}), a.len() as u64);
+            assert_eq!(found(&next, "velvet rope").len(), 1);
+            assert!(!leftover(std::process::id()).exists() && !leftover(99_999_999).exists());
+            assert!(leftover(alive).exists());
+            // ...and saved again whole.
+            assert!(matches!(next.save_when(|_| true), Some(Ok((_, 1)))));
+        }
+    }
+
+    #[test]
+    fn files_past_the_day_limit_are_neither_taken_back_nor_kept() {
+        let (home, cache) = (crate::fixtures::scratch("search-saved-days"), crate::fixtures::scratch("search-saved-days-cache"));
+        let dir = home.join("projects/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("new.jsonl"), transcript(&[(true, "fresh meadow")])).unwrap();
+        std::fs::write(dir.join("old.jsonl"), transcript(&[(true, "stale meadow")])).unwrap();
+        crate::os::files::set_modified(&dir.join("old.jsonl"), std::time::SystemTime::now() - Duration::from_secs(20 * 24 * 60 * 60)).unwrap();
+        let saved_at = cache.join("search-index");
+        let keys = || saved::load(&saved_at).map(|(_, kept)| kept.into_iter().map(|k| k.key).collect::<Vec<_>>());
+        let key = |id: &str| crate::model::Session::key_for(Harness::Claude, "cc", id);
+
+        let month = saving_store(&cache, claude_scope(&home, 30));
+        month.warm_with(|| {});
+        month.save_when(|_| true).unwrap().unwrap();
+        assert_eq!(keys().map(|mut k| { k.sort(); k }), Some(vec![key("new"), key("old")]));
+
+        // Searched two weeks back, the old one is neither found nor kept.
+        let fortnight = saving_store(&cache, claude_scope(&home, 14));
+        fortnight.warm_with(|| {});
+        assert_eq!(found(&fortnight, "meadow"), [key("new")]);
+        fortnight.save_when(|_| true).unwrap().unwrap();
+        assert_eq!(keys(), Some(vec![key("new")]));
+
+        // Searching turned off keeps nothing that was said.
+        let off = saving_store(&cache, claude_scope(&home, 0));
+        off.warm_with(|| {});
+        assert!(off.save_when(|_| true).is_none());
+        assert!(!saved_at.exists());
+    }
+
+    #[test]
+    fn nothing_is_saved_before_the_saved_index_is_taken_back() {
+        let (home, cache) = (crate::fixtures::scratch("search-saved-early"), crate::fixtures::scratch("search-saved-early-cache"));
+        let dir = home.join("projects/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.jsonl"), transcript(&[(true, "early bird")])).unwrap();
+        let first = saving_store(&cache, claude_scope(&home, 14));
+        first.warm_with(|| {});
+        first.save_when(|_| true).unwrap().unwrap();
+        let whole = std::fs::read(cache.join("search-index")).unwrap();
+
+        // A server asked to quit before its warmer's first pass would save an empty index over it.
+        let next = saving_store(&cache, claude_scope(&home, 14));
+        assert!(next.save_when(|_| true).is_none());
+        assert_eq!(std::fs::read(cache.join("search-index")).unwrap(), whole);
+        // Nor while that pass is under way: what it hasn't taken back yet would be left out.
+        next.warm_with(|| assert!(next.writer.try_lock().is_err()));
+        {
+            let mut ix = next.writer.lock().unwrap();
+            ix.saved_waiting = true;
+            drop(ix);
+            assert!(next.save_when(|_| true).is_none());
+            next.writer.lock().unwrap().saved_waiting = false;
+        }
+        assert!(next.save_when(|_| true).is_some());
+    }
+
+    /// What the saved index comes to on this Mac's real records, and what reading the database
+    /// rows costs a server as it starts. Nothing of yours is written but a copy in the temp folder.
+    ///
+    ///   cd src-tauri && cargo test --release -p codealong-engine --lib search::tests::saved_index_on_real_data -- --ignored --nocapture
+    #[test]
+    #[ignore = "reads this Mac's sessions; run by hand"]
+    fn saved_index_on_real_data() {
+        let cfg = crate::config::current().unwrap();
+        let cache = crate::fixtures::scratch("search-saved-real");
+        let scope = Scope { accounts: harness::all_accounts(&cfg), days: cfg.search.days };
+        let built = saving_store(&cache, scope.clone());
+        let t = Instant::now();
+        let read = built.warm_with(|| {});
+        eprintln!("built from the records: {} MB in {:?}", read / (1024 * 1024), t.elapsed());
+        let t = Instant::now();
+        let (bytes, files) = built.save_when(|_| true).unwrap().unwrap();
+        eprintln!("saved {files} files, {:.1} MB, in {:?}", bytes as f64 / (1024.0 * 1024.0), t.elapsed());
+        let t = Instant::now();
+        let next = saving_store(&cache, scope.clone());
+        let read = next.warm_with(|| {});
+        eprintln!("taken back, then read on: {} KB in {:?}", read / 1024, t.elapsed());
+        let mut rows = Index { scope, ..Index::default() };
+        let t = Instant::now();
+        rows.catch_up_rows();
+        eprintln!("database rows: {} sessions in {:?}", rows.rows.values().map(|a| a.sessions.len()).sum::<usize>(), t.elapsed());
     }
 }

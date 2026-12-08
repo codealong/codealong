@@ -99,6 +99,13 @@ paths:
   it 95% idle, its busiest work WebKit asking WindowServer which window is under the pointer on
   each mouse move (`windowNumberAtPoint`, a round trip to WindowServer), and WindowServer was
   using 60 to 76% of a core.
+- A server's first pass over the search index logs `search index: read <MB> in <time>, <n>
+  files`, and from 2026-12-08 `, <k> of them from the saved index, read in <time>` when it took
+  back what the last server saved (search/saved.rs): then the MB are only what was written since,
+  about 1 MB where a build from scratch read 5.6 to 5.8 GB, 7 s at a calm load and 67 to 111 s at
+  330 to 540 (2026-12-07). A line without it was built from the records. Each save is a
+  `search index: saved <MB>, <n> files` line. `saved_index_on_real_data` in search.rs (ignored)
+  measures a build, a save and a take-back on this Mac's records.
 - The engine thread's own costs on this Mac's real data (composing the board, hashing it, a
   big batch from the file watcher) are `bench_engine_on_real_data` in engine.rs, an ignored test
   whose doc has the command; `/usr/bin/sample` on it names the hot functions, which the stripped
