@@ -430,28 +430,31 @@ pub(super) fn session_start(harness: &str, input: &str) {
 
 /// What a `SessionStart` hook that runs once a session's conversation has been compacted (Claude
 /// Code's `compact` matcher, plugin/hooks/hooks.json) hands it, for the session the hook's input
-/// names (`input`), as `session_start` finds it: a bot's session now, its standing prompt and how
-/// it works again (`compacted_bot`), which the summary may have cut short; nothing for any other.
+/// names (`input`): a bot's session now, its standing prompt and how it works again
+/// (`compacted_bot`), which the summary may have cut short; nothing for any other. The hook is the
+/// plugin's, which goes with it, so the account needn't have the skill of its own (`started_key`'s
+/// `installed`); and the bot is found in its own files, as the server's board would have it, with
+/// or without the server.
 pub(super) fn bot_compacted(harness: &str, input: &str) {
     let text = || -> Result<Option<String>> {
         let hook: serde_json::Value = serde_json::from_str(input)?;
         let Some(id) = hook["session_id"].as_str().filter(|id| !id.is_empty()) else { return Ok(None) };
         let mut c = Client::new(false, false, false);
-        let Some(key) = started_key(c.cfg()?, harness, id, |var| std::env::var_os(var), crate::install::has_skill) else { return Ok(None) };
-        Ok(compacted_bot(c.board()?, &key))
+        let Some(key) = started_key(c.cfg()?, harness, id, |var| std::env::var_os(var), |_| true) else { return Ok(None) };
+        Ok(compacted_bot(&crate::bots::load()?, &crate::schedules::load_runs()?, &key))
     };
     if let Ok(Some(text)) = text() {
         print!("{text}");
     }
 }
 
-/// What session `key` is handed once compacted, where it's its bot's session now: what that
-/// session was told as it started (bots/prompt.rs `compacted`).
-fn compacted_bot(board: &Board, key: &str) -> Option<String> {
-    let (_, s) = board.session(key)?;
-    let b = s.bot.as_ref().filter(|b| b.current)?;
-    let item = board.bots.iter().find(|i| i.bot.id == b.id)?;
-    Some(crate::bots::prompt::compacted(&item.bot.name, &item.bot.slug, &item.bot.prompt, Path::new(&item.notes), b.n))
+/// What session `key` is handed once compacted, where it's its bot's session now, as the bot's
+/// runs keep it (`bots::sessions`): what that session was told as it started (bots/prompt.rs
+/// `compacted`).
+fn compacted_bot(bots: &crate::bots::File, runs: &crate::schedules::Runs, key: &str) -> Option<String> {
+    let b = crate::bots::sessions(bots, runs).remove(key).filter(|b| b.current)?;
+    let bot = bots.bots.iter().find(|x| x.id == b.id)?;
+    Some(crate::bots::prompt::compacted(&bot.name, &bot.slug, &bot.prompt, &crate::bots::notes(&bot.id), b.n))
 }
 
 /// The key of session `id` of the `harness` account whose folder is the one the hook's environment
@@ -1018,18 +1021,29 @@ mod tests {
 
     /// A bot's session, once its conversation is compacted, is handed what it was told as it
     /// started: its standing prompt, who it is and where its notes are; any other session nothing.
+    /// Found in the bot's own files (its runs keep its sessions), so with or without the server.
     #[test]
     fn a_bots_session_now_is_told_again_who_it_is_once_compacted() {
-        let bot = |n: u32, current: bool| crate::model::SessionBot { id: "b-sec".into(), slug: "security".into(), name: "Security".into(), n, current, ..Default::default() };
-        let now = Session { bot: Some(bot(14, true)), ..session("claude:claude:sec-14", true, None) };
-        let before = Session { bot: Some(bot(13, false)), ..session("claude:claude:sec-13", false, None) };
-        let plain = session("claude:claude:plain", true, None);
-        let item = crate::bots::Item { bot: crate::bots::Bot { id: "b-sec".into(), slug: "security".into(), name: "Security".into(), prompt: "Keep watch over the release calendar.".into(), ..crate::bots::Bot::default() }, notes: "/Users/me/bots/b-sec/notes.md".into(), ..crate::bots::Item::default() };
-        let board = Board { lanes: vec![crate::fixtures::lane("/r/northwind", vec![now, before, plain])], bots: vec![item], ..Board::default() };
-        let told = compacted_bot(&board, "claude:claude:sec-14").unwrap();
+        let bot = crate::bots::Bot { id: "b-sec".into(), slug: "security".into(), name: "Security".into(), prompt: "Keep watch over the release calendar.".into(), ..crate::bots::Bot::default() };
+        let bots = crate::bots::File { bots: vec![bot] };
+        let track = crate::schedules::Track { thread: Some("claude:claude:sec-14".into()), n: 14, was: vec![crate::schedules::PastSession { key: "claude:claude:sec-13".into(), n: 13, ..Default::default() }], ..crate::schedules::Track::default() };
+        let runs = crate::schedules::Runs { of: [("b-sec".to_string(), track)].into(), ..crate::schedules::Runs::default() };
+        let told = compacted_bot(&bots, &runs, "claude:claude:sec-14").unwrap();
         assert!(told.starts_with("Your conversation has just been compacted."), "{told}");
-        assert!(told.contains("Keep watch over the release calendar.") && told.contains("(bot:security), in its session 14") && told.contains("/Users/me/bots/b-sec/notes.md"), "{told}");
-        assert_eq!(compacted_bot(&board, "claude:claude:sec-13"), None, "a session it took over from");
-        assert_eq!(compacted_bot(&board, "claude:claude:plain"), None, "a session of no bot");
+        assert!(told.contains("Keep watch over the release calendar.") && told.contains("(bot:security), in its session 14") && told.contains("b-sec/notes.md"), "{told}");
+        assert_eq!(compacted_bot(&bots, &runs, "claude:claude:sec-13"), None, "a session it took over from");
+        assert_eq!(compacted_bot(&bots, &runs, "claude:claude:plain"), None, "a session of no bot");
+    }
+
+    /// The compaction hook is the plugin's, so a Claude account whose skill came with the plugin,
+    /// not a copy of its own, still has its sessions found.
+    #[test]
+    fn a_plugin_accounts_session_is_found_for_its_compaction_hook() {
+        let home = crate::fixtures::scratch("compact-hook-home");
+        let account = crate::config::AccountCfg { name: "claude-work".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        let cfg = Config { accounts: vec![account], ..Config::default() };
+        let env = |var: &str| (var == "CLAUDE_CONFIG_DIR").then(|| home.clone().into_os_string());
+        assert_eq!(started_key(&cfg, "claude", "abc", env, |_| true).as_deref(), Some("claude:claude-work:abc"));
+        assert_eq!(started_key(&cfg, "claude", "abc", env, crate::install::has_skill), None, "the skill's own copy, which a plugin install leaves out");
     }
 }
