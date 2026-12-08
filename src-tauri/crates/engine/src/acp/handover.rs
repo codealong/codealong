@@ -24,7 +24,9 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod idle;
 mod recovered;
+pub use idle::spawn_idle_retirer;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
 pub(crate) use recovered::OverlayWakes;
 pub(super) use recovered::{
@@ -782,12 +784,14 @@ impl AgentLease {
 impl Drop for AgentLease {
     fn drop(&mut self) {
         self.0.leases.fetch_sub(1, Ordering::SeqCst);
+        idle::note_used(&self.0.account);
     }
 }
 
 impl Agent {
     pub(super) fn lease(self: &Arc<Self>) -> AgentLease {
         self.leases.fetch_add(1, Ordering::SeqCst);
+        idle::note_used(&self.account);
         AgentLease(self.clone())
     }
 
@@ -890,12 +894,13 @@ fn commit_package_retire(account: &str, candidate: &Arc<Agent>) -> Option<Arc<Ag
     detach_retired_locked(&mut st, account)
 }
 
-/// Shuts down a retired stale adapter gently via stdin EOF (`RETIRE_GRACE`) on a background
-/// thread (never under `state()` and never on the RPC reader thread) so it can run `dispose()`
-/// and close its harness subprocesses, then notifies the board.
-fn drop_retired(account: &str, retired: Option<Arc<Agent>>) -> bool {
+/// Shuts down a retired adapter (a stale one, or an idle one: idle.rs) gently via stdin EOF
+/// (`RETIRE_GRACE`) on a background thread (never under `state()` and never on the RPC reader
+/// thread) so it can run `dispose()` and close its harness subprocesses, then notifies the board.
+/// `why` goes in the server's log.
+fn drop_retired(account: &str, retired: Option<Arc<Agent>>, why: &str) -> bool {
     let Some(ag) = retired else { return false };
-    eprintln!("ACP adapter for {account} is now idle; retiring stale adapter so the next use starts the updated package.");
+    eprintln!("ACP adapter for {account} is now idle; {why}.");
     let _ = std::thread::Builder::new().name("acp-retire".into()).spawn(move || {
         ag.client.end_gracefully(RETIRE_GRACE);
         drop(ag);
@@ -913,15 +918,18 @@ pub(super) fn retire_if_stale(account: &str) -> bool {
     };
     match check {
         RetireCheck::None => false,
-        RetireCheck::Retired(ag) => drop_retired(account, Some(ag)),
+        RetireCheck::Retired(ag) => drop_retired(account, Some(ag), STALE),
         RetireCheck::NeedsPackageCheck(candidate) => {
             if !super::install::packages_ready() {
                 return false;
             }
-            drop_retired(account, commit_package_retire(account, &candidate))
+            drop_retired(account, commit_package_retire(account, &candidate), STALE)
         }
     }
 }
+
+/// What the server's log says of a stale adapter it retires.
+const STALE: &str = "retiring stale adapter so the next use starts the updated package";
 
 /// Retires every idle stale adapter across all accounts (called once `install_adapters` finishes
 /// installing updated managed packages on disk).
@@ -946,7 +954,7 @@ pub(super) fn retire_all_stale() {
         }
     }
     for (account, ag) in retired {
-        drop_retired(&account, Some(ag));
+        drop_retired(&account, Some(ag), STALE);
     }
 }
 

@@ -1078,6 +1078,16 @@ impl crate::harness::Adapter for Codex {
         true
     }
 
+    /// codex-acp's app-server keeps every thread it loaded until it exits, each with the MCP
+    /// servers the account's config.toml lists (`codealong browser mcp` among them, ~75 MB with
+    /// its chrome-devtools-mcp), and some threads nobody can close: after a new session's first
+    /// turn, codex-acp starts an ephemeral thread in its folder to write its title and never
+    /// unsubscribes it (`TitleGenerator`, 1.13.1 and 2.13.0, checked 2026-12-08). Retired when
+    /// idle, it lets go of them all; the next use starts it again and loads the session back.
+    fn acp_retire_idle_after(&self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_secs(15 * 60))
+    }
+
     fn reader(&self, _wake: crate::harness::Wake) -> Box<dyn crate::harness::Reader> {
         Box::new(Reader::default())
     }

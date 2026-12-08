@@ -3826,7 +3826,10 @@ instead. Without Node (`brew install node`), it stays that way: its panel shows 
 written, takes the next prompt (queued while a turn runs), answers what it asks to run with Allow
 and Deny, and Stop ends a turn, as it does for sessions running elsewhere. The agent keeps the
 session in its usual records, so it can be resumed in a terminal too, and after Codealong restarts,
-sending to it picks it up again.
+sending to it picks it up again. A Codex account's adapter keeps every thread it has loaded, each
+with the MCP servers your Codex settings list, until it stops: Codealong stops it once none of its
+sessions has had a turn for 15 minutes and nothing on it is running, queued or waiting on you, and
+the next prompt to one starts it again and picks the session up, a few seconds later than it would.
 
 #### With nothing typed
 

@@ -466,7 +466,20 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   loaded ("thread … already has an active writer"), nor one codex-acp holds for a session
   Codealong runs, even after its `session/close`; codex-acp's `session/delete` archives it
   through its own app-server and lets go of it (`codex/mod.rs` `archive`, `acp::delete_held`;
-  checked 2026-10-11). The app's app-server (a child of the app, spoken to over its stdio) holds
+  checked 2026-10-11). codex-acp's `session/close` is a `thread/unsubscribe`: 0.169's app-server
+  unloads a thread 60 s after its last subscriber lets go (`thread/closed`), stopping its MCP
+  servers and deleting its `thread-writer-locks/<id>.lock`, and only then may another app-server
+  archive it; `thread/archive` from the server that has it loaded unloads it at once (checked
+  2026-12-08 on a made-up CODEX_HOME). Each loaded thread runs its own copy of every MCP server
+  config.toml lists, children of the app-server in the thread's folder with none of its
+  environment, which live as long as the thread stays loaded.
+- codex-acp (1.13.1, and 2.13.0 still, checked 2026-12-08) names a new session itself: after its
+  first completed turn, `TitleGenerator` starts an `ephemeral` thread in the session's folder,
+  runs one turn on it for a title and sets the session's thread name, and never unsubscribes it,
+  so it stays loaded, its MCP servers running, until the adapter exits. An ephemeral thread
+  leaves no rollout; its id is in `logs_2.sqlite` (`logs.thread_id`, beside `process_uuid`
+  `pid:<app-server pid>:…`). An adapter that ran four days held 23 such sets, ~75 MB each
+  (2026-12-08), which is why an idle Codex adapter is retired (`acp_retire_idle_after`). The app's app-server (a child of the app, spoken to over its stdio) holds
   the writer lock of every thread the app has opened while it runs: one opened at 17:01 was
   still held at 17:20, its turn long over, and Codex 0.169's `thread/archive` from another
   app-server was refused at once (2026-11-18). Its windows' socket has no archive (the
