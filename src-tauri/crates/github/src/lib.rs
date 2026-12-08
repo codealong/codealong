@@ -2165,12 +2165,28 @@ mod tests {
             "additions": 3, "deletions": 1, "changedFiles": 1, "createdAt": 0, "updatedAt": 0, "mergedAt": null, "closedAt": null, "lanes": [], "sessions": []
         }))
         .unwrap();
-        let md = reading_md(&pr, &d, true);
+        let md = reading_md(&pr, &d, true, &[]);
         assert_eq!(
             md,
             "# #7 Add teams\n\no/r · by ken · feat into main · https://github.com/o/r/pull/7\n\n## Description\n\nAdds **teams**.\n\n## Reviews\n\n- ana: changes requested\n- gwen: review requested\n\n## Comments, newest first\n\n### ana\n\nPlease add a test.\n\n### ana on `src/a.ts` (resolved)\n\nWhy this?\n\n## Files changed (1)\n\n- modified `src/a.ts` +3 −1\n"
         );
-        assert!(reading_md(&pr, &d, false).ends_with("pr.diff has only the files above that GitHub showed a diff for.\n"));
+        assert!(reading_md(&pr, &d, false, &[]).ends_with("pr.diff has only the files above that GitHub showed a diff for.\n"));
+
+        // An author can answer only inline, with an empty review summary. The answer on a
+        // later REST page reaches the reviewer even though the panel keeps only the root.
+        let graph = graph.replace("\"reviews\":{\"nodes\":[", "\"reviews\":{\"nodes\":[{\"id\":\"R2\",\"author\":{\"login\":\"ken\"},\"state\":\"COMMENTED\",\"body\":\"\"},");
+        let d = parse_detail(&graph, files).unwrap();
+        let inline = serde_json::from_value::<Vec<Vec<Value>>>(serde_json::json!([
+            [{"node_id":"T1", "body":"Why this?", "user":{"login":"ana"}, "path":"src/a.ts", "created_at":"2026-09-23T12:00:00Z"}],
+            [{"node_id":"T3", "in_reply_to_id":1, "body":"The companion change already fixes this.", "user":{"login":"ken"}, "path":"src/a.ts", "created_at":"2026-09-23T14:00:00Z"},
+             {"node_id":"T4", "body":"An older thread outside the panel's page.", "user":{"login":"ana"}, "path":"src/b.ts", "created_at":"2026-09-23T11:00:00Z"}]
+        ])).unwrap();
+        let md = reading_md(&pr, &d, true, &inline);
+        assert!(md.contains("### ken on `src/a.ts`\n\nThe companion change already fixes this."));
+        assert!(md.find("The companion change").unwrap() < md.find("Why this?").unwrap());
+        assert_eq!(md.matches("Why this?").count(), 1, "the panel's root is not repeated");
+        assert!(md.contains("An older thread outside the panel's page."));
+        assert_eq!(d.comments.len(), 2, "the panel still shows thread summaries");
     }
 
     #[test]

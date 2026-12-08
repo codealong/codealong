@@ -293,7 +293,7 @@ impl Reviewer {
                 continue;
             }
             let t = self.store.prs.get(&key);
-            let reply = t.and_then(|t| t.reply_due(pr));
+            let reply = t.map_or_else(|| author_reply(pr), |t| t.reply_due(pr, board.github_at));
             if review_seat(board, pr, seat_for(cfg, t, &board.lanes, pr), false).is_none() {
                 continue;
             }
@@ -303,9 +303,9 @@ impl Reviewer {
             if pr.mine && own::round_capped(t, cfg.own.max_rounds) {
                 continue;
             }
-            let again = t.is_some_and(|t| !t.rounds.is_empty());
-            let held_since = reply.map_or(held_since, |at| at.max(held_since));
-            if (again && now - held_since < own::quiet_ms(pr.mine)) || running.len() >= AT_ONCE {
+            // A first local attempt also lets a reply picked up from another Mac settle.
+            let held_since = t.filter(|t| !t.rounds.is_empty()).map(|_| held_since).max(reply);
+            if held_since.is_some_and(|at| now - at < own::quiet_ms(pr.mine)) || running.len() >= AT_ONCE {
                 continue;
             }
             let seat = seat_in(cfg, t, board, pr, now);

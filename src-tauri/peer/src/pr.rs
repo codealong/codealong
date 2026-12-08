@@ -166,6 +166,11 @@ pub struct Claim {
     pub state: ClaimState,
     /// When it began, or ended once it has.
     pub at: i64,
+    /// Latest author reply its prompt included; zero when there was none. Older peers leave
+    /// this out, so their claim's time is the best boundary they provide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub reply_at: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

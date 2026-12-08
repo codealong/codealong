@@ -481,40 +481,41 @@ export function commentsToAsk(comments: PrComment[]): PrComment[] {
 /** How an agent's review Codealong posted or submitted ends (autoreview.rs `signed`): the line
  *  naming the agent and how it went, then the hidden mark naming the PR and the commit it was of
  *  (`marker`). The line is the one written since 2026-10-26 or the one before, which the reviews
- *  already on GitHub keep. */
-const SIGNED = /\n\n<sub>(?:Reviewed \w+ with [^\n]* · (posted|submitted) via Codealong|An agent's review \([^\n]*\) of \w+, (posted|submitted) by Codealong\.)<\/sub>\n<!-- codealong-review \S+ ([0-9a-f]{7,40}) -->\s*$/;
+ *  already on GitHub keep. A follow-up's discussion mark repeats that same PR and commit,
+ *  then names the author reply it considered. */
+const SIGNED = /\n\n<sub>(?:Reviewed \w+ with [^\n]* · (posted|submitted) via Codealong|An agent's review \([^\n]*\) of \w+, (posted|submitted) by Codealong\.)<\/sub>\n<!-- codealong-review (\S+) ([0-9a-f]{7,40}) -->(?:\n<!-- codealong-review \3 \4 -->\n<!-- author-reply (\d+) -->)?\s*$/;
 
 /** An agent's review as Codealong wrote it, with nothing of its person's in it: one posted as a
  *  comment of its own, or a review submitted with one line of text (the link to a posted one;
  *  words from the PR's box go before it as a paragraph of their own). Whether it was posted, and
  *  the commit it was of; none for anything else, a draft among them, which its person submits
  *  when they like and may have written in. */
-function agentsReview(c: PrComment): { posted: boolean; commit: string } | null {
+function agentsReview(c: PrComment): { posted: boolean; commit: string; reply: string | null } | null {
   const m = c.path ? null : SIGNED.exec(c.body);
   const how = m?.[1] ?? m?.[2];
   if (!m || (how === 'submitted' && c.body.slice(0, m.index).trim().includes('\n'))) return null;
-  return { posted: how === 'posted', commit: m[3] };
+  return { posted: how === 'posted', commit: m[4], reply: m[5] ?? null };
 }
 
 /**
  * The comments that ask for a change, by what Jev said, and still stand. An agent's review
  * Codealong posted or submitted for someone stands until their agent's review of another commit
- * is posted: a review of new commits starts with which of the earlier findings are fixed
+ * or newer author discussion is posted: a follow-up starts with which earlier findings are fixed
  * (autoreview.rs `again_prompt`), so the latest is the agent's whole word. A clean pass is often
  * only a comment, the approval being its person's to give, and the earlier passes' requests kept
  * counting as open after it found them fixed (a PR seen on 2026-10-22). Everything else stands
  * until it's resolved: what someone wrote later can't be told for a new pass.
  */
 export function asksFor(comments: PrComment[], asks: Record<string, number>): Set<string> {
-  const latest = new Map<string, { at: number; commit: string }>();
+  const latest = new Map<string, { at: number; commit: string; reply: string | null }>();
   for (const c of comments) {
     const review = agentsReview(c);
-    if (review?.posted && c.at != null && c.at >= (latest.get(c.author)?.at ?? 0)) latest.set(c.author, { at: c.at, commit: review.commit });
+    if (review?.posted && c.at != null && c.at >= (latest.get(c.author)?.at ?? 0)) latest.set(c.author, { at: c.at, commit: review.commit, reply: review.reply });
   }
   const stands = (c: PrComment) => {
     const review = agentsReview(c);
     const last = latest.get(c.author);
-    return !review || !last || review.commit === last.commit || c.at == null || c.at >= last.at;
+    return !review || !last || c.at == null || c.at >= last.at || (review.commit === last.commit && (!last.reply || review.reply === last.reply));
   };
   return new Set(commentsToAsk(comments).filter((c) => (asks[c.id] ?? 0) >= ASKS_AT && stands(c)).map((c) => c.id));
 }

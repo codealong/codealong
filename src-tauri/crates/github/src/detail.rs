@@ -279,20 +279,26 @@ pub(super) fn file_of(f: &Value) -> PrFile {
 /// What a conversation about a PR reads of it (side.rs `ask_pr`), which may run little or
 /// nothing of `gh` to ask with, and an automatic review too (autoreview.rs): what it is, its description, reviews
 /// and comments as Markdown (`reading_md`), and its whole diff as `gh pr diff` gives it, with the
-/// detail they were made from. `detail`'s requests and the diff go in parallel. A diff GitHub
+/// detail they were made from. Inline discussion is read in full through REST: the panel's
+/// GraphQL query keeps only each thread's first comment and reply count. These requests and the
+/// diff go in parallel. A diff GitHub
 /// won't give whole (it refuses very large ones) is made of the files' own diffs, which leave out
 /// the largest files, and the Markdown says so.
 pub fn for_reading(pr: &codealong_model::PrItem) -> Result<(String, String, PrDetail)> {
-    let (detail, diff) = std::thread::scope(|scope| {
+    let (detail, diff, inline) = std::thread::scope(|scope| {
         let diff = scope.spawn(|| pr_diff(&pr.repo_slug, pr.number));
-        (detail(&pr.repo_slug, pr.number), diff.join())
+        let inline = scope.spawn(|| procs::run("gh", &["api", &format!("repos/{}/pulls/{}/comments?per_page=100", pr.repo_slug, pr.number), "--paginate", "--slurp"], None, Duration::from_secs(60)));
+        (detail(&pr.repo_slug, pr.number), diff.join(), inline.join())
     });
     let d = detail?;
+    // An unread page must fail the review, not mark an author's missing reply as considered.
+    let inline = inline.map_err(|_| anyhow!("GitHub inline discussion request failed"))?.map_err(|e| anyhow!("GitHub inline discussion: {e}"))?;
+    let inline: Vec<Vec<Value>> = serde_json::from_str(&inline)?;
     let (diff, whole) = match diff {
         Ok(Ok(diff)) => (diff, true),
         _ => (d.files.iter().filter_map(|f| f.patch.as_ref().map(|p| format!("diff --git a/{0} b/{0}\n{p}\n", f.path))).collect::<String>(), false),
     };
-    Ok((reading_md(pr, &d, whole), diff, d))
+    Ok((reading_md(pr, &d, whole, &inline), diff, d))
 }
 
 /// What changed on a PR's branch from commit `since` to `head`, as a diff of each file GitHub
@@ -363,8 +369,9 @@ pub fn pr_diff(slug: &str, number: u64) -> Result<String> {
 
 
 /// A PR as Markdown, for a conversation about it to read (`for_reading`). `whole`: its diff is
-/// all there, not only the files GitHub showed a diff for.
-pub fn reading_md(pr: &codealong_model::PrItem, d: &PrDetail, whole: bool) -> String {
+/// all there, not only the files GitHub showed a diff for. `inline` holds every page of REST's
+/// review comments, including replies whose submitted review has no summary of its own.
+pub fn reading_md(pr: &codealong_model::PrItem, d: &PrDetail, whole: bool, inline: &[Vec<Value>]) -> String {
     let mut md = format!("# #{} {}\n\n{} · by {} · {} into {} · {}\n", pr.number, pr.title, pr.repo_slug, pr.author.as_deref().unwrap_or("someone"), pr.head, pr.base.as_deref().unwrap_or("its base"), pr.url);
     md += &format!("\n## Description\n\n{}\n", if d.body.trim().is_empty() { "None." } else { d.body.trim() });
     if !d.reviews.is_empty() || !d.requested.is_empty() {
@@ -376,12 +383,21 @@ pub fn reading_md(pr: &codealong_model::PrItem, d: &PrDetail, whole: bool) -> St
             md += &format!("- {who}: review requested\n");
         }
     }
-    if !d.comments.is_empty() {
+    let mut comments: Vec<_> = d.comments.iter().map(|c| (c.at, c.author.as_str(), c.path.as_deref(), c.resolved, c.body.as_str())).collect();
+    for c in inline.iter().flatten() {
+        if d.comments.iter().any(|known| c.get("node_id").and_then(Value::as_str) == Some(known.id.as_str())) { continue; }
+        let Some(body) = c.get("body").and_then(Value::as_str).filter(|body| !body.trim().is_empty()) else { continue };
+        let author = c.pointer("/user/login").and_then(Value::as_str).unwrap_or("ghost");
+        let at = c.get("created_at").and_then(Value::as_str).and_then(parse_rfc3339_ms);
+        comments.push((at, author, c.get("path").and_then(Value::as_str), false, body));
+    }
+    comments.sort_by(|a, b| b.0.cmp(&a.0));
+    if !comments.is_empty() {
         md += "\n## Comments, newest first\n";
-        for c in &d.comments {
-            let on = c.path.as_ref().map(|p| format!(" on `{p}`")).unwrap_or_default();
-            let resolved = if c.resolved { " (resolved)" } else { "" };
-            md += &format!("\n### {}{on}{resolved}\n\n{}\n", c.author, c.body.trim());
+        for (_, author, path, resolved, body) in comments {
+            let on = path.map(|p| format!(" on `{p}`")).unwrap_or_default();
+            let resolved = if resolved { " (resolved)" } else { "" };
+            md += &format!("\n### {author}{on}{resolved}\n\n{}\n", body.trim());
         }
     }
     md += &format!("\n## Files changed ({})\n\n", pr.changed_files);

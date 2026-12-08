@@ -8,7 +8,9 @@
 // folded to a line; a click on a comment's head opens it on GitHub. A bot's long report shows cut
 // short, without its HTML, until Show all, and Codealong's hidden mark never shows. The tab
 // counts what's still open from others. A PR of yours someone asked for changes to opens on
-// Reviews, without a review-of-yours section; one nobody has looked at says so.
+// Reviews, without a review-of-yours section. A clean follow-up to an author reply at the same
+// commit clears the earlier agent findings from the count, keeping their history; one nobody
+// has looked at says so.
 // @fixture-run: scripts/preview.sh prs '' scripts/preview/pr-reviews-check.js
 // @fixture-run: PREVIEW_SCHEME=dark scripts/preview.sh prs '' scripts/preview/pr-reviews-check.js
 (function () {
@@ -43,13 +45,23 @@
     moreFiles: false,
   };
   var EMPTY = { bodyHtml: '', mergeable: null, commits: 1, reviews: [], requested: [], comments: [], files: [], moreFiles: false };
+  var MARK = '<!-- codealong-review o/r#7 6a00420be3 -->';
+  var signed = function (how) { return '\n\n<sub>Reviewed 6a00420 with Codex, gpt-6-astra · ' + how + ' via Codealong</sub>\n' + MARK; };
+  var REPLIED = Object.assign({}, EMPTY, {
+    reviews: [{ author: 'ana', state: 'CHANGES_REQUESTED', at: now - 40 * 60e3, mine: false }],
+    comments: [
+      c('clean-followup', 'ana', 10, { body: 'The companion change clears the finding.' + signed('posted') + '\n' + MARK + '\n<!-- author-reply ' + (now - 20 * 60e3) + ' -->' }),
+      c('old-asks', 'ana', 40, { body: 'Requesting changes: #1' + signed('submitted'), review: 'CHANGES_REQUESTED' }),
+      c('old-finding', 'ana', 41, { body: 'The plan needs its register row.' + signed('posted') }),
+    ],
+  });
   var picked = [];
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
-    if (cmd === 'pr_detail') return Promise.resolve(picked[2] && args.number === picked[2].number ? EMPTY : RICH);
+    if (cmd === 'pr_detail') return Promise.resolve(picked[2] && args.number === picked[2].number ? EMPTY : picked[1] && args.number === picked[1].number ? REPLIED : RICH);
     if (cmd === 'pr_draft') return Promise.resolve({ draft: null, submitted: null });
     // Jev says ana's review text asks for a change.
-    if (cmd === 'pr_comment_asks') return Promise.resolve({ 'ana-text': 0.9 });
+    if (cmd === 'pr_comment_asks') return Promise.resolve({ 'ana-text': 0.9, 'old-finding': 0.9, 'old-asks': 0.9 });
     var p = real(cmd, args, options);
     if (cmd !== 'get_board') return p;
     return p.then(function (board) {
@@ -156,6 +168,8 @@
     .then(function () {
       check('a PR of yours someone asked for changes to opens on Reviews', shownTab() === 'Reviews', shownTab());
       check('with no review of yours to show, only everyone’s', !q('.ca-prinsp [aria-label="Your review"]') && !!q('.ca-prrevs'), (q('.ca-prinsp [aria-label="Your review"]') || {}).textContent);
+      check('a clean reply follow-up clears the earlier findings at the same commit from the count', tabCount('Reviews') === null, tabCount('Reviews'));
+      check('the earlier finding and the reply follow-up remain readable as history', /The plan needs its register row/.test(person('ana').textContent) && /The companion change clears the finding/.test(person('ana').textContent), person('ana').textContent);
       return show(picked[2]);
     })
     .then(function () {
