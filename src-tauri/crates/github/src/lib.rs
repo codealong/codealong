@@ -2204,13 +2204,17 @@ mod tests {
         let graph = graph.replace("\"reviews\":{\"nodes\":[", "\"reviews\":{\"nodes\":[{\"id\":\"R2\",\"author\":{\"login\":\"ken\"},\"state\":\"COMMENTED\",\"body\":\"\"},");
         let d = parse_detail(&graph, files).unwrap();
         let inline = serde_json::from_value::<Vec<Vec<Value>>>(serde_json::json!([
-            [{"node_id":"T1", "body":"Why this?", "user":{"login":"ana"}, "path":"src/a.ts", "created_at":"2026-09-23T12:00:00Z"}],
-            [{"node_id":"T3", "in_reply_to_id":1, "body":"The companion change already fixes this.", "user":{"login":"ken"}, "path":"src/a.ts", "created_at":"2026-09-23T14:00:00Z"},
+            [{"id":1, "node_id":"T1", "body":"Why this?", "user":{"login":"ana"}, "path":"src/a.ts", "created_at":"2026-09-23T12:00:00Z"},
+             {"id":2, "node_id":"T2", "body":"This file also needs a test.", "user":{"login":"gwen"}, "path":"src/a.ts", "created_at":"2026-09-23T13:30:00Z"}],
+            [{"id":3, "node_id":"T3", "in_reply_to_id":1, "body":"The companion change already fixes this.", "user":{"login":"ken"}, "path":"src/a.ts", "created_at":"2026-09-23T14:00:00Z"},
              {"node_id":"T4", "body":"An older thread outside the panel's page.", "user":{"login":"ana"}, "path":"src/b.ts", "created_at":"2026-09-23T11:00:00Z"}]
         ])).unwrap();
         let md = reading_md(&pr, &d, true, &inline);
-        assert!(md.contains("### ken on `src/a.ts`\n\nThe companion change already fixes this."));
-        assert!(md.find("The companion change").unwrap() < md.find("Why this?").unwrap());
+        assert!(md.contains("#### ken replied\n\nThe companion change already fixes this."), "{md}");
+        let parent = md.find("Why this?").unwrap();
+        let reply = md.find("The companion change").unwrap();
+        let other = md.find("This file also needs a test.").unwrap();
+        assert!(parent < reply && reply < other, "the answer stays with its parent, not the other thread in the same file: {md}");
         assert_eq!(md.matches("Why this?").count(), 1, "the panel's root is not repeated");
         assert!(md.contains("An older thread outside the panel's page."));
         assert_eq!(d.comments.len(), 2, "the panel still shows thread summaries");

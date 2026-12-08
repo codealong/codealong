@@ -1142,6 +1142,7 @@ mod tests {
             Tracked {
                 sessions: std::collections::BTreeMap::from([("codex".into(), review_key.into())]),
                 rounds: vec![Round {
+                    since: None,
                     head: "1111111".into(),
                     stage: ReviewStage::Kept,
                     at: NOW - 60_000,

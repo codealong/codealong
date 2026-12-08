@@ -11,7 +11,7 @@ pub(super) fn end(r: &mut Round, stage: ReviewStage, note: Option<String>, now: 
 /// Records the parts returned when a review round starts, storing its normalized `diff_hash` so
 /// pure rebases onto a newer base commit can skip redundant re-reviews.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn record_started(t: &mut Tracked, pr: &PrItem, head: &str, by_hand: bool, seat: &Seat, parts: Vec<Part>, diff_hash: Option<String>, now: i64) -> Result<(), Said> {
+pub(super) fn record_started(t: &mut Tracked, pr: &PrItem, head: &str, since: Option<&str>, by_hand: bool, seat: &Seat, parts: Vec<Part>, diff_hash: Option<String>, now: i64) -> Result<(), Said> {
     for p in &parts {
         if let Some(s) = &p.session {
             t.sessions.insert(p.who.clone(), s.clone());
@@ -29,6 +29,7 @@ pub(super) fn record_started(t: &mut Tracked, pr: &PrItem, head: &str, by_hand: 
         Ok(())
     };
     r.parts = parts;
+    r.since = since.map(String::from);
     r.by_hand = by_hand;
     r.diff_hash = diff_hash;
     r.reply_at = Some(author_reply(pr).unwrap_or(0));

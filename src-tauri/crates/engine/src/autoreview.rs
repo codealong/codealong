@@ -483,6 +483,10 @@ fn after_error(last: &Round, off: Option<&str>) -> String {
 pub struct Round {
     /// The commit it reviews.
     pub head: String,
+    /// The earlier review's commit supplied to its prompt, possibly from another Mac. Keep it
+    /// with the round so verification uses that same context after a restart or peer removal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
     pub stage: ReviewStage,
     /// When it began.
     pub at: i64,
@@ -530,7 +534,7 @@ pub struct Round {
 impl Round {
     fn new(head: &str, stage: ReviewStage, at: i64) -> Round {
         let ended_at = (stage != ReviewStage::Reviewing).then_some(at);
-        Round { head: head.to_string(), stage, at, ended_at, comment: None, note: None, parts: Vec::new(), sent: None, submitted: None, by_hand: false, from: None, diff_hash: None, held: None, reply_at: None }
+        Round { head: head.to_string(), since: None, stage, at, ended_at, comment: None, note: None, parts: Vec::new(), sent: None, submitted: None, by_hand: false, from: None, diff_hash: None, held: None, reply_at: None }
     }
 
     /// It ended because its reviewer's turn stopped with an error (`ERRORED`).
@@ -1486,11 +1490,11 @@ impl Reviewer {
         let mut said: Result<(), Said> = Ok(());
         let again = |text: String| Said { text, again: Some(pr.key.clone()) };
         match (job, went) {
-            (Job::Review { head, by_hand, seat, .. }, Went::Started(parts)) => {
-                said = record_started(t, pr, head, *by_hand, seat, parts, None, now);
+            (Job::Review { head, since, by_hand, seat, .. }, Went::Started(parts)) => {
+                said = record_started(t, pr, head, since.as_deref(), *by_hand, seat, parts, None, now);
             }
-            (Job::Review { head, by_hand, seat, .. }, Went::StartedDiff { parts, diff_hash }) => {
-                said = record_started(t, pr, head, *by_hand, seat, parts, Some(diff_hash), now);
+            (Job::Review { head, since, by_hand, seat, .. }, Went::StartedDiff { parts, diff_hash }) => {
+                said = record_started(t, pr, head, since.as_deref(), *by_hand, seat, parts, Some(diff_hash), now);
             }
             (Job::Review { head, .. }, Went::UnchangedDiff(diff_hash)) => {
                 let mut r = Round::new(head, ReviewStage::Skipped, now);
@@ -3926,13 +3930,13 @@ mod tests {
         let round = |stage: ReviewStage, head: &str| Round::new(head, stage, NOW);
         let t = |rounds: Vec<Round>| Tracked { sessions: BTreeMap::new(), rounds, origin: None };
         let made_way = Round { note: Some(MADE_WAY.into()), ..round(ReviewStage::Failed, NEXT) };
-        assert_eq!(since_done(Some(&t(vec![made_way.clone()])), "3333333", false), None);
-        assert_eq!(since_done(Some(&t(vec![round(ReviewStage::Posted, HEAD), made_way.clone()])), "3333333", false).as_deref(), Some(HEAD));
+        assert_eq!(since_done(Some(&t(vec![made_way.clone()])), "3333333", false, "o/r#7", &Default::default()), None);
+        assert_eq!(since_done(Some(&t(vec![round(ReviewStage::Posted, HEAD), made_way.clone()])), "3333333", false, "o/r#7", &Default::default()).as_deref(), Some(HEAD));
         let done = t(vec![round(ReviewStage::Kept, HEAD), made_way]);
-        assert_eq!(since_done(Some(&done), HEAD, false), None, "of the commit itself");
-        assert_eq!(since_done(Some(&done), HEAD, true).as_deref(), Some(HEAD), "a reply reconsiders a review that exists");
-        assert_eq!(since_done(None, HEAD, false), None);
-        assert_eq!(since_done(None, HEAD, true), None);
+        assert_eq!(since_done(Some(&done), HEAD, false, "o/r#7", &Default::default()), None, "of the commit itself");
+        assert_eq!(since_done(Some(&done), HEAD, true, "o/r#7", &Default::default()).as_deref(), Some(HEAD), "a reply reconsiders a review that exists");
+        assert_eq!(since_done(None, HEAD, false, "o/r#7", &Default::default()), None);
+        assert_eq!(since_done(None, HEAD, true, "o/r#7", &Default::default()), None);
     }
 
     #[test]
@@ -4744,11 +4748,17 @@ mod tests {
 
     #[test]
     fn an_unanswered_reply_can_move_from_an_offline_reviewers_machine() {
+        let cfg = ReviewsCfg { verify: true, ..on() };
         let reply = NOW + 1;
         let p = author_replied(reply);
         let away = Machine { online: false, last_seen: Some(NOW - shared::AWAY_AFTER_MS), ..studio(Rank::First, vec![(p.clone(), true, round("posted", HEAD, NOW))]) };
         let m = machines(Rank::Backup, vec![away.clone()]);
         assert_eq!(named(reviewer(&p, None, true, &m, reply)), None, "an offline Mac's earlier review does not own the new discussion");
+        assert_eq!(since_done(None, HEAD, false, &p.key, &m), None, "an independent opinion of this commit stays a full review");
+        for (stage, head) in [("reviewing", HEAD), ("failed", HEAD), ("posted", NEXT)] {
+            let peers = machines(Rank::Backup, vec![studio(Rank::First, vec![(p.clone(), true, round(stage, head, NOW))])]);
+            assert_eq!(since_done(None, HEAD, true, &p.key, &peers), None, "only a completed review of this head supplies the reply's context");
+        }
 
         let mut r = Reviewer::default();
         let mut b = board(vec![p.clone()], vec![]);
@@ -4757,10 +4767,22 @@ mod tests {
         apply(&mut b.prs, &r.store, &on(), &Default::default(), &Default::default(), &b.lanes, &b.machines, reply);
         assert!(!b.prs[0].auto_review.as_ref().is_some_and(|a| a.machine.is_some()));
         assert!(r.due(&b, &on(), reply).is_empty(), "a takeover still lets the author's replies settle");
-        let job = r.due(&b, &on(), reply + QUIET_MS).pop().expect("the awake Mac reviews the reply");
+        let job = r.due(&b, &cfg, reply + QUIET_MS).pop().expect("the awake Mac reviews the reply");
+        let Job::Review { since, .. } = &job else { panic!("{job:?}") };
+        assert_eq!(since.as_deref(), Some(HEAD), "the peer's completed review is the starting point");
+        let files = Reading { md: "/tmp/pr.md".into(), diff: "/tmp/pr.diff".into(), changes: None };
+        let prompt = first_prompt(&p, HEAD, since.as_deref(), false, "me", &Goes::Post(ReviewPost::Comment), "Review carefully.", &files);
+        assert!(prompt.contains("Reconsider the earlier findings against their reply"), "{prompt}");
         r.told(&job, Went::Started(vec![started(AUTO, S, reply + QUIET_MS)]), reply + QUIET_MS).unwrap();
         let said = shared_review(r.store.prs.get("o/r#7"), HEAD, true);
         assert_eq!(said.round.as_ref().unwrap().reply_at, Some(reply));
+        // The round keeps that context through a restart, even if the peer is no longer listed.
+        r.store = serde_json::from_value(serde_json::to_value(&r.store).unwrap()).unwrap();
+        b.machines = Default::default();
+        b.lanes[0].sessions = vec![session(Status::Unread, reply + QUIET_MS + 10)];
+        read(&mut r, &b, &cfg, reply + QUIET_MS + 11, "A blocker remains.\nVerdict: request changes", "Codex");
+        let verify = r.due(&b, &cfg, reply + QUIET_MS + 12).pop().unwrap();
+        assert!(matches!(verify, Job::Verify { is_rereview: true, .. }), "{verify:?}");
 
         // An available reviewer finishes its current turn, even if the reply arrived during it.
         let working = studio(Rank::First, vec![(p.clone(), true, round("reviewing", HEAD, NOW))]);
@@ -5542,6 +5564,7 @@ mod tests {
             Tracked {
                 sessions: BTreeMap::from([("cursor".into(), rev_key.into())]),
                 rounds: vec![Round {
+                    since: None,
                     head: HEAD.into(),
                     stage: ReviewStage::Reviewing,
                     at: NOW,
@@ -5636,6 +5659,7 @@ mod tests {
             Tracked {
                 sessions: BTreeMap::new(),
                 rounds: vec![Round {
+                    since: None,
                     head: HEAD.into(),
                     stage: ReviewStage::Reviewing,
                     at: NOW,
@@ -5671,6 +5695,7 @@ mod tests {
     #[test]
     fn repeated_same_failure_on_one_harness_surfaces_a_notice() {
         let round = |stage: ReviewStage, session: Option<&str>, pending: Option<Pending>, who: &str, note: Option<&str>, at: i64| Round {
+            since: None,
             head: HEAD.into(),
             stage,
             at,
@@ -5754,6 +5779,7 @@ mod tests {
             routed.prs.insert(format!("o/r#{}", 40 + i), Tracked {
                 sessions: BTreeMap::new(),
                 rounds: vec![Round {
+                    since: None,
                     head: HEAD.into(),
                     stage: ReviewStage::Failed,
                     at,
@@ -5784,6 +5810,7 @@ mod tests {
             multi.prs.insert(format!("o/r#{}", 20 + i), Tracked {
                 sessions: BTreeMap::new(),
                 rounds: vec![Round {
+                    since: None,
                     head: HEAD.into(),
                     stage: ReviewStage::Kept,
                     at,

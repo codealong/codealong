@@ -250,7 +250,11 @@ impl Reviewer {
             let on = on(cfg);
             // Another machine of yours has its review (`reviewer_of`).
             let elsewhere = pr.auto_review.as_ref().is_some_and(|a| a.machine.is_some());
-            let is_rereview = self.store.prs.get(&key).and_then(|t| t.done_head().zip(t.rounds.last())).is_some_and(|(h, r)| h != r.head || !r.by_hand);
+            let is_rereview = self.store.prs.get(&key).and_then(|t| {
+                let r = t.rounds.last()?;
+                // Retire the local-history fallback once no reviewing round predates `since`.
+                r.since.as_deref().or_else(|| t.done_head()).map(|h| h != r.head || !r.by_hand)
+            }).unwrap_or(false);
             if let Some(r) = self.store.prs.get_mut(&key).and_then(|t| t.rounds.last_mut()).filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand)) {
                 // That machine's round of this commit came first: this one's gives way.
                 if elsewhere && !r.by_hand && r.head == head {
@@ -316,7 +320,7 @@ impl Reviewer {
             running.insert(key.clone());
             active.insert(key.clone());
             self.busy.insert(key);
-            let since = since_done(t, &head, reply.is_some());
+            let since = since_done(t, &head, reply.is_some(), &pr.key, &board.machines);
             jobs.push(Job::Review { pr: pr.clone(), since, prev_diff_hash, head, seat, by_hand: false });
         }
         // Beside the PRs' jobs: a close changes nothing of their rounds.

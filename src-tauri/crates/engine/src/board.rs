@@ -2032,6 +2032,7 @@ mod tests {
             Tracked {
                 sessions: BTreeMap::from([("cursor".into(), review_key.into())]),
                 rounds: vec![Round {
+                    since: None,
                     head: "1111111".into(),
                     stage: ReviewStage::Reviewing,
                     at: NOW - 60_000,
@@ -2056,6 +2057,7 @@ mod tests {
             Tracked {
                 sessions: BTreeMap::from([("cursor".into(), "cursor:cursor:old-rev".into())]),
                 rounds: vec![Round {
+                    since: None,
                     head: "0000000".into(),
                     stage: ReviewStage::Kept,
                     at: NOW - 5 * DAY_MS,
@@ -2140,6 +2142,7 @@ mod tests {
             Tracked {
                 sessions: BTreeMap::new(),
                 rounds: vec![Round {
+                    since: None,
                     head: "2222222".into(),
                     stage: ReviewStage::Reviewing,
                     at: NOW - 30_000,
