@@ -51,7 +51,7 @@ the notch's session, the quick panel and the peek away as Open in main window do
 sidebar shows its keys while you point at it (the folded rail says them; the Board's are those of
 the layout a click on it shows); ⌃Tab and ⌃⇧Tab go through
 the views (`v` too, outside Sessions), ⌥↑ ⌥↓ move along a list as the arrows do, and ⌃⌘↑ ⌃⌘↓ reorder
-what's pinned, and a worktree's heading in Sessions grouped by worktree. ⌘F finds in the whole window, as a browser's find does (*Find in the window*), and
+what's pinned, a bot under Bots, and a worktree's heading in Sessions grouped by worktree. ⌘F finds in the whole window, as a browser's find does (*Find in the window*), and
 ⌥⌘F filters where you are, as Mail and Notes filter their lists: a PR's files in its panel, else
 the view's list (*Find in the list*), which `/` opens too. ⌘K, or the box in the middle of the
 title bar, opens the quick panel, to find a session, a todo or a PR anywhere or to start one.
@@ -6513,7 +6513,9 @@ bot… (in its row's menu, and at the foot of its settings) asks first, naming t
 with it, its watch among them.
 
 In the app, the bots lead Sessions under Bots, with the orchestrators: under a project, the bots whose
-sessions start in it; under All projects, every one. A bot's row is its session's, saying what it's
+sessions start in it; under All projects, every one. They're listed by name until you drag one
+above or below another (or move it with ⌃⌘↑ ⌃⌘↓), then in your order, which the window keeps, a
+new bot going after the rest. A bot's row is its session's, saying what it's
 doing and where it works, with its helpers under it, at work or waiting on you (one that asks you
 something is there, not in Needs you, though Next and the count of what waits still take it) and,
 with Started sessions set to Under their session, the sessions it started as yours (`codealong

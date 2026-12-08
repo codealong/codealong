@@ -224,6 +224,7 @@ export function MainBoardList(p: MainBoardListProps) {
     laneById,
     hasSessions,
     orchestratorRows,
+    botsListed,
     listeningRows,
     pinnedRows,
     topHelpers,
@@ -276,6 +277,7 @@ export function MainBoardList(p: MainBoardListProps) {
   const { pickedKeys, pickedRows, selectTodoRow, clearPick: clearTodoPick, pickMenu, pickMenuSpec, todoMenu, todoMenuSpec, moveTodo, showTodo } = todoView;
   const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, schedulesAll, setSchedulesAll, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
   const { prMenu, prMenuSpec, lanePrMenu } = prMenus;
+  const botKeys = useMemo(() => botsListed.map((r) => r.session.key), [botsListed]);
 
 
   // The box that adds a todo: at the top of the Todo view, and of the column of a board's Kanban
@@ -669,6 +671,8 @@ export function MainBoardList(p: MainBoardListProps) {
             {view === 'sessions' && (
               <SessionsView
                 orchestrators={orchestratorRows}
+                botKeys={botKeys}
+                onPlaceBot={mainActs.moveBot}
                 listening={listeningRows}
                 pinned={pinnedRows}
                 topHelpers={topHelpers}

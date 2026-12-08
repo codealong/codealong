@@ -153,7 +153,9 @@ let drags = 0;
 /**
  * Drags for the rows of one list: the element marked `data-drag-list` around them, where the
  * ordered rows carry a `data-pin-index`, and every row its drag's name (`data-drag-of`). Spread
- * `rowProps` on each row and render `ghost`.
+ * `rowProps` on each row and render `ghost`. A list that takes only its own drag's rows is
+ * marked with `listProps` instead: a row of another drag in it (a helper under a bot) has no list
+ * to land in, only the desktop.
  */
 export function useRowDrag<T extends DropTarget = DropTarget>(options: RowDragOptions<T>) {
   const opts = useRef(options);
@@ -226,7 +228,8 @@ export function useRowDrag<T extends DropTarget = DropTarget>(options: RowDragOp
     if (!inOrder && !(o.joins && o.onPlace) && !pin && !o.dropAt) return;
     live.current?.stop();
     const row = e.currentTarget;
-    const list = row.closest<HTMLElement>('[data-drag-list]');
+    const around = row.closest<HTMLElement>('[data-drag-list]');
+    const list = around && (!around.dataset.dragOnly || around.dataset.dragOnly === name) ? around : null;
 
     const move = (ev: PointerEvent) => {
       const d = live.current;
@@ -366,6 +369,8 @@ export function useRowDrag<T extends DropTarget = DropTarget>(options: RowDragOp
 
   return {
     rowProps,
+    /** Marks a list whose ordered rows are this drag's alone. */
+    listProps: { 'data-drag-list': true, 'data-drag-only': name },
     /** What the pointer holds while it drags: render it anywhere. */
     ghost: held,
     /** The insertion point among the ordered rows a drop would land at, if it would land there. */

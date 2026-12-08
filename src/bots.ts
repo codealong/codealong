@@ -5,17 +5,21 @@
 // a session that isn't one, keyed `bot:<id>`, whose panel is the bot's own (BotPanel.tsx) and
 // which nothing sends a session's request for (`isStandIn`). Its earlier sessions are archived,
 // listed only under it; its helpers go under its session, whatever they wait on, and with Started
-// sessions under their session, the sessions it started (boardLists.ts `botTops`). What's done to
-// a bot is a `botOp`.
+// sessions under their session, the sessions it started (boardLists.ts `botTops`). Bots go in your
+// order, dragged or moved with ⌃⌘↑ ⌃⌘↓ (`useBotOrder`), and by name where you haven't. What's done
+// to a bot is a `botOp`.
 
+import { useCallback, useMemo } from 'react';
 import { botOp } from './api';
 import type { MenuAction, MenuSpec } from './contextMenu';
 import { resetsPhrase } from './format';
+import { reorderGroup } from './groups';
 import { listedUnder } from './lanes';
 import { errorText, type Report } from './report';
 import type { Bot, BotItem, BotOp, Lane, RoutingGroup, ScheduleItem, SchedulePastSession, Session, StartPlace } from './types';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
+import { strings, useStored } from './stored';
 
 /** What a bot is named by, and a stand-in's key begins with. */
 export const BOT_PREFIX = 'bot:';
@@ -46,10 +50,34 @@ function sameProject(a: string | null | undefined, b: string | null | undefined)
 }
 
 /** The bots a view lists: under a project, those whose sessions start in it; under All projects,
- *  every one, by name. */
-export function botsIn(bots: readonly BotItem[] | undefined, current: string): BotItem[] {
+ *  every one. In your order (`order`, their ids as you moved them, `useBotOrder`), and those it
+ *  doesn't name after them, by name. */
+export function botsIn(bots: readonly BotItem[] | undefined, current: string, order: readonly string[] = []): BotItem[] {
   const all = current === ALL_PROJECTS;
-  return (bots ?? []).filter((b) => all || sameProject(b.project, current)).sort((a, b) => a.name.localeCompare(b.name));
+  const rank = new Map(order.map((id, i) => [id, i]));
+  const at = (b: BotItem) => rank.get(b.id) ?? order.length;
+  return (bots ?? []).filter((b) => all || sameProject(b.project, current)).sort((a, b) => at(a) - at(b) || a.name.localeCompare(b.name));
+}
+
+/** Where this window keeps your order of the bots: their ids. */
+export const BOT_ORDER_KEY = 'codealong.botOrder';
+
+/** Your order of the bots after one of their rows under Bots (`rows`, as `botRows` lists them)
+ *  moved, by its session's key, to insertion point `index` among them: the bots listed elsewhere
+ *  (another project's) keep their places. Null when nothing moves, or the key is no bot's row. */
+export function botOrderAfter(order: readonly string[], rows: readonly SessionItem[], key: string, index: number): string[] | null {
+  const shown = rows.flatMap((r) => (r.session.bot ? [r.session.bot.id] : []));
+  const id = rows.find((r) => r.session.key === key)?.session.bot?.id;
+  if (!id) return null;
+  const next = reorderGroup(shown, order, id, index);
+  return next.length === order.length && next.every((x, i) => x === order[i]) ? null : next;
+}
+
+/** Your order of the bots (`botsIn`), and moving one in it (`botOrderAfter`). */
+export function useBotOrder(): { order: string[]; move: (rows: readonly SessionItem[], key: string, index: number) => void } {
+  const [order, setOrder] = useStored(BOT_ORDER_KEY, strings, [] as string[]);
+  const move = useCallback((rows: readonly SessionItem[], key: string, index: number) => setOrder((prev) => botOrderAfter(prev, rows, key, index) ?? prev), [setOrder]);
+  return useMemo(() => ({ order, move }), [order, move]);
 }
 
 /** A bot's rows in Sessions, under Bots: its session's, where the board lists it, else a stand-in

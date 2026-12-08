@@ -123,6 +123,7 @@ function mainWindow(over: Partial<MainKeys<View>> = {}, lists: Lists = {}): Wind
     shownSession: null,
     projects: [],
     pinnedRows: [],
+    botsListed: [],
     orderedLanes: lists.orderedLanes ?? [],
     pinnedPrRows: [],
     sessionPins: pins('session pins', lists.pinnedSessions),
@@ -159,6 +160,7 @@ function mainWindow(over: Partial<MainKeys<View>> = {}, lists: Lists = {}): Wind
     togglePanelMax: () => void did.push('session panel takes the window'),
     togglePrPanelMax: () => void did.push('PR panel takes the window'),
     movePinnedSession: (key, index) => void did.push(`move pinned session ${key} to ${index}`),
+    moveBot: (key, index) => void did.push(`move bot ${key} to ${index}`),
     moveGroupLane: (id, index) => void did.push(`move worktree group ${id} to ${index}`),
     move: (delta) => void did.push(`move ${delta}`),
     focusBox: () => void did.push('cursor into the box'),
@@ -560,6 +562,22 @@ describe.each(PLATFORMS)('the main window’s keys for getting about, as %s pres
     press('Ctrl+Cmd+Up');
     press('Ctrl+Cmd+Down');
     expect(wt.did).toEqual([`move worktree group ${lane.id} to 0`, `move worktree group ${lane.id} to 3`]);
+  });
+
+  it('move a bot among the bots under Bots with ⌃⌘↑ and ⌃⌘↓, pinned or not', () => {
+    setPlatform(platform);
+    const bot = (key: string, id: string) => kestrel({ key, title: id, bot: { id, slug: id, name: id, n: 1, current: true } });
+    const lane = app([bot('claude:northwind:atlas-bot', 'atlas'), bot(KESTREL, 'kestrel'), bot('bot:dune', 'dune')]);
+    const rows = lane.sessions.map((session) => sessionItemOf({ lane, session }));
+    // Pinned as well, it's listed under Bots: it moves among the bots, not the pins.
+    const w = onSession(lane.sessions[1], { selectedLane: lane, botsListed: rows, pinnedRows: rows }, { pinnedSessions: [KESTREL] });
+    press('Ctrl+Cmd+Up');
+    press('Ctrl+Cmd+Down');
+    expect(w.did).toEqual([`move bot ${KESTREL} to 0`, `move bot ${KESTREL} to 3`]);
+    // Outside Sessions it's nothing to the bots.
+    const elsewhere = onSession(lane.sessions[1], { view: 'prs', selectedLane: lane, botsListed: rows });
+    press('Ctrl+Cmd+Up');
+    expect(elsewhere.did).toEqual([]);
   });
 
   it('zoom, reload and open Settings from anywhere, under a sheet too; the sidebar and the quick panel from the window', () => {

@@ -99,6 +99,8 @@ export interface ListsInput {
    *  and the groups opened past their fold or collapsed. */
   sessionGroup: ListGroupBy;
   groupOrders: GroupOrders;
+  /** Your order of the bots under Bots (bots.ts `useBotOrder`). */
+  botOrder: readonly string[];
   groupCollapsed?: (view: string, g: ListGroup<unknown>) => boolean;
   openGroups: ReadonlySet<string>;
   /** Whether PRs and Todo are grouped, and by what, and their groups opened past their fold. */
@@ -130,7 +132,7 @@ export interface ListsInput {
 
 /** The lists, each kept while what it's made from stays the same. */
 export function useBoardLists(input: ListsInput) {
-  const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen, archived } = input;
+  const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, botOrder, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen, archived } = input;
 
   const projects = useMemo(() => projectsOf(board?.projects ?? [], deviceLanes), [board?.projects, deviceLanes]);
   const current = currentProject(project, projects, loading);
@@ -169,8 +171,10 @@ export function useBoardLists(input: ListsInput) {
   // session, or a stand-in for a bot with none (bots.ts), and an orchestrator's lead it instead,
   // under Bots, from whatever worktree each is in.
   const sessionItems = useMemo(() => sessionItemsOf(projectLanes).filter((r) => !r.session.orchestrator && !r.session.bot?.current), [projectLanes]);
-  const botList = useMemo(() => botsIn(board?.bots, current), [board?.bots, current]);
-  const orchestratorRows = useMemo(() => leadRows(botRows(botList, sessionItemsOf(lanes), lanes, now), sessionItemsOf(lanes), botList, current), [botList, lanes, current, now]);
+  const botList = useMemo(() => botsIn(board?.bots, current, botOrder), [board?.bots, current, botOrder]);
+  // The bots' own rows, in your order, which a drag or ⌃⌘↑ ⌃⌘↓ moves among themselves.
+  const botsListed = useMemo(() => botRows(botList, sessionItemsOf(lanes), lanes, now), [botList, lanes, now]);
+  const orchestratorRows = useMemo(() => leadRows(botsListed, sessionItemsOf(lanes), botList, current), [botsListed, botList, lanes, current]);
   // Helpers under the sessions that started them, or out of sight while they don't need you.
   // The agents a session runs on narrow it after the rest, so each agent's count is of what it
   // would show.
@@ -409,6 +413,7 @@ export function useBoardLists(input: ListsInput) {
     listeningRows,
     pinnedRows,
     orchestratorRows,
+    botsListed,
     topHelpers,
     sessionSecs,
     groupedSecs,

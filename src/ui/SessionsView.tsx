@@ -4,7 +4,7 @@
 // Snoozed, Idle), or by when they started, under the days they started; the bar over the list
 // picks which, whether they're grouped by worktree or by repo,
 // whether a session another one started goes under that one, and two lines a row or one
-// (`SessionsBar`). Drag a pinned session, or press ⌃⌘↑ ⌃⌘↓, to reorder;
+// (`SessionsBar`). Drag a pinned session or a bot, or press ⌃⌘↑ ⌃⌘↓, to reorder;
 // drag any session up among them to pin it there, a pinned one down to unpin it, and any out of
 // the window to pin it to the desktop (useRowDrag.tsx). ⌘-click and ⇧-click (or ⇧↑ ⇧↓) pick
 // several, to mark seen, snooze, close, mark done or archive together (picks.ts,
@@ -343,10 +343,28 @@ export function NewBotButton() {
   );
 }
 
+/** The drag of the bots' own rows under Bots (`botKeys`, in your order), among themselves and
+ *  nowhere else (bots.ts `useBotOrder`). What's under a bot is dragged as it is in the list
+ *  (`listed`): the bots' list, marked theirs, is none of its. */
+function useBotDrag(rows: readonly SessionItem[], keys: readonly string[] = [], onPlace?: (key: string, index: number) => void) {
+  const drag = useRowDrag({ onPlace, label: (key) => rows.find((r) => r.session.key === key)?.session.bot?.name ?? '' });
+  /** How the rows of `head`'s family under Bots are dragged. */
+  const held = (head: SessionItem, listed: (x: SessionItem) => DragProps) => (x: SessionItem) => {
+    if (x !== head) return listed(x);
+    const at = onPlace ? keys.indexOf(x.session.key) : -1;
+    return at >= 0 ? drag.rowProps(x.session.key, at, keys.length) : undefined;
+  };
+  return { held, listProps: drag.listProps, ghost: drag.ghost };
+}
+
 interface SessionsViewProps {
-  /** The orchestrators' sessions for what the view shows (orchestrators.ts `orchestratorsIn`),
-   *  which lead it, above everything, and aren't dragged or pinned: turned off, one leaves. */
+  /** The bots' rows and the orchestrators' sessions for what the view shows (orchestrators.ts
+   *  `leadRows`), which lead it, above everything, and aren't pinned: turned off, one leaves. */
   orchestrators?: SessionItem[];
+  /** Of those, the bots' own rows by their sessions' keys, in your order, and moving one to
+   *  insertion point `index` among them: they're dragged among themselves (bots.ts `useBotOrder`). */
+  botKeys?: readonly string[];
+  onPlaceBot?: (key: string, index: number) => void;
   /** The sessions hearing a meeting now, which lead the list while they hear, pinned or not. */
   listening: SessionItem[];
   pinned: SessionItem[];
@@ -454,7 +472,7 @@ interface SessionsViewProps {
 const NO_KEYS: ReadonlySet<string> = new Set();
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], listening, pinned, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
+  const { orchestrators = [], botKeys, onPlaceBot, listening, pinned, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
   const archivedTotal = archivedCount ?? archived.length;
   const archivedRemaining = Math.max(0, archivedTotal - archived.length);
   const isFolded = (id: string) => !!sectionFolded?.(id);
@@ -479,6 +497,7 @@ export function SessionsView(props: SessionsViewProps) {
   // The groups' headings are dragged apart from the sessions: among the pinned groups, or out of
   // the window.
   const groupDrag = useGroupDrag(allGroups, groupActs);
+  const botDrag = useBotDrag(orchestrators, botKeys, onPlaceBot);
 
   /** A session's row: `index` is its place among the pinned ones; the archived aren't dragged.
    *  In a worktree's group it leaves out what the heading says: the worktree, its PR and diff. */
@@ -614,15 +633,19 @@ export function SessionsView(props: SessionsViewProps) {
   return (
     <>
       {orchestrators.length > 0 && (
-        // Above the list its rows are dragged in: an orchestrator's session isn't pinned, moved or
-        // grouped, and says no worktree, since it keeps watch from a chat of its own. Where several
-        // are listed (All projects), their rows' chips also say what each keeps watch over
-        // (LaneRow.tsx `PlaceChip`). A bot's session, or a stand-in for a bot with none, leads with
-        // them (bots.ts), under Bots, saying where it works, its helpers under it; what's under one
-        // is dragged as it would be in the list.
+        // Above the list its rows are dragged in: an orchestrator's session isn't pinned or grouped
+        // (a bot's moves among the bots, `useBotDrag`), and says no worktree, since it keeps watch
+        // from a chat of its own. Where several are listed (All projects), their rows' chips also
+        // say what each keeps watch over (LaneRow.tsx `PlaceChip`). A bot's session, or a stand-in
+        // for a bot with none, leads with them (bots.ts), under Bots, saying where it works, its
+        // helpers under it; what's under one is dragged as it would be in the list.
         <section className="ca-bayblock ca-orchestrators">
           <SectionHeader {...leadsHead(orchestrators)} count={orchestrators.length} folded={isFolded('orchestrators')} onToggle={toggleSection('orchestrators')} />
-          {!isFolded('orchestrators') && <div className="ca-bay-lanes">{orchestrators.map((r) => family(r, topHelpers?.get(r.session.key) ?? [], null, (x) => (x === r ? undefined : listedRow(x)), saysNoPlace(r, orchestrators)))}</div>}
+          {!isFolded('orchestrators') && (
+            <div className="ca-bay-lanes" {...botDrag.listProps}>
+              {orchestrators.map((r) => family(r, topHelpers?.get(r.session.key) ?? [], null, botDrag.held(r, listedRow), saysNoPlace(r, orchestrators)))}
+            </div>
+          )}
         </section>
       )}
       {listening.length > 0 && (
@@ -695,6 +718,7 @@ export function SessionsView(props: SessionsViewProps) {
       )}
       {drag.ghost}
       {groupDrag.ghost}
+      {botDrag.ghost}
     </>
   );
 }
