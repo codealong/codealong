@@ -4713,7 +4713,11 @@ noted: boolean,
 /**
  * What only it has, which keeps it (a dry run) or Delete threw away; none from older Macs.
  */
-lost?: Lost | null, };
+lost?: Lost | null, 
+/**
+ * A dry run's: when it was last used, archived sessions and its folder's making counted.
+ */
+used?: number | null, };
 
 export type RepoCfg = { reviews?: ReviewsPatch, pull_requests?: PullRequestsPatch, };
 

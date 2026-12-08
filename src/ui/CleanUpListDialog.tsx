@@ -18,14 +18,21 @@ import { WAITS } from './CloseIdleDialog';
 import { DeleteWorktreeDialog, WorktreeLost } from './DeleteWorktreeDialog';
 import { Button, CheckBox, Dialog, Icon, Seg } from './primitives';
 
+/** When a worktree was last used: the board's last activity in it, or what its check found later
+ *  (`used`, by lane id: its archived sessions, which the board leaves out, and when its folder was
+ *  made, as one made today from an old commit has nothing newer). */
+export function lastUsed(l: Lane, used: Record<string, number>): number {
+  return Math.max(l.lastActivity, used[l.id] ?? 0);
+}
+
 /** The worktrees the list is about: this machine's, with their git read, that Clean up or Delete
  *  could take (not a main checkout, a folder, a reusable worktree, nor one a session runs in),
  *  unused for at least `afterMs`, oldest first; and how many more were used since. */
-export function cleanUpCandidates(lanes: Lane[], now: number, afterMs: number): { listed: Lane[]; fresh: number } {
+export function cleanUpCandidates(lanes: Lane[], now: number, afterMs: number, used: Record<string, number> = {}): { listed: Lane[]; fresh: number } {
   const could = lanes.filter(
     (l) => !l.device && l.cleanup && l.origin !== 'main' && l.origin !== 'folder' && !l.chats && !l.startsChats && l.reuse == null && !l.sessions.some((s) => s.live),
   );
-  const listed = could.filter((l) => now - l.lastActivity >= afterMs).sort((a, b) => a.lastActivity - b.lastActivity);
+  const listed = could.filter((l) => now - lastUsed(l, used) >= afterMs).sort((a, b) => lastUsed(a, used) - lastUsed(b, used));
   return { listed, fresh: could.length - listed.length };
 }
 
@@ -41,9 +48,15 @@ export function CleanUpListDialog({ lanes, now, onClose, onDone }: Props) {
   const [after, setAfter] = useState(WAITS[3].ms);
   // When it opened: rows don't come and go as the clock moves.
   const [at] = useState(now);
-  const { listed, fresh } = useMemo(() => cleanUpCandidates(lanes, at, after), [lanes, at, after]);
   // What the check says of each, by lane id, or why it couldn't be asked.
   const [plans, setPlans] = useState<Record<string, Removal | string>>({});
+  // When each was last used as its check found, which can take one off the list.
+  const used = useMemo(() => {
+    const at: Record<string, number> = {};
+    for (const [id, p] of Object.entries(plans)) if (typeof p === 'object' && p.used != null) at[id] = p.used;
+    return at;
+  }, [plans]);
+  const { listed, fresh } = useMemo(() => cleanUpCandidates(lanes, at, after, used), [lanes, at, after, used]);
   // The ones asked about already: each once, whatever the wait.
   const asked = useRef(new Set<string>());
   // Ticks taken off: the rest that can go are ticked.
@@ -122,7 +135,7 @@ export function CleanUpListDialog({ lanes, now, onClose, onDone }: Props) {
         {l.branch && <span className="ca-cleanup-branch"> · {l.branch}</span>}
       </span>
     );
-    const used = `Last used ${agoPhrase(l.lastActivity, at)}`;
+    const usedAgo = `Last used ${agoPhrase(lastUsed(l, used), at)}`;
     if (typeof plan === 'object' && plan.removed) {
       return (
         <label className="ca-idle-row" title={l.path}>
@@ -130,7 +143,7 @@ export function CleanUpListDialog({ lanes, now, onClose, onDone }: Props) {
           <span className="ca-idle-text">
             {name}
             <span className="ca-idle-why">
-              {used} · {plan.message}
+              {usedAgo} · {plan.message}
             </span>
           </span>
         </label>
@@ -138,9 +151,9 @@ export function CleanUpListDialog({ lanes, now, onClose, onDone }: Props) {
     }
     const del = deleteItem(l, setDeleting);
     let why: React.ReactNode;
-    if (plan === undefined) why = <span className="ca-idle-why">{used} · Checking…</span>;
+    if (plan === undefined) why = <span className="ca-idle-why">{usedAgo} · Checking…</span>;
     else if (typeof plan === 'string') why = <span className="ca-idle-why is-alert">{plan}</span>;
-    else why = <span className="ca-idle-why">{`${used} · ${plan.message}`}</span>;
+    else why = <span className="ca-idle-why">{`${usedAgo} · ${plan.message}`}</span>;
     return (
       <div className="ca-idle-row is-kept" title={l.path}>
         <Icon name="folder" size={14} />

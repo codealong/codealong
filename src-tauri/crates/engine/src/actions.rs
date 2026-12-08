@@ -408,7 +408,8 @@ const REQUESTS: &[Request] = &[
     // A worktree goes only when nothing in it would be lost, checked again on its Mac, so an
     // agent may clean one up too. Can't be undone, so another device needs remote control. A
     // repo's own teardown can take a minute or more (cleanup.rs).
-    Request { name: api::WORKTREE_REMOVE, here: remove_worktree, wait: Some(Duration::from_secs(300)), ..ANY },
+    // Delete throws away what no remote has: the windows' alone (`discard_is_yours`).
+    Request { name: api::WORKTREE_REMOVE, here: remove_worktree, command: discard_is_yours, wait: Some(Duration::from_secs(300)), ..ANY },
     // Signing an account in for you at another device (signinrun.rs). Whoever signs in on the page
     // is who the account is then, so the command, which an agent may type, can't ask for it.
     Request { name: api::ACCOUNT_SIGN_IN, here: sign_in, command: sign_in_is_yours, wait: Some(SIGN_IN_WAIT), ..ANY },
@@ -442,6 +443,16 @@ fn deny_only(params: &Value) -> Result<(), String> {
 /// another device.
 fn resume_is_its_users(_: &Value) -> Result<(), String> {
     Err(format!("That session {}", send::NOT_STARTED_AGAIN))
+}
+
+/// Delete worktree throws away work no remote has, once you've been shown it, so the command,
+/// which an agent may type, never asks for it, here or of another device: it cleans up only
+/// what loses nothing.
+fn discard_is_yours(params: &Value) -> Result<(), String> {
+    match params.get("discard").and_then(Value::as_bool) {
+        Some(true) => Err("Deleting a worktree with work in it is its user's to do, in Codealong's windows (Delete worktree…). The command removes only one with nothing in it to lose.".into()),
+        _ => Ok(()),
+    }
 }
 
 fn place_is_its_users(_: &Value) -> Result<(), String> {
@@ -1303,6 +1314,9 @@ mod tests {
         let spec = json!({ "spec": { "laneId": "/r/app", "account": "claude", "place": "background", "prompt": "Fix it", "todos": ["t-1"] } });
         assert!(command_may_ask(api::START, &spec).unwrap_err().contains("codealong start --device"));
         assert!(command_may_ask(api::START_PICK, &json!({ "account": "auto" })).is_ok());
+        // Clean up, yes; Delete, which throws work away, no.
+        assert!(command_may_ask(api::WORKTREE_REMOVE, &json!({ "dryRun": true })).is_ok());
+        assert!(command_may_ask(api::WORKTREE_REMOVE, &json!({ "discard": true, "seen": "abc" })).unwrap_err().contains("Delete worktree…"));
         let lane = "@a1b2c3d4e5:/r/app";
         assert!(run_as(&engine, &peers, &command, api::START, On::Key(lane), spec).unwrap_err().contains("isn't linked"));
         assert!(elsewhere(find(FORK_TERMINAL).unwrap(), &From::Here).unwrap_err().contains("on the machine it runs on"));

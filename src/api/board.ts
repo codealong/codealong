@@ -137,6 +137,8 @@ export interface Removal {
   steps: string[];
   noted?: boolean;
   lost?: Lost | null;
+  /** A dry run's: when it was last used, its archived sessions and its folder's making counted. */
+  used?: number | null;
 }
 
 /** Removes a worktree when nothing in it would be lost, through the repo's own WorktreeRemove
