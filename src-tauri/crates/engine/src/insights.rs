@@ -172,6 +172,11 @@ pub fn kind_of(signature: &str) -> Option<Kind> {
     Kind::from_tag(signature.split('-').next()?)
 }
 
+/// How sure Jev must be of a reply's landing choice (`LANDING`) before keeping it: a 6-way choice
+/// where the top pick barely edges out `"none"` (e.g. a reply mentioning saving a note or scratch
+/// file) shouldn't put a warning chip like "Not committed" on the session.
+const LANDING_AT: f64 = 0.6;
+
 /// How far a code change can have got, by name, with what each means.
 pub const LANDING: [(&str, &str); 6] = [
     ("landed", "The change is merged, or pushed straight to the main branch."),
@@ -214,10 +219,13 @@ pub fn asking(ending: &str) -> bool {
 
 /// What a turn is asked, by name, in its signature: a change to the questions makes each recent
 /// turn a moment to ask about again, so what the board shows follows the new questions.
-const TURN_QUESTIONS: &str = "endings with waiting and background agents, the likeliest kept; the day it waits for; auto-snooze duration";
+const TURN_QUESTIONS: &str = "endings with waiting and background agents, the likeliest kept; landing at 0.6 and not for bots; the day it waits for; auto-snooze duration";
 /// Earlier `TURN_QUESTIONS` strings that already asked `waits_until`, so `Store::put_off` keeps
 /// the deferred date for turns too old to re-ask after an upgrade.
-const PRIOR_TURN_QUESTIONS: &[&str] = &["endings with waiting, the likeliest kept; the day it waits for; auto-snooze duration"];
+const PRIOR_TURN_QUESTIONS: &[&str] = &[
+    "endings with waiting and background agents, the likeliest kept; the day it waits for; auto-snooze duration",
+    "endings with waiting, the likeliest kept; the day it waits for; auto-snooze duration",
+];
 /// What a background command is asked, in its signature: a change makes live ones asked again.
 const BACKGROUND_QUESTIONS: &str = "background kind, reply ending with background agents, finished, and auto-snooze duration";
 const QUIET_QUESTIONS: &str = "waits for input and auto-snooze duration";
@@ -377,9 +385,10 @@ const RISK: [&str; 4] = [
 /// How far the work got when the first line of the session's last reply says so, as CLAUDE.md's
 /// *Landing work* asks agents to open their last message: its first word `Landed:`, `Pushed:`,
 /// `Committed:` or `Not committed:`, after any Markdown marks. Only once its turn is over: while
-/// it works, the line is the turn before's.
+/// it works, the line is the turn before's. Never for a bot: bots are ongoing keepers, not a
+/// single worktree code change, and a report about another session shouldn't tag the bot itself.
 pub fn landing_said(s: &Session) -> Option<&'static str> {
-    if !turn_ended(s) && s.background.is_none() {
+    if s.bot.is_some() || (!turn_ended(s) && s.background.is_none()) {
         return None;
     }
     let head = s.reply_head.as_deref()?.trim_start_matches(|c: char| !c.is_alphanumeric());
@@ -448,7 +457,7 @@ fn request_in(s: &Session, pr: Option<&Pr>, kind: Kind, model: &str, waiting: Op
                     "instructions": format!("Is the task {asked_for} complete, with nothing left for the agent to do?"),
                 },
             });
-            if landing_said(s).is_none() {
+            if s.bot.is_none() && landing_said(s).is_none() {
                 q["landing"] = json!({
                     "type": "choice",
                     "instructions": "How far did the agent's code change get, going by the end of its last reply?",
@@ -525,7 +534,7 @@ fn read_in(kind: Kind, response: &Value, zone: &dyn Zone) -> SessionInsight {
             let endings = jev::choice(response, "asks_you");
             out.asks_you = (!endings.is_empty()).then(|| endings.iter().filter(|(k, _)| ASKING.contains(&k.as_str())).map(|(_, p)| p).sum());
             out.ending = endings.first().map(|(k, _)| k.clone());
-            out.landing = jev::choice(response, "landing").first().map(|(k, _)| k.clone());
+            out.landing = jev::choice(response, "landing").into_iter().next().filter(|(_, p)| *p >= LANDING_AT).map(|(k, _)| k);
             out.finished = jev::noul(response, "finished");
             // Not among the answers whose least sure one is the read's confidence: its own
             // chance is what it's offered by.
@@ -992,6 +1001,21 @@ mod tests {
         assert_eq!(landing_said(&s), None, "while it works, the line is the turn before's");
     }
 
+    /// Bots are ongoing keepers rather than single worktree changes: neither Jev nor a status line
+    /// assigns them a code-landing state, while the rest of their turn read stays intact.
+    #[test]
+    fn bots_skip_landing_in_requests_and_status_lines() {
+        let mut bot = session(Status::Unread);
+        bot.bot = Some(crate::model::SessionBot { id: "b-1".into(), slug: "security".into(), name: "Security Watch".into(), n: 2, current: true, ..Default::default() });
+        bot.reply_head = Some("Not committed: edits in ../other-repo; tests fail.".into());
+        assert_eq!(landing_said(&bot), None);
+        let req = request(&bot, Kind::Turn, "m", None);
+        assert!(req["questions"].get("landing").is_none());
+        assert!(req["questions"].get("asks_you").is_some());
+        assert!(req["questions"].get("finished").is_some());
+        assert!(req["questions"].get("waits_until").is_some());
+    }
+
     /// The whole call goes in when the harness shows it, with its name, so the arguments count,
     /// not just the line the excerpt has.
     #[test]
@@ -1025,6 +1049,14 @@ mod tests {
         assert_eq!((waiting.asks_you, waiting.ending.as_deref()), (Some(0.01), Some("waiting")), "waiting on what it started isn't asking");
         let none = read(Kind::Turn, &json!({ "answers": {} }));
         assert_eq!((none.asks_you, none.ending), (None, None), "no answer, no read");
+        let unsure_landing = read(Kind::Turn, &json!({ "answers": {
+            "landing": { "type": "choice", "probabilities": { "uncommitted": 0.45, "none": 0.4, "committed": 0.15 }, "confidence": 0.18 },
+        }}));
+        assert_eq!(unsure_landing.landing, None, "a low-probability landing guess is dropped");
+        let at_floor = read(Kind::Turn, &json!({ "answers": {
+            "landing": { "type": "choice", "probabilities": { "uncommitted": 0.6, "none": 0.4 }, "confidence": 0.5 },
+        }}));
+        assert_eq!(at_floor.landing.as_deref(), Some("uncommitted"), "kept once at the threshold");
         let bg = read(Kind::Background, &json!({ "answers": { "background": { "probabilities": { "polling": 0.8, "job": 0.15, "stalled": 0.05 } } } }));
         assert_eq!((bg.background.as_deref(), bg.background_p, bg.confidence), (Some("polling"), Some(0.8), None));
         let bg_done = read(
@@ -1183,13 +1215,15 @@ mod tests {
         assert_eq!(store.put_off(&s, later), None);
         // An archived session, or a helper, has no turn of yours to keep a read of.
         assert_eq!(store.put_off(&Session { archived: true, ..session(Status::Unread) }, later), None);
-        // A deferred date saved under an earlier `TURN_QUESTIONS` string survives an upgrade
+        // A deferred date saved under any earlier `TURN_QUESTIONS` string survives an upgrade
         // once the turn is past `RECENT_MS`, while a new reply still drops it.
-        let prev_sig = moment_with(&s, NOW, false, PRIOR_TURN_QUESTIONS[0]).unwrap().1;
-        assert_ne!(prev_sig, ask(&s, NOW).unwrap().1);
-        store.answered(s.key.clone(), prev_sig, SessionInsight { landing: Some("pushed".into()), waits_until: Some(monday), ..Default::default() }, NOW);
-        assert_eq!(store.put_off(&s, later), Some(monday));
-        assert_eq!(store.put_off(&next, later), None);
+        for prior in PRIOR_TURN_QUESTIONS {
+            let prev_sig = moment_with(&s, NOW, false, prior).unwrap().1;
+            assert_ne!(prev_sig, ask(&s, NOW).unwrap().1);
+            store.answered(s.key.clone(), prev_sig, SessionInsight { landing: Some("pushed".into()), waits_until: Some(monday), ..Default::default() }, NOW);
+            assert_eq!(store.put_off(&s, later), Some(monday));
+            assert_eq!(store.put_off(&next, later), None);
+        }
     }
 
     #[test]

@@ -823,7 +823,13 @@ pub fn aside_holds(s: &Session, at: i64, sides: &[crate::side::Glance]) -> bool 
 ///   (the turn is over; the engine makes that *Your turn* when you haven't seen it;
 ///   `waits_beside`), and is stuck when it looks stuck.
 pub fn apply_insight(s: &mut Session, i: &SessionInsight) {
-    s.insight = Some(i.clone());
+    let mut insight = i.clone();
+    // Bots are long-lived keepers, not single worktree changes, so code landing never applies.
+    if s.bot.is_some() {
+        insight.landing = None;
+    }
+    s.insight = Some(insight.clone());
+    let i = &insight;
     if s.status == Status::Unread && i.asks_you.unwrap_or(0.0) >= ASKS_YOU {
         needs_your_answer(s);
     }
@@ -1106,6 +1112,27 @@ mod tests {
         let mut prompt = claude_session(&a, Some(&reg("waiting", NOW - 10)), Some(&tr()), NOW - 100, NOW, &Quiet::default()).unwrap();
         apply_insight(&mut prompt, &insight(|i| i.asks_you = Some(0.9)));
         assert_eq!((prompt.status, prompt.asks), (Status::Needs, false));
+    }
+
+    #[test]
+    fn a_bots_insight_never_carries_code_landing() {
+        let mut bot = crate::fixtures::session("claude:claude:bot");
+        bot.status = Status::Idle;
+        bot.bot = Some(crate::model::SessionBot { id: "b-1".into(), slug: "security".into(), name: "Security Watch".into(), n: 2, current: true, ..Default::default() });
+        apply_insight(&mut bot, &insight(|i| {
+            i.landing = Some("uncommitted".into());
+            i.ending = Some("report".into());
+            i.finished = Some(0.3);
+        }));
+        let got = bot.insight.as_ref().unwrap();
+        assert_eq!(got.landing, None);
+        assert_eq!(got.ending.as_deref(), Some("report"));
+        assert_eq!(got.finished, Some(0.3));
+
+        let mut regular = crate::fixtures::session("claude:claude:regular");
+        regular.status = Status::Idle;
+        apply_insight(&mut regular, &insight(|i| i.landing = Some("uncommitted".into())));
+        assert_eq!(regular.insight.as_ref().and_then(|i| i.landing.as_deref()), Some("uncommitted"));
     }
 
     #[test]
