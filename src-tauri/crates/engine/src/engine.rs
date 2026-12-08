@@ -1580,8 +1580,17 @@ impl Engine {
         // A PR a session just made in a repo whose PRs aren't read is asked about now, not at the
         // next poll, so it shows with its session at once.
         let links = self.pr_links();
-        // And the PRs of yours another machine owns, which this one may review for it.
-        let worked = self.published.read().map(|p| board::read_by_number(&links, &p.board.lanes, &self.machines)).unwrap_or_default();
+        // And the PRs of yours another machine owns, which this one may review for it. The
+        // sessions marked done this week are in the archive, and their PRs' news brings one back.
+        let since = crate::util::week_start(crate::util::now_ms());
+        let worked = self
+            .published
+            .read()
+            .map(|p| {
+                let done: HashSet<&str> = p.archived.iter().filter(|(_, s)| board::recently_done(s, since)).map(|(_, s)| s.key.as_str()).collect();
+                board::read_by_number(&links, &p.board.lanes, &done, &self.machines)
+            })
+            .unwrap_or_default();
         if self.github.set_marked(worked) {
             self.github.poll(&self.seeds, false, Now::real());
         }

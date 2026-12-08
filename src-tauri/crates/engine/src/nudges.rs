@@ -162,8 +162,10 @@ pub enum Stopped {
 /// on there and two agents on one branch get in each other's way; and never with the setting off,
 /// for one you archived or marked done before this week (one done since, at `now`, is Recently
 /// done: board/prs.rs `recently_done`, `done_primaries`), or one that goes on only with someone at
-/// this Mac (a Claude app session). `reaches` is asked only where nothing else rules it out. The
-/// board is the one composed, with its archived sessions still in it (engine/publish.rs).
+/// this Mac (a Claude app session). `reaches` is asked only where nothing else rules it out, of
+/// the session as it will be when it's resumed: one done this week out of the archive (`bring_back`),
+/// where send.rs `waking` reaches none. The board is the one composed, with its archived sessions
+/// still in it (engine/publish.rs).
 pub fn stopped_primaries(board: &Board, elsewhere: &BTreeSet<String>, on: bool, now: i64, reaches: impl Fn(&Session) -> bool) -> BTreeMap<String, Stopped> {
     let runs = |k: &str| board.session(k).is_some_and(|(_, s)| s.live && !s.archived && s.helper.is_none());
     let since = crate::util::week_start(now);
@@ -174,7 +176,7 @@ pub fn stopped_primaries(board: &Board, elsewhere: &BTreeSet<String>, on: bool, 
             Stopped::Never
         } else if elsewhere.contains(&crate::prlinks::pr_key(&pr.key)) || pr.sessions.iter().any(|o| o.key != key && runs(&o.key)) {
             Stopped::Beside
-        } else if reaches(s) {
+        } else if reaches(&Session { archived: false, ..s.clone() }) {
             Stopped::Resumes
         } else {
             Stopped::Never
@@ -1387,10 +1389,10 @@ mod tests {
     }
 
     /// `board` as the engine makes it with `[sessions] resume_for_pr_news` on, every session that
-    /// isn't running one Codealong can reach.
+    /// isn't running one Codealong can reach once it's out of the archive.
     fn resuming(prs: Vec<PrItem>, sessions: Vec<Session>) -> Board {
         let mut b = board(prs, sessions);
-        b.pr_stopped = stopped_primaries(&b, &BTreeSet::new(), true, NOW, |_| true);
+        b.pr_stopped = stopped_primaries(&b, &BTreeSet::new(), true, NOW, |s| !s.archived);
         b
     }
 
@@ -1450,7 +1452,8 @@ mod tests {
     #[test]
     fn a_stopped_primary_is_resumed_unless_another_of_its_prs_sessions_runs() {
         use crate::model::Helper;
-        let of = |b: &Board, on: bool, reaches: bool| stopped_primaries(b, &BTreeSet::new(), on, NOW, |_| reaches).get("o/r#1").copied();
+        // Nothing reaches an archived session, as send.rs `waking` has it.
+        let of = |b: &Board, on: bool, reaches: bool| stopped_primaries(b, &BTreeSet::new(), on, NOW, |s| reaches && !s.archived).get("o/r#1").copied();
         let with = |sessions: Vec<Session>| board(vec![pr("o/r#1", PrState::Open, &[A, B])], sessions);
         assert_eq!(of(&with(vec![stopped(A), stopped(B)]), true, true), Some(Stopped::Resumes));
         assert_eq!(of(&with(vec![stopped(A), live(B)]), true, true), Some(Stopped::Beside), "the work may have gone on in B");
@@ -1966,6 +1969,19 @@ mod tests {
         send_all_with(&Handle::over(at(UPDATED + 10)), &nudger, jobs, |_| Ok(read.clone()), |_| false, |_, _| (Vec::new(), HashSet::new()), |_, text| Some(text), skip, |_, _, _| Ok(()), || NOW).unwrap();
         let went = sent_through(&nudger, at(UPDATED + 20), &read, NOW + 60_000);
         assert!(went.len() == 1 && went[0].contains("- ken commented: “The finding is fixed.”\n"), "{went:?}");
+
+        // What triage lets be (`triage::triage_nudge`) isn't delivered at all, so a primary marked
+        // done this week stays in the archive: `deliver` is what takes it out (`bring_back`).
+        let nudger = Mutex::new(Nudger::default());
+        sent_through(&nudger, at(UPDATED), &read, NOW);
+        let jobs = nudger.lock().unwrap().due(&at(UPDATED + 10), NOW);
+        let delivered = std::cell::Cell::new(0);
+        let deliver = |_: &Job, _: &str| {
+            delivered.set(delivered.get() + 1);
+            Ok(Delivered::Sent(None))
+        };
+        send_all_with(&Handle::over(at(UPDATED + 10)), &nudger, jobs, |_| Ok(read.clone()), |_| false, |_, _| (Vec::new(), HashSet::new()), |_, _| None, deliver, |_, _, _| Ok(()), || NOW).unwrap();
+        assert_eq!(delivered.get(), 0);
     }
 
     /// An approval on a PR that has merged is no news: the session merged it itself on

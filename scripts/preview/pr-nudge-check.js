@@ -7,7 +7,8 @@
 // with its key) and the card says so at once; a board that says the same keeps it on, and one that
 // says it's on by the setting says that; with its primary session stopped, it says what the board
 // says becomes of the news (`prStopped`): resumed for what asks for work, not beside another of the
-// PR's sessions that runs, or nothing. A box under the words watches it (set_pr_watch), and the
+// PR's sessions that runs, or nothing; one marked done this week, taken out of the archive for it,
+// with nothing to watch it by. A box under the words watches it (set_pr_watch), and the
 // words say everything while it does, whatever nudges are kept to. A second click turns
 // the nudge off, a watch the board hasn't said yet with it. A merged PR's card
 // has no switch. Then the setting, off by default, saves `[pull_requests]` as config.toml has it;
@@ -156,6 +157,14 @@
       stopped('never');
       await wait(200);
       check('when it can’t be, nobody is told until it runs', /isn’t running here, so nobody is told until it is\.$/.test(says()), says());
+      // A primary you marked done this week, which the board doesn't list: it's taken out of the
+      // archive for what asks for work, and there's no box to watch it with, since a watch is the
+      // pick of a session the board lists (board/prs.rs `done_primaries`).
+      push({ primary: picked.key + '-done', primaryBy: 'pushed' });
+      stopped('resumes');
+      await wait(200);
+      check('a primary marked done this week is taken out of the archive, with no box to watch it', /Its primary session, which you marked done this week, is taken out of the archive and resumed out of sight to be told when someone else asks for changes or comments/.test(says()) && !card().querySelector('.ca-prhover-watch'), says());
+      push({ primary: picked.key, primaryBy: 'picked' });
       var flag = function (value) {
         board.lanes.forEach(function (l) { l.sessions.forEach(function (s) { if (s.key === picked.key) s.flagged = value; }); });
       };

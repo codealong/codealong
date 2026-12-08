@@ -1727,8 +1727,8 @@ telling what the settings say; turning the nudge off stops both. A watch is for 
 which starting it picks as the PR's primary: a primary session that has stopped is resumed to be
 told all of it, an approval, a merge and a close too, which nudges telling everything don't do.
 Archiving that session ends the watch, since the session that takes the PR over next never asked
-to watch it, and unarchived it's watching again. Moved to another account, its copy goes on
-watching.
+to watch it, and unarchived it's watching again; so the card has no box while its primary session
+is one you marked done this week. Moved to another account, its copy goes on watching.
 
 A primary session on this Mac that has stopped (its terminal closed, or Claude Code's background
 service ended it after an hour idle) is resumed out of sight to be told, as a session is resumed
