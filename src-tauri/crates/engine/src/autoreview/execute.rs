@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn draft(pr: &PrItem, head: &str, summary: &str, comments: Vec<LineComment>, agent: &str, round: i64, by_hand: bool) -> Went {
+pub(super) fn draft(pr: &PrItem, head: &str, summary: &str, comments: Vec<LineComment>, agent: &str, round: i64, by_hand: bool, reply: Option<i64>) -> Went {
     // A review of a commit the PR has moved on from numbers its lines by that commit, which the
     // PR's diff no longer shows: its comments go into its text, under links to their lines there.
     // A draft begun for it is begun at the commit the PR is at, which a rewritten branch still
@@ -19,12 +19,13 @@ pub(super) fn draft(pr: &PrItem, head: &str, summary: &str, comments: Vec<LineCo
         Ok(p) => p,
         Err(e) => return Went::PostFailed(format!("{e:#}")),
     };
-    match pending.as_ref().and_then(|p| in_draft(&p.body, &pr.key, head, round, by_hand)) {
+    match pending.as_ref().and_then(|p| in_draft(&p.body, &pr.key, head, round, by_hand, reply)) {
         Some(Drafted::This) => return Went::Drafted(draft_link(pr)),
         Some(Drafted::Another) => return Went::Failed(ELSEWHERE.into()),
         None => {}
     }
-    let plan = draft_plan(summary, comments, &lines, pending.as_ref(), pr, head, agent, round);
+    let mut plan = draft_plan(summary, comments, &lines, pending.as_ref(), pr, head, agent, round);
+    if reply.is_some() { plan.body += &format!("\n{}", discussion_mark(&pr.key, head, reply)); }
     let done = match &plan.add_to {
         None => crate::github::draft_review(&id, moved.unwrap_or(head), &plan.body, &plan.threads),
         Some(review) => crate::github::add_to_draft(review, &plan.body, &plan.threads),
@@ -235,6 +236,7 @@ pub(super) fn ask(engine: &Handle, board: &Board, cfg: &Config, pr: &PrItem, hea
 /// already. Automatic rounds whose normalized diff matches `prev_diff_hash` skip without starting
 /// a reviewer (pure rebase onto a newer base commit).
 pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&str>, prev_diff_hash: Option<&str>, seat: &Seat, by_hand: bool) -> Went {
+    let reply = author_reply(pr);
     let board = engine.board();
     let cfg = match crate::config::current() {
         Ok(c) => c,
@@ -255,18 +257,18 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
             return if crate::github::unreachable(&why) { Went::Unreachable(why) } else { Went::NotStarted(why) };
         }
     };
-    if let Some(link) = posted_already(pr, head, &detail, by_hand) {
+    if let Some(link) = posted_already(pr, head, &detail, by_hand, reply) {
         return match reviews.post {
             ReviewPost::Draft => Went::Drafted(draft_link(pr)),
             _ => Went::Posted(link),
         };
     }
-    let changes = since.and_then(|s| crate::github::changes_since(&pr.repo_slug, s, head).ok().flatten());
+    let changes = since.filter(|s| *s != head).and_then(|s| crate::github::changes_since(&pr.repo_slug, s, head).ok().flatten());
     let whole_diff = !md.contains("GitHub wouldn't give the whole diff");
     let diff_hash = whole_diff.then(|| diff_fingerprint(&diff)).flatten();
     // Only skip on an unchanged diff fingerprint when the branch was rewritten (rebased /
     // force-pushed, so `changes_since` returned None), never on a direct follow-up commit.
-    if !by_hand && since.is_some() && changes.is_none() && diff_hash.is_some() && prev_diff_hash == diff_hash.as_deref() {
+    if !by_hand && since.is_some_and(|s| s != head) && changes.is_none() && diff_hash.is_some() && prev_diff_hash == diff_hash.as_deref() {
         return Went::UnchangedDiff(diff_hash.unwrap());
     }
     let files = match keep_files(pr, head, &md, &diff, changes.as_deref()) {
@@ -285,8 +287,8 @@ pub(super) fn review(engine: &Handle, pr: &PrItem, head: &str, since: Option<&st
 /// A review of commit `head` already among the PR's comments, by its link: posted from another Mac
 /// of yours, or before a restart (`marker`), so a round of it asks no reviewer (`review`). Only for
 /// an automatic round of a PR that waits on your review.
-pub(super) fn posted_already(pr: &PrItem, head: &str, detail: &crate::github::PrDetail, by_hand: bool) -> Option<String> {
-    let mark = marker(&pr.key, head);
+pub(super) fn posted_already(pr: &PrItem, head: &str, detail: &crate::github::PrDetail, by_hand: bool, reply: Option<i64>) -> Option<String> {
+    let mark = discussion_mark(&pr.key, head, reply);
     detail.comments.iter().find(|c| !by_hand && !pr.mine && c.mine && c.body.contains(&mark)).map(|c| c.url.clone().unwrap_or_else(|| pr.url.clone()))
 }
 
@@ -434,7 +436,7 @@ pub(super) fn overtaken(head: &str, now: &str, next: bool) -> String {
 /// (`overtaken`): its author hears what was found without waiting for the next round, which then
 /// reads only the commits since, and a branch pushed to more often than a review takes still gets
 /// reviews. It's never submitted as yours (`submit_due`).
-pub(super) fn post(engine: &Handle, pr: &PrItem, head: &str, review: &str, agent: &str, round: i64, by_hand: bool) -> Went {
+pub(super) fn post(engine: &Handle, pr: &PrItem, head: &str, review: &str, agent: &str, round: i64, by_hand: bool, reply: Option<i64>) -> Went {
     let board = engine.board();
     let cfg = match crate::config::current() {
         Ok(c) => c,
@@ -463,21 +465,23 @@ pub(super) fn post(engine: &Handle, pr: &PrItem, head: &str, review: &str, agent
     };
     match reviews.post {
         ReviewPost::None => Went::Kept(None),
-        ReviewPost::Draft => draft(pr, head, &summary, comments, agent, round, by_hand),
+        ReviewPost::Draft => draft(pr, head, &summary, comments, agent, round, by_hand, reply),
         // Another machine of yours may have posted its review of the commit while this one wrote
         // its own (`reviewer_of`): only one goes on the PR, and only that one is submitted for you.
         ReviewPost::Comment if !by_hand => match crate::github::detail(&pr.repo_slug, pr.number) {
-            Ok(d) if d.comments.iter().any(|c| c.mine && c.body.contains(&marker(&pr.key, head))) => Went::Failed(ELSEWHERE.into()),
-            Ok(_) => post_comment(engine, pr, head, &summary, &comments, agent),
+            Ok(d) if posted_already(pr, head, &d, false, reply).is_some() => Went::Failed(ELSEWHERE.into()),
+            Ok(_) => post_comment(engine, pr, head, &summary, &comments, agent, reply),
             Err(e) => Went::PostFailed(format!("couldn't look for a review of it already there: {e:#}")),
         },
-        ReviewPost::Comment => post_comment(engine, pr, head, &summary, &comments, agent),
+        ReviewPost::Comment => post_comment(engine, pr, head, &summary, &comments, agent, reply),
     }
 }
 
 /// Posts a review as a comment on the PR.
-pub(super) fn post_comment(engine: &Handle, pr: &PrItem, head: &str, summary: &str, comments: &[LineComment], agent: &str) -> Went {
-    match crate::github::comment(&pr.repo_slug, pr.number, &comment_body(summary, comments, pr, head, agent)) {
+pub(super) fn post_comment(engine: &Handle, pr: &PrItem, head: &str, summary: &str, comments: &[LineComment], agent: &str, reply: Option<i64>) -> Went {
+    let mut body = comment_body(summary, comments, pr, head, agent);
+    if reply.is_some() { body += &format!("\n{}", discussion_mark(&pr.key, head, reply)); }
+    match crate::github::comment(&pr.repo_slug, pr.number, &body) {
         Ok(link) => {
             engine.pr_changed();
             Went::Posted(link)
@@ -549,7 +553,7 @@ pub fn plan(board: &Board, cfg: &Config, key: &str) -> anyhow::Result<Plan> {
     let reviews = board.repo_settings.reviews(&cfg.reviews, pr);
     let store: Store = crate::store::read(&path(), WHAT)?.unwrap_or_default();
     let t = store.prs.get(&pr_key(key));
-    let since = since_done(t, &head);
+    let since = t.and_then(|t| t.reply_due(pr)).map(|_| head.clone()).or_else(|| since_done(t, &head));
     let now = now_ms();
     // Paused for a flagged session before the kept reviewer is passed over for an error or its
     // limit, as `due` has it.
@@ -563,11 +567,11 @@ pub fn plan(board: &Board, cfg: &Config, key: &str) -> anyhow::Result<Plan> {
     let stands = pr.auto_review.clone();
     let runs_here = board.machines.runs_locally();
     let (wanted, on) = if pr.mine { (runs_here && (wants_own(&reviews, &board.lanes, pr) || own::reviews_here(pr, &board.lanes, &board.machines, now)), reviews.own.auto) } else { (runs_here && wants(&reviews, pr), reviews.auto) };
-    if let Some(link) = posted_already(pr, &head, &detail, false) {
+    if let Some(link) = posted_already(pr, &head, &detail, false, author_reply(pr)) {
         let start = PlannedStart { who: seat.who, spec: None, start: None, problem: Some("A review of this commit is among the PR's comments already, so the round takes that and asks no reviewer.".into()) };
         return Ok(Plan { wanted, on, stands, since, posted: Some(link), goes_on: None, start });
     }
-    let changes = since.as_deref().and_then(|s| crate::github::changes_since(&pr.repo_slug, s, &head).ok().flatten());
+    let changes = since.as_deref().filter(|s| *s != head).and_then(|s| crate::github::changes_since(&pr.repo_slug, s, &head).ok().flatten());
     let files = keep_files(pr, &head, &md, &diff, changes.as_deref()).map_err(anyhow::Error::msg)?;
     let login = board.github_login.clone().unwrap_or_else(|| "you".into());
     let goes_on = kept_session(board, cfg, &seat, now).and_then(|k| board.session(k)).map(|(_, s)| {
@@ -696,12 +700,14 @@ pub(super) fn codealongs_only(whole: &str) -> bool {
 /// the PR still waits on your review at that commit, and not when your draft holds words of yours.
 /// The draft found is the one submitted, so what's checked is what goes.
 pub(super) fn submit(engine: &Handle, pr: &PrItem, head: &str, verdict: Verdict, text: Option<&str>) -> Went {
+    let reply = author_reply(pr).unwrap_or(0);
     let board = engine.board();
     let cfg = match crate::config::current() {
         Ok(c) => c,
         Err(e) => return Went::PostFailed(format!("{e:#}")),
     };
     let Some(pr) = board.prs.iter().find(|p| p.key == pr.key) else { return Went::Later };
+    if author_reply(pr).is_some_and(|at| at > reply) { return Went::Later; }
     // Nor once another machine of yours has its review: only the one whose review shows submits.
     if !wants(&board.repo_settings.reviews(&cfg.reviews, pr), pr) || pr.head_oid.as_deref() != Some(head) || pr.auto_review.as_ref().is_some_and(|a| a.machine.is_some()) {
         return Went::Later;
@@ -883,7 +889,7 @@ pub fn review_now(engine: &Handle, reviewer: &Mutex<Reviewer>, key: &str, accoun
             Some(a) => named_seat(a, "", "", t),
             None => past_error(seat_for(&reviews, t, &board.lanes, pr), t, &board),
         };
-        let since = since_done(t, &head);
+        let since = t.and_then(|t| t.reply_due(pr)).map(|_| head.clone()).or_else(|| since_done(t, &head));
         let job = Job::Review { pr: pr.clone(), head, since, prev_diff_hash: None, seat, by_hand: true };
         r.busy.insert(k.clone());
         job
@@ -1015,7 +1021,7 @@ pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
         Job::Read { session, at, .. } => read(engine, session, *at),
         Job::CarryOn { pr, session, model, effort, .. } => carry_on(engine, pr, session, model.as_deref(), effort.as_deref()),
         Job::Verify { pr, head, review, is_rereview, .. } => Went::Verified(verify::run_verify(engine, pr, head, review, *is_rereview)),
-        Job::Post { pr, head, review, agent, round, by_hand } => post(engine, pr, head, review, agent, *round, *by_hand),
+        Job::Post { pr, head, review, agent, round, by_hand, reply } => post(engine, pr, head, review, agent, *round, *by_hand, *reply),
         Job::Send { .. } => send(engine, &job, false),
         Job::SendHeld { pr, head, session, handbacks } => send_held(engine, pr, head, session, *handbacks),
         Job::Submit { pr, head, verdict, text, .. } => submit(engine, pr, head, *verdict, text.as_deref()),

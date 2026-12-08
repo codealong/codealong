@@ -1155,6 +1155,7 @@ mod tests {
                     from: None,
                     diff_hash: None,
                     held: None,
+                    reply_at: None,
                 }],
                 origin: None,
             },
