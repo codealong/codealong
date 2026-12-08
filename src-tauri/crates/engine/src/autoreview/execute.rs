@@ -479,8 +479,7 @@ pub(super) fn post(engine: &Handle, pr: &PrItem, head: &str, review: &str, agent
 
 /// Posts a review as a comment on the PR.
 pub(super) fn post_comment(engine: &Handle, pr: &PrItem, head: &str, summary: &str, comments: &[LineComment], agent: &str, reply: Option<i64>) -> Went {
-    let mut body = comment_body(summary, comments, pr, head, agent);
-    if reply.is_some() { body += &format!("\n{}", discussion_mark(&pr.key, head, reply)); }
+    let body = comment_body(summary, comments, pr, head, agent, reply);
     match crate::github::comment(&pr.repo_slug, pr.number, &body) {
         Ok(link) => {
             engine.pr_changed();

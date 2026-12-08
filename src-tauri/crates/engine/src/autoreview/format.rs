@@ -289,9 +289,11 @@ pub(super) fn signed_with(text: &str, head: &str, agent: &str, how: &str, mark: 
 }
 
 /// The comment posted for a review: its text, then its comments on particular lines, each under a
-/// link to its line.
-pub fn comment_body(summary: &str, comments: &[LineComment], pr: &PrItem, head: &str, agent: &str) -> String {
-    review_text(summary, comments, pr, head, agent, "posted")
+/// link to its line, then the discussion mark when it answers an author's reply.
+pub fn comment_body(summary: &str, comments: &[LineComment], pr: &PrItem, head: &str, agent: &str, reply: Option<i64>) -> String {
+    let mut body = review_text(summary, comments, pr, head, agent, "posted");
+    if reply.is_some() { body += &format!("\n{}", discussion_mark(&pr.key, head, reply)); }
+    body
 }
 
 /// A review's text with its comments on particular lines written in, signed as `how` it went.
