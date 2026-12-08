@@ -459,6 +459,13 @@ pub struct Session {
     /// 2026-12-04, which list it as Your turn meanwhile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<i64>,
+    /// Active reporting helpers this session waits on (`board::apply_waiting_helpers`,
+    /// `codealong start --helper --report`): its own turn may have ended, so its status stays its
+    /// own while the windows list and draw it as waiting on them and keep it from reading as
+    /// finished. None when no reporting helpers are active, and from Macs before 2026-12-08.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub waiting_helpers: Option<WaitingHelpers>,
     /// Replies another session suggested you send it (`codealong session suggest`), shown above
     /// its box to send with a click, while they still answer where it stands
     /// (`board::suggestions_hold`). None from Macs before 2026-10-09.
@@ -756,6 +763,19 @@ pub struct Helper {
     pub yours: bool,
 }
 
+/// Active reporting helpers a session waits on (`board::apply_waiting_helpers`,
+/// `codealong start --helper --report`): how many are working (or starting), how many wait on you,
+/// and when the earliest began. Kept apart from `Session::status` so mid-turn rules (`Voice::due`,
+/// message queueing, stop/steer) still go by the session's own turn.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct WaitingHelpers {
+    pub working: u32,
+    pub waiting: u32,
+    pub since: i64,
+}
+
 /// A session's id as lists show it: its first seven characters.
 pub fn short_id(id: &str) -> String {
     id.chars().take(7).collect()
@@ -792,6 +812,13 @@ impl Session {
     /// says the same for the windows.
     pub fn waits_in_background(&self) -> bool {
         self.status == Status::Working && self.left_running()
+    }
+
+    /// Idle or stopped only in that its own turn ended while reporting helpers it started are
+    /// still active (`waiting_helpers`): listed with working and drawn waiting, unless snoozed.
+    /// `src/lanes.ts` `waitingOnHelpers` says the same for the windows.
+    pub fn waiting_on_helpers(&self) -> bool {
+        self.waiting_helpers.is_some() && matches!(self.status, Status::Idle | Status::Stopped) && self.snoozed_until.is_none()
     }
 
     /// Kept out of what waits on you for now, whatever its status: snoozed until a time, set
@@ -983,6 +1010,7 @@ impl Session {
             side_answer: None,
             aside: None,
             reading: None,
+            waiting_helpers: None,
             suggestions: None,
             labels: Vec::new(),
             pin: None,

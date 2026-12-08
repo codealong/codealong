@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
-import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, branchLabel, bySession, byStatusTime, waitsFinished, raisedBy, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, liveOrLatest, narrowed, relaned, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
+import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, branchLabel, bySession, byStatusTime, waitsFinished, raisedBy, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, listedStatus, liveOrLatest, narrowed, relaned, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitingHelpersWords, waitingOnHelpers, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
 import * as fx from './testing/fixtures';
 import type { Lane, Pr, PrItem, Session, SideGlance } from './types';
 
@@ -685,5 +685,39 @@ describe('workingSince', () => {
   });
   it('says nothing when its status does not say when it began', () => {
     expect(workingSince({ ...session('a', 'working', 5_000, 4_000), statusSince: null })).toBeNull();
+  });
+});
+
+describe('waitingOnHelpers', () => {
+  it('treats idle and stopped unsnoozed parents with active reporting helpers as working/waiting', () => {
+    const base = { ...session('boss', 'idle', 5_000, 1_000), excerpt: 'Sent tasks.', waitingHelpers: { working: 2, waiting: 0, since: 3_000 } };
+    expect(waitingOnHelpers(base)).toBe(true);
+    expect(listedStatus(base)).toBe('working');
+    expect(workingSince(base)).toBe(3_000);
+    expect(sessionHeadline(base)[1]).toBe('Waiting on 2 helpers');
+
+    const stopped = { ...base, status: 'stopped' as const };
+    expect(waitingOnHelpers(stopped)).toBe(true);
+    expect(listedStatus(stopped)).toBe('working');
+
+    // Unread, working, or snoozed keep their own status and headline.
+    const unread = { ...base, status: 'unread' as const };
+    expect(waitingOnHelpers(unread)).toBe(false);
+    expect(listedStatus(unread)).toBe('unread');
+    expect(sessionHeadline(unread)[1]).toBe('Sent tasks.');
+
+    const snoozed = { ...base, snoozedUntil: 99_000 };
+    expect(waitingOnHelpers(snoozed)).toBe(false);
+    expect(listedStatus(snoozed)).toBe('idle');
+    expect(sessionHeadline(snoozed)[1]).toBe('Sent tasks.');
+  });
+
+  it('formats helper counts cleanly when some or all helpers need the user', () => {
+    expect(waitingHelpersWords({ working: 1, waiting: 0 })).toBe('Waiting on 1 helper');
+    expect(waitingHelpersWords({ working: 3, waiting: 0 })).toBe('Waiting on 3 helpers');
+    expect(waitingHelpersWords({ working: 2, waiting: 1 })).toBe('Waiting on 3 helpers · 1 needs you');
+    expect(waitingHelpersWords({ working: 1, waiting: 2 })).toBe('Waiting on 3 helpers · 2 need you');
+    expect(waitingHelpersWords({ working: 0, waiting: 1 })).toBe('Waiting on 1 helper · needs you');
+    expect(waitingHelpersWords({ working: 0, waiting: 2 })).toBe('Waiting on 2 helpers · 2 need you');
   });
 });

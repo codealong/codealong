@@ -11,7 +11,7 @@
 import { shortOf } from './devices';
 import { agoPhrase, middleTruncate } from './format';
 import { heldForAgent } from './prStatus';
-import { branchLabel, byStatusTime, readingReply, sessionHomes, setAside, snoozedApart, unattended, waitsFinished } from './lanes';
+import { branchLabel, byStatusTime, readingReply, sessionHomes, setAside, snoozedApart, unattended, waitingOnHelpers, waitsFinished } from './lanes';
 import { inOrder, inQueueOrder, queueKinds, statusWaits, todoRowKey, type Reads } from './queue';
 import { itemSection, sectionOf, todoItem, type TodoItem, type TodoSectionId } from './todos';
 import { prFlag } from './prStatus';
@@ -67,8 +67,8 @@ export const GROUP_WORD: Record<RowGroup, string> = { suggested: 'Suggested', sk
 function groupOf(s: Session): 'needs' | 'unread' | 'working' | null {
   if (unattended(s) || snoozedApart(s)) return null;
   // Set aside, its side conversation is at work for it: it's back once that's done. Waiting for
-  // Jev's read of its reply, it's there for the moment that takes.
-  if (setAside(s) || readingReply(s)) return 'working';
+  // Jev's read of its reply, or on active reporting helpers, it's with working meanwhile.
+  if (setAside(s) || readingReply(s) || waitingOnHelpers(s)) return 'working';
   if (s.status === 'needs' || s.status === 'error') return 'needs';
   if (s.status === 'unread' || s.status === 'working') return s.status;
   return null;

@@ -59,6 +59,21 @@ pub fn checks_summary(c: &Checks) -> String {
     parts.join(" · ")
 }
 
+/// How a session's detail describes the active reporting helpers it waits on
+/// (`Session::waiting_helpers`), mirrored by `src/lanes.ts` `waitingHelpersWords`.
+pub fn waiting_helpers_words(w: &WaitingHelpers) -> String {
+    let total = w.working + w.waiting;
+    let base = if total == 1 { "Waiting on 1 helper".to_string() } else { format!("Waiting on {total} helpers") };
+    if w.waiting == 0 {
+        base
+    } else if total == 1 {
+        format!("{base} · needs you")
+    } else {
+        let verb = if w.waiting == 1 { "needs" } else { "need" };
+        format!("{base} · {} {verb} you", w.waiting)
+    }
+}
+
 /// A session's own sentence. See *The model*, Headlines.
 pub fn session_headline(s: &Session) -> (String, Option<String>) {
     let acct = code(&s.account);
@@ -101,8 +116,16 @@ pub fn session_headline(s: &Session) -> (String, Option<String>) {
         Status::Unread => (format!("{acct} · {}", s.title), s.excerpt.clone()),
         // What it last said, as a finished turn's row says (an orchestrator's, what its last run
         // came to: Nothing new, `quiet_orchestrator`): when it was is the row's own time, and
-        // "last turn 20m ago" beside "20m" only said it twice.
-        Status::Idle | Status::Stopped => (format!("{acct} · {}", s.title), s.excerpt.clone()),
+        // "last turn 20m ago" beside "20m" only said it twice. While reporting helpers are active
+        // (and it isn't snoozed), say what it waits on instead of stale text.
+        Status::Idle | Status::Stopped => {
+            let detail = if s.waiting_on_helpers() {
+                s.waiting_helpers.as_ref().map(waiting_helpers_words)
+            } else {
+                s.excerpt.clone()
+            };
+            (format!("{acct} · {}", s.title), detail)
+        }
     }
 }
 
@@ -675,5 +698,25 @@ mod tests {
         };
         assert!(detail("aside:Work").ends_with(" · Aside's Work profile"));
         assert!(detail("Work").ends_with(" · Chrome's Work profile"));
+    }
+
+    #[test]
+    fn idle_session_waiting_on_helpers_uses_helper_counts_as_detail() {
+        let mut s = Session { status: Status::Idle, title: "Release bot".into(), excerpt: Some("Sent tasks.".into()), ..crate::fixtures::session("bot") };
+        s.waiting_helpers = Some(WaitingHelpers { working: 1, waiting: 0, since: 100 });
+        assert_eq!(session_headline(&s).1.as_deref(), Some("Waiting on 1 helper"));
+
+        s.waiting_helpers = Some(WaitingHelpers { working: 2, waiting: 1, since: 100 });
+        assert_eq!(session_headline(&s).1.as_deref(), Some("Waiting on 3 helpers · 1 needs you"));
+
+        s.waiting_helpers = Some(WaitingHelpers { working: 0, waiting: 1, since: 100 });
+        assert_eq!(session_headline(&s).1.as_deref(), Some("Waiting on 1 helper · needs you"));
+
+        s.waiting_helpers = Some(WaitingHelpers { working: 0, waiting: 2, since: 100 });
+        assert_eq!(session_headline(&s).1.as_deref(), Some("Waiting on 2 helpers · 2 need you"));
+
+        // Snoozed sessions keep their own excerpt.
+        s.snoozed_until = Some(999_999);
+        assert_eq!(session_headline(&s).1.as_deref(), Some("Sent tasks."));
     }
 }

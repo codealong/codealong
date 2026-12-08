@@ -46,7 +46,7 @@ import { below } from '../contextMenu';
 import { folderTargets, opensInEditor, useEditorIcons } from '../editors';
 import { absolute, ago, agoPhrase, duration, middleTruncate, tildePath } from '../format';
 import { sessionName, sessionPlace } from '../harness';
-import { archivedShows, raisedBy, seenable, setAside, sideTitle } from '../lanes';
+import { archivedShows, raisedBy, seenable, setAside, sideTitle, waitingHelpersWords, waitingOnHelpers } from '../lanes';
 import { hearingShows } from '../listening';
 import { cameLineWords, cameTree, cameWord, kinWaits, originWord, startingState, startingTitle, type CameLine, type Kin, type Lineage } from '../lineage';
 import { CHORDS, chordKeys, type SessionActions } from '../menus';
@@ -528,7 +528,8 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   // Set aside, it says since when it has waited on its side conversation rather than on you.
   // Where the glyph shows something else (archived, listening), the line says the status too.
   const glyphSays = !archivedShows(s) && !(s.listening && hearingShows(s.status));
-  const said = s.aside != null && setAside(s) ? `On the side · ${agoPhrase(s.aside, now)}` : glyphSays ? since.charAt(0).toUpperCase() + since.slice(1) : `${s.asks ? 'Asks you' : STATUS_WORD[s.status]} · ${since}`;
+  const waitingSinceText = s.waitingHelpers && s.waitingHelpers.since > 0 ? ` · for ${duration(s.waitingHelpers.since, now)}` : '';
+  const said = s.aside != null && setAside(s) ? `On the side · ${agoPhrase(s.aside, now)}` : waitingOnHelpers(s) ? `${waitingHelpersWords(s.waitingHelpers!)}${waitingSinceText}` : glyphSays ? since.charAt(0).toUpperCase() + since.slice(1) : `${s.asks ? 'Asks you' : STATUS_WORD[s.status]} · ${since}`;
   const status = (s.stalledSince ? `Silent since ${agoPhrase(s.stalledSince, now)}` : said) + raised + snoozed + quiet + agentSeen;
   const naming = !!renaming && !!onRename;
   // A double-click on the name renames it as the window's Rename does (`actions.rename`, there

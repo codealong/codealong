@@ -588,8 +588,34 @@ impl Engine {
         let sessions = self.with_limits(sessions, usage, now);
         let sessions = self.with_connections(sessions);
         let sessions = self.with_sign_ins(sessions, now);
+        let sessions = self.with_waiting_helpers(sessions, now);
         let sessions = self.settled(sessions);
         self.with_read_waits(sessions, now)
+    }
+
+    /// Marks each session that has active reporting helpers (`codealong start --helper --report`)
+    /// or pending reporting starts (`board::apply_waiting_helpers`), once every helper's own
+    /// status has been overlaid.
+    fn with_waiting_helpers(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
+        let store = origins::current();
+        let pending: Vec<(String, bool, i64)> = if store.pending.is_empty() {
+            Vec::new()
+        } else {
+            let moves = store.move_index();
+            let keys: HashSet<&str> = sessions.iter().map(|s| s.key.as_str()).collect();
+            store
+                .pending
+                .iter()
+                .filter(|p| p.helper && p.report && !p.from.is_empty() && p.active(now))
+                .map(|p| {
+                    let moved = if moves.is_empty() { p.from.clone() } else { moves.follow(&p.from, |k| keys.contains(k)) };
+                    let parent = crate::schedules::successor(&self.schedule_runs, &moved).filter(|k| keys.contains(k.as_str())).unwrap_or(moved);
+                    (parent, p.stuck(now), p.at)
+                })
+                .collect()
+        };
+        board::apply_waiting_helpers(&mut sessions, &pending);
+        sessions
     }
 
     /// A turn that just ended, waiting for Jev's read of its reply (`insights::ReadHolds`,

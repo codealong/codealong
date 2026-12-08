@@ -9,7 +9,7 @@
 
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { duration } from '../format';
-import { workingSince } from '../lanes';
+import { waitingHelpersWords, waitingOnHelpers, waitsInBackground, workingSince } from '../lanes';
 import type { LiveReply } from '../liveReply';
 import { readStored, writeStored, type Codec } from '../stored';
 import { TIPS, tipShows } from '../tips';
@@ -132,7 +132,10 @@ export function WorkingLine({ since, word }: { since: number | null; word?: stri
  *  of it on hover, and the agents as the excerpt counts them, what each is for on hover. Where a
  *  command of yours goes once it ends follows it, under it when the line has no room. */
 export function Waiting({ session: s, onGrow }: { session: Session; onGrow: () => void }) {
-  useLayoutEffect(onGrow, [onGrow]);
+  const now = useClock(TICK_MS);
+  const helpers = waitingOnHelpers(s) ? s.waitingHelpers : undefined;
+  const took = helpers && helpers.since > 0 ? duration(helpers.since, now) : null;
+  useLayoutEffect(onGrow, [onGrow, took]);
   const run = s.running;
   // "" when the engine couldn't read the command. Shown on one line; on hover as it was written.
   const command = (run?.command ?? s.background)?.replace(/\s+/g, ' ').trim();
@@ -148,6 +151,11 @@ export function Waiting({ session: s, onGrow }: { session: Session; onGrow: () =
               <code className="ca-ic" title={run.command}>
                 {command}
               </code>
+            </>
+          ) : helpers ? (
+            <>
+              <span className="ca-working-word">{waitingHelpersWords(helpers)}</span>
+              {took !== null && <span className="ca-working-for">{took}</span>}
             </>
           ) : agents.length > 0 ? (
             <span className="ca-working-word" title={agents.filter((a) => a.trim()).join('\n') || undefined}>
@@ -168,6 +176,17 @@ export function Waiting({ session: s, onGrow }: { session: Session; onGrow: () =
       {run?.yours && <span className="ca-working-then">What it prints goes to {s.account} when it ends</span>}
     </div>
   );
+}
+
+/** The activity line at the end of a session's thread: its working indicator, what it waits on in
+ *  the background or in a terminal, or the reporting helpers it waits on; none when stalled or
+ *  quiet. */
+export function SessionActivity({ session: s, tips, reply, pending = false, onGrow }: { session: Session; tips: boolean; reply?: LiveReply; pending?: boolean; onGrow: () => void }) {
+  if (s.stalledSince) return null;
+  if (s.status === 'working') {
+    return s.running || waitsInBackground(s) ? <Waiting session={s} onGrow={onGrow} /> : <Working session={s} tips={tips} reply={reply} pending={pending} onGrow={onGrow} />;
+  }
+  return waitingOnHelpers(s) ? <Waiting session={s} onGrow={onGrow} /> : null;
 }
 
 /** The turn's tip: the one it got, or a new one once the shortcuts are known. */

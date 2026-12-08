@@ -5,7 +5,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { imageUrl } from '../../api';
 import { shortOf } from '../../devices';
 import { withTimes } from '../../format';
-import { archivedShows, laneWaits, listedStatus, setAside, waitsInBackground } from '../../lanes';
+import { archivedShows, laneWaits, listedStatus, setAside, waitingHelpersWords, waitingOnHelpers, waitsInBackground } from '../../lanes';
 import { hearingShows } from '../../listening';
 import { LOGO_LABEL } from '../../logo';
 import { capsSaid } from '../../platform';
@@ -221,7 +221,7 @@ export function StatusGlyph({ status, size = 12, title, waiting = false }: { sta
  *  hearing a meeting (`Session.listening`, listening.ts `hearingShows`), and a box once it's
  *  archived (`archivedShows`), wherever the session shows; a check for the box where its row says
  *  it was done this week (`recent`, lanes.ts `doneThisWeek`). */
-export function SessionGlyph({ s, size = 12, title, recent = false }: { s: Pick<Session, 'status' | 'background' | 'listening' | 'aside'> & Partial<Pick<Session, 'archived'>>; size?: number; title?: string; recent?: boolean }) {
+export function SessionGlyph({ s, size = 12, title, recent = false }: { s: Pick<Session, 'status' | 'background' | 'listening' | 'aside'> & Partial<Pick<Session, 'archived' | 'waitingHelpers' | 'snoozedUntil'>>; size?: number; title?: string; recent?: boolean }) {
   if (s.listening && hearingShows(s.status)) {
     return (
       <svg className="ca-glyph ca-glyph--listening" width={size} height={size} viewBox="0 0 12 12" role="img" aria-label={title === '' ? '' : 'Listening'}>
@@ -247,9 +247,11 @@ export function SessionGlyph({ s, size = 12, title, recent = false }: { s: Pick<
       </svg>
     );
   }
-  // Set aside, it's drawn as it's listed: working, waiting on its side conversation.
+  // Set aside or waiting on reporting helpers, it's drawn as it's listed: working, waiting.
   const aside = setAside(s);
-  return <StatusGlyph status={listedStatus(s)} size={size} title={title ?? (aside ? 'Waiting on its side conversation' : undefined)} waiting={waitsInBackground(s) || aside} />;
+  const helpers = waitingOnHelpers(s);
+  const label = title ?? (aside ? 'Waiting on its side conversation' : helpers ? waitingHelpersWords(s.waitingHelpers!) : undefined);
+  return <StatusGlyph status={listedStatus(s)} size={size} title={label} waiting={waitsInBackground(s) || aside || helpers} />;
 }
 
 /** A lane's status box: its status glyph, or its PR icon in review and merged bays. */

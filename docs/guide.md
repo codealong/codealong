@@ -5653,7 +5653,11 @@ step further in, and so on as deep as they go, each level with its own thread. W
 a session (its helpers, and the sessions it started when they go under it) is in the order the
 headings list sessions: what needs you, then your turns, then what's working, each the longest
 first, then snoozed ones, then the rest, each followed by what's under it. Each goes by when its status began, so a row moves when its status changes rather than with
-each step its agent takes. While one of its helpers works, waits on you or has a turn you haven't
+each step its agent takes. While a session's own turn has ended (idle or stopped, and not snoozed)
+and one or more of its reporting helpers (`--helper --report`) are still working or waiting on you,
+the session is listed with Working rather than Idle, drawn with the calm waiting glyph, kept from
+reading as finished, and shows how many helpers it waits on in its detail, its header and at the
+end of its conversation (and on the floating bar). While one of its helpers works, waits on you or has a turn you haven't
 seen, the session's row has a chip with each of its
 helpers' status glyphs, the most urgent first (three, then +N); once they've all finished the chip
 goes, and the session's right-click menu in Sessions has Show all N helpers (Show finished helper
@@ -6621,7 +6625,8 @@ todos and PRs as links under it), the turns in a row
 that said nothing to you folded into a line (what woke the first, how many more; a click opens a line
 each), a turn that failed in full, and a line across where another session took over. While its
 session works on what you wrote, its reply shows as it's written, under its working line; while it
-works on anything else, a line says so, with Watch it in the session. A quiet turn's words show
+works on anything else, a line says so, with Watch it in the session; and between turns while any
+of its reporting helpers are still active, a waiting line says how many it waits on. A quiet turn's words show
 with their marks (bold, code, links). The page button to the right of the header's open button
 shows the session's record in the conversation's place, under a bar that says which session it is
 and has its earlier ones, and each reply the conversation has marked by an edge at its left; pressed there, it goes

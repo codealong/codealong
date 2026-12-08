@@ -96,7 +96,7 @@ fn pairs() -> Vec<Pair> {
         ($($t:ident),* $(,)?) => { vec![$(pair::<model::$t>(stringify!($t))),*] };
     }
     let mut pairs = same![
-        Session, Emblem, PeerTalk, Artifact, Helper, Orchestrator, SessionBot, SessionMode, ContextUse, QueuedMessage, OwnMessage, SessionLimit, ConnectionLost, ApiError, SignedOut, Suggestions, SideAnswer, Raised, AgentSeen, BackgroundTask, RunningIn, SessionOrigin, ChromeTabs, BrowserTab,
+        Session, Emblem, PeerTalk, Artifact, Helper, WaitingHelpers, Orchestrator, SessionBot, SessionMode, ContextUse, QueuedMessage, OwnMessage, SessionLimit, ConnectionLost, ApiError, SignedOut, Suggestions, SideAnswer, Raised, AgentSeen, BackgroundTask, RunningIn, SessionOrigin, ChromeTabs, BrowserTab,
         SessionInsight, Finished, Checks, Label, PrLabel, Pr, StaleApproval, GitInfo, Target, Lane, Cleanup, Lost, Preview, PreviewServer, DeviceTag, Meter, Usage, SignedInAs, Load, ProjectSummary, ChromeStatus, AccountInfo, Notice, Board,
         TodoHint, PrItem, LastReview, AutoReview, ReviewPart, PrSession,
     ];

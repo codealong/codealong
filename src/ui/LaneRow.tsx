@@ -11,7 +11,7 @@ import { DeviceBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
 import { useContext, type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
-import { branchLabel, doneThisWeek, foldWords, helperLine, listedStatus, raisedBy, sideTitle, startedOf, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
+import { branchLabel, doneThisWeek, foldWords, helperLine, listedStatus, raisedBy, sideTitle, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
 import type { TreeLine } from '../treeLines';
 import { hasActiveHelpers, hasActiveRuns, hasActiveSides, stripWorkingFor } from '../rowSignal';
@@ -715,7 +715,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
       onMenu={onContextMenu}
     >
       {/* One line leaves the account out: the status says it when pointed at. */}
-      <div className="ca-seg ca-seg-glyph" title={oneLine ? `${STATUS_WORD[s.status]} · ${s.account}` : undefined}>
+      <div className="ca-seg ca-seg-glyph" title={oneLine ? `${waitingOnHelpers(s) ? waitingHelpersWords(s.waitingHelpers!) : STATUS_WORD[s.status]} · ${s.account}` : undefined}>
         <TreeLines tree={tree} />
         <SessionGlyph s={s} recent={doneThisWeek(s, now)} />
       </div>

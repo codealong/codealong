@@ -11,6 +11,7 @@ import { aboutText, answersYou, BOT_PAGE, botRows, landingWords, toYouIn, type T
 import { sessionNamed } from '../codealongLinks';
 import { below, showContextMenu } from '../contextMenu';
 import { absolute, agoPhrase, count, duration } from '../format';
+import { waitingOnHelpers } from '../lanes';
 import { LiveReply } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
 import { BotAsk } from './BotAsk';
@@ -20,7 +21,7 @@ import { keysIn } from '../platform';
 import { Button, cx, Icon } from './primitives';
 import { Said, Writing } from './ThreadRows';
 import type { FindAsk } from './ThreadFind';
-import { Working, WorkingLine } from './Working';
+import { Waiting, Working, WorkingLine } from './Working';
 
 /** Shows session `key` in the main window, finding `words` in its record where there are some: as
  *  a link to it would where the window lists it, and from the archive once it's been put away (a
@@ -116,7 +117,7 @@ export function BotConversation({ bot, session, now, onShowSession }: BotConvers
       {rows.map((r) => (
         <Row key={rowKey(r)} row={r} bot={bot} now={now} inSession={inSession} />
       ))}
-      {session?.status === 'working' && (answering ? <Answering bot={bot} session={session} now={now} onGrow={follow} /> : <AtWork session={session} onWatch={onShowSession && (() => onShowSession(null))} />)}
+      {session?.status === 'working' ? (answering ? <Answering bot={bot} session={session} now={now} onGrow={follow} /> : <AtWork session={session} onWatch={onShowSession && (() => onShowSession(null))} />) : session && waitingOnHelpers(session) ? <Waiting session={session} onGrow={follow} /> : null}
     </div>
   );
 }

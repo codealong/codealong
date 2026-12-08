@@ -160,6 +160,11 @@ impl Pending {
         if self.terminal && self.opens.is_some() { PROMPTED_MS } else { PENDING_MS }
     }
 
+    /// Whether this pending start is still within its wait window (`waits`).
+    pub fn active(&self, now: i64) -> bool {
+        now - self.at <= self.waits()
+    }
+
     /// Started in a terminal with a prompt and still waited for: its UI can stop on a screen of
     /// its own before it makes its session, whose terminal is read for it (starting.rs
     /// `Screens`). One started without a prompt makes no session until someone types one.
