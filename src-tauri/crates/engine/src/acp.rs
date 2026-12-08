@@ -45,6 +45,7 @@ pub use forms::{accepts_saying, answer_saying, answer_saying_instance_checked, S
 #[cfg(test)]
 pub use forms::answer_saying_instance;
 pub use handover::{any_running, hand_over, hand_over_pauses, release_lifelines, take_over, take_over_pauses, take_over_recovered_queues, Handed, HandedPause, HandedRecoveredQueue};
+pub(crate) use handover::OverlayWakes;
 use handover::{retire_all_stale, retire_if_stale, AgentLease};
 pub(crate) use install::package_program;
 #[cfg(test)]
@@ -152,7 +153,7 @@ struct Hosted {
     /// updates, an answered out-of-turn permission/form, a steered new turn, or harness status in
     /// `overlay_at`), keeping a stale adapter from retiring until the autonomous turn ends.
     autonomous_busy: bool,
-    /// Passively waiting on background commands/subagents after a turn ended (`waits_in_background`).
+    /// Passively waiting on background commands/subagents after a turn ended (`left_running`).
     background_waiting: bool,
     /// Timestamp (`now_ms()`) of the latest ACP activity that marked `autonomous_busy`, so an
     /// older board snapshot scanned before that event cannot clear it prematurely.
@@ -1912,15 +1913,16 @@ pub fn overlay(s: &mut Session, seen_at: i64) {
 
 /// Like `overlay`, using the timestamp `scan_started` when the caller began reading harness
 /// records so an older Idle snapshot never clears newer ACP autonomous-turn activity.
-pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
-    let bg_waiting = s.waits_in_background();
-    let harness_busy = (s.status == crate::model::Status::Working || s.turn_open) && !s.left_running();
+#[cfg(test)]
+pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) { overlay_at_defer_wake(s, seen_at, scan_started, &mut OverlayWakes::default()); }
+
+/// Like `overlay_at`, collecting post-overlay idle wakes in `wakes` for board publish.
+pub(crate) fn overlay_at_defer_wake(s: &mut Session, seen_at: i64, scan_started: i64, wakes: &mut OverlayWakes) {
+    let bg_waiting = s.left_running();
+    let harness_busy = (s.status == crate::model::Status::Working || s.turn_open) && !bg_waiting;
     let retry_cut_adapter_pid = {
         let st = state();
-        st.sessions
-            .get(&s.key)
-            .filter(|h| h.loaded && h.cut_off.is_some())
-            .and_then(|h| st.agents.get(&h.account).filter(|a| !a.client.is_closed()).map(|a| a.client.pid()))
+        st.sessions.get(&s.key).filter(|h| h.loaded && h.cut_off.is_some()).and_then(|h| st.agents.get(&h.account).filter(|a| !a.client.is_closed()).map(|a| a.client.pid()))
     };
     let adapter_owned_worker = retry_cut_adapter_pid.is_some_and(|ap| s.pid.is_some_and(|pid| pid == ap || started_by_adapter(pid, &[ap], crate::procs::parent_and_name)));
     let retire_account = {
@@ -1952,8 +1954,7 @@ pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
     };
     if let Some((account, resume_idle, close_pending)) = retire_account {
         retire_if_stale(&account);
-        if resume_idle { handover::resume_unblocked_idle_dispatches(&account); }
-        if close_pending { handover::schedule_idle_recheck(s.key.clone()); }
+        wakes.record(account, resume_idle, close_pending.then(|| s.key.clone()));
     }
 }
 
@@ -1996,8 +1997,48 @@ fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Seeds a live stand-in adapter and hosted session with `autonomous_busy = true`, `queued`
+    /// Codealong messages, and a parked idle dispatch so `engine::publish` tests can verify
+    /// stale-review eviction runs before deferred idle wakes drain the queue.
+    pub(crate) fn seed_parked_queue_for_publish_test(acct: &str, key: &str, id: &str, dir: &Path, log: &Path, queued: Vec<String>) {
+        init(|_| {});
+        let script = format!(
+            r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"session/prompt"'*)
+      printf 'PROMPT:%s\n' "$line" >> '{}'
+      echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+      ;;
+  esac
+done"#,
+            log.display(),
+        );
+        let _ag = stand_in(acct, &script, dir);
+        let items = queued.into_iter().map(|t| queue::make_as(t, Some(QueueAuthor::Codealong))).collect();
+        state().sessions.insert(
+            key.to_string(),
+            Hosted {
+                account: acct.into(),
+                id: id.into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: false,
+                autonomous_busy: true,
+                autonomous_at: 1_000,
+                dispatch_idle: true,
+                queue: items,
+                ..Default::default()
+            },
+        );
+        let cfg = test_account(acct, "claude");
+        assert!(!handover::dispatch_idle_session(key, Some(true), Some(Box::new(move |_, _| Ok(cfg.clone())))));
+        assert!(handover::has_waiting_idle_dispatch(key));
+    }
 
     /// A bot's session is handed Codealong's own server as it starts or loads (`harness::BotTools`),
     /// which its agent runs for it; any other session, and a fork, none.
@@ -2022,7 +2063,7 @@ mod tests {
         }
     }
 
-    pub(super) fn wait_until(what: &str, secs: u64, f: impl Fn() -> bool) {
+    pub(crate) fn wait_until(what: &str, secs: u64, f: impl Fn() -> bool) {
         let end = std::time::Instant::now() + Duration::from_secs(secs);
         while !f() {
             assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
@@ -3956,7 +3997,7 @@ done"#
 
     /// Removes `account`'s adapter and `key`'s session from `state()`, releasing the `state()`
     /// mutex BEFORE calling `client.abort()` so child shutdown never stalls unrelated ACP tests.
-    pub(super) fn cleanup_session(account: &str, key: &str, dir: &Path) {
+    pub(crate) fn cleanup_session(account: &str, key: &str, dir: &Path) {
         let ag = {
             let mut st = state();
             st.sessions.remove(key);

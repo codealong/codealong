@@ -498,7 +498,12 @@ impl Engine {
         sessions
     }
 
+    #[cfg(test)]
     pub(super) fn build_sessions(&self, now: i64) -> Vec<Session> {
+        self.build_sessions_with_wakes(now, &mut crate::acp::OverlayWakes::default())
+    }
+
+    pub(super) fn build_sessions_with_wakes(&self, now: i64, wakes: &mut crate::acp::OverlayWakes) -> Vec<Session> {
         let look = harness::Look { now, ..Self::look(&self.seen, &self.processes) };
         let mut out = Vec::new();
         // In config.toml's order of accounts, plus managed integrations, each read by its reader.
@@ -512,7 +517,7 @@ impl Engine {
         // sessions in terminals to (cycle.rs), the permission requests Claude Code's hook holds
         // here, and the commands agents ask to run in your terminal (terminal.rs).
         for s in &mut out {
-            crate::acp::overlay_at(s, self.seen.seen_at(&s.key), now);
+            crate::acp::overlay_at_defer_wake(s, self.seen.seen_at(&s.key), now, wakes);
             crate::cycle::overlay(s);
             crate::claude::asks::overlay(s);
             crate::terminal::overlay(s);
@@ -545,8 +550,8 @@ impl Engine {
 
     /// The board's sessions: what the harnesses' records say (`build_sessions`), with all the
     /// engine knows besides laid over it (`laid_over`).
-    pub(super) fn sessions(&self, now: i64, usage: &[Usage], sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>) -> Vec<Session> {
-        self.laid_over(self.build_sessions(now), now, usage, sides, listenings)
+    pub(super) fn sessions_with_wakes(&self, now: i64, usage: &[Usage], sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>, wakes: &mut crate::acp::OverlayWakes) -> Vec<Session> {
+        self.laid_over(self.build_sessions_with_wakes(now, wakes), now, usage, sides, listenings)
     }
 
     /// `built` with what the engine knows of each session laid over what its records say, a
