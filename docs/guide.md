@@ -3828,8 +3828,9 @@ and Deny, and Stop ends a turn, as it does for sessions running elsewhere. The a
 session in its usual records, so it can be resumed in a terminal too, and after Codealong restarts,
 sending to it picks it up again. A Codex account's adapter keeps every thread it has loaded, each
 with the MCP servers your Codex settings list, until it stops: Codealong stops it once none of its
-sessions has had a turn for 15 minutes and nothing on it is running, queued or waiting on you, and
-the next prompt to one starts it again and picks the session up, a few seconds later than it would.
+sessions has had a turn for 15 minutes and nothing on it is running (a command an agent left running
+included), queued or waiting on you, while the account is on, and the next prompt to one starts it
+again and picks the session up, a few seconds later than it would.
 
 #### With nothing typed
 
