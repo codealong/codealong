@@ -105,30 +105,33 @@ pub fn first_prompt(pr: &PrItem, head: &str, since: Option<&str>, holds: bool, l
     .as_str();
     if let Some(s) = since {
         out += &format!("An earlier review of commit {} is among the comments in the Markdown. ", short(s));
-        match &files.changes {
-            Some(c) => out += &format!("What changed since then is in {c}. "),
-            None => out += "Its branch was rewritten since then, so review the whole diff. ",
+        match (s == head, &files.changes) {
+            (true, _) => out += "The author replied without new commits. Reconsider the earlier findings against their reply and any evidence it cites. ",
+            (false, Some(c)) => out += &format!("What changed since then is in {c}. "),
+            (false, None) => out += "Its branch was rewritten since then, so review the whole diff. ",
         }
-        out += "Start with which of its findings are fixed and which aren't. For the new commits, only request changes for an unresolved earlier blocker or a concrete, high-impact regression — don't hunt for rarer variants or deeper corner cases inside a fix that already addresses the finding.\n\n";
+        out += "Start with which of its findings are fixed and which aren't. Only request changes for an unresolved earlier blocker or a concrete, high-impact regression — don't hunt for rarer variants or deeper corner cases inside a fix that already addresses the finding.\n\n";
     }
     out += &format!("{}\n\n{HANDS_OFF} {} {SKIP}", instructions.trim(), last_message(login, goes));
     out
 }
 
-/// What a review's session is sent when the PR has new commits since the one it last reviewed.
+/// What a review's session is sent when the PR has new commits or an author reply to consider.
 pub fn again_prompt(pr: &PrItem, head: &str, since: Option<&str>, login: &str, goes: &Goes, instructions: &str, files: &Reading) -> String {
     let mut out = match since {
+        Some(s) if s == head => format!("The author replied on #{} “{}” since your review, without new commits: it's still at {}. Reconsider your earlier findings against their reply and any evidence it cites. ", pr.number, pr.title.trim(), short(head)),
         Some(s) => format!("#{} “{}” has new commits since you reviewed {}: it's at {} now. ", pr.number, pr.title.trim(), short(s), short(head)),
         None => format!("Review #{} “{}” again; it's at {} now. ", pr.number, pr.title.trim(), short(head)),
     };
     out += &format!("{} has it as it is now, with what's been said on it since, and {} its whole diff. {NUMBERED} ", files.md, files.diff);
     match (since, &files.changes) {
+        (Some(s), _) if s == head => out += "The updated discussion is in the Markdown; the code has not changed.\n\n",
         (Some(s), Some(c)) => out += &format!("What changed since {} is in {c}.\n\n", short(s)),
         (Some(_), None) => out += "Its branch was rewritten since then (rebased or force-pushed), so review the whole diff again.\n\n",
         (None, _) => out += "\n\n",
     }
     out += &format!(
-        "Review it again, starting with which of your earlier findings are fixed and which aren't. For the new commits, only request changes for an unresolved earlier blocker or a concrete, high-impact regression — don't hunt for rarer variants or deeper corner cases inside a fix that already addresses the finding. Apply these rules:\n\n{}\n\n{HANDS_OFF} {} {SKIP}",
+        "Review it again, starting with which of your earlier findings are fixed and which aren't. Only request changes for an unresolved earlier blocker or a concrete, high-impact regression — don't hunt for rarer variants or deeper corner cases inside a fix that already addresses the finding. Apply these rules:\n\n{}\n\n{HANDS_OFF} {} {SKIP}",
         instructions.trim(),
         last_message(login, goes)
     );
@@ -334,6 +337,13 @@ pub fn draft_mark(pr_key_: &str, head: &str, round: i64) -> String {
     format!("{} <!-- round {round} -->", marker(pr_key_, head))
 }
 
+/// A review of the same commit may answer a later author reply. Keep the commit's mark for older
+/// clients, and identify the discussion too so an earlier review cannot stand in for its answer.
+pub(super) fn discussion_mark(pr_key_: &str, head: &str, reply: Option<i64>) -> String {
+    let mark = marker(pr_key_, head);
+    reply.map_or_else(|| mark.clone(), |at| format!("{mark} <!-- author-reply {at} -->"))
+}
+
 /// Where a PR's draft review is seen: its files, beside the lines it comments on.
 pub(super) fn draft_link(pr: &PrItem) -> String {
     format!("{}/files", pr.url)
@@ -355,11 +365,11 @@ pub(super) enum Drafted {
 
 /// Which review of commit `head` your draft review, with text `body`, has already, for round
 /// `round`. A round asked for by hand goes beside another's.
-pub(super) fn in_draft(body: &str, pr_key_: &str, head: &str, round: i64, by_hand: bool) -> Option<Drafted> {
+pub(super) fn in_draft(body: &str, pr_key_: &str, head: &str, round: i64, by_hand: bool, reply: Option<i64>) -> Option<Drafted> {
     if body.contains(&draft_mark(pr_key_, head, round)) {
         Some(Drafted::This)
     } else {
-        (!by_hand && body.contains(&marker(pr_key_, head))).then_some(Drafted::Another)
+        (!by_hand && body.contains(&discussion_mark(pr_key_, head, reply))).then_some(Drafted::Another)
     }
 }
 

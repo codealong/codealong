@@ -39,6 +39,11 @@
 //! reviewer is neither at work nor done by then makes way for the next. Its session is marked done
 //! once its PR is merged, closed or no longer listed, and ended while it sits unused between
 //! rounds (reviewdone.rs).
+//! An author's reply after the discussion a round was given starts another round too, even at
+//! the same commit (`Tracked::reply_due`). Replies settle for the same quiet period as commits,
+//! and each round records which reply it read, so a reply during a review is not lost and an
+//! unchanged discussion cannot start a loop. These rounds use the normal posting and submission
+//! settings, with a reply-specific mark to distinguish them from earlier reviews of that commit.
 //!
 //! A reviewer whose turn was cut off partway (`Session::cut_off`: what ran it ended, as Codealong
 //! restarting ends the sessions it runs) is told to carry on where it runs or can go on, as
@@ -512,6 +517,10 @@ pub struct Round {
     /// pure rebases onto a newer base commit skip redundant re-reviews.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_hash: Option<String>,
+    /// Latest author reply supplied to this round. Zero means none; None is a round saved before
+    /// replies were tracked, whose start time is the best available boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_at: Option<i64>,
     /// Set when automatic handback paused at the session-wide backstop (`own::Held`), tracking
     /// one-time delivery of the held notice to the primary session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -521,7 +530,7 @@ pub struct Round {
 impl Round {
     fn new(head: &str, stage: ReviewStage, at: i64) -> Round {
         let ended_at = (stage != ReviewStage::Reviewing).then_some(at);
-        Round { head: head.to_string(), stage, at, ended_at, comment: None, note: None, parts: Vec::new(), sent: None, submitted: None, by_hand: false, from: None, diff_hash: None, held: None }
+        Round { head: head.to_string(), stage, at, ended_at, comment: None, note: None, parts: Vec::new(), sent: None, submitted: None, by_hand: false, from: None, diff_hash: None, held: None, reply_at: None }
     }
 
     /// It ended because its reviewer's turn stopped with an error (`ERRORED`).
@@ -594,6 +603,14 @@ pub struct Tracked {
 }
 
 impl Tracked {
+    /// An author reply this commit's latest round was not given. The recorded reply, rather than
+    /// the round's end time, catches one that arrived while the reviewer was still working.
+    fn reply_due(&self, pr: &PrItem) -> Option<i64> {
+        let reply = author_reply(pr)?;
+        let r = self.rounds.last()?;
+        (pr.head_oid.as_deref() == Some(r.head.as_str()) && reply > r.reply_at.unwrap_or(r.at)).then_some(reply)
+    }
+
     /// Every session a round of its reviews asked, and the one kept for its next round.
     pub(crate) fn asked(&self) -> impl Iterator<Item = &str> {
         let parts = self.rounds.iter().flat_map(|r| &r.parts).filter_map(|p| p.session.as_deref());
@@ -838,7 +855,7 @@ pub enum Job {
     /// Post the round's review, written by `agent`. `round`: when the round began, which tells its
     /// review from another of the same commit in your draft (`draft_mark`). `by_hand`: the round
     /// was asked for with Review with…, which posts beside a review of the commit already there.
-    Post { pr: PrItem, head: String, review: String, agent: String, round: i64, by_hand: bool },
+    Post { pr: PrItem, head: String, review: String, agent: String, round: i64, by_hand: bool, reply: Option<i64> },
     /// Hand a PR of yours' review of commit `head`, written by `agent`, to `session`, its
     /// primary session.
     Send { pr: PrItem, head: String, session: String, review: String, agent: String, by_hand: bool },
@@ -980,6 +997,11 @@ pub struct Reviewer {
 /// review submitted for you (`brought_back`).
 pub fn wants(cfg: &ReviewsCfg, pr: &PrItem) -> bool {
     pr.review_requested && pr.state.is_open() && (pr.state != PrState::Draft || cfg.drafts) && !pr.mine && pr.head_oid.is_some()
+}
+
+/// The author's latest unanswered reply, as GitHub's timeline and the board's turn rule have it.
+fn author_reply(pr: &PrItem) -> Option<i64> {
+    pr.turn.as_ref().filter(|t| !pr.mine && t.kind == TurnKind::AuthorReplied).and_then(|t| t.since)
 }
 
 /// The session a PR of yours goes back to: its primary session (`PrItem::primary`), when it's
@@ -1214,6 +1236,9 @@ pub fn to_submit(submit: ReviewSubmit, verdict: Verdict) -> Option<Verdict> {
 /// says (or kept), `[reviews] submit` takes its agent's verdict (`to_submit`), and it hasn't been
 /// tried; and reviews are on, or the round was asked for by hand, which goes the same way.
 fn submit_due(cfg: &ReviewsCfg, pr: &PrItem, r: &Round, head: &str) -> Option<Verdict> {
+    // Submitting the earlier review would answer the author on GitHub before their new reply
+    // was considered, removing the turn that asks for its re-review.
+    if author_reply(pr).is_some_and(|at| at > r.reply_at.unwrap_or(r.at)) { return None; }
     if !((cfg.auto || r.by_hand) && wants(cfg, pr) && r.head == head && r.submitted.is_none() && matches!(r.stage, ReviewStage::Drafted | ReviewStage::Posted | ReviewStage::Kept)) {
         return None;
     }
@@ -1459,6 +1484,7 @@ impl Reviewer {
             }
             (Job::Review { head, .. }, Went::UnchangedDiff(diff_hash)) => {
                 let mut r = Round::new(head, ReviewStage::Skipped, now);
+                r.reply_at = Some(author_reply(pr).unwrap_or(0));
                 r.note = Some(UNCHANGED_DIFF.into());
                 r.diff_hash = Some(diff_hash);
                 t.rounds.push(r);
@@ -1475,6 +1501,7 @@ impl Reviewer {
                     self.post_failures.remove(&key);
                 }
                 let mut r = Round::new(head, ReviewStage::Failed, now);
+                r.reply_at = Some(author_reply(pr).unwrap_or(0));
                 r.note = Some(why.clone());
                 t.rounds.push(r);
                 said = Err(again(format!("Codealong couldn't start a review of {}: {why}", pr.key)));
@@ -1487,6 +1514,7 @@ impl Reviewer {
                     _ => unreachable!(),
                 };
                 let mut r = Round::new(head, stage, now);
+                r.reply_at = Some(author_reply(pr).unwrap_or(0));
                 r.comment = Some(link);
                 t.rounds.push(r);
             }
@@ -2589,6 +2617,122 @@ mod tests {
         let cfg = on();
         let back = board(vec![PrItem { review_requested: true, ..unasked(replied(NOW)) }], vec![]);
         assert!(kinds(&Reviewer::default().due(&back, &cfg, NOW + QUIET_MS)).iter().any(|k| k.starts_with("review 7 1111111")));
+    }
+
+    fn author_replied(at: i64) -> PrItem {
+        PrItem { turn: Some(crate::model::Turn { kind: TurnKind::AuthorReplied, who: "ana".into(), also: vec![], since: Some(at) }), ..pr(7, HEAD) }
+    }
+
+    #[test]
+    fn an_author_reply_at_the_same_commit_gets_one_review_and_the_normal_submission() {
+        let cfg = ReviewsCfg { submit: ReviewSubmit::ApproveOrComment, ..on() };
+        let mut r = Reviewer::default();
+        let mut b = board(vec![pr(7, HEAD)], vec![session(Status::Unread, NOW + 60_000)]);
+        let first = r.due(&b, &cfg, NOW).pop().unwrap();
+        r.told(&first, Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
+        read(&mut r, &b, &cfg, NOW + 61_000, "Register the commitment.\n\nVerdict: request changes", "Codex");
+        let post = r.due(&b, &cfg, NOW + 62_000).pop().unwrap();
+        r.told(&post, Went::Posted("first-review".into()), NOW + 63_000).unwrap();
+        let submit = r.due(&b, &cfg, NOW + 64_000).pop().unwrap();
+        r.told(&submit, Went::Submitted, NOW + 65_000).unwrap();
+        let original = r.store.prs["o/r#7"].rounds[0].clone();
+        b.prs[0] = author_replied(NOW + 70_000);
+        assert!(r.due(&b, &cfg, NOW + 71_000).is_empty(), "let replies settle");
+        let now = NOW + 70_000 + QUIET_MS;
+        let job = r.due(&b, &cfg, now).pop().expect("the author's reply needs a re-review without a push");
+        assert!(matches!(&job, Job::Review { head, since: Some(since), seat, by_hand: false, .. } if head == HEAD && since == HEAD && seat.session.as_deref() == Some(S)));
+        r.told(&job, Went::Started(vec![started(AUTO, S, now)]), now).unwrap();
+        assert_eq!(r.store.prs["o/r#7"].rounds[1].reply_at, Some(NOW + 70_000));
+        b.lanes[0].sessions[0].last_activity = now + 5;
+        read(&mut r, &b, &cfg, now + 6, "The companion change resolves the blocker.\n\nVerdict: approve", "Codex");
+        let post = r.due(&b, &cfg, now + 7).pop().unwrap();
+        assert!(matches!(&post, Job::Post { reply: Some(at), by_hand: false, .. } if *at == NOW + 70_000));
+        r.told(&post, Went::Posted("revised-review".into()), now + 8).unwrap();
+        let submit = r.due(&b, &cfg, now + 9).pop().unwrap();
+        assert!(matches!(&submit, Job::Submit { verdict: Verdict::Approve, by_hand: false, .. }));
+        r.told(&submit, Went::Submitted, now + 10).unwrap();
+        assert_eq!(r.store.prs["o/r#7"].rounds[0], original, "the earlier comment and submission stay in history");
+        assert!(r.due(&b, &cfg, now + QUIET_MS).is_empty(), "the same reply starts no third round");
+        let saved = serde_json::to_string(&r.store).unwrap();
+        let mut restarted = Reviewer { store: serde_json::from_str(&saved).unwrap(), ..Reviewer::default() };
+        assert!(restarted.due(&b, &cfg, now + QUIET_MS).is_empty());
+        assert!(restarted.due(&b, &cfg, now + 2 * QUIET_MS).is_empty(), "deduplicated across restart too");
+        apply(&mut b.prs, &r.store, &cfg, &b.sessions, &Default::default(), &b.lanes, &Default::default(), now + 11);
+        assert_eq!(b.prs[0].auto_review.as_ref().unwrap().suggests, Some(Verdict::Approve));
+    }
+
+    #[test]
+    fn an_author_reply_during_a_review_is_not_lost_and_a_burst_is_combined() {
+        let cfg = ReviewsCfg { submit: ReviewSubmit::ApproveOrComment, ..on() };
+        let mut r = Reviewer::default();
+        let mut b = board(vec![pr(7, HEAD)], vec![]);
+        let job = r.due(&b, &cfg, NOW).pop().unwrap();
+        // The author replies after the reading was requested but before the reviewer starts.
+        b.prs[0] = author_replied(NOW + 1);
+        r.told(&job, Went::Started(vec![started(AUTO, S, NOW + 2)]), NOW + 3).unwrap();
+        assert_eq!(r.store.prs["o/r#7"].rounds[0].reply_at, Some(0));
+        b.lanes[0].sessions = vec![session(Status::Unread, NOW + 10)];
+        read(&mut r, &b, &cfg, NOW + 11, "Still blocked.\n\nVerdict: request changes", "Codex");
+        let post = r.due(&b, &cfg, NOW + 12).pop().unwrap();
+        assert!(matches!(&post, Job::Post { reply: None, .. }), "the old round cannot claim to have read the reply");
+        r.told(&post, Went::Posted("old-review".into()), NOW + 13).unwrap();
+        assert!(r.due(&b, &cfg, NOW + 14).is_empty(), "don't submit the old review and erase the author's unanswered reply");
+        b.prs[0] = author_replied(NOW + 60_000);
+        assert!(r.due(&b, &cfg, NOW + QUIET_MS).is_empty(), "the latest reply restarts the quiet period");
+        let next = r.due(&b, &cfg, NOW + 60_000 + QUIET_MS).pop().unwrap();
+        assert!(matches!(next, Job::Review { since: Some(since), .. } if since == HEAD));
+    }
+
+    #[test]
+    fn reply_review_boundaries_survive_old_records_and_keep_manual_reviews_manual() {
+        let mut t = Tracked::default();
+        t.rounds.push(Round::new(HEAD, ReviewStage::Posted, NOW));
+        assert_eq!(t.reply_due(&author_replied(NOW - 1)), None, "an older record already covered earlier discussion");
+        assert_eq!(t.reply_due(&author_replied(NOW + 1)), Some(NOW + 1));
+        assert_eq!(t.reply_due(&PrItem { mine: true, ..author_replied(NOW + 1) }), None);
+        assert_eq!(t.reply_due(&PrItem { head_oid: Some(NEXT.into()), ..author_replied(NOW + 1) }), None, "a push follows the normal commit path");
+        let mut r = Reviewer::default();
+        r.store.prs.insert("o/r#7".into(), t);
+        let b = board(vec![author_replied(NOW + 1)], vec![]);
+        assert!(r.due(&b, &ReviewsCfg::default(), NOW + QUIET_MS).is_empty(), "automatic reviews remain off");
+    }
+
+    #[test]
+    fn a_reply_review_reads_the_updated_discussion_without_inventing_new_commits() {
+        let p = author_replied(NOW);
+        let files = Reading { md: "/tmp/pr.md".into(), diff: "/tmp/pr.diff".into(), changes: None };
+        for prompt in [
+            first_prompt(&p, HEAD, Some(HEAD), false, "me", &Goes::Post(ReviewPost::Comment), "Review carefully.", &files),
+            again_prompt(&p, HEAD, Some(HEAD), "me", &Goes::Post(ReviewPost::Comment), "Review carefully.", &files),
+        ] {
+            assert!(prompt.contains("without new commits") && prompt.contains("their reply and any evidence it cites"), "{prompt}");
+            assert!(!prompt.contains("branch was rewritten") && !prompt.contains("has new commits since"), "{prompt}");
+        }
+    }
+
+    #[test]
+    fn earlier_reviews_of_the_commit_do_not_hide_an_answer_to_a_new_author_reply() {
+        use crate::github::{PrComment, PrDetail};
+        let p = author_replied(NOW + 1);
+        let comment = PrComment {
+            id: "1".into(), author: "me".into(), bot: false, body: marker(&p.key, HEAD), at: Some(NOW),
+            url: Some("old-review".into()), path: None, line: None, before: false, outdated: false,
+            replies: 0, resolved: false, mine: true, review: None, in_review: None,
+        };
+        let mut detail = PrDetail { body: String::new(), body_html: String::new(), mergeable: None, commits: 1, reviews: vec![], requested: vec![], comments: vec![comment], files: vec![], more_files: false };
+        assert_eq!(posted_already(&p, HEAD, &detail, false, None).as_deref(), Some("old-review"));
+        assert_eq!(posted_already(&p, HEAD, &detail, false, Some(NOW + 1)), None);
+        detail.comments[0].body = discussion_mark(&p.key, HEAD, Some(NOW + 1));
+        detail.comments[0].url = Some("reply-review".into());
+        assert_eq!(posted_already(&p, HEAD, &detail, false, Some(NOW + 1)).as_deref(), Some("reply-review"));
+        assert_eq!(posted_already(&p, HEAD, &detail, false, Some(NOW + 2)), None);
+        assert_eq!(posted_already(&p, HEAD, &detail, true, Some(NOW + 1)), None, "a manual re-review is still allowed");
+        let original = draft_mark(&p.key, HEAD, NOW);
+        assert_eq!(in_draft(&original, &p.key, HEAD, NOW + 3, false, Some(NOW + 1)), None);
+        let revised = format!("{original}\n{}\n{}", draft_mark(&p.key, HEAD, NOW + 3), discussion_mark(&p.key, HEAD, Some(NOW + 1)));
+        assert_eq!(in_draft(&revised, &p.key, HEAD, NOW + 3, false, Some(NOW + 1)), Some(Drafted::This));
+        assert_eq!(in_draft(&revised, &p.key, HEAD, NOW + 4, false, Some(NOW + 1)), Some(Drafted::Another));
+        assert_eq!(in_draft(&revised, &p.key, HEAD, NOW + 4, false, Some(NOW + 2)), None);
     }
 
     #[test]
@@ -5195,10 +5339,10 @@ mod tests {
     #[test]
     fn a_review_already_in_your_draft_isnt_drafted_again() {
         let body = format!("Two problems.\n\n{}", draft_mark("o/r#7", HEAD, NOW));
-        assert_eq!(in_draft(&body, "o/r#7", HEAD, NOW, false), Some(Drafted::This), "this round's, before a restart");
-        assert_eq!(in_draft(&body, "o/r#7", HEAD, NOW + 5, false), Some(Drafted::Another), "another machine's, of the same commit");
-        assert_eq!(in_draft(&body, "o/r#7", HEAD, NOW + 5, true), None, "one asked for by hand goes beside it");
-        assert_eq!(in_draft(&body, "o/r#7", NEXT, NOW + 5, false), None, "another commit's");
+        assert_eq!(in_draft(&body, "o/r#7", HEAD, NOW, false, None), Some(Drafted::This), "this round's, before a restart");
+        assert_eq!(in_draft(&body, "o/r#7", HEAD, NOW + 5, false, None), Some(Drafted::Another), "another machine's, of the same commit");
+        assert_eq!(in_draft(&body, "o/r#7", HEAD, NOW + 5, true, None), None, "one asked for by hand goes beside it");
+        assert_eq!(in_draft(&body, "o/r#7", NEXT, NOW + 5, false, None), None, "another commit's");
     }
 
     /// Resuming a stopped reviewer session as a copy links the copy to the PR and then archives
@@ -5293,6 +5437,7 @@ mod tests {
                     from: None,
                     diff_hash: None,
                     held: None,
+                    reply_at: None,
                 }],
                 origin: None,
             },
@@ -5386,6 +5531,7 @@ mod tests {
                     from: None,
                     diff_hash: None,
                     held: None,
+                    reply_at: None,
                 }],
                 origin: None,
             },
@@ -5424,6 +5570,7 @@ mod tests {
             from: None,
             diff_hash: None,
             held: None,
+            reply_at: None,
         };
         let mut store = Store::default();
         let accounts = vec![AccountCfg { name: "kestrel".into(), harness: "codex".into(), home: "/Users/me/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None }];
@@ -5502,6 +5649,7 @@ mod tests {
                     from: None,
                     diff_hash: None,
                     held: None,
+                    reply_at: None,
                 }],
                 origin: None,
             });
@@ -5534,6 +5682,7 @@ mod tests {
                     from: None,
                     diff_hash: None,
                     held: None,
+                    reply_at: None,
                 }],
                 origin: None,
             });

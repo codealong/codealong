@@ -2085,8 +2085,12 @@ read by its number, as one a review session of yours is linked to is (else GitHu
 review requests, which no longer lists it, has the last word). One you submitted yourself, from the
 box or on GitHub, ends the request as GitHub has it. A PR whose author answers in a comment after
 you, or your agent, wrote on it (Author replied) waits on you from then too, on any of your Macs
-that reads it (see Author replied for what answers it), and the agent reviews its
-commit if it hasn't yet; their words alone start no other review. Without a draft, a
+that reads it (see Author replied for what answers it). With automatic reviews on, a new author
+reply starts another review even when the commit is unchanged, once the discussion has held still
+for five minutes. The reviewer gets the updated discussion and reconsiders its earlier findings.
+Each round records the reply it was given, so a reply arriving during a review is picked up by
+the next round, and the same discussion is not reviewed repeatedly. The revised review follows
+your normal posting and submission settings. Without a draft, a
 request for changes or a comment links to the agent's review posted as a comment, or with posting
 off carries the review itself; one whose draft went (submitted or thrown away) isn't submitted. Not
 when your draft holds words of yours (the part of its text that isn't the agent's), which is said

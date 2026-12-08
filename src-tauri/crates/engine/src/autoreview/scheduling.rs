@@ -78,7 +78,7 @@ fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, is_
         if cfg.verify && !p.verified && own::needs_verify(pr.mine, &review, &cfg.own) {
             return Next::Job(Job::Verify { pr: pr.clone(), head: r.head.clone(), part: i, review, is_rereview });
         }
-        return Next::Job(Job::Post { pr: pr.clone(), head: r.head.clone(), review, agent: p.label(), round: r.at, by_hand: r.by_hand });
+        return Next::Job(Job::Post { pr: pr.clone(), head: r.head.clone(), review, agent: p.label(), round: r.at, by_hand: r.by_hand, reply: r.reply_at.filter(|at| *at > 0) });
     }
     let skip = r.parts.iter().find(|p| p.state == PartState::Skipped).and_then(|p| p.note.clone());
     let why = r.parts.iter().filter_map(|p| p.note.as_deref()).collect::<Vec<_>>().join(" ");
@@ -250,7 +250,7 @@ impl Reviewer {
             let on = on(cfg);
             // Another machine of yours has its review (`reviewer_of`).
             let elsewhere = pr.auto_review.as_ref().is_some_and(|a| a.machine.is_some());
-            let is_rereview = self.store.prs.get(&key).is_some_and(|t| t.done_head().is_some_and(|h| t.rounds.last().is_some_and(|r| h != r.head)));
+            let is_rereview = self.store.prs.get(&key).is_some_and(|t| t.done_head().is_some());
             if let Some(r) = self.store.prs.get_mut(&key).and_then(|t| t.rounds.last_mut()).filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand)) {
                 // That machine's round of this commit came first: this one's gives way.
                 if elsewhere && !r.by_hand && r.head == head {
@@ -293,16 +293,18 @@ impl Reviewer {
                 continue;
             }
             let t = self.store.prs.get(&key);
+            let reply = t.and_then(|t| t.reply_due(pr));
             if review_seat(board, pr, seat_for(cfg, t, &board.lanes, pr), false).is_none() {
                 continue;
             }
-            if t.is_some_and(|t| t.had_round_of(&head) && !t.retries(&head, board.github_at)) {
+            if t.is_some_and(|t| t.had_round_of(&head) && !t.retries(&head, board.github_at)) && reply.is_none() {
                 continue;
             }
             if pr.mine && own::round_capped(t, cfg.own.max_rounds) {
                 continue;
             }
             let again = t.is_some_and(|t| !t.rounds.is_empty());
+            let held_since = reply.map_or(held_since, |at| at.max(held_since));
             if (again && now - held_since < own::quiet_ms(pr.mine)) || running.len() >= AT_ONCE {
                 continue;
             }
@@ -314,7 +316,8 @@ impl Reviewer {
             running.insert(key.clone());
             active.insert(key.clone());
             self.busy.insert(key);
-            jobs.push(Job::Review { pr: pr.clone(), since: since_done(t, &head), prev_diff_hash, head, seat, by_hand: false });
+            let since = reply.map(|_| head.clone()).or_else(|| since_done(t, &head));
+            jobs.push(Job::Review { pr: pr.clone(), since, prev_diff_hash, head, seat, by_hand: false });
         }
         // Beside the PRs' jobs: a close changes nothing of their rounds.
         jobs.extend(self.closes(board, &under_way));

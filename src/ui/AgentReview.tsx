@@ -340,7 +340,9 @@ function Written({ pr, review, detail, now, sessions, onShowSession }: { pr: PrI
   const [picked, setPicked] = useState<string | null>(null);
   // The PR whose earlier rounds are all shown, after a click on the `+`.
   const [allOf, setAllOf] = useState<string | null>(null);
-  const shown = reviews.find((w) => w.head === picked) ?? reviews[0];
+  // A reply can lead to another review of the same commit.
+  const roundKey = (w: WrittenReview) => `${w.head}:${w.at}`;
+  const shown = reviews.find((w) => roundKey(w) === picked) ?? reviews[0];
   if (!shown) return null;
   const latest = shown === reviews[0];
   // The latest few, and the rest behind a `+`: a PR reviewed at every push has a commit for each.
@@ -351,7 +353,7 @@ function Written({ pr, review, detail, now, sessions, onShowSession }: { pr: PrI
     <>
       {reviews.length > 1 && (
         <div className="ca-agentrev-rounds">
-          <Seg label="The review of which commit" look="text" options={rounds.map((w, i) => ({ id: w.head, label: short(w.head), note: ago(w.at, now), title: `${i === 0 ? 'The latest, reviewed' : 'Reviewed'} ${agoPhrase(w.at, now)}` }))} value={shown.head} onPick={setPicked} />
+          <Seg label="The review of which commit" look="text" options={rounds.map((w, i) => ({ id: roundKey(w), label: short(w.head), note: ago(w.at, now), title: `${i === 0 ? 'The latest, reviewed' : 'Reviewed'} ${agoPhrase(w.at, now)}` }))} value={roundKey(shown)} onPick={setPicked} />
           {hidden > 0 && (
             <button type="button" className="ca-agentrev-more" title={hidden === 1 ? 'The review of an earlier commit' : `The reviews of ${hidden} earlier commits`} onClick={() => setAllOf(pr.key)}>
               +{hidden}

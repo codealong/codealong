@@ -16,8 +16,8 @@
 // another; Approve there with your words sends review_pr, the toast says the draft went with its
 // comment, and once GitHub has no draft but your approval of the agent's review, the tab says you
 // submitted it and shows what the agent wrote (pr_agent_reviews, stubbed), the reviews of the
-// latest three commits a click away, each with its age, and a `+` for the rest, which wrap, an
-// earlier one saying whose and when.
+// latest three reviews a click away, each with its age, and a `+` for the rest, which wrap, an
+// earlier one saying whose and when, including a second review of the same commit.
 // The file count goes to Changes. The next
 // PR's review didn't start: it opens on Description, and its Reviews tab says why in red with
 // Try again beside it, as the line over its box does, saying why on hover; each tries it again
@@ -63,7 +63,7 @@
         { path: 'docs/guide.md', line: 40, body: 'Say what changed here too.' },
       ],
     },
-    { head: '1111111aaaa', stage: 'posted', at: Date.now() - 3 * 3600000, session: null, agent: 'Codex, gpt-5.5', link: 'https://github.com/o/r/pull/1#issuecomment-9', summary: 'An earlier review.', comments: [] },
+    { head: '309811aaaabbbb', stage: 'posted', at: Date.now() - 3 * 3600000, session: null, agent: 'Codex, gpt-5.5', link: 'https://github.com/o/r/pull/1#issuecomment-9', summary: 'An earlier review.', comments: [] },
     { head: '2222222aaaa', stage: 'posted', at: Date.now() - 4 * 3600000, session: null, agent: 'Codex, gpt-5.5', link: null, summary: 'Another.', comments: [] },
     { head: '3333333aaaa', stage: 'posted', at: Date.now() - 5 * 3600000, session: null, agent: 'Codex, gpt-5.5', link: null, summary: 'Another.', comments: [] },
     { head: '4444444aaaa', stage: 'posted', at: Date.now() - 6 * 3600000, session: null, agent: 'Codex, gpt-5.5', link: null, summary: 'Another.', comments: [] },
@@ -303,10 +303,10 @@
       // Each commit with how long ago it was reviewed, quieter.
       var rounds = function () { return all('.ca-agentrev-rounds [role="radio"]').map(function (b) { var n = b.querySelector('.ca-segctl-note'); return b.firstChild.textContent + (n ? ' (' + n.textContent + ')' : ''); }).join(' | '); };
       var more = function () { return q('.ca-agentrev-more'); };
-      check('the reviews of the latest three commits are a click away, the latest first, each with its age, and a + the rest', rounds() === '309811a (5m) | 1111111 (3h) | 2222222 (4h)' && /^The latest, reviewed 5m ago$/.test(q('.ca-agentrev-rounds [role="radio"]').title) && !!more() && more().textContent === '+7', rounds() + ' / ' + (more() && more().textContent));
+      check('the reviews of the latest three commits are a click away, the latest first, each with its age, and a + the rest', rounds() === '309811a (5m) | 309811a (3h) | 2222222 (4h)' && /^The latest, reviewed 5m ago$/.test(q('.ca-agentrev-rounds [role="radio"]').title) && !!more() && more().textContent === '+7', rounds() + ' / ' + (more() && more().textContent));
       press(more());
       await until(function () { return !more(); }, 3000, 'the + showed no more');
-      check('the + shows every commit’s, and takes itself away', rounds() === '309811a (5m) | 1111111 (3h) | 2222222 (4h) | 3333333 (5h) | 4444444 (6h) | 5555555 (7h) | 6666666 (8h) | 7777777 (9h) | 8888888 (10h) | 9999999 (11h)', rounds());
+      check('the + shows every commit’s, and takes itself away', rounds() === '309811a (5m) | 309811a (3h) | 2222222 (4h) | 3333333 (5h) | 4444444 (6h) | 5555555 (7h) | 6666666 (8h) | 7777777 (9h) | 8888888 (10h) | 9999999 (11h)', rounds());
       // Ten don't fit on one row of the panel, so they take more than one, every button inside it.
       var boxes = all('.ca-agentrev-rounds [role="radio"]').map(function (b) { return b.getBoundingClientRect(); });
       var rows = boxes.map(function (r) { return Math.round(r.top); }).filter(function (t, i, ts) { return ts.indexOf(t) === i; }).length;
@@ -315,8 +315,8 @@
       check('which wrap rather than widen the panel', rows > 1 && widest <= edge, rows + ' rows, the last button ending at ' + widest + ' of ' + edge);
       press(all('.ca-agentrev-rounds [role="radio"]')[1]);
       await until(function () { return !!q('.ca-agentrev-byline'); }, 3000, 'the earlier review never showed');
-      await until(function () { return /^Of 1111111/.test(q('.ca-agentrev-byline').textContent); }, 3000, 'the earlier review never showed');
-      check('an earlier review says whose and when', /^Of 1111111, 3h ago, by Codex, gpt-5\.5/.test(q('.ca-agentrev-byline').textContent) && all('.ca-agentrev-comment').length === 0, q('.ca-agentrev-byline').textContent);
+      await until(function () { return /^Of 309811a/.test(q('.ca-agentrev-byline').textContent); }, 3000, 'the earlier review never showed');
+      check('an earlier review of the same commit says whose and when', /^Of 309811a, 3h ago, by Codex, gpt-5\.5/.test(q('.ca-agentrev-byline').textContent) && all('.ca-agentrev-comment').length === 0 && /An earlier review/.test(q('.ca-agentrev-body').textContent), q('.ca-agentrev-byline').textContent);
       press(q('.ca-prinsp .ca-prinsp-files'));
       await until(function () { return shownTab() === 'Changes'; }, 3000, 'the file count didn’t go to Changes');
       check('the file count goes to Changes, and its files show', !hidden(q('.ca-prinsp .ca-prfiles-sec')) && hidden(auto()), shownTab());

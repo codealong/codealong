@@ -31,6 +31,7 @@ pub(super) fn record_started(t: &mut Tracked, pr: &PrItem, head: &str, by_hand: 
     r.parts = parts;
     r.by_hand = by_hand;
     r.diff_hash = diff_hash;
+    r.reply_at = Some(author_reply(pr).unwrap_or(0));
     t.rounds.push(r);
     said
 }
@@ -122,8 +123,8 @@ pub(super) fn asked_to_review(board: &Board, store: &Store, global: &ReviewsCfg,
 /// since then. An answer to you left where only its badge said so was lost among the PRs nobody
 /// asked you of (2026-10-22). One assigned to you since your last review says so already, in every
 /// repo (board.rs `pr_item`, `TurnKind::Assigned`). Before the snoozes and `apply`, which go by whether a PR waits on
-/// you, so it's reviewed as any PR that does, once for each commit: an author's words alone start
-/// nothing the agent hasn't done. Only for a PR the board has as GitHub has it now (`read_now`,
+/// you, so it's reviewed as any PR that does, including an author's new reply at the same commit
+/// (`Tracked::reply_due`). Only for a PR the board has as GitHub has it now (`read_now`,
 /// `board::read_now`: a repo whose PRs are read, or the PR read by its number): a repo no longer
 /// read keeps its PRs as last read, and GitHub's search has the last word on them
 /// (`board::pr_items`).
