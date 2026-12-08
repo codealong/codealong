@@ -250,7 +250,7 @@ impl Reviewer {
             let on = on(cfg);
             // Another machine of yours has its review (`reviewer_of`).
             let elsewhere = pr.auto_review.as_ref().is_some_and(|a| a.machine.is_some());
-            let is_rereview = self.store.prs.get(&key).is_some_and(|t| t.done_head().is_some());
+            let is_rereview = self.store.prs.get(&key).and_then(|t| t.done_head().zip(t.rounds.last())).is_some_and(|(h, r)| h != r.head || !r.by_hand);
             if let Some(r) = self.store.prs.get_mut(&key).and_then(|t| t.rounds.last_mut()).filter(|r| r.stage == ReviewStage::Reviewing && (on || r.by_hand)) {
                 // That machine's round of this commit came first: this one's gives way.
                 if elsewhere && !r.by_hand && r.head == head {
@@ -312,11 +312,11 @@ impl Reviewer {
             if seat_paused(&seat, accounts, groups, home) {
                 continue;
             }
-            let prev_diff_hash = t.and_then(Tracked::last_done_diff_hash).map(String::from);
+            let prev_diff_hash = t.filter(|_| reply.is_none()).and_then(Tracked::last_done_diff_hash).map(String::from);
             running.insert(key.clone());
             active.insert(key.clone());
             self.busy.insert(key);
-            let since = reply.map(|_| head.clone()).or_else(|| since_done(t, &head));
+            let since = since_done(t, &head, reply.is_some());
             jobs.push(Job::Review { pr: pr.clone(), since, prev_diff_hash, head, seat, by_hand: false });
         }
         // Beside the PRs' jobs: a close changes nothing of their rounds.
