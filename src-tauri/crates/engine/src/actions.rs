@@ -1585,6 +1585,60 @@ mod tests {
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 
+    /// Tagging a bot with `--landing` is refused before replacing its saved tag, so an earlier
+    /// tag (such as `--ending handoff`) stays intact.
+    #[test]
+    fn tagging_a_bot_with_landing_is_refused_and_preserves_existing_tag() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-bot-tag-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["actions::tests::tagging_a_bot_with_landing_is_refused_and_preserves_existing_tag", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own), "never the real home folder");
+
+        let bot_key = "claude:northwind:bot-1";
+        let reg_key = "claude:northwind:reg-1";
+        let mut bot = crate::fixtures::session(bot_key);
+        bot.status = crate::model::Status::Idle;
+        bot.bot = Some(crate::model::SessionBot { id: "b-1".into(), slug: "security".into(), name: "Security Watch".into(), n: 2, current: true, ..Default::default() });
+        let mut reg = crate::fixtures::session(reg_key);
+        reg.status = crate::model::Status::Idle;
+        let board = crate::model::Board {
+            lanes: vec![crate::fixtures::lane("/work", vec![bot, reg])],
+            ..crate::model::Board::default()
+        };
+        let engine = Handle::over(board);
+        let from = From::Command(Some("claude:northwind:orch".into()));
+
+        // Tag the bot with an ending first.
+        local(&engine, &from, api::SESSION_TAG, bot_key, json!({ "ending": "handoff" })).unwrap();
+        assert_eq!(crate::tags::current().sessions.get(bot_key).and_then(|t| t.insight.ending.as_deref()), Some("handoff"));
+
+        // Attempting to tag the bot with `--landing` fails and preserves `--ending handoff`.
+        let err = local(&engine, &from, api::SESSION_TAG, bot_key, json!({ "landing": "pushed" })).unwrap_err();
+        assert!(err.contains("--landing"), "{err}");
+        let kept = crate::tags::current().sessions.get(bot_key).unwrap().clone();
+        assert_eq!(kept.insight.ending.as_deref(), Some("handoff"));
+        assert_eq!(kept.insight.landing, None);
+
+        // Regular sessions still accept `--landing`.
+        local(&engine, &from, api::SESSION_TAG, reg_key, json!({ "landing": "pushed" })).unwrap();
+        assert_eq!(crate::tags::current().sessions.get(reg_key).and_then(|t| t.insight.landing.as_deref()), Some("pushed"));
+
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
     /// Archiving a session must not bypass its account-group boundary restriction: after
     /// `ArchivedIndex::extract`, an out-of-group reader is denied both `SESSION_PAGE` and
     /// `SESSION_NEWER`.

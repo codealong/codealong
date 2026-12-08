@@ -638,6 +638,9 @@ fn rewrite_session_for_windows(short: &str, s: &mut crate::model::Session) {
     // Its read as this Mac shows one, whatever an older Mac's held of it.
     if let Some(i) = s.insight.as_mut() {
         crate::insights::settle_put_off(i);
+        if s.bot.is_some() {
+            i.landing = None;
+        }
     }
 }
 
@@ -1354,6 +1357,27 @@ mod tests {
         let archived_entry = entry_for_windows("a1b2c3d4e5", &tag, crate::archived::ArchivedEntry { lane: chats, session: renamed_bare });
         assert_eq!(archived_entry.lane.headline, "`claude` · Orchestrator");
         assert_eq!((archived_entry.session.title.as_str(), archived_entry.session.headline.as_str()), ("Orchestrator", "`claude` · Orchestrator"));
+        // An older Mac's bot session with `landing` set has its landing cleared so boards and
+        // windows never classify the bot as Done or show a code-landing chip, while regular
+        // sessions keep their landing.
+        let mut replica = Replica::default();
+        let remote_bot = Session {
+            bot: Some(crate::model::SessionBot { id: "b-1".into(), slug: "security".into(), name: "Security Watch".into(), n: 2, current: true, ..Default::default() }),
+            insight: Some(crate::model::SessionInsight { landing: Some("landed".into()), ending: Some("report".into()), ..Default::default() }),
+            ..session("claude:claude:bot", Status::Idle)
+        };
+        let remote_regular = Session {
+            insight: Some(crate::model::SessionInsight { landing: Some("landed".into()), ..Default::default() }),
+            ..session("claude:claude:reg", Status::Idle)
+        };
+        let bot_lane = lane("/b", vec![remote_bot.clone(), remote_regular]);
+        replica.apply(FeedMsg { rev: 1, full: true, lanes: vec![bot_lane.clone()], ..Default::default() });
+        let lanes = for_windows("a1b2c3d4e5", &tag, &replica);
+        assert_eq!(lanes[0].sessions[0].insight.as_ref().and_then(|i| i.landing.as_deref()), None);
+        assert_eq!(lanes[0].sessions[0].insight.as_ref().and_then(|i| i.ending.as_deref()), Some("report"));
+        assert_eq!(lanes[0].sessions[1].insight.as_ref().and_then(|i| i.landing.as_deref()), Some("landed"));
+        let archived_bot = entry_for_windows("a1b2c3d4e5", &tag, crate::archived::ArchivedEntry { lane: bot_lane, session: remote_bot });
+        assert_eq!(archived_bot.session.insight.as_ref().and_then(|i| i.landing.as_deref()), None);
     }
 
     #[test]
