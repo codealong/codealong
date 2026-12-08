@@ -902,12 +902,13 @@ pub fn logo_status_with<'a>(lanes: impl IntoIterator<Item = &'a Lane>, prs: &[Pr
             Status::Working => LogoStatus::Working,
             // Snoozed, it's off the bar's Needs you and Your turn, so off the mark too. Set aside,
             // its side conversation is at work for it, as the bar lists it, as is one waiting for
-            // Jev's read of its reply.
+            // Jev's read of its reply, or on active reporting helpers.
             _ if s.snoozed_until.is_some() => LogoStatus::Idle,
             _ if s.aside.is_some() || s.reading.is_some() => LogoStatus::Working,
             Status::Error => LogoStatus::Error,
             Status::Needs => LogoStatus::Needs,
             Status::Unread => LogoStatus::Unread,
+            Status::Idle | Status::Stopped if s.waiting_on_helpers() => LogoStatus::Working,
             Status::Idle | Status::Stopped => LogoStatus::Idle,
         });
     let pr = prs.iter().any(|p| (reviews && p.waits_on_review()) || (merges && p.waits_on_merge() && !p.waits_on_review()));

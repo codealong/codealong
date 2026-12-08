@@ -215,6 +215,11 @@ describe('the status filters on a session', () => {
     expect(sessionIn(at('working'), 'working')).toBe(true);
     expect(sessionIn(at('unread'), 'unread')).toBe(true);
     expect(sessionIn(at('idle'), 'working')).toBe(false);
+    // An idle parent waiting on reporting helpers matches the Working filter through shownSessionsOf.
+    const coord = item(lane('/r/a'), session('coord', { status: 'idle', lastActivity: NOW, waitingHelpers: { working: 1, waiting: 0, since: NOW - 60_000 } }));
+    const plain = item(lane('/r/a'), session('plain', { status: 'idle', lastActivity: NOW }));
+    expect(sessionIn(coord, 'working')).toBe(true);
+    expect(shownSessionsOf([coord, plain], NOW - DAY, new Set(), '', ['working']).map((r) => r.session.key)).toEqual(['coord']);
   });
 
   it('goes by its worktree’s PR for In review and PR needs work, and by the bay otherwise', () => {
@@ -596,6 +601,11 @@ describe('the Sessions view’s lists', () => {
       expect(keysOf(placeHelpers(items, false, new Set([kid.key])))).toEqual([boss.key, kid.key, 'claude:claude:grandkid']);
       // Not under a helper that isn't listed itself.
       expect(keysOf(placeHelpers(sessionItemsOf([lane('/r/a', [boss, { ...kid, status: 'idle' }, grandkid('idle')])]), false, new Set([kid.key])))).toEqual([boss.key]);
+      // Three-level chain: an idle helper waiting on its working reporting child stays listed so
+      // its working child stays visible underneath it.
+      const waitingMid = { ...kid, status: 'idle' as const, waitingHelpers: { working: 1, waiting: 0, since: NOW - 60_000 } };
+      const deep = sessionItemsOf([lane('/r/a', [boss, waitingMid, grandkid('working')])]);
+      expect(keysOf(placeHelpers(deep, false))).toEqual([boss.key, kid.key, 'claude:claude:grandkid']);
     });
 
     it('puts a pinned session’s helpers under it among the pinned ones', () => {
@@ -710,6 +720,14 @@ describe('the Sessions view’s lists', () => {
       const bots = botTops([head], rest, unlisted, 'apart');
       expect(underOf(bots)).toEqual([['bot', ['asks', 'its-own', 'busy', 'busy-failed']]]);
       expect(keysOf(bots.rest)).toEqual(['its-started', 'started', 'yours']);
+      // An idle bot helper waiting on its own working reporting child stays in unlistedHelpers too.
+      const mid = session('mid', { status: 'idle', helper: { parent: 'bot', report: true }, waitingHelpers: { working: 1, waiting: 0, since: NOW - 60_000 } });
+      const leaf = session('leaf', { status: 'working', helper: { parent: 'mid', report: true } });
+      const nestedItems = sessionItemsOf([lane('/r/a', [mid, leaf])]);
+      const nestedRest = placeHelpers(nestedItems, false, new Set(), [...nestedItems, head]);
+      const nestedUnlisted = unlistedHelpers(nestedItems, new Set(keysOf(nestedRest)), new Set());
+      expect(keysOf(nestedUnlisted)).toEqual(['mid', 'leaf']);
+      expect(underOf(botTops([head], nestedRest, nestedUnlisted, 'apart'))).toEqual([['bot', ['mid', 'leaf']]]);
     });
 
     it('takes the sessions it started too, whatever they wait on, with Started sessions under theirs', () => {
