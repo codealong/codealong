@@ -80,13 +80,10 @@ fn command_output(v: &Value) -> Option<&str> {
     } else {
         return None;
     };
-    let exited = header.contains("Command exited with code ") || header.contains("The command exited with code ");
-    if !exited {
-        return None;
-    }
+    let is_exit_line = |l: &str| l.starts_with("Command exited with code ") || l.starts_with("The command exited with code ");
     match kind {
-        "GENERIC" => (content.starts_with("Created At: ") || content.starts_with("The tool's output was truncated")).then_some(output),
-        "SYSTEM_MESSAGE" => (header.contains("finished with result:\nCommand exited with code ") || header.contains("finished with result:\nThe command exited with code ")).then_some(output),
+        "GENERIC" => ((content.starts_with("Created At: ") || content.starts_with("The tool's output was truncated")) && header.lines().any(is_exit_line)).then_some(output),
+        "SYSTEM_MESSAGE" => header.split_once("\" finished with result:\n").is_some_and(|(_, tail)| tail.lines().any(is_exit_line)).then_some(output),
         _ => None,
     }
 }
@@ -865,6 +862,26 @@ mod tests {
             ]
         );
         assert_eq!(pushes_on(&bg, &bg_src), vec![("topic-a".to_string(), 7000), ("topic-b".to_string(), 7000)]);
+
+        // Background task completion with Duration / truncation / pre-tool hook metadata between
+        // `finished with result:` and `Command exited with code 0.`.
+        let p_dur = planner(200, "git push -u origin feat/cli && gh pr create --repo acme/app --title t");
+        let bg_trunc_dur = system_msg(
+            205,
+            "1970-01-01T00:00:09Z",
+            "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=1970-01-01T00:00:09Z sender=abc/task-201 priority=MESSAGE_PRIORITY_HIGH content=Task id \"abc/task-201\" finished with result:\nThe tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/output.txt.\n\nHere is a preview with the middle of the output truncated:\nDuration: 14s\nCommand exited with code 0.\n\nCommand output:\nTo github.com:acme/app.git\r\n * [new branch]          HEAD -> feat/cli\r\nCreating pull request for feat/cli into main in acme/app\r\n\r\r⣾\rhttps://github.com/acme/app/pull/4370\r\n\nLog: file:///tmp/task-201.log\n</SYSTEM_MESSAGE>",
+        );
+        let p_hook = planner(210, "git push origin HEAD:feat/cli");
+        let bg_hook_dur = system_msg(
+            215,
+            "1970-01-01T00:00:10Z",
+            "<SYSTEM_MESSAGE>\n[Message] sender=abc/task-211 content=Task id \"abc/task-211\" finished with result:\nA pre-tool hook changed the arguments of this tool call before it ran. Changed: CommandLine.\n\nDuration: 40s\nCommand exited with code 0.\n\nCommand output:\nTo github.com:acme/app.git\r\n   1111111..2222222  HEAD -> feat/cli\r\n</SYSTEM_MESSAGE>",
+        );
+        let dur_text = format!("{p_dur}\n{bg_trunc_dur}\n{p_hook}\n{bg_hook_dur}");
+        let dur_src = Source::Text(&dur_text);
+        assert_eq!(pr_marks_on(&bg_trunc_dur, &dur_src), vec![("https://github.com/acme/app/pull/4370".to_string(), 9000)]);
+        assert_eq!(pushes_on(&bg_trunc_dur, &dur_src), vec![("feat/cli".to_string(), 9000)]);
+        assert_eq!(pushes_on(&bg_hook_dur, &dur_src), vec![("feat/cli".to_string(), 10000)]);
 
         // Older agy format (`The command exited with code 0.\nOutput:\n`) and `git -C` + `Source::File`.
         let p_older = planner(20, "git -C /tmp/work push origin HEAD:main");
