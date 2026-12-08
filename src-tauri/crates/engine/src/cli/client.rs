@@ -127,6 +127,8 @@ impl Client {
                     app = Some(s);
                     started = true;
                 }
+                // Said whatever the flags: what answers is then a lighter board than the server's.
+                Err(e) if e == crate::serve::BUSY => eprintln!("Codealong's server is running but too busy to answer, so Codealong's files answer this instead."),
                 Err(e) if verbose => eprintln!("{e}"),
                 Err(_) => {}
             }

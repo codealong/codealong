@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { freshAsks, offersFresh, SLOW_AFTER_MS, slowBecause, STOP_AFTER_MS, waitWords } from './serverWait';
+import { noticeAction } from './notices';
+import { BUSY_FRESH_NOTICE, BUSY_NOTICE, busyNotice, freshAsks, offersFresh, SLOW_AFTER_MS, slowBecause, STOP_AFTER_MS, waitWords } from './serverWait';
 import type { Load, ServerWait } from './types';
 
 const load = (over: Partial<Load>): Load => ({ level: 'calm', perCpu: 0.5, cpus: 10, memoryFree: 50, memoryShort: false, ...over });
@@ -41,6 +42,30 @@ describe('waitWords', () => {
       detail: 'It’s running but too busy to answer. Your agents and terminals carry on in it. This machine is strained, which slows it down.',
     });
     expect(waitWords({ ...w, load: load({}) }, at + 75_000).detail).toBe('It’s running but too busy to answer. Your agents and terminals carry on in it. 1:15 so far.');
+  });
+});
+
+describe('busyNotice', () => {
+  it('says a busy server in a notice where the window shows a board, with Start fresh once it has gone on a minute', () => {
+    const w: ServerWait = { kind: 'busy', since: at, canStop: true, load: load({ level: 'strained' }) };
+    expect(busyNotice(w, at + 30_000)).toEqual({
+      key: BUSY_NOTICE,
+      title: 'Codealong’s server isn’t answering',
+      text: 'It’s running but too busy to answer, so what Codealong shows may be out of date. Your agents and terminals carry on in it. This machine is strained, which slows it down.',
+    });
+    const fresh = busyNotice(w, at + STOP_AFTER_MS);
+    expect(fresh?.key).toBe(BUSY_FRESH_NOTICE);
+    expect(fresh?.text).toContain(freshAsks(w));
+    expect(noticeAction(fresh!)).toEqual({ label: 'End them and start fresh', startsFresh: true });
+    expect(noticeAction(busyNotice(w, at + 30_000)!)).toBeNull();
+    // Where it can't be ended, it's only said.
+    expect(busyNotice({ ...w, canStop: false }, at + 10 * STOP_AFTER_MS)?.key).toBe(BUSY_NOTICE);
+  });
+
+  it('says nothing of the other waits, which leave no board on screen to be out of date', () => {
+    expect(busyNotice({ kind: 'switching', since: at, canStop: true }, at + 10 * STOP_AFTER_MS)).toBeNull();
+    expect(busyNotice({ kind: 'starting', since: at, canStop: false }, at)).toBeNull();
+    expect(busyNotice(null, at)).toBeNull();
   });
 });
 

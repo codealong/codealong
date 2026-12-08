@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { emitNotice, onWindowNotice } from './api';
 import { duration } from './format';
 import { errorText } from './report';
+import { BUSY_FRESH_NOTICE } from './serverWait';
 import type { Notice } from './types';
 
 /** What a dismissal goes by. A notice that comes back in other words is said again. */
@@ -46,12 +47,14 @@ export function untilPhrase(n: Notice, now: number): string | null {
 }
 
 /** What a notice offers: a file to open, a review that didn't start or wasn't posted to try
- *  again, or an account to sign in. */
-export type NoticeAction = { label: string; opens: 'settings-file' } | { label: string; reviews: { key: string; number: number } } | { label: string; signsIn: string };
+ *  again, an account to sign in, or a server too busy to answer to end for a fresh one. */
+export type NoticeAction = { label: string; opens: 'settings-file' } | { label: string; reviews: { key: string; number: number } } | { label: string; signsIn: string } | { label: string; startsFresh: true };
 
 /** What a notice offers, by what it's about. */
 export function noticeAction(n: Notice): NoticeAction | null {
   if (n.key === 'config') return { label: 'Open config.toml', opens: 'settings-file' };
+  // Its text says what this ends, so the card is the question the loading screen asks.
+  if (n.key === BUSY_FRESH_NOTICE) return { label: 'End them and start fresh', startsFresh: true };
   if (n.reviewAgain) return { label: 'Try again', reviews: { key: n.reviewAgain, number: Number(n.reviewAgain.split('#')[1]) } };
   if (n.signIn) return { label: 'Sign in', signsIn: n.signIn };
   return null;

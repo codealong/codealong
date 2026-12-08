@@ -707,15 +707,17 @@ fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<S
 /// connection silent for 20 s, found it answering nobody and started another (2026-12-08). Starting
 /// one takes the job out of launchd first, which ended the server and the 7 agents and 3
 /// terminals it ran. So a start waits for it to answer (`answer`, `since` saying how long it has
-/// waited), and starts one only once the lock is free (it went), or the one holding it was ended
-/// for a fresh one (`beside_forced`), or, for the app, you ask from the loading screen (`fresh`,
-/// `start_fresh`). Nothing ends it on its own: a server that holds its files is there, and only
+/// waited), and starts one only once the lock is free (it went), or, for the app, you ask from the
+/// loading screen (`fresh`, `start_fresh`). A start that has just ended a server in its exec for a
+/// fresh one starts beside it without coming here (`ensure_under`); a later one comes here, since
+/// the server that started beside it, which may be running agents by now, may be what's busy.
+/// Nothing ends it on its own: a server that holds its files is there, and only
 /// you can weigh what ending it ends. The wait goes `BUSY_ROUND` at a time and then says it's
 /// `BUSY`: the command's ends so, and it reads the files instead; the app's goes round again,
 /// letting go of the start lock meanwhile for the commands waiting on it. `app` is when the app's
 /// wait began (`busy_began`), for its windows to say; the command's is none, and says nothing.
 fn wait_out_busy(support: &std::path::Path, app: Option<i64>, mut answer: impl FnMut() -> Option<Status>, mut fresh: impl FnMut() -> bool, mut since: impl FnMut() -> Duration, waits: &mut dyn FnMut(Waiting)) -> Result<Option<Status>, String> {
-    let gone = || run_lock(support).is_ok() || beside_forced(forced_note(support).as_ref(), util::now_ms(), crate::procs::pid_alive);
+    let gone = || run_lock(support).is_ok();
     if gone() {
         return Ok(None);
     }
@@ -1018,6 +1020,13 @@ fn forced_note(support: &std::path::Path) -> Option<Forced> {
     store::read::<Forced>(&forced_path(support), "the server ended for a fresh one").ok().flatten()
 }
 
+/// Whether a server was ended for a fresh one (`force_out`) at `since` (ms) or after: by the start
+/// that asks, which goes on to start one beside it, where a later start waits on whatever holds
+/// the run lock (`wait_out_busy`).
+fn forced_since(support: &std::path::Path, since: i64) -> bool {
+    forced_note(support).is_some_and(|f| f.at >= since)
+}
+
 /// The server ended has gone and a server has the run lock: the note is done.
 fn clear_forced(support: &std::path::Path) {
     let _ = std::fs::remove_file(forced_path(support));
@@ -1061,11 +1070,15 @@ pub fn ensure_held(own: bool, since: Option<i64>, waits: &mut dyn FnMut(Waiting)
 
 fn ensure_under(own: bool, since: Option<i64>, waits: &mut dyn FnMut(Waiting)) -> Result<Status, String> {
     let support = config::support_dir();
+    let asked = util::now_ms();
     let found = match running().or_else(|| {
         let began = Instant::now();
         wait_out_exec(&support, || running_within(Duration::from_secs(2)), move || began.elapsed(), waits)
     }) {
         Some(s) => Some(s),
+        // The server in its exec, ended for a fresh one as you asked just now, holds the run lock
+        // until its exec is through: one starts beside it (`beside_forced`).
+        None if forced_since(&support, asked) => None,
         None => {
             let began = Instant::now();
             let fresh = || FRESH.swap(false, Ordering::SeqCst);
@@ -1655,6 +1668,31 @@ mod tests {
         };
         assert!(matches!(wait_out_busy(&support, None, ask, never, || Duration::ZERO, &mut |_| {}), Ok(None)));
         assert!(!asked.get());
+    }
+
+    /// After Start fresh ended a server in its exec, the one ended holds the run lock until its exec
+    /// is through, and the server started beside it may be running agents by then: only the start
+    /// that ended it starts beside it. A later start that finds nothing answering waits as on any
+    /// busy server, rather than taking the new one's job out of launchd.
+    #[test]
+    fn only_the_start_that_ended_a_server_in_its_exec_starts_beside_it() {
+        let support = crate::fixtures::scratch("busy-after-fresh");
+        let _held = run_lock(&support).unwrap();
+        let mut ended = std::process::Command::new(crate::procs::posix_tool("sh")).args(["-c", "exec sleep 120"]).spawn().unwrap();
+        let began = util::now_ms();
+        store::save(&forced_path(&support), &Forced { pid: ended.id(), at: began + 5 }).unwrap();
+        assert!(forced_since(&support, began), "the start that ended it starts beside it");
+        assert!(!forced_since(&support, began + 10_000), "a start that began after doesn't");
+        // That later start, with the server started beside it too busy to answer: waited on.
+        let looks = std::cell::Cell::new(0u32);
+        let silent = || {
+            looks.set(looks.get() + 1);
+            None
+        };
+        let since = || Duration::from_secs(5) * looks.get();
+        assert_eq!(wait_out_busy(&support, None, silent, || false, since, &mut |_| {}).unwrap_err(), BUSY);
+        let _ = ended.kill();
+        let _ = ended.wait();
     }
 
     /// The app's wait tells its windows, as of when it began across its rounds, and starts one in
