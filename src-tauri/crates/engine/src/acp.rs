@@ -2040,6 +2040,10 @@ done"#,
         assert!(handover::has_waiting_idle_dispatch(key));
     }
 
+    pub(crate) fn has_waiting_idle_dispatch(key: &str) -> bool {
+        handover::has_waiting_idle_dispatch(key)
+    }
+
     /// A bot's session is handed Codealong's own server as it starts or loads (`harness::BotTools`),
     /// which its agent runs for it; any other session, and a fork, none.
     #[test]
