@@ -5521,7 +5521,7 @@ canStop: boolean,
  */
 load?: Load, };
 
-export type ServerWaitKind = "starting" | "switching" | "replacing";
+export type ServerWaitKind = "starting" | "switching" | "replacing" | "busy";
 
 export type Session = { 
 /**
