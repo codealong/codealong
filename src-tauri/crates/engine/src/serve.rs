@@ -295,7 +295,12 @@ pub fn start() -> Result<Ctx, String> {
     hibernate::spawn(engine.clone());
     // Adapters of sessions Codealong runs that sat unused long enough to retire, where their
     // harness's keeps what it loaded (acp/handover/idle.rs), on a clock of their own too.
-    acp::spawn_idle_retirer();
+    let shown = engine.clone();
+    acp::spawn_idle_retirer(move || {
+        let (board, archived) = shown.snapshot();
+        let sessions = board.lanes.iter().flat_map(|l| &l.sessions).chain(archived.iter().map(|(_, s)| s));
+        sessions.filter(|s| s.tasks.iter().any(|t| t.ended_at.is_none())).map(|s| s.key.clone()).collect()
+    });
     // Worktrees Mark as done left for later go once their days are up (worktree_sweep.rs).
     crate::worktree_sweep::spawn(engine.clone());
     // Sessions waiting to be ended once their turn has, between the boards it publishes.

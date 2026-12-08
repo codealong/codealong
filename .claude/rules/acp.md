@@ -205,7 +205,9 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   starts the updated package (`acp/handover.rs` `take_over` and `retire_if_stale`). One whose
   harness keeps what it loaded (`Adapter::acp_retire_idle_after`: Codex, 15 minutes) is retired
   the same way once it has sat that long unleased with no session's turn begun or ended, and
-  nothing under way on it (`acp/handover/idle.rs`, looked at once a minute).
+  nothing under way on it: not while a session on it left a command running (the board's
+  `tasks`, which `account_busy` doesn't see), while its account is off, or if it can't load a
+  session again (`acp/handover/idle.rs` `Keep`, looked at once a minute).
 - Each adapter leads a process group of its own with a watcher in it (`os/procs/lifeline.rs`)
   that ends the group, SIGTERM then SIGKILL five seconds later, when the server goes without
   handing the adapter over, a crash or SIGKILL included: what the adapter started (its `claude`
