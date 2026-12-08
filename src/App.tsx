@@ -152,7 +152,7 @@ export function App() {
   const boardRead = !!board && !board.loading;
 
   const chrome = useMainWindowChrome(board, toasts);
-  const { settings, openSettings, usageOf, setUsageOf, setMeetingsOpen, previewFor, setPreviewFor, renaming, setRenaming, setSnoozing, setCleaning, openRepo, zoom, reload, theme, logoStatus, pickTheme, barPlace, pickBarPlace, startSignIn, turnOffTraining, resetLimits, openWindow } = chrome;
+  const { settings, openSettings, usageOf, setUsageOf, setMeetingsOpen, previewFor, setPreviewFor, renaming, setRenaming, setSnoozing, setCleaning, setDeleting, openRepo, zoom, reload, theme, logoStatus, pickTheme, barPlace, pickBarPlace, startSignIn, turnOffTraining, resetLimits, openWindow } = chrome;
   // Merge and done…'s dialog (ui/MergeDone.tsx), over whatever the window shows, so one GitHub
   // refused comes back in front of you.
   const mergingDone = useMergeDone(true);
@@ -650,7 +650,7 @@ export function App() {
     selected, setSelectedKey, panelFrom, drill, setDrill, moving, setMoving, activeSessions,
     unfoldSessionRow, clearFilters, setQuery, open, openRow, setArchived, newSession, reveal, queue, leftAndOn,
     picks, sessionPins, lanePins, onDesktop, keptSessions, mergingDone, doneHelpers, boardItems: boardEdits.boardItems,
-    facets, setFacets, focusBox, setRenaming, setPreviewFor, openSettings, setCleaning,
+    facets, setFacets, focusBox, setRenaming, setPreviewFor, openSettings, setCleaning, setDeleting,
   });
 
   // A PR's menus (usePrMenus.ts): its right-click menu with this window's own, the same menu

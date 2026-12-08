@@ -14,7 +14,7 @@ import { errorText, type Report } from '../report';
 import { reviewsSnoozeMenu } from '../snooze';
 import { reviewChange, STATUSES, STATUS_WORD, todosPrompt, waitingChange, type TodoOp } from '../todos';
 import type { ChromeProfile, Label, Lane, PathKind, Pr, PrItem, Profile, Schedule, Session, Todo } from '../types';
-import { cleanUpItem, copyItem, desktopItem, type Editors, item, laidOut, newSessionItem, prItem, reuseItem, sections, some } from './shared';
+import { cleanUpItem, copyItem, deleteItem, desktopItem, type Editors, item, laidOut, newSessionItem, prItem, reuseItem, sections, some } from './shared';
 
 export interface LanesCan {
   report: Report;
@@ -143,6 +143,8 @@ export interface LaneCan {
   todos?: MenuSpec;
   /** Asks to remove it, where the window has a dialog for it (the main window). */
   cleanUp?: (lanes: Lane[]) => void;
+  /** Asks to delete it with what only it has, where the window has a dialog for it. */
+  deleteWorktree?: (lane: Lane) => void;
   /** Pins it to this window's own list. */
   pin?: MenuAction;
   /** What's on the desktop, as `ref:key`, for Pin to desktop. */
@@ -170,6 +172,7 @@ export interface LaneActions {
   automation?: MenuAction;
   reuse?: MenuAction;
   cleanUp?: MenuAction;
+  delete?: MenuAction;
   pin?: MenuAction;
   desktop?: MenuAction;
   copyPath?: MenuAction;
@@ -204,6 +207,7 @@ export function laneActions(lane: Lane, can: LaneCan): LaneActions {
     automation: can.automation && lane.repoSlug && !lane.device ? { label: `Automation for ${lane.repoSlug}…`, run: () => can.automation?.(lane.repoSlug ?? '') } : undefined,
     reuse: reuseItem(lane, report),
     cleanUp: cleanUpItem([lane], can.cleanUp),
+    delete: deleteItem(lane, can.deleteWorktree),
     pin: can.pin,
     desktop: can.desktop ? desktopItem('worktree', lane.id, can.desktop, report) : undefined,
     copyPath: copyItem('Copy path', lane.path, 'worktree path', report),
@@ -219,7 +223,7 @@ export function laneActions(lane: Lane, can: LaneCan): LaneActions {
 const LANE_MENU = [
   ['open', 'terminal', 'editor', 'openIn', 'finder', 'preview', 'pr', 'reveal', 'newSession', 'setPreview', 'automation'],
   ['todos', 'boards'],
-  ['reuse', 'cleanUp'],
+  ['reuse', 'cleanUp', 'delete'],
   ['pin', 'desktop'],
   ['copyPath', 'copyBranch', 'copyPr', 'copyPreview'],
 ] as const;

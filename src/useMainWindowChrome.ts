@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { accountActsOf } from './accountActs';
-import { onCheckUpdates, onCloseIdle, onCloseStale, onNewWindow, onSetupMenu, onUsageMenu, onWebsiteMenu, onWindowToast, openProjectWindow, openUrl, refresh, setTheme, setupNeeded, WEBSITE, windowLabel } from './api';
+import { onCheckUpdates, onCleanUpWorktrees, onCloseIdle, onCloseStale, onNewWindow, onSetupMenu, onUsageMenu, onWebsiteMenu, onWindowToast, openProjectWindow, openUrl, refresh, setTheme, setupNeeded, WEBSITE, windowLabel } from './api';
 import { useFullScreen, useGlass } from './glass';
 import { CODEALONG_REPO } from './improve';
 import { useKeysShown } from './keysShown';
@@ -26,10 +26,11 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
   // Settings, open at a section; at one account when a usage chip opened it. ⌘, comes back to
   // the section you left, as macOS settings do (useSettingsAt.ts).
   const { settings, setSettings, openSettings, closeSettings } = useSettingsAt();
-  // File › Close idle sessions… (ui/CloseIdleDialog.tsx) and Close stale terminals…
-  // (ui/CloseStaleDialog.tsx).
+  // File › Close idle sessions… (ui/CloseIdleDialog.tsx), Close stale terminals…
+  // (ui/CloseStaleDialog.tsx) and Clean up worktrees… (ui/CleanUpListDialog.tsx).
   const [closeIdle, setCloseIdle] = useState(false);
   const [closeStale, setCloseStale] = useState(false);
+  const [cleanUpList, setCleanUpList] = useState(false);
   // Set up Codealong (ui/SetupDialog.tsx): by itself in the main window on a first run, and from
   // the app menu's Set up Codealong… whenever asked.
   const [setup, setSetup] = useState(false);
@@ -44,8 +45,10 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
   // What Pick a time… in a Snooze menu, in this window or another, asked to snooze
   // (ui/SnoozeDialog.tsx).
   const [snoozing, setSnoozing] = useState<SnoozeAsk | null>(null);
-  // The worktrees Clean up worktree… asks about (ui/CleanUpDialog.tsx).
+  // The worktrees Clean up worktree… asks about (ui/CleanUpDialog.tsx), and the one Delete
+  // worktree… does (ui/DeleteWorktreeDialog.tsx).
   const [cleaning, setCleaning] = useState<Lane[] | null>(null);
+  const [deleting, setDeleting] = useState<Lane | null>(null);
 
   // The app menu's Check for updates…: a toast in the window you asked from says how it goes
   // (ui/Updates.tsx), and Settings stays shut.
@@ -75,6 +78,7 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
   useEffect(() => onWindowToast(setToast), [setToast]);
   useEffect(() => onCloseIdle(() => setCloseIdle(true)), []);
   useEffect(() => onCloseStale(() => setCloseStale(true)), []);
+  useEffect(() => onCleanUpWorktrees(() => setCleanUpList(true)), []);
   useEffect(() => {
     const onFocus = () => void refresh();
     window.addEventListener('focus', onFocus);
@@ -135,6 +139,8 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
     setCloseIdle,
     closeStale,
     setCloseStale,
+    cleanUpList,
+    setCleanUpList,
     setup,
     setSetup,
     usageOf,
@@ -149,6 +155,8 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
     setSnoozing,
     cleaning,
     setCleaning,
+    deleting,
+    setDeleting,
     openRepo,
     zoom,
     reload,

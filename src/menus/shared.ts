@@ -84,6 +84,16 @@ export function cleanUpItem(lanes: Lane[], cleanUp: ((lanes: Lane[]) => void) | 
   return { label: `${lanes.length === 1 ? 'Clean up worktree' : 'Clean up worktrees'} (${why})`, enabled: false, run: () => {} };
 }
 
+/** Delete worktree…, where the window has a dialog to confirm it in (`del`): for a worktree Clean
+ *  up keeps for what only it has, to throw that away (ui/DeleteWorktreeDialog.tsx). Never a main
+ *  checkout, a folder, a reusable worktree or one a session runs in, which its device refuses too. */
+export function deleteItem(lane: Lane, del: ((lane: Lane) => void) | undefined): MenuAction | undefined {
+  if (!del || !lane.cleanup || lane.cleanup.ok) return undefined;
+  if (lane.origin === 'main' || lane.origin === 'folder' || lane.chats || lane.startsChats || lane.reuse != null) return undefined;
+  if (lane.sessions.some((s) => s.live)) return undefined;
+  return { label: 'Delete worktree…', run: () => del(lane) };
+}
+
 /** New session here…: the quick panel on the worktree, from any window. The panel starts
  *  sessions on this device, so another device's worktree needs a window that says otherwise. */
 export function newSessionItem(lane: Lane, run: (() => void) | undefined): MenuAction | undefined {

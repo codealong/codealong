@@ -65,6 +65,7 @@ function has(over: Partial<MainHas> = {}): MainHas {
     setPreviewFor: (id) => void did.push(`preview of ${id}`),
     openSettings: (section, focus) => void did.push(`settings ${section} ${focus}`),
     setCleaning: (lanes) => void did.push(`clean up ${lanes.map((l) => l.callsign).join(', ')}`),
+    setDeleting: (lane) => void did.push(`delete ${lane.callsign}`),
     ...over,
   };
 }

@@ -1313,6 +1313,32 @@ describe('Clean up worktree', () => {
   });
 });
 
+describe('Delete worktree', () => {
+  const del = vi.fn();
+  const can = { report, open: noop, cleanUp: vi.fn(), deleteWorktree: del };
+  const kept = lane({ id: '/r/app-wt', path: '/r/app-wt', callsign: 'brave-otter', origin: 'claude-app', cleanup: { ok: false, why: '3 uncommitted files' } });
+
+  it('is offered after Clean up for a worktree the check keeps for what only it has', () => {
+    const menu = labels(laneMenu(kept, can));
+    const at = menu.indexOf('Delete worktree…');
+    expect(menu.slice(at - 2, at + 2)).toEqual(['Reuse for new work', 'Clean up worktree (3 uncommitted files)', 'Delete worktree…', '-']);
+    laneActions(kept, can).delete?.run();
+    expect(del).toHaveBeenCalledWith(kept);
+  });
+
+  it('isn’t offered where Clean up would do, nor for what it never takes', () => {
+    const offered = (l: Parameters<typeof laneActions>[0]) => laneActions(l, can).delete !== undefined;
+    expect(offered({ ...kept, cleanup: { ok: true } })).toBe(false);
+    expect(offered({ ...kept, cleanup: null })).toBe(false);
+    expect(offered({ ...kept, origin: 'main' })).toBe(false);
+    expect(offered({ ...kept, origin: 'folder' })).toBe(false);
+    expect(offered({ ...kept, reuse: 'open' })).toBe(false);
+    expect(offered({ ...kept, sessions: [session({ live: true })] })).toBe(false);
+    // Nor where the window has no dialog for it.
+    expect(laneActions(kept, { report, open: noop }).delete).toBeUndefined();
+  });
+});
+
 describe('repoMenu', () => {
   it('opens the repo on GitHub and copies its name, with no keys: its heading isn’t a row the keyboard selects', () => {
     const menu = repoMenu({ name: 'web', slug: 'acme/web' }, { report });

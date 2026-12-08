@@ -18,15 +18,20 @@
 //! worktree remove`, never forced, then its branch with `git branch -d`, which keeps a branch with
 //! work merged nowhere. Either way it went when the folder is gone. Then what a background job
 //! that held it keeps of it (`Adapter::forget_worktree`); the job's conversation stays.
+//!
+//! Delete worktree is the one way past the check (`discard`): you're shown what only the worktree
+//! has (`Plan::lost`, its files and commits by name), and then it goes with them, forced, and its
+//! branch with `git branch -D`. Never a main checkout, a reusable worktree, or one a session runs
+//! in (`board::delete_refused`), and not one that changed since you were shown it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::board::{claude_lock, cleanup, Leaving};
+use crate::board::{claude_lock, cleanup, delete_refused, Leaving};
 use crate::config::Config;
 use crate::harness::{self, Ctx};
-use crate::model::{Board, Lane, Origin, Session};
+use crate::model::{Board, Lane, Lost, Origin, Session};
 use crate::procs;
 use crate::util::tilde;
 
@@ -48,6 +53,9 @@ const CHECK_WAIT: Duration = Duration::from_secs(60);
 /// dependencies installed has some 420,000 in all, about 220,000 of them in `node_modules`
 /// (2026-10-12), which took 20 s to list on a busy Mac.
 const MOST_LOOKED_AT: usize = 2_000_000;
+
+/// The most files and commits named of what a worktree would lose (`Lost`): the rest are counted.
+const MOST_NAMED: usize = 12;
 
 /// One removal at a time: two of a repo's teardowns at once could trip over each other, and
 /// each is checked again just before it goes.
@@ -99,6 +107,10 @@ pub struct Plan {
     pub merged: Option<String>,
     /// The harness's commands for background jobs that held it.
     pub after: Vec<String>,
+    /// Why Delete worktree won't take it even so (`board::delete_refused`).
+    pub refused: Option<String>,
+    /// What only it has, which Delete worktree would throw away; None when git couldn't read it.
+    pub lost: Option<Lost>,
 }
 
 impl Plan {
@@ -116,6 +128,23 @@ impl Plan {
             }
         } else {
             steps.extend(self.hooks.iter().map(|h| format!("(in {main}) {}", h.command)));
+        }
+        steps.extend(self.after.iter().cloned());
+        steps
+    }
+
+    /// What Delete worktree would run, in order: the repo's teardown where it has one, then git,
+    /// forced, for whatever is left, and its branch whatever it holds.
+    pub fn discard_steps(&self) -> Vec<String> {
+        let main = tilde(&self.main);
+        let mut steps = Vec::new();
+        if self.unlock {
+            steps.push(format!("git -C {main} worktree unlock {}", tilde(&self.path)));
+        }
+        steps.extend(self.hooks.iter().map(|h| format!("(in {main}) {}", h.command)));
+        steps.push(format!("git -C {main} worktree remove --force {}", tilde(&self.path)));
+        if let (Some(branch), true) = (&self.branch, self.branch_goes) {
+            steps.push(format!("git -C {main} branch -D {branch}"));
         }
         steps.extend(self.after.iter().cloned());
         steps
@@ -177,6 +206,7 @@ pub fn plan(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Conf
         let leaving = Leaving { origin, chats: lane.starts_chats, reusable, git: git.as_ref(), running, holds, lock: lock.as_deref().filter(|_| held), merged: merged.is_some() };
         cleanup(&leaving).filter(|c| !c.ok).map(|c| c.why)
     };
+    let refused = delete_refused(&Leaving { origin, chats: lane.starts_chats, reusable, git: None, running, holds: listed_inside.as_deref(), lock: lock.as_deref().filter(|_| held), merged: false });
     // A repository nothing lists is looked for last, as it can take a while (`repo_inside`): only
     // in a worktree that would otherwise go.
     let kept = match &checked {
@@ -200,8 +230,45 @@ pub fn plan(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Conf
             }
         }
     }
+    let lost = checked.as_ref().ok().and_then(|f| lost_in(&path, f, merged.is_some()).ok());
     let head = checked.map(|f| f.head).unwrap_or_default();
-    Ok(Plan { name: lane.callsign.clone(), path, main, branch, head, lock, base, can_reuse, kept, unlock, ending: ends_first, hooks, skipped, branch_goes, merged, after })
+    Ok(Plan { name: lane.callsign.clone(), path, main, branch, head, lock, base, can_reuse, kept, unlock, ending: ends_first, hooks, skipped, branch_goes, merged, after, refused, lost })
+}
+
+/// What only the worktree at `path` has, as `f` counted it: its uncommitted and untracked files
+/// and its commits on no remote (none at a merged PR's last commit, which GitHub keeps), the
+/// first few of each by name. Its stamp is what was counted, which must hold when it's deleted.
+fn lost_in(path: &Path, f: &Facts, merged: bool) -> Result<Lost, String> {
+    let dir = path.to_string_lossy();
+    let run = |args: &[&str]| procs::run("git", &[&["-C", dir.as_ref()], args].concat(), None, CHECK_WAIT).map_err(|e| last_line(&e.to_string()).to_string());
+    let commit_count = if merged { 0 } else { f.unpushed };
+    let files = match f.dirty {
+        0 => Vec::new(),
+        _ => changed_files(&run(&["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none"])?),
+    };
+    let most = format!("--max-count={MOST_NAMED}");
+    let commits = match commit_count {
+        0 => Vec::new(),
+        _ => run(&["log", "--format=%s", &most, "HEAD", "--not", "--remotes"])?.lines().map(String::from).collect(),
+    };
+    Ok(Lost { files, file_count: f.dirty, commits, commit_count, stamp: format!("{} {} {}", f.head, f.dirty, f.unpushed) })
+}
+
+/// The first few paths `git status --porcelain=v1 -z` lists, each once: a rename's or a copy's
+/// entry is followed by the path it came from, which is skipped.
+fn changed_files(status: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut entries = status.split('\0').filter(|e| !e.is_empty());
+    while let Some(entry) = entries.next() {
+        let (Some(code), Some(file)) = (entry.get(..2), entry.get(3..)) else { continue };
+        if code.contains(['R', 'C']) {
+            entries.next();
+        }
+        if files.len() < MOST_NAMED {
+            files.push(file.to_string());
+        }
+    }
+    files
 }
 
 /// What git says of a worktree, read for removing it. A command that fails or runs out is an
@@ -585,7 +652,7 @@ fn carry_out(plan: &Plan, running: &dyn Fn() -> usize, marked_reusable: &dyn Fn(
         procs::run("git", &["-C", &main, "worktree", "unlock", &path], None, COMMAND_WAIT).map_err(|e| format!("Couldn't take the lock its session left off {}: {}", plan.name, last_line(&e.to_string())))?;
     }
     let mut partly = false;
-    let mut said = if plan.hooks.is_empty() {
+    let said = if plan.hooks.is_empty() {
         procs::run("git", &["-C", &main, "worktree", "remove", &path], None, GIT_WAIT).map_err(|e| format!("Git didn't remove {}: {}", plan.name, last_line(&e.to_string())))?;
         let branch = plan.branch.as_deref().filter(|_| plan.branch_goes);
         // `-d` keeps a branch whose work is merged nowhere: then only the folder goes.
@@ -598,14 +665,7 @@ fn carry_out(plan: &Plan, running: &dyn Fn() -> usize, marked_reusable: &dyn Fn(
             None => format!("Removed the worktree {}.", plan.name),
         }
     } else {
-        let mut failed = None;
-        for h in &plan.hooks {
-            match procs::sh().and_then(|sh| procs::run_in(&sh, &["-c", &h.command], &h.cwd, &h.env, &h.input, h.timeout)) {
-                Ok(o) if o.ok => {}
-                Ok(o) => failed = failed.or(Some(last_line(&o.err).to_string())),
-                Err(e) => failed = failed.or(Some(last_line(&e.to_string()).to_string())),
-            }
-        }
+        let failed = run_hooks(plan);
         if plan.path.exists() {
             let why = failed.map(|w| format!(": {w}")).unwrap_or_default();
             return Err(format!("The repo's WorktreeRemove hook ran, but {} is still there{why}", plan.name));
@@ -620,6 +680,26 @@ fn carry_out(plan: &Plan, running: &dyn Fn() -> usize, marked_reusable: &dyn Fn(
     if plan.path.exists() {
         return Err(format!("{} is still there.", plan.name));
     }
+    Ok(after_gone(plan, said, partly))
+}
+
+/// Runs the repo's teardown, each hook in turn whatever the one before did: why the first that
+/// failed did, if one did.
+fn run_hooks(plan: &Plan) -> Option<String> {
+    let mut failed = None;
+    for h in &plan.hooks {
+        match procs::sh().and_then(|sh| procs::run_in(&sh, &["-c", &h.command], &h.cwd, &h.env, &h.input, h.timeout)) {
+            Ok(o) if o.ok => {}
+            Ok(o) => failed = failed.or(Some(last_line(&o.err).to_string())),
+            Err(e) => failed = failed.or(Some(last_line(&e.to_string()).to_string())),
+        }
+    }
+    failed
+}
+
+/// What's left once the worktree's folder has gone: Codealong's own record of it, and what a
+/// background job that held it keeps (the harness's commands), each said after `said`.
+fn after_gone(plan: &Plan, mut said: String, mut partly: bool) -> Gone {
     crate::worktree::forget(&plan.path);
     let mut kept_jobs = Vec::new();
     for command in &plan.after {
@@ -636,7 +716,92 @@ fn carry_out(plan: &Plan, running: &dyn Fn() -> usize, marked_reusable: &dyn Fn(
             said.push_str(&format!(" {}", kept_jobs.join("; ")));
         }
     }
-    Ok(Gone { said, partly })
+    Gone { said, partly }
+}
+
+/// Deletes the worktree `lane_id` with what only it has (Delete worktree): `seen` is the stamp
+/// of what you were shown it would lose (`Lost::stamp`), and one that changed since stays. One
+/// removal at a time, planned once the ones ahead of it are done, as `remove` is.
+pub fn discard(
+    snapshot: &dyn Fn() -> (std::sync::Arc<Board>, std::sync::Arc<crate::archived::ArchivedIndex>),
+    cfg: &Config,
+    lane_id: &str,
+    seen: &str,
+) -> Result<Removed, String> {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let (board, archived) = snapshot();
+    let plan = plan(&board, &archived, cfg, lane_id, None)?;
+    let result = throw_out(
+        &plan,
+        seen,
+        &|| {
+            let (board, archived) = snapshot();
+            running_in(&board, &archived, lane_id, &plan.path, None)
+        },
+        &|| crate::reusable::load().ok().and_then(|s| s.get(lane_id)) == Some(true),
+    );
+    Ok(Removed { plan, result })
+}
+
+/// Deletes the worktree as `plan` says, forced, with its branch: the repo's teardown first where
+/// it has one (it may hold ports, routes, databases), then git for whatever is left. `running`
+/// and `marked_reusable` are as `carry_out` has them.
+fn throw_out(plan: &Plan, seen: &str, running: &dyn Fn() -> usize, marked_reusable: &dyn Fn() -> bool) -> Result<Gone, String> {
+    let stays = |why: &str| Err(format!("{} wasn't deleted: {why}.", plan.name));
+    if let Some(why) = &plan.refused {
+        return stays(why);
+    }
+    let Some(lost) = &plan.lost else { return stays("git couldn't read what's in it") };
+    if lost.stamp != seen {
+        return stays("it changed since you looked; look at it again");
+    }
+    if running() > 0 {
+        return stays("a session is running in it now");
+    }
+    if plan.can_reuse && marked_reusable() {
+        return stays("it's reusable now");
+    }
+    let main = plan.main.to_string_lossy().into_owned();
+    let path = plan.path.to_string_lossy().into_owned();
+    let git = |args: &[&str], wait| procs::run("git", &[&["-C", main.as_str()], args].concat(), None, wait).map_err(|e| last_line(&e.to_string()).to_string());
+    if plan.unlock {
+        git(&["worktree", "unlock", &path], COMMAND_WAIT).map_err(|e| format!("Couldn't take the lock its session left off {}: {e}", plan.name))?;
+    }
+    let failed = run_hooks(plan);
+    // A repo's hook may leave a folder with changes in it: git takes what's left.
+    if plan.path.exists() {
+        git(&["worktree", "remove", "--force", &path], GIT_WAIT).map_err(|e| format!("Git didn't delete {}: {e}", plan.name))?;
+    }
+    if plan.path.exists() {
+        return Err(format!("{} is still there.", plan.name));
+    }
+    let mut partly = failed.is_some();
+    let what = match (lost.file_count, lost.commit_count) {
+        (0, 0) => String::new(),
+        (f, 0) => format!(", with {}", count(f, "uncommitted file", "uncommitted files")),
+        (0, c) => format!(", with {}", count(c, "commit on no remote", "commits on no remote")),
+        (f, c) => format!(", with {} and {}", count(f, "uncommitted file", "uncommitted files"), count(c, "commit on no remote", "commits on no remote")),
+    };
+    let mut said = format!("Deleted the worktree {}{what}.", plan.name);
+    if let Some(why) = failed {
+        said.push_str(&format!(" The repo's WorktreeRemove hook failed, though: {why}."));
+    }
+    // The repo's hook may have taken its branch already.
+    let branch = plan.branch.as_deref().filter(|b| plan.branch_goes && git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")], COMMAND_WAIT).is_ok());
+    match branch.map(|b| (b, git(&["branch", "-D", b], COMMAND_WAIT))) {
+        Some((b, Ok(_))) => said.push_str(&format!(" Its branch, {b}, went too.")),
+        Some((b, Err(e))) => {
+            partly = true;
+            said.push_str(&format!(" Its branch, {b}, stays: {e}."));
+        }
+        None => {}
+    }
+    Ok(after_gone(plan, said, partly))
+}
+
+/// "1 uncommitted file", "3 uncommitted files"; "2 commits on no remote".
+fn count(n: u32, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// The worktree its harness made for `s` (`Session::own_worktree`), once Mark as done has ended
@@ -701,6 +866,8 @@ mod tests {
             branch_goes: true,
             merged: None,
             after: vec!["claude rm 1df9ebbd".into()],
+            refused: None,
+            lost: None,
         }
     }
 
@@ -721,6 +888,32 @@ mod tests {
         // The repo's teardown in git's place, the branch its own business.
         let hook = Hook { command: "\"$CLAUDE_PROJECT_DIR\"/scripts/remove.sh".into(), cwd: "/r/app".into(), env: vec![], input: "{}".into(), timeout: Duration::from_secs(60) };
         assert_eq!(plan_with(vec![hook]).steps(), ["(in /r/app) \"$CLAUDE_PROJECT_DIR\"/scripts/remove.sh", "claude rm 1df9ebbd"]);
+    }
+
+    #[test]
+    fn says_what_delete_would_run() {
+        let plan = Plan { unlock: true, ..plan_with(vec![]) };
+        assert_eq!(
+            plan.discard_steps(),
+            [
+                "git -C /r/app worktree unlock /r/app/.claude/worktrees/brave-otter",
+                "git -C /r/app worktree remove --force /r/app/.claude/worktrees/brave-otter",
+                "git -C /r/app branch -D worktree-brave-otter",
+                "claude rm 1df9ebbd",
+            ]
+        );
+        // The repo's teardown first, then git for what it leaves; a branch another worktree has stays.
+        let hook = Hook { command: "scripts/remove.sh".into(), cwd: "/r/app".into(), env: vec![], input: "{}".into(), timeout: Duration::from_secs(60) };
+        let hooked = Plan { branch_goes: false, after: vec![], ..plan_with(vec![hook]) };
+        assert_eq!(hooked.discard_steps(), ["(in /r/app) scripts/remove.sh", "git -C /r/app worktree remove --force /r/app/.claude/worktrees/brave-otter"]);
+    }
+
+    #[test]
+    fn names_each_changed_file_once() {
+        let status = " M src/app.ts\0?? notes.txt\0R  new.ts\0old.ts\0A  added.ts\0";
+        assert_eq!(changed_files(status), ["src/app.ts", "notes.txt", "new.ts", "added.ts"]);
+        let many: String = (0..20).map(|i| format!("?? f{i}.txt\0")).collect();
+        assert_eq!(changed_files(&many).len(), MOST_NAMED);
     }
 
     #[test]
@@ -887,6 +1080,67 @@ mod tests {
         let half = Hook { command: format!("git -C \"$CLAUDE_PROJECT_DIR\" worktree remove --force {}; echo 'port 3000 still taken' >&2; exit 1", crate::util::sh_quote(&wt.to_string_lossy())), ..p.hooks[0].clone() };
         let p = Plan { hooks: vec![half], after: vec![], ..plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap() };
         assert_eq!(carry_out(&p, &|| 0, &|| false), Ok(Gone { said: "Removed the worktree brave-otter through the repo's WorktreeRemove hook, which failed, though: port 3000 still taken.".into(), partly: true }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A real worktree with work in it: Delete names what it would lose, goes only as it was shown,
+    /// and takes its branch, but never one a session runs in or a main checkout.
+    /// `cargo test cleanup::tests::delete`.
+    #[test]
+    fn delete_throws_away_only_what_it_named() {
+        let dir = std::env::temp_dir().join(format!("codealong-cleanup-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+        let main = dir.join("app");
+        let git = |args: &[&str]| procs::run("git", &[&["-C", main.to_str().unwrap(), "-c", "user.name=t", "-c", "user.email=t@t"], args].concat(), None, Duration::from_secs(20)).unwrap();
+        std::fs::create_dir_all(&main).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(main.join(".gitignore"), ".claude/worktrees/\n").unwrap();
+        git(&["add", ".gitignore"]);
+        git(&["commit", "-q", "-m", "init"]);
+        let origin = dir.join("origin.git");
+        procs::run("git", &["init", "-q", "--bare", origin.to_str().unwrap()], None, Duration::from_secs(20)).unwrap();
+        git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(&["push", "-q", "origin", "main"]);
+        let wt = main.join(".claude/worktrees/brave-otter");
+        git(&["worktree", "add", "-q", "-b", "worktree-brave-otter", wt.to_str().unwrap(), "main"]);
+        let in_wt = |args: &[&str]| procs::run("git", &[&["-C", wt.to_str().unwrap(), "-c", "user.name=t", "-c", "user.email=t@t"], args].concat(), None, Duration::from_secs(20)).unwrap();
+        std::fs::write(wt.join("first.txt"), "").unwrap();
+        in_wt(&["add", "first.txt"]);
+        in_wt(&["commit", "-q", "-m", "Try the faster parser"]);
+        std::fs::write(wt.join("notes.txt"), "").unwrap();
+        let lane = crate::model::Lane { callsign: "brave-otter".into(), origin: Origin::ClaudeApp, branch: Some("worktree-brave-otter".into()), ..crate::fixtures::lane(wt.to_str().unwrap(), vec![]) };
+        let board = Board { lanes: vec![lane], ..Default::default() };
+        let cfg = Config::default();
+        let planned = || plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap();
+        let p = planned();
+        assert_eq!(p.kept.as_deref(), Some("1 uncommitted file, 1 commit on no remote"));
+        assert_eq!(p.refused, None);
+        let lost = p.lost.clone().unwrap();
+        assert_eq!((lost.files, lost.file_count, lost.commits, lost.commit_count), (vec!["notes.txt".to_string()], 1, vec!["Try the faster parser".to_string()], 1));
+        // Never while a session runs in it, nor once it has changed since you looked.
+        assert_eq!(throw_out(&p, &lost.stamp, &|| 1, &|| false), Err("brave-otter wasn't deleted: a session is running in it now.".into()));
+        std::fs::write(wt.join("later.txt"), "").unwrap();
+        let changed = planned();
+        assert_eq!(throw_out(&changed, &lost.stamp, &|| 0, &|| false), Err("brave-otter wasn't deleted: it changed since you looked; look at it again.".into()));
+        assert!(wt.exists());
+        let p = planned();
+        let seen = p.lost.as_ref().unwrap().stamp.clone();
+        assert_eq!(
+            throw_out(&p, &seen, &|| 0, &|| false),
+            Ok(Gone { said: "Deleted the worktree brave-otter, with 2 uncommitted files and 1 commit on no remote. Its branch, worktree-brave-otter, went too.".into(), partly: false })
+        );
+        assert!(!wt.exists());
+        assert!(git(&["branch", "--list", "worktree-brave-otter"]).trim().is_empty());
+        // The main checkout never goes, whatever it holds.
+        std::fs::write(main.join("draft.txt"), "").unwrap();
+        let main_lane = crate::model::Lane { callsign: "app".into(), origin: Origin::Main, branch: Some("main".into()), ..crate::fixtures::lane(main.to_str().unwrap(), vec![]) };
+        let board = Board { lanes: vec![main_lane], ..Default::default() };
+        let p = plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, main.to_str().unwrap(), None).unwrap();
+        let seen = p.lost.as_ref().unwrap().stamp.clone();
+        assert_eq!(throw_out(&p, &seen, &|| 0, &|| false), Err("app wasn't deleted: the main checkout.".into()));
+        assert!(main.join("draft.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

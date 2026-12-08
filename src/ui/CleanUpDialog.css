@@ -1,4 +1,6 @@
-/* Clean up worktree (CleanUpDialog.tsx): each worktree, with what would run to remove it. */
+/* Clean up worktree (CleanUpDialog.tsx), Clean up worktrees (CleanUpListDialog.tsx) and Delete
+   worktree (DeleteWorktreeDialog.tsx): each worktree, with what would run to remove it, and what
+   only it has, named. */
 
 .ca-dialog.ca-cleanup {
   width: min(560px, 100%);
@@ -56,4 +58,63 @@
   margin: 0 0 var(--space-2);
   font: var(--type-meta);
   color: var(--ink-2);
+}
+
+/* Delete worktree's body: why Clean up keeps it, what would be lost, what would run. */
+.ca-delete-body {
+  display: grid;
+  gap: var(--space-3);
+}
+.ca-delete-body > p {
+  margin: 0;
+}
+
+/* What only a worktree has (DeleteWorktreeDialog.tsx `WorktreeLost`): its files and commits by
+   name, under a count of each. */
+.ca-lost {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+}
+.ca-lost-head {
+  margin: 0 0 2px;
+  font: var(--type-meta-strong);
+  color: var(--ink-2);
+}
+.ca-lost-list {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0 0 0 var(--space-3);
+  list-style: none;
+}
+.ca-lost-file {
+  font: var(--type-code-sm);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ca-lost-commit {
+  font: var(--type-meta);
+  color: var(--ink);
+}
+.ca-lost-more {
+  font: var(--type-meta);
+  color: var(--ink-3);
+}
+
+/* A worktree Clean up worktrees lists that the check keeps (CleanUpListDialog.tsx): a row of Close
+   idle sessions' with nothing to tick, saying why, with Delete… at its end. */
+.ca-cleanup-list-dialog .ca-idle-row.is-kept {
+  cursor: default;
+}
+.ca-cleanup-list-dialog .ca-idle-row.is-kept:hover {
+  background: none;
+}
+.ca-cleanup-list-dialog .ca-idle-row.is-kept > .ca-icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ink-3);
+}
+.ca-cleanup-list-dialog .ca-idle-why.is-alert {
+  color: var(--alert);
 }

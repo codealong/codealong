@@ -97,7 +97,7 @@ fn pairs() -> Vec<Pair> {
     }
     let mut pairs = same![
         Session, Emblem, PeerTalk, Artifact, Helper, Orchestrator, SessionBot, SessionMode, ContextUse, QueuedMessage, OwnMessage, SessionLimit, ConnectionLost, ApiError, SignedOut, Suggestions, SideAnswer, Raised, AgentSeen, BackgroundTask, RunningIn, SessionOrigin, ChromeTabs, BrowserTab,
-        SessionInsight, Finished, Checks, Label, PrLabel, Pr, StaleApproval, GitInfo, Target, Lane, Cleanup, Preview, PreviewServer, DeviceTag, Meter, Usage, SignedInAs, Load, ProjectSummary, ChromeStatus, AccountInfo, Notice, Board,
+        SessionInsight, Finished, Checks, Label, PrLabel, Pr, StaleApproval, GitInfo, Target, Lane, Cleanup, Lost, Preview, PreviewServer, DeviceTag, Meter, Usage, SignedInAs, Load, ProjectSummary, ChromeStatus, AccountInfo, Notice, Board,
         TodoHint, PrItem, LastReview, AutoReview, ReviewPart, PrSession,
     ];
     pairs.extend(others());
@@ -213,6 +213,7 @@ fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
         ("canvas-saved", "{ board: string; from: string }".to_string()),
         ("dashboards-changed", "{ project: string; id: string; from: string | null }".to_string()),
         ("check-updates", "null".to_string()),
+        ("clean-up-worktrees", "null".to_string()),
         ("close-idle", "null".to_string()),
         ("close-stale", "null".to_string()),
         ("desktop-drag-away", "boolean".to_string()),

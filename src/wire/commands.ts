@@ -28,6 +28,7 @@ export interface ServerCommands {
   dashboard_template: { args: { id: string; section: string }; result: string };
   dashboards_list: { args: { project: string }; result: Array<DashListed> };
   decision_keys: { args: Record<string, never>; result: { [key in string]: boolean } };
+  delete_worktree: { args: { laneId: string; dryRun: boolean; seen: string }; result: Removal };
   device_link_code: { args: Record<string, never>; result: string };
   device_sign_in: { args: { device: string; account: string }; result: SignInRun };
   device_sign_in_cancel: { args: { device: string; id: string }; result: void };
@@ -302,6 +303,7 @@ export interface AppEvents {
   "boards-changed": { project: string; id: string; from: string | null };
   "canvas-saved": { board: string; from: string };
   "check-updates": null;
+  "clean-up-worktrees": null;
   "close-idle": null;
   "close-stale": null;
   "dashboards-changed": { project: string; id: string; from: string | null };

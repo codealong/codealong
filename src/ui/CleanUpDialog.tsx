@@ -10,6 +10,7 @@ import { removeWorktree, type Removal } from '../api';
 import { count } from '../format';
 import { errorText } from '../report';
 import type { Lane } from '../types';
+import { WorktreeLost } from './DeleteWorktreeDialog';
 import { Button, Dialog, Icon } from './primitives';
 
 interface Props {
@@ -117,6 +118,7 @@ export function CleanUpDialog({ lanes, onClose, onDone }: Props) {
               ) : (
                 <>
                   <span className={plan.removed ? 'ca-cleanup-why' : 'ca-cleanup-why is-alert'}>{plan.message}</span>
+                  {plan.lost && <WorktreeLost lost={plan.lost} />}
                   {plan.steps.map((step) => (
                     <code key={step} className="ca-cleanup-step">
                       {step}

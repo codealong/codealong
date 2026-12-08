@@ -163,6 +163,15 @@ pub fn cleanup(w: &Leaving) -> Option<Cleanup> {
     w.git.map(|_| Cleanup { ok: true, why: String::new() })
 }
 
+/// Why Delete worktree won't take it, though you'd throw away what's in it: a main checkout, a
+/// plain folder and a reusable worktree are never thrown away, nor one a session runs in, one
+/// locked, or one with another worktree inside it, whose files would go too. What only it has
+/// (files, commits) doesn't stop it: that's what Delete is for. None when it can go.
+pub fn delete_refused(w: &Leaving) -> Option<String> {
+    // With no git to go by, `cleanup` says only what holds a worktree whatever is in it.
+    cleanup(&Leaving { git: None, merged: false, ..*w }).map(|c| c.why)
+}
+
 /// A lock Claude Code put on a worktree a session of its runs in, `claude session <name> (pid
 /// <n> start <time>)`: the process that holds it, and when it started, as `ps -o lstart` writes
 /// it in UTC ("Mon Oct 12 22:47:57 2026"), which tells it from another process given the same
@@ -371,6 +380,25 @@ mod tests {
         assert_eq!(said(Leaving { lock: Some(lock), ..w }), Some((false, "locked by a running session".into())));
         assert_eq!(said(Leaving { lock: Some("moving disks"), ..w }), Some((false, "locked: moving disks".into())));
         assert_eq!(said(Leaving { lock: Some(""), ..w }), Some((false, "locked".into())));
+    }
+
+    #[test]
+    fn delete_throws_away_what_only_a_worktree_has_but_never_takes_one_in_use() {
+        let work = GitInfo { dirty: 3, unpushed: Some(2), ..Default::default() };
+        let w = Leaving { origin: Origin::ClaudeApp, chats: false, reusable: false, git: Some(&work), running: 0, holds: None, lock: None, merged: false };
+        // Its files and commits are what it's for.
+        assert_eq!(delete_refused(&w), None);
+        assert_eq!(delete_refused(&Leaving { git: None, ..w }), None);
+        let unborn = GitInfo { unpushed: None, ..Default::default() };
+        assert_eq!(delete_refused(&Leaving { git: Some(&unborn), ..w }), None);
+        // Never these, whatever they hold.
+        assert_eq!(delete_refused(&Leaving { origin: Origin::Main, ..w }).as_deref(), Some("the main checkout"));
+        assert_eq!(delete_refused(&Leaving { origin: Origin::Folder, ..w }).as_deref(), Some("a folder, not a worktree"));
+        assert_eq!(delete_refused(&Leaving { chats: true, ..w }).as_deref(), Some("a folder, not a worktree"));
+        assert_eq!(delete_refused(&Leaving { reusable: true, ..w }).as_deref(), Some("marked reusable"));
+        assert_eq!(delete_refused(&Leaving { running: 1, ..w }).as_deref(), Some("a session is running in it"));
+        assert_eq!(delete_refused(&Leaving { lock: Some("moving disks"), ..w }).as_deref(), Some("locked: moving disks"));
+        assert_eq!(delete_refused(&Leaving { holds: Some("brave-otter"), ..w }).as_deref(), Some("another worktree is inside it (brave-otter)"));
     }
 
     #[test]

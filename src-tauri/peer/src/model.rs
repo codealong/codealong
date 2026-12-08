@@ -1758,6 +1758,23 @@ pub struct Lane {
     pub cleanup: Option<Cleanup>,
 }
 
+/// What in a worktree no remote has (`api::Removal::lost`): its uncommitted and untracked files and
+/// its commits on no remote, the first few of each by name, and how many there are in all.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", default)]
+pub struct Lost {
+    /// Files by their path in the worktree, as git status lists them.
+    pub files: Vec<String>,
+    pub file_count: u32,
+    /// Commits by subject, newest first.
+    pub commits: Vec<String>,
+    pub commit_count: u32,
+    /// What Delete worktree is asked with (`api::params::Remove::seen`): the worktree as this was
+    /// read, its HEAD and its counts. One that changed since stays, to be looked at again.
+    pub stamp: String,
+}
+
 /// Whether a worktree can go (`Lane::cleanup`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]

@@ -222,6 +222,9 @@ pub(super) fn set_reusable(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// answer to the question the menu and the command ask.
 pub(super) fn remove_worktree(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Remove = c.read()?;
+    if p.discard {
+        return discard_worktree(engine, c.key, p.dry_run, &p.seen);
+    }
     if p.dry_run {
         let (board, archived) = engine.snapshot();
         let plan = crate::cleanup::plan(&board, &archived, &*cfg()?, c.key, None)?;
@@ -233,13 +236,40 @@ pub(super) fn remove_worktree(engine: &Handle, c: &Call) -> Result<Value, String
             (None, Some(why)) => format!("{} can go: nothing in it would be lost. The repo's WorktreeRemove hook won't run ({why}), so git removes it.", plan.name),
             (None, None) => format!("{} can go: nothing in it would be lost.", plan.name),
         };
-        return to_value(api::Removal { removed: plan.kept.is_none(), message, steps, noted: false });
+        // What keeps it, by name, where that's what only it has.
+        let lost = plan.lost.filter(|l| plan.kept.is_some() && l.file_count + l.commit_count > 0);
+        return to_value(api::Removal { removed: plan.kept.is_none(), message, steps, noted: false, lost });
     }
     // What failed partway, as what stays, is said, not an error: the worktree is still there.
     let done = crate::cleanup::remove(&|| engine.snapshot(), &*cfg()?, c.key, None)?;
     to_value(match done.result {
-        Ok(gone) => api::Removal { removed: true, message: gone.said, steps: done.plan.steps(), noted: gone.partly },
-        Err(why) => api::Removal { removed: false, message: why, steps: Vec::new(), noted: false },
+        Ok(gone) => api::Removal { removed: true, message: gone.said, steps: done.plan.steps(), noted: gone.partly, lost: None },
+        Err(why) => api::Removal { removed: false, message: why, steps: Vec::new(), noted: false, lost: None },
+    })
+}
+
+/// Delete worktree: the worktree goes with what only it has, once you've been shown that
+/// (`seen`, its stamp), forced, with its branch (cleanup.rs `discard`).
+fn discard_worktree(engine: &Handle, lane_id: &str, dry_run: bool, seen: &str) -> Result<Value, String> {
+    if dry_run {
+        let (board, archived) = engine.snapshot();
+        let plan = crate::cleanup::plan(&board, &archived, &*cfg()?, lane_id, None)?;
+        let message = match (&plan.refused, &plan.lost) {
+            (Some(why), _) => format!("{} can't be deleted: {why}.", plan.name),
+            (None, None) => format!("{} can't be deleted: git couldn't read what's in it.", plan.name),
+            (None, Some(_)) => match &plan.kept {
+                Some(why) => format!("Clean up keeps {}: {why}.", plan.name),
+                None => format!("Nothing in {} would be lost.", plan.name),
+            },
+        };
+        let can = plan.refused.is_none() && plan.lost.is_some();
+        let steps = if can { plan.discard_steps() } else { Vec::new() };
+        return to_value(api::Removal { removed: can, message, steps, noted: false, lost: plan.lost });
+    }
+    let done = crate::cleanup::discard(&|| engine.snapshot(), &*cfg()?, lane_id, seen)?;
+    to_value(match done.result {
+        Ok(gone) => api::Removal { removed: true, message: gone.said, steps: done.plan.discard_steps(), noted: gone.partly, lost: done.plan.lost },
+        Err(why) => api::Removal { removed: false, message: why, steps: Vec::new(), noted: false, lost: None },
     })
 }
 

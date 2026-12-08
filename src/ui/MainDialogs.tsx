@@ -10,8 +10,10 @@ import type { useMainWindowChrome } from '../useMainWindowChrome';
 import type { useSchedulesView } from '../useSchedulesView';
 import { BoardDialog, ColumnDialog } from './BoardDialog';
 import { CleanUpDialog } from './CleanUpDialog';
+import { CleanUpListDialog } from './CleanUpListDialog';
 import { CloseIdleDialog } from './CloseIdleDialog';
 import { CloseStaleDialog } from './CloseStaleDialog';
+import { DeleteWorktreeDialog } from './DeleteWorktreeDialog';
 import { ListenHost } from './Listening';
 import { MeetingsDialog } from './Meetings';
 import { PreviewDialog } from './PreviewBits';
@@ -68,7 +70,7 @@ function BotDialogHost({ board, now, setToast }: { board: Board | null; now: num
 
 export function MainDialogs(p: MainDialogsProps) {
   const { board, deviceLanes, devices, current, projectNow, now, chrome, boardEdits, schedView, mergingDialog, helpersDialog, reveal, setToast } = p;
-  const { settings, setSettings, openSettings, closeSettings, editConfig, theme, pickTheme, closeIdle, setCloseIdle, closeStale, setCloseStale, setup, setSetup, usageOf, setUsageOf, previewFor, setPreviewFor, cleaning, setCleaning, renaming, setRenaming, snoozing, setSnoozing, meetingsOpen, setMeetingsOpen } = chrome;
+  const { settings, setSettings, openSettings, closeSettings, editConfig, theme, pickTheme, closeIdle, setCloseIdle, closeStale, setCloseStale, cleanUpList, setCleanUpList, setup, setSetup, usageOf, setUsageOf, previewFor, setPreviewFor, cleaning, setCleaning, deleting, setDeleting, renaming, setRenaming, snoozing, setSnoozing, meetingsOpen, setMeetingsOpen } = chrome;
   const { boardEdit, setBoardEdit, saveBoard, columnEdit, setColumnEdit, saveColumn, ruleChoices } = boardEdits;
   const { scheduleEdit, setScheduleEdit, setScheduleId } = schedView;
   // The worktree the preview URL sheet is for, as the latest board has it.
@@ -98,6 +100,7 @@ export function MainDialogs(p: MainDialogsProps) {
       )}
       {closeIdle && <CloseIdleDialog onClose={() => setCloseIdle(false)} onDone={setToast} />}
       {closeStale && <CloseStaleDialog onClose={() => setCloseStale(false)} onDone={setToast} />}
+      {cleanUpList && <CleanUpListDialog lanes={board?.lanes ?? NO_LANES} now={now} onClose={() => setCleanUpList(false)} onDone={setToast} />}
       {setup && <SetupDialog onClose={() => setSetup(false)} onDone={setToast} onSettings={(section) => openSettings(section)} now={now} />}
       {usageOf && board && (
         <UsageDialog
@@ -119,6 +122,7 @@ export function MainDialogs(p: MainDialogsProps) {
       )}
       {previewLane && <PreviewDialog lane={previewLane} onClose={() => setPreviewFor(null)} />}
       {cleaning && <CleanUpDialog lanes={cleaning} onClose={() => setCleaning(null)} onDone={setToast} />}
+      {deleting && <DeleteWorktreeDialog lane={deleting} onClose={() => setDeleting(null)} onDone={setToast} />}
       {renamed && <RenameDialog lane={renamed.lane} session={renamed.session} onClose={() => setRenaming(null)} onFailed={setToast} />}
       {snoozing && <SnoozeDialog ask={snoozing} what={askWords(snoozing, (key) => homeOf([...(board?.lanes ?? []), ...deviceLanes], key)?.session.title)} onClose={() => setSnoozing(null)} onFailed={setToast} />}
       {mergingDialog}
