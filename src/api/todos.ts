@@ -38,6 +38,14 @@ export async function botOp(op: BotOp, face: DrawnFace | null = null): Promise<B
   return serverCall('bot_op', { op, face });
 }
 
+/** Puts an existing local session under a bot as its helper (calls.rs `attach_bot_session`),
+ *  reporting its turns to the bot as they finish, and optionally wakes the bot with a handoff
+ *  message (and an optional note). */
+export async function attachBotSession(bot: string, session: string, note: string | null = null, wake = true): Promise<number | null> {
+  if (!inTauri) return null;
+  return serverCall('attach_bot_session', { bot, session, note, wake });
+}
+
 /** A page of a bot's conversation (bots/voice.rs): its last `limit` entries, or those before its
  *  `before`th. */
 export async function botConversation(bot: string, before: number | null, limit: number): Promise<BotConversation> {

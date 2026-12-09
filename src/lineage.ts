@@ -8,6 +8,7 @@
 // the cards at their sides: the sides that face each other when there's room between them, else
 // both on one side, bowing out past the cards.
 
+import { botOfStandIn, standIn } from './bots';
 import { shortOf } from './devices';
 import { AGENT_BAY, heldBack, listedStatus, sideTitle, type Placed } from './lanes';
 import type { Board, Session, SessionOrigin, SideGlance, Starting } from './types';
@@ -126,9 +127,18 @@ export interface Lineage {
 }
 
 /** A session's lineage, looked up among the board's sessions where they live (`sessionHomes`),
- *  and its side conversations and the starts still on their way among the board's. */
-export function lineageOf(session: Session, homes: Map<string, Placed>, board?: Pick<Board, 'sides' | 'starting'> | null): Lineage {
-  const helperParent = session.helper?.parent && !session.helper.pr ? homes.get(session.helper.parent) : undefined;
+ *  and its side conversations and the starts still on their way among the board's. A helper
+ *  attached under a bot with no live session yet (`bot:<id>`) resolves to that bot's stand-in. */
+export function lineageOf(session: Session, homes: Map<string, Placed>, board?: Pick<Board, 'sides' | 'starting'> & Partial<Pick<Board, 'bots' | 'lanes'>> | null): Lineage {
+  const standInParent = (): Placed | undefined => {
+    const key = session.helper?.parent;
+    if (!key || session.helper?.pr) return undefined;
+    const b = botOfStandIn(board?.bots, key);
+    if (!b) return undefined;
+    const lane = board?.lanes?.find((l) => l.id === b.worktree) ?? (b.worktree ? undefined : board?.lanes?.find((l) => l.startsChats));
+    return lane ? { lane, session: standIn(b, lane, Date.now()) } : undefined;
+  };
+  const helperParent = (session.helper?.parent && !session.helper.pr ? homes.get(session.helper.parent) : undefined) ?? standInParent();
   const originFrom = session.origin ? homes.get(session.origin.key) : undefined;
   const from = helperParent
     ? { ...helperParent, how: 'helper' as const }

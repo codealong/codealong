@@ -4,10 +4,18 @@
 // handing a setter down: the dialog's host in the window (MainDialogs.tsx) listens.
 
 import { useSyncExternalStore } from 'react';
-import type { BotItem } from './types';
+import type { BotItem, Lane, Session } from './types';
 
-/** What the dialog is open on: `new` for a new bot, a bot to change, one to delete, or nothing. */
-export type BotDialogOn = 'new' | BotItem | { deleting: BotItem } | null;
+/** An existing session being put under a bot (BotAttach.tsx). */
+export interface BotAttachAsk {
+  botId: string;
+  session: Session;
+  lane: Lane;
+}
+
+/** What the dialog is open on: `new` for a new bot, a bot to change, one to delete, a session
+ *  being put under a bot, or nothing. */
+export type BotDialogOn = 'new' | BotItem | { deleting: BotItem } | { attaching: BotAttachAsk } | null;
 
 let open: BotDialogOn = null;
 const listeners = new Set<() => void>();
@@ -21,6 +29,12 @@ export function openBotDialog(on: 'new' | BotItem): void {
 /** Asks whether to delete a bot. */
 export function openBotDelete(bot: BotItem): void {
   open = { deleting: bot };
+  listeners.forEach((l) => l());
+}
+
+/** Opens the dialog to put an existing session under a bot as its helper. */
+export function openBotAttach(ask: BotAttachAsk): void {
+  open = { attaching: ask };
   listeners.forEach((l) => l());
 }
 

@@ -2460,6 +2460,9 @@ Commands:
   send    Write to a bot: its session gets it once its turn ends, goes on with it out of
           sight if it stopped, or a new session starts for it. From another session, it
           goes as that session's words, not your user's
+  attach  Put an existing session under a bot as its helper: its turns report to the bot
+          as they finish, and it nests under the bot in Sessions. User-only (an agent
+          can't adopt one of your sessions)
   notes   Where a bot's notes are, and what they say
   say     From a bot's session: say something to your user in the bot's conversation,
           which is what they read of it rather than the session. A turn your user
@@ -2922,6 +2925,48 @@ Options:
 
       --table
           Tables, even when piped
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+  -h, --help
+          Print help
+```
+
+## codealong bot attach
+
+```
+Put an existing session under a bot as its helper: its turns report to the bot as they
+finish, and it nests under the bot in Sessions. User-only (an agent can't adopt one of
+your sessions)
+
+Usage: codealong bot attach [OPTIONS] <BOT> <SESSION>
+
+Arguments:
+  <BOT>
+          The bot: `bot:<slug>`, its slug, its name or its id
+
+  <SESSION>
+          The session to put under it: its key, ID, title, or `codealong://session/...`
+          link
+
+Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --note <NOTE>
+          Optional instructions telling the bot what to do with this session; `-` reads
+          from stdin
+
+      --note-file <NOTE_FILE>
+          Optional instructions for the bot, from a file
+
+      --table
+          Tables, even when piped
+
+      --no-wake
+          Attach quietly without waking the bot now; it learns of the session on its
+          next turn end or scheduled wake
 
       --verbose
           Say on stderr whether Codealong's server or the files answered

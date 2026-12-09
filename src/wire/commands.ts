@@ -10,6 +10,7 @@ export interface ServerCommands {
   archive_session: { args: { key: string; archived: boolean }; result: number | null };
   archived_sessions: { args: { query: ArchivedQuery }; result: ArchivedPage };
   aside_sessions: { args: { keys: Array<string> }; result: number | null };
+  attach_bot_session: { args: { bot: string; session: string; note?: string | null; wake?: boolean | null }; result: number | null };
   board_op: { args: { op: BoardOp }; result: BoardApplied };
   boards_list: { args: { project: string }; result: Array<BoardDoc> };
   bot_conversation: { args: { bot: string; before?: number | null; limit: number }; result: BotConversation };

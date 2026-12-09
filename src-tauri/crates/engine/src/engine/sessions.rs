@@ -133,7 +133,7 @@ impl Engine {
         let by = crate::bots::sessions(&self.bots, &self.schedule_runs);
         // What each kept watch over for a bot, its bot here or deleted (`Session::watched`).
         let watched = crate::bots::watched_of(&self.schedule_runs);
-        if by.is_empty() && watched.is_empty() {
+        if by.is_empty() && watched.is_empty() && self.bots.bots.is_empty() {
             return sessions;
         }
         let origins = crate::origins::current();
@@ -150,7 +150,11 @@ impl Engine {
         let faces: HashMap<&str, crate::model::Emblem> = self.bots.bots.iter().filter_map(|b| Some((b.id.as_str(), self.emblems.of_bot(b)?))).collect();
         for s in &mut sessions {
             let parent = s.helper.as_ref().and_then(|h| h.parent.as_deref());
-            if let Some(face) = by.get(parent.unwrap_or(&s.key)).and_then(|b| faces.get(b.id.as_str())) {
+            let face = parent
+                .and_then(crate::bots::id_of_stand_in)
+                .and_then(|id| faces.get(id))
+                .or_else(|| by.get(parent.unwrap_or(&s.key)).and_then(|b| faces.get(b.id.as_str())));
+            if let Some(face) = face {
                 s.emblem = Some(face.clone());
             }
             if let Some(b) = by.get(&s.key) {
@@ -218,9 +222,28 @@ impl Engine {
         self.apply_origins(sessions, &store)
     }
 
+    /// Explicit user bot attachment (`SeenState::bot_helpers`), resolved to the bot's live session
+    /// when it has one, else its stand-in key (`bot:<id>`), leaving historical `origin` untouched.
+    fn attached_helper(&self, s: &Session, moves: &origins::MoveIndex, active_keys: &HashSet<String>, review: Option<&str>) -> Option<crate::model::Helper> {
+        if s.headless || crate::bots::of_session(&self.bots, &self.schedule_runs, &s.key).is_some() {
+            return None;
+        }
+        let bot_id = self.seen.bot_helper(&s.key).filter(|id| self.bots.bots.iter().any(|b| b.id == *id))?;
+        let parent = self
+            .schedule_runs
+            .of
+            .get(bot_id)
+            .and_then(|t| t.thread.as_deref())
+            .map(|k| moves.follow(k, |m| active_keys.contains(m)))
+            .filter(|k| active_keys.contains(k) && *k != s.key)
+            .unwrap_or_else(|| crate::bots::stand_in_key(bot_id));
+        Some(crate::model::Helper { parent: Some(parent), pr: review.map(String::from), report: true, yours: false })
+    }
+
     fn apply_origins(&self, mut sessions: Vec<Session>, store: &origins::Store) -> Vec<Session> {
         let reviewers = autoreview::reviewers(&self.reviews, &sessions);
         let keys: HashSet<String> = sessions.iter().map(|s| s.key.clone()).collect();
+        let active_keys: HashSet<String> = sessions.iter().filter(|s| !s.archived).map(|s| s.key.clone()).collect();
         let moves = store.move_index();
         for s in sessions.iter_mut() {
             if s.origin.is_none() {
@@ -228,6 +251,10 @@ impl Engine {
             }
             if self.seen.is_own(&s.key) {
                 s.helper = None;
+                continue;
+            }
+            if let Some(attached) = self.attached_helper(s, &moves, &active_keys, reviewers.get(s.key.as_str()).copied()) {
+                s.helper = Some(attached);
                 continue;
             }
             let parent = store.helper_of(&s.key).and_then(|(p, report)| {
@@ -298,7 +325,10 @@ impl Engine {
         board::scratch_helpers(&mut sessions, crate::harness::scratch_owner, |k| self.seen.is_own(k));
         if !self.seen.talking.is_empty() {
             for s in sessions.iter_mut() {
-                if let Some(h) = s.helper.as_mut() {
+                // Only automatic PR reviews (no agent/bot parent yet; `nest_own` runs later) flip
+                // to `Helper::yours` while you're talking to them. Helpers of a session or bot
+                // stay their owner's when you reply to them until you explicitly Make it my own.
+                if let Some(h) = s.helper.as_mut().filter(|h| h.pr.is_some() && h.parent.is_none()) {
                     h.yours = self.seen.is_talking(&s.key);
                 }
             }
@@ -957,6 +987,72 @@ mod tests {
         assert_eq!(h.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:old"));
     }
 
+    #[test]
+    fn replying_does_not_flip_parent_helpers_to_yours_only_pr_reviews() {
+        use super::*;
+        use crate::model::OriginHow;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let mut store = origins::Store::default();
+        store.sessions.insert("claude:claude:h".into(), origins::Entry { from: "claude:claude:boss".into(), how: OriginHow::Started, at: 1, helper: true, report: true, known: true });
+        let mut tracked = crate::autoreview::Tracked::default();
+        tracked.sessions.insert("codex".into(), "codex:codex:rev".into());
+        e.reviews.prs.insert("o/r#7".into(), tracked);
+        // Even if talking was recorded for both keys, only the parentless PR review becomes yours.
+        e.seen.set_talking("claude:claude:h", true);
+        e.seen.set_talking("codex:codex:rev", true);
+        let sess = |h, a, id| Session::new(h, a, id);
+        let out = e.apply_origins(
+            vec![sess(Harness::Claude, "claude", "boss"), sess(Harness::Claude, "claude", "h"), sess(Harness::Codex, "codex", "rev")],
+            &store,
+        );
+        let helper = out.iter().find(|s| s.key == "claude:claude:h").unwrap();
+        let review = out.iter().find(|s| s.key == "codex:codex:rev").unwrap();
+        assert_eq!(helper.helper, Some(crate::model::Helper { parent: Some("claude:claude:boss".into()), pr: None, report: true, yours: false }));
+        assert_eq!(review.helper, Some(crate::model::Helper { parent: None, pr: Some("o/r#7".into()), report: false, yours: true }));
+    }
+
+    #[test]
+    fn explicitly_attached_session_follows_bot_sessions_and_stand_in_without_losing_origin() {
+        use super::*;
+        use crate::model::OriginHow;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        e.bots = crate::bots::File { bots: vec![crate::bots::Bot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), ..Default::default() }] };
+        let mut store = origins::Store::default();
+        // Original lineage ("Forked from orig") stays intact even once attached to a bot.
+        store.sessions.insert("claude:claude:s".into(), origins::Entry { from: "claude:claude:orig".into(), how: OriginHow::Fork, at: 1, helper: false, report: false, known: true });
+        e.seen.attach_bot("claude:claude:s", "b-1");
+        let sess = |id: &str, archived| Session { archived, ..Session::new(Harness::Claude, "claude", id) };
+
+        // Before the bot has any live session: attaches under the stand-in key `bot:b-1`.
+        let out = e.apply_origins(vec![sess("orig", false), sess("s", false)], &store);
+        let s = out.iter().find(|x| x.key == "claude:claude:s").unwrap();
+        assert_eq!(s.helper, Some(crate::model::Helper { parent: Some("bot:b-1".into()), pr: None, report: true, yours: false }));
+        assert_eq!(s.origin, Some(crate::model::SessionOrigin { key: "claude:claude:orig".into(), how: OriginHow::Fork }));
+
+        // Once the bot starts session 1, it resolves to that live session.
+        e.schedule_runs.of.insert("b-1".into(), crate::schedules::Track { thread: Some("claude:claude:bot1".into()), n: 1, ..Default::default() });
+        let out = e.apply_origins(vec![sess("bot1", false), sess("s", false)], &store);
+        assert_eq!(out.iter().find(|x| x.key == "claude:claude:s").unwrap().helper.as_ref().and_then(|h| h.parent.as_deref()), Some("claude:claude:bot1"));
+
+        // When the bot rotates to session 2, it follows automatically.
+        e.schedule_runs.of.get_mut("b-1").unwrap().thread = Some("claude:claude:bot2".into());
+        let out = e.apply_origins(vec![sess("bot1", true), sess("bot2", false), sess("s", false)], &store);
+        assert_eq!(out.iter().find(|x| x.key == "claude:claude:s").unwrap().helper.as_ref().and_then(|h| h.parent.as_deref()), Some("claude:claude:bot2"));
+
+        // Make it my own detaches it cleanly.
+        e.seen.make_own("claude:claude:s");
+        let out = e.apply_origins(vec![sess("bot2", false), sess("s", false)], &store);
+        assert_eq!(out.iter().find(|x| x.key == "claude:claude:s").unwrap().helper, None);
+
+        // Re-attaching works, and deleting the bot releases it back to yours.
+        e.seen.attach_bot("claude:claude:s", "b-1");
+        e.bots.bots.clear();
+        let out = e.apply_origins(vec![sess("bot2", false), sess("s", false)], &store);
+        assert_eq!(out.iter().find(|x| x.key == "claude:claude:s").unwrap().helper, None);
+    }
+
     /// A bot's sessions, and their helpers, show its face: its picture once it's drawn, else its
     /// emoji; a bot without one leaves them their own.
     #[test]
@@ -977,6 +1073,14 @@ mod tests {
         assert_eq!(out["claude:claude:now"], emoji, "its emoji until its picture is drawn");
         assert_eq!(out["claude:claude:h"], emoji);
         assert_eq!(out["claude:claude:else"], Some(own.clone()));
+        // An attached helper under a bot with no live session yet (stand-in parent `bot:<id>`)
+        // wears the bot's face too.
+        e.schedule_runs.of.clear();
+        let under_stand_in = Session { helper: Some(Helper { parent: Some(crate::bots::stand_in_key("b-1")), report: true, ..Default::default() }), ..sess("attached") };
+        let no_session_faces = e.with_bots(vec![under_stand_in, sess("else")]).into_iter().map(|s| (s.key, s.emblem)).collect::<HashMap<_, _>>();
+        assert_eq!(no_session_faces["claude:claude:attached"], emoji);
+        assert_eq!(no_session_faces["claude:claude:else"], Some(own.clone()));
+        e.schedule_runs.of.insert("b-1".into(), crate::schedules::Track { thread: Some("claude:claude:now".into()), n: 1, ..Default::default() });
         e.emblems.drawn(&crate::emblems::bot_key("b-1"), "shield.png".into(), "shield".into(), 2);
         let drawn = Some(Emblem { emoji: Some("🛡️".into()), picture: Some("shield.png".into()), name: "Security".into() });
         assert_eq!(faces(&e)["claude:claude:now"], drawn);

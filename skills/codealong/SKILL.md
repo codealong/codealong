@@ -436,7 +436,7 @@ and swap (`--kill` ends them).
 
 A bot is Codealong's way to coordinate ongoing or scheduled work under a name of its own (`bot:security`):
 a standing prompt, notes kept between its sessions, a conversation of its own apart from its sessions' records, and schedules that wake it (`codealong bot
-list|show|add|edit|pause|resume|fresh|send|notes|remove|say|ask|status`). It has one session at a time, and a new one
+list|show|add|edit|pause|resume|fresh|send|notes|remove|say|ask|status`; users can also attach an existing session under a bot with `bot attach`). It has one session at a time, and a new one
 takes over after a day or when started afresh. When your first prompt says you're one of
 Codealong's bots: read your notes first and keep them up to date as you go, since the next session
 starts from them; hand work off to helpers by default, with `--helper --report` (*Helpers*: they report to
@@ -666,8 +666,9 @@ user's sessions with nothing tying them to yours.
   turn ends or it waits on your user, naming it by its key (*Messages from Codealong*), and
   resumes your session with it if it has stopped meanwhile (unless your user turned that off). Use
   one or the other, not both, or you'll hear of it twice. A turn that ends with the helper
-  messaging you itself isn't told of again: its message is its report. Once your user writes to a
-  helper directly, Codealong pauses `--report` wakeups for it until you write to it again. Keep
+  messaging you itself isn't told of again: its message is its report. Your user can still reply to a
+  helper to steer it in place without taking ownership — `--report` wakeups keep coming to you until
+  they explicitly choose *Make it my own*. Keep
   `--helper --report` for bounded, parent-owned work (reviews, lookups, focused fixes); a
   long-lived PR or session your user will steer directly is better as a standalone session
   (`codealong start`, without `--helper --report`) that notifies you with `session send --fyi` at

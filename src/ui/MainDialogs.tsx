@@ -21,6 +21,7 @@ import { RenameDialog } from './RenameDialog';
 import { ScheduleDialog } from './ScheduleDialog';
 import { BotDialog } from './BotDialog';
 import { closeBotDialog, useBotDialog } from '../botDialog';
+import { BotAttachDialog } from './BotAttach';
 import { BotDeleteDialog } from './BotDelete';
 import { SettingsDialog } from './SettingsDialog';
 import { SetupDialog } from './SetupDialog';
@@ -58,6 +59,22 @@ function BotDialogHost({ board, now, setToast }: { board: Board | null; now: num
         bot={on.deleting}
         board={board}
         onBack={closeBotDialog}
+        onDone={(said) => {
+          closeBotDialog();
+          setToast(said);
+        }}
+      />
+    );
+  }
+  if (on !== 'new' && 'attaching' in on) {
+    const bot = board.bots?.find((b) => b.id === on.attaching.botId);
+    if (!bot) return null;
+    return (
+      <BotAttachDialog
+        bot={bot}
+        session={on.attaching.session}
+        lane={on.attaching.lane}
+        onClose={closeBotDialog}
         onDone={(said) => {
           closeBotDialog();
           setToast(said);

@@ -1266,6 +1266,25 @@ calls! {
         Ok(crate::bots::voice::page_in(&config::support_dir(), &bot, before, limit.clamp(1, 1_000)))
     }
 
+    /// Puts an existing local session under a bot as its helper (`SeenState::bot_helpers`),
+    /// reporting its turns to the bot as they finish, and optionally wakes the bot with a handoff
+    /// message (and an optional note). Returns the time of the first board that shows it.
+    fn attach_bot_session(c, bot: String, session: String, note: Option<String>, wake: Option<bool>) -> Result<Option<i64>, String> {
+        let cfg = config::current().map_err(words)?;
+        let board = c.engine.board();
+        let now = util::now_ms();
+        let (item, lane, sess) = crate::bots::check_attach(&board, &cfg, &bot, &session, now)?;
+        let bot_id = item.bot.id.clone();
+        let may_send = item.bot.may.send;
+        let lane = lane.clone();
+        let sess = sess.clone();
+        let at = c.engine.attach_bot(sess.key.clone(), bot_id.clone());
+        if wake.unwrap_or(true) {
+            crate::bots::post_attached(&config::support_dir(), &bot_id, &lane, &sess, note.as_deref(), may_send, now).map_err(words)?;
+        }
+        Ok(at)
+    }
+
     /// A change to a todo or to the labels. Returns the time of the first board that shows it.
     fn todo_op(c, op: todos::TodoOp) -> Result<i64, String> {
         c.engine.todo(op)

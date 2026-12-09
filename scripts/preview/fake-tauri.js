@@ -1203,6 +1203,7 @@ window.__TAURI_INTERNALS__ = {
       return Promise.resolve({ entries: said.slice(first, end), start: first });
     }
     if (cmd === 'bot_op') { var b = ((args || {}).op || {}).bot; var botDone = b ? Object.assign({}, b, { id: b.id || 'b-new', updatedAt: Date.now() }) : null; return new Promise(function (done) { setTimeout(function () { done(botDone); }, window.__BOT_OP_DELAY__ || 0); }); }
+    if (cmd === 'attach_bot_session') return new Promise(function (done) { setTimeout(function () { done(Date.now()); }, window.__BOT_OP_DELAY__ || 0); });
     // What a new bot that keeps watch is made as (orchestrate.rs `bot`).
     if (cmd === 'bot_template') {
       var over = (args || {}).project;

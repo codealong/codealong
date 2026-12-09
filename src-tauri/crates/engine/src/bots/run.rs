@@ -166,7 +166,11 @@ fn start_prompt(board: &Board, cfg: &Config, s: &Schedule, track: &Track, messag
         record: record_of(cfg, &key),
         key,
     });
-    let helpers = reporting(board, before.iter().map(|b| b.key.as_str()).chain(track.was.iter().map(|p| p.key.as_str())).collect());
+    let stand_in = super::stand_in_key(&s.id);
+    let helpers = reporting(
+        board,
+        std::iter::once(stand_in.as_str()).chain(before.iter().map(|b| b.key.as_str())).chain(track.was.iter().map(|p| p.key.as_str())).collect(),
+    );
     // Started afresh or woken with nothing sent: what it's to do is in its notes.
     let nothing = ["Nothing was sent with this start: go on from your notes.".to_string()];
     let messages = if messages.is_empty() { &nothing[..] } else { messages };
@@ -285,6 +289,14 @@ mod tests {
         let board = Board { lanes: vec![crate::fixtures::lane("/r", sessions)], ..Board::default() };
         let told: Vec<String> = reporting(&board, vec!["old"]).into_iter().map(|h| h.key).collect();
         assert_eq!(told, vec!["reports"]);
+        // Attached helpers under the bot's stand-in key are told to the bot's first session too.
+        let attached = crate::model::Session {
+            helper: Some(crate::model::Helper { parent: Some(super::super::stand_in_key("b-1")), pr: None, report: true, yours: false }),
+            ..helper("attached", true, false)
+        };
+        let first_board = Board { lanes: vec![crate::fixtures::lane("/r", vec![attached])], ..Board::default() };
+        let stand_in = super::super::stand_in_key("b-1");
+        assert_eq!(reporting(&first_board, vec![stand_in.as_str()]).into_iter().map(|h| h.key).collect::<Vec<_>>(), vec!["attached"]);
     }
 
     #[test]

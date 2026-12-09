@@ -305,7 +305,7 @@ fn strip_excerpts(board: &Board, notes: &mut [Note], may_read: impl Fn(&str) -> 
 /// have changed, or to one it starts on its account, wherever among a group's members that lands
 /// (`boundary::start_may_read`: `auto` may land outside). `qualifies` says whether an account's
 /// sign-in qualifies for a boundary.
-fn bot_may_read(cfg: Option<&crate::config::Config>, board: &Board, bot: &crate::bots::Item, helper_account: &str, qualifies: impl Fn(&str) -> bool) -> bool {
+pub(crate) fn bot_may_read(cfg: Option<&crate::config::Config>, board: &Board, bot: &crate::bots::Item, helper_account: &str, qualifies: impl Fn(&str) -> bool) -> bool {
     let Some(cfg) = cfg else { return false };
     let reads_now = bot.session.as_deref().is_none_or(|cur| {
         let account = board.session(cur).map_or("", |(_, s)| s.account.as_str());
@@ -315,7 +315,7 @@ fn bot_may_read(cfg: Option<&crate::config::Config>, board: &Board, bot: &crate:
 }
 
 /// Whether an account's sign-in qualifies it for a boundary group, as `config check` reads it.
-fn qualifies(cfg: Option<&crate::config::Config>, account: &str, now: i64) -> bool {
+pub(crate) fn qualifies(cfg: Option<&crate::config::Config>, account: &str, now: i64) -> bool {
     cfg.and_then(|c| c.accounts.iter().find(|a| a.name == account)).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies())
 }
 
@@ -406,8 +406,14 @@ impl Reporter {
         };
         let moves = starts.move_index();
         let on_board = |k: &str| board.session(k).is_some();
+        let bot_now = |k: &str| {
+            crate::bots::id_of_stand_in(k)
+                .and_then(|id| board.bots.iter().find(|b| b.bot.id == id))
+                .and_then(|b| b.session.as_deref())
+                .filter(|cur| on_board(cur))
+        };
         let moved_of = |from: &str| moves.follow(from, on_board);
-        let parent_of = |from: &str| goes_to(&moved_of(from));
+        let parent_of = |from: &str| goes_to(&moved_of(bot_now(from).unwrap_or(from)));
         // Transfer owed notes that aren't mid-send when their session moved externally (e.g. a PR
         // nudge or direct message resumed it as a copy while notes were gathered).
         let moved_owed: Vec<(String, String)> = self
@@ -2263,6 +2269,27 @@ mod tests {
         let mut r = Reporter::default();
         r.due(&starts(&[]), &published(vec![done.clone(), rev(Status::Working, 10, 20)], Vec::new()), NOW);
         assert!(r.due(&starts(&[]), &published(vec![done, rev(Status::Idle, 10, 40)], Vec::new()), NOW).is_empty());
+    }
+
+    /// An existing session attached under a bot with no live session yet (`parent = "bot:<id>"`)
+    /// still reports its ended turn to the bot (starting a session via `DeliveryPlan::Bot`), and a
+    /// follow-up reply to an already-idle helper reports its new turn end too.
+    #[test]
+    fn attached_helper_under_stand_in_bot_reports_to_bot_and_user_follow_up_still_reports() {
+        let stand_in = crate::bots::stand_in_key("b-1");
+        let bot_item = crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), ..Default::default() }, ..Default::default() };
+        let attached = |status: Status, prompt: i64, act: i64| Session {
+            helper: Some(crate::model::Helper { parent: Some(stand_in.clone()), pr: None, report: true, yours: false }),
+            ..rev(status, prompt, act)
+        };
+        let b1 = Board { bots: vec![bot_item.clone()], ..board(vec![attached(Status::Idle, 10, 20)]) };
+        let mut r = Reporter::default();
+        assert!(r.due(&starts(&[]), &b1, NOW).is_empty(), "first seen only noted");
+        // User sends a follow-up to the idle helper (stays yours: false under Option A) and it finishes.
+        let b2 = Board { bots: vec![bot_item], ..board(vec![attached(Status::Idle, 30, 50)]) };
+        let jobs = r.due(&starts(&[]), &b2, NOW);
+        assert_eq!(news(&jobs), [(stand_in.clone(), News::Ended)]);
+        assert_eq!(plan_delivery(&Store::default(), &b2, None, &jobs[0], NOW), DeliveryPlan::Bot { bot: "b-1".into(), notes: jobs[0].notes.clone() });
     }
 
     #[test]

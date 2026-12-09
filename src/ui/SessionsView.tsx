@@ -40,10 +40,41 @@ import { AgentRow, FoldRow, SideRow, StartingListRow } from './LaneRow';
 import { PinnedSection, type SnoozedPins } from './PinnedSection';
 import { byWords, ListTools, rowsOptions, rowsSetting, ViewMenu, viewSetting, type RowLines } from './ListBar';
 import { BAY_WORD, BayHeader, Button, SectionHeader } from './primitives';
-import { openBotDialog } from '../botDialog';
-import type { BotsShown } from '../bots';
+import { openBotAttach, openBotDialog } from '../botDialog';
+import { BOT_PREFIX, canAttachToBot, type BotsShown } from '../bots';
 import { BotsBand } from './BotsBand';
-import { useRowDrag, type DragProps } from './useRowDrag';
+import { useRowDrag, type DragProps, type DropTarget } from './useRowDrag';
+
+interface BotDropTarget extends DropTarget {
+  botId: string;
+}
+
+/** Finds a bot face or row under `(x, y)` that can take the dragged session `r` as its helper. */
+function botDropAt(r: SessionItem | undefined, bots: readonly SessionItem[], x: number, y: number): BotDropTarget | null {
+  if (!r || !canAttachToBot(r.lane, r.session) || bots.length === 0) return null;
+  const botId = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-bot-drop]')?.dataset.botDrop;
+  if (!botId) return null;
+  const target = bots.find((b) => b.session.bot?.id === botId);
+  if (!target) return null;
+  const parent = r.session.helper?.parent;
+  if (parent && (parent === target.session.key || parent === `${BOT_PREFIX}${botId}`)) return null;
+  return { id: `bot:${botId}`, botId, icon: 'robot', word: `Put under ${target.session.bot?.name ?? target.session.title}` };
+}
+
+/** Wraps a bot's family row so dragging an eligible session onto it drops it under that bot. */
+function BotDropSlot({ botId, dropBotId, children }: { botId: string | undefined; dropBotId: string | null; children: ReactNode }) {
+  if (!botId) return <>{children}</>;
+  return (
+    <div data-bot-drop={botId} className={dropBotId === botId ? 'ca-botdrop-row' : undefined}>
+      {children}
+    </div>
+  );
+}
+
+/** Opens the Put under bot dialog when a dragged session is dropped on a bot target. */
+function handleBotDrop(r: SessionItem | undefined, target: BotDropTarget): void {
+  if (r) openBotAttach({ botId: target.botId, session: r.session, lane: r.lane });
+}
 
 export interface SessionItem {
   kind: 'agent';
@@ -576,7 +607,8 @@ export function SessionsView(props: SessionsViewProps) {
   const listed = groups ? allGroups.flatMap((g) => g.rows) : sections.flatMap((s) => s.rows);
   const byKey = (key: string) => [...orchestrators, ...listening, ...pinned].find((r) => r.session.key === key) ?? [...(topHelpers?.values() ?? [])].flat().find((r) => r.session.key === key) ?? listed.find((r) => r.session.key === key);
   // Only the pinned rows carry an index: the others join them when dropped among them.
-  const drag = useRowDrag({
+  // Dragging an eligible session over a bot's face or row drops it under that bot.
+  const drag = useRowDrag<BotDropTarget>({
     onPlace: onPlacePinned,
     joins: true,
     onLeave: onUnpin,
@@ -587,7 +619,10 @@ export function SessionsView(props: SessionsViewProps) {
       return r ? desktop(r) : null;
     },
     label: (key) => byKey(key)?.session.title ?? '',
+    dropAt: (key, x, y) => botDropAt(byKey(key), bots, x, y),
+    onDrop: (key, target) => handleBotDrop(byKey(key), target),
   });
+  const dropBotId = drag.dropTarget?.botId ?? null;
   // The groups' headings are dragged apart from the sessions: among the pinned groups, or out of
   // the window.
   const groupDrag = useGroupDrag(allGroups, groupActs);
@@ -736,6 +771,7 @@ export function SessionsView(props: SessionsViewProps) {
               empty={orchestrators.length === 0}
               selectedKey={selectedKey}
               now={now}
+              dropBotId={dropBotId}
               onSelect={(r) => onSelect(r, 'one')}
               onContextMenu={onContextMenu}
             />
@@ -744,7 +780,11 @@ export function SessionsView(props: SessionsViewProps) {
           )}
           {!isFolded('orchestrators') && orchestrators.length > 0 && (
             <div className="ca-bay-lanes" {...botDrag.listProps}>
-              {orchestrators.map((r) => family(r, topHelpers?.get(r.session.key) ?? [], null, botDrag.held(r, listedRow), saysNoPlace(r, orchestrators)))}
+              {orchestrators.map((r) => (
+                <BotDropSlot key={r.key} botId={r.session.bot?.id} dropBotId={dropBotId}>
+                  {family(r, topHelpers?.get(r.session.key) ?? [], null, botDrag.held(r, listedRow), saysNoPlace(r, orchestrators))}
+                </BotDropSlot>
+              ))}
             </div>
           )}
         </section>

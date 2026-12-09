@@ -175,7 +175,8 @@ export function useRowDrag<T extends DropTarget = DropTarget>(options: RowDragOp
     const dropAt = opts.current.dropAt;
     if (dropAt) {
       const target = dropAt(d.key, d.x, d.y);
-      return target ? { at: 'target', target } : { at: 'none' };
+      if (target) return { at: 'target', target };
+      if (!opts.current.onPlace) return { at: 'none' };
     }
     const area = (d.scroller ?? d.list)?.getBoundingClientRect();
     if (!d.list || !area || d.x < area.left || d.x > area.right || d.y < area.top || d.y > area.bottom || !canOrder(d)) return { at: 'none' };
