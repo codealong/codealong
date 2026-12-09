@@ -630,7 +630,8 @@ enum Found {
 /// Lanes for the folders sessions ran in that no lane covers, so no session goes unlisted: one
 /// for all of an app's chats (a chat whose folder the app has removed too), one for each repo
 /// outside your projects, and one for each other folder, which takes in only the sessions
-/// started there. A folder that's gone, or whose read is held, has none. Codealong's own chats
+/// started there. A folder that's gone, or whose read is held, has none: a removed worktree's
+/// sessions go on its repo's main checkout (board.rs `removed_worktree_seed`). Codealong's own chats
 /// (`own`, among `chats`) have a lane with no sessions too, to start in.
 fn stray_seeds(seeds: &[LaneSeed], cwds: &BTreeSet<String>, chats: &[(PathBuf, &'static str)], own: &Path, home: &Path, found: impl Fn(&Path) -> Found) -> Vec<LaneSeed> {
     let mut roots: BTreeSet<usize> = chats.iter().position(|(root, _)| root == own && !seeds.iter().any(|s| s.path == *root)).into_iter().collect();

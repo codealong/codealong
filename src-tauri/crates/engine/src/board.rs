@@ -231,12 +231,21 @@ pub struct SeedIndex {
     /// How long the folders of the seeds that take in folders are, written plainly
     /// (`Path::components`), so only folders that long are looked up.
     lengths: HashSet<usize>,
+    /// Your projects' repos' main checkouts, by the folder each is in and its name, for the
+    /// worktrees of theirs that have been removed (`removed_worktree`).
+    mains: Vec<(PathBuf, String, usize)>,
 }
 
 impl SeedIndex {
     pub fn new(seeds: &[LaneSeed]) -> SeedIndex {
-        let (mut under, mut exact, mut names, mut nameless, mut lengths) = (HashMap::new(), HashMap::new(), HashSet::new(), false, HashSet::new());
+        let (mut under, mut exact, mut names, mut nameless, mut lengths, mut mains) = (HashMap::new(), HashMap::new(), HashSet::new(), false, HashSet::new(), Vec::new());
         for (i, s) in seeds.iter().enumerate() {
+            if s.origin == Origin::Main && !s.exact && !s.chats && !s.elsewhere {
+                let path: PathBuf = s.path.components().collect();
+                if let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) {
+                    mains.push((dir.to_path_buf(), name.to_string(), i));
+                }
+            }
             if s.exact {
                 exact.insert(s.path.clone(), i);
             } else {
@@ -248,7 +257,32 @@ impl SeedIndex {
                 None => nameless = true,
             }
         }
-        SeedIndex { under, exact, names, nameless, lengths }
+        SeedIndex { under, exact, names, nameless, lengths, mains }
+    }
+
+    /// The main checkout of the repo a folder no seed takes in was a worktree of, once that
+    /// worktree has been removed and its folder with it, going by the folder's name or one it's
+    /// in: one beside a main checkout and named after it (`../northwind-app-fix`, beside
+    /// `northwind-app`; the longest such name, so `northwind-app-ios-fix` goes with
+    /// `northwind-app-ios` when there's one), else one named as only one main checkout is (a
+    /// worktree a harness keeps in a folder of its own, `~/.codex/worktrees/e8e5/northwind-app`).
+    pub fn removed_worktree(&self, cwd: &Path) -> Option<usize> {
+        let cwd: PathBuf = cwd.components().collect();
+        let named = |dir: &Path| dir.file_name().and_then(|n| n.to_str()).map(str::to_string);
+        let beside = |dir: &Path| {
+            let (parent, name) = (dir.parent()?, named(dir)?);
+            let after = |main: &str| name.strip_prefix(main).and_then(|rest| rest.chars().next()).is_some_and(|c| matches!(c, '-' | '_' | '.'));
+            self.mains.iter().filter(|(d, main, _)| d == parent && after(main)).max_by_key(|(_, main, _)| main.len()).map(|(_, _, i)| *i)
+        };
+        let alike = |dir: &Path| {
+            let name = named(dir)?;
+            let mut of = self.mains.iter().filter(|(_, main, _)| *main == name);
+            match (of.next(), of.next()) {
+                (Some((_, _, i)), None) => Some(*i),
+                _ => None,
+            }
+        };
+        cwd.ancestors().find_map(beside).or_else(|| cwd.ancestors().find_map(alike))
     }
 
     /// What `best_seed` says for `cwd`.
@@ -371,6 +405,36 @@ impl<'a> ReviewFallback<'a> {
             .copied()
             .or_else(|| s.helper.as_ref()?.pr.as_deref()?.rsplit_once('#').map(|(slug, _)| slug))
     }
+}
+
+/// The lane of a session whose worktree has been removed, so that no lane takes it in and it
+/// would be listed nowhere, not even among what you archived: its repo's main checkout, by the
+/// folder's name (`SeedIndex::removed_worktree`), else by a PR it worked on (`worked`), the one
+/// marked latest. Not an automatic review, which `ReviewFallback` keeps only while its round
+/// needs it, so a repo's finished reviews don't come back with their worktrees gone.
+fn removed_worktree_seed(seeds: &[LaneSeed], index: &SeedIndex, repo_names: &HashMap<String, String>, worked: &HashMap<&str, &str>, s: &Session) -> Option<usize> {
+    if s.helper.as_ref().is_some_and(|h| h.pr.is_some()) {
+        return None;
+    }
+    index.removed_worktree(Path::new(&s.cwd)).or_else(|| repo_seed(seeds, repo_names, worked.get(s.key.as_str())?))
+}
+
+/// The repo of the PR each session worked on (`PrLinks::worked`, less what was unlinked), as
+/// `owner/name`: of several, the latest marked or linked.
+fn worked_repos(links: &PrLinks) -> HashMap<&str, &str> {
+    let marked = |pr: &str| links.made.get(pr).into_iter().flatten().map(|(_, at)| *at).chain(links.linked_at.get(pr).copied()).max().unwrap_or(0);
+    let mut latest: HashMap<&str, (i64, &str)> = HashMap::new();
+    for (pr, sessions) in &links.worked {
+        let Some((slug, _)) = pr.rsplit_once('#') else { continue };
+        let at = marked(pr);
+        for s in sessions.iter().filter(|s| !links.unlinked.contains(&(pr.clone(), (*s).clone()))) {
+            let e = latest.entry(s.as_str()).or_insert((at, slug));
+            if at > e.0 {
+                *e = (at, slug);
+            }
+        }
+    }
+    latest.into_iter().map(|(k, (_, slug))| (k, slug)).collect()
 }
 
 /// The surviving lane of `repo_slug` a stranded review session falls back to when its worktree is
@@ -603,13 +667,18 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
         }
     }
     let mut extra_running: Vec<usize> = vec![0; seeds.len()];
+    let worked = std::cell::OnceCell::new();
     for mut s in sessions {
         let active = review_fallback.active_repo(&s).is_some();
         let target = match session_seed(seeds, &index, &s) {
             Some(i) => Some(i),
-            None => review_fallback.fallback_repo(&s).and_then(|slug| repo_seed(seeds, repo_names, slug)).inspect(|_| {
-                rescued.insert(s.key.clone());
-            }),
+            None => review_fallback
+                .fallback_repo(&s)
+                .and_then(|slug| repo_seed(seeds, repo_names, slug))
+                .inspect(|_| {
+                    rescued.insert(s.key.clone());
+                })
+                .or_else(|| removed_worktree_seed(seeds, &index, repo_names, worked.get_or_init(|| worked_repos(pr_links)), &s)),
         };
         let cwd_lane = (!s.cwd.is_empty()).then(|| index.best(Path::new(&s.cwd))).flatten();
         // A live session listed in another lane still holds the worktree its process runs in
@@ -1968,6 +2037,95 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_worktree_is_told_by_its_folders_name() {
+        let main = |path: &str| LaneSeed { origin: Origin::Main, ..seed(path, "main") };
+        let seeds = vec![
+            main("/Users/me/projects/northwind-app"),
+            main("/Users/me/projects/northwind-app-ios"),
+            main("/Users/me/work/atlas"),
+            main("/Users/me/oss/atlas"),
+            main("/Users/me/projects/kestrel"),
+            // Not a main checkout: a worktree, and a repo outside your projects.
+            seed("/Users/me/projects/northwind-app-pins", "pins"),
+            LaneSeed { origin: Origin::Main, elsewhere: true, ..seed("/Users/me/projects/other", "main") },
+        ];
+        let index = SeedIndex::new(&seeds);
+        let at = |cwd: &str| index.removed_worktree(Path::new(cwd)).map(|i| seeds[i].path.to_string_lossy().into_owned());
+        assert_eq!(at("/Users/me/projects/northwind-app-offline").as_deref(), Some("/Users/me/projects/northwind-app"));
+        assert_eq!(at("/Users/me/projects/northwind-app_fix/src").as_deref(), Some("/Users/me/projects/northwind-app"), "from a folder inside it");
+        assert_eq!(at("/Users/me/projects/northwind-app-ios-offline").as_deref(), Some("/Users/me/projects/northwind-app-ios"), "the longest name");
+        assert_eq!(at("/Users/me/projects/northwind-apps").as_deref(), None, "a name that only starts the same");
+        assert_eq!(at("/Users/me/elsewhere/northwind-app-fix").as_deref(), None, "not beside it");
+        assert_eq!(at("/Users/me/projects/other-fix").as_deref(), None, "a repo outside your projects");
+        assert_eq!(at("/Users/me/.codex/worktrees/e8e5/kestrel").as_deref(), Some("/Users/me/projects/kestrel"), "a harness's folder of worktrees");
+        assert_eq!(at("/Users/me/.codex/worktrees/e8e5/atlas").as_deref(), None, "two repos go by that name");
+        assert_eq!(at("/Users/me/projects/hotfix").as_deref(), None);
+        assert_eq!(at("").as_deref(), None);
+    }
+
+    /// Found on 2026-12-09: a session that ran in a sibling worktree (`../<repo>-<topic>`) until
+    /// that worktree was removed was on no lane, so it was listed nowhere, not even in the archive.
+    #[test]
+    fn a_session_of_a_removed_worktree_is_listed_under_its_repos_main_checkout() {
+        let apps = AppNames::default();
+        let main = LaneSeed { origin: Origin::Main, repo_slug: Some("northwind/app".into()), ..seed("/Users/me/projects/northwind-app", "main") };
+        let seeds = vec![main];
+        let order = vec!["Spruce".to_string()];
+        let (git, prs, visitors, names) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        let store = crate::autoreview::Store::default();
+        let run = |sessions: Vec<Session>, links: &PrLinks| {
+            compose(Inputs {
+                now: NOW,
+                apps: &apps,
+                seeds: &seeds,
+                sessions,
+                visitors: &visitors,
+                git: &git,
+                prs: &prs,
+                requested: &HashMap::new(),
+                made: &HashMap::new(),
+                project_order: &order,
+                notices: vec![],
+                loading: false,
+                github_at: None,
+                pinned: &[],
+                github_login: None,
+                pr_links: links,
+                previews: &Previews::default(),
+                reusable: &HashMap::new(),
+                review_snoozes: &[],
+                session_settings: &Default::default(),
+                auto_reviews: (&store, &Default::default(), &Default::default()),
+                machines: &Default::default(),
+                at_merged: &HashSet::new(),
+                working_elsewhere: &BTreeSet::new(),
+                repo_names: &names,
+            })
+        };
+        let gone = |key: &str, cwd: &str| Session { cwd: cwd.into(), branch: Some("offline".into()), live: false, status: Status::Idle, ..crate::fixtures::session(key) };
+        let done = Session { archived: true, ..gone("done", "/Users/me/projects/northwind-app-offline") };
+        let review = Session { helper: Some(Helper { pr: Some("northwind/app#42".into()), ..Default::default() }), ..gone("review", "/Users/me/projects/northwind-app-offline") };
+        let sessions = vec![gone("open", "/Users/me/projects/northwind-app-offline"), done, review, gone("hotfix", "/Users/me/projects/hotfix"), gone("notes", "/Users/me/scratch/notes")];
+        let links = PrLinks { worked: HashMap::from([("northwind/app#7".to_string(), vec!["hotfix".to_string(), "review".to_string()])]), ..PrLinks::default() };
+        let mut b = run(sessions.clone(), &links);
+        let lane_of = |b: &Board, key: &str| b.session(key).map(|(l, _)| l.id.clone());
+        let main = Some("/Users/me/projects/northwind-app".to_string());
+        assert_eq!(lane_of(&b, "open"), main, "beside the repo and named after it");
+        let (_, open) = b.session("open").unwrap();
+        assert_eq!((open.branch.as_deref(), open.folder_branch.as_deref()), (None, Some("offline")), "with its folder's branch kept apart, as a session listed beside its folder is");
+        assert_eq!(lane_of(&b, "hotfix"), main, "by the PR it worked on");
+        assert_eq!(lane_of(&b, "notes"), None, "a folder nothing ties to a repo");
+        assert_eq!(lane_of(&b, "review"), None, "a finished review doesn't come back with its worktree gone");
+        // Marked done, it's among what the repo's main checkout archived.
+        let archived = crate::archived::ArchivedIndex::extract(&mut b);
+        assert!(b.session("done").is_none());
+        assert_eq!(archived.get("done").map(|(l, _)| l.id.clone()), main);
+        // Unlinked from the PR by hand, it's tied to nothing.
+        let unlinked = PrLinks { worked: links.worked.clone(), unlinked: HashSet::from([("northwind/app#7".to_string(), "hotfix".to_string())]), ..PrLinks::default() };
+        assert_eq!(lane_of(&run(sessions, &unlinked), "hotfix"), None);
+    }
+
+    #[test]
     fn review_session_in_removed_sibling_worktree_falls_back_to_main_checkout() {
         use crate::autoreview::{Part, Pending, Round, Store, Tracked};
 
@@ -2089,7 +2247,7 @@ mod tests {
         assert_eq!(lane.id, "/Users/me/projects/northwind-app", "prefers main checkout over other surviving worktrees");
         assert_eq!(found.branch, None);
         assert_eq!(found.folder_branch.as_deref(), Some("fix-branch"));
-        assert!(b.session("claude:claude:stray").is_none(), "unrelated session from removed worktree stays off board");
+        assert!(b.session("claude:claude:stray").is_none(), "a session from a removed worktree nothing ties to the repo stays off the board");
         assert!(b.session("cursor:cursor:old-rev").is_none(), "old finished review from removed worktree stays off board");
 
         // Falls back to another surviving worktree when no main checkout is present.
