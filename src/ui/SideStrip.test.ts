@@ -4,8 +4,18 @@ import { act, engine, settle } from '../testing/dom';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { noteSide, showSides } from '../side';
+import { readDraft, sideDraft, writeDraft } from '../drafts';
+import * as fx from '../testing/fixtures';
 import type { Side, SideKept } from '../types';
-import { SESSION_SIDES, SideStrip } from './SideStrip';
+import { Reply, SideReply } from './SessionReply';
+import { prSides, SESSION_SIDES, SideStrip } from './SideStrip';
+
+// OneLine measures layout with ResizeObserver, which jsdom omits.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 let seq = 0;
 const nextKey = () => `claude:test:side-scroll-${++seq}`;
@@ -189,5 +199,183 @@ describe('SideStrip scrolling', () => {
       } satisfies Side),
     );
     expect(el.scrollTop).toBe(100);
+  });
+});
+
+describe('SideStrip queued actions and SessionReply side controls', () => {
+  it('offers Send now, Edit, and Remove on queued turns and wires them to side_steer / side_unqueue', async () => {
+    const key = nextKey();
+    const open: Side = {
+      id: 'side-q1',
+      key,
+      turns: [
+        { id: 't1', question: 'First?', answer: 'Looking…', done: false },
+        { id: 't2', question: 'Actually wait', answer: '', done: false },
+      ],
+      running: true,
+      ended: false,
+    };
+    const steered: unknown[] = [];
+    const unqueued: unknown[] = [];
+    engine.answer('side_get', () => open);
+    engine.answer('side_past', () => []);
+    engine.answer('side_steer', (args: unknown) => {
+      steered.push(args);
+      return open;
+    });
+    engine.answer('side_unqueue', (args: unknown) => {
+      unqueued.push(args);
+      return 'Actually wait';
+    });
+
+    const host = mountStrip(key);
+    await settle();
+
+    const sendNow = host.querySelector<HTMLButtonElement>('.ca-sidestrip-sendnow');
+    const edit = host.querySelector<HTMLButtonElement>('.ca-sidestrip-editheld');
+    const remove = host.querySelector<HTMLButtonElement>('.ca-sidestrip-unqueue');
+    expect(sendNow).not.toBeNull();
+    expect(edit).not.toBeNull();
+    expect(remove).not.toBeNull();
+
+    // Send now invokes side_steer with the queued turn's stable id.
+    act(() => sendNow!.click());
+    await settle();
+    expect(steered).toEqual([{ key, id: 't2' }]);
+
+    // Edit removes from queue and loads the returned question into the side draft.
+    writeDraft(sideDraft(key), '');
+    act(() => edit!.click());
+    await settle();
+    expect(unqueued).toEqual([{ key, id: 't2' }]);
+    expect(readDraft(sideDraft(key))).toBe('Actually wait');
+
+    // Remove calls side_unqueue without touching the draft.
+    writeDraft(sideDraft(key), 'existing');
+    act(() => remove!.click());
+    await settle();
+    expect(unqueued).toHaveLength(2);
+    expect(readDraft(sideDraft(key))).toBe('existing');
+
+    // PR side strip does not show session-only queue buttons.
+    const prKey = 'o/r#99';
+    opened.push(prKey);
+    engine.answer('side_get', () => ({ ...open, key: prKey }));
+    const prHost = document.body.appendChild(document.createElement('div'));
+    const prRoot = createRoot(prHost);
+    roots.push(prRoot);
+    act(() => prRoot.render(createElement(SideStrip, { sideKey: prKey, words: prSides({ number: 99 }, 'claude') })));
+    await settle();
+    expect(prHost.querySelector('.ca-sidestrip-sendnow')).toBeNull();
+  });
+
+  it('supports double Escape, ⌘., Stop button (returning queued prompts), and ⌃⏎ Send now in side composer', async () => {
+    const key = nextKey();
+    const s = fx.session({ key, live: true, status: 'working', hosted: true, steerable: true });
+    const open: Side = {
+      id: 'side-ctrl',
+      key,
+      turns: [
+        { id: 't1', question: 'Check this?', answer: 'Checking', done: false },
+        { id: 't2', question: 'Actually wait', answer: '', done: false },
+      ],
+      running: true,
+      ended: false,
+    };
+    const stops: unknown[] = [];
+    const cancels: unknown[] = [];
+    const asks: unknown[] = [];
+    engine.answer('side_get', () => open);
+    engine.answer('side_past', () => []);
+    engine.answer('side_windows', () => []);
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Ghostty' }));
+    engine.answer('session_cancel', (args: unknown) => {
+      cancels.push(args);
+      return 'Stopped.';
+    });
+    engine.answer('side_stop', (args: unknown) => {
+      stops.push(args);
+      return ['Actually wait'];
+    });
+    engine.answer('side_ask', (args: unknown) => {
+      asks.push(args);
+      return open;
+    });
+
+    opened.push(key);
+    writeDraft(sideDraft(key), '');
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(createElement(Reply, { session: s, terminal: 'Ghostty', onOpen: () => {} })));
+    await settle();
+
+    const box = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(box).not.toBeNull();
+    // Stop button replaces Ask while running and box is empty.
+    const stopBtn = host.querySelector<HTMLButtonElement>('.ca-composer-send.is-stop');
+    expect(stopBtn).not.toBeNull();
+
+    // First Escape arms stop; second Escape calls side_stop (not session_cancel) and returns queued prompt to box!
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(host.querySelector('.ca-composer-note')?.textContent).toBe('Esc again stops its turn');
+    expect(stops).toHaveLength(0);
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(stops).toEqual([{ key, from: null }]);
+    expect(cancels).toHaveLength(0);
+    expect(box.value).toBe('Actually wait');
+
+    // Clear stopping by emitting ended/stopped update, then restart running to test ⌃⏎ Send now and ⌘.
+    act(() => engine.emit('side', { ...open, running: false, turns: [{ id: 't1', question: 'Check this?', answer: 'Checking', done: true, error: 'Stopped.' }] } satisfies Side));
+    act(() => engine.emit('side', open));
+    await settle();
+
+    // ⌃⏎ sends immediately (`now: true`), while plain ⏎ queues (`now: false`).
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(asks).toHaveLength(1);
+    expect(asks[0]).toMatchObject({ key, text: 'Actually wait', now: true });
+
+    // ⌘. while side conversation is open & idle must NOT cancel the main working session.
+    act(() => engine.emit('side', { ...open, running: false, turns: [{ id: 't1', question: 'Check this?', answer: 'Done', done: true }] } satisfies Side));
+    await settle();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(cancels).toHaveLength(0);
+
+    // ⌘. in a popped-out SideReply stops the side conversation (never the main session).
+    const popKey = nextKey();
+    const popSession = fx.session({ key: popKey, live: true, status: 'working', hosted: true });
+    const popOpen: Side = { id: 'pop-1', key: popKey, turns: [{ id: 'p1', question: 'Pop?', answer: '', done: false }], running: true, ended: false };
+    engine.answer('side_get', () => popOpen);
+    opened.push(popKey);
+    const popHost = document.body.appendChild(document.createElement('div'));
+    const popRoot = createRoot(popHost);
+    roots.push(popRoot);
+    act(() =>
+      popRoot.render(
+        createElement(SideReply, {
+          session: popSession,
+          terminal: 'Ghostty',
+          inWindow: { about: popSession.title, show: () => {}, putBack: () => {}, close: () => {} },
+        }),
+      ),
+    );
+    await settle();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(stops).toContainEqual({ key: popKey, from: null });
+    expect(cancels).toHaveLength(0);
   });
 });

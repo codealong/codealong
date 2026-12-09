@@ -1685,7 +1685,16 @@ window.__TAURI_INTERNALS__ = {
         window.__sides[args.key] = { id: again.id, key: args.key, turns: again.turns, running: !!again.running, ended: false, account: args.account, startedAt: again.startedAt };
       }
       var side = window.__sides[args.key] || { id: 'side-' + window.__sideIds, key: args.key, turns: [], running: false, ended: false, account: args.account, startedAt: Date.now() };
-      side = { id: side.id, key: side.key, turns: side.turns.concat([{ question: args.text, answer: '', done: false, at: Date.now() }]), running: true, ended: false, account: side.account, startedAt: side.startedAt };
+      var turn = { id: 'turn-' + window.__sideIds, question: args.text, answer: '', done: false, at: Date.now() };
+      var nextTurns = side.turns.slice();
+      if (side.running && args.now) {
+        var active = nextTurns.findIndex(function (t) { return !t.done; });
+        if (active >= 0) {
+          nextTurns[active] = Object.assign({}, nextTurns[active], { done: true, tool: null });
+          nextTurns.splice(active + 1, 0, turn);
+        } else nextTurns.push(turn);
+      } else nextTurns.push(turn);
+      side = { id: side.id, key: side.key, turns: nextTurns, running: true, ended: false, account: side.account, startedAt: side.startedAt };
       window.__sides[args.key] = side;
       // The engine tells every window of the question, the one that asked included, and makes
       // the board again, which lists it.
@@ -1694,6 +1703,58 @@ window.__TAURI_INTERNALS__ = {
         window.__pushSides();
       }, 0);
       return Promise.resolve(side);
+    }
+    if (cmd === 'side_stop') {
+      var target = (args.from && (window.__closing || {})[args.from]) || (window.__sides || {})[args.key];
+      if (!target || !target.running) return Promise.resolve([]);
+      var activeIdx = target.turns.findIndex(function (t) { return !t.done; });
+      var returned = [];
+      var kept = [];
+      target.turns.forEach(function (t, i) {
+        if (i === activeIdx) kept.push(Object.assign({}, t, { done: true, tool: null, error: 'Stopped.' }));
+        else if (activeIdx >= 0 && i > activeIdx && !t.done) returned.push(t.question);
+        else kept.push(t);
+      });
+      var updated = Object.assign({}, target, { turns: kept, running: false });
+      if (target.closed && window.__closing) delete window.__closing[target.id];
+      else if (window.__sides) window.__sides[args.key] = updated;
+      setTimeout(function () {
+        window.__emit('side', updated);
+        window.__pushSides();
+      }, 0);
+      return Promise.resolve(returned);
+    }
+    if (cmd === 'side_unqueue') {
+      var cur = (window.__sides || {})[args.key];
+      if (!cur) return Promise.reject(new Error('That question has already started.'));
+      var idx = cur.turns.findIndex(function (t) { return !t.done && t.id === args.id; });
+      if (idx < 0) return Promise.reject(new Error('That question has already started.'));
+      var q = cur.turns[idx].question;
+      var next = Object.assign({}, cur, { turns: cur.turns.filter(function (_, i) { return i !== idx; }) });
+      window.__sides[args.key] = next;
+      setTimeout(function () {
+        window.__emit('side', next);
+        window.__pushSides();
+      }, 0);
+      return Promise.resolve(q);
+    }
+    if (cmd === 'side_steer') {
+      var cur2 = (window.__sides || {})[args.key];
+      if (!cur2) return Promise.reject(new Error('That question has already started.'));
+      var idx2 = cur2.turns.findIndex(function (t) { return !t.done && t.id === args.id; });
+      var act2 = cur2.turns.findIndex(function (t) { return !t.done; });
+      if (idx2 < 0 || act2 < 0 || idx2 === act2) return Promise.reject(new Error('That question has already started.'));
+      var turns2 = cur2.turns.slice();
+      var picked = turns2.splice(idx2, 1)[0];
+      turns2[act2] = Object.assign({}, turns2[act2], { done: true, tool: null });
+      turns2.splice(act2 + 1, 0, picked);
+      var steered = Object.assign({}, cur2, { turns: turns2 });
+      window.__sides[args.key] = steered;
+      setTimeout(function () {
+        window.__emit('side', steered);
+        window.__pushSides();
+      }, 0);
+      return Promise.resolve(steered);
     }
     if (cmd === 'side_get') return Promise.resolve((window.__sides || {})[(args || {}).key] || null);
     if (cmd === 'side_close' || cmd === 'pr_side_close') {

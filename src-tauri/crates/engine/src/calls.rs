@@ -1042,9 +1042,25 @@ calls! {
     }
 
     /// Asks something about a session on the side (side.rs). Returns the side conversation with
-    /// the question in it; the answer comes as `side` events.
-    fn side_ask(c, key: String, text: String, from: Option<String>, seen: Option<bool>) -> Result<api::Side, String> {
-        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_ASK, &key, actions::params::Side { text, from, seen: seen.unwrap_or(false), ..Default::default() })?)
+    /// the question in it; the answer comes as `side` events. With `now`, steers into or
+    /// interrupts the active turn instead of queueing behind it.
+    fn side_ask(c, key: String, text: String, from: Option<String>, seen: Option<bool>, now: Option<bool>) -> Result<api::Side, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_ASK, &key, actions::params::Side { text, from, seen: seen.unwrap_or(false), now: now.unwrap_or(false), ..Default::default() })?)
+    }
+
+    /// Stops a session's running side conversation turn, returning any drained queued questions.
+    fn side_stop(c, key: String, from: Option<String>) -> Result<Vec<String>, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_STOP, &key, actions::params::SideStop { from, ..Default::default() })?)
+    }
+
+    /// Removes one queued question (`id`) from a session's side conversation, returning its text.
+    fn side_unqueue(c, key: String, id: String) -> Result<String, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_UNQUEUE, &key, actions::params::SideTurnAct { id, ..Default::default() })?)
+    }
+
+    /// Sends one queued question (`id`) immediately in a session's running side conversation.
+    fn side_steer(c, key: String, id: String) -> Result<api::Side, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_STEER, &key, actions::params::SideTurnAct { id, ..Default::default() })?)
     }
 
     /// A session's side conversation, for a window that starts showing the session.

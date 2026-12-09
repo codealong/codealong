@@ -16,12 +16,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react';
 import { sendAhead, sending, useAhead } from '../ahead';
 import { shortOf } from '../devices';
-import { dismissSuggestions, forkSession, runCommand, sessionAckReturned, sessionCancel, sideAsk, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
+import { dismissSuggestions, forkSession, runCommand, sessionAckReturned, sessionCancel, sideAsk, sideStop, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
-import { onDraftChange, readDraft, returnQueuedLocked, sideDraft, writeDraft } from '../drafts';
+import { addToDraft, onDraftChange, readDraft, returnQueuedLocked, sideDraft, writeDraft } from '../drafts';
 import { noteDraftTaken } from '../typingTrace';
 import { asideable, seenable, stoppable } from '../lanes';
-import { beingRead, notAsked, shownSide, showSides, startingSide, useAside, usePopped, useSideAnswer } from '../side';
+import { beingRead, notAsked, shownSide, showSides, startingSide, useAside, usePopped, useSideAnswer, useSideRunning } from '../side';
 import { COMMANDS, commandWords, slashCommand, slashMatches } from '../slash';
 import { completed, matching, mentionsIn, sessionSkills, skillNamed, typedAt, writtenFor } from '../skills';
 import { rememberResumed, resumeChoice, resumedIn, resumeIn, withResumePlace, type ResumePicks } from '../start';
@@ -145,6 +145,80 @@ interface BoxSays {
   attn?: boolean;
 }
 
+
+/** Stop control shared by a session's composer and its open side conversation: tracks `stopping`
+ *  (with `STOP_WAIT_MS` timeout), double-Escape arming (`STOP_AGAIN_MS`), and the window-wide `⌘.`
+ *  chord. Stopping a side conversation drains and returns any queued questions to its draft box. */
+function useStopControl(s: Session, aside: boolean, setNote: (n: Note | null) => void) {
+  const sideRun = useSideRunning(s.key);
+  const canStop = aside ? sideRun.running : stoppable(s);
+  const hosted = !!s.hosted;
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => {
+    if (!stopping) return;
+    if (!canStop) {
+      setStopping(false);
+      return;
+    }
+    const t = window.setTimeout(() => {
+      setStopping(false);
+      setNote({ text: aside ? 'It hasn’t stopped yet. Press Stop again to end its copy.' : stopTimedOutNote({ hosted }), error: true });
+    }, STOP_WAIT_MS);
+    return () => window.clearTimeout(t);
+  }, [stopping, canStop, hosted, aside, setNote]);
+  const stop = () => {
+    if (stopping) return;
+    setStopping(true);
+    setNote(null);
+    if (aside) {
+      sideStop(s.key, sideRun.from).then(
+        (returned) => {
+          if (returned.length > 0) addToDraft(sideDraft(s.key), returned.join('\n\n'), true);
+        },
+        (e: unknown) => {
+          setStopping(false);
+          setNote({ text: errorText(e), error: true });
+        },
+      );
+      return;
+    }
+    sessionCancel(s.key).then(
+      (said) => setNote({ text: said, error: false }),
+      (e: unknown) => {
+        setStopping(false);
+        setNote({ text: errorText(e), error: true });
+      },
+    );
+  };
+  const stopNow = useRef(stop);
+  stopNow.current = stop;
+  // An Escape while it can be stopped, waiting on a second to stop it.
+  const [escaped, setEscaped] = useState(false);
+  const stopsAgain = escaped && canStop && !stopping;
+  // It's taken back once that's long ago, or the turn has ended, so the next turn's first Escape
+  // doesn't stop it.
+  useEffect(() => {
+    if (!escaped) return;
+    if (!canStop) {
+      setEscaped(false);
+      return;
+    }
+    const t = window.setTimeout(() => setEscaped(false), STOP_AGAIN_MS);
+    return () => window.clearTimeout(t);
+  }, [escaped, canStop]);
+  // ⌘. stops it too, as it stops things in the Mac's own apps, wherever the focus is in the window.
+  useEffect(() => {
+    if (!canStop) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!chordPressed(REPLY_CHORDS.stop, e) || e.defaultPrevented || dialogUp()) return;
+      e.preventDefault();
+      stopNow.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canStop]);
+  return { sideRun, canStop, stopping, stop, stopsAgain, setEscaped };
+}
 
 function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false, waiting, onSending, onSent, onFailed, onNext, onAsked, keyed = false, onAllow, onDeny, onDenySaying, asked = false, runIn, runsUnder = false, sayKeys = false, moves, onMove, above }: ComposerProps) {
   // A side conversation shows above the box, in this window and every other, so the box is its.
@@ -344,62 +418,7 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
     el.setSelectionRange(el.value.length, el.value.length);
   }, [autoFocus]);
 
-  // A session whose turn is running can be stopped from here, where Codealong can reach it. The
-  // button says Stopping until the turn ends, and says so if it hasn't a while later.
-  const canStop = stoppable(s);
-  const hosted = !!s.hosted;
-  const [stopping, setStopping] = useState(false);
-  useEffect(() => {
-    if (!stopping) return;
-    if (!canStop) {
-      setStopping(false);
-      return;
-    }
-    const t = window.setTimeout(() => {
-      setStopping(false);
-      setNote({ text: stopTimedOutNote({ hosted }), error: true });
-    }, STOP_WAIT_MS);
-    return () => window.clearTimeout(t);
-  }, [stopping, canStop, hosted]);
-  const stop = () => {
-    if (stopping) return;
-    setStopping(true);
-    setNote(null);
-    sessionCancel(s.key).then(
-      (said) => setNote({ text: said, error: false }),
-      (e: unknown) => {
-        setStopping(false);
-        setNote({ text: errorText(e), error: true });
-      },
-    );
-  };
-  const stopNow = useRef(stop);
-  stopNow.current = stop;
-  // An Escape while it can be stopped, waiting on a second to stop it.
-  const [escaped, setEscaped] = useState(false);
-  const stopsAgain = escaped && canStop && !stopping && !aside;
-  // It's taken back once that's long ago, or the turn has ended, so the next turn's first Escape
-  // doesn't stop it.
-  useEffect(() => {
-    if (!escaped) return;
-    if (!canStop) {
-      setEscaped(false);
-      return;
-    }
-    const t = window.setTimeout(() => setEscaped(false), STOP_AGAIN_MS);
-    return () => window.clearTimeout(t);
-  }, [escaped, canStop]);
-  // ⌘. stops it too, as it stops things in the Mac's own apps, wherever the focus is in the window.
-  useEffect(() => {
-    if (!canStop) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (!chordPressed(REPLY_CHORDS.stop, e) || e.defaultPrevented || dialogUp()) return;
-      e.preventDefault();
-      stopNow.current();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [canStop]);
+  const { sideRun, canStop, stopping, stop, stopsAgain, setEscaped } = useStopControl(s, aside, setNote);
 
   // Where the caret is, for the `/name` being typed there; moved as the text is typed, the
   // caret moved, or a name finished.
@@ -578,7 +597,7 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
   // side conversation's, with why. With no question it shows the side conversations kept from
   // before. ⌘⏎'s `onAsked` asks it, as it takes the session out of what waits on you.
   const [asking, setAsking] = useState(false);
-  const askAside = (question: string, asked?: (ask: (seen: boolean) => Promise<boolean>) => void) => {
+  const askAside = (question: string, asked?: (ask: (seen: boolean) => Promise<boolean>) => void, now = false) => {
     if (asking) return;
     const key = s.key;
     const full = withAttachments(question, attached);
@@ -601,7 +620,7 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
     // The question shows as the engine tells of it (side.ts), as its answer does: what this
     // resolves with can be behind what's been heard since.
     const ask = (seen: boolean) =>
-      sideAsk(key, full, from, seen)
+      sideAsk(key, full, from, seen, now)
         .then(
           () => true,
           (e: unknown) => {
@@ -621,17 +640,17 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
   /** Runs what's in the box when it's one of Codealong's commands, else sends it: to the session,
    *  or to its side conversation while that shows. A question asked on the side goes through
    *  `asked`, where it's given (`askAside`). */
-  const submit = (asked?: (ask: (seen: boolean) => Promise<boolean>) => void): boolean => {
+  const submit = (asked?: (ask: (seen: boolean) => Promise<boolean>) => void, now = false): boolean => {
     if (runs) return runOwn();
     const command = slashCommand(text, s);
     if (!command && aside) {
       if (empty) return false;
-      askAside(text.trim(), asked);
+      askAside(text.trim(), asked, now);
       return true;
     }
     if (!command) return send();
     if (command.command.name === 'fork') fork(command.rest);
-    if (command.command.name === 'side') askAside(command.rest, command.rest.trim() ? asked : undefined);
+    if (command.command.name === 'side') askAside(command.rest, command.rest.trim() ? asked : undefined, now);
     if (command.command.name === 'login') signInHere(command.rest);
     return true;
   };
@@ -748,14 +767,13 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [suggesting, chordsNow]);
-  // With nothing in the box, the button stops a turn that can be stopped; with something, it
-  // sends, the turn taking the message in as it works. Not while the box is the side
-  // conversation's: what's done there leaves the session's turn alone.
-  const stopButton = canStop && empty && !aside;
+  // With nothing in the box, the button stops a turn that can be stopped (the session's, or its
+  // open side conversation's); with something, it sends or asks.
+  const stopButton = canStop && empty;
   // Escape and ⌘. stopping a turn are said in the placeholder only where keys show all the time.
   const keysAlways = useKeysAlways();
   // Into the turn it's taking at once, where it can be reached that way.
-  const canSendNow = !!s.steerable && !waiting && !aside;
+  const canSendNow = aside ? sideRun.running : !!s.steerable && !waiting;
   const said = (text: string, keys = false, keysOnly = keys): BoxSays => ({ text, error: false, keys, keysOnly });
   const keys = hint(waiting, !!onNext, !!onAllow, denies, !empty, !!suggested && !text);
   const says: BoxSays | null = stopsAgain
@@ -829,7 +847,7 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
           ref={box}
           value={text}
           lines={LINES}
-          hint={aside ? 'Ask on the side' : denies === 'question' ? `Or decline it, and write to ${s.account} instead` : denies ? `Or deny it, and tell ${s.account} what to do instead` : replyPlaceholder(s, terminal, way, resumeWhere) + (canStop && keysAlways ? keysIn(' · esc twice or ⌘. stops its turn') : '')}
+          hint={aside ? asideHint(sideRun.running, keysAlways) : denies === 'question' ? `Or decline it, and write to ${s.account} instead` : denies ? `Or deny it, and tell ${s.account} what to do instead` : replyPlaceholder(s, terminal, way, resumeWhere) + (canStop && keysAlways ? keysIn(' · esc twice or ⌘. stops its turn') : '')}
           onChange={(e) => {
             setText(e.target.value);
             setCaret(e.target.selectionStart);
@@ -870,7 +888,7 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
             // While its turn can be stopped, a second Escape stops it, and the first keeps the
             // keyboard here (the window's Escape skips a key taken), saying so. One held down
             // repeats, which is still one press.
-            if (e.key === 'Escape' && canStop && !aside && !stopping && !e.nativeEvent.isComposing) {
+            if (e.key === 'Escape' && canStop && !stopping && !e.nativeEvent.isComposing) {
               e.preventDefault();
               if (e.repeat) return;
               if (stopsAgain) {
@@ -911,12 +929,11 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
               return;
             }
             // To the side conversation, or a command run here (`/fork`, one led by `!`), whatever
-            // the keys: none of the session's own (send now, send and go on to the next, allow)
-            // apply to it. ⌘⏎ asking on the side goes on once it has asked, the session out of
-            // what waits on you until the side conversation answers (`onAsked`).
+            // the keys: ⌃⏎ sends immediately to a running side conversation, and ⌘⏎ asking on the
+            // side goes on once it has asked (`onAsked`).
             if (command || aside || runs) {
               e.preventDefault();
-              submit(cmd(e) ? onAsked : undefined);
+              submit(cmd(e) ? onAsked : undefined, sendNow && aside && !command);
               return;
             }
             // ⌃⏎ sends it now; the engine sends it as usual where it can't, or the turn has ended.
@@ -1010,7 +1027,7 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
                 type="button"
                 className="ca-composer-send"
                 aria-label={runs ? 'Run in your terminal' : command ? `Run /${command.command.name}` : aside ? 'Ask on the side' : 'Send'}
-                title={runs ? bangTitle(s, terminal, runsUnder, shellWay ?? null) : keysIn(command ? `Run /${command.command.name} (⏎)` : aside ? 'Ask the side conversation (⏎)' : waiting ? (denies === 'question' ? 'Decline it, and send this instead (⏎)' : denies ? 'Deny it, and send this instead (⏎)' : 'Send this once it isn’t waiting on you') : sendTitle(canSendNow))}
+                title={runs ? bangTitle(s, terminal, runsUnder, shellWay ?? null) : keysIn(command ? `Run /${command.command.name} (⏎)` : aside ? asideTitle(canSendNow) : waiting ? (denies === 'question' ? 'Decline it, and send this instead (⏎)' : denies ? 'Deny it, and send this instead (⏎)' : 'Send this once it isn’t waiting on you') : sendTitle(canSendNow))}
                 disabled={empty || (waiting && !command && !runs && !aside && !onDenySaying) || ((!!command || aside) && (forking || asking)) || (runs && starting)}
                 // ⌥-click hands a command led by `!` to its own shell, as ⌥⏎ does.
                 onClick={(e) => (runs && e.altKey ? handOver() : submit())}
@@ -1035,6 +1052,18 @@ function Composer({ session: s, terminal, machine, autoFocus, onlyAside = false,
  *  2026-12-05: the key alone, said here). */
 export function sendTitle(sendsNow: boolean): string {
   return sendsNow ? 'Send (⏎) · Send now, into the turn it’s taking (⌃⏎)' : 'Send (⏎)';
+}
+
+/** Placeholder for a side conversation's box: says it queues while answering, with stop keys when
+ *  keys show all the time. */
+export function asideHint(running: boolean, keysAlways: boolean): string {
+  if (!running) return 'Ask on the side';
+  return 'Ask on the side: it takes this after its current turn' + (keysAlways ? keysIn(' · esc twice or ⌘. stops its turn') : '');
+}
+
+/** Hover text for a side conversation's submit button: offers ⌃⏎ Send now while answering. */
+export function asideTitle(sendsNow: boolean): string {
+  return sendsNow ? 'Ask on the side (⏎) · Send now, into the turn it’s taking (⌃⏎)' : 'Ask the side conversation (⏎)';
 }
 
 export function TalkButton({ box, onFailed }: { box: RefObject<HTMLTextAreaElement | null>; onFailed: (text: string) => void }) {

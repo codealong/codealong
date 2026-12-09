@@ -80,6 +80,16 @@ pub struct SideThread {
     /// The reasoning effort each question is answered at (`turn/start`'s `effort`), where one
     /// was picked; a copy goes on at its thread's.
     effort: Option<String>,
+    /// The request id of the latest `turn/start`, for capturing `active_turn` from its response.
+    start_req: Option<i64>,
+    /// The active turn's id on `copy`, for `turn/interrupt` and `turn/steer`.
+    active_turn: Option<String>,
+    /// An interrupt was requested before `active_turn` arrived; send `turn/interrupt` as soon as it does.
+    cancel_pending: bool,
+    /// In-flight `turn/steer` request id awaiting confirmation.
+    pending_steer: Option<i64>,
+    /// Request ids (`turn/interrupt`, superseded `turn/steer`) whose responses are ignored even on error.
+    ignored_ids: Vec<i64>,
 }
 
 impl SideThread {
@@ -89,7 +99,23 @@ impl SideThread {
     const INJECT: i64 = 3;
 
     pub fn new(thread: &str, cwd: &Path, ran: TurnRan) -> SideThread {
-        SideThread { thread: Some(thread.to_string()), rules: crate::side::RULES.to_string(), cwd: cwd.to_string_lossy().into_owned(), ran, copy: None, ready: false, waiting: None, next: Self::INJECT, said: false, effort: None }
+        SideThread {
+            thread: Some(thread.to_string()),
+            rules: crate::side::RULES.to_string(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            ran,
+            copy: None,
+            ready: false,
+            waiting: None,
+            next: Self::INJECT,
+            said: false,
+            effort: None,
+            start_req: None,
+            active_turn: None,
+            cancel_pending: false,
+            pending_steer: None,
+            ignored_ids: Vec::new(),
+        }
     }
 
     /// The same copy, told `rules` in place of the usual ones: a session's, which say how to tell
@@ -107,12 +133,34 @@ impl SideThread {
 
     fn turn(&mut self, text: &str) -> Value {
         self.next += 1;
+        self.start_req = Some(self.next);
+        self.active_turn = None;
+        self.cancel_pending = false;
         self.said = false;
         let mut params = serde_json::json!({ "threadId": self.copy, "input": [{ "type": "text", "text": text }] });
         if let Some(e) = &self.effort {
             params["effort"] = serde_json::json!(e);
         }
         serde_json::json!({ "id": self.next, "method": "turn/start", "params": params })
+    }
+
+    fn send_interrupt(&mut self) -> Option<Value> {
+        let (Some(copy), Some(turn_id)) = (self.copy.clone(), self.active_turn.clone()) else { return None };
+        self.next += 1;
+        self.ignored_ids.push(self.next);
+        Some(serde_json::json!({ "id": self.next, "method": "turn/interrupt", "params": { "threadId": copy, "turnId": turn_id } }))
+    }
+
+    fn note_turn(&mut self, turn_id: &str) -> Vec<Value> {
+        if turn_id.is_empty() {
+            return Vec::new();
+        }
+        self.active_turn = Some(turn_id.to_string());
+        if self.cancel_pending {
+            self.cancel_pending = false;
+            return self.send_interrupt().into_iter().collect();
+        }
+        Vec::new()
     }
 }
 
@@ -129,6 +177,39 @@ impl crate::side::Dialect for SideThread {
         vec![self.turn(text)]
     }
 
+    fn interrupt(&mut self) -> (Vec<crate::side::Event>, Vec<Value>) {
+        if !self.ready && self.waiting.take().is_some() {
+            self.cancel_pending = false;
+            return (vec![crate::side::Event::Done(Some("Stopped.".into()))], Vec::new());
+        }
+        if let Some(steer_id) = self.pending_steer.take() {
+            self.ignored_ids.push(steer_id);
+        }
+        if let Some(req) = self.send_interrupt() {
+            self.cancel_pending = false;
+            (Vec::new(), vec![req])
+        } else {
+            self.cancel_pending = true;
+            (Vec::new(), Vec::new())
+        }
+    }
+
+    fn steer(&mut self, text: &str) -> crate::side::Steer {
+        if self.ready && self.pending_steer.is_none() {
+            if let (Some(copy), Some(turn_id)) = (self.copy.clone(), self.active_turn.clone()) {
+                self.next += 1;
+                self.pending_steer = Some(self.next);
+                return crate::side::Steer::Pending(vec![serde_json::json!({
+                    "id": self.next,
+                    "method": "turn/steer",
+                    "params": { "threadId": copy, "input": [{ "type": "text", "text": text }], "expectedTurnId": turn_id }
+                })]);
+            }
+        }
+        let (events, lines) = self.interrupt();
+        crate::side::Steer::InterruptFirst(events, lines)
+    }
+
     fn hear(&mut self, line: &Value) -> (Vec<crate::side::Event>, Vec<Value>) {
         use crate::side::Event;
         use serde_json::json;
@@ -143,11 +224,26 @@ impl crate::side::Dialect for SideThread {
             }
             // An answer to one of ours.
             (Some(id), None) => {
+                let rid = id.as_i64();
+                if let Some(pos) = rid.and_then(|n| self.ignored_ids.iter().position(|x| *x == n)) {
+                    self.ignored_ids.remove(pos);
+                    return nothing;
+                }
+                if rid.is_some() && rid == self.pending_steer {
+                    self.pending_steer = None;
+                    if line.get("error").is_some() {
+                        // Steer was rejected (e.g. compaction); interrupt so `turn/completed` starts the prompt via `ask`.
+                        let replies = self.send_interrupt().into_iter().collect();
+                        return (Vec::new(), replies);
+                    }
+                    self.said = false;
+                    return (vec![Event::Steered], Vec::new());
+                }
                 if let Some(e) = line.get("error") {
                     let why = e.get("message").and_then(Value::as_str).unwrap_or("it wouldn't say why");
                     return (vec![Event::Done(Some(format!("Codex: {why}")))], Vec::new());
                 }
-                match id.as_i64() {
+                match rid {
                     Some(Self::INITIALIZE) => {
                         let sandbox = self.ran.sandbox.as_deref().unwrap_or("read-only");
                         let approval = self.ran.approval.as_deref().filter(|_| self.ran.sandbox.is_some()).unwrap_or("never");
@@ -175,6 +271,10 @@ impl crate::side::Dialect for SideThread {
                         let first = self.waiting.take().map(|q| self.turn(&q));
                         (Vec::new(), first.into_iter().collect())
                     }
+                    other if other.is_some() && other == self.start_req => {
+                        let replies = line.pointer("/result/turn/id").and_then(Value::as_str).map(|t| self.note_turn(t)).unwrap_or_default();
+                        (Vec::new(), replies)
+                    }
                     _ => nothing,
                 }
             }
@@ -183,6 +283,10 @@ impl crate::side::Dialect for SideThread {
                 // The app-server tells of the thread it copied too.
                 if p.get("threadId").and_then(Value::as_str).is_some_and(|t| Some(t) != self.copy.as_deref()) {
                     return nothing;
+                }
+                if method == "turn/started" {
+                    let replies = p.pointer("/turn/id").and_then(Value::as_str).map(|t| self.note_turn(t)).unwrap_or_default();
+                    return (Vec::new(), replies);
                 }
                 let item = p.get("item").unwrap_or(&Value::Null);
                 let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(String::from);
@@ -196,6 +300,11 @@ impl crate::side::Dialect for SideThread {
                     ("item/started", Some("mcpToolCall")) => vec![Event::Tool([text(item, "server"), text(item, "tool")].into_iter().flatten().collect::<Vec<_>>().join(" · "))],
                     ("item/started", Some("webSearch")) => vec![Event::Tool("Searching the web".into())],
                     ("turn/completed", _) => {
+                        self.active_turn = None;
+                        self.cancel_pending = false;
+                        if let Some(steer_id) = self.pending_steer.take() {
+                            self.ignored_ids.push(steer_id);
+                        }
                         let why = match p.pointer("/turn/status").and_then(Value::as_str) {
                             Some("failed") => Some(p.pointer("/turn/error/message").and_then(Value::as_str).map(|m| format!("Codex: {m}")).unwrap_or_else(|| "Codex couldn't answer.".into())),
                             Some("interrupted") => Some("It was interrupted.".into()),
@@ -302,6 +411,56 @@ mod tests {
         t.hear(&json!({"id": 2, "result": {"thread": {"id": "mine"}}}));
         let out = t.hear(&json!({"id": 3, "result": {}})).1;
         assert_eq!(out[0]["params"]["effort"], "high");
+    }
+
+    #[test]
+    fn a_side_thread_interrupts_and_steers_cleanly() {
+        use crate::side::{Dialect, Event, Steer};
+        use serde_json::json;
+        let mut t = SideThread::new("parent", Path::new("/w"), TurnRan::default());
+        t.open();
+        t.ask("First");
+        t.hear(&json!({"id": 1, "result": {}}));
+        t.hear(&json!({"id": 2, "result": {"thread": {"id": "copy"}}}));
+        let start = t.hear(&json!({"id": 3, "result": {}})).1;
+        assert_eq!(start[0]["method"], "turn/start");
+        let start_id = start[0]["id"].as_i64().unwrap();
+        // Capture turn id from turn/start response and interrupt cleanly.
+        t.hear(&json!({"id": start_id, "result": {"turn": {"id": "turn-1"}}}));
+        let (ev, lines) = t.interrupt();
+        assert!(ev.is_empty());
+        assert_eq!(lines[0]["method"], "turn/interrupt");
+        assert_eq!((&lines[0]["params"]["threadId"], &lines[0]["params"]["turnId"]), (&json!("copy"), &json!("turn-1")));
+        let int_id = lines[0]["id"].as_i64().unwrap();
+        // Interrupt response error is ignored cleanly.
+        assert!(t.hear(&json!({"id": int_id, "error": {"message": "already ended"}})).0.is_empty());
+        let (ev, _) = t.hear(&json!({"method": "turn/completed", "params": {"threadId": "copy", "turn": {"status": "interrupted"}}}));
+        assert_eq!(ev, vec![Event::Done(Some("It was interrupted.".into()))]);
+
+        // Second turn: steer succeeds -> Event::Steered.
+        let s2 = t.ask("Second");
+        t.hear(&json!({"id": s2[0]["id"], "result": {"turn": {"id": "turn-2"}}}));
+        let Steer::Pending(steer) = t.steer("Actually wait") else { panic!("expected Pending") };
+        assert_eq!(steer[0]["method"], "turn/steer");
+        assert_eq!(steer[0]["params"]["expectedTurnId"], "turn-2");
+        let (ev, _) = t.hear(&json!({"id": steer[0]["id"], "result": {"turnId": "turn-2"}}));
+        assert_eq!(ev, vec![Event::Steered]);
+
+        // Steer failure while turn is still active falls back to turn/interrupt.
+        let Steer::Pending(steer2) = t.steer("Redirect") else { panic!("expected Pending") };
+        let (ev, fallback) = t.hear(&json!({"id": steer2[0]["id"], "error": {"message": "not steerable"}}));
+        assert!(ev.is_empty());
+        assert_eq!(fallback[0]["method"], "turn/interrupt");
+
+        // Racing turn/completed before steer reply ignores the late steer error.
+        let (ev, _) = t.hear(&json!({"method": "turn/completed", "params": {"threadId": "copy", "turn": {"status": "completed"}}}));
+        assert_eq!(ev, vec![Event::Done(None)]);
+        let s3 = t.ask("Third");
+        t.hear(&json!({"id": s3[0]["id"], "result": {"turn": {"id": "turn-3"}}}));
+        let Steer::Pending(steer3) = t.steer("Race") else { panic!("expected Pending") };
+        let (ev, _) = t.hear(&json!({"method": "turn/completed", "params": {"threadId": "copy", "turn": {"status": "completed"}}}));
+        assert_eq!(ev, vec![Event::Done(None)]);
+        assert!(t.hear(&json!({"id": steer3[0]["id"], "error": {"message": "already ended"}})).0.is_empty());
     }
 
     #[test]

@@ -1448,13 +1448,14 @@ impl crate::harness::Adapter for Antigravity {
         folders(home).iter().flat_map(|f| read_conversations(f, since, &HashSet::new())).filter(|c| !side::is_hidden(&c.id)).filter_map(|c| c.cwd).collect()
     }
 
-    /// A headless `agy -p` stream-json run seeded with the session's transcript
-    /// (`antigravity/side.rs`), since `agy` has no native ephemeral fork flag.
-    fn side(&self, ctx: &Ctx, s: &Session, _cwd: &Path) -> anyhow::Result<crate::side::Recipe> {
+    /// A headless `agy acp` run seeded with the session's transcript (`antigravity/side.rs`),
+    /// supporting native `session/cancel` and concurrent `session/prompt` steering while hiding
+    /// its throwaway conversation id from the board.
+    fn side(&self, ctx: &Ctx, s: &Session, cwd: &Path) -> anyhow::Result<crate::side::Recipe> {
         let dir = folder_of(ctx.account, s);
         let model = s.model.clone().or_else(|| turn_model(&dir, &s.id));
         let mode = s.mode.clone().or_else(|| turn_mode(&dir, &s.id));
-        side::recipe(ctx.account, s, &dir, model, mode)
+        side::recipe(ctx.account, s, cwd, &dir, model, mode)
     }
 
     /// `CLOUD_CODE`'s host, where `agy` sends the model's requests (its error notes name it).

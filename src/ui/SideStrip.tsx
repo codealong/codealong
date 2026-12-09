@@ -22,8 +22,9 @@
 // PR's key: what differs is what it says of them (`SideWords`) and how one is closed.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { prSideClose, sideClose, sideWindow } from '../api';
+import { prSideClose, sideClose, sideSteer, sideUnqueue, sideWindow } from '../api';
 import { shortOf } from '../devices';
+import { addToDraft, sideDraft } from '../drafts';
 import { agoPhrase } from '../format';
 import { errorText } from '../report';
 import { endSide, forgetSide, keptLine, showSides, takesBox, turnState, useClosing, useKept, usePopped, useSide, useSideView } from '../side';
@@ -59,6 +60,8 @@ export interface SideWords {
   /** Where they pop out into a window of their own: how, and what the window says with nothing
    *  open. */
   window?: { pop: (key: string) => Promise<void>; empty: string };
+  /** Queued turns can be sent immediately, edited in the box, or removed (session sides). */
+  queue?: boolean;
 }
 
 export const SESSION_SIDES: SideWords = {
@@ -74,6 +77,7 @@ export const SESSION_SIDES: SideWords = {
   closeTitle: 'Close: the box goes back to the session. An answer on its way still comes, and what was said is kept: /side shows it.',
   close: sideClose,
   window: { pop: (key) => sideWindow(key, true), empty: 'Nothing open on the side. Ask below, and a throwaway copy of the conversation answers. The session never sees it.' },
+  queue: true,
 };
 
 /** What a PR's strip says, its conversations answered by `account`'s agent. */
@@ -146,15 +150,52 @@ function keepEnd(el: HTMLElement, atEnd: { current: boolean }, heard: { current:
   heard.current = heardOf(el);
 }
 
+/** Send now, Edit and Remove on a queued side question, matching a main thread's held controls. */
+function QueuedRow({ sideKey, turn, words, busy, onBusy, onError }: { sideKey: string; turn: SideTurn; words: string; busy: boolean; onBusy: (v: boolean) => void; onError: (why: string | null) => void }) {
+  const id = turn.id;
+  const run = (act: () => Promise<void>) => {
+    if (busy) return;
+    onError(null);
+    onBusy(true);
+    act()
+      .catch((e: unknown) => onError(errorText(e)))
+      .finally(() => onBusy(false));
+  };
+  return (
+    <div className="ca-sidestrip-queued" role="status">
+      <span className="ca-meta" title="Queued until the current answer ends">
+        {words}
+      </span>
+      {id && (
+        <span className="ca-thread-heldacts">
+          <Button variant="ghost" size="sm" icon="bolt" className="ca-sidestrip-sendnow" title="Send now, into the turn it’s taking" aria-label="Send now" disabled={busy} onClick={() => run(() => sideSteer(sideKey, id).then(() => {}))} />
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="pencil"
+            className="ca-sidestrip-editheld"
+            title="Take out of the queue and edit in the box"
+            aria-label="Edit"
+            disabled={busy}
+            onClick={() => run(() => sideUnqueue(sideKey, id).then((q) => addToDraft(sideDraft(sideKey), q, true)))}
+          />
+          <Button variant="ghost" size="sm" icon="trash" className="ca-sidestrip-unqueue" title="Remove from queue" aria-label="Remove" disabled={busy} onClick={() => run(() => sideUnqueue(sideKey, id).then(() => {}))} />
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** Questions and their answers. `current` is the turn the copy is on, in an open one. */
-function Turns({ turns, current }: { turns: SideTurn[]; current: number }) {
+function Turns({ turns, current, sideKey, queue, onError }: { turns: SideTurn[]; current: number; sideKey: string; queue?: boolean; onError: (why: string | null) => void }) {
+  const [busy, setBusy] = useState(false);
   return (
     <>
       {turns.map((t, i) => {
         const state = turnState(t, i === current);
         const steps = t.tools ?? [];
         return (
-          <div key={i} className="ca-sidestrip-turn">
+          <div key={t.id ?? i} className="ca-sidestrip-turn">
             {/* A prompt of yours, as the thread shows one: what the box pasted with it is written
                 in as `![image](images/…)`, which shows as the image. */}
             <YourPrompt text={t.question} className="ca-sidestrip-q" />
@@ -177,11 +218,14 @@ function Turns({ turns, current }: { turns: SideTurn[]; current: number }) {
             )}
             {/* How long since it was asked: a turn kept from before Codealong noted that has none. */}
             {state?.kind === 'working' && <WorkingLine since={t.at || null} word={state.word} />}
-            {state?.kind === 'waits' && (
-              <div className="ca-sidestrip-doing" role="status">
-                {state.words}
-              </div>
-            )}
+            {state?.kind === 'waits' &&
+              (queue && t.id ? (
+                <QueuedRow sideKey={sideKey} turn={t} words={state.words} busy={busy} onBusy={setBusy} onError={onError} />
+              ) : (
+                <div className="ca-sidestrip-doing" role="status">
+                  {state.words}
+                </div>
+              ))}
             {t.error && <div className="ca-sidestrip-error">{t.error}</div>}
           </div>
         );
@@ -329,7 +373,7 @@ export function SideStrip({ sideKey: key, words, inWindow }: { sideKey: string; 
         />
         {hide}
       </Head>,
-      <Turns turns={read.turns} current={read.current} />,
+      <Turns turns={read.turns} current={read.current} sideKey={key} queue={words.queue} onError={setFailed} />,
       true,
     );
   }
@@ -390,7 +434,7 @@ export function SideStrip({ sideKey: key, words, inWindow }: { sideKey: string; 
         }
       />
     </Head>,
-    <Turns turns={side.turns} current={side.turns.findIndex((t) => !t.done)} />,
+    <Turns turns={side.turns} current={side.turns.findIndex((t) => !t.done)} sideKey={key} queue={words.queue} onError={setFailed} />,
     true,
   );
 }

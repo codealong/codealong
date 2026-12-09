@@ -7,9 +7,28 @@ import { appCall, serverCall, inTauri, onServerEvent } from './core';
  *  answers, and the session carries on, unaware. Asked as one of its side conversations is read
  *  (`from`, its id), it goes on in that one. Resolves with the side conversation, the question in
  *  it; the answer comes through `onSide`. */
-export async function sideAsk(key: string, text: string, from: string | null, seen = false): Promise<Side> {
+export async function sideAsk(key: string, text: string, from: string | null, seen = false, now = false): Promise<Side> {
   if (!inTauri) throw new Error('A side conversation needs the app.');
-  return serverCall('side_ask', { key, text, from, seen });
+  return serverCall('side_ask', { key, text, from, seen, now });
+}
+
+/** Stops a session's running side conversation turn (the open one, or `from` when viewing a closed
+ *  one still answering), returning any queued question texts that were drained. */
+export async function sideStop(key: string, from: string | null = null): Promise<string[]> {
+  if (!inTauri) return [];
+  return serverCall('side_stop', { key, from });
+}
+
+/** Removes a queued question (`id`) from a session's side conversation, returning its text. */
+export async function sideUnqueue(key: string, id: string): Promise<string> {
+  if (!inTauri) throw new Error('A side conversation needs the app.');
+  return serverCall('side_unqueue', { key, id });
+}
+
+/** Sends a queued question (`id`) immediately in a session's running side conversation. */
+export async function sideSteer(key: string, id: string): Promise<Side> {
+  if (!inTauri) throw new Error('A side conversation needs the app.');
+  return serverCall('side_steer', { key, id });
 }
 
 /** A session's side conversation, if it has one. */

@@ -156,12 +156,15 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/crates/engine/src/`.
   still has to be given, empty, as `-p ''` and first: `-p --input-format …` takes the flag as
   the prompt. Its `init` event names the tools and `permission_mode` (`request-review`), but
   1.3.1 has no event to ask a permission over stdin or answer one.
-- Side conversations (`antigravity/side.rs`, `Antigravity::side`): `agy` 1.5.13 has no native
-  ephemeral fork flag and `agy acp` has no `session/fork`, so `/side` runs a fresh headless
-  `agy -p '' --input-format stream-json --output-format stream-json --disable-slash-commands`
-  with `--log-file` in Codealong's logs folder and `--add-dir` on the session's `brain/<id>`
-  folder, seeded on its first turn with the rules and a chronological excerpt of the session's
-  transcript. Each throwaway run's `conversation_id` (from `init`) is recorded in memory and
+- Side conversations (`antigravity/side.rs`, `Antigravity::side`): `agy` has no native
+  `session/fork`, so `/side` runs a fresh throwaway `agy acp --log-file <logs>/agy-side.log`
+  process (with `--dangerously-skip-permissions` when the session is in `Skips` mode, and
+  `additionalDirectories` including `brain/<id>` and attachments), seeded on its first turn with
+  the rules and a chronological excerpt of the session's transcript, and tuned via
+  `session/set_config_option` (`model`, `thought_level`, `mode`). Speaking ACP gives side
+  conversations native `session/cancel` (stop without killing the copy) and concurrent
+  `session/prompt` mid-turn steering (Send now). Each throwaway run's `sessionId` (from
+  `session/new`) is recorded in memory and
   persisted to `antigravity-sides.json` so `Reader::reread`, `search_files`, `session_cwds` and
   `token_files_for` keep it off the board, while `side::runs(pid)` skips its process in `processes`.
   A server that becomes a new build (serve.rs `hand_over`) doesn't hand its copies over: each
