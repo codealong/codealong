@@ -22,7 +22,10 @@ read it before changing a command (`app_commands.rs`), an event or a menu in `li
 - `proc_pidinfo` answers only for your own processes, `sysctl` KERN_PROC_PID for any, and a
   killed process stuck in the kernel is reaped on a thread of its own: `procs.rs` (`listed`,
   `run`). KERN_PROCARGS2 gives your own processes' environments, but not those of Apple's own
-  programs, which only root sees: `procs.rs` (`environment`).
+  programs, which only root sees: `procs.rs` (`environment`). A process working on exiting
+  (`P_WEXIT` in KERN_PROC_PID's `p_flag`, not yet a zombie) is refused by `proc_pidinfo` while
+  `kill(pid, 0)` still finds it, so it's read as ended, not as one that couldn't be read:
+  `os/procs/macos.rs` (`ended_in`).
 - Only a plain Quit reaches `RunEvent::Exit`: a copy taking over ends the process itself (the
   server tells it to quit, view.rs `take_over`), relaunch.sh sends SIGTERM, and `AppHandle::restart` on the main
   thread skips the exit events (tauri 2.12.5), so what must survive a relaunch is written as it

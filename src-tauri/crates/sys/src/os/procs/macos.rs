@@ -29,8 +29,8 @@ pub fn proc_start_key(pid: u32) -> Option<u64> {
     Some((info.pbi_start_tvsec as u64).saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec as u64))
 }
 
-/// Checks `proc` against `bsd_info` and `kinfo_proc` so zombies and vanished processes report
-/// `Gone` while live processes whose start key cannot be queried report `Unknown`.
+/// Checks `proc` against `bsd_info` and `kinfo_proc` so zombies, exiting and vanished processes
+/// report `Gone` while live processes whose start key cannot be queried report `Unknown`.
 pub(crate) fn verified_status_inner(proc: super::VerifiedProc) -> super::ProcStatus {
     match proc_start_key(proc.pid) {
         Some(key) if key == proc.start_key => {
@@ -42,7 +42,7 @@ pub(crate) fn verified_status_inner(proc: super::VerifiedProc) -> super::ProcSta
         }
         Some(_) => super::ProcStatus::Gone,
         None => {
-            if is_zombie(proc.pid) || !super::alive(proc.pid) {
+            if ended(proc.pid) || !super::alive(proc.pid) {
                 super::ProcStatus::Gone
             } else {
                 super::ProcStatus::Unknown
@@ -143,8 +143,10 @@ fn snapshot_descendants_with(root_pid: u32, mut list_children: impl FnMut(u32, &
     if root_pid <= 1 || is_zombie(root_pid) {
         return super::DescendantScan { procs: Vec::new(), complete: true };
     }
+    // A root that has begun to exit is as good as a zombie: it starts nothing more, and what it
+    // started is in its group or was captured before. `proc_pidinfo` refuses it from then on.
     let Some(root_start) = proc_start_key(root_pid) else {
-        return super::DescendantScan { procs: Vec::new(), complete: is_zombie(root_pid) };
+        return super::DescendantScan { procs: Vec::new(), complete: ended(root_pid) };
     };
     let mut complete = true;
     let mut seen = std::collections::HashSet::from([root_pid]);
@@ -170,7 +172,7 @@ fn snapshot_descendants_with(root_pid: u32, mut list_children: impl FnMut(u32, &
             // Retry `bsd_info` once if a live non-zombie child briefly failed `proc_pidinfo`, and
             // feed any successful retry through the exact same parent/start-key validation.
             let info = bsd_info(kid).or_else(|| {
-                if !is_zombie(kid) && super::alive(kid) {
+                if !ended(kid) && super::alive(kid) {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                     bsd_info(kid)
                 } else {
@@ -186,7 +188,7 @@ fn snapshot_descendants_with(root_pid: u32, mut list_children: impl FnMut(u32, &
                     }
                 }
                 None => {
-                    if !is_zombie(kid) && super::alive(kid) {
+                    if !ended(kid) && super::alive(kid) {
                         complete = false;
                     }
                 }
@@ -222,11 +224,34 @@ fn kinfo_proc(pid: u32) -> Option<[u8; 648]> {
     (got_pid == pid as i32).then_some(out)
 }
 
+/// Where `struct extern_proc` keeps `p_flag` and `p_stat` in a `kinfo_proc` (`sys/proc.h`).
+const P_FLAG: usize = 32;
+const P_STAT: usize = 36;
+/// `p_stat` of a process that has exited and waits to be reaped.
+const SZOMB: u8 = 5;
+/// `p_flag` of a process working on exiting, which it can't come back from.
+const P_WEXIT: i32 = 0x0000_2000;
+
 /// Whether `pid` has exited and is waiting to be reaped (zombie, `SZOMB == 5` in `sys/proc.h`).
 pub fn is_zombie(pid: u32) -> bool {
-    const P_STAT: usize = 36;
-    const SZOMB: u8 = 5;
     kinfo_proc(pid).is_some_and(|bytes| bytes[P_STAT] == SZOMB)
+}
+
+/// Whether `pid` has exited or begun to (`ended_in`).
+fn ended(pid: u32) -> bool {
+    kinfo_proc(pid).is_some_and(|bytes| ended_in(&bytes))
+}
+
+/// Whether a process's `kinfo_proc` says it has exited (a zombie) or has begun to (`P_WEXIT`):
+/// either way it runs nothing of its own any more. One working on exiting isn't a zombie yet and
+/// still answers `kill(pid, 0)`, but `proc_pidinfo` already refuses it, so the descendant scan
+/// took it for a live process it couldn't read: a tree caught as it ended was recorded as
+/// unverifiable though it was then killed and reaped, and its account was kept from dispatching
+/// (2026-12-09: an adapter's leader read so, `p_flag` 0x6004 and `p_stat` 2, a zombie a moment
+/// later).
+fn ended_in(kinfo: &[u8; 648]) -> bool {
+    let flag = i32::from_ne_bytes([kinfo[P_FLAG], kinfo[P_FLAG + 1], kinfo[P_FLAG + 2], kinfo[P_FLAG + 3]]);
+    kinfo[P_STAT] == SZOMB || flag & P_WEXIT != 0
 }
 
 /// A process's entry in the kernel's process table (`sysctl` KERN_PROC_PID), which `ps` reads
@@ -662,6 +687,40 @@ mod tests {
         let failed = snapshot_descendants_with(pid, |_, _| (0, libc::EPERM));
         assert!(!failed.complete, "zero return with EPERM on live parent must mark descendant scan incomplete");
         let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// A process working on exiting has ended as far as the scan and the checks on a tree's
+    /// workers go, as a zombie has: it runs nothing more, though `proc_pidinfo` already refuses
+    /// it and `kill(pid, 0)` still finds it. A running one hasn't, whatever else its flags say.
+    #[test]
+    fn a_process_working_on_exiting_has_ended() {
+        let kinfo = |flag: i32, stat: u8| {
+            let mut bytes = [0u8; 648];
+            bytes[P_FLAG..P_FLAG + 4].copy_from_slice(&flag.to_ne_bytes());
+            bytes[P_STAT] = stat;
+            bytes
+        };
+        const SRUN: u8 = 2;
+        const SSLEEP: u8 = 3;
+        // An exec'd 64-bit process (P_EXEC | P_LP64), running or asleep.
+        assert!(!ended_in(&kinfo(0x4004, SRUN)));
+        assert!(!ended_in(&kinfo(0x4004, SSLEEP)));
+        // The same with P_WEXIT, as an adapter's leader read between its signal and its zombie.
+        assert!(ended_in(&kinfo(0x6004, SRUN)));
+        assert!(ended_in(&kinfo(0x4004, SZOMB)));
+
+        // This process runs; a child that has exited and isn't reaped is a zombie, so ended, and
+        // a scan from it is complete.
+        assert!(!ended(std::process::id()));
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().expect("spawn true");
+        let pid = child.id();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !is_zombie(pid) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(ended(pid), "an exited child not yet reaped has ended");
+        assert!(snapshot_descendants(pid).complete);
         let _ = child.wait();
     }
 }
