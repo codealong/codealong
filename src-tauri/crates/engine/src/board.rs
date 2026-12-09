@@ -265,7 +265,9 @@ impl SeedIndex {
     /// in: one beside a main checkout and named after it (`../northwind-app-fix`, beside
     /// `northwind-app`; the longest such name, so `northwind-app-ios-fix` goes with
     /// `northwind-app-ios` when there's one), else one named as only one main checkout is (a
-    /// worktree a harness keeps in a folder of its own, `~/.codex/worktrees/e8e5/northwind-app`).
+    /// worktree a harness keeps in a folder of its own, `~/.codex/worktrees/e8e5/northwind-app`),
+    /// the outermost such folder: one inside the worktree may be named as another repo is
+    /// (`northwind-app/docs`, beside a repo called `docs`).
     pub fn removed_worktree(&self, cwd: &Path) -> Option<usize> {
         let cwd: PathBuf = cwd.components().collect();
         let named = |dir: &Path| dir.file_name().and_then(|n| n.to_str()).map(str::to_string);
@@ -282,7 +284,8 @@ impl SeedIndex {
                 _ => None,
             }
         };
-        cwd.ancestors().find_map(beside).or_else(|| cwd.ancestors().find_map(alike))
+        let outermost: Vec<&Path> = cwd.ancestors().collect();
+        cwd.ancestors().find_map(beside).or_else(|| outermost.into_iter().rev().find_map(alike))
     }
 
     /// What `best_seed` says for `cwd`.
@@ -420,21 +423,22 @@ fn removed_worktree_seed(seeds: &[LaneSeed], index: &SeedIndex, repo_names: &Has
 }
 
 /// The repo of the PR each session worked on (`PrLinks::worked`, less what was unlinked), as
-/// `owner/name`: of several, the latest marked or linked.
+/// `owner/name`: of several, the one its own records mark latest, else the one linked latest, the
+/// first by name of those as late, so it's the same on every board.
 fn worked_repos(links: &PrLinks) -> HashMap<&str, &str> {
-    let marked = |pr: &str| links.made.get(pr).into_iter().flatten().map(|(_, at)| *at).chain(links.linked_at.get(pr).copied()).max().unwrap_or(0);
-    let mut latest: HashMap<&str, (i64, &str)> = HashMap::new();
+    let mut latest: HashMap<&str, (i64, i64, &str)> = HashMap::new();
     for (pr, sessions) in &links.worked {
         let Some((slug, _)) = pr.rsplit_once('#') else { continue };
-        let at = marked(pr);
         for s in sessions.iter().filter(|s| !links.unlinked.contains(&(pr.clone(), (*s).clone()))) {
-            let e = latest.entry(s.as_str()).or_insert((at, slug));
-            if at > e.0 {
-                *e = (at, slug);
+            let marked = links.made.get(pr).into_iter().flatten().filter(|(k, _)| k == s).map(|(_, at)| *at).max().unwrap_or(i64::MIN);
+            let linked = links.linked_at.get(pr).copied().unwrap_or(i64::MIN);
+            let e = latest.entry(s.as_str()).or_insert((marked, linked, slug));
+            if (marked, linked, std::cmp::Reverse(slug)) > (e.0, e.1, std::cmp::Reverse(e.2)) {
+                *e = (marked, linked, slug);
             }
         }
     }
-    latest.into_iter().map(|(k, (_, slug))| (k, slug)).collect()
+    latest.into_iter().map(|(k, (_, _, slug))| (k, slug)).collect()
 }
 
 /// The surviving lane of `repo_slug` a stranded review session falls back to when its worktree is
@@ -670,6 +674,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
     let worked = std::cell::OnceCell::new();
     for mut s in sessions {
         let active = review_fallback.active_repo(&s).is_some();
+        let mut removed = false;
         let target = match session_seed(seeds, &index, &s) {
             Some(i) => Some(i),
             None => review_fallback
@@ -678,7 +683,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
                 .inspect(|_| {
                     rescued.insert(s.key.clone());
                 })
-                .or_else(|| removed_worktree_seed(seeds, &index, repo_names, worked.get_or_init(|| worked_repos(pr_links)), &s)),
+                .or_else(|| removed_worktree_seed(seeds, &index, repo_names, worked.get_or_init(|| worked_repos(pr_links)), &s).inspect(|_| removed = true)),
         };
         let cwd_lane = (!s.cwd.is_empty()).then(|| index.best(Path::new(&s.cwd))).flatten();
         // A live session listed in another lane still holds the worktree its process runs in
@@ -699,8 +704,10 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
             // A session listed in another checkout than its folder's (an agent that went into a
             // worktree with `cd`, or a review whose worktree was removed while it ran) records
             // its folder's branch, not the one it works on, so it goes by its lane's, as whatever
-            // reads a session's branch does when there's none.
-            if cwd_lane != Some(i) {
+            // reads a session's branch does when there's none. Not one listed in its repo's main
+            // checkout because its worktree is gone: it worked on its own branch, never on the
+            // one the main checkout has, and a PR from that one isn't its (board/prs.rs `pr_item`).
+            if cwd_lane != Some(i) && !removed {
                 s.folder_branch = s.branch.take();
             }
             by_lane[i].push(s);
@@ -2045,6 +2052,7 @@ mod tests {
             main("/Users/me/work/atlas"),
             main("/Users/me/oss/atlas"),
             main("/Users/me/projects/kestrel"),
+            main("/Users/me/projects/docs"),
             // Not a main checkout: a worktree, and a repo outside your projects.
             seed("/Users/me/projects/northwind-app-pins", "pins"),
             LaneSeed { origin: Origin::Main, elsewhere: true, ..seed("/Users/me/projects/other", "main") },
@@ -2059,6 +2067,7 @@ mod tests {
         assert_eq!(at("/Users/me/projects/other-fix").as_deref(), None, "a repo outside your projects");
         assert_eq!(at("/Users/me/.codex/worktrees/e8e5/kestrel").as_deref(), Some("/Users/me/projects/kestrel"), "a harness's folder of worktrees");
         assert_eq!(at("/Users/me/.codex/worktrees/e8e5/atlas").as_deref(), None, "two repos go by that name");
+        assert_eq!(at("/Users/me/.codex/worktrees/e8e5/kestrel/docs").as_deref(), Some("/Users/me/projects/kestrel"), "not a folder inside it named as another repo");
         assert_eq!(at("/Users/me/projects/hotfix").as_deref(), None);
         assert_eq!(at("").as_deref(), None);
     }
@@ -2069,19 +2078,18 @@ mod tests {
     fn a_session_of_a_removed_worktree_is_listed_under_its_repos_main_checkout() {
         let apps = AppNames::default();
         let main = LaneSeed { origin: Origin::Main, repo_slug: Some("northwind/app".into()), ..seed("/Users/me/projects/northwind-app", "main") };
-        let seeds = vec![main];
         let order = vec!["Spruce".to_string()];
-        let (git, prs, visitors, names) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        let (git, visitors, names) = (HashMap::new(), HashMap::new(), HashMap::new());
         let store = crate::autoreview::Store::default();
-        let run = |sessions: Vec<Session>, links: &PrLinks| {
+        let run = |seeds: &[LaneSeed], sessions: Vec<Session>, prs: &HashMap<String, Vec<PrRaw>>, links: &PrLinks| {
             compose(Inputs {
                 now: NOW,
                 apps: &apps,
-                seeds: &seeds,
+                seeds,
                 sessions,
                 visitors: &visitors,
                 git: &git,
-                prs: &prs,
+                prs,
                 requested: &HashMap::new(),
                 made: &HashMap::new(),
                 project_order: &order,
@@ -2102,27 +2110,57 @@ mod tests {
                 repo_names: &names,
             })
         };
-        let gone = |key: &str, cwd: &str| Session { cwd: cwd.into(), branch: Some("offline".into()), live: false, status: Status::Idle, ..crate::fixtures::session(key) };
+        let gone = |key: &str, cwd: &str| Session { cwd: cwd.into(), branch: Some("offline".into()), live: false, status: Status::Idle, last_activity: NOW - 60_000, ..crate::fixtures::session(key) };
         let done = Session { archived: true, ..gone("done", "/Users/me/projects/northwind-app-offline") };
         let review = Session { helper: Some(Helper { pr: Some("northwind/app#42".into()), ..Default::default() }), ..gone("review", "/Users/me/projects/northwind-app-offline") };
         let sessions = vec![gone("open", "/Users/me/projects/northwind-app-offline"), done, review, gone("hotfix", "/Users/me/projects/hotfix"), gone("notes", "/Users/me/scratch/notes")];
         let links = PrLinks { worked: HashMap::from([("northwind/app#7".to_string(), vec!["hotfix".to_string(), "review".to_string()])]), ..PrLinks::default() };
-        let mut b = run(sessions.clone(), &links);
+        let none = HashMap::new();
+        let mut b = run(&[main.clone()], sessions.clone(), &none, &links);
         let lane_of = |b: &Board, key: &str| b.session(key).map(|(l, _)| l.id.clone());
-        let main = Some("/Users/me/projects/northwind-app".to_string());
-        assert_eq!(lane_of(&b, "open"), main, "beside the repo and named after it");
+        let at_main = Some("/Users/me/projects/northwind-app".to_string());
+        assert_eq!(lane_of(&b, "open"), at_main, "beside the repo and named after it");
         let (_, open) = b.session("open").unwrap();
-        assert_eq!((open.branch.as_deref(), open.folder_branch.as_deref()), (None, Some("offline")), "with its folder's branch kept apart, as a session listed beside its folder is");
-        assert_eq!(lane_of(&b, "hotfix"), main, "by the PR it worked on");
+        assert_eq!((open.branch.as_deref(), open.folder_branch.as_deref()), (Some("offline"), None), "on the branch it worked on, not the main checkout's");
+        assert_eq!(lane_of(&b, "hotfix"), at_main, "by the PR it worked on");
         assert_eq!(lane_of(&b, "notes"), None, "a folder nothing ties to a repo");
         assert_eq!(lane_of(&b, "review"), None, "a finished review doesn't come back with its worktree gone");
         // Marked done, it's among what the repo's main checkout archived.
         let archived = crate::archived::ArchivedIndex::extract(&mut b);
         assert!(b.session("done").is_none());
-        assert_eq!(archived.get("done").map(|(l, _)| l.id.clone()), main);
+        assert_eq!(archived.get("done").map(|(l, _)| l.id.clone()), at_main);
         // Unlinked from the PR by hand, it's tied to nothing.
         let unlinked = PrLinks { worked: links.worked.clone(), unlinked: HashSet::from([("northwind/app#7".to_string(), "hotfix".to_string())]), ..PrLinks::default() };
-        assert_eq!(lane_of(&run(sessions, &unlinked), "hotfix"), None);
+        assert_eq!(lane_of(&run(&[main.clone()], sessions.clone(), &none, &unlinked), "hotfix"), None);
+        // With the main checkout on a branch an open PR is from, the sessions that came back from
+        // the removed worktree aren't that PR's: they worked on their own branch.
+        let on_portal = LaneSeed { branch: Some("portal".into()), ..main.clone() };
+        let prs = HashMap::from([("northwind/app".to_string(), vec![pr(PrState::Open, 0)])]);
+        let mine = Session { cwd: "/Users/me/projects/northwind-app".into(), branch: Some("portal".into()), ..gone("mine", "") };
+        let b = run(&[on_portal], vec![gone("open", "/Users/me/projects/northwind-app-offline"), mine], &prs, &PrLinks::default());
+        let listed: Vec<&str> = b.prs.iter().find(|p| p.number == 1037).map(|p| p.sessions.iter().map(|s| s.key.as_str()).collect()).unwrap_or_default();
+        assert_eq!(listed, ["mine"], "only the session in the main checkout, on its branch");
+    }
+
+    /// The repo a session in a gone folder is listed under by the PRs it worked on: the one its own
+    /// records mark latest, whatever other sessions marked, and the same on every board.
+    #[test]
+    fn a_session_goes_with_the_repo_of_the_pr_it_marked_latest() {
+        let links = |made: &[(&str, &str, i64)], linked: &[(&str, i64)]| PrLinks {
+            worked: HashMap::from([("acme/web#1".to_string(), vec!["a".to_string()]), ("acme/api#2".to_string(), vec!["a".to_string(), "b".to_string()])]),
+            made: made.iter().fold(HashMap::new(), |mut m: HashMap<String, Vec<(String, i64)>>, (pr, s, at)| {
+                m.entry(pr.to_string()).or_default().push((s.to_string(), *at));
+                m
+            }),
+            linked_at: linked.iter().map(|(pr, at)| (pr.to_string(), *at)).collect(),
+            ..PrLinks::default()
+        };
+        let repo = |l: &PrLinks| worked_repos(l).get("a").map(|s| s.to_string());
+        assert_eq!(repo(&links(&[("acme/web#1", "a", 200), ("acme/api#2", "a", 100), ("acme/api#2", "b", 900)], &[])).as_deref(), Some("acme/web"), "b's later mark on api's PR doesn't move a");
+        assert_eq!(repo(&links(&[], &[("acme/web#1", 10), ("acme/api#2", 20)])).as_deref(), Some("acme/api"), "else the one linked latest");
+        for _ in 0..8 {
+            assert_eq!(repo(&links(&[], &[])).as_deref(), Some("acme/api"), "else the first by name");
+        }
     }
 
     #[test]
