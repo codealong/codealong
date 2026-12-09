@@ -4,7 +4,7 @@
 // React hook that wires them lives in useBoardLists.ts; these rules are pure functions with
 // tests (boardLists.test.ts).
 
-import { AGENT_BAY, bySession, doneThisWeek, filterByAge, heldBack, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
+import { AGENT_BAY, bySession, doneThisWeek, filterByAge, heldBack, helperAtWork, helpsAnAgent, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
 import type { Pins } from './pins';
 import type { RefKind } from './canvas/model';
 import type { BoardDoc } from './boards/model';
@@ -496,7 +496,8 @@ export function helperCounts(items: SessionItem[]): Map<string, HelperCount> {
 
 /** The sessions `items` holds under each session's key, by `parentOf`, the archived ones left
  *  out, counted as a chip counts them and each as a row of its card (HelpersCard.tsx), the most
- *  urgent first as a lane lists its sessions. */
+ *  urgent first as a lane lists its sessions, the snoozed ones after those at work, as the
+ *  headings list them (lanes.ts `helperAtWork`). */
 function countsBy(items: SessionItem[], parentOf: (s: Session) => string | undefined): Map<string, HelperCount> {
   const of = new Map<string, SessionItem[]>();
   const laneOf = new Map(items.map((r) => [r.session.key, r.lane.id]));
@@ -507,13 +508,15 @@ function countsBy(items: SessionItem[], parentOf: (s: Session) => string | undef
   }
   const out = new Map<string, HelperCount>();
   for (const [parent, rows] of of) {
+    const away = (s: Session) => (helperAtWork(s) ? 0 : snoozedApart(s) ? 1 : 2);
     const each = [...rows]
-      .sort((a, b) => bySession(a.session, b.session))
+      .sort((a, b) => away(a.session) - away(b.session) || bySession(a.session, b.session))
       .map(
         ({ lane, session: s }): HelperGlance => ({
           key: s.key,
           title: s.title,
           status: listedStatus(s),
+          snoozedUntil: s.snoozedUntil,
           background: s.background ?? undefined,
           since: s.statusSince ?? s.lastActivity,
           review: s.helper?.pr ? `#${s.helper.pr.split('#')[1]}` : null,
@@ -525,7 +528,9 @@ function countsBy(items: SessionItem[], parentOf: (s: Session) => string | undef
         }),
       );
     const list = rows.map((r) => r.session);
-    out.set(parent, { count: list.length, working: list.filter((s) => listedStatus(s) === 'working').length, waiting: list.filter((s) => s.status === 'needs' || s.status === 'error').length, each });
+    // One snoozed doesn't wait on you till its time.
+    const waiting = list.filter((s) => (s.status === 'needs' || s.status === 'error') && !snoozedApart(s)).length;
+    out.set(parent, { count: list.length, working: list.filter((s) => listedStatus(s) === 'working').length, waiting, each });
   }
   return out;
 }
@@ -577,7 +582,7 @@ function listedAll(s: Session, shown: ReadonlySet<string>): boolean {
 export function showingHelper(shown: string[], rows: readonly ListRow[], helper: SessionItem, all: readonly SessionItem[] = []): string[] {
   const s = helper.session;
   // A run is listed with the search cleared only while it needs you (`placeHelpers`).
-  const stays = s.headless ? !unattended(s) : AGENT_BAY[listedStatus(s)] != null;
+  const stays = s.headless ? !unattended(s) : helperAtWork(s);
   const listed = rows.some((r) => 'session' in r && r.session.key === s.key);
   const [key, ...above] = chainOf(helper, all).flatMap(listingKey);
   if (!key || shown.includes(key) || (listed && stays)) return shown;
@@ -599,8 +604,8 @@ function keeping(shown: string[], need: readonly string[]): string[] {
 
 /**
  * The helpers and headless runs Sessions lists (lanes.ts `unattended`). A helper: under the
- * session that started one, when that's listed, while the helper works or waits on you
- * (SessionsView.tsx `sessionSections` puts it there), and every one of a session you asked to see
+ * session that started one, when that's listed, while the helper works or waits on you and you
+ * haven't snoozed it (SessionsView.tsx `sessionSections` puts it there), and every one of a session you asked to see
  * them all of (`shown`, its chip's double-click); the rest of a session's helpers are on its row's
  * chip (`helperCounts`). A headless run is only counted on its session's chip (`runCounts`),
  * however it stands, unless you asked to see them all there, so an eval's judge doesn't list a
@@ -620,16 +625,17 @@ export function placeHelpers(rows: SessionItem[], searching: boolean, shown: Rea
   const candidates = [...rows, ...more];
   const onBoard = new Set(all.map((r) => r.session.key));
   const orphan = (s: Session) => !!s.headless && !onBoard.has(workingFor(s) ?? '');
-  // Your own sessions, helpers and runs that need you or a search found or a window showed, and
-  // runs no session here started, whatever's above them.
-  const listed = new Set(rows.filter(({ session: s }) => searching || !unattended(s) || orphan(s) || shown.has(selfShownKey(s.key))).map((r) => r.session.key));
-  // Then the helpers under a listed session, a level at a time: the ones at work, or all of them
-  // where you asked; and its runs where you asked.
+  // Your own sessions, helpers and runs that need you (a helper you snoozed doesn't till its time)
+  // or a search found or a window showed, and runs no session here started, whatever's above them.
+  const own = (s: Session) => !unattended(s) && !(helpsAnAgent(s) && snoozedApart(s));
+  const listed = new Set(rows.filter(({ session: s }) => searching || own(s) || orphan(s) || shown.has(selfShownKey(s.key))).map((r) => r.session.key));
+  // Then the helpers under a listed session, a level at a time: the ones at work, not snoozed
+  // (lanes.ts `helperAtWork`), or all of them where you asked; and its runs where you asked.
   for (let grew = true; grew; ) {
     grew = false;
     for (const { session: s } of candidates) {
       const parent = workingFor(s);
-      if (listed.has(s.key) || !parent || !listed.has(parent) || !(listedAll(s, shown) || (!s.headless && AGENT_BAY[listedStatus(s)] != null))) continue;
+      if (listed.has(s.key) || !parent || !listed.has(parent) || !(listedAll(s, shown) || (!s.headless && helperAtWork(s)))) continue;
       listed.add(s.key);
       grew = true;
     }

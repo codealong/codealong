@@ -107,7 +107,7 @@ export function listedStatus(s: Pick<Session, 'status'> & Partial<Pick<Session, 
 
 /** Snoozed and not running: it waits apart until its time, out of Needs you and Your turn, as on
  *  the floating bar. A running one stays with Working. */
-export function snoozedApart<S extends Pick<Session, 'snoozedUntil' | 'status'>>(s: S): s is S & { snoozedUntil: number } {
+export function snoozedApart<S extends Pick<Session, 'status'> & { snoozedUntil?: number | null }>(s: S): s is S & { snoozedUntil: number } {
   return s.snoozedUntil != null && s.status !== 'working';
 }
 
@@ -161,20 +161,37 @@ export interface Fold {
   key: string;
   title: string;
   hides: number;
+  /** How many of the helpers it hides are snoozed (`helperAtWork`), the rest finished. */
+  snoozed?: number;
+}
+
+/** What the helpers a session lists only on asking are, of `hides`, `snoozed` of them snoozed: a
+ *  menu's and a fold's word for them. */
+export function helpersAwayWord(hides: number, snoozed: number): string {
+  return snoozed === 0 ? 'finished' : snoozed === hides ? 'snoozed' : 'snoozed and finished';
 }
 
 /** Each one of a kind that works for a session, as its chip counts them (boardLists.ts
  *  `HelperCount`): where each stands. */
 export interface KidCount {
   count: number;
-  each: readonly { status: Status }[];
+  each: readonly { status: Status; snoozedUntil?: number | null }[];
+}
+
+/** Whether a helper stays in sight under its session without asking for all of them (Sessions'
+ *  rows, `placeHelpers`; its chip; the way back from listing them all; its row's menu): at work,
+ *  waiting on you or with a turn to see, and not snoozed apart, which puts it away as a finished
+ *  one is until its time (asked 2026-12-08). A helper's glance (`HelperGlance`) has its listed
+ *  status already. */
+export function helperAtWork(s: Pick<Session, 'status'> & Partial<Pick<Session, 'aside' | 'reading' | 'waitingHelpers' | 'snoozedUntil'>>): boolean {
+  return AGENT_BAY[listedStatus(s)] != null && !snoozedApart(s);
 }
 
 /** Whether one of a kind stays listed under its session without asking for them all: a helper
- *  at work, waiting on you or with a turn to see (`placeHelpers`), a run waiting on you
- *  (`unattended`), the side conversation answering (`sidesListed`). */
-function staysListed(kind: KidKind, status: Status): boolean {
-  return kind === 'helpers' ? AGENT_BAY[status] != null : kind === 'runs' ? status === 'needs' || status === 'error' : status === 'working';
+ *  at work (`helperAtWork`), a run waiting on you (`unattended`), the side conversation
+ *  answering (`sidesListed`). */
+function staysListed(kind: KidKind, g: KidCount['each'][number]): boolean {
+  return kind === 'helpers' ? helperAtWork(g) : kind === 'runs' ? g.status === 'needs' || g.status === 'error' : g.status === 'working';
 }
 
 /** The folds for the sessions of one family Sessions lists (`members`: the session at its head,
@@ -187,7 +204,8 @@ export function foldsOf(members: readonly Pick<Session, 'key' | 'title'>[], show
     for (const kind of ['helpers', 'runs', 'sides'] as const) {
       const c = counts[kind](m.key);
       if (!c || c.count === 0 || !shown.has(shownKeyOf(kind, m.key))) continue;
-      out.push({ kind, key: m.key, title: m.title, hides: c.each.filter((g) => !staysListed(kind, g.status)).length });
+      const away = c.each.filter((g) => !staysListed(kind, g));
+      out.push({ kind, key: m.key, title: m.title, hides: away.length, ...(kind === 'helpers' && { snoozed: away.filter(snoozedApart).length }) });
     }
   }
   return out;
@@ -219,7 +237,7 @@ export function foldWords(f: Fold, head: boolean): string {
   const what =
     f.kind === 'helpers'
       ? f.hides > 0
-        ? `Hide ${many(f.hides, 'finished helper')}`
+        ? `Hide ${many(f.hides, `${helpersAwayWord(f.hides, f.snoozed ?? 0)} helper`)}`
         : 'List only the helpers at work'
       : f.kind === 'runs'
         ? f.hides > 0
@@ -471,6 +489,8 @@ export interface HelperGlance {
   key: string;
   title: string;
   status: Status;
+  /** Until when it's snoozed (`Session.snoozedUntil`), which puts it away (`helperAtWork`). */
+  snoozedUntil?: number | null;
   /** What it left running in the background, which its glyph draws as waiting. */
   background?: string;
   /** When its status began. */

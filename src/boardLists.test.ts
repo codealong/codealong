@@ -537,6 +537,35 @@ describe('the Sessions view’s lists', () => {
       expect(helperCounts(sessionItemsOf([lane('/r/a', [boss, reviewOfMine])])).get(boss.key)?.each[0].review).toBe('#204');
     });
 
+    // Asked 2026-12-08: a snoozed helper took room under its session as one at work does.
+    it('puts a snoozed helper away under its session as a finished one is, until you ask for them all', () => {
+      const later = NOW + 86_400_000;
+      const sleepyBusy = { ...busy, snoozedUntil: later };
+      const sleepyDone = { ...done, snoozedUntil: later };
+      const sleepyAsks = { ...asks, snoozedUntil: later };
+      const items = sessionItemsOf([lane('/r/a', [boss, sleepyBusy, sleepyDone, sleepyAsks])]);
+      // One at work stays, snoozed or not; one asking you doesn't till its time.
+      expect(keysOf(placeHelpers(items, false))).toEqual([boss.key, busy.key]);
+      // All of them where you asked, and every one a search finds.
+      expect(keysOf(placeHelpers(items, false, new Set([boss.key])))).toEqual([boss.key, busy.key, done.key, asks.key]);
+      expect(keysOf(placeHelpers(items, true))).toEqual(keysOf(items));
+      // Its session not listed, it isn't listed on its own either, as it would be asking you.
+      expect(keysOf(placeHelpers(sessionItemsOf([lane('/r/a', [sleepyAsks])]), false))).toEqual([]);
+      expect(keysOf(placeHelpers(sessionItemsOf([lane('/r/a', [asks])]), false))).toEqual([asks.key]);
+      // A helper you're talking to is a session of yours, listed as one, snoozed or not.
+      const yours = { ...sleepyAsks, helper: { parent: boss.key, yours: true } };
+      expect(keysOf(placeHelpers(sessionItemsOf([lane('/r/a', [yours])]), false))).toEqual([asks.key]);
+      // Its chip: it doesn't wait on you, it's after the one at work, and its glance says until
+      // when it's snoozed.
+      const c = helperCounts(items).get(boss.key);
+      expect(c).toMatchObject({ count: 3, working: 1, waiting: 0 });
+      expect(c?.each.map((g) => g.key)).toEqual([busy.key, asks.key, done.key]);
+      expect(c?.each.find((g) => g.key === asks.key)?.snoozedUntil).toBe(later);
+      // Shown from its card, its session's helpers are all listed, as for a finished one.
+      const row = (s: Session) => items.find((r) => r.session.key === s.key)!;
+      expect(showingHelper(['x'], placeHelpers(items, false), row(sleepyAsks))).toEqual(['x', boss.key]);
+    });
+
     it('lists every helper of a session you asked to see them all of, finished ones too', () => {
       const items = sessionItemsOf([lane('/r/a', [boss, busy, done, asks])]);
       expect(keysOf(placeHelpers(items, false, new Set([boss.key])))).toEqual([boss.key, busy.key, done.key, asks.key]);
@@ -766,6 +795,21 @@ describe('the Sessions view’s lists', () => {
       const nestedUnlisted = unlistedHelpers(nestedItems, new Set(keysOf(nestedRest)), new Set());
       expect(keysOf(nestedUnlisted)).toEqual(['mid', 'leaf']);
       expect(underOf(botTops([head], nestedRest, nestedUnlisted, 'apart'))).toEqual([['bot', ['mid', 'leaf']]]);
+    });
+
+    // Asked 2026-12-08: snoozed helpers are put away under a session, but a bot's are its own to show.
+    it('still takes a snoozed helper of its own that asks you, which Sessions puts away elsewhere', () => {
+      const snoozed = sessionItemsOf([lane('/r/a', [{ ...asks, snoozedUntil: NOW + 3_600_000 }, itsOwn, busy])]);
+      const snoozedRest = placeHelpers(snoozed, false, new Set(), [...snoozed, head]);
+      expect(keysOf(snoozedRest)).toEqual([]);
+      const snoozedUnlisted = unlistedHelpers(snoozed, new Set(keysOf(snoozedRest)), new Set());
+      // Snoozed, it's after the one at work, as the headings put the snoozed after Working, with its own under it.
+      const under = botTops([head], snoozedRest, snoozedUnlisted, 'apart').under.get('bot') ?? [];
+      expect(under.map((r) => [r.session.key, r.depth])).toEqual([
+        ['busy', 1],
+        ['asks', 1],
+        ['its-own', 2],
+      ]);
     });
 
     it('takes the sessions it started too, whatever they wait on, with Started sessions under theirs', () => {

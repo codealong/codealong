@@ -667,6 +667,13 @@ describe('folding what’s listed in full under a session', () => {
     expect(folds.map((f) => foldWords(f, f.key === 'boss'))).toEqual(['Hide 6 finished helpers', 'Hide 39 headless runs', 'Hide 5 answered side conversations', 'Hide 2 finished helpers of Review PR 7']);
   });
 
+  it('counts a snoozed helper among the ones it hides, and says how many are snoozed', () => {
+    const later = NOW + 60_000;
+    const helpers = (k: string) => (k === 'boss' ? { count: 3, each: [{ status: 'working' as const, snoozedUntil: later }, { status: 'needs' as const, snoozedUntil: later }, { status: 'idle' as const }] } : undefined);
+    const [fold] = foldsOf(members, new Set(['boss']), { ...counts, helpers });
+    expect([fold.hides, fold.snoozed]).toEqual([2, 1]);
+  });
+
   it('offers none where nothing is listed in full, or there are none of the kind', () => {
     expect(foldsOf(members, new Set(), counts)).toEqual([]);
     expect(foldsOf(members, new Set([sidesShownKey('helper'), runsShownKey('helper')]), counts)).toEqual([]);
@@ -674,6 +681,9 @@ describe('folding what’s listed in full under a session', () => {
 
   it('says what it does when nothing would leave the list', () => {
     expect(foldWords({ kind: 'helpers', key: 'boss', title: 'The boss', hides: 0 }, true)).toBe('List only the helpers at work');
+    // Snoozed ones are put away with the finished ones, and it says so.
+    expect(foldWords({ kind: 'helpers', key: 'boss', title: 'The boss', hides: 2, snoozed: 2 }, true)).toBe('Hide 2 snoozed helpers');
+    expect(foldWords({ kind: 'helpers', key: 'boss', title: 'The boss', hides: 3, snoozed: 1 }, true)).toBe('Hide 3 snoozed and finished helpers');
     expect(foldWords({ kind: 'sides', key: 'boss', title: 'The boss', hides: 1 }, true)).toBe('Hide 1 answered side conversation');
   });
 });
