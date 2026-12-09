@@ -63,10 +63,30 @@ pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
     (ok && cred.pid > 0).then_some(cred.pid as u32)
 }
 
-/// Windows's AF_UNIX sockets don't say who's at the other end: the asker's own word stands.
+/// The process at the other end of a connection, via `SIO_AF_UNIX_GETPEERPID` (Windows 10 1803+).
 #[cfg(windows)]
-pub fn peer_pid(_stream: &UnixStream) -> Option<u32> {
-    None
+pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{WSAIoctl, SIO_AF_UNIX_GETPEERPID, SOCKET};
+
+    let mut pid: u32 = 0;
+    let mut returned: u32 = 0;
+    // SAFETY: `WSAIoctl` with `SIO_AF_UNIX_GETPEERPID` writes a single `ULONG` (`u32`) into `pid`
+    // and its byte count into `returned`; overlapped and completion routine are null for sync I/O.
+    let ok = unsafe {
+        WSAIoctl(
+            stream.as_raw_socket() as SOCKET,
+            SIO_AF_UNIX_GETPEERPID,
+            std::ptr::null(),
+            0,
+            (&mut pid as *mut u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+            &mut returned,
+            std::ptr::null_mut(),
+            None,
+        )
+    } == 0;
+    (ok && returned as usize == std::mem::size_of::<u32>() && pid > 0).then_some(pid)
 }
 
 /// Cross-platform wake signal paired with [`WakeRx`] for [`wait_readable`], used by `server.rs`
@@ -256,5 +276,11 @@ mod tests {
         writer_a.write_all(b"hi\n").unwrap();
         let flags = wait_readable(&wake_rx, &[&reader_a, &reader_b], Duration::from_secs(5));
         assert_eq!(flags, vec![true, false]);
+    }
+
+    #[test]
+    fn peer_pid_reports_connected_process_id() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        assert_eq!(peer_pid(&a), Some(std::process::id()));
     }
 }

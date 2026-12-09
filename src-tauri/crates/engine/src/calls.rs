@@ -20,11 +20,13 @@ use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, 
 /// Who made a `calls::call` request, verified at the server socket (`server.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Caller {
-    /// Direct in-process call (tests or transports without peer PID).
+    /// Direct in-process call (tests only; socket calls always resolve to `Pid` or `Unverified`).
     #[default]
     User,
     /// Socket connection from OS process `pid` (`os::sock::peer_pid`).
     Pid(u32),
+    /// Socket connection whose OS peer PID could not be read (`os::sock::peer_pid` returned None).
+    Unverified,
     /// Known agent session key (for tests).
     Agent(String),
 }
@@ -40,12 +42,13 @@ pub struct Ctx {
 }
 
 /// Refuses calls that only your user may make (putting a session under a bot) when the caller
-/// resolves to an agent session.
+/// resolves to an agent session or cannot be verified.
 fn ensure_user_caller(c: &Ctx) -> Result<(), String> {
     const REFUSED: &str = "Only your user can put a session under a bot: in Codealong, or with `codealong bot attach` in their own terminal.";
     match &c.caller {
         Caller::User => Ok(()),
         Caller::Agent(_) => Err(REFUSED.into()),
+        Caller::Unverified => Err("Couldn't verify caller process.".into()),
         Caller::Pid(pid) => {
             let (board, archived) = c.engine.snapshot();
             match crate::cli::caller_session_for_pid(&board, archived.iter().map(|(_, s)| s), *pid)? {
@@ -1335,6 +1338,7 @@ calls! {
     /// message (and an optional note) or queues the handoff for its next wake. User-only: enforced
     /// against caller identity here as well as in the CLI.
     fn attach_bot_session(c, bot: String, session: String, note: Option<String>, wake: Option<bool>) -> Result<Option<i64>, String> {
+        ensure_user_caller(c)?;
         let cfg = config::current().map_err(words)?;
         attach_bot_session_in(c, &config::support_dir(), &cfg, &bot, &session, note.as_deref(), wake.unwrap_or(true), util::now_ms())
     }
@@ -1487,10 +1491,14 @@ mod tests {
             caller,
         };
 
-        // 1. An agent caller is refused at the server without changing ownership or schedule-runs.json.
+        // 1. An agent caller or an unverified socket caller (missing peer PID) is refused at the
+        // server without changing ownership or schedule-runs.json.
         let agent_ctx = make_ctx(Caller::Agent("claude:claude:attacker".into()));
         let err = attach_bot_session_in(&agent_ctx, &dir, &cfg, "b-1", &sess.key, Some("Take over"), true, 100).unwrap_err();
         assert!(err.contains("Only your user"), "{err}");
+        let unverified_ctx = make_ctx(Caller::Unverified);
+        let err = attach_bot_session_in(&unverified_ctx, &dir, &cfg, "b-1", &sess.key, Some("Take over"), true, 100).unwrap_err();
+        assert!(err.contains("Couldn't verify caller process"), "{err}");
         assert_eq!(seen.lock().unwrap().bot_helper(&sess.key), None);
         assert!(seen.lock().unwrap().is_own(&sess.key));
         assert!(handle.board().bots[0].attached.is_empty());
