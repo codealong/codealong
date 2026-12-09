@@ -561,6 +561,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
             {s.title}
           </h3>
         )}
+        {!naming && bot?.status && s.bot?.current && <BotStatus status={bot.status} now={now} />}
         <div className="ca-sessinsp-tools">
           {device ? (
             <DeviceBadge device={device} now={now} full />
@@ -608,7 +609,6 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
           {onClose && <Button variant="ghost" size="sm" icon="x" aria-label="Close" title={keysIn(closeTitle ?? 'Close: it leaves the desktop (⌘W)')} onClick={onClose} />}
         </div>
       </div>
-      {bot?.status && s.bot?.current && <BotStatus status={bot.status} now={now} />}
       {came.length + tree.folded.length > 0 && (
         <div className="ca-sessinsp-kids" role="list" aria-label="What came of this session">
           {came.map((line, i) => (

@@ -386,11 +386,11 @@ export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu
           <h3 className="ca-sessinsp-title" title={bot.name}>
             {bot.name}
           </h3>
+          {bot.status && <BotStatus status={bot.status} now={now} />}
           <div className="ca-sessinsp-tools">
             {onMenu && <Button variant="ghost" size="sm" icon="dots" aria-label="More" aria-haspopup="menu" title="Wake it, pause its schedules, or change it" onClick={(e) => onMenu(below(e.currentTarget))} />}
           </div>
         </div>
-        {bot.status && <BotStatus status={bot.status} now={now} />}
         <div className="ca-sessinsp-meta">
           <span>{bot.paused ? 'Its schedules paused' : bot.starting ? 'Starting' : 'No session'}</span>
           <span aria-hidden="true">·</span>

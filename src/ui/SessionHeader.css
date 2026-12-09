@@ -7,6 +7,7 @@
   flex: none;
   padding: var(--space-3) var(--space-4) 10px;
   border-bottom: 1px solid var(--line);
+  container: sessionhead / inline-size;
 }
 /* The title, and beside it the ways to open it and act on it, always on its row: short of room,
    the title takes a second line and the open button's words are cut short. */
@@ -197,6 +198,39 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+}
+/* With a bot's one-line status beside it, the title keeps to its own width on one line so the
+   status sits right beside it and gives way first before the title or the tools. In a narrow
+   header with the full open/tools bar, the status drops to its own row so it isn't crushed to
+   nothing between a multi-word name and the buttons. */
+.ca-sessinsp-title:has(+ .ca-botconv-status) {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@container sessionhead (max-width: 540px) {
+  .ca-sessinsp-top:has(.ca-openin):has(.ca-botconv-status) {
+    display: grid;
+    grid-template-columns: auto minmax(110px, 1fr) minmax(0, auto);
+    align-items: start;
+  }
+  .ca-sessinsp-top:has(.ca-openin):has(.ca-botconv-status):has(> .ca-emblem) {
+    grid-template-columns: auto auto minmax(110px, 1fr) minmax(0, auto);
+  }
+  .ca-sessinsp-top:has(.ca-openin) > .ca-sessinsp-title:has(+ .ca-botconv-status) {
+    min-width: 0;
+  }
+  .ca-sessinsp-top:has(.ca-openin):has(.ca-botconv-status) > .ca-sessinsp-tools {
+    grid-row: 1;
+    grid-column: -2 / -1;
+  }
+  .ca-sessinsp-top:has(.ca-openin) > .ca-botconv-status {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    margin-top: 2px;
+  }
 }
 
 /* Its name ready to change (Rename in a menu): the title's type in a field that takes the title's

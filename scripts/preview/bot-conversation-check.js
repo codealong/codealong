@@ -1,5 +1,5 @@
 // Checks a bot's conversation (BotConversation.tsx, botConversation.ts) in its session's panel:
-// it shows in place of the session's record, with the bot's status under its name; what its
+// it shows in place of the session's record, with the bot's status beside its name; what its
 // session said to you shows whole, with what a post is about as links; turns that said nothing to
 // you fold into a line that opens to a line each; a turn that failed shows; your last question is
 // answered as it's written; a reply's own button shows the session's record, finding the reply's
@@ -11,6 +11,8 @@
 (function () {
   window.__BOTS__ = { started: true };
   localStorage.setItem('codealong.project', 'All projects');
+  localStorage.setItem('codealong.sidebarCollapsed', '1');
+  localStorage.setItem('codealong.sessionPanelWidth', '760');
   var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
   var rowOf = function (end) { return q('.ca-orchestrators [id$="::' + end + '"]'); };
   say('bot conversation check: waiting for Sessions');
@@ -24,7 +26,20 @@
       var panel = q('.ca-sessinsp');
       var log = q('.ca-botconv', panel);
       check('its conversation shows in place of its session’s record', !!log && !q('.ca-thread:not(.ca-botconv)', panel));
-      check('its status is under its name', /2 at work · 1 asks you/.test((q('.ca-sessinsp-head .ca-botconv-status', panel) || {}).textContent || ''));
+      var titleEl = q('.ca-sessinsp-top > .ca-sessinsp-title', panel);
+      var statusEl = q('.ca-sessinsp-top > .ca-botconv-status', panel);
+      var titleRect = titleEl && titleEl.getBoundingClientRect();
+      var statusRect = statusEl && statusEl.getBoundingClientRect();
+      check(
+        'its status is beside its name on the same row',
+        !!statusEl &&
+          /2 at work · 1 asks you/.test(statusEl.textContent || '') &&
+          titleEl.nextElementSibling === statusEl &&
+          statusRect.width > 40 &&
+          statusRect.left >= titleRect.right &&
+          Math.abs(statusRect.top - titleRect.top) < 8,
+        JSON.stringify({ text: statusEl && statusEl.textContent, titleRect, statusRect }),
+      );
       check('where another session took over is a line across', /Session 14 took over/.test((q('.ca-botconv-took', log) || {}).textContent || ''));
       var saids = all('.ca-botconv-said', log).map(function (s) { return s.textContent; });
       check('what it said to you shows whole', saids.some(function (t) { return /This week’s sweep/.test(t); }) && saids.some(function (t) { return /One: the session-signing key rotation/.test(t); }), saids.join(' | ').slice(0, 300));
