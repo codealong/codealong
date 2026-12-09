@@ -225,9 +225,12 @@ pub fn open_where_it_stopped(s: &Session) -> bool {
 /// answer at once, in the hour after (`CUT_MAX_AGE_MS`); a lost connection at once, in the day
 /// after; a sign-in once `usage` says its account is signed in again (`signed_in_since`), in the
 /// day after; a limit once it's lifted and Claude Code's own carrying on has had time to show
-/// (`LIFTED_GRACE_MS`), in the day after that. Only a cut, or a limit or a sign-in of a session
-/// still open where it stopped (`open_where_it_stopped`), is owed to a session that isn't running,
-/// which the answer picks up again.
+/// (`LIFTED_GRACE_MS`), in the day after that. Only a cut, or a lost connection, a limit or a
+/// sign-in of a session still open where it stopped (`open_where_it_stopped`), is owed to a session
+/// that isn't running, which the answer picks up again. One Codealong runs stops running when its
+/// adapter retires idle, which a turn ended by a lost connection lets it do (2026-12-08: two
+/// sessions lost theirs overnight, the adapter retired as their turns ended, and nothing told
+/// them to go on).
 fn owed(s: &Session, usage: &[Usage], now: i64, cut_offs: bool, ended_with_server: Option<i64>) -> Option<(Why, i64, Option<&'static str>)> {
     let ours = cut_off_here(s) || (!s.live && s.cut_off.zip(ended_with_server).is_some_and(|(cut, ended)| cut <= ended));
     if cut_offs && ours && s.helper.as_ref().is_none_or(|h| h.pr.is_none()) {
@@ -237,7 +240,7 @@ fn owed(s: &Session, usage: &[Usage], now: i64, cut_offs: bool, ended_with_serve
     if !open_where_it_stopped(s) {
         return None;
     }
-    if let Some(lost) = s.connection_lost.as_ref().filter(|l| s.live && l.continues && now - l.at <= MAX_AGE_MS) {
+    if let Some(lost) = s.connection_lost.as_ref().filter(|l| l.continues && now - l.at <= MAX_AGE_MS) {
         let address = crate::harness::adapter(s.harness).api_address()?;
         return Some((Why::Connection, lost.at, Some(address)));
     }
@@ -844,9 +847,12 @@ mod tests {
         assert!(Continuer::default().due(&board(vec![moved_cut]), NOW, true).is_empty());
         let moved_lost = Session { moved_to: Some("claude:claude2:copy".into()), ..lost(B, NOW - 1_000) };
         assert!(Continuer::default().due(&board(vec![moved_lost]), NOW, true).is_empty());
-        // A lost connection is still answered only while it runs.
+        // So is a lost connection, its adapter retired idle as the turn ended; not one in a
+        // terminal that isn't running.
         let dropped = Session { hosted: true, live: false, ..lost(B, NOW - 1_000) };
-        assert!(Continuer::default().due(&board(vec![dropped]), NOW, true).is_empty());
+        assert_eq!(keys(&Continuer::default().due(&board(vec![dropped.clone()]), NOW, true)), [B]);
+        let closed = Session { hosted: false, ..dropped };
+        assert!(Continuer::default().due(&board(vec![closed]), NOW, true).is_empty());
     }
 
     #[test]

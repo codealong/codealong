@@ -608,8 +608,9 @@ once on a connection the network dropped while it waited on a permission prompt 
 refused connection (ECONNREFUSED, "a firewall or proxy may be blocking it") counts too: it often
 comes right by itself. Codealong tells it to carry on once the API can be reached again, once for
 each time, and leaves it for you (with a notice) when it loses the connection again straight after
-a few times running; `[sessions] continue_after_network_error = false` (Settings › Automation)
-turns that off. Any other error that ends an Antigravity or a Codex turn shows as one (Error), in
+a few times running. One that isn't running is carried on only where Codealong runs it, as after a
+usage limit. `[sessions] continue_after_network_error = false` (Settings › Automation) turns that
+off. Any other error that ends an Antigravity or a Codex turn shows as one (Error), in
 its own words, until you've seen it; a Codex turn's error shows in its conversation where the reply
 would be.
 
