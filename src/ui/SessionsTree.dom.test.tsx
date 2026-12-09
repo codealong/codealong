@@ -36,9 +36,11 @@ describe('a family in Sessions', () => {
     const grandkid = row('grandkid', { helper: { parent: 'kid' } });
     const other = row('other', { helper: { parent: 'boss' } });
     const sections = sessionSections([boss, kid, grandkid, other], 'status', fx.NOW);
-    // Every helper of the kid listed (its chip's double-click), so the way back follows them.
+    // Every helper of the kid listed (its chip's double-click), one of them finished, so the way
+    // back follows them: it's offered only while folding would take one away (lanes.ts `foldsOf`).
     const glance = { key: 'grandkid', title: 'grandkid', status: 'working' as const, since: fx.NOW - 60_000, review: null, excerpt: null, account: 'claude', model: null, worktree: null, reports: false };
-    const kidHelpers: HelperCount = { count: 1, working: 1, waiting: 0, each: [glance] };
+    const done = { ...glance, key: 'done', title: 'done', status: 'idle' as const };
+    const kidHelpers: HelperCount = { count: 2, working: 1, waiting: 0, each: [glance, done] };
     const el = document.body.appendChild(document.createElement('div'));
     const root = createRoot(el);
     act(() =>
