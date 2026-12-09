@@ -32,8 +32,9 @@ fn bsd_start(info: &libc::proc_bsdinfo) -> u64 {
     (info.pbi_start_tvsec as u64).saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec as u64)
 }
 
-/// Checks `proc` against `bsd_info` and `kinfo_proc` so zombies, exiting and vanished processes
-/// report `Gone` while live processes whose start key cannot be queried report `Unknown`.
+/// Checks `proc` against `bsd_info` and `kinfo_proc` so zombies and vanished processes report
+/// `Gone`, the same process working on exiting `Exiting`, and live processes whose start key
+/// cannot be queried `Unknown`.
 pub(crate) fn verified_status_inner(proc: super::VerifiedProc) -> super::ProcStatus {
     match proc_start_key(proc.pid) {
         Some(key) if key == proc.start_key => {
@@ -44,13 +45,12 @@ pub(crate) fn verified_status_inner(proc: super::VerifiedProc) -> super::ProcSta
             }
         }
         Some(_) => super::ProcStatus::Gone,
-        None => {
-            if ended(proc.pid) || !super::alive(proc.pid) {
-                super::ProcStatus::Gone
-            } else {
-                super::ProcStatus::Unknown
-            }
-        }
+        None => match seen(proc.pid) {
+            Seen::Exiting { start, .. } if start == proc.start_key => super::ProcStatus::Exiting,
+            Seen::Running { start, .. } if start == proc.start_key => super::ProcStatus::SameAlive,
+            Seen::Unreadable => super::ProcStatus::Unknown,
+            Seen::Running { .. } | Seen::Exiting { .. } | Seen::Zombie | Seen::Gone => super::ProcStatus::Gone,
+        },
     }
 }
 
@@ -192,11 +192,9 @@ fn list_child_pids(
 
 /// How a process listed among a parent's children stands.
 enum Kid {
-    /// The parent's, and running: one of the tree's workers.
-    Running(u64),
-    /// The parent's, and working on exiting: not a worker any more, but its own children are
-    /// looked through.
-    Exiting(u64),
+    /// The parent's, running or working on exiting, with its start key: one of the tree's, kept
+    /// until it has gone (`ProcStatus::Exiting`), and its own children looked through.
+    Its(u64),
     /// Ended, or not the parent's after all.
     Not,
     /// There, and not to be read.
@@ -221,12 +219,10 @@ fn kid_of(kid: u32, parent: u32, parent_start: u64, listed_at: u64, seen: &mut i
     };
     let still_its = ppid == parent && seen(parent).start() == Some(parent_start);
     let handed_on = ppid == 1 && start < listed_at;
-    if !still_its && !handed_on {
-        Kid::Not
-    } else if matches!(look, Seen::Running { .. }) {
-        Kid::Running(start)
+    if still_its || handed_on {
+        Kid::Its(start)
     } else {
-        Kid::Exiting(start)
+        Kid::Not
     }
 }
 
@@ -264,11 +260,10 @@ fn snapshot_descendants_with(
                 return super::DescendantScan { procs: out, complete: false };
             }
             match kid_of(k as u32, parent_pid, parent_start, listed_at, &mut seen) {
-                Kid::Running(start) => {
+                Kid::Its(start) => {
                     out.push(super::VerifiedProc { pid: k as u32, start_key: start });
                     queue.push((k as u32, start));
                 }
-                Kid::Exiting(start) => queue.push((k as u32, start)),
                 Kid::Not => {}
                 Kid::Unverified => complete = false,
             }
@@ -319,18 +314,13 @@ pub fn is_zombie(pid: u32) -> bool {
     kinfo_proc(pid).is_some_and(|bytes| bytes[P_STAT] == SZOMB)
 }
 
-/// Whether `pid` has exited or begun to (`ended_in`).
-fn ended(pid: u32) -> bool {
-    kinfo_proc(pid).is_some_and(|bytes| ended_in(&bytes))
-}
-
 /// Whether a process's `kinfo_proc` says it has exited (a zombie) or has begun to (`P_WEXIT`):
 /// either way it runs nothing of its own any more. One working on exiting isn't a zombie yet and
 /// still answers `kill(pid, 0)`, but `proc_pidinfo` already refuses it, so the descendant scan
 /// took it for a live process it couldn't read: a tree caught as it ended was recorded as
 /// unverifiable though it was then killed and reaped, and its account was kept from dispatching
 /// (2026-12-09: an adapter's leader read so, `p_flag` 0x6004 and `p_stat` 2, a zombie a moment
-/// later).
+/// later). It's read as exiting (`Seen::Exiting`, `ProcStatus::Exiting`) instead.
 fn ended_in(kinfo: &[u8; 648]) -> bool {
     kinfo[P_STAT] == SZOMB || kinfo_int(kinfo, P_FLAG) & P_WEXIT != 0
 }
@@ -782,9 +772,9 @@ mod tests {
         let _ = child.wait();
     }
 
-    /// A process working on exiting has ended as far as the scan and the checks on a tree's
-    /// workers go, as a zombie has: it runs nothing more, though `proc_pidinfo` already refuses
-    /// it and `kill(pid, 0)` still finds it. A running one hasn't, whatever else its flags say.
+    /// A process working on exiting has ended as far as running anything goes, as a zombie has,
+    /// though `proc_pidinfo` already refuses it and `kill(pid, 0)` still finds it. A running one
+    /// hasn't, whatever else its flags say.
     #[test]
     fn a_process_working_on_exiting_has_ended() {
         let kinfo = |flag: i32, stat: u8| {
@@ -802,16 +792,20 @@ mod tests {
         assert!(ended_in(&kinfo(0x6004, SRUN)));
         assert!(ended_in(&kinfo(0x4004, SZOMB)));
 
-        // This process runs; a child that has exited and isn't reaped is a zombie, so ended, and
-        // a scan from it is complete.
-        assert!(!ended(std::process::id()));
+        // This process runs; a child that has exited and isn't reaped is a zombie, gone as far as
+        // a tree's workers go, and a scan from it is complete.
+        assert!(matches!(seen(std::process::id()), Seen::Running { .. }));
         let mut child = std::process::Command::new("/usr/bin/true").spawn().expect("spawn true");
         let pid = child.id();
+        let start = proc_start_key(pid);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !is_zombie(pid) && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(ended(pid), "an exited child not yet reaped has ended");
+        assert_eq!(seen(pid), Seen::Zombie, "an exited child not yet reaped is a zombie");
+        if let Some(start_key) = start {
+            assert_eq!(verified_status_inner(super::super::VerifiedProc { pid, start_key }), super::super::ProcStatus::Gone);
+        }
         assert!(snapshot_descendants(pid).complete);
         let _ = child.wait();
     }
@@ -865,24 +859,25 @@ mod tests {
             (250, exiting(100, 25), &[300][..]),
             (300, running(250, 30), &[][..]),
         ];
+        // 250, exiting, is the tree's too until it has gone.
         let scan = scan_over(100, &tree);
-        assert_eq!(found(&scan), vec![(200, 20), (300, 30)], "the workers of a leader working on exiting are still found");
+        assert_eq!(found(&scan), vec![(200, 20), (250, 25), (300, 30)], "the workers of a leader working on exiting are still found");
         assert!(scan.complete);
 
         // A worker that can't be read leaves the scan incomplete, the rest found all the same.
         let mut unreadable = tree;
         unreadable[1].1 = Seen::Unreadable;
         let scan = scan_over(100, &unreadable);
-        assert_eq!(found(&scan), vec![(300, 30)]);
+        assert_eq!(found(&scan), vec![(250, 25), (300, 30)]);
         assert!(!scan.complete, "a listed worker that can't be checked keeps the scan incomplete");
 
         // Handed to launchd between the listing and the reading: still the leader's, as it started
         // before the listing. One that started after is another process under that pid.
         let mut handed_on = tree;
         handed_on[1].1 = running(1, 20);
-        assert_eq!(found(&scan_over(100, &handed_on)), vec![(200, 20), (300, 30)]);
+        assert_eq!(found(&scan_over(100, &handed_on)), vec![(200, 20), (250, 25), (300, 30)]);
         handed_on[1].1 = running(1, u64::MAX / 2);
-        assert_eq!(found(&scan_over(100, &handed_on)), vec![(300, 30)]);
+        assert_eq!(found(&scan_over(100, &handed_on)), vec![(250, 25), (300, 30)]);
 
         // A zombie's children are launchd's already: nothing more to find. A leader that can't be
         // read, or is gone, says nothing of its workers.
