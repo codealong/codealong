@@ -186,7 +186,7 @@ export function useBoardLists(input: ListsInput) {
   // A bot's session leads under Bots, out of the rest, and is on the board all the same: its runs
   // aren't ones no session started, which are listed on their own.
   const botHeads = useMemo(() => orchestratorRows.filter((r) => r.session.bot?.current), [orchestratorRows]);
-  const listedSessions = useMemo(() => placeHelpers(shownSessionsOf(sessionItems, cutoff, sessionPins.set, query, filter, said), !!query, helpersShown, [...sessionItems, ...botHeads]), [sessionItems, cutoff, sessionPins.set, query, filter, said, helpersShown, botHeads]);
+  const listedSessions = useMemo(() => placeHelpers(shownSessionsOf(sessionItems, cutoff, sessionPins.set, query, filter, said), !!query, helpersShown, [...sessionItems, ...botHeads], sessionPins.set), [sessionItems, cutoff, sessionPins.set, query, filter, said, helpersShown, botHeads]);
   const shownSessions = useMemo(() => (facets.agents?.length || facets.sessionLabels?.length ? listedSessions.filter((r) => sessionInFacets(r, facets)) : listedSessions), [listedSessions, facets]);
   const agents = useMemo(() => agentOptions(listedSessions, facets), [listedSessions, facets]);
   const sessionLabels = useMemo(() => sessionLabelOptions(listedSessions, facets), [listedSessions, facets]);

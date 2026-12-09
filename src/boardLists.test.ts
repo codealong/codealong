@@ -512,6 +512,7 @@ describe('the Sessions view’s lists', () => {
   });
 
   describe('helpers', () => {
+    const NONE_SHOWN: ReadonlySet<string> = new Set();
     const boss = session('claude:claude:boss', { status: 'idle' });
     const helper = (key: string, status: Session['status'], helps: Session['helper'] = { parent: boss.key }) => session(key, { status, helper: helps });
     const busy = helper('codex:codex:busy', 'working');
@@ -564,6 +565,24 @@ describe('the Sessions view’s lists', () => {
       // Shown from its card, its session's helpers are all listed, as for a finished one.
       const row = (s: Session) => items.find((r) => r.session.key === s.key)!;
       expect(showingHelper(['x'], placeHelpers(items, false), row(sleepyAsks))).toEqual(['x', boss.key]);
+    });
+
+    // From the review of #673: a pinned helper vanished once snoozed, from Pinned and its chip.
+    it('keeps a helper you pinned listed when it’s snoozed, for Pinned to put away behind its chip', () => {
+      const later = NOW + 86_400_000;
+      const sleepyAsks = { ...asks, snoozedUntil: later };
+      const sleepyTurn = { ...helper('codex:codex:turn', 'unread'), snoozedUntil: later };
+      const items = sessionItemsOf([lane('/r/a', [boss, sleepyAsks, sleepyTurn])]);
+      const pinned = new Set([asks.key, sleepyTurn.key]);
+      const listed = placeHelpers(items, false, NONE_SHOWN, items, pinned);
+      expect(keysOf(listed)).toEqual([boss.key, asks.key, sleepyTurn.key]);
+      // Not pinned, they're put away under the session as before.
+      expect(keysOf(placeHelpers(items, false, NONE_SHOWN, items))).toEqual([boss.key]);
+      // Pinned puts them away itself, its chip counting them, and lists them once it's opened.
+      const tops = sessionTops(listed, { keys: [...pinned], set: pinned }, 'apart');
+      expect([...tops.asleep].sort()).toEqual([...pinned].sort());
+      expect(keysOf(pinsListed(tops.pinned, tops.asleep, false, (r) => r.session.key))).toEqual([]);
+      expect(keysOf(pinsListed(tops.pinned, tops.asleep, true, (r) => r.session.key))).toEqual([asks.key, sleepyTurn.key]);
     });
 
     it('lists every helper of a session you asked to see them all of, finished ones too', () => {

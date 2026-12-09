@@ -5681,7 +5681,8 @@ goes, and the session's right-click menu in Sessions has Show all N helpers (Sho
 for one) and Hide finished helpers, while its panel still names them all. A helper you snoozed is
 put away as a finished one is until its time, whatever it waits on, unless it's working: it neither
 keeps the chip nor makes it amber, and the menu and the row at the end say *snoozed* (*Show snoozed
-helper*, *Hide 2 snoozed and finished helpers*). Helpers under a bot are listed as before. Resting the pointer on the chip
+helper*, *Hide 2 snoozed and finished helpers*). Helpers under a bot are listed as before, and a helper you
+pinned stays in Pinned, put away behind its chip as any snoozed pin is. Resting the pointer on the chip
 brings up a card with every one of them: what it's called (*Review of #204* for an automatic
 review), where it stands since when (*Working for 3m*, *Done 12m ago*), what it's doing, asking you
 or last said, and who runs it, on which model, in which worktree when it isn't the session's. A

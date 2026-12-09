@@ -153,6 +153,7 @@ export function sessionCanOf(has: MainHas, lane: Lane, s: Session, pin: 'session
             { helpers: has.helpersOf?.(s.key), runs: has.runsOf?.(s.key), sides: has.sidesOf?.(s.key) },
             has.helpersShown,
             has.toggleHelpers,
+            !!s.bot?.current,
           )
         : [],
     labels: has.todoStore.labels,

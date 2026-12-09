@@ -616,18 +616,20 @@ function keeping(shown: string[], need: readonly string[]): string[] {
  * of a PR clicked in its panel). A search lists every one it finds. A helper's own helpers go under it in turn, so its
  * chip's double-click does too; and the helpers of a session you asked to see them all of come
  * from `all` (every session not archived), not only `rows`, since the age and status filters
- * leave out ones its chip counts.
+ * leave out ones its chip counts. A helper you `pinned` isn't put away by its snooze: Pinned does
+ * that itself (`asleepPins`).
  */
-export function placeHelpers(rows: SessionItem[], searching: boolean, shown: ReadonlySet<string> = NONE, all: readonly SessionItem[] = rows): SessionItem[] {
+export function placeHelpers(rows: SessionItem[], searching: boolean, shown: ReadonlySet<string> = NONE, all: readonly SessionItem[] = rows, pinned: ReadonlySet<string> = NONE): SessionItem[] {
   const inRows = new Set(rows.map((r) => r.session.key));
   const more = shown.size === 0 ? [] : all.filter((r) => !inRows.has(r.session.key) && listedAll(r.session, shown));
   if (more.length === 0 && !rows.some((r) => r.session.helper || r.session.headless)) return rows;
   const candidates = [...rows, ...more];
   const onBoard = new Set(all.map((r) => r.session.key));
   const orphan = (s: Session) => !!s.headless && !onBoard.has(workingFor(s) ?? '');
-  // Your own sessions, helpers and runs that need you (a helper you snoozed doesn't till its time)
-  // or a search found or a window showed, and runs no session here started, whatever's above them.
-  const own = (s: Session) => !unattended(s) && !(helpsAnAgent(s) && snoozedApart(s));
+  // Your own sessions, helpers and runs that need you (a helper you snoozed doesn't till its time,
+  // unless you pinned it: Pinned puts that away itself, `asleepPins`) or a search found or a
+  // window showed, and runs no session here started, whatever's above them.
+  const own = (s: Session) => !unattended(s) && !(helpsAnAgent(s) && snoozedApart(s) && !pinned.has(s.key));
   const listed = new Set(rows.filter(({ session: s }) => searching || own(s) || orphan(s) || shown.has(selfShownKey(s.key))).map((r) => r.session.key));
   // Then the helpers under a listed session, a level at a time: the ones at work, not snoozed
   // (lanes.ts `helperAtWork`), or all of them where you asked; and its runs where you asked.
@@ -635,7 +637,7 @@ export function placeHelpers(rows: SessionItem[], searching: boolean, shown: Rea
     grew = false;
     for (const { session: s } of candidates) {
       const parent = workingFor(s);
-      if (listed.has(s.key) || !parent || !listed.has(parent) || !(listedAll(s, shown) || (!s.headless && helperAtWork(s)))) continue;
+      if (listed.has(s.key) || !parent || !listed.has(parent) || !(listedAll(s, shown) || (!s.headless && helperAtWork(s, pinned.has(s.key))))) continue;
       listed.add(s.key);
       grew = true;
     }
