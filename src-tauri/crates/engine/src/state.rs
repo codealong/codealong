@@ -92,10 +92,16 @@ pub struct SeenState {
     /// (`Session::helper`), for good.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own: Vec<String>,
-    /// Helpers you sent a message from Codealong after an agent last did, or asked about on the
-    /// side, by key: still helpers, but what they say now is for you (`Helper::yours`), until an
-    /// agent sends one a message or a review's next round goes to it (actions.rs `note_talking`,
-    /// autoreview.rs `hand`).
+    /// Existing sessions your user explicitly put under a bot as its helpers (`session_key` →
+    /// `bot_id`), keyed by bot id so they follow the bot across session rotations and work even
+    /// before the bot starts its first session.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub bot_helpers: std::collections::BTreeMap<String, String>,
+    /// Automatic PR reviews you sent a message to from Codealong after their last round, or asked
+    /// about on the side, by key: still listed on the PR, but what they say now is for you
+    /// (`Helper::yours`) and `reviewdone` leaves them open until their next round (actions.rs
+    /// `note_talking`, autoreview.rs `hand`). Helpers of a session or bot keep their owner when
+    /// you reply to them; ownership changes only explicitly (Make it my own / Put under bot).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub talking: Vec<String>,
     /// Labels you put on sessions, the sessions in the order they were first labelled. Each holds
@@ -410,10 +416,12 @@ impl SeenState {
         self.quiet.iter().any(|k| k == key)
     }
 
-    /// Makes a helper a session of your own. True when it wasn't already.
+    /// Makes a helper a session of your own, detaching it from any bot it was put under. True when
+    /// anything changed.
     pub fn make_own(&mut self, key: &str) -> bool {
+        let detached = self.bot_helpers.remove(key).is_some();
         if self.is_own(key) {
-            return false;
+            return detached;
         }
         self.own.push(key.to_string());
         true
@@ -421,6 +429,38 @@ impl SeenState {
 
     pub fn is_own(&self, key: &str) -> bool {
         self.own.iter().any(|k| k == key)
+    }
+
+    /// Puts session `key` under bot `bot_id` as its helper, clearing any Make-it-my-own or talking
+    /// mark on it. True when anything changed.
+    pub fn attach_bot(&mut self, key: &str, bot_id: &str) -> bool {
+        let mut changed = false;
+        let own_before = self.own.len();
+        self.own.retain(|k| k != key);
+        changed |= self.own.len() != own_before;
+        changed |= self.set_talking(key, false);
+        if self.bot_helpers.get(key).map(String::as_str) != Some(bot_id) {
+            self.bot_helpers.insert(key.to_string(), bot_id.to_string());
+            changed = true;
+        }
+        changed
+    }
+
+    /// The bot id session `key` was explicitly put under, if any.
+    pub fn bot_helper(&self, key: &str) -> Option<&str> {
+        self.bot_helpers.get(key).map(String::as_str)
+    }
+
+    /// Every session key explicitly put under bot `bot_id`.
+    pub fn attached_to_bot(&self, bot_id: &str) -> Vec<String> {
+        self.bot_helpers.iter().filter(|(_, b)| b.as_str() == bot_id).map(|(k, _)| k.clone()).collect()
+    }
+
+    /// Drops bot attachments whose bot no longer exists, releasing those sessions back to yours.
+    pub fn prune_bot_helpers(&mut self, live_bots: &std::collections::HashSet<&str>) -> bool {
+        let before = self.bot_helpers.len();
+        self.bot_helpers.retain(|_, b| live_bots.contains(b.as_str()));
+        self.bot_helpers.len() != before
     }
 
     /// Notes that you're talking to a helper, or that an agent took it back. True when that
@@ -657,6 +697,9 @@ impl SeenState {
         }
         if self.is_own(from) {
             changed |= self.make_own(copy);
+        }
+        if let Some(bot_id) = self.bot_helpers.remove(from) {
+            changed |= self.attach_bot(copy, &bot_id);
         }
         if self.is_talking(from) {
             changed |= self.set_talking(copy, true);
@@ -1045,5 +1088,39 @@ mod tests {
         assert!(s2.hand_over("old", "new", true, now));
         assert_eq!(s2.pinned, vec!["new"]);
         assert!(s2.snooze_of("new").is_none());
+    }
+
+    #[test]
+    fn bot_helpers_attach_detach_hand_over_and_prune() {
+        let mut s = SeenState::default();
+        s.make_own("claude:claude:s1");
+        s.set_talking("claude:claude:s1", true);
+        assert!(s.attach_bot("claude:claude:s1", "b-1"));
+        assert!(!s.attach_bot("claude:claude:s1", "b-1"), "idempotent");
+        assert!(!s.is_own("claude:claude:s1"), "attaching clears Make it my own");
+        assert!(!s.is_talking("claude:claude:s1"), "attaching clears talking");
+        assert_eq!(s.bot_helper("claude:claude:s1"), Some("b-1"));
+        assert_eq!(s.attached_to_bot("b-1"), vec!["claude:claude:s1"]);
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains(r#""botHelpers":{"claude:claude:s1":"b-1"}"#), "{json}");
+        assert_eq!(serde_json::from_str::<SeenState>(&json).unwrap().bot_helper("claude:claude:s1"), Some("b-1"));
+
+        // Moving the attached session carries its bot attachment to the copy.
+        assert!(s.hand_over("claude:claude:s1", "codex:codex:s2", false, 1_000));
+        assert_eq!(s.bot_helper("claude:claude:s1"), None);
+        assert_eq!(s.bot_helper("codex:codex:s2"), Some("b-1"));
+
+        // Make it my own detaches it from the bot.
+        assert!(s.make_own("codex:codex:s2"));
+        assert_eq!(s.bot_helper("codex:codex:s2"), None);
+        assert!(s.is_own("codex:codex:s2"));
+
+        // Pruning drops attachments whose bot was deleted.
+        s.attach_bot("claude:claude:s3", "b-1");
+        s.attach_bot("claude:claude:s4", "b-gone");
+        let live: std::collections::HashSet<&str> = ["b-1"].into_iter().collect();
+        assert!(s.prune_bot_helpers(&live));
+        assert_eq!(s.bot_helper("claude:claude:s3"), Some("b-1"));
+        assert_eq!(s.bot_helper("claude:claude:s4"), None);
     }
 }

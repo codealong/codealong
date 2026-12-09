@@ -466,6 +466,14 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
     let mut items = vec![on("claude:claude-work:s1", Some("claude:claude-work:s1"))];
     veil(&cfg, Some(&inside), &mut items);
     assert!(items[0].status.is_some() && items[0].ask.is_some(), "a reader inside reads an Auto bot's");
+    // Attached helpers inside a boundary are veiled for an outside reader, even on an open bot.
+    let mut attached_items = vec![
+        Item { attached: vec!["claude:claude-work:h1".into()], ..item("authorized") },
+        Item { attached: vec!["claude:claude-work:h1".into(), "claude:claude:h2".into()], ..item("claude") },
+    ];
+    veil(&cfg, Some(&outside), &mut attached_items);
+    assert!(attached_items[0].attached.is_empty());
+    assert_eq!(attached_items[1].attached, vec!["claude:claude:h2"]);
 }
 
 
@@ -642,4 +650,73 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
     ask_at("Which branch, main or release?", 41);
     assert!(apply_op_in(&dir, Op::Answer { id: "b-1".into(), at: 40, text: "main".into() }, None, Some(&board), &cfg, 50).is_err(), "asked again since");
     assert!(apply_op_in(&dir, Op::Answer { id: "b-1".into(), at: 41, text: "main".into() }, None, Some(&board), &cfg, 51).is_ok());
+}
+
+#[test]
+fn check_attach_enforces_eligibility_and_boundaries_and_posts_handoff() {
+    let dir = crate::fixtures::scratch("bots-attach");
+    let cfg: Config = toml::from_str(
+        r#"
+[[accounts]]
+name = "claude"
+harness = "claude"
+home = "/tmp/c"
+[[accounts]]
+name = "work"
+harness = "codex"
+home = "/tmp/w"
+[[routing.groups]]
+name = "Work"
+boundary = true
+members = [{ account = "work" }]
+"#,
+    )
+    .unwrap();
+    let bot_item = Item {
+        bot: Bot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), account: "claude".into(), may: May { send: false, start: true, wake: false }, ..Bot::default() },
+        session: Some("claude:claude:bot1".into()),
+        ..Item::default()
+    };
+    let mut s_ok = session("claude:claude:fix");
+    s_ok.title = "Fix flaky build".into();
+    s_ok.branch = Some("fix-build".into());
+    let mut s_archived = session("claude:claude:arch");
+    s_archived.archived = true;
+    let mut s_headless = session("claude:claude:run");
+    s_headless.headless = true;
+    let mut s_bot = session("claude:claude:bot1");
+    s_bot.bot = Some(crate::model::SessionBot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), n: 1, current: true, ..Default::default() });
+    let mut s_bounded = session("codex:work:secret");
+    s_bounded.account = "work".into();
+    let mut l_local = lane("/r/app", vec![s_ok.clone(), s_archived, s_headless, s_bot, s_bounded]);
+    l_local.callsign = "codealong-fix".into();
+    let mut l_remote = lane("/r/other", vec![session("claude:claude:away")]);
+    l_remote.device = Some(crate::model::DeviceTag { name: "Mini".into(), short: "mini".into(), color: "teal".into(), online: true, last_seen: None });
+
+    let board = Board { lanes: vec![l_local.clone(), l_remote], bots: vec![bot_item.clone()], ..Board::default() };
+    assert!(check_attach(&board, &cfg, "bot:sec", "claude:claude:fix", 100).is_ok());
+    assert!(check_attach(&board, &cfg, "nope", "claude:claude:fix", 100).is_err());
+    assert!(check_attach(&board, &cfg, "sec", "claude:claude:away", 100).unwrap_err().contains("on this Mac"));
+    assert!(check_attach(&board, &cfg, "sec", "claude:claude:arch", 100).unwrap_err().contains("Unarchive"));
+    assert!(check_attach(&board, &cfg, "sec", "claude:claude:run", 100).unwrap_err().contains("headless"));
+    assert!(check_attach(&board, &cfg, "sec", "claude:claude:bot1", 100).unwrap_err().contains("own session"));
+    assert!(check_attach(&board, &cfg, "sec", "codex:work:secret", 100).unwrap_err().contains("boundary group"));
+
+    // Already under this bot: refused so we don't duplicate handoff messages.
+    let mut already = board.clone();
+    already.bots[0].attached.push("claude:claude:fix".into());
+    assert!(check_attach(&already, &cfg, "sec", "claude:claude:fix", 100).unwrap_err().contains("already under"));
+
+    // Stand-in key lookup via `had`.
+    assert_eq!(had(&board, &stand_in_key("b-1")).map(|b| b.bot.id.as_str()), Some("b-1"));
+
+    // Handoff message includes details, optional note, and send-permission caveat when may.send is off.
+    let msg = attach_message(&l_local, &s_ok, Some("Watch CI"), false);
+    assert!(msg.contains("Fix flaky build") && msg.contains("codealong-fix") && msg.contains("branch fix-build"), "{msg}");
+    assert!(msg.contains("What they asked of you:\nWatch CI"), "{msg}");
+    assert!(msg.contains("may not message sessions directly"), "{msg}");
+    let fired = post_attached(&dir, "b-1", &l_local, &s_ok, Some("Watch CI"), true, 200).unwrap();
+    assert!(fired.codealong && fired.by_hand && fired.schedule == "b-1");
+    assert!(!fired.text.contains("may not message sessions"));
+    assert_eq!(schedules::load_runs_in(&dir).unwrap().fired.len(), 1);
 }

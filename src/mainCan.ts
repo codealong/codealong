@@ -6,7 +6,7 @@
 
 import type { Dispatch, SetStateAction } from 'react';
 import type { HelperCount, ListRow, RunCount, SideCount } from './boardLists';
-import { openBotDelete, openBotDialog } from './botDialog';
+import { openBotAttach, openBotDelete, openBotDialog } from './botDialog';
 import type { RefKind } from './canvas/model';
 import type { MenuAction, MenuSpec } from './contextMenu';
 import { forkOriginKeys } from './handoff';
@@ -117,6 +117,7 @@ export function sessionCanOf(has: MainHas, lane: Lane, s: Session, pin: 'session
       const bot = board?.bots?.find((b) => b.id === id);
       if (bot) openBotDelete(bot);
     },
+    attachBot: board?.bots?.length ? { bots: board.bots, run: (botId) => openBotAttach({ botId, session: s, lane }) } : undefined,
     botSessions: (id) => {
       const bot = board?.bots?.find((b) => b.id === id);
       return bot && { past: bot.past, show: (key) => revealSessionKey(key, bot.worktree) };

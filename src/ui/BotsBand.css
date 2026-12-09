@@ -38,3 +38,10 @@ span.ca-botsband-fold { flex: none; width: 18px; height: 100%; }
 .ca-botcard-helper { display: flex; align-items: center; gap: 6px; min-width: 0; font: var(--type-meta); }
 .ca-botcard-helpername { min-width: 0; overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
 .ca-botcard-helperstands { flex: none; color: var(--ink-3); }
+
+/* Dropping a session row onto a bot's face or row to put it under that bot. */
+.ca-botsband-face.is-drop { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--focus); }
+.ca-botdrop-row { border-radius: var(--radius-md); box-shadow: inset 0 0 0 1.5px var(--focus); background: color-mix(in srgb, var(--focus) 8%, transparent); }
+
+/* Put under bot dialog (BotAttach.tsx). */
+.ca-botattach-body { display: grid; gap: var(--space-3); }

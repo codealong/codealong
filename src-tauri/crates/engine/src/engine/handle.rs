@@ -442,6 +442,14 @@ impl Handle {
         rx.recv_timeout(SHOWN_WAIT).ok()
     }
 
+    /// Puts an existing session under a bot as its helper (`SeenState::bot_helpers`). Returns the
+    /// time of the board that shows it, as `make_own` does.
+    pub fn attach_bot(&self, key: String, bot_id: String) -> Option<i64> {
+        let (tx, rx) = channel();
+        self.tx.send(Msg::AttachBot(key, bot_id, tx)).ok()?;
+        rx.recv_timeout(SHOWN_WAIT).ok()
+    }
+
     /// Notes that you sent the session `key` a message (`yours`), or that an agent or a review's
     /// next round did: a helper you're talking to is yours until then (`Helper::yours`). Any
     /// session is noted, as one is a helper only by what the board reads of it.

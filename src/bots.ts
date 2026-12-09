@@ -12,7 +12,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { botOp } from './api';
-import type { MenuAction, MenuSpec } from './contextMenu';
+import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { resetsPhrase } from './format';
 import { reorderGroup } from './groups';
 import { listedStatus, listedUnder } from './lanes';
@@ -435,4 +435,44 @@ export function botMenu(b: BotItem, report: Report, onEdit: () => void, onDelete
 /** Writes to a bot: its session gets it, or a session starts for it. */
 export function sendToBot(b: Pick<BotItem, 'id' | 'name'>, text: string): Promise<unknown> {
   return botOp({ op: 'send', id: b.id, text });
+}
+
+/** Whether `s` in `lane` is eligible to be put under a bot as its helper: local, unarchived,
+ *  not a visitor copy, not a headless run, and not a bot's own session. */
+export function canAttachToBot(lane: Pick<Lane, 'device'>, s: Pick<Session, 'archived' | 'visitor' | 'headless' | 'bot'>): boolean {
+  return !lane.device && !s.archived && !s.visitor && !s.headless && !s.bot;
+}
+
+/** The bot id `s` is currently a helper of, if any: by explicit attachment (`BotItem.attached`)
+ *  or by `Session.helper.parent` pointing to the bot's live session or stand-in key. */
+export function helperBotId(bots: readonly BotItem[] | undefined, s: Pick<Session, 'key' | 'helper'>): string | undefined {
+  if (!bots?.length) return undefined;
+  const attached = bots.find((b) => b.attached?.includes(s.key));
+  if (attached) return attached.id;
+  const parent = s.helper?.parent;
+  if (!parent) return undefined;
+  return bots.find((b) => b.session === parent || `${BOT_PREFIX}${b.id}` === parent)?.id;
+}
+
+/** Put under bot: lists bots on this Mac (this project's first, then the rest), with the bot `s`
+ *  is already under checked and disabled. Undefined when `s` isn't eligible or there are no bots. */
+export function underBotMenu(lane: Lane, s: Session, attach: { bots: readonly BotItem[]; run: (botId: string) => void } | undefined): MenuAction | MenuGroup | undefined {
+  if (!attach || !canAttachToBot(lane, s) || !attach.bots.length) return undefined;
+  const { bots, run: onPick } = attach;
+  const current = helperBotId(bots, s);
+  const inProject = bots.filter((b) => sameProject(b.project, lane.project));
+  const others = bots.filter((b) => !sameProject(b.project, lane.project));
+  const entry = (b: BotItem): MenuAction => ({
+    label: b.name,
+    checked: b.id === current,
+    enabled: b.id !== current,
+    run: () => onPick(b.id),
+  });
+  const ordered = [...inProject, ...others];
+  if (ordered.length === 1) {
+    const only = ordered[0];
+    return only.id === current ? undefined : { label: `Put under ${only.name}…`, run: () => onPick(only.id) };
+  }
+  const items: MenuSpec = inProject.length > 0 && others.length > 0 ? [...inProject.map(entry), 'separator', ...others.map(entry)] : ordered.map(entry);
+  return { label: 'Put under bot', items };
 }

@@ -551,7 +551,7 @@ pub(crate) fn format_for_question(board: &Board, text: &str, sender: &Sender) ->
 fn is_known_helper(board: &Board, origins: &crate::origins::Store, helper: &str, parent: &str) -> bool {
     let helps = board.session(helper).is_some_and(|(_, s)| s.helper.as_ref().and_then(|h| h.parent.as_deref()) == Some(parent));
     let exists = |k: &str| board.session(k).is_some();
-    helps && origins.known_helper_of(helper).is_some_and(|p| origins.follow_move(p, exists) == parent)
+    helps && (crate::bots::is_attached_to(board, helper, parent) || origins.known_helper_of(helper).is_some_and(|p| origins.follow_move(p, exists) == parent))
 }
 
 /// Whether an agent's message comes from a helper the session it goes to started
@@ -2399,6 +2399,26 @@ mod tests {
         assert!(!to_its_helper(&moved_board, &origins, &from("antigravity:antigravity:boss"), "claude:claude2:rev"));
         assert!(!to_its_helper(&moved_board, &origins, &from("codex:codex:kept"), "claude:claude2:rev"));
         assert!(!from_its_helper(&moved_board, &cfg, &origins, &from("claude:claude2:rev"), "codex:codex:kept"));
+
+        // A session your user explicitly put under a bot (`bots::Item::attached`) is trusted in
+        // both directions with that bot's current session, even with no `origins` entry.
+        let attached_board = Board {
+            lanes: vec![crate::fixtures::lane(
+                "/r",
+                vec![of("claude:claude:bot1", None), of("codex:codex:existing", Some("claude:claude:bot1"))],
+            )],
+            bots: vec![crate::bots::Item {
+                bot: crate::bots::Bot { id: "b-1".into(), ..Default::default() },
+                session: Some("claude:claude:bot1".into()),
+                attached: vec!["codex:codex:existing".into()],
+                ..Default::default()
+            }],
+            ..Board::default()
+        };
+        let empty = Store::default();
+        assert!(from_its_helper(&attached_board, &cfg, &empty, &from("codex:codex:existing"), "claude:claude:bot1"));
+        assert!(to_its_helper(&attached_board, &empty, &from("claude:claude:bot1"), "codex:codex:existing"));
+        assert!(!from_its_helper(&attached_board, &cfg, &empty, &from("codex:codex:existing"), "claude:claude:other"));
     }
 
     /// One of a harness's own ways in is sent by the harness, with whose the message is and

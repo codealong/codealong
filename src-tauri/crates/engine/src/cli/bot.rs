@@ -37,6 +37,8 @@ pub(super) enum BotCmd {
     Fresh { bot: String },
     /// Write to a bot: its session gets it once its turn ends, goes on with it out of sight if it stopped, or a new session starts for it. From another session, it goes as that session's words, not your user's.
     Send(BotSendArgs),
+    /// Put an existing session under a bot as its helper: its turns report to the bot as they finish, and it nests under the bot in Sessions. User-only (an agent can't adopt one of your sessions).
+    Attach(BotAttachArgs),
     /// Where a bot's notes are, and what they say.
     Notes { bot: String },
     /// From a bot's session: say something to your user in the bot's conversation, which is what they read of it rather than the session. A turn your user started is answered by your last words in it; any other turn (a schedule's run, a helper's report, another session's message) says nothing to them unless you say it here. Say what finished, failed or changed the plan, or ask what no helper of yours is already asking them; never relay a helper's question, which they see, or say that you're still working. Shows to them as news.
@@ -172,6 +174,23 @@ pub(super) struct BotSendArgs {
     pub(super) message_file: Option<String>,
 }
 
+#[derive(Args, Debug)]
+pub(super) struct BotAttachArgs {
+    /// The bot: `bot:<slug>`, its slug, its name or its id.
+    pub(super) bot: String,
+    /// The session to put under it: its key, ID, title, or `codealong://session/...` link.
+    pub(super) session: String,
+    /// Optional instructions telling the bot what to do with this session; `-` reads from stdin.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) note: Option<String>,
+    /// Optional instructions for the bot, from a file.
+    #[arg(long, conflicts_with = "note")]
+    pub(super) note_file: Option<String>,
+    /// Attach quietly without waking the bot now; it learns of the session on its next turn end or scheduled wake.
+    #[arg(long)]
+    pub(super) no_wake: bool,
+}
+
 /// What a message given as an argument or a file says: `-` as either reads it from stdin.
 fn message_of(message: Option<String>, file: Option<String>) -> Result<String> {
     Ok(match message.as_deref() {
@@ -269,6 +288,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
             orchestrator_guard(c, api::SESSION_SEND)?;
             Op::Send { id: a.bot, text: message_of(a.message, a.message_file)? }
         }
+        BotCmd::Attach(a) => return attach(c, a, json),
         BotCmd::Say(a) => Op::Say { text: message_of(a.message, a.message_file)?, about: a.about },
         BotCmd::Status { line } => Op::Status { line: message_of(Some(line), None)? },
         BotCmd::Ask(a) => Op::Ask { question: message_of(Some(a.question), None)?, choices: a.choices },
@@ -369,6 +389,19 @@ pub(super) fn bot_items(c: &mut Client) -> Result<Vec<bots::Item>> {
     let (file, schedules, runs) = (bots::load()?, schedules::load()?, schedules::load_runs()?);
     let cfg = c.cfg()?.clone();
     let mut items = bots::items(&file, &schedules, &runs, c.board()?, &cfg, now_ms(), &Local);
+    if c.app.is_some() {
+        let board = c.board()?;
+        for i in &mut items {
+            if let Some(live) = board.bots.iter().find(|b| b.bot.id == i.bot.id) {
+                i.attached = live.attached.clone();
+            }
+        }
+    } else {
+        let seen = crate::state::SeenState::load().unwrap_or_default();
+        for i in &mut items {
+            i.attached = seen.attached_to_bot(&i.bot.id);
+        }
+    }
     // The dashboards each keeps, as the windows have them, while there are dashboards.
     if cfg.experimental.dashboards {
         let mut kept = crate::dashboards::keepers::kept_by(&crate::dashboards::all());
@@ -382,9 +415,43 @@ pub(super) fn bot_items(c: &mut Client) -> Result<Vec<bots::Item>> {
 }
 
 fn find_item<'a>(items: &'a [bots::Item], name: &str) -> Result<&'a bots::Item> {
-    let file = bots::File { bots: items.iter().map(|i| i.bot.clone()).collect() };
-    let id = file.find(name).map(|b| b.id.clone()).ok_or_else(|| no_bot(name))?;
-    items.iter().find(|i| i.bot.id == id).ok_or_else(|| no_bot(name))
+    bots::find_item(items, name).ok_or_else(|| no_bot(name))
+}
+
+/// Puts an existing session under a bot as its helper (`attach_bot_session`). User-only: an agent
+/// running inside a session cannot adopt another session under a bot.
+fn attach(c: &mut Client, a: BotAttachArgs, json: bool) -> Result<()> {
+    if find_me(c)?.0.is_some() {
+        bail!("Only your user can put a session under a bot: in Codealong, or with `codealong bot attach` in their own terminal.");
+    }
+    if c.app.is_none() {
+        bail!("Codealong's server isn't running: bots run in it.");
+    }
+    let key = resolve_session(c, &a.session)?;
+    let note = match a.note.as_deref() {
+        Some("-") => read_text(None, Some("-".into()))?,
+        _ => read_text(a.note, a.note_file)?,
+    };
+    let wake = !a.no_wake;
+    let board = c.board()?.clone();
+    let cfg = c.cfg()?.clone();
+    let (item, _, sess) = bots::check_attach(&board, &cfg, &a.bot, &key, now_ms()).map_err(|e| anyhow!("{e}"))?;
+    let bot_id = item.bot.id.clone();
+    let bot_name = item.bot.name.clone();
+    let title = sess.title.clone();
+    c.call_server_typed::<Option<i64>>(
+        "attach_bot_session",
+        serde_json::json!({ "bot": bot_id, "session": key, "note": note, "wake": wake }),
+    )?;
+    if json {
+        return print_json(&serde_json::json!({ "bot": bot_id, "session": key, "woke": wake }));
+    }
+    if wake {
+        println!("Put “{title}” under {bot_name}, and told {bot_name} about it.");
+    } else {
+        println!("Put “{title}” under {bot_name} quietly: its turns will report to {bot_name} as they finish.");
+    }
+    Ok(())
 }
 
 /// A bot just saved, in a line.
@@ -437,6 +504,9 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     }
     for d in &item.dashboards {
         println!("Keeps: the dashboard {} in {} ({})", d.name, d.project, d.id);
+    }
+    if !item.attached.is_empty() {
+        println!("Attached helpers: {}", item.attached.join(", "));
     }
     println!("Notes: {}{}", tilde(std::path::Path::new(&item.notes)), item.notes_at.map(|at| format!(" (written {} ago)", ago(now - at))).unwrap_or_else(|| " (none yet)".into()));
     println!("Prompt: {}", b.prompt.trim());

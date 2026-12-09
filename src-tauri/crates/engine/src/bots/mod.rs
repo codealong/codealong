@@ -50,6 +50,16 @@ const WHAT: &str = "a list of bots";
 /// How many of a bot's earlier sessions it lists.
 pub const KEEP_PAST: usize = 50;
 
+/// The stand-in key a bot with no live session is listed under (`bots.ts` `standIn`).
+pub fn stand_in_key(id: &str) -> String {
+    format!("{PREFIX}{id}")
+}
+
+/// The bot id a stand-in key names, when it starts with `bot:`.
+pub fn id_of_stand_in(key: &str) -> Option<&str> {
+    key.strip_prefix(PREFIX)
+}
+
 /// The bots, as written.
 pub fn path() -> PathBuf {
     support_dir().join("bots.json")
@@ -718,6 +728,12 @@ pub struct Item {
     /// conversation (publish.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<voice::OpenAsk>,
+    /// Sessions your user explicitly put under this bot (`SeenState::bot_helpers`), by key: the
+    /// engine's (publish.rs), so `send.rs` treats them as known helpers and the windows know which
+    /// bot a session is attached to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub attached: Vec<String>,
 }
 
 /// The bots as the windows show them.
@@ -767,6 +783,7 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
                 said: crate::util::mtime_ms(&voice::path_in(&support_dir(), &bot.id)),
                 // The engine's (publish.rs).
                 ask: None,
+                attached: Vec::new(),
                 bot: bot.clone(),
             }
         })
@@ -804,12 +821,17 @@ pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut 
         let wrote = [i.status.as_ref().map(|s| s.session.as_str()), i.session.as_deref(), i.kept.as_deref()];
         !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies) || wrote.into_iter().flatten().filter_map(crate::boundary::account_of_key).any(|a| !crate::boundary::may_read(cfg, Some(r), a))
     };
-    for i in items.iter_mut().filter(|i| kept_out(i)) {
-        if let Some(q) = i.queued.as_mut() {
-            q.messages.clear();
+    for i in items.iter_mut() {
+        if kept_out(i) {
+            if let Some(q) = i.queued.as_mut() {
+                q.messages.clear();
+            }
+            i.status = None;
+            i.ask = None;
+            i.attached.clear();
+        } else {
+            i.attached.retain(|k| crate::boundary::account_of_key(k).is_none_or(|a| crate::boundary::may_read(cfg, Some(r), a)));
         }
-        i.status = None;
-        i.ask = None;
     }
 }
 
@@ -870,10 +892,131 @@ pub fn passes_on<'a>(bots: &'a File, runs: &Runs, key: &str, there: impl FnOnce(
     Ok((now.as_deref() != Some(key) || !there()?).then_some(bot))
 }
 
-/// The bot `key` is or was a session of, as the board has the bots: one of its earlier sessions,
-/// or the one its runs have it keeping going, there or not (`Item::kept`).
+/// The bot `key` is or was a session of, as the board has the bots: its stand-in key (`bot:<id>`)
+/// when it has no live session, one of its earlier sessions, or the one its runs have it keeping
+/// going, there or not (`Item::kept`).
 pub fn had<'a>(board: &'a Board, key: &str) -> Option<&'a Item> {
+    if let Some(id) = id_of_stand_in(key) {
+        return board.bots.iter().find(|b| b.bot.id == id);
+    }
     board.bots.iter().find(|b| b.kept.as_deref() == Some(key) || b.past.iter().any(|p| p.key == key))
+}
+
+/// Whether `helper` was explicitly put under the bot whose current session is `parent`.
+pub fn is_attached_to(board: &Board, helper: &str, parent: &str) -> bool {
+    board.bots.iter().any(|b| b.session.as_deref() == Some(parent) && b.attached.iter().any(|k| k == helper))
+}
+
+/// The bot item `name` names: its id, `bot:` and its slug, its slug, or its name, whatever its case.
+pub fn find_item<'a>(items: &'a [Item], name: &str) -> Option<&'a Item> {
+    let name = strip_scheme(name.trim(), "codealong://bot/");
+    if name.is_empty() {
+        return None;
+    }
+    let slug = name.strip_prefix(PREFIX).unwrap_or(name);
+    items
+        .iter()
+        .find(|i| i.bot.id == name)
+        .or_else(|| items.iter().find(|i| i.bot.slug.eq_ignore_ascii_case(slug)))
+        .or_else(|| items.iter().find(|i| i.bot.name.trim().eq_ignore_ascii_case(name)))
+}
+
+/// Whether `session` on `board` can be put under `bot` as its helper: validates bot and session
+/// existence, local/unarchived/non-bot/non-headless eligibility, boundary groups, and that it isn't
+/// already under this bot.
+pub fn check_attach<'a>(
+    board: &'a Board,
+    cfg: &Config,
+    bot: &str,
+    session: &str,
+    now: i64,
+) -> std::result::Result<(&'a Item, &'a crate::model::Lane, &'a crate::model::Session), String> {
+    let Some(item) = find_item(&board.bots, bot) else {
+        return Err(format!("There's no bot named {bot}. `codealong bot list` lists them."));
+    };
+    let Some((lane, sess)) = board.session(session) else {
+        return Err(format!("Codealong doesn't know the session {session}."));
+    };
+    if lane.device.is_some() {
+        return Err("Only sessions on this Mac can go under a bot.".into());
+    }
+    if sess.archived {
+        return Err(format!("Unarchive “{}” before putting it under a bot.", sess.title));
+    }
+    if sess.visitor.is_some() {
+        return Err("Open the session in its own worktree to put it under a bot.".into());
+    }
+    if sess.headless {
+        return Err("A headless run can't go under a bot.".into());
+    }
+    if sess.bot.is_some() || had(board, &sess.key).is_some() {
+        return Err("A bot's own session can't go under a bot.".into());
+    }
+    let stand_in = stand_in_key(&item.bot.id);
+    let under_now = item.attached.iter().any(|k| k == &sess.key)
+        || sess.helper.as_ref().and_then(|h| h.parent.as_deref()).is_some_and(|p| p == stand_in || item.session.as_deref() == Some(p));
+    if under_now {
+        return Err(format!("“{}” is already under {}.", sess.title, item.bot.name));
+    }
+    if !crate::helpers::bot_may_read(Some(cfg), board, item, &sess.account, |a| crate::helpers::qualifies(Some(cfg), a, now)) {
+        return Err(format!("“{}” runs on {}, whose boundary group keeps it from {}.", sess.title, sess.account, item.bot.name));
+    }
+    Ok((item, lane, sess))
+}
+
+/// The handoff message sent to a bot when your user puts an existing session under it as a helper.
+pub fn attach_message(lane: &crate::model::Lane, sess: &crate::model::Session, note: Option<&str>, may_send: bool) -> String {
+    let mut details = vec![sess.key.clone()];
+    if !lane.starts_chats && !lane.callsign.trim().is_empty() {
+        details.push(format!("in {}", lane.callsign.trim()));
+    }
+    if let Some(branch) = sess.branch.as_deref().or(lane.branch.as_deref()).filter(|b| !b.trim().is_empty()) {
+        details.push(format!("branch {}", branch.trim()));
+    }
+    if let Some(pr) = lane.pr.as_ref() {
+        details.push(format!("PR #{}", pr.number));
+    }
+    let mut out = format!(
+        "Your user put the session “{}” ({}) under you as a helper: its turns report to you as they finish.",
+        sess.title,
+        details.join(", "),
+    );
+    if let Some(note) = note.map(str::trim).filter(|n| !n.is_empty()) {
+        out.push_str(&format!("\n\nWhat they asked of you:\n{note}"));
+    }
+    out.push_str(&format!(
+        "\n\nRead what it has done so far (`codealong session show {}` or `codealong session wait {}`) before acting.",
+        sess.key, sess.key
+    ));
+    if !may_send {
+        out.push_str("\n\n(You may not message sessions directly; watch it and let your user know with `codealong bot say` when something needs them.)");
+    }
+    out
+}
+
+/// Posts the cold-handoff message to bot `bot_id` so it wakes up (or takes it after its current
+/// turn) aware of the attached helper.
+pub fn post_attached(
+    support: &std::path::Path,
+    bot_id: &str,
+    lane: &crate::model::Lane,
+    sess: &crate::model::Session,
+    note: Option<&str>,
+    may_send: bool,
+    now: i64,
+) -> Result<Fired> {
+    let asked = Fired {
+        id: schedules::fired_id(),
+        schedule: bot_id.to_string(),
+        at: now,
+        title: format!("Helper attached: {}", sess.title),
+        text: attach_message(lane, sess, note, may_send),
+        by_hand: true,
+        codealong: true,
+        ..Fired::default()
+    };
+    post_in(support, asked.clone())?;
+    Ok(asked)
 }
 
 /// The bot whose session `key` is now (`Item::session`): not one whose earlier session it is, nor

@@ -276,6 +276,7 @@ impl Engine {
         board.bots = crate::bots::items(&self.bots, &self.schedules, &self.schedule_runs, &board, &self.cfg, now, &crate::schedules::rule::Local);
         board.bots.iter_mut().for_each(|i| i.face = self.emblems.of_bot(&i.bot));
         board.bots.iter_mut().for_each(|i| i.ask = self.bot_asks.get(&i.bot.id).cloned());
+        board.bots.iter_mut().for_each(|i| i.attached = self.seen.attached_to_bot(&i.bot.id));
         // The dashboards each keeps, a click from its settings, while there are dashboards.
         if self.cfg.experimental.dashboards {
             let mut kept = crate::dashboards::kept_by_bots(now);

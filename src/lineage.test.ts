@@ -188,6 +188,17 @@ describe('cameLines', () => {
     expect(startingState(start)).toBe('Starting');
     expect(sortStarting([start, untitled, stuck]).map((x) => x.at)).toEqual([stuck.at, start.at, untitled.at]);
   });
+
+  it('resolves a helper attached under a bot with no live session to the bot’s stand-in', () => {
+    const lane = fx.lane({ id: '/r/app' });
+    const attached = { lane, session: fx.session({ key: 'claude:c:s', title: 'Fix CI', helper: { parent: 'bot:b-sec', report: true } }) };
+    const homes = new Map([[attached.session.key, attached]]);
+    const botItem = { id: 'b-sec', slug: 'sec', name: 'Security', prompt: 'Watch.', folder: '/r/app', worktree: '/r/app', account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md' };
+    const lin = lineageOf(attached.session, homes, { sides: {}, starting: {}, bots: [botItem], lanes: [lane] });
+    expect(lin.from?.how).toBe('helper');
+    expect(lin.from?.session.key).toBe('bot:b-sec');
+    expect(lin.from?.session.title).toBe('Security');
+  });
 });
 
 describe('movedTargets', () => {

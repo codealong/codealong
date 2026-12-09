@@ -5701,13 +5701,12 @@ A helper whose session isn't listed (filtered out, or a review of a PR that wait
 which has no session of yours) is listed on its own only while it waits on you, not snoozed, with a *Helper* or
 *Review of #N* chip; a search finds every one.
 
-A helper you send a message to from Codealong (on this Mac or your phone), or ask something on the
-side, is yours while you talk to it: it's listed as any session of yours is (under its session, when that's listed), its ended
-turns are Your turn, and it's on the bar and in the queues, still a helper of its session or a
-review of its PR. Started with `--report`, it isn't told of to that session meanwhile: neither a
-turn it ends nor what it waits on you for. An agent's message to it, sent with `codealong session
-send`, or a review's next round makes it its agent's again, and its reports start again with what
-comes after.
+Replying to a helper of another session or bot steers it in place without taking it over: it stays
+under its owner, its ended turns remain quiet and continue reporting back to its parent or bot
+(including after a follow-up you send to a finished helper), and messages from its parent aren't
+held. Use *Make it my own* when you explicitly want to take ownership of a helper. An automatic
+PR review with no agent parent, by contrast, becomes yours while you talk to it (its ended turns
+are Your turn and Codealong won't auto-close it while idle) until its next review round.
 
 A helper that needs you (a call to allow, a question, an error) waits on you as any session does,
 so its agent isn't left waiting on it unseen: its worktree goes to Needs you, it's on the bar and
@@ -5790,8 +5789,7 @@ half an hour, and after that, for up to a day, only one that opens with the prom
 with and whose process began as the start did (or, its process gone, that began then itself, as
 one found only once the app is opened again): a terminal UI can stop on a screen of its own
 before it makes its session (Codex's question about its background server) until you answer it. A session whose process
-began before a start was asked for is never that start's. A helper you made your own is held as any
-agent is, and a parent's message to a helper you're talking to yourself is held again; a start another Mac asks for makes no helper. The automatic review of a PR a session
+began before a start was asked for is never that start's. A helper you made your own is held as any agent is; a start another Mac asks for makes no helper. An existing session you explicitly put under a bot (*Put under bot*, `codealong bot attach`) is trusted in both directions with that bot's current session, just like a helper the bot started itself. The automatic review of a PR a session
 opened isn't held either, while `[reviews.own] send` hands reviews back (see *Reviews of your own
 pull requests*): it's listed under that session, which is sent its review anyway, and what it says
 there is about that review, often an answer to what the session asked it. Only a session a round of
@@ -6512,7 +6510,7 @@ where its sessions start, on what account, and what it may do; Codealong keeps o
 going at a time, gives it a folder for notes it keeps between its sessions, and takes to it what's
 sent to it: by the schedules that wake it, by you, by other sessions and by the helpers it starts.
 `codealong bot add <name> --prompt …` makes one in the worktree you're in (`--worktree`, `--chat`),
-`bot edit` changes it, and `bot list|show|notes|pause|resume|fresh|send|remove` do the rest.
+`bot edit` changes it, and `bot list|show|notes|pause|resume|fresh|send|attach|remove` do the rest.
 
 The bot is what lasts; its session doesn't. The first message to it starts one, the rest go to it
 (while it's at work, or waits on you for something its harness holds, once its turn ends or that's
@@ -6543,7 +6541,14 @@ me`) has it wake the bot, so it reaches whichever session the bot keeps going th
 `session send bot:<slug>` (or `bot send`) writes to it from anywhere, and what's sent to one of its
 earlier sessions, or to its last once that's marked done, goes to the bot instead. A helper a session of the bot's started (`codealong start
 --helper --report`) works for the bot: once another session takes over, it's listed under that one
-and reports to it, and while the bot has none, its report goes to the bot, which starts one. Pausing
+and reports to it, and while the bot has none, its report goes to the bot, which starts one. You can
+also put an existing local session under a bot as its helper — from the session's menu (*Put under
+bot*), by dragging its row onto the bot's face or row in Sessions, or from your own terminal with
+`codealong bot attach <bot> <session> [--note "…"] [--no-wake]` (user-only; agents can't adopt
+your sessions). The session keeps its original lineage, follows the bot across session rotations
+and even before the bot starts its first session, respects boundary groups, and by default wakes
+the bot with a handoff message (plus your optional note); *Make it my own* (or deleting the bot)
+releases it back to your own sessions. Pausing
 a bot (`bot pause`) has the schedules that wake it skipped; you and other sessions can still write to
 it. Removing one (`bot remove`) is turned down while a schedule wakes it, naming the schedule to
 remove or point elsewhere first, unless you say to remove those with it (`--with-schedules`); once

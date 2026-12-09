@@ -1524,7 +1524,13 @@ said?: number,
  * Its question to you still open (voice.rs `open_ask`): the engine's, as it last read its
  * conversation (publish.rs).
  */
-ask?: BotAsk, id: string, 
+ask?: BotAsk, 
+/**
+ * Sessions your user explicitly put under this bot (`SeenState::bot_helpers`), by key: the
+ * engine's (publish.rs), so `send.rs` treats them as known helpers and the windows know which
+ * bot a session is attached to.
+ */
+attached?: Array<string>, id: string, 
 /**
  * What it's named by in a command or a message: `security`, written `bot:security`.
  */

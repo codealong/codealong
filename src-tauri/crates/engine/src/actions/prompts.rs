@@ -707,9 +707,10 @@ pub(crate) fn sent_after_with(
     Ok(Value::String(format!("Denied it, then sent what you wrote. {msg}")))
 }
 
-/// Notes who sent the session `key` a message, or asked about it on the side, for a helper's
-/// turns to be yours while you're talking to it (`Helper::yours`): what you sent from a window or
-/// your phone makes it yours, and an agent's message gives it back to its agent. Another
+/// Notes who sent the session `key` a message, or asked about it on the side, so an automatic PR
+/// review's turns are yours while you're talking to it (`Helper::yours`): what you sent from a
+/// window or your phone marks it, and an agent's message or next review round clears it. Helpers
+/// of a session or bot keep their owner when you reply (engine.rs `Msg::Talking`). Another
 /// device's claims nothing of yours, as an agent there may have sent it, and changes nothing.
 pub(super) fn note_talking(engine: &Handle, c: &Call, key: &str) {
     if let Some(yours) = talks(c.from) {

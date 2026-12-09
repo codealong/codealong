@@ -35,11 +35,13 @@ interface BotsBandProps {
   /** The row selected in the list, which a face's ring shows. */
   selectedKey: string | null;
   now: number;
+  /** The bot a dragged session is currently hovering over to attach to. */
+  dropBotId?: string | null;
   onSelect: (row: SessionItem) => void;
   onContextMenu: (row: SessionItem) => void;
 }
 
-export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty, selectedKey, now, onSelect, onContextMenu }: BotsBandProps) {
+export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty, selectedKey, now, dropBotId, onSelect, onContextMenu }: BotsBandProps) {
   const active = shown === 'active';
   return (
     <div className={cx('ca-bay', 'ca-bay--section', 'ca-botsband', (folded || empty) && 'is-folded')} role="heading" aria-level={3}>
@@ -52,7 +54,7 @@ export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty,
       )}
       <div className="ca-botsband-faces" role="toolbar" aria-label="Bots">
         {bots.map((r) => (
-          <BotFaceButton key={r.key} row={r} helpers={under(r.session.key) ?? []} selected={r.key === selectedKey} now={now} onSelect={onSelect} onContextMenu={onContextMenu} />
+          <BotFaceButton key={r.key} row={r} helpers={under(r.session.key) ?? []} selected={r.key === selectedKey} drop={!!dropBotId && r.session.bot?.id === dropBotId} now={now} onSelect={onSelect} onContextMenu={onContextMenu} />
         ))}
         <button type="button" className="ca-botsband-new" aria-label="New bot" title="New bot: an agent Codealong keeps going for you under a name of its own, one session at a time" onClick={() => openBotDialog('new')}>
           <Icon name="plus" size={16} />
@@ -82,12 +84,13 @@ interface FaceProps {
   row: SessionItem;
   helpers: readonly SessionItem[];
   selected: boolean;
+  drop: boolean;
   now: number;
   onSelect: (row: SessionItem) => void;
   onContextMenu: (row: SessionItem) => void;
 }
 
-function BotFaceButton({ row, helpers, selected, now, onSelect, onContextMenu }: FaceProps) {
+function BotFaceButton({ row, helpers, selected, drop, now, onSelect, onContextMenu }: FaceProps) {
   const card = useHoverCard();
   const s = row.session;
   const badge = botBadge(s, helpers.map((h) => h.session));
@@ -97,7 +100,8 @@ function BotFaceButton({ row, helpers, selected, now, onSelect, onContextMenu }:
       <button
         ref={(el) => void (card.anchor.current = el)}
         type="button"
-        className={cx('ca-botsband-face', (badge === 'needs' || badge === 'unread') && `is-${badge}`, selected && 'is-selected')}
+        data-bot-drop={s.bot?.id}
+        className={cx('ca-botsband-face', (badge === 'needs' || badge === 'unread') && `is-${badge}`, selected && 'is-selected', drop && 'is-drop')}
         aria-label={`${name}, ${BADGE_WORD[badge]}`}
         aria-pressed={selected}
         onClick={() => {

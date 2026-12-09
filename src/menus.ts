@@ -24,7 +24,8 @@ import { AUTO_SNOOZE_CHORD, autoSnooze, snoozeMenu, type AutoSnooze } from './sn
 import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
 import { accountOf, startAccountsNow } from './startAccounts';
-import type { AccountInfo, Label, Lane, PrItem, SchedulePastSession, Session, StartAccount, StartPlace, Started } from './types';
+import { underBotMenu } from './bots';
+import type { AccountInfo, BotItem, Label, Lane, PrItem, SchedulePastSession, Session, StartAccount, StartPlace, Started } from './types';
 import { botViewOf, showBotConversation, showBotSession } from './botConversation';
 export { chordKeys, chordSigns } from './platform';
 import type { MergeForm } from './merge';
@@ -70,6 +71,8 @@ export interface SessionCan {
   editBot?: (id: string) => void;
   /** Asks whether to delete it (botDialog.ts `openBotDelete`). */
   deleteBot?: (id: string) => void;
+  /** Puts an existing session under a bot as its helper (botDialog.ts `openBotAttach`). */
+  attachBot?: { bots: readonly BotItem[]; run: (botId: string) => void };
   /** The earlier sessions of the bot whose session it is that the window can show, and what shows
    *  one, where the window shows a bot's conversation in its session's panel (the main window):
    *  its menu has Show the session there, and Earlier sessions. */
@@ -162,7 +165,7 @@ export interface SessionCan {
  *  conversation there links, is its part and `waitingNamed`. */
 export const SESSION_CAN = {
   /** The main window's lists and panels (mainCan.ts). */
-  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'selectFinished', 'labels', 'editBot', 'deleteBot', 'botSessions'],
+  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'selectFinished', 'labels', 'editBot', 'deleteBot', 'attachBot', 'botSessions'],
   /** A row of the quick panel (ui/Quick.tsx). */
   quick: ['doneHelpers', 'report', 'open', 'terminal', 'reveal', 'reply', 'rename', 'labels', 'worktrees', 'editors', 'desktop'],
   /** A pill on the floating bar (ui/Bar.tsx). */
@@ -395,6 +398,8 @@ export interface SessionActions {
   /** A helper (Session.helper) made a session of your own, for good: listed and waiting on you
    *  as any of yours. */
   own?: MenuAction;
+  /** Puts an existing local session under a bot as its helper (`underBotMenu`). */
+  underBot?: MenuAction | MenuGroup;
   /** Its labels: each one checked while it wears it (`labelsMenu`). */
   labels?: MenuGroup;
   /** Puts labels on it and takes others off, by name (ahead.ts `labelAhead`), from the labels
@@ -718,6 +723,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     relabel: s.visitor || !can.labels ? undefined : { labels: can.labels, run: (add, remove) => void labelAhead([s.key], add, remove).catch((e: unknown) => report.error(errorText(e))) },
     // Kept on the Mac it runs on too, for good: its agent can still read it and send to it.
     own: s.helper && !s.archived ? { label: 'Make it my own', run: () => void said(`Making ${s.title} your own…`, ownSessions([s.key]).then(() => `“${s.title}” is a session of your own now.`)) } : undefined,
+    underBot: underBotMenu(lane, s, can.attachBot),
     // Closed, it's done with for now, as one marked seen is: a window working through what
     // waits on you goes on.
     close: closable(s)
@@ -892,7 +898,7 @@ const SESSION_MENU = [
   ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
-  ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'close', 'done', 'mergeDone', 'archive', 'selectFinished'],
+  ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'underBot', 'close', 'done', 'mergeDone', 'archive', 'selectFinished'],
   ['copyId', 'copyResume'],
 ] as const;
 

@@ -180,6 +180,9 @@ pub enum Msg {
     /// Helpers made sessions of your own. The reply is the time of the board that shows it,
     /// published at once.
     Own(Vec<String>, Sender<i64>),
+    /// An existing session put under a bot as its helper (`SeenState::bot_helpers`). The reply is
+    /// the time of the board that shows it, published at once.
+    AttachBot(String, String, Sender<i64>),
     /// A helper you sent a message to, or one an agent sent a message to (`SeenState::talking`).
     Talking(String, bool),
     /// The setup wizard was finished or skipped (setup.rs).
@@ -1379,11 +1382,15 @@ impl Engine {
                     }
                     let _ = reply.send(self.published_at());
                 }
+                Ok(Msg::AttachBot(key, bot_id, reply)) => self.attach_bot(key, bot_id, reply),
                 Ok(Msg::Talking(key, yours)) => {
-                    // Only a helper's is kept: what anyone says to one of your own sessions
-                    // changes nothing, and an agent's message ends it for any.
-                    let helper = self.published.read().is_ok_and(|p| p.board.session(&key).is_some_and(|(_, s)| s.helper.is_some()));
-                    if (helper || !yours) && self.seen.set_talking(&key, yours) {
+                    // Only an automatic PR review's is kept: a helper of a session or bot stays its
+                    // owner's when you reply to it (ownership is explicit via Make it my own),
+                    // whereas a PR review has no parent session to relay your reply and would
+                    // otherwise be closed by reviewdone. An agent's message or next review round
+                    // clears it for any.
+                    let review = self.published.read().is_ok_and(|p| p.board.session(&key).is_some_and(|(_, s)| s.helper.as_ref().is_some_and(|h| h.pr.is_some() && !h.report)));
+                    if (review || !yours) && self.seen.set_talking(&key, yours) {
                         self.save_state();
                         self.publish_for("talking");
                     }
@@ -1636,12 +1643,27 @@ impl Engine {
         perf::took(|| "engine tick".into(), t.elapsed());
     }
 
+    /// Puts an existing session under a bot as its helper (`SeenState::bot_helpers`).
+    fn attach_bot(&mut self, key: String, bot_id: String, reply: Sender<i64>) {
+        if self.seen.attach_bot(&key, &bot_id) {
+            self.save_state();
+            self.publish_for("attached to bot");
+        }
+        let _ = reply.send(self.published_at());
+    }
+
     /// schedules.json, schedule-runs.json and bots.json as they are now. One that doesn't read
     /// leaves what was read before, and says why.
     fn load_schedules(&mut self) {
         let file = crate::schedules::load().map(|f| self.schedules = f);
         let runs = crate::schedules::load_runs().map(|r| self.schedule_runs = r);
         let bots = crate::bots::load().map(|b| self.bots = b);
+        if bots.is_ok() {
+            let live: HashSet<&str> = self.bots.bots.iter().map(|b| b.id.as_str()).collect();
+            if self.seen.prune_bot_helpers(&live) {
+                self.save_state();
+            }
+        }
         self.load_bot_asks();
         self.schedules_problem = file.and(runs).and(bots).err().map(crate::util::words);
     }

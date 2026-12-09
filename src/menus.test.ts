@@ -357,6 +357,15 @@ describe('sessionMenu', () => {
     expect(has(session({ helper: { pr: 'acme/api#7' } }), 'Make it my own')).toBe(true);
     expect(has(session(), 'Make it my own')).toBe(false);
     expect(has(session({ helper: { parent: 'claude:c:boss' }, archived: true }), 'Make it my own')).toBe(false);
+    // An eligible local session can be put under a bot, right after Make it my own.
+    const secBot = { id: 'b-sec', slug: 'sec', name: 'Security', prompt: 'Watch.', folder: '', account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 0, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md' };
+    const attachRun = vi.fn();
+    const attachBot = { bots: [secBot], run: attachRun };
+    expect(has(session(), 'Put under Security…', { attachBot })).toBe(true);
+    sessionActions(lane(), session(), { ...base, attachBot }).underBot && 'run' in sessionActions(lane(), session(), { ...base, attachBot }).underBot! && (sessionActions(lane(), session(), { ...base, attachBot }).underBot as MenuAction).run();
+    expect(attachRun).toHaveBeenCalledWith('b-sec');
+    expect(has(session({ archived: true }), 'Put under Security…', { attachBot })).toBe(false);
+    expect(has(session({ bot: { id: 'b-sec', slug: 'sec', name: 'Security', n: 1, current: true, paused: false } }), 'Put under Security…', { attachBot })).toBe(false);
     // Renaming, where the window asks for a name and the harness keeps one.
     expect(has(session(), 'Rename…')).toBe(false);
     expect(has(session(), 'Rename…', { rename: noop })).toBe(true);
@@ -739,6 +748,7 @@ describe('what each window can do to a session', () => {
     selectFinished: ['main'],
     editBot: ['main'],
     deleteBot: ['main'],
+    attachBot: ['main'],
     botSessions: ['main'],
   };
 
@@ -765,6 +775,7 @@ describe('what each window can do to a session', () => {
     rename: noop,
     editBot: noop,
     deleteBot: noop,
+    attachBot: { bots: [], run: noop },
     botSessions: () => ({ past: [], show: noop }),
     worktrees: lanes,
     pin: { label: 'Pin session', run: noop },

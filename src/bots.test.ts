@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botActive, botBadge, botFaces, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, unlistedUnderBots, wakeWords } from './bots';
+import { botActive, botBadge, botFaces, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem, Session } from './types';
@@ -273,5 +273,47 @@ describe('a bot’s box', () => {
     expect(botPlaces({ account: '', place: null }, accounts).map((p) => p.id)).toEqual(['', 'background', 'codealong', 'terminal', 'codex-app']);
     // One it has that its account doesn't offer stays, by the name an account gives it.
     expect(botPlaces({ account: 'claude', place: 'codex-app' }, accounts).slice(-1)).toEqual([{ id: 'codex-app', label: 'Codex app' }]);
+  });
+});
+
+describe('putting an existing session under a bot', () => {
+  it('filters eligible sessions and identifies which bot a helper is already under', () => {
+    const local = lane({ id: '/r', project: 'Northwind' });
+    const remote = lane({ id: '@mini:/r', device: { short: 'mini', name: 'Mini', color: 'teal', online: true, lastSeen: null } });
+    expect(canAttachToBot(local, session())).toBe(true);
+    expect(canAttachToBot(remote, session())).toBe(false);
+    expect(canAttachToBot(local, session({ archived: true }))).toBe(false);
+    expect(canAttachToBot(local, session({ visitor: 'Other' }))).toBe(false);
+    expect(canAttachToBot(local, session({ headless: true }))).toBe(false);
+    expect(canAttachToBot(local, session({ bot: { id: 'b-1', slug: 'sec', name: 'Sec', n: 1, current: true, paused: false } }))).toBe(false);
+
+    const bots = [bot('b-1', { session: 'claude:c:bot1', attached: ['claude:c:att'] }), bot('b-2')];
+    expect(helperBotId(bots, session({ key: 'claude:c:att' }))).toBe('b-1');
+    expect(helperBotId(bots, session({ key: 'claude:c:h', helper: { parent: 'claude:c:bot1' } }))).toBe('b-1');
+    expect(helperBotId(bots, session({ key: 'claude:c:h2', helper: { parent: 'bot:b-2' } }))).toBe('b-2');
+    expect(helperBotId(bots, session({ key: 'claude:c:plain' }))).toBeUndefined();
+  });
+
+  it('builds a single action for one bot and a project-first submenu for several, marking the current bot', () => {
+    const l = lane({ id: '/r', project: 'Northwind' });
+    const picked: string[] = [];
+    const one = bot('b-sec', { name: 'Security', project: 'Northwind' });
+    const single = underBotMenu(l, session({ key: 'claude:c:1' }), { bots: [one], run: (id) => picked.push(id) });
+    expect(single && 'run' in single && single.label).toBe('Put under Security…');
+    if (single && 'run' in single) single.run();
+    expect(picked).toEqual(['b-sec']);
+    // Already under the only bot: nothing else to offer.
+    expect(underBotMenu(l, session({ key: 'claude:c:1', helper: { parent: 'bot:b-sec' } }), { bots: [one], run: () => {} })).toBeUndefined();
+
+    // Several bots: this project's first, separator, then other projects; current bot checked & disabled.
+    const other = bot('b-rel', { name: 'Release', project: 'Atlas' });
+    const group = underBotMenu(l, session({ key: 'claude:c:1', helper: { parent: 'bot:b-sec' } }), { bots: [other, one], run: (id) => picked.push(id) });
+    expect(group && 'items' in group && group.label).toBe('Put under bot');
+    const items = group && 'items' in group ? group.items : [];
+    expect(items.map((i) => (i === 'separator' ? '-' : `${i.label}:${'checked' in i && i.checked ? 'on' : 'off'}:${'enabled' in i && i.enabled === false ? 'dis' : 'en'}`))).toEqual([
+      'Security:on:dis',
+      '-',
+      'Release:off:en',
+    ]);
   });
 });

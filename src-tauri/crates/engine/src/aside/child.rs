@@ -367,7 +367,7 @@ pub fn link(
         let Some(parent) = matched.get(&s.key) else { continue };
         s.origin = Some(SessionOrigin { key: parent.clone(), how: OriginHow::Started });
         if !seen.is_own(&s.key) {
-            s.helper = Some(Helper { parent: Some(parent.clone()), pr: None, report: false, yours: seen.is_talking(&s.key) });
+            s.helper = Some(Helper { parent: Some(parent.clone()), pr: None, report: false, yours: false });
         }
     }
 }
