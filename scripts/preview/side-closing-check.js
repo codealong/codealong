@@ -83,7 +83,7 @@
       sideLines()[0].click();
       await until(function () { return strip() && turns().length === 1; }, 5000, 'it shown to read');
       check('a click on it shows it to read, closed and still answering', /Closed, and still answering/.test(strip().textContent) && turns()[0].indexOf('Because sends') > 0 && !/Closed before/.test(strip().textContent), strip().textContent.slice(0, 200));
-      check('while it shows, the box asks on the side', aside() && box().getAttribute('aria-placeholder') === 'Ask on the side');
+      check('while it shows, the box asks on the side', aside() && /^Ask on the side/.test(box().getAttribute('aria-placeholder') || ''), box().getAttribute('aria-placeholder'));
       closed('Because sends must keep their **order**.', true);
       await until(function () { return turns()[0].indexOf('must keep their order') > 0; }, 5000, 'more of its answer');
       check('its answer grows as it comes', !!q('.ca-sidestrip-a strong', strip()), turns()[0]);

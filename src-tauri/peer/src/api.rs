@@ -222,6 +222,15 @@ pub const SIDE_PAST: &str = "side-past";
 /// Forgets one of a session's kept side conversations (`key`, `id`), stopping it if it was closed
 /// and is still answering.
 pub const SIDE_FORGET: &str = "side-forget";
+/// Stops a session's running side conversation turn (`key`, optional `from` for a closed one
+/// still answering), draining and returning any queued question texts (`Vec<String>`).
+pub const SIDE_STOP: &str = "side-stop";
+/// Removes a queued question from a session's side conversation (`key`, `id`), returning its
+/// question text (`String`) so the caller can edit or discard it.
+pub const SIDE_UNQUEUE: &str = "side-unqueue";
+/// Sends a queued question immediately in a session's running side conversation (`key`, `id`),
+/// steering or interrupting the active turn and returning the updated `Side`.
+pub const SIDE_STEER: &str = "side-steer";
 /// Signs one of the device's accounts in (`params::AccountSignIn`) for you at another device: its
 /// harness's own sign-in runs there, out of sight, and the answer (`SignInRun`) carries the page it
 /// prints for a browser anywhere, where you sign in with the provider. The sign-in is made and kept
@@ -771,6 +780,10 @@ pub mod params {
         /// conversation's box). A device of a build before 2026-11-10 leaves it unseen.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub seen: bool,
+        /// Sends the question immediately while the copy is answering, steering into or
+        /// interrupting the active turn instead of queueing behind it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pub now: bool,
     }
 
     /// `account-sign-in`: the account, by the name the device asked has it by.
@@ -798,6 +811,27 @@ pub mod params {
         pub key: String,
         pub id: String,
     }
+
+    /// `side-stop`: stops the session's running side conversation turn (the open one, or `from`
+    /// when viewing a closed one still answering), returning any drained queued question texts.
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    pub struct SideStop {
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub from: Option<String>,
+    }
+
+    /// `side-unqueue`, `side-steer`: acts on one queued turn (`SideTurn::id`) of a session's
+    /// side conversation.
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    pub struct SideTurnAct {
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub key: String,
+        pub id: String,
+    }
 }
 
 /// Who may make a request of a device, as the device asked decides it (the engine's peers.rs).
@@ -815,7 +849,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 62] = [
+pub const REQUESTS: [(&str, Reach); 65] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_PENDING, Reach::Read),
@@ -869,10 +903,13 @@ pub const REQUESTS: [(&str, Reach); 62] = [
     (SESSION_EFFORT, Reach::Control),
     (SESSION_MODE, Reach::Control),
     (SESSION_DONE, Reach::Control),
-    // A side conversation's copy acts as its session may; closing or forgetting one ends a copy.
+    // A side conversation's copy acts as its session may; closing, stopping or forgetting one acts on its copy.
     (SIDE_ASK, Reach::Control),
     (SIDE_CLOSE, Reach::Control),
     (SIDE_FORGET, Reach::Control),
+    (SIDE_STOP, Reach::Control),
+    (SIDE_UNQUEUE, Reach::Control),
+    (SIDE_STEER, Reach::Control),
     (PR_REVIEW, Reach::Control),
     (PR_MERGE, Reach::Control),
     (IMAGE_KEEP, Reach::Control),
@@ -1448,92 +1485,7 @@ pub enum Way {
 
 // ---- side conversations (`side-ask`, `side-get`, `side-past`, `Msg::Side`) ----
 
-/// One question in a side conversation, and its answer.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct SideTurn {
-    pub question: String,
-    /// The answer so far.
-    #[serde(default)]
-    pub answer: String,
-    /// What the copy did to answer: its tool calls, a line each, in order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools: Vec<String>,
-    /// The tool it's running now, as a line.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool: Option<String>,
-    #[serde(default)]
-    pub done: bool,
-    /// Why it ended without an answer, or with half of one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    /// When it was asked.
-    #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub at: i64,
-}
-
-/// A session's side conversation, as the windows show it (the engine's side.rs). With no turns
-/// there is none: the session's open one has gone.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
-#[serde(rename_all = "camelCase", default)]
-pub struct Side {
-    /// Which of the session's side conversations: its record's id (`SideKept`).
-    pub id: String,
-    /// The session it's about.
-    pub key: String,
-    pub turns: Vec<SideTurn>,
-    /// The copy is answering.
-    pub running: bool,
-    /// The copy is gone (it sat idle, or stopped): what was said can still be read, and the
-    /// next question goes to a new copy, told what was said.
-    pub ended: bool,
-    /// The account whose agent answers, where that's chosen: a PR's conversation's. A session's
-    /// copy answers on the session's own.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub account: Option<String>,
-    /// The model and effort it answers on, where they were chosen with the account; none for the
-    /// account's own.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    /// It was closed while its copy answered, and the copy answers what it was asked before it
-    /// ends: no longer the session's open one, it's read where the kept ones are (`SIDE_PAST`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub closed: bool,
-}
-
-/// A side conversation as Codealong keeps it, to read once its copy is gone: the turns that
-/// ended, with or without an answer.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct SideKept {
-    pub id: String,
-    /// The session it was about.
-    pub key: String,
-    /// The session's title when it was asked.
-    #[serde(default)]
-    pub title: String,
-    pub started_at: i64,
-    /// When it was last asked or answered.
-    pub last_at: i64,
-    pub turns: Vec<SideTurn>,
-    /// It was closed while its copy answered, and the copy is answering still: read as it is
-    /// (`SIDE_PAST`), never kept so.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub answering: bool,
-    /// When it finished answering, until it was asked again or closed with nothing left to
-    /// answer: what its session waits on you for (`model::Session::side_answer`). None in what
-    /// was kept before 2026-10-30, none of which waits on you.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answered_at: Option<i64>,
-}
+pub use crate::side::{Side, SideKept, SideTurn};
 
 // ---- starting a session (`start-options`, `start`) ----
 
@@ -1928,9 +1880,12 @@ mod tests {
         assert_eq!(v(&params::Keys { keys: vec![key()] }), json!({ "keys": ["claude:claude:abc"] }));
         // A window's own question carried no key before a side conversation could be asked from
         // another device.
-        assert_eq!(v(&params::Side { key: String::new(), text: "Why a queue?".into(), from: None, seen: false }), json!({ "text": "Why a queue?" }));
+        assert_eq!(v(&params::Side { key: String::new(), text: "Why a queue?".into(), from: None, seen: false, now: false }), json!({ "text": "Why a queue?" }));
         // A question asked as one is read names it, which a device of a build before leaves alone.
-        assert_eq!(v(&params::Side { key: String::new(), text: "And then?".into(), from: Some("7-1".into()), seen: false }), json!({ "text": "And then?", "from": "7-1" }));
+        assert_eq!(v(&params::Side { key: String::new(), text: "And then?".into(), from: Some("7-1".into()), seen: false, now: false }), json!({ "text": "And then?", "from": "7-1" }));
+        assert_eq!(v(&params::Side { key: String::new(), text: "Wait".into(), from: None, seen: false, now: true }), json!({ "text": "Wait", "now": true }));
+        assert_eq!(v(&params::SideStop { key: key(), from: None }), json!({ "key": "claude:claude:abc" }));
+        assert_eq!(v(&params::SideTurnAct { key: key(), id: "t-2".into() }), json!({ "key": "claude:claude:abc", "id": "t-2" }));
         assert_eq!(v(&params::SideForget { key: key(), id: "7-1".into() }), json!({ "key": "claude:claude:abc", "id": "7-1" }));
         assert_eq!(v(&params::Search { words: vec!["webhook".into()], limit: None }), json!({ "words": ["webhook"] }));
         assert_eq!(v(&params::Search { words: vec!["webhook".into()], limit: Some(1000) }), json!({ "words": ["webhook"], "limit": 1000 }));

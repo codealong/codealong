@@ -6445,7 +6445,11 @@ answering?: boolean,
  */
 answeredAt?: number | null, };
 
-export type SideTurn = { question: string, 
+export type SideTurn = { 
+/**
+ * Stable id for acting on a queued turn (`side-unqueue`, `side-steer`) without racing on index.
+ */
+id?: string | null, question: string, 
 /**
  * The answer so far.
  */

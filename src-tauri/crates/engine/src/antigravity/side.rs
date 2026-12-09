@@ -1,9 +1,10 @@
-//! Antigravity side conversations (`Adapter::side`): a fresh headless `agy -p` stream-json run
-//! seeded with the session's transcript, since `agy` (1.5.13) has no native ephemeral fork flag
-//! or `session/fork` in ACP. Each throwaway run still writes a row to `conversation_summaries.db`,
-//! so its `conversation_id` (from the `init` event) is recorded here and persisted to
-//! `antigravity-sides.json` to keep it off the board, out of search, out of workspace CWDs and
-//! out of the token ledger, while `side::runs(pid)` hides its process while it runs.
+//! Antigravity side conversations (`Adapter::side`): a throwaway `agy acp` process seeded with
+//! the session's transcript, since `agy` has no native `session/fork`. Speaking ACP gives side
+//! conversations native `session/cancel` (stop without killing the copy) and concurrent
+//! `session/prompt` mid-turn steering (Send now). Each throwaway run writes a row to
+//! `conversation_summaries.db`, so its `sessionId` (from `session/new`) is recorded here and
+//! persisted to `antigravity-sides.json` to keep it off the board, out of search, out of
+//! workspace CWDs and out of the token ledger, while `side::runs(pid)` hides its process.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::config::AccountCfg;
 use crate::model::{ModeKind, Session, SessionMode};
-use crate::side::{Dialect, Event, Recipe};
+use crate::side::{Dialect, Event, Recipe, Steer};
 use crate::util::truncate;
 
 /// How much of the end of a session's transcript to read when seeding a side copy.
@@ -119,18 +120,17 @@ fn hide_in_cap(path: &Path, id: &str, cap: usize) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Where `agy -p` side copies write their log so they don't fill `~/.gemini/antigravity-cli/log/`.
+/// Where `agy acp` side copies write their log so they don't fill `~/.gemini/antigravity-cli/log/`.
 fn side_log() -> PathBuf {
     crate::config::logs_dir().join("agy-side.log")
 }
 
-/// Permission flags for a side copy, matching what the session itself may do without asking.
-pub(super) fn mode_args(mode: Option<&SessionMode>) -> Vec<String> {
+/// ACP mode value for a side copy matching what the session itself may do without asking.
+pub(super) fn acp_mode(mode: Option<&SessionMode>) -> Option<&'static str> {
     match mode.map(|m| &m.kind) {
-        Some(ModeKind::Skips) => vec!["--dangerously-skip-permissions".into()],
-        Some(ModeKind::Auto) => vec!["--mode".into(), "auto".into()],
-        Some(ModeKind::Edits) => vec!["--mode".into(), "accept-edits".into()],
-        _ => Vec::new(),
+        Some(ModeKind::Auto) => Some("auto"),
+        Some(ModeKind::Edits) => Some("accept-edits"),
+        _ => None,
     }
 }
 
@@ -156,8 +156,8 @@ fn side_rules(key: &str) -> String {
     crate::side::rules(key).replace(FORK_NOTE, NO_FORK)
 }
 
-/// Builds the `Recipe` for an Antigravity side copy of session `s` in `dir`.
-pub(super) fn recipe(account: &AccountCfg, s: &Session, dir: &Path, model: Option<String>, mode: Option<SessionMode>) -> anyhow::Result<Recipe> {
+/// Builds the `Recipe` for an Antigravity side copy of session `s` in workspace `cwd` (data in `dir`).
+pub(super) fn recipe(account: &AccountCfg, s: &Session, cwd: &Path, dir: &Path, model: Option<String>, mode: Option<SessionMode>) -> anyhow::Result<Recipe> {
     if let Some(missing) = super::missing_cli(account, &crate::util::home()) {
         anyhow::bail!("Antigravity's command line, {missing}, isn't installed.");
     }
@@ -165,34 +165,42 @@ pub(super) fn recipe(account: &AccountCfg, s: &Session, dir: &Path, model: Optio
     if let Some(parent) = log.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    let skips = matches!(mode.as_ref().map(|m| &m.kind), Some(ModeKind::Skips));
     let mut args = vec![
-        "-p".into(),
-        String::new(),
-        "--input-format".into(),
-        "stream-json".into(),
-        "--output-format".into(),
-        "stream-json".into(),
-        "--disable-slash-commands".into(),
+        "acp".into(),
         "--log-file".into(),
         log.to_string_lossy().into_owned(),
     ];
+    let mut extra_dirs = Vec::new();
     let brain = dir.join("brain").join(&s.id);
     if brain.is_dir() {
-        args.push("--add-dir".into());
-        args.push(brain.to_string_lossy().into_owned());
+        extra_dirs.push(brain);
     }
-    if let Some(m) = model.filter(|m| crate::start::valid_model(m)) {
-        args.push("--model".into());
-        args.push(m);
+    let images = crate::attachments::images_dir();
+    if images.is_dir() {
+        extra_dirs.push(images);
     }
-    args.extend(mode_args(mode.as_ref()));
+    let files = crate::attachments::files_dir();
+    if files.is_dir() {
+        extra_dirs.push(files);
+    }
+    if skips {
+        args.push("--dangerously-skip-permissions".into());
+    }
 
     let (program, args) = cli_launch(super::cli_command(account), args)?;
     let transcript = super::transcript_file(dir, &s.id);
     let context = transcript.as_deref().and_then(transcript_context);
-    let dialect = SideCopy::new(side_rules(&s.key), context);
-    // Started as soon as this returns.
-    super::kept_mode::keep(&account.home_path());
+    let valid_model = model.filter(|m| crate::start::valid_model(m));
+    let dialect = SideCopy::new(
+        cwd.to_string_lossy().into_owned(),
+        extra_dirs.into_iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+        side_rules(&s.key),
+        context,
+        valid_model,
+        acp_mode(mode.as_ref()).map(String::from),
+        skips,
+    );
     Ok(Recipe {
         program,
         args,
@@ -257,29 +265,89 @@ pub(super) fn format_transcript(jsonl: &str, path: &Path, budget: usize) -> Opti
     Some(format!("{header}\n\n{}", kept.join("\n\n")))
 }
 
-/// Formats a `step_update` tool event (`tool_info` / `tool_name`) using `antigravity::call`.
-fn tool_line(update: &Value) -> String {
-    let info = update.get("tool_info").unwrap_or(&Value::Null);
-    let name = info.get("name").or_else(|| update.get("tool_name")).and_then(Value::as_str).unwrap_or("tool");
-    let params = info.get("parameters").cloned().unwrap_or(Value::Null);
-    super::call(&json!({ "name": name, "args": params }), 0).label
+/// Finds the config option id in `configOptions` whose `category` or `id` matches `category` and
+/// whose offered `options` contain `value`.
+fn offered_option(options: &Value, category: &str, value: &str) -> Option<String> {
+    let arr = options.as_array()?;
+    let opt = arr.iter().find(|o| o.get("category").and_then(Value::as_str) == Some(category) || o.get("id").and_then(Value::as_str) == Some(category))?;
+    let id = opt.get("id").and_then(Value::as_str)?;
+    let has = opt.get("options").and_then(Value::as_array)?.iter().any(|entry| entry.get("value").and_then(Value::as_str) == Some(value));
+    has.then(|| id.to_string())
 }
 
-/// How Codealong talks to a headless `agy -p --input-format stream-json --output-format stream-json`
-/// side copy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TuneStep {
+    Model,
+    Effort,
+    Mode,
+}
+
+/// How Codealong talks to a throwaway `agy acp` side copy over JSON-RPC 2.0 stdio:
+/// `initialize` -> `session/new` (hiding its `sessionId`) -> optional `session/set_config_option`
+/// (`model`, `thought_level`, `mode`) -> `session/prompt`, with `session/cancel` to stop and
+/// concurrent `session/prompt` to steer mid-turn.
 pub struct SideCopy {
+    cwd: String,
+    extra_dirs: Vec<String>,
     rules: String,
     context: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
+    skips: bool,
+    can_extra_dirs: bool,
+    session_id: Option<String>,
+    ready: bool,
     told: bool,
     said: bool,
-    last_step: Option<i64>,
-    seen_id: Option<String>,
+    after_tool: bool,
+    seen_tools: HashSet<String>,
+    waiting: Option<String>,
+    next: i64,
+    tuning: Option<(i64, TuneStep)>,
+    active_prompt: Option<i64>,
+    pending_steer: Option<i64>,
+    ignored_ids: Vec<i64>,
     on_id: fn(&str),
 }
 
 impl SideCopy {
-    pub fn new(rules: String, context: Option<String>) -> SideCopy {
-        SideCopy { rules, context, told: false, said: false, last_step: None, seen_id: None, on_id: hide }
+    const INITIALIZE: i64 = 1;
+    const SESSION_NEW: i64 = 2;
+
+    pub fn new(
+        cwd: String,
+        extra_dirs: Vec<String>,
+        rules: String,
+        context: Option<String>,
+        model: Option<String>,
+        mode: Option<String>,
+        skips: bool,
+    ) -> SideCopy {
+        SideCopy {
+            cwd,
+            extra_dirs,
+            rules,
+            context,
+            model,
+            effort: None,
+            mode,
+            skips,
+            can_extra_dirs: false,
+            session_id: None,
+            ready: false,
+            told: false,
+            said: false,
+            after_tool: false,
+            seen_tools: HashSet::new(),
+            waiting: None,
+            next: Self::SESSION_NEW,
+            tuning: None,
+            active_prompt: None,
+            pending_steer: None,
+            ignored_ids: Vec::new(),
+            on_id: hide,
+        }
     }
 
     #[cfg(test)]
@@ -288,29 +356,23 @@ impl SideCopy {
         self
     }
 
-    fn note_id(&mut self, line: &Value) {
-        let id = line
-            .get("conversation_id")
-            .or_else(|| line.pointer("/step_update/conversation_id"))
-            .or_else(|| line.pointer("/result/conversation_id"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(id) = id {
-            if self.seen_id.as_deref() != Some(id) {
-                self.seen_id = Some(id.to_string());
-                (self.on_id)(id);
-            }
-        }
-    }
-}
-
-impl Dialect for SideCopy {
-    fn open(&mut self) -> Vec<Value> {
-        Vec::new()
+    fn req(&mut self, method: &str, params: Value) -> (i64, Value) {
+        self.next += 1;
+        let id = self.next;
+        (id, json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
     }
 
-    fn ask(&mut self, text: &str) -> Vec<Value> {
+    fn prompt_req(&mut self, text: &str) -> (i64, Value) {
+        let sid = self.session_id.clone().unwrap_or_default();
+        self.req("session/prompt", json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": text }] }))
+    }
+
+    fn cancel_note(&self) -> Option<Value> {
+        let sid = self.session_id.as_ref()?;
+        Some(json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": sid } }))
+    }
+
+    fn seed_prompt(&mut self, text: &str) -> String {
         let prompt = if self.told {
             text.to_string()
         } else {
@@ -320,67 +382,241 @@ impl Dialect for SideCopy {
             }
         };
         self.told = true;
-        self.said = false;
-        self.last_step = None;
-        vec![json!({ "event": "user", "message": { "content": prompt } })]
+        prompt
     }
 
-    fn hear(&mut self, line: &Value) -> (Vec<Event>, Vec<Value>) {
-        self.note_id(line);
-        let event = line.get("event").and_then(Value::as_str).unwrap_or("");
-        let events = match event {
-            "step_update" => {
-                let u = line.get("step_update").unwrap_or(&Value::Null);
-                let step_type = u.get("step_type").and_then(Value::as_str).unwrap_or("");
-                let state = u.get("state").and_then(Value::as_str).unwrap_or("");
-                let step_index = u.get("step_index").and_then(Value::as_i64);
-                match step_type {
-                    "agent_response" => {
-                        let delta = u.get("text_delta").and_then(Value::as_str).filter(|s| !s.is_empty());
-                        match delta {
-                            Some(t) => {
-                                let mut out = Vec::new();
-                                if self.said && self.last_step.is_some() && self.last_step != step_index {
-                                    out.push(Event::Said("\n\n".into()));
-                                }
-                                self.said = true;
-                                self.last_step = step_index;
-                                out.push(Event::Said(t.to_string()));
-                                out
-                            }
-                            None => Vec::new(),
-                        }
+    fn start_prompt(&mut self, prompt: &str) -> Value {
+        self.said = false;
+        self.after_tool = false;
+        self.seen_tools.clear();
+        let (id, line) = self.prompt_req(prompt);
+        self.active_prompt = Some(id);
+        line
+    }
+
+    /// Advances sequential config tuning (`model` -> `thought_level` -> `mode`) from `options`.
+    /// When no remaining options apply, marks the session ready and sends any buffered first prompt.
+    fn next_tune(&mut self, options: &Value) -> Vec<Value> {
+        let sid = self.session_id.clone().unwrap_or_default();
+        if let Some(m) = self.model.take() {
+            if let Some(cid) = offered_option(options, "model", &m) {
+                let (id, line) = self.req("session/set_config_option", json!({ "sessionId": sid, "configId": cid, "value": m }));
+                self.tuning = Some((id, TuneStep::Model));
+                return vec![line];
+            }
+            if let Some((base, level)) = m.rsplit_once('-') {
+                if let Some(cid) = offered_option(options, "model", base) {
+                    self.effort = Some(level.to_string());
+                    let (id, line) = self.req("session/set_config_option", json!({ "sessionId": sid, "configId": cid, "value": base }));
+                    self.tuning = Some((id, TuneStep::Model));
+                    return vec![line];
+                }
+            }
+        }
+        if let Some(level) = self.effort.take() {
+            if let Some(cid) = offered_option(options, "thought_level", &level) {
+                let (id, line) = self.req("session/set_config_option", json!({ "sessionId": sid, "configId": cid, "value": level }));
+                self.tuning = Some((id, TuneStep::Effort));
+                return vec![line];
+            }
+        }
+        if let Some(mode) = self.mode.take() {
+            if let Some(cid) = offered_option(options, "mode", &mode) {
+                let (id, line) = self.req("session/set_config_option", json!({ "sessionId": sid, "configId": cid, "value": mode }));
+                self.tuning = Some((id, TuneStep::Mode));
+                return vec![line];
+            }
+        }
+        self.tuning = None;
+        self.ready = true;
+        self.waiting.take().map(|p| self.start_prompt(&p)).into_iter().collect()
+    }
+
+    fn done_error(line: &Value) -> Option<String> {
+        if let Some(err) = line.get("error") {
+            let msg = err.get("message").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+            return Some(msg.unwrap_or("It ended without an answer.").to_string());
+        }
+        match line.pointer("/result/stopReason").and_then(Value::as_str) {
+            Some("cancelled") => Some("Stopped.".into()),
+            _ => None,
+        }
+    }
+
+    fn hear_request(&self, id: &Value, method: &str, p: &Value) -> Vec<Value> {
+        let reply = match method {
+            "session/request_permission" => {
+                let name = p.pointer("/toolCall/rawInput/name").or_else(|| p.pointer("/toolCall/title")).and_then(Value::as_str).unwrap_or("");
+                let allow_opt = if self.skips && name != "ask_question" {
+                    p.get("options").and_then(Value::as_array).and_then(|opts| {
+                        opts.iter()
+                            .find(|o| o.get("kind").and_then(Value::as_str) == Some("allow_once"))
+                            .or_else(|| opts.first())
+                            .and_then(|o| o.get("optionId").and_then(Value::as_str))
+                    })
+                } else {
+                    None
+                };
+                match allow_opt {
+                    Some(opt) => json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "selected", "optionId": opt } } }),
+                    None => json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } }),
+                }
+            }
+            "elicitation/create" => json!({ "jsonrpc": "2.0", "id": id, "result": { "action": "cancel" } }),
+            _ => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "A side conversation doesn't take this." } }),
+        };
+        vec![reply]
+    }
+
+    fn hear_response(&mut self, rid: Option<i64>, line: &Value) -> (Vec<Event>, Vec<Value>) {
+        if let Some(pos) = rid.and_then(|n| self.ignored_ids.iter().position(|x| *x == n)) {
+            self.ignored_ids.remove(pos);
+            return (Vec::new(), Vec::new());
+        }
+        if rid.is_some() && rid == self.pending_steer {
+            self.pending_steer = None;
+            if line.get("error").is_some() {
+                return (Vec::new(), self.cancel_note().into_iter().collect());
+            }
+            if let Some(prev) = self.active_prompt.take() {
+                self.ignored_ids.push(prev);
+            }
+            return (vec![Event::Steered, Event::Done(Self::done_error(line))], Vec::new());
+        }
+        if rid.is_some() && rid == self.active_prompt {
+            if let Some(steer_id) = self.pending_steer.take() {
+                self.active_prompt = Some(steer_id);
+                self.said = false;
+                self.after_tool = false;
+                self.seen_tools.clear();
+                return (vec![Event::Steered], Vec::new());
+            }
+            self.active_prompt = None;
+            return (vec![Event::Done(Self::done_error(line))], Vec::new());
+        }
+        if self.tuning.is_some_and(|(tune_id, _)| rid == Some(tune_id)) {
+            let opts = line.pointer("/result/configOptions").cloned().unwrap_or(Value::Null);
+            return (Vec::new(), self.next_tune(&opts));
+        }
+        if let Some(e) = line.get("error") {
+            let why = e.get("message").and_then(Value::as_str).unwrap_or("it wouldn't say why");
+            return (vec![Event::Done(Some(format!("Antigravity: {why}")))], Vec::new());
+        }
+        match rid {
+            Some(Self::INITIALIZE) => {
+                self.can_extra_dirs = line.pointer("/result/agentCapabilities/sessionCapabilities/additionalDirectories").is_some();
+                let mut params = json!({ "cwd": self.cwd, "mcpServers": [] });
+                if self.can_extra_dirs && !self.extra_dirs.is_empty() {
+                    params["additionalDirectories"] = json!(self.extra_dirs);
+                }
+                (Vec::new(), vec![json!({ "jsonrpc": "2.0", "id": Self::SESSION_NEW, "method": "session/new", "params": params })])
+            }
+            Some(Self::SESSION_NEW) => {
+                let sid = line.pointer("/result/sessionId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+                let Some(sid) = sid else {
+                    return (vec![Event::Done(Some("Antigravity made no session.".into()))], Vec::new());
+                };
+                self.session_id = Some(sid.to_string());
+                (self.on_id)(sid);
+                let opts = line.pointer("/result/configOptions").cloned().unwrap_or(Value::Null);
+                (Vec::new(), self.next_tune(&opts))
+            }
+            _ => (Vec::new(), Vec::new()),
+        }
+    }
+
+    fn hear_update(&mut self, p: &Value) -> Vec<Event> {
+        if p.get("sessionId").and_then(Value::as_str).is_some_and(|s| Some(s) != self.session_id.as_deref()) {
+            return Vec::new();
+        }
+        let u = p.get("update").unwrap_or(&Value::Null);
+        match u.get("sessionUpdate").and_then(Value::as_str).unwrap_or("") {
+            "agent_message_chunk" => {
+                let Some(t) = u.pointer("/content/text").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                    return Vec::new();
+                };
+                let mut out = Vec::new();
+                if self.said && self.after_tool {
+                    out.push(Event::Said("\n\n".into()));
+                }
+                self.said = true;
+                self.after_tool = false;
+                out.push(Event::Said(t.to_string()));
+                out
+            }
+            "tool_call" | "tool_call_update" => {
+                if matches!(u.get("status").and_then(Value::as_str), Some("completed" | "failed")) {
+                    return Vec::new();
+                }
+                let call_id = u.get("toolCallId").and_then(Value::as_str).unwrap_or("");
+                let fresh = call_id.is_empty() || self.seen_tools.insert(call_id.to_string());
+                let title = u.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+                match (fresh, title) {
+                    (true, Some(title)) => {
+                        self.after_tool = true;
+                        vec![Event::Tool(title.split_whitespace().collect::<Vec<_>>().join(" "))]
                     }
-                    "tool" if state == "ACTIVE" => vec![Event::Tool(tool_line(u))],
                     _ => Vec::new(),
                 }
             }
-            "result" => {
-                let r = line.get("result").unwrap_or(line);
-                let status = r.get("status").and_then(Value::as_str).unwrap_or("");
-                let finished = r.get("finished_reason").and_then(Value::as_str);
-                let failed = !status.eq_ignore_ascii_case("SUCCESS") || matches!(finished, Some("error" | "interrupted" | "print_timeout"));
-                let mut out = Vec::new();
-                if !failed && !self.said {
-                    if let Some(resp) = r.get("response").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-                        out.push(Event::Said(resp.to_string()));
-                    }
-                }
-                let err = failed.then(|| {
-                    r.get("error")
-                        .or_else(|| r.get("response"))
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(String::from)
-                        .unwrap_or_else(|| "It ended without an answer.".into())
-                });
-                out.push(Event::Done(err));
-                out
-            }
             _ => Vec::new(),
-        };
-        (events, Vec::new())
+        }
+    }
+}
+
+impl Dialect for SideCopy {
+    fn open(&mut self) -> Vec<Value> {
+        vec![json!({
+            "jsonrpc": "2.0",
+            "id": Self::INITIALIZE,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": 1,
+                "clientInfo": crate::rpc::client_info(),
+                "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false }
+            }
+        })]
+    }
+
+    fn ask(&mut self, text: &str) -> Vec<Value> {
+        let prompt = self.seed_prompt(text);
+        if !self.ready {
+            self.waiting = Some(prompt);
+            return Vec::new();
+        }
+        vec![self.start_prompt(&prompt)]
+    }
+
+    fn interrupt(&mut self) -> (Vec<Event>, Vec<Value>) {
+        if !self.ready && self.waiting.take().is_some() {
+            return (vec![Event::Done(Some("Stopped.".into()))], Vec::new());
+        }
+        if let Some(steer_id) = self.pending_steer.take() {
+            self.ignored_ids.push(steer_id);
+        }
+        (Vec::new(), self.cancel_note().into_iter().collect())
+    }
+
+    fn steer(&mut self, text: &str) -> Steer {
+        if self.ready && self.pending_steer.is_none() && self.active_prompt.is_some() && self.session_id.is_some() {
+            let prompt = self.seed_prompt(text);
+            let (id, line) = self.prompt_req(&prompt);
+            self.pending_steer = Some(id);
+            return Steer::Pending(vec![line]);
+        }
+        let (events, lines) = self.interrupt();
+        Steer::InterruptFirst(events, lines)
+    }
+
+    fn hear(&mut self, line: &Value) -> (Vec<Event>, Vec<Value>) {
+        let id = line.get("id");
+        let method = line.get("method").and_then(Value::as_str);
+        match (id, method) {
+            (Some(id), Some(method)) => (Vec::new(), self.hear_request(id, method, line.get("params").unwrap_or(&Value::Null))),
+            (Some(id), None) => self.hear_response(id.as_i64(), line),
+            (None, Some("session/update")) => (self.hear_update(line.get("params").unwrap_or(&Value::Null)), Vec::new()),
+            _ => (Vec::new(), Vec::new()),
+        }
     }
 }
 
@@ -398,46 +634,130 @@ mod tests {
         recorded().lock().unwrap().push(id.to_string());
     }
 
-    #[test]
-    fn side_copy_seeds_once_hides_id_and_streams_events() {
-        recorded().lock().unwrap().clear();
-        let mut copy = SideCopy::new("RULES".into(), Some("Transcript:\n\nUser: hi".into())).with_on_id(record_id);
-
-        let first = copy.ask("what is a skiff?");
-        assert_eq!(first.len(), 1);
-        let first_text = first[0].pointer("/message/content").and_then(Value::as_str).unwrap();
-        assert!(first_text.contains("RULES"));
-        assert!(first_text.contains("User: hi"));
-        assert!(first_text.ends_with("what is a skiff?"));
-
-        let (ev, _) = copy.hear(&json!({"event": "init", "conversation_id": "conv-123"}));
-        assert!(ev.is_empty());
-        assert_eq!(*recorded().lock().unwrap(), vec!["conv-123"]);
-
-        let (ev, _) = copy.hear(&json!({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "Checking"}}));
-        assert_eq!(ev, vec![Event::Said("Checking".into())]);
-        let (ev, _) = copy.hear(&json!({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 2, "state": "ACTIVE", "step_type": "tool", "tool_name": "run_command", "tool_info": {"name": "run_command", "parameters": {"CommandLine": "ls -la"}}}}));
-        assert_eq!(ev, vec![Event::Tool("Run command · `ls -la`".into())]);
-        let (ev, _) = copy.hear(&json!({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 3, "state": "DONE", "step_type": "agent_response", "text_delta": "It is a SCIF."}}));
-        assert_eq!(ev, vec![Event::Said("\n\n".into()), Event::Said("It is a SCIF.".into())]);
-        let (ev, _) = copy.hear(&json!({"event": "result", "result": {"conversation_id": "conv-123", "status": "SUCCESS", "response": "It is a SCIF."}}));
-        assert_eq!(ev, vec![Event::Done(None)]);
-        assert_eq!(*recorded().lock().unwrap(), vec!["conv-123"]);
-
-        let second = copy.ask("follow up");
-        assert_eq!(second[0].pointer("/message/content").and_then(Value::as_str), Some("follow up"));
+    fn init_and_new(copy: &mut SideCopy, opts: Value) -> Vec<Value> {
+        let open = copy.open();
+        assert_eq!(open[0]["method"], "initialize");
+        let (_, replies) = copy.hear(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": { "agentCapabilities": { "sessionCapabilities": { "additionalDirectories": {} } } }
+        }));
+        assert_eq!(replies[0]["method"], "session/new");
+        copy.hear(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": { "sessionId": "conv-123", "configOptions": opts }
+        }))
+        .1
     }
 
     #[test]
-    fn side_copy_falls_back_to_result_response_and_reports_errors() {
-        let mut copy = SideCopy::new("RULES".into(), None).with_on_id(|_| {});
-        copy.ask("hello");
-        let (ev, _) = copy.hear(&json!({"event": "result", "result": {"status": "SUCCESS", "response": "Final answer"}}));
-        assert_eq!(ev, vec![Event::Said("Final answer".into()), Event::Done(None)]);
+    fn acp_side_copy_handshakes_tunes_hides_id_and_streams_events() {
+        recorded().lock().unwrap().clear();
+        let mut copy = SideCopy::new(
+            "/repo".into(),
+            vec!["/brain/s1".into()],
+            "RULES".into(),
+            Some("Transcript:\n\nUser: hi".into()),
+            Some("gemini-4-neon-xhigh".into()),
+            Some("auto".into()),
+            false,
+        )
+        .with_on_id(record_id);
 
-        copy.ask("boom");
-        let (ev, _) = copy.hear(&json!({"event": "result", "result": {"status": "ERROR", "finished_reason": "error", "error": "quota exceeded"}}));
-        assert_eq!(ev, vec![Event::Done(Some("quota exceeded".into()))]);
+        // Prompt asked before handshake finishes waits until tuning completes.
+        assert!(copy.ask("what is a skiff?").is_empty());
+
+        let opts = json!([
+            { "id": "model", "category": "model", "options": [{ "value": "gemini-4-neon" }] },
+            { "id": "thought_level", "category": "thought_level", "options": [{ "value": "xhigh" }] },
+            { "id": "mode", "category": "mode", "options": [{ "value": "default" }, { "value": "auto" }] }
+        ]);
+        let r1 = init_and_new(&mut copy, opts.clone());
+        assert_eq!(*recorded().lock().unwrap(), vec!["conv-123"]);
+        assert_eq!((&r1[0]["method"], &r1[0]["params"]["configId"], &r1[0]["params"]["value"]), (&json!("session/set_config_option"), &json!("model"), &json!("gemini-4-neon")));
+
+        let (_, r2) = copy.hear(&json!({ "jsonrpc": "2.0", "id": r1[0]["id"], "result": { "configOptions": opts } }));
+        assert_eq!((&r2[0]["params"]["configId"], &r2[0]["params"]["value"]), (&json!("thought_level"), &json!("xhigh")));
+
+        let (_, r3) = copy.hear(&json!({ "jsonrpc": "2.0", "id": r2[0]["id"], "result": { "configOptions": opts } }));
+        assert_eq!((&r3[0]["params"]["configId"], &r3[0]["params"]["value"]), (&json!("mode"), &json!("auto")));
+
+        let (_, r4) = copy.hear(&json!({ "jsonrpc": "2.0", "id": r3[0]["id"], "result": { "configOptions": opts } }));
+        assert_eq!(r4[0]["method"], "session/prompt");
+        let first_text = r4[0].pointer("/params/prompt/0/text").and_then(Value::as_str).unwrap();
+        assert!(first_text.contains("RULES") && first_text.contains("User: hi") && first_text.ends_with("what is a skiff?"));
+        let p1_id = r4[0]["id"].as_i64().unwrap();
+
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Checking" } } } }));
+        assert_eq!(ev, vec![Event::Said("Checking".into())]);
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "tool_call", "toolCallId": "tc1", "title": "Run command · ls -la" } } }));
+        assert_eq!(ev, vec![Event::Tool("Run command · ls -la".into())]);
+        // Duplicate update for the same tool call isn't emitted twice.
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "tool_call_update", "toolCallId": "tc1", "title": "Run command · ls -la" } } }));
+        assert!(ev.is_empty());
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "It is a SCIF." } } } }));
+        assert_eq!(ev, vec![Event::Said("\n\n".into()), Event::Said("It is a SCIF.".into())]);
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": p1_id, "result": { "stopReason": "end_turn" } }));
+        assert_eq!(ev, vec![Event::Done(None)]);
+
+        // Follow-up prompt sends only the user text.
+        let second = copy.ask("follow up");
+        assert_eq!(second[0].pointer("/params/prompt/0/text").and_then(Value::as_str), Some("follow up"));
+    }
+
+    #[test]
+    fn acp_side_copy_cancels_and_steers_with_fallback() {
+        let mut copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, false).with_on_id(|_| {});
+        init_and_new(&mut copy, json!([]));
+
+        // Start turn 1, then interrupt via session/cancel.
+        let p1 = copy.ask("first");
+        let p1_id = p1[0]["id"].as_i64().unwrap();
+        let (ev, cancel) = copy.interrupt();
+        assert!(ev.is_empty());
+        assert_eq!(cancel, vec![json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": "conv-123" } })]);
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": p1_id, "result": { "stopReason": "cancelled" } }));
+        assert_eq!(ev, vec![Event::Done(Some("Stopped.".into()))]);
+
+        // Start turn 2, then steer via concurrent session/prompt -> prior settles as superseded -> Event::Steered.
+        let p2 = copy.ask("second");
+        let p2_id = p2[0]["id"].as_i64().unwrap();
+        let Steer::Pending(steer_lines) = copy.steer("actually wait") else { panic!("expected Pending steer") };
+        assert_eq!(steer_lines[0]["method"], "session/prompt");
+        let steer_id = steer_lines[0]["id"].as_i64().unwrap();
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": p2_id, "result": { "stopReason": "end_turn" } }));
+        assert_eq!(ev, vec![Event::Steered]);
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": steer_id, "result": { "stopReason": "end_turn" } }));
+        assert_eq!(ev, vec![Event::Done(None)]);
+
+        // Steer failure (-32603) sends session/cancel so the active prompt finishes and falls back to ask().
+        let p3 = copy.ask("third");
+        let p3_id = p3[0]["id"].as_i64().unwrap();
+        let Steer::Pending(steer2) = copy.steer("redirect") else { panic!("expected Pending steer") };
+        let steer2_id = steer2[0]["id"].as_i64().unwrap();
+        let (ev, replies) = copy.hear(&json!({ "jsonrpc": "2.0", "id": steer2_id, "error": { "code": -32603, "message": "busy" } }));
+        assert!(ev.is_empty());
+        assert_eq!(replies[0]["method"], "session/cancel");
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": p3_id, "result": { "stopReason": "cancelled" } }));
+        assert_eq!(ev, vec![Event::Done(Some("Stopped.".into()))]);
+    }
+
+    #[test]
+    fn acp_side_copy_permission_handling_respects_skips_mode() {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": "perm-1",
+            "method": "session/request_permission",
+            "params": { "toolCall": { "title": "run_command" }, "options": [{ "optionId": "allow", "kind": "allow_once" }, { "optionId": "deny", "kind": "reject_once" }] }
+        });
+        let mut strict = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, false).with_on_id(|_| {});
+        let (_, r) = strict.hear(&req);
+        assert_eq!(r[0]["result"]["outcome"]["outcome"], "cancelled");
+
+        let mut skips = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, true).with_on_id(|_| {});
+        let (_, r) = skips.hear(&req);
+        assert_eq!(r[0]["result"]["outcome"], json!({ "outcome": "selected", "optionId": "allow" }));
     }
 
     #[test]
@@ -489,25 +809,25 @@ mod tests {
     }
 
     #[test]
-    fn mode_args_maps_session_modes() {
-        assert_eq!(mode_args(Some(&SessionMode::new(ModeKind::Skips, "Always proceed", ""))), vec!["--dangerously-skip-permissions"]);
-        assert_eq!(mode_args(Some(&SessionMode::new(ModeKind::Auto, "Auto", ""))), vec!["--mode", "auto"]);
-        assert_eq!(mode_args(Some(&SessionMode::new(ModeKind::Edits, "Accept edits", ""))), vec!["--mode", "accept-edits"]);
-        assert!(mode_args(Some(&SessionMode::new(ModeKind::Plan, "Plan", ""))).is_empty());
-        assert!(mode_args(Some(&SessionMode::new(ModeKind::Asks, "Request review", ""))).is_empty());
-        assert!(mode_args(None).is_empty());
+    fn acp_mode_maps_session_modes() {
+        assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Auto, "Auto", ""))), Some("auto"));
+        assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Edits, "Accept edits", ""))), Some("accept-edits"));
+        assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Skips, "Always proceed", ""))), None);
+        assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Plan, "Plan", ""))), None);
+        assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Asks, "Request review", ""))), None);
+        assert_eq!(acp_mode(None), None);
     }
 
     #[test]
     fn cli_launch_uses_shell_for_env_prefixed_command() {
-        let (prog, args) = cli_launch("agy", vec!["-p".into(), String::new()]).unwrap();
+        let (prog, args) = cli_launch("agy", vec!["acp".into()]).unwrap();
         assert_eq!(prog, PathBuf::from("agy"));
-        assert_eq!(args, vec!["-p", ""]);
+        assert_eq!(args, vec!["acp"]);
 
-        let (prog, args) = cli_launch("FOO=1 agy", vec!["-p".into(), String::new()]).unwrap();
+        let (prog, args) = cli_launch("FOO=1 agy", vec!["acp".into()]).unwrap();
         assert!(prog.to_string_lossy().ends_with("sh"));
         assert_eq!(&args[..3], &["-c", "exec FOO=1 agy \"$@\"", "_"]);
-        assert_eq!(&args[3..], &["-p", ""]);
+        assert_eq!(&args[3..], &["acp"]);
     }
 
     #[test]

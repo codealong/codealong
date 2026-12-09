@@ -975,7 +975,7 @@ impl Peers {
 /// the session does.
 fn follows_sides(method: &str) -> bool {
     use codealong_peer::api;
-    [api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_CLOSE].contains(&method)
+    [api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_CLOSE, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER].contains(&method)
 }
 
 fn retire_pending(st: &mut State, peer: Option<&str>, why: &str) {

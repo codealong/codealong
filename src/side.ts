@@ -476,6 +476,22 @@ export function useSideAnswering(key: string | undefined): boolean {
   return useSyncExternalStore(subscribe, () => (key ? sideAnswering(key) : false));
 }
 
+/** Whether the side conversation currently shown for `key` is answering (the open one, or a
+ *  closed one being read while it answers), with `from` naming that closed one for `sideStop`. */
+export function useSideRunning(key: string): { running: boolean; from: string | null } {
+  useEffect(listen, []);
+  const openRunning = useSyncExternalStore(subscribe, () => !!sides.get(key)?.running);
+  const view = useSyncExternalStore(subscribe, () => viewOf(key));
+  const closingMap = useSyncExternalStore(subscribe, () => closing);
+  const past = useSyncExternalStore(subscribe, () => kept.get(key) ?? NONE);
+  if (view?.kind === 'list') return { running: false, from: null };
+  if (view?.kind === 'past') {
+    const answering = closingMap.has(view.id) || past.some((k) => k.id === view.id && k.answering);
+    return answering ? { running: true, from: view.id } : { running: false, from: null };
+  }
+  return { running: openRunning, from: null };
+}
+
 /** A session's side conversation, as it's asked and answered; null when it has none. Read as a
  *  window shows the session: one begun before, or one gone on elsewhere. */
 export function useSide(key: string): Side | null {

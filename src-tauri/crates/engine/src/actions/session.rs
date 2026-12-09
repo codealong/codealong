@@ -336,7 +336,7 @@ pub(super) fn side_ask(engine: &Handle, c: &Call) -> Result<Value, String> {
         .flatten()
         .filter(super::prompts::is_answerable_question)
         .map(|p| super::prompts::pending_token(key, &p));
-    let side = crate::side::ask(&engine.board(), &*cfg()?, key, &p.text, p.from.as_deref(), pending_id).map_err(words)?;
+    let side = crate::side::ask(&engine.board(), &*cfg()?, key, &p.text, p.from.as_deref(), pending_id, p.now).map_err(words)?;
     // Seen as of the question, once its copy has it: its answer comes after that, however late
     // the engine takes the mark, and brings the session back (board.rs `apply_side_answer`). One
     // that couldn't be asked isn't marked at all.
@@ -353,10 +353,36 @@ pub(super) fn fork_with_side(params: &Value) -> Option<(&'static str, &'static s
     params.get("side").is_some_and(|s| !s.is_null()).then_some((codealong_peer::proto::SIDE_FORK, "to fork from a side conversation from here: its version would fork without what was said there."))
 }
 
-/// A question that goes on in the side conversation a window reads needs a Mac that knows to: one
-/// from before would ask the open one, or a new copy that knows none of it.
+/// A question that goes on in the side conversation a window reads, or sends immediately (`now`),
+/// needs a Mac that knows to.
 pub(super) fn side_from(params: &Value) -> Option<(&'static str, &'static str)> {
+    if params.get("now").and_then(Value::as_bool) == Some(true) {
+        return Some((codealong_peer::proto::SIDE_CONTROLS, "to send immediately to a side conversation from here: its version would queue it instead."));
+    }
     params.get("from").is_some_and(|f| !f.is_null()).then_some((codealong_peer::proto::SIDE_FROM, "to go on with a side conversation from before from here: its version would ask a new copy that knows none of it."))
+}
+
+/// Stopping, unqueueing or steering a side conversation needs a Mac that knows `SIDE_CONTROLS`.
+pub(super) fn side_controls(_: &Value) -> Option<(&'static str, &'static str)> {
+    Some((codealong_peer::proto::SIDE_CONTROLS, "to stop or manage queued questions in a side conversation from here."))
+}
+
+/// Stops its running side conversation turn, draining and returning any queued question texts.
+pub(super) fn side_stop(_: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::SideStop = c.read()?;
+    to_value(crate::side::stop(c.session()?, p.from.as_deref()).map_err(words)?)
+}
+
+/// Removes one queued question from its side conversation, returning its question text.
+pub(super) fn side_unqueue(_: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::SideTurnAct = c.read()?;
+    to_value(crate::side::unqueue(c.session()?, &p.id).map_err(words)?)
+}
+
+/// Sends one queued question immediately in its running side conversation, returning the `Side`.
+pub(super) fn side_steer(_: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::SideTurnAct = c.read()?;
+    to_value(crate::side::steer_queued(c.session()?, &p.id).map_err(words)?)
 }
 
 /// Closes its side conversation: a copy that's answering answers what it was asked and then ends,

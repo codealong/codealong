@@ -140,11 +140,14 @@ export interface ServerCommands {
   setup_needed: { args: Record<string, never>; result: boolean };
   setup_view: { args: Record<string, never>; result: SetupView };
   shell_commands: { args: Record<string, never>; result: Array<string> };
-  side_ask: { args: { key: string; text: string; from?: string | null; seen?: boolean | null }; result: Side };
+  side_ask: { args: { key: string; text: string; from?: string | null; seen?: boolean | null; now?: boolean | null }; result: Side };
   side_close: { args: { key: string }; result: void };
   side_forget: { args: { key: string; id: string }; result: void };
   side_get: { args: { key: string }; result: Side | null };
   side_past: { args: { key: string }; result: Array<SideKept> };
+  side_steer: { args: { key: string; id: string }; result: Side };
+  side_stop: { args: { key: string; from?: string | null }; result: Array<string> };
+  side_unqueue: { args: { key: string; id: string }; result: string };
   sign_in: { args: { name: string }; result: void };
   skills: { args: { folders: Array<string>; accounts: Array<string> }; result: SkillsListed };
   snooze_reviews: { args: { keys: Array<string>; until?: number | null; wake?: SnoozeWake | null }; result: number | null };

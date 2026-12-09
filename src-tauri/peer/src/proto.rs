@@ -150,6 +150,9 @@ pub const SCHEDULES: &str = "schedules";
 pub const SIDES: &str = "sides";
 pub const SIDE_FROM: &str = "side-from";
 pub const SIDE_FORK: &str = "side-fork";
+/// Supports stopping, steering (sending immediately), and unqueueing side conversation turns
+/// (`api::SIDE_STOP`, `api::SIDE_UNQUEUE`, `api::SIDE_STEER`, and `params::Side::now`).
+pub const SIDE_CONTROLS: &str = "side-controls";
 pub const SESSIONS: &str = "sessions";
 pub const SCHEDULES_ONCE: &str = "schedules-once";
 pub const SCHEDULES_COMMAND: &str = "schedules-command";
@@ -158,7 +161,7 @@ pub const ARCHIVED: &str = "archived";
 /// `lane_projects`, and `sort_by`).
 /// Retire after v0.40: kept in `KNOWS` only so unreleased v0.40 dev peers skip local reduction.
 pub const ARCHIVED_HINTS: &str = "archived-hints";
-pub const KNOWS: [&str; 17] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS];
+pub const KNOWS: [&str; 18] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

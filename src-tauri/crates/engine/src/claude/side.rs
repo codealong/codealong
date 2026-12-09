@@ -63,6 +63,8 @@ pub struct SideCopy {
     told: bool,
     /// Some of this answer is written: what comes after a tool call starts a new paragraph.
     said: bool,
+    /// Counter for `control_request` ids (`interrupt`).
+    req_id: u64,
 }
 
 impl Default for SideCopy {
@@ -74,7 +76,7 @@ impl Default for SideCopy {
 impl SideCopy {
     /// One told `rules` with its first question.
     pub fn told(rules: &str) -> SideCopy {
-        SideCopy { rules: rules.to_string(), told: false, said: false }
+        SideCopy { rules: rules.to_string(), told: false, said: false, req_id: 0 }
     }
 }
 
@@ -135,6 +137,20 @@ impl crate::side::Dialect for SideCopy {
         };
         (events, Vec::new())
     }
+
+    /// Stops the active turn in place via Claude Code's stream-json `control_request` interrupt,
+    /// keeping the headless process alive for follow-up questions.
+    fn interrupt(&mut self) -> (Vec<crate::side::Event>, Vec<Value>) {
+        self.req_id += 1;
+        (
+            Vec::new(),
+            vec![serde_json::json!({
+                "type": "control_request",
+                "request_id": format!("side-int-{}", self.req_id),
+                "request": { "subtype": "interrupt" }
+            })],
+        )
+    }
 }
 
 #[cfg(test)]
@@ -182,6 +198,14 @@ mod tests {
         assert_eq!(failed, [Event::Done(Some("API Error: overloaded".into()))]);
         let failed = copy.hear(&json!({"type": "result", "subtype": "error_during_execution", "is_error": true})).0;
         assert_eq!(failed, [Event::Done(Some("It ended without an answer.".into()))]);
+        // Interrupt sends a stream-json control_request without ending the process.
+        let (ev, lines) = copy.interrupt();
+        assert!(ev.is_empty());
+        assert_eq!(lines, [json!({"type": "control_request", "request_id": "side-int-1", "request": {"subtype": "interrupt"}})]);
+        assert_eq!(
+            copy.steer("Redirect"),
+            crate::side::Steer::InterruptFirst(Vec::new(), vec![json!({"type": "control_request", "request_id": "side-int-2", "request": {"subtype": "interrupt"}})])
+        );
     }
 
     #[test]

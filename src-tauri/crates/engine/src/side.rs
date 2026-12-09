@@ -125,6 +125,22 @@ pub enum Event {
     Tool(String),
     /// The answer is finished, or it ended with this in the way.
     Done(Option<String>),
+    /// A native mid-turn steer (`Dialect::steer`) took over the running turn: the active turn
+    /// ends cleanly and the front queued turn becomes active without sending `Dialect::ask`.
+    Steered,
+}
+
+/// How a dialect handles sending a prompt immediately while a turn is running.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Steer {
+    /// Native mid-turn steer is in flight (Codex `turn/steer`, Antigravity `agy acp` concurrent
+    /// `session/prompt`): `Event::Steered` confirms it took over, or the dialect interrupts the
+    /// active turn so `Event::Done` starts the queued prompt.
+    Pending(Vec<Value>),
+    /// Interrupt the active turn first (Claude Code `control_request` interrupt, or a dialect
+    /// still handshaking); once `Event::Done` arrives (synchronously in `0` or later), `side.rs`
+    /// immediately starts the queued prompt via `Dialect::ask`.
+    InterruptFirst(Vec<Event>, Vec<Value>),
 }
 
 /// How to talk to one harness's copy: JSON lines to its stdin, JSON lines from its stdout.
@@ -137,6 +153,17 @@ pub trait Dialect: Send {
     fn ask(&mut self, text: &str) -> Vec<Value>;
     /// What a line it wrote means, and what to write back.
     fn hear(&mut self, line: &Value) -> (Vec<Event>, Vec<Value>);
+    /// Stops the active turn cleanly, keeping the copy alive for follow-ups. Returns any
+    /// synchronous events (e.g. cancelling a prompt buffered before handshake finished) and lines
+    /// to write to the copy.
+    fn interrupt(&mut self) -> (Vec<Event>, Vec<Value>) {
+        (Vec::new(), Vec::new())
+    }
+    /// Sends `text` immediately while a turn is running (native steer or interrupt-first).
+    fn steer(&mut self, _text: &str) -> Steer {
+        let (events, lines) = self.interrupt();
+        Steer::InterruptFirst(events, lines)
+    }
 }
 
 /// The process that runs a copy (`Adapter::side`).
@@ -168,14 +195,21 @@ struct Proc {
     keys: Vec<String>,
 }
 
+struct QueuedTurn {
+    id: String,
+    sent: String,
+    pending_id: Option<String>,
+}
+
 struct Open {
     side: Side,
     /// The session's title, for the record.
     title: String,
     started_at: i64,
-    /// What was asked while it was answering, in order: the turns after the one it's on, paired
-    /// with the open question id (if any) on the main session when that turn was submitted.
-    queue: VecDeque<(String, Option<String>)>,
+    /// What was asked while it was answering, in order: the turns after the one it's on, each
+    /// keyed by its `Turn::id`, paired with the open question id (if any) on the main session
+    /// when that turn was submitted.
+    queue: VecDeque<QueuedTurn>,
     /// The open answerable question id on the main session when the currently running turn was
     /// asked, so a side reply meant for question A never resolves a newer question B.
     pending_id: Option<String>,
@@ -184,6 +218,18 @@ struct Open {
     /// When it finished what it was asked (`finished`), for its session to wait on you for, until
     /// it's asked again or closed with nothing left to answer.
     answered_at: Option<i64>,
+    /// The user explicitly stopped the running turn (`stop`): keep partial output, mark it
+    /// `"Stopped."`, don't mark `answered_at`, and escalate a second stop to ending the copy.
+    stopping: bool,
+    /// The running turn is being interrupted/steered for a Send-now prompt at the front of `queue`,
+    /// so its completion ends cleanly without an interrupt error and immediately starts the prompt.
+    redirecting: bool,
+}
+
+impl Open {
+    fn new(side: Side, title: String, started_at: i64, proc: Option<Proc>) -> Self {
+        Self { side, title, started_at, queue: VecDeque::new(), pending_id: None, proc, used: Instant::now(), answered_at: None, stopping: false, redirecting: false }
+    }
 }
 
 #[derive(Default)]
@@ -417,13 +463,13 @@ pub fn copy_pending_id(key: &str, secret: &str) -> Option<String> {
 /// one (`Reading`). `pending_id` records the main session's currently open answerable question id
 /// at the moment the user asked, so any side reply sent during that turn can resolve only that
 /// exact question and never hijack a later question.
-pub fn ask(board: &Board, cfg: &Config, key: &str, text: &str, from: Option<&str>, pending_id: Option<String>) -> Result<Side> {
+pub fn ask(board: &Board, cfg: &Config, key: &str, text: &str, from: Option<&str>, pending_id: Option<String>, now: bool) -> Result<Side> {
     let text = text.trim();
     if text.is_empty() {
         bail!("Ask it something: /side, then your question.");
     }
     let kept_in = store_path();
-    ask_with_pending(key, text, reading(from, &kept_in), None, pending_id, || recipe(board, cfg, key))
+    ask_with_opts(key, text, reading(from, &kept_in), None, pending_id, now, || recipe(board, cfg, key))
 }
 
 /// The side conversation a window showed as a question was asked, which the question goes on in:
@@ -549,10 +595,15 @@ pub fn ask_pr(board: &Board, cfg: &Config, key: &str, account: &str, on: RunsOn,
 /// with `made` when there's none, on the account, model and effort the asker chose, where they
 /// chose them.
 fn ask_with(key: &str, text: &str, reading: Option<Reading>, chosen: Option<(&str, RunsOn)>, made: impl FnOnce() -> Result<(Recipe, PathBuf, String)>) -> Result<Side> {
-    ask_with_pending(key, text, reading, chosen, None, made)
+    ask_with_opts(key, text, reading, chosen, None, false, made)
 }
 
+#[cfg(test)]
 fn ask_with_pending(key: &str, text: &str, reading: Option<Reading>, chosen: Option<(&str, RunsOn)>, pending_id: Option<String>, made: impl FnOnce() -> Result<(Recipe, PathBuf, String)>) -> Result<Side> {
+    ask_with_opts(key, text, reading, chosen, pending_id, false, made)
+}
+
+fn ask_with_opts(key: &str, text: &str, reading: Option<Reading>, chosen: Option<(&str, RunsOn)>, pending_id: Option<String>, send_now: bool, made: impl FnOnce() -> Result<(Recipe, PathBuf, String)>) -> Result<Side> {
     // Pasted files and screenshots go as their paths, which the copy reads, as they do to a session
     // (send.rs); the question shows as it was typed.
     let sent = crate::attachments::expand(text, crate::attachments::Style::Path);
@@ -576,7 +627,7 @@ fn ask_with_pending(key: &str, text: &str, reading: Option<Reading>, chosen: Opt
     // Made outside the lock: it reads the session's record, or asks GitHub about the PR.
     let made = if has_copy { None } else { Some(made()?) };
     let now = now_ms();
-    let (side, closed) = {
+    let (side, closed, kept_now) = {
         let mut st = state();
         st.next += 1;
         let id = st.next;
@@ -592,7 +643,7 @@ fn ask_with_pending(key: &str, text: &str, reading: Option<Reading>, chosen: Opt
                         o
                     }
                     None => match kept {
-                        Some(Some(k)) => Open { side: Side { id: k.id, key: key.to_string(), turns: k.turns, ended: true, ..Default::default() }, title: k.title, started_at: k.started_at, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None },
+                        Some(Some(k)) => Open::new(Side { id: k.id, key: key.to_string(), turns: k.turns, ended: true, ..Default::default() }, k.title, k.started_at, None),
                         Some(None) => bail!(DELETED),
                         // It was closing, and its copy has ended since.
                         None => bail!("Its copy just ended. Ask again."),
@@ -613,7 +664,8 @@ fn ask_with_pending(key: &str, text: &str, reading: Option<Reading>, chosen: Opt
             st.open.insert(key.to_string(), o);
             closed
         });
-        let o = st.open.entry(key.to_string()).or_insert_with(|| Open { side: Side { key: key.to_string(), ..Default::default() }, title: String::new(), started_at: now, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None });
+        let turn_id = format!("{now}-t{id}");
+        let o = st.open.entry(key.to_string()).or_insert_with(|| Open::new(Side { key: key.to_string(), ..Default::default() }, String::new(), now, None));
         let mut sent = sent;
         if let Some((copy, title)) = copy {
             // A new copy goes on in the open one where that was asked things before (its copy
@@ -631,29 +683,205 @@ fn ask_with_pending(key: &str, text: &str, reading: Option<Reading>, chosen: Opt
             o.side = Side { id, key: key.to_string(), turns, account: account.map(String::from), model: on.model.map(String::from), effort: on.effort.map(String::from), ..Default::default() };
             o.title = title;
             o.queue.clear();
+            o.stopping = false;
+            o.redirecting = false;
             o.proc = Some(copy);
         }
         o.used = Instant::now();
         o.answered_at = None;
-        o.side.turns.push(Turn { question: text.to_string(), at: now, ..Default::default() });
+        let turn = Turn { id: Some(turn_id.clone()), question: text.to_string(), at: now, ..Default::default() };
+        let mut kept_now = None;
         if o.side.running {
-            o.queue.push_back((sent, pending_id));
+            let q = QueuedTurn { id: turn_id, sent, pending_id };
+            if send_now {
+                kept_now = start_steer(o, turn, q);
+            } else {
+                o.side.turns.push(turn);
+                o.queue.push_back(q);
+            }
         } else {
+            o.side.turns.push(turn);
             o.side.running = true;
+            o.stopping = false;
+            o.redirecting = false;
             o.pending_id = pending_id;
             if let Some(p) = o.proc.as_mut() {
                 let lines = p.dialect.ask(&sent);
                 write(p, &lines);
             }
         }
-        (o.side.clone(), closed)
+        (o.side.clone(), closed, kept_now)
     };
     // The one open before is closed, and the one asked shows in its place.
     if let Some(away) = closed {
         put_away(away);
     }
+    keep(kept_now);
     notify(side.clone());
     changed();
+    Ok(side)
+}
+
+/// Inserts `turn` and `q` immediately after the active turn and steers/interrupts the running
+/// copy to handle `q` next. Returns `Some(Kept)` if a synchronous event completed a turn.
+fn start_steer(o: &mut Open, turn: Turn, q: QueuedTurn) -> Option<Kept> {
+    let after_active = o.side.turns.iter().position(|t| !t.done).map_or(o.side.turns.len(), |i| i + 1);
+    o.side.turns.insert(after_active, turn);
+    let sent = q.sent.clone();
+    o.queue.push_front(q);
+    o.redirecting = true;
+    o.stopping = false;
+    let Some(p) = o.proc.as_mut() else { return None };
+    match p.dialect.steer(&sent) {
+        Steer::Pending(lines) => {
+            write(p, &lines);
+            None
+        }
+        Steer::InterruptFirst(events, lines) => {
+            write(p, &lines);
+            let ended = events.iter().any(|e| matches!(e, Event::Done(_) | Event::Steered));
+            for e in events {
+                apply(o, e);
+            }
+            ended.then(|| kept_of(o)).flatten()
+        }
+    }
+}
+
+/// Stops the running side conversation turn for `key` (the open one, or `from` when viewing a
+/// closed one still answering), draining and returning any queued question texts so the caller can
+/// put them back in the composer box. First stop sends a graceful in-process interrupt keeping the
+/// copy alive; a second stop while already stopping force-ends a wedged copy.
+pub fn stop(key: &str, from: Option<&str>) -> Result<Vec<String>> {
+    let from = from.map(str::trim).filter(|id| !id.is_empty());
+    let (returned, side, kept, killed, closed_done) = {
+        let mut st = state();
+        let o = match from {
+            Some(id) if !st.open.get(key).is_some_and(|o| o.side.id == id) => st.closing.iter_mut().find(|o| o.side.key == key && o.side.id == id),
+            _ => st.open.get_mut(key),
+        };
+        let Some(o) = o else { return Ok(Vec::new()) };
+        if !o.side.running {
+            return Ok(Vec::new());
+        }
+        // Drain queued turns after the active turn so Stop never fires queued prompts unexpectedly.
+        let mut returned = Vec::new();
+        if let Some(active) = o.side.turns.iter().position(|t| !t.done) {
+            let mut i = active + 1;
+            while i < o.side.turns.len() {
+                if !o.side.turns[i].done {
+                    returned.push(o.side.turns.remove(i).question);
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        o.queue.clear();
+        o.used = Instant::now();
+        let (kept, killed) = if o.stopping || o.proc.is_none() {
+            // Second stop while still stopping (or copy already gone): end the copy cleanly.
+            let killed = o.proc.take();
+            if let Some(t) = current(&mut o.side) {
+                t.done = true;
+                t.tool = None;
+                t.answer = t.answer.trim().to_string();
+                t.error = Some("Stopped.".into());
+            }
+            o.stopping = false;
+            o.redirecting = false;
+            o.side.ended = true;
+            finished_as(o, false);
+            (kept_of(o), killed)
+        } else {
+            o.stopping = true;
+            o.redirecting = false;
+            let (events, lines) = o.proc.as_mut().unwrap().dialect.interrupt();
+            write(o.proc.as_mut().unwrap(), &lines);
+            let ended = events.iter().any(|e| matches!(e, Event::Done(_) | Event::Steered));
+            for e in events {
+                apply(o, e);
+            }
+            (ended.then(|| kept_of(o)).flatten(), None)
+        };
+        let side = o.side.clone();
+        let closed_done = side.closed && !side.running;
+        (returned, side, kept, killed, closed_done)
+    };
+    if let Some(p) = killed {
+        end(p);
+    }
+    let ended = kept.is_some();
+    keep(kept);
+    if closed_done {
+        if let Some(answered) = state().take_answered(&side.id) {
+            if let Some(p) = answered.proc {
+                end(p);
+            }
+        }
+    }
+    notify(side);
+    if ended || !returned.is_empty() {
+        changed();
+    }
+    Ok(returned)
+}
+
+/// Finds the open or closing side conversation for `key` holding queued turn `turn_id`.
+fn find_queued<'a>(st: &'a mut State, key: &str, turn_id: &str) -> Option<&'a mut Open> {
+    if st.open.get(key).is_some_and(|o| o.queue.iter().any(|q| q.id == turn_id)) {
+        return st.open.get_mut(key);
+    }
+    st.closing.iter_mut().find(|o| o.side.key == key && o.queue.iter().any(|q| q.id == turn_id))
+}
+
+/// Removes a queued question (`turn_id`) from `key`'s side conversation, returning its question
+/// text so the caller can edit or discard it.
+pub fn unqueue(key: &str, turn_id: &str) -> Result<String> {
+    let (question, side) = {
+        let mut st = state();
+        let Some(o) = find_queued(&mut st, key, turn_id) else {
+            bail!("That question has already started.");
+        };
+        let q_pos = o.queue.iter().position(|q| q.id == turn_id).unwrap();
+        o.queue.remove(q_pos);
+        let t_pos = o.side.turns.iter().position(|t| !t.done && t.id.as_deref() == Some(turn_id));
+        let question = match t_pos {
+            Some(i) => o.side.turns.remove(i).question,
+            None => bail!("That question has already started."),
+        };
+        o.used = Instant::now();
+        (question, o.side.clone())
+    };
+    notify(side);
+    changed();
+    Ok(question)
+}
+
+/// Sends an already-queued question (`turn_id`) immediately in `key`'s running side conversation,
+/// moving it ahead of any other queued questions and steering/interrupting the active turn.
+pub fn steer_queued(key: &str, turn_id: &str) -> Result<Side> {
+    let (side, kept) = {
+        let mut st = state();
+        let Some(o) = find_queued(&mut st, key, turn_id) else {
+            bail!("That question has already started.");
+        };
+        let q_pos = o.queue.iter().position(|q| q.id == turn_id).unwrap();
+        let q = o.queue.remove(q_pos).unwrap();
+        let Some(t_pos) = o.side.turns.iter().position(|t| !t.done && t.id.as_deref() == Some(turn_id)) else {
+            o.queue.insert(q_pos, q);
+            bail!("That question has already started.");
+        };
+        let turn = o.side.turns.remove(t_pos);
+        o.used = Instant::now();
+        let kept = start_steer(o, turn, q);
+        (o.side.clone(), kept)
+    };
+    let ended = kept.is_some();
+    keep(kept);
+    notify(side.clone());
+    if ended {
+        changed();
+    }
     Ok(side)
 }
 
@@ -997,8 +1225,8 @@ fn follow_with_path(from: &str, copy: &str, path: Option<&Path>) -> Result<()> {
             let rekey = |o: &mut Open| {
                 o.side.key = copy.to_string();
                 o.pending_id = None;
-                for (_, pid) in &mut o.queue {
-                    *pid = None;
+                for q in &mut o.queue {
+                    q.pending_id = None;
                 }
                 if let Some(p) = o.proc.as_mut() {
                     if !p.keys.iter().any(|k| k == from) {
@@ -1245,7 +1473,7 @@ fn heard_with_keep(id: u64, line: &Value, write_kept: impl FnOnce(Option<Kept>))
         // Heard from: a closed one at work on a long answer isn't stuck (`end_idle`).
         o.used = Instant::now();
         // Kept as each turn ends, so quitting loses only an answer half written.
-        let ended = events.iter().any(|e| matches!(e, Event::Done(_)));
+        let ended = events.iter().any(|e| matches!(e, Event::Done(_) | Event::Steered));
         for e in events {
             apply(o, e);
         }
@@ -1294,21 +1522,45 @@ fn apply(o: &mut Open, e: Event) {
                 t.tool = Some(line);
             }
         }
-        Event::Done(error) => {
+        Event::Steered => {
             if let Some(t) = current(&mut o.side) {
                 t.done = true;
                 t.tool = None;
                 t.answer = t.answer.trim().to_string();
-                t.error = error;
+                t.error = None;
+            }
+            o.redirecting = false;
+            o.stopping = false;
+            o.used = Instant::now();
+            if let Some(next) = o.queue.pop_front() {
+                o.pending_id = next.pending_id;
+            }
+        }
+        Event::Done(error) => {
+            let was_stopping = o.stopping;
+            let was_redirecting = o.redirecting;
+            o.stopping = false;
+            o.redirecting = false;
+            if let Some(t) = current(&mut o.side) {
+                t.done = true;
+                t.tool = None;
+                t.answer = t.answer.trim().to_string();
+                t.error = if was_stopping {
+                    Some("Stopped.".into())
+                } else if was_redirecting {
+                    None
+                } else {
+                    error
+                };
             }
             o.used = Instant::now();
             match (o.queue.pop_front(), o.proc.as_mut()) {
-                (Some((next, next_pending)), Some(p)) => {
-                    o.pending_id = next_pending;
-                    let lines = p.dialect.ask(&next);
+                (Some(next), Some(p)) => {
+                    o.pending_id = next.pending_id;
+                    let lines = p.dialect.ask(&next.sent);
                     write(p, &lines);
                 }
-                _ => finished(o),
+                _ => finished_as(o, !was_stopping),
             }
         }
     }
@@ -1317,7 +1569,11 @@ fn apply(o: &mut Open, e: Event) {
 /// It has answered all it was asked, or never will: that's for you to read, as a turn that ended
 /// is (`board::apply_side_answer`).
 fn finished(o: &mut Open) {
-    if o.side.running {
+    finished_as(o, true);
+}
+
+fn finished_as(o: &mut Open, mark_answered: bool) {
+    if mark_answered && o.side.running {
         o.answered_at = Some(now_ms());
     }
     o.side.running = false;
@@ -1498,6 +1754,7 @@ pub fn run_recipe_once(mut recipe: Recipe, cwd: &Path, prompt: &str, timeout: Du
                             }
                             Event::Done(Some(err)) => bail!("{err}"),
                             Event::Done(None) => return Ok((answer.trim().to_string(), tools)),
+                            Event::Steered => {}
                         }
                     }
                 }
@@ -1543,7 +1800,7 @@ pub fn run_session_once(board: &Board, cfg: &Config, key: &str, prompt: &str, re
             st.next += 1;
             format!("{started_at}-triage-{}", st.next)
         };
-        let turn = Turn { question: label.to_string(), answer: answer.clone(), done: true, error: None, tool: None, tools, at: started_at };
+        let turn = Turn { id: None, question: label.to_string(), answer: answer.clone(), done: true, error: None, tool: None, tools, at: started_at };
         keep(Some(Kept { id, key: key.to_string(), title, started_at, last_at: now, turns: vec![turn], answering: false, answered_at: None }));
         changed();
     }
@@ -1582,17 +1839,19 @@ mod tests {
         st.next += 1;
         let id = st.next;
         let proc = spawn(key, id, recipe, Path::new("/")).unwrap();
-        st.open.insert(key.to_string(), Open { side: Side { id: format!("t-{id}"), key: key.to_string(), ..Default::default() }, title: "A session".into(), started_at: 1, queue: VecDeque::new(), pending_id: None, proc: Some(proc), used: Instant::now(), answered_at: None });
+        st.open.insert(key.to_string(), Open::new(Side { id: format!("t-{id}"), key: key.to_string(), ..Default::default() }, "A session".into(), 1, Some(proc)));
         id
     }
 
     /// Asks as `ask` does once the copy is there.
     fn put(key: &str, text: &str) {
         let mut st = state();
+        st.next += 1;
+        let tid = format!("t-{}", st.next);
         let o = st.open.get_mut(key).unwrap();
-        o.side.turns.push(Turn { question: text.into(), ..Default::default() });
+        o.side.turns.push(Turn { id: Some(tid.clone()), question: text.into(), ..Default::default() });
         if o.side.running {
-            o.queue.push_back((text.into(), None));
+            o.queue.push_back(QueuedTurn { id: tid, sent: text.into(), pending_id: None });
         } else {
             o.side.running = true;
             let p = o.proc.as_mut().unwrap();
@@ -1715,7 +1974,7 @@ mod tests {
     #[test]
     fn one_asked_again_and_closed_again_is_not_taken_for_answered() {
         let mut st = State::default();
-        st.closing.push(Open { side: Side { id: "a".into(), key: "claude:c:1".into(), running: true, closed: true, ..Default::default() }, title: String::new(), started_at: 1, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None });
+        st.closing.push(Open::new(Side { id: "a".into(), key: "claude:c:1".into(), running: true, closed: true, ..Default::default() }, String::new(), 1, None));
         assert!(st.take_answered("a").is_none());
         st.closing[0].side.running = false;
         assert!(st.take_answered("a").is_some() && st.closing.is_empty());
@@ -1787,7 +2046,7 @@ mod tests {
 
     #[test]
     fn a_copy_with_nothing_to_answer_has_nothing_for_you_to_read() {
-        let mut o = Open { side: Side { id: "a".into(), key: "claude:c:1".into(), running: true, ..Default::default() }, title: "A session".into(), started_at: 1, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None };
+        let mut o = Open::new(Side { id: "a".into(), key: "claude:c:1".into(), running: true, ..Default::default() }, "A session".into(), 1, None);
         finished(&mut o);
         assert!(o.answered_at.is_some());
         // Ending again, once it's stopped answering, says nothing new.
@@ -1800,7 +2059,7 @@ mod tests {
     /// what's kept of it once it has answered is all that's left of it.
     #[test]
     fn one_closed_while_it_answers_keeps_its_answer_for_you_to_read() {
-        let mut o = Open { side: Side { id: "a".into(), key: "claude:c:1".into(), turns: vec![Turn { question: "one".into(), ..Default::default() }], running: true, closed: true, ..Default::default() }, title: "A session".into(), started_at: 1, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None };
+        let mut o = Open::new(Side { id: "a".into(), key: "claude:c:1".into(), turns: vec![Turn { question: "one".into(), ..Default::default() }], running: true, closed: true, ..Default::default() }, "A session".into(), 1, None);
         apply(&mut o, Event::Done(None));
         assert!(!o.side.running && o.answered_at.is_some());
         assert_eq!(kept_of(&o).unwrap().answered_at, o.answered_at);
@@ -2036,7 +2295,7 @@ mod tests {
 
     #[test]
     fn an_answer_starts_at_its_first_word() {
-        let mut o = Open { side: Side { id: "s1".into(), key: "claude:c:1".into(), turns: vec![Turn { question: "q".into(), at: 5, ..Default::default() }, Turn { question: "next".into(), at: 6, ..Default::default() }], running: true, ..Default::default() }, title: "A session".into(), started_at: 5, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None };
+        let mut o = Open::new(Side { id: "s1".into(), key: "claude:c:1".into(), turns: vec![Turn { question: "q".into(), at: 5, ..Default::default() }, Turn { question: "next".into(), at: 6, ..Default::default() }], running: true, ..Default::default() }, "A session".into(), 5, None);
         assert_eq!(kept_of(&o), None);
         for e in [Event::Said("\n\n".into()), Event::Tool("Read · `a.rs`\nmore".into()), Event::Said("It ".into()), Event::Tool("Bash · `git status`".into())] {
             apply(&mut o, e);
@@ -2045,7 +2304,7 @@ mod tests {
         for e in [Event::Said("does.\n".into()), Event::Done(None)] {
             apply(&mut o, e);
         }
-        let answered = Turn { question: "q".into(), answer: "It does.".into(), tools: vec!["Read · `a.rs`".into(), "Bash · `git status`".into()], tool: None, done: true, error: None, at: 5 };
+        let answered = Turn { id: None, question: "q".into(), answer: "It does.".into(), tools: vec!["Read · `a.rs`".into(), "Bash · `git status`".into()], tool: None, done: true, error: None, at: 5 };
         assert_eq!(o.side.turns[0], answered);
         assert!(!o.side.running);
         // What's kept is what has ended: the question still waiting isn't in it.
@@ -2088,7 +2347,7 @@ mod tests {
         let all: Vec<(String, Glance)> = [kept("a", "claude:c:1", 10), kept("b", "claude:c:1", 50), kept("c", "codex:x:2", 30)].iter().map(|k| (k.key.clone(), glance_of_kept(k))).collect();
         assert_eq!(all[0].1, Glance { id: "a".into(), question: "Why is it slow?".into(), asked: 1, running: false, open: false, started_at: 10, last_at: 11, answered_at: None });
         // `a` asked again: its copy answers the second question.
-        let o = Open { side: Side { id: "a".into(), key: "claude:c:1".into(), turns: vec![turn("Why is it slow?", 10, true), turn("And now?", 70, false)], running: true, ..Default::default() }, title: "A session".into(), started_at: 10, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None };
+        let o = Open::new(Side { id: "a".into(), key: "claude:c:1".into(), turns: vec![turn("Why is it slow?", 10, true), turn("And now?", 70, false)], running: true, ..Default::default() }, "A session".into(), 10, None);
         let by = glances_of(&all, vec![(o.side.key.clone(), glance_of_open(&o))]);
         let of = |key: &str| by[key].iter().map(|g| (g.id.as_str(), g.asked, g.running, g.open, g.last_at)).collect::<Vec<_>>();
         assert_eq!(of("claude:c:1"), [("b", 1, false, false, 51), ("a", 2, true, true, 70)]);
@@ -2182,7 +2441,7 @@ mod tests {
     #[test]
     fn closing_at_once_keeps_what_was_asked_and_says_what_it_cut_short() {
         let turn = |question: &str, answer: &str, done: bool| Turn { question: question.into(), answer: answer.into(), done, tool: (!done).then(|| "Read · `a.rs`".to_string()), ..Default::default() };
-        let mut o = Open { side: Side { id: "s1".into(), key: "claude:c:1".into(), turns: vec![turn("one", "Done.", true), turn("two", "Half of ", false), turn("three", "", false)], running: true, ..Default::default() }, title: "A session".into(), started_at: 5, queue: VecDeque::new(), pending_id: None, proc: None, used: Instant::now(), answered_at: None };
+        let mut o = Open::new(Side { id: "s1".into(), key: "claude:c:1".into(), turns: vec![turn("one", "Done.", true), turn("two", "Half of ", false), turn("three", "", false)], running: true, ..Default::default() }, "A session".into(), 5, None);
         cut_short(&mut o.side);
         let kept = kept_of(&o).unwrap();
         assert_eq!(kept.turns.iter().map(|t| (t.answer.as_str(), t.error.as_deref())).collect::<Vec<_>>(), [("Done.", None), ("Half of", Some("Closed before it finished.")), ("", Some("Closed before it answered."))]);
@@ -2518,7 +2777,7 @@ mod tests {
         let side_a = ask_with_pending(old_key, "from A", None, None, None, silent).unwrap();
         close(old_key);
         assert!(state().closing.iter().any(|o| o.side.id == side_a.id && o.side.key == old_key));
-        keep_at(&path, Kept { id: side_a.id.clone(), key: old_key.into(), title: "A".into(), started_at: 1, last_at: 2, turns: vec![Turn { question: "from A".into(), answer: "ok".into(), done: true, error: None, tool: None, tools: vec![], at: 1 }], answering: false, answered_at: None }).unwrap();
+        keep_at(&path, Kept { id: side_a.id.clone(), key: old_key.into(), title: "A".into(), started_at: 1, last_at: 2, turns: vec![Turn { id: None, question: "from A".into(), answer: "ok".into(), done: true, error: None, tool: None, tools: vec![], at: 1 }], answering: false, answered_at: None }).unwrap();
         follow_with_path(old_key, new_key, Some(&path)).unwrap();
         assert!(state().closing.iter().any(|o| o.side.id == side_a.id && o.side.key == new_key));
 
@@ -2531,7 +2790,7 @@ mod tests {
         // in `forgotten`, so when `new_key` later moves back to `old_key`, subsequent turns of
         // `id_b` still save under `old_key`.
         let id_b = "conv-created-on-b";
-        keep_at(&path, Kept { id: id_b.into(), key: new_key.into(), title: "B".into(), started_at: 10, last_at: 20, turns: vec![Turn { question: "on B".into(), answer: "yes".into(), done: true, error: None, tool: None, tools: vec![], at: 10 }], answering: false, answered_at: None }).unwrap();
+        keep_at(&path, Kept { id: id_b.into(), key: new_key.into(), title: "B".into(), started_at: 10, last_at: 20, turns: vec![Turn { id: None, question: "on B".into(), answer: "yes".into(), done: true, error: None, tool: None, tools: vec![], at: 10 }], answering: false, answered_at: None }).unwrap();
         forget_with_path(&path, old_key, id_b).unwrap();
         assert!(past_in(&path, new_key).iter().any(|k| k.id == id_b), "conversation created on B after move must stay untouched");
 
@@ -2545,8 +2804,8 @@ mod tests {
                 started_at: 10,
                 last_at: 30,
                 turns: vec![
-                    Turn { question: "on B".into(), answer: "yes".into(), done: true, error: None, tool: None, tools: vec![], at: 10 },
-                    Turn { question: "back on A".into(), answer: "still saved".into(), done: true, error: None, tool: None, tools: vec![], at: 25 },
+                    Turn { id: None, question: "on B".into(), answer: "yes".into(), done: true, error: None, tool: None, tools: vec![], at: 10 },
+                    Turn { id: None, question: "back on A".into(), answer: "still saved".into(), done: true, error: None, tool: None, tools: vec![], at: 25 },
                 ],
                 answering: false,
                 answered_at: None,
@@ -2573,7 +2832,7 @@ mod tests {
                 title: "Race".into(),
                 started_at: 40,
                 last_at: 45,
-                turns: vec![Turn { question: "racing".into(), answer: "in flight".into(), done: true, error: None, tool: None, tools: vec![], at: 40 }],
+                turns: vec![Turn { id: None, question: "racing".into(), answer: "in flight".into(), done: true, error: None, tool: None, tools: vec![], at: 40 }],
                 answering: false,
                 answered_at: None,
             },
@@ -2619,5 +2878,113 @@ mod tests {
         assert!(past_in(&retry_path, "codex:two:fail-b").iter().any(|k| k.id == "side-retry-1"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A dialect controlled from tests: `ask` leaves the turn open until we send an interrupt or
+    /// steer line back through `cat`.
+    struct Controllable {
+        native_steer: bool,
+    }
+
+    impl Dialect for Controllable {
+        fn open(&mut self) -> Vec<Value> {
+            Vec::new()
+        }
+        fn ask(&mut self, text: &str) -> Vec<Value> {
+            vec![json!({ "started": text })]
+        }
+        fn interrupt(&mut self) -> (Vec<Event>, Vec<Value>) {
+            (Vec::new(), vec![json!({ "interrupted": true })])
+        }
+        fn steer(&mut self, text: &str) -> Steer {
+            if self.native_steer {
+                Steer::Pending(vec![json!({ "steered": text })])
+            } else {
+                let (ev, lines) = self.interrupt();
+                Steer::InterruptFirst(ev, lines)
+            }
+        }
+        fn hear(&mut self, line: &Value) -> (Vec<Event>, Vec<Value>) {
+            if let Some(s) = line.get("started").and_then(Value::as_str) {
+                return (vec![Event::Said(format!("working:{s}"))], Vec::new());
+            }
+            if line.get("interrupted").is_some() {
+                return (vec![Event::Done(Some("interrupted".into()))], Vec::new());
+            }
+            if let Some(s) = line.get("steered").and_then(Value::as_str) {
+                return (vec![Event::Steered, Event::Said(format!("steered:{s}")), Event::Done(None)], Vec::new());
+            }
+            (Vec::new(), Vec::new())
+        }
+    }
+
+    fn controllable(native_steer: bool) -> Result<(Recipe, PathBuf, String)> {
+        Ok((
+            Recipe { program: crate::procs::posix_tool("cat").into(), args: Vec::new(), env: Vec::new(), unset: Vec::new(), dialect: Box::new(Controllable { native_steer }) },
+            PathBuf::from("/"),
+            "A session".into(),
+        ))
+    }
+
+    #[test]
+    fn stop_drains_queued_turns_marks_stopped_and_keeps_copy_alive() {
+        let key = "test:side:stop-drain";
+        ask_with_opts(key, "first", None, None, None, false, || controllable(false)).unwrap();
+        wait_for(key, |s| s.turns[0].answer == "working:first");
+        ask_with_opts(key, "second", None, None, None, false, || controllable(false)).unwrap();
+        let s = ask_with_opts(key, "third", None, None, None, false, || controllable(false)).unwrap();
+        assert_eq!(s.turns.len(), 3);
+
+        // Unqueue middle item ("second") first.
+        let q2_id = s.turns[1].id.clone().unwrap();
+        assert_eq!(unqueue(key, &q2_id).unwrap(), "second");
+        assert_eq!(get(key).unwrap().turns.iter().map(|t| t.question.as_str()).collect::<Vec<_>>(), ["first", "third"]);
+        // Active turn cannot be unqueued.
+        let t0_id = s.turns[0].id.clone().unwrap();
+        assert!(unqueue(key, &t0_id).is_err());
+
+        // Stop interrupts "first" and returns remaining queued ("third").
+        let returned = stop(key, None).unwrap();
+        assert_eq!(returned, vec!["third".to_string()]);
+        let done = wait_for(key, |s| !s.running);
+        assert_eq!(done.turns.len(), 1);
+        assert_eq!(done.turns[0].answer, "working:first");
+        assert_eq!(done.turns[0].error.as_deref(), Some("Stopped."));
+        assert!(!done.ended, "graceful stop keeps copy alive");
+        assert_eq!(answered_at(key), None, "manual stop does not mark unread answer");
+
+        // Follow-up still runs on the live copy.
+        ask_with_opts(key, "after stop", None, None, None, false, || controllable(false)).unwrap();
+        wait_for(key, |s| s.turns.len() == 2 && s.turns[1].answer == "working:after stop");
+        close_now(key);
+    }
+
+    #[test]
+    fn send_now_and_steer_queued_work_for_both_interrupt_first_and_native_steer() {
+        // 1. Interrupt-first dialect (Claude Code pattern).
+        let k1 = "test:side:steer-interrupt";
+        ask_with_opts(k1, "first", None, None, None, false, || controllable(false)).unwrap();
+        wait_for(k1, |s| s.turns[0].answer == "working:first");
+        ask_with_opts(k1, "queued-1", None, None, None, false, || controllable(false)).unwrap();
+        let s = ask_with_opts(k1, "queued-2", None, None, None, false, || controllable(false)).unwrap();
+        let q2_id = s.turns[2].id.clone().unwrap();
+        steer_queued(k1, &q2_id).unwrap();
+        // Turn 0 ends cleanly without an error, queued-2 jumps ahead of queued-1 and starts immediately!
+        let mid = wait_for(k1, |s| s.turns[0].done && s.turns[1].answer == "working:queued-2");
+        assert_eq!(mid.turns.iter().map(|t| t.question.as_str()).collect::<Vec<_>>(), ["first", "queued-2", "queued-1"]);
+        assert_eq!(mid.turns[0].error, None, "redirected turn finishes cleanly without error");
+        close_now(k1);
+
+        // 2. Native steer dialect (Codex / Antigravity ACP pattern) via ask_now.
+        let k2 = "test:side:steer-native";
+        ask_with_opts(k2, "first", None, None, None, false, || controllable(true)).unwrap();
+        wait_for(k2, |s| s.turns[0].answer == "working:first");
+        ask_with_opts(k2, "later", None, None, None, false, || controllable(true)).unwrap();
+        ask_with_opts(k2, "now!", None, None, None, true, || controllable(true)).unwrap();
+        let after = wait_for(k2, |s| s.turns[0].done && s.turns[1].done && s.turns[2].answer == "working:later");
+        assert_eq!(after.turns.iter().map(|t| t.question.as_str()).collect::<Vec<_>>(), ["first", "now!", "later"]);
+        assert_eq!(after.turns[0].error, None);
+        assert_eq!(after.turns[1].answer, "steered:now!");
+        close_now(k2);
     }
 }

@@ -374,6 +374,9 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SIDE_GET, here: side_get, back: side_back, ..ANY },
     Request { name: api::SIDE_PAST, here: side_past, back: kept_back, ..ANY },
     Request { name: api::SIDE_FORGET, here: side_forget, command: side_in_windows, ..ANY },
+    Request { name: api::SIDE_STOP, here: side_stop, command: side_in_windows, knows: side_controls, ..ANY },
+    Request { name: api::SIDE_UNQUEUE, here: side_unqueue, command: side_in_windows, knows: side_controls, ..ANY },
+    Request { name: api::SIDE_STEER, here: side_steer, command: side_in_windows, back: side_back, knows: side_controls, ..ANY },
     // The skills its box lists are read where the session's folder and account are.
     Request { name: api::SESSION_SKILLS, here: session_skills, ..ANY },
     // What a click opens is on the screen of the device it's on.

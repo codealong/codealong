@@ -108,6 +108,14 @@
   font: var(--type-meta);
   overflow-wrap: anywhere;
 }
+.ca-sidestrip-queued {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  color: var(--ink-3);
+  font: var(--type-meta);
+}
 .ca-sidestrip-error {
   color: var(--alert);
   font: var(--type-meta);
