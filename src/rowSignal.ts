@@ -64,7 +64,7 @@ export function repoChipParts(repo: string, project: string | null | undefined, 
  *  only while at least one helper is waiting on you, working or has an unread turn, and isn't
  *  snoozed (lanes.ts `helperAtWork`). */
 export function hasActiveHelpers(h: HelperCount | undefined): boolean {
-  return !!h && (h.waiting > 0 || h.working > 0 || h.each.some(helperAtWork));
+  return !!h && (h.waiting > 0 || h.working > 0 || h.each.some((g) => helperAtWork(g)));
 }
 
 /** What the helpers a session's row lists only on asking are, in a menu's words. */
@@ -133,12 +133,14 @@ export function relatedMenuItems(
   counts: { helpers?: HelperCount; runs?: RunCount; sides?: SideCount },
   shown: ReadonlySet<string>,
   onToggle: (shownKey: string) => void,
+  /** A bot's session, which lists its snoozed helpers as before (lanes.ts `helperAtWork`). */
+  bot = false,
 ): MenuSpec {
   const items: MenuSpec = [];
   const { helpers, runs, sides } = counts;
   if (helpers && helpers.count > 0) {
     const isShown = shown.has(sessionKey);
-    const away = helpers.each.filter((g) => !helperAtWork(g));
+    const away = helpers.each.filter((g) => !helperAtWork(g, bot));
     if (isShown || away.length > 0) {
       const label = isShown ? `Hide ${awayWord(away)} helpers` : helpers.count === 1 ? `Show ${awayWord(away)} helper` : `Show all ${helpers.count} helpers`;
       items.push({ label, run: () => onToggle(sessionKey) });

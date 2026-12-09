@@ -672,6 +672,10 @@ describe('folding what’s listed in full under a session', () => {
     const helpers = (k: string) => (k === 'boss' ? { count: 3, each: [{ status: 'working' as const, snoozedUntil: later }, { status: 'needs' as const, snoozedUntil: later }, { status: 'idle' as const }] } : undefined);
     const [fold] = foldsOf(members, new Set(['boss']), { ...counts, helpers });
     expect([fold.hides, fold.snoozed]).toEqual([2, 1]);
+    // In a bot's family a snoozed helper stays listed, as the bot lists it: only the finished one goes.
+    const bot = { ...members[0], bot: { id: 'b-1', slug: 'b', name: 'B', n: 1, current: true } };
+    const [underBot] = foldsOf([bot, members[1]], new Set(['boss']), { ...counts, helpers });
+    expect([underBot.hides, underBot.snoozed]).toEqual([1, 0]);
   });
 
   it('offers none where nothing is listed in full, or there are none of the kind', () => {

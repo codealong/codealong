@@ -181,30 +181,34 @@ export interface KidCount {
 /** Whether a helper stays in sight under its session without asking for all of them (Sessions'
  *  rows, `placeHelpers`; its chip; the way back from listing them all; its row's menu): at work,
  *  waiting on you or with a turn to see, and not snoozed apart, which puts it away as a finished
- *  one is until its time (asked 2026-12-08). A helper's glance (`HelperGlance`) has its listed
- *  status already. */
-export function helperAtWork(s: Pick<Session, 'status'> & Partial<Pick<Session, 'aside' | 'reading' | 'waitingHelpers' | 'snoozedUntil'>>): boolean {
-  return AGENT_BAY[listedStatus(s)] != null && !snoozedApart(s);
+ *  one is until its time (asked 2026-12-08). With `snoozeKeeps`, a snooze doesn't put it away:
+ *  a bot's helper, which the bot lists as before (boardLists.ts `unlistedHelpers`), and one you
+ *  pinned, which Pinned puts away itself (`asleepPins`). A helper's glance (`HelperGlance`) has
+ *  its listed status already. */
+export function helperAtWork(s: Pick<Session, 'status'> & Partial<Pick<Session, 'aside' | 'reading' | 'waitingHelpers' | 'snoozedUntil'>>, snoozeKeeps = false): boolean {
+  return AGENT_BAY[listedStatus(s)] != null && (snoozeKeeps || !snoozedApart(s));
 }
 
 /** Whether one of a kind stays listed under its session without asking for them all: a helper
- *  at work (`helperAtWork`), a run waiting on you (`unattended`), the side conversation
- *  answering (`sidesListed`). */
-function staysListed(kind: KidKind, g: KidCount['each'][number]): boolean {
-  return kind === 'helpers' ? helperAtWork(g) : kind === 'runs' ? g.status === 'needs' || g.status === 'error' : g.status === 'working';
+ *  at work (`helperAtWork`, a snoozed one too in a bot's family: `bots`), a run waiting on you
+ *  (`unattended`), the side conversation answering (`sidesListed`). */
+function staysListed(kind: KidKind, g: KidCount['each'][number], bots: boolean): boolean {
+  return kind === 'helpers' ? helperAtWork(g, bots) : kind === 'runs' ? g.status === 'needs' || g.status === 'error' : g.status === 'working';
 }
 
 /** The folds for the sessions of one family Sessions lists (`members`: the session at its head,
  *  then the ones under it), each kind listed in full for one of them that has any, with how many
- *  of them would leave the list (`staysListed`). */
-export function foldsOf(members: readonly Pick<Session, 'key' | 'title'>[], shown: ReadonlySet<string>, counts: Record<KidKind, (key: string) => KidCount | undefined>): Fold[] {
+ *  of them would leave the list (`staysListed`); in a bot's family, a snoozed helper stays, as
+ *  the bot lists it. */
+export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Partial<Pick<Session, 'bot'>>)[], shown: ReadonlySet<string>, counts: Record<KidKind, (key: string) => KidCount | undefined>): Fold[] {
   if (shown.size === 0) return [];
+  const bots = !!members[0]?.bot?.current;
   const out: Fold[] = [];
   for (const m of members) {
     for (const kind of ['helpers', 'runs', 'sides'] as const) {
       const c = counts[kind](m.key);
       if (!c || c.count === 0 || !shown.has(shownKeyOf(kind, m.key))) continue;
-      const away = c.each.filter((g) => !staysListed(kind, g));
+      const away = c.each.filter((g) => !staysListed(kind, g, bots));
       out.push({ kind, key: m.key, title: m.title, hides: away.length, ...(kind === 'helpers' && { snoozed: away.filter(snoozedApart).length }) });
     }
   }

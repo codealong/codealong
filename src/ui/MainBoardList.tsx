@@ -644,7 +644,7 @@ export function MainBoardList(p: MainBoardListProps) {
             {view === 'prs' && (
               <PrsView
                 pinned={pinnedPrRows}
-                snoozedPins={snoozedPinsOf(asleepPrPinRows, (r) => ({ name: r.pr.title, until: r.pr.snoozedUntil }), !sectionFolds.isFolded(SNOOZED_PR_PINS), sectionFolds.toggleFor(SNOOZED_PR_PINS), now)}
+                snoozedPins={snoozedPinsOf(asleepPrPinRows, (r) => ({ name: r.pr.title, snooze: r.pr }), !sectionFolds.isFolded(SNOOZED_PR_PINS), sectionFolds.toggleFor(SNOOZED_PR_PINS), now)}
                 onPlacePinned={(key, index) => prPins.place(pinnedPrRows.map((r) => r.pr.key), key, index)}
                 onUnpin={prPins.remove}
                 sections={prSecs}
@@ -679,7 +679,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 onPlaceBot={mainActs.moveBot}
                 listening={listeningRows}
                 pinned={pinnedRows}
-                snoozedPins={snoozedPinsOf(asleepPinRows, (r) => ({ name: r.session.title, until: r.session.snoozedUntil }), !sectionFolds.isFolded(SNOOZED_PINS), sectionFolds.toggleFor(SNOOZED_PINS), now)}
+                snoozedPins={snoozedPinsOf(asleepPinRows, (r) => ({ name: r.session.title, snooze: r.session }), !sectionFolds.isFolded(SNOOZED_PINS), sectionFolds.toggleFor(SNOOZED_PINS), now)}
                 topHelpers={topHelpers}
                 sections={sessionSecs}
                 groups={groupedSecs}

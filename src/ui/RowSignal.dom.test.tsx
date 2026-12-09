@@ -5,12 +5,13 @@ import { describe, expect, it } from 'vitest';
 import { act } from '../testing/dom';
 import * as fx from '../testing/fixtures';
 import { schedulesIn, type HelperCount, type RunCount, type SideCount } from '../boardLists';
+import type { snoozedWords } from '../snooze';
 import { ALL_PROJECTS } from '../quick';
 import { blankSchedule } from '../schedules';
 import type { ScheduleItem } from '../types';
 import { GroupBlock, type GroupActs } from './Groups';
 import { AgentRow } from './LaneRow';
-import { PinnedSection } from './PinnedSection';
+import { PinnedSection, snoozedPinsOf } from './PinnedSection';
 import { ProjectIcons, projectIconMap, ProjectShown } from './ProjectSaid';
 import { RepoChip, WorktreeChip } from './primitives';
 import { PrsView, type PrRowItem } from './PrsView';
@@ -265,8 +266,15 @@ describe('PinnedSection reorder hint', () => {
 
 // Asked 2026-12-08: a snoozed pin took the room of one at work in Pinned.
 describe('PinnedSection snoozed pins chip', () => {
-  const now = fx.NOW;
-  const snoozed = (open: boolean, onToggle?: () => void) => ({ pins: [{ name: 'Kestrel pricing notes', until: now + 6 * 86_400_000 }], open, onToggle, now });
+  // A snooze till its account has room, or till CI finishes, says so, as the Snooze menu does.
+  it('says what ends each snooze', () => {
+    const now = fx.NOW;
+    const until = (snooze: Parameters<typeof snoozedWords>[0]) => snoozedPinsOf([0], () => ({ name: 'n', snooze }), false, undefined, now)?.pins[0].until;
+    expect(until({ snoozedUntil: now + 31 * 86_400_000, snoozedForRoom: true })).toBe('it has room');
+    expect(until({ snoozedUntil: now + 86_400_000, snoozedWake: 'checks-done' })).toBe('CI finishes');
+    expect(snoozedPinsOf([], () => ({ name: 'n', snooze: {} }), false, undefined, now)).toBeUndefined();
+  });
+  const snoozed = (open: boolean, onToggle?: () => void) => ({ pins: [{ name: 'Kestrel pricing notes', until: 'Tue 9 AM' }], open, onToggle });
 
   it('counts the pins out of sight, says which on its chip, and shows them or hides them again', () => {
     let toggled = 0;
@@ -292,7 +300,7 @@ describe('PinnedSection snoozed pins chip', () => {
       // Every pin is counted, the sleeping one too, and the chip says how many sleep.
       expect(view.el.querySelector('#away .ca-bay-count')?.textContent).toBe('3');
       expect(away.textContent).toBe('1');
-      expect(away.title).toContain('Kestrel pricing notes: back');
+      expect(away.title).toContain('Kestrel pricing notes, until Tue 9 AM');
       expect(away.title).toMatch(/Click to show it\.$/);
       act(() => away.click());
       expect([toggled, folded]).toEqual([1, 0]);

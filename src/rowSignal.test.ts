@@ -195,6 +195,9 @@ describe('relatedMenuItems', () => {
     expect(relatedMenuItems('boss', { helpers: snoozed }, new Set(), toggle).map((i) => (i !== 'separator' ? i.label : '-'))).toEqual(['Show snoozed helper']);
     const both: HelperCount = { count: 3, working: 1, waiting: 0, each: [glance('working', 'h1'), { ...glance('needs', 'h2'), snoozedUntil: later }, glance('idle', 'h3')] };
     expect(relatedMenuItems('boss', { helpers: both }, new Set(['boss']), toggle).map((i) => (i !== 'separator' ? i.label : '-'))).toEqual(['Hide snoozed and finished helpers']);
+    // A bot lists its snoozed helpers as before, so its menu offers no toggle that changes nothing.
+    expect(relatedMenuItems('bot', { helpers: snoozed }, new Set(), toggle, true)).toEqual([]);
+    expect(relatedMenuItems('bot', { helpers: both }, new Set(['bot']), toggle, true).map((i) => (i !== 'separator' ? i.label : '-'))).toEqual(['Hide finished helpers']);
     // At work, snoozed or not, it stays.
     expect(relatedMenuItems('boss', { helpers: { count: 1, working: 1, waiting: 0, each: [{ ...glance('working', 'h1'), snoozedUntil: later }] } }, new Set(), toggle)).toEqual([]);
 
