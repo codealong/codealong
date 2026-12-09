@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { STAGE_COLUMNS, stageOfColumn, type BoardColumn, type BoardDoc } from './boards/model';
+import { botHeadsOf, botsListedRows, standIn } from './bots';
 import { memberTest, subjectsOf } from './boards/rules';
 import {
   ageListingChain,
@@ -857,6 +858,48 @@ describe('the Sessions view’s lists', () => {
       expect(under(new Set([runsShownKey('bot')]))).toEqual([['bot', ['run-asks', 'run']]]);
       // Asking for all its helpers isn't asking for its runs.
       expect(under(new Set(['bot']))).toEqual([['bot', ['run-asks']]]);
+    });
+
+    it('lists a working helper attached to a stand-in bot (no live session yet) under that bot in the default active view', () => {
+      const botLane = lane('/r/a', []);
+      const bItem = {
+        id: 'b-rel',
+        slug: 'release',
+        name: 'Release captain',
+        prompt: 'Ship.',
+        folder: '/r/a',
+        worktree: '/r/a',
+        account: 'claude',
+        freshAfter: '',
+        quiet: true,
+        paused: false,
+        may: { send: true, start: true, wake: false },
+        createdAt: 0,
+        updatedAt: 0,
+        n: 0,
+        waiting: 0,
+        triggers: [],
+        past: [],
+        runs: [],
+        notes: '/n.md',
+        attached: ['working-h'],
+      };
+      const standInRow = item(botLane, standIn(bItem, botLane, NOW));
+      expect(standInRow.session.bot?.current).toBe(false);
+      const heads = botHeadsOf([standInRow]);
+      expect(keysOf(heads)).toEqual(['bot:b-rel']);
+
+      const working = session('working-h', { status: 'working', live: true, helper: { parent: 'bot:b-rel', report: true, yours: false } });
+      const plain = session('plain', { status: 'idle' });
+      const rows = sessionItemsOf([lane('/r/a', [working, plain])]);
+      const restRows = placeHelpers(rows, false, new Set(), [...rows, ...heads]);
+      expect(keysOf(restRows)).toEqual(['plain']);
+      const unlistedRows = unlistedHelpers(rows, new Set(keysOf(restRows)), new Set());
+      const parts = botTops(heads, restRows, unlistedRows, 'apart');
+      expect(underOf(parts)).toEqual([['bot:b-rel', ['working-h']]]);
+      // In the default 'active' view, the stand-in bot becomes listed because its helper is working.
+      const listedBots = botsListedRows([standInRow], (k) => parts.under.get(k), 'active');
+      expect(keysOf(listedBots)).toEqual(['bot:b-rel']);
     });
 
     it('leaves a helper Sessions lists nowhere to the session among the rest it works for, as Sessions lists that one', () => {

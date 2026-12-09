@@ -17,12 +17,76 @@ use serde_json::Value;
 use crate::util::{self, words};
 use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, dashboards, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
 
-/// What a call runs with: the server's engine, your other devices, and the automatic reviewer.
+/// Who made a `calls::call` request, verified at the server socket (`server.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Caller {
+    /// Direct in-process call (tests or transports without peer PID).
+    #[default]
+    User,
+    /// Socket connection from OS process `pid` (`os::sock::peer_pid`).
+    Pid(u32),
+    /// Known agent session key (for tests).
+    Agent(String),
+}
+
+/// What a call runs with: the server's engine, your other devices, the automatic reviewer, and
+/// who invoked the call.
 #[derive(Clone)]
 pub struct Ctx {
     pub engine: engine::Handle,
     pub peers: peers::Peers,
     pub reviews: Arc<Mutex<autoreview::Reviewer>>,
+    pub caller: Caller,
+}
+
+/// Refuses calls that only your user may make (putting a session under a bot) when the caller
+/// resolves to an agent session.
+fn ensure_user_caller(c: &Ctx) -> Result<(), String> {
+    const REFUSED: &str = "Only your user can put a session under a bot: in Codealong, or with `codealong bot attach` in their own terminal.";
+    match &c.caller {
+        Caller::User => Ok(()),
+        Caller::Agent(_) => Err(REFUSED.into()),
+        Caller::Pid(pid) => {
+            let (board, archived) = c.engine.snapshot();
+            match crate::cli::caller_session_for_pid(&board, archived.iter().map(|(_, s)| s), *pid)? {
+                Some(_) => Err(REFUSED.into()),
+                None => Ok(()),
+            }
+        }
+    }
+}
+
+/// Core implementation of `attach_bot_session` parameterized by `support` and `cfg` for testing.
+fn attach_bot_session_in(
+    c: &Ctx,
+    support: &std::path::Path,
+    cfg: &config::Config,
+    bot: &str,
+    session: &str,
+    note: Option<&str>,
+    wake: bool,
+    now: i64,
+) -> Result<Option<i64>, String> {
+    ensure_user_caller(c)?;
+    let board = c.engine.board();
+    let (item, lane, sess) = crate::bots::check_attach(&board, cfg, bot, session, now)?;
+    let bot_id = item.bot.id.clone();
+    let may_send = item.bot.may.send;
+    let lane = lane.clone();
+    let sess = sess.clone();
+    let Some((at, prev)) = c.engine.attach_bot(sess.key.clone(), bot_id.clone()) else {
+        return Err("Codealong's engine didn't answer in time.".into());
+    };
+    let queued = if wake {
+        crate::bots::post_attached(support, &bot_id, &lane, &sess, note, may_send, now).map(|_| ())
+    } else {
+        crate::bots::queue_attached(support, &bot_id, &lane, &sess, note, may_send)
+    };
+    if let Err(e) = queued {
+        let _ = c.engine.restore_bot_attach(sess.key.clone(), prev);
+        return Err(words(e));
+    }
+    Ok(Some(at))
 }
 
 /// Metadata for one `calls!` handler, for generating `src/wire/commands.ts`.
@@ -1268,21 +1332,11 @@ calls! {
 
     /// Puts an existing local session under a bot as its helper (`SeenState::bot_helpers`),
     /// reporting its turns to the bot as they finish, and optionally wakes the bot with a handoff
-    /// message (and an optional note). Returns the time of the first board that shows it.
+    /// message (and an optional note) or queues the handoff for its next wake. User-only: enforced
+    /// against caller identity here as well as in the CLI.
     fn attach_bot_session(c, bot: String, session: String, note: Option<String>, wake: Option<bool>) -> Result<Option<i64>, String> {
         let cfg = config::current().map_err(words)?;
-        let board = c.engine.board();
-        let now = util::now_ms();
-        let (item, lane, sess) = crate::bots::check_attach(&board, &cfg, &bot, &session, now)?;
-        let bot_id = item.bot.id.clone();
-        let may_send = item.bot.may.send;
-        let lane = lane.clone();
-        let sess = sess.clone();
-        let at = c.engine.attach_bot(sess.key.clone(), bot_id.clone());
-        if wake.unwrap_or(true) {
-            crate::bots::post_attached(&config::support_dir(), &bot_id, &lane, &sess, note.as_deref(), may_send, now).map_err(words)?;
-        }
-        Ok(at)
+        attach_bot_session_in(c, &config::support_dir(), &cfg, &bot, &session, note.as_deref(), wake.unwrap_or(true), util::now_ms())
     }
 
     /// A change to a todo or to the labels. Returns the time of the first board that shows it.
@@ -1314,7 +1368,7 @@ mod tests {
     fn ctx() -> (Ctx, crate::fixtures::Scratch) {
         let dir = crate::fixtures::scratch("calls");
         let hooks = peers::Hooks { snapshot: Box::new(Default::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
-        (Ctx { engine: engine::Handle::over(model::Board::default()), peers: peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() }, dir)
+        (Ctx { engine: engine::Handle::over(model::Board::default()), peers: peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default(), caller: Caller::User }, dir)
     }
 
     #[test]
@@ -1386,7 +1440,7 @@ mod tests {
         let handle = engine::Handle::for_tests_extracted(board);
         assert!(handle.read(|b| b.session("claude:claude:arch-1").is_none()), "archived session extracted off live board");
         let hooks = peers::Hooks { snapshot: Box::new(Default::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
-        let c = Ctx { engine: handle, peers: peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() };
+        let c = Ctx { engine: handle, peers: peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default(), caller: Caller::User };
 
         // Unknown session keys are still rejected.
         let unknown = call(&c, "terminal_open", serde_json::json!({ "key": "claude:claude:missing", "folder": dir.to_string_lossy() })).unwrap().unwrap_err();
@@ -1410,5 +1464,68 @@ mod tests {
             assert_eq!(std::path::Path::new(&opened.folder), dir.as_path());
             let _ = terminals::close(&opened.id);
         }
+    }
+
+    #[test]
+    fn attach_bot_session_rejects_agents_rolls_back_on_queue_error_and_queues_quiet_attach() {
+        let dir = crate::fixtures::scratch("calls-attach-bot");
+        let cfg: config::Config = toml::from_str("[[accounts]]\nname = \"claude\"\nharness = \"claude\"\nhome = \"/tmp/c\"\n").unwrap();
+        let bot = crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), account: "claude".into(), ..Default::default() },
+            ..Default::default()
+        };
+        let sess = model::Session { title: "Fix CI".into(), ..crate::fixtures::session("claude:claude:fix") };
+        let board = model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![sess.clone()])], bots: vec![bot], ..model::Board::default() };
+        let (handle, seen) = engine::Handle::for_tests_attaching(board);
+        // Mark the session as user's own before attempting attach so rollback verifies `own` is restored too.
+        seen.lock().unwrap().make_own(&sess.key);
+
+        let make_ctx = |caller: Caller| Ctx {
+            engine: handle.clone(),
+            peers: peers::Peers::for_tests(),
+            reviews: Default::default(),
+            caller,
+        };
+
+        // 1. An agent caller is refused at the server without changing ownership or schedule-runs.json.
+        let agent_ctx = make_ctx(Caller::Agent("claude:claude:attacker".into()));
+        let err = attach_bot_session_in(&agent_ctx, &dir, &cfg, "b-1", &sess.key, Some("Take over"), true, 100).unwrap_err();
+        assert!(err.contains("Only your user"), "{err}");
+        assert_eq!(seen.lock().unwrap().bot_helper(&sess.key), None);
+        assert!(seen.lock().unwrap().is_own(&sess.key));
+        assert!(handle.board().bots[0].attached.is_empty());
+        assert!(schedules::load_runs_in(&dir).unwrap().fired.is_empty());
+
+        // 2. If writing schedule-runs.json fails (e.g., support path is a regular file, not a dir),
+        // ownership and `own` are rolled back atomically so retrying the same note succeeds cleanly.
+        let bad_support = dir.join("not-a-dir");
+        std::fs::write(&bad_support, "blocker").unwrap();
+        let user_ctx = make_ctx(Caller::User);
+        assert!(attach_bot_session_in(&user_ctx, &bad_support, &cfg, "b-1", &sess.key, Some("Watch CI"), true, 100).is_err());
+        assert_eq!(seen.lock().unwrap().bot_helper(&sess.key), None, "rollback removes bot attachment");
+        assert!(seen.lock().unwrap().is_own(&sess.key), "rollback restores prior own mark");
+        assert!(handle.board().bots[0].attached.is_empty(), "board no longer exposes messaging trust");
+
+        // Retrying the same note immediately against a valid support dir succeeds (not "already under").
+        let wake_dir = dir.join("wake");
+        std::fs::create_dir_all(&wake_dir).unwrap();
+        attach_bot_session_in(&user_ctx, &wake_dir, &cfg, "b-1", &sess.key, Some("Watch CI"), true, 200).unwrap();
+        assert_eq!(seen.lock().unwrap().bot_helper(&sess.key), Some("b-1"));
+        assert!(!seen.lock().unwrap().is_own(&sess.key));
+        assert_eq!(handle.board().bots[0].attached, vec![sess.key.clone()]);
+        assert_eq!(schedules::load_runs_in(&wake_dir).unwrap().fired.len(), 1);
+
+        // 3. Quiet attach (`wake = false`) after detaching leaves runs.fired empty (bot stays asleep)
+        // and stores a next_wake notice for the next scheduled wake.
+        let _ = handle.restore_bot_attach(sess.key.clone(), crate::state::BotAttachPrev { bot: None, own: true, talking: false });
+        let quiet_dir = dir.join("quiet");
+        std::fs::create_dir_all(&quiet_dir).unwrap();
+        attach_bot_session_in(&user_ctx, &quiet_dir, &cfg, "b-1", &sess.key, Some("Watch on Monday"), false, 300).unwrap();
+        assert_eq!(seen.lock().unwrap().bot_helper(&sess.key), Some("b-1"));
+        let runs = schedules::load_runs_in(&quiet_dir).unwrap();
+        assert!(runs.fired.is_empty(), "quiet attach must not wake the bot");
+        assert_eq!(runs.of["b-1"].next_wake.len(), 1);
+        assert_eq!(runs.of["b-1"].next_wake[0].key, sess.key);
+        assert!(runs.of["b-1"].next_wake[0].text.contains("Watch on Monday"));
     }
 }

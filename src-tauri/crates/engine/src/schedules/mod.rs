@@ -531,6 +531,8 @@ pub struct Track {
     /// The sessions it kept going before the one it has, the latest last, a bot's earlier sessions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub was: Vec<PastSession>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub next_wake: Vec<crate::bots::PendingNotice>,
 }
 
 fn is_zero(n: &u32) -> bool {

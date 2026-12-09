@@ -95,6 +95,7 @@ use self::whoami::*;
 use self::worktree::*;
 pub(crate) use self::account::account_check_on;
 pub(crate) use self::browser::browser_pages_on;
+pub(crate) use self::whoami::caller_session_for_pid;
 
 const ABOUT: &str = "Codealong from the command line: the todo list, every agent session on this machine, the worktrees they run in, and the accounts they run on.";
 const LONG_ABOUT: &str = "Codealong from the command line: the todo list, every agent session on this machine, the worktrees they run in, and the accounts they run on.

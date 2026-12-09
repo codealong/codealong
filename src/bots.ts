@@ -146,6 +146,13 @@ export function botActive(s: Standing, helpers: readonly Standing[] = []): boole
   return b === 'needs' || b === 'unread' || b === 'working';
 }
 
+/** The bot rows that can hold nested helpers under Bots (`useBoardLists.ts` -> `botTops`):
+ *  every bot's live current session AND every stand-in row (`bot:<id>`) for a bot with no live
+ *  session yet, so quietly attached working helpers stay visible under their bot. */
+export function botHeadsOf(rows: readonly SessionItem[]): SessionItem[] {
+  return rows.filter((r) => Boolean(r.session.bot?.current) || isStandIn(r.session));
+}
+
 /** The rows that lead Sessions (orchestrators.ts `leadRows`) as they're listed: every bot's with
  *  `all`, and while a search is on (`searching`), which lists what it finds, a helper under an
  *  idle bot too; else the active ones' (`botActive`, by the helpers listed under each, `under`);

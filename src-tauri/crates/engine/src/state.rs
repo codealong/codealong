@@ -234,6 +234,15 @@ pub struct ArchivedSession {
     pub only_here: bool,
 }
 
+/// Saved ownership marks for a session before `SeenState::attach_bot`, so a failed wake/handoff
+/// write can roll back atomically (`SeenState::restore_bot_attach`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BotAttachPrev {
+    pub bot: Option<String>,
+    pub own: bool,
+    pub talking: bool,
+}
+
 impl SeenState {
     /// The state of a first run: nothing seen, pinned, archived or snoozed, and turns that
     /// ended before now count as seen.
@@ -431,6 +440,41 @@ impl SeenState {
         self.own.iter().any(|k| k == key)
     }
 
+    /// Snapshot of a session's ownership marks before `attach_bot`, so a failed wake/handoff write
+    /// can roll back ownership and messaging trust atomically.
+    pub fn bot_attach_prev(&self, key: &str) -> BotAttachPrev {
+        BotAttachPrev {
+            bot: self.bot_helpers.get(key).cloned(),
+            own: self.is_own(key),
+            talking: self.is_talking(key),
+        }
+    }
+
+    /// Restores a session's ownership marks saved by `bot_attach_prev` before a failed attach.
+    /// True when anything changed.
+    pub fn restore_bot_attach(&mut self, key: &str, prev: &BotAttachPrev) -> bool {
+        let mut changed = false;
+        match &prev.bot {
+            Some(bot_id) => {
+                if self.bot_helpers.get(key) != Some(bot_id) {
+                    self.bot_helpers.insert(key.to_string(), bot_id.clone());
+                    changed = true;
+                }
+            }
+            None => changed |= self.bot_helpers.remove(key).is_some(),
+        }
+        let was_own = self.is_own(key);
+        if prev.own && !was_own {
+            self.own.push(key.to_string());
+            changed = true;
+        } else if !prev.own && was_own {
+            self.own.retain(|k| k != key);
+            changed = true;
+        }
+        changed |= self.set_talking(key, prev.talking);
+        changed
+    }
+
     /// Puts session `key` under bot `bot_id` as its helper, clearing any Make-it-my-own or talking
     /// mark on it. True when anything changed.
     pub fn attach_bot(&mut self, key: &str, bot_id: &str) -> bool {
@@ -456,11 +500,23 @@ impl SeenState {
         self.bot_helpers.iter().filter(|(_, b)| b.as_str() == bot_id).map(|(k, _)| k.clone()).collect()
     }
 
-    /// Drops bot attachments whose bot no longer exists, releasing those sessions back to yours.
+    /// Drops bot attachments whose bot no longer exists, releasing those sessions to the user
+    /// (`own`, so one that originally started as another session's helper doesn't snap back to its
+    /// former parent or restore messaging trust with it).
     pub fn prune_bot_helpers(&mut self, live_bots: &std::collections::HashSet<&str>) -> bool {
-        let before = self.bot_helpers.len();
-        self.bot_helpers.retain(|_, b| live_bots.contains(b.as_str()));
-        self.bot_helpers.len() != before
+        let removed: Vec<String> = self
+            .bot_helpers
+            .iter()
+            .filter(|(_, b)| !live_bots.contains(b.as_str()))
+            .map(|(k, _)| k.clone())
+            .collect();
+        if removed.is_empty() {
+            return false;
+        }
+        for key in removed {
+            self.make_own(&key);
+        }
+        true
     }
 
     /// Notes that you're talking to a helper, or that an agent took it back. True when that
@@ -1115,12 +1171,23 @@ mod tests {
         assert_eq!(s.bot_helper("codex:codex:s2"), None);
         assert!(s.is_own("codex:codex:s2"));
 
-        // Pruning drops attachments whose bot was deleted.
+        // Pruning drops attachments whose bot was deleted and releases them to the user (`own`).
         s.attach_bot("claude:claude:s3", "b-1");
         s.attach_bot("claude:claude:s4", "b-gone");
         let live: std::collections::HashSet<&str> = ["b-1"].into_iter().collect();
         assert!(s.prune_bot_helpers(&live));
         assert_eq!(s.bot_helper("claude:claude:s3"), Some("b-1"));
+        assert!(!s.is_own("claude:claude:s3"));
         assert_eq!(s.bot_helper("claude:claude:s4"), None);
+        assert!(s.is_own("claude:claude:s4"), "released session becomes user's own rather than reverting to an old parent");
+
+        // Rollback restores prior bot/own/talking marks cleanly.
+        let prev = s.bot_attach_prev("claude:claude:s4");
+        assert!(s.attach_bot("claude:claude:s4", "b-1"));
+        assert_eq!(s.bot_helper("claude:claude:s4"), Some("b-1"));
+        assert!(!s.is_own("claude:claude:s4"));
+        assert!(s.restore_bot_attach("claude:claude:s4", &prev));
+        assert_eq!(s.bot_helper("claude:claude:s4"), None);
+        assert!(s.is_own("claude:claude:s4"));
     }
 }

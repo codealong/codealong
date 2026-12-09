@@ -370,7 +370,7 @@ pub fn start() -> Result<Ctx, String> {
             c.ended_with_server(ended, util::now_ms());
         }
     }
-    let ctx = Ctx { engine: engine.clone(), peers: peers.clone(), reviews };
+    let ctx = Ctx { engine: engine.clone(), peers: peers.clone(), reviews, caller: crate::calls::Caller::User };
     server::serve(bound, ctx.clone())?;
     // What a command you ran for a session printed goes to that session once it ends, as your
     // message: the `!` you ran it with is for the session to read it.

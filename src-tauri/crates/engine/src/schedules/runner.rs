@@ -208,6 +208,8 @@ pub(crate) struct Done {
     /// A run of a schedule that runs once went: the schedule as the run read it, which it finishes
     /// (`Schedule::finished_at`) unless it was told meanwhile to run otherwise (`finishes`).
     pub(crate) finished: Option<Schedule>,
+    /// Keys of `Track::next_wake` notices consumed into this run (or its queue), to prune on save.
+    pub(crate) cleared_next: Vec<String>,
 }
 
 static POKE: OnceLock<Mutex<Tx<()>>> = OnceLock::new();
@@ -962,6 +964,9 @@ fn apply_done(runs: &mut Runs, id: &str, done: Done) {
     }
     if let Some(q) = done.queued {
         t.queued = q;
+    }
+    if !done.cleared_next.is_empty() {
+        t.next_wake.retain(|n| !done.cleared_next.contains(&n.key));
     }
     note_seen(t, done.seen);
     if let Some(r) = done.record {
@@ -1742,6 +1747,7 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
         fired: cause.fired.clone(),
         due: cause.due,
         delivered: false,
+        cleared_next: Vec::new(),
     })
 }
 

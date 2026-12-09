@@ -136,6 +136,59 @@ pub(super) fn by_process_with<'a>(board: &'a Board, extra: impl IntoIterator<Ite
     session_above(chain, &live).or_else(|| hosted_above(chain, &live, |p| procs::environment(p).map(|env| crate::harness::started_under(&env)).unwrap_or_default()))
 }
 
+/// Whether the OS process `pid` connected to `codealong.sock` belongs to an agent session.
+/// Returns `Ok(Some(key))` when `pid` is or runs under a live session (by PID ancestry or
+/// harness/Codealong session env), `Ok(None)` for a user caller (Codealong's GUI app or a user
+/// terminal), and `Err(...)` when the caller process already exited before it could be verified.
+pub(crate) fn caller_session_for_pid<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a Session>, pid: u32) -> std::result::Result<Option<String>, String> {
+    let chain = chain_of(pid);
+    let extra: Vec<&'a Session> = extra.into_iter().collect();
+    caller_session_in(board, &extra, &chain, std::process::id(), |p| {
+        procs::environment(p)
+            .map(|env| {
+                let var = env.get(crate::start::SESSION_VAR).filter(|v| !v.trim().is_empty()).cloned();
+                (crate::harness::started_under(&env), var)
+            })
+            .unwrap_or_default()
+    })
+}
+
+fn caller_session_in<'a>(
+    board: &'a Board,
+    extra: &[&'a Session],
+    chain: &[(u32, String)],
+    server_pid: u32,
+    env_of: impl Fn(u32) -> (Vec<(Harness, String)>, Option<String>),
+) -> std::result::Result<Option<String>, String> {
+    if chain.is_empty() {
+        return Err("Couldn't verify caller process.".into());
+    }
+    let live: Vec<&Session> = all_sessions(board).into_iter().map(|(s, _)| s).chain(extra.iter().copied()).filter(|s| s.live).collect();
+    let app = chain.iter().enumerate().skip(1).find_map(|(i, (p, _))| (*p == server_pid).then_some(i));
+    let scope = &chain[..app.unwrap_or(chain.len())];
+    if let Some(key) = scope.iter().find_map(|(p, _)| live.iter().find(|s| s.pid == Some(*p))).map(|s| s.key.clone()) {
+        return Ok(Some(key));
+    }
+    let (inherited_under, inherited_var) = app.map(|i| env_of(chain[i].0)).unwrap_or_default();
+    for (p, _) in scope {
+        let (under, session_var) = env_of(*p);
+        if let Some(key) = under
+            .into_iter()
+            .filter(|u| !inherited_under.contains(u))
+            .find_map(|(h, id)| live.iter().find(|s| s.harness == h && s.id == id))
+            .map(|s| s.key.clone())
+        {
+            return Ok(Some(key));
+        }
+        if *p != server_pid {
+            if let Some(var) = session_var.filter(|v| inherited_var.as_deref() != Some(v.as_str())) {
+                return Ok(Some(var));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// The live session nearest above this command, given its chain of processes (`chain`, this
 /// command first, each with its name): a session started from another's shell (`claude -p` run
 /// by an agent) is inside it. The chain is read only as far as Codealong's own app, a process of
@@ -1045,5 +1098,45 @@ mod tests {
         let env = |var: &str| (var == "CLAUDE_CONFIG_DIR").then(|| home.clone().into_os_string());
         assert_eq!(started_key(&cfg, "claude", "abc", env, |_| true).as_deref(), Some("claude:claude-work:abc"));
         assert_eq!(started_key(&cfg, "claude", "abc", env, crate::install::has_skill), None, "the skill's own copy, which a plugin install leaves out");
+    }
+
+    #[test]
+    fn caller_session_in_identifies_agents_across_pid_hosted_and_env_without_trusting_process_names() {
+        let mut s_cli = Session::new(Harness::Claude, "claude", "cli-1");
+        s_cli.live = true;
+        s_cli.pid = Some(200);
+        let mut s_hosted = Session::new(Harness::Codex, "codex", "hosted-1");
+        s_hosted.live = true;
+        s_hosted.hosted = true;
+        let mut s_app = Session::new(Harness::Codex, "codex", "app-1");
+        s_app.live = true;
+        let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![s_cli.clone(), s_hosted.clone(), s_app.clone()])], ..Board::default() };
+        let empty_env = |_: u32| (Vec::new(), None);
+
+        // Empty ancestry (disconnected process) is refused rather than treated as user.
+        assert!(caller_session_in(&board, &[], &[], 999, empty_env).is_err());
+
+        // Plain user terminal or GUI app under launchd is allowed.
+        let user_chain = vec![(500, "codealong".into()), (400, "zsh".into()), (1, "launchd".into())];
+        assert_eq!(caller_session_in(&board, &[], &user_chain, 999, empty_env), Ok(None));
+
+        // Agent running a renamed binary ("Codealong") under its session PID is still caught.
+        let spoof_chain = vec![(501, "Codealong".into()), (300, "zsh".into()), (200, "claude".into()), (1, "launchd".into())];
+        assert_eq!(caller_session_in(&board, &[], &spoof_chain, 999, empty_env), Ok(Some(s_cli.key.clone())));
+
+        // Hosted agent running under server_pid is caught by its non-inherited session env var,
+        // ignoring an ancestor session var inherited by the server itself.
+        let hosted_chain = vec![(600, "python3".into()), (550, "sh".into()), (999, "codealong".into()), (200, "claude".into())];
+        let hosted_env = |p: u32| match p {
+            999 => (vec![(Harness::Claude, "cli-1".into())], None),
+            600 => (vec![(Harness::Claude, "cli-1".into()), (Harness::Codex, "hosted-1".into())], None),
+            _ => (Vec::new(), None),
+        };
+        assert_eq!(caller_session_in(&board, &[], &hosted_chain, 999, hosted_env), Ok(Some(s_hosted.key.clone())));
+
+        // Codex/desktop app tool subprocess outside server_pid is caught via session env var.
+        let app_chain = vec![(700, "python3".into()), (1, "launchd".into())];
+        let app_env = |p: u32| if p == 700 { (vec![(Harness::Codex, "app-1".into())], None) } else { (Vec::new(), None) };
+        assert_eq!(caller_session_in(&board, &[], &app_chain, 999, app_env), Ok(Some(s_app.key)));
     }
 }
