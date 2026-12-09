@@ -675,6 +675,7 @@ export function MainBoardList(p: MainBoardListProps) {
             {view === 'sessions' && (
               <SessionsView
                 orchestrators={orchestratorRows}
+                searching={!!query}
                 botKeys={botKeys}
                 onPlaceBot={mainActs.moveBot}
                 listening={listeningRows}

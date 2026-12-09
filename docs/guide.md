@@ -5690,7 +5690,7 @@ click on one shows it, listed under the session (a finished one too), with its c
 panel; its arrow opens it where it runs, and a right-click has its menu. A double-click on the
 chip, or the card's *List them all under it*, lists all its helpers under it, finished ones too,
 until another, or until the row at the end of what's listed under it (*Hide 3 finished helpers*,
-there while any of them would go) takes them away again; Codealong remembers that across launches. Its panel lists them all under its title, as *Its helper*. The helper's own panel
+there while any of them would go, and while a search is on) takes them away again; Codealong remembers that across launches. Its panel lists them all under its title, as *Its helper*. The helper's own panel
 says *Helper of* that session over its title, and an automatic review's says *Review of* its PR.
 A helper whose session isn't listed (filtered out, or a review of a PR that waits on your review,
 which has no session of yours) is listed on its own only while it waits on you, not snoozed, with a *Helper* or
