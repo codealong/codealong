@@ -263,6 +263,59 @@ describe('PinnedSection reorder hint', () => {
   });
 });
 
+// Asked 2026-12-08: a snoozed pin took the room of one at work in Pinned.
+describe('PinnedSection snoozed pins chip', () => {
+  const now = fx.NOW;
+  const snoozed = (open: boolean, onToggle?: () => void) => ({ pins: [{ name: 'Kestrel pricing notes', until: now + 6 * 86_400_000 }], open, onToggle, now });
+
+  it('counts the pins out of sight, says which on its chip, and shows them or hides them again', () => {
+    let toggled = 0;
+    let folded = 0;
+    const view = mount(
+      <>
+        <div id="away">
+          <PinnedSection items={['a', 'b']} row={(x) => <div key={x}>{x}</div>} snoozed={snoozed(false, () => toggled++)} onToggle={() => folded++} />
+        </div>
+        <div id="open">
+          <PinnedSection items={['a', 'b', 'c']} row={(x) => <div key={x}>{x}</div>} snoozed={snoozed(true, () => toggled++)} />
+        </div>
+        <div id="searching">
+          <PinnedSection items={['a']} row={(x) => <div key={x}>{x}</div>} snoozed={snoozed(true)} />
+        </div>
+        <div id="none">
+          <PinnedSection items={['a']} row={(x) => <div key={x}>{x}</div>} />
+        </div>
+      </>,
+    );
+    try {
+      const away = view.el.querySelector<HTMLButtonElement>('#away .ca-bay-chip button')!;
+      // Every pin is counted, the sleeping one too, and the chip says how many sleep.
+      expect(view.el.querySelector('#away .ca-bay-count')?.textContent).toBe('3');
+      expect(away.textContent).toBe('1');
+      expect(away.title).toContain('Kestrel pricing notes: back');
+      expect(away.title).toMatch(/Click to show it\.$/);
+      act(() => away.click());
+      expect([toggled, folded]).toEqual([1, 0]);
+      // The heading's room past the chip still folds it.
+      act(() => view.el.querySelector<HTMLElement>('#away .ca-bay')!.click());
+      expect([toggled, folded]).toEqual([1, 1]);
+      // Listed: the count is the rows', and the chip, ringed as a toggle that's on, hides it again.
+      expect(away.classList.contains('is-shown')).toBe(false);
+      expect(view.el.querySelector('#open .ca-bay-chip button')?.classList.contains('is-shown')).toBe(true);
+      expect(view.el.querySelector('#open .ca-bay-count')?.textContent).toBe('3');
+      expect(view.el.querySelector<HTMLButtonElement>('#open .ca-bay-chip button')?.title).toMatch(/Click to hide it again\.$/);
+      // A search lists it anyway: the chip only says so.
+      expect(view.el.querySelector('#searching .ca-bay-chip button')).toBeNull();
+      expect(view.el.querySelector<HTMLElement>('#searching .ca-bay-chip .ca-chip')?.title).toContain('listed while you search');
+      // No snoozed pins, no chip.
+      expect(view.el.querySelector('#none .ca-bay-chip')).toBeNull();
+      expect(view.el.querySelector('#none .ca-bay')?.classList.contains('has-chip')).toBe(false);
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
 describe('PRs, Todo, and Schedules row cleanups', () => {
   it('hides diff on one-line PR rows and disposable worktrees on two-line PR rows', () => {
     const disposable = fx.lane({ project: 'Northwind', repo: 'sdk', callsign: 'random-slug', origin: 'script', reuse: undefined });

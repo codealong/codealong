@@ -115,7 +115,11 @@ chips at the line's end, the last of them giving way first, then the title.
 Every session, under headings as the other views have them, once it has something in it: an agent
 just opened in a terminal and still at its start screen joins the list with its first prompt, so
 it's never an empty card or Your turn. Pinned ones come first in your order
-(drag or ⌃⌘↑ ⌃⌘↓). Drag any session up among them to pin it there,
+(drag or ⌃⌘↑ ⌃⌘↓). A pinned one you snoozed is out of sight there, with what's under it, until its
+time: Pinned's heading counts it, and a chip beside the count (the snooze icon and how many) lists
+the snoozed ones in their places, quieter, until you click it again or the app next opens. A search
+lists them too, as does showing one from elsewhere, and one with a helper that waits on you stays in
+sight. Drag any session up among them to pin it there,
 and a pinned one down to the rest to unpin it. View, in the bar over the list, has its four
 settings: Sort, Group (see [Grouped by project, repo or worktree](#grouped-by-project-repo-or-worktree)), Started
 sessions (see [Where a session came from](#where-a-session-came-from)) and Rows. Sort orders the
@@ -2201,7 +2205,9 @@ newer one's) is passed over and said, so teammates on other versions still read 
 #### Pins, approvals and snoozes
 
 The PRs you pinned come first, in your order (`p`, Pin PR in its menu, or drag its row up to the
-top; drag a pinned one down to unpin it, or ⌃⌘↑ ⌃⌘↓ to reorder), whatever the age filter says. Then
+top; drag a pinned one down to unpin it, or ⌃⌘↑ ⌃⌘↓ to reorder), whatever the age filter says; one
+whose review or merge you snoozed is out of sight behind the chip on Pinned's heading until its
+time, as a snoozed pinned session is in Sessions. Then
 reviews asked of you; they're listed for every repo a project has here, one checked out only on its
 default branch too, whose other PRs aren't read. Approve is on the strip over a PR's panel and in
 its menu, not on its row, for any open PR but your own (GitHub doesn't let you approve that), your

@@ -25,7 +25,7 @@ import { helpsAnAgent, listedStatus } from '../lanes';
 import { heldForAgent, prFlag, type PrPrimary } from '../prStatus';
 import type { GitInfo, Lane, PrItem, Session } from '../types';
 import { rowsOptions, type RowLines } from './ListBar';
-import { PinnedSection } from './PinnedSection';
+import { PinnedSection, type SnoozedPins } from './PinnedSection';
 import { PrLabels } from './PrLabels';
 import { PrPills } from './PrPills';
 import { ProjectSaidHere } from './ProjectSaid';
@@ -309,7 +309,7 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
     <Row
       id={domId}
       selected={selected}
-      className={cx('ca-lane', 'is-item', 'ca-prrow', slim && 'is-slim', requested && 'is-requested', flag && `is-flag-${flag}`, drag?.pinIndex != null && 'is-pinned')}
+      className={cx('ca-lane', 'is-item', 'ca-prrow', slim && 'is-slim', requested && 'is-requested', flag && `is-flag-${flag}`, drag?.pinIndex != null && 'is-pinned', reviewSnoozed(pr) && 'is-snoozed')}
       drag={drag}
       // ⌘ adds it to the ones picked or leaves it out, ⇧ picks the rows up to it.
       onSelect={(e) => onSelect(selectHow(e))}
@@ -386,6 +386,8 @@ function PrRow({ item, domId, now, slim, opened, onShowRepo, selected, onSelect,
 interface PrsViewProps {
   /** The PRs you pinned, in your order; they're left out of the sections. */
   pinned: PrRowItem[];
+  /** The pinned ones snoozed out of sight, for the chip on Pinned's heading that lists them. */
+  snoozedPins?: SnoozedPins;
   /** The rest under their headings, in `sort`'s order. */
   sections: PrSection[];
   /** The rest grouped instead, when the list is grouped (groups.ts), and what the groups' headings
@@ -421,7 +423,7 @@ interface PrsViewProps {
 const SECTION_ICON: Partial<Record<PrSection['id'], string>> = { requested: 'eye', ready: 'circle-check', work: 'tool', agent: 'hourglass', fixing: 'refresh', working: 'code', mine: 'user', others: 'pr', waiting: 'clock', drafts: 'pr-draft', unasked: 'pr', snoozed: 'zzz', done: 'merge' };
 
 export function PrsView(props: PrsViewProps) {
-  const { pinned, sections, groups, groupActs, sort, onShowRepo, lines, now, selectedKey, picked, domId, showDone, onToggleDone, onSelect, onOpen, onOpenSession, onContextMenu, onPlacePinned, onUnpin } = props;
+  const { pinned, snoozedPins, sections, groups, groupActs, sort, onShowRepo, lines, now, selectedKey, picked, domId, showDone, onToggleDone, onSelect, onOpen, onOpenSession, onContextMenu, onPlacePinned, onUnpin } = props;
   const byKey = (key: string) => pinned.find((r) => r.pr.key === key) ?? (groups ? groupsOf(groups).flatMap((g) => g.rows) : sections.flatMap((s) => s.rows)).find((r) => r.pr.key === key);
   const drag = useRowDrag({
     onPlace: onPlacePinned,
@@ -482,7 +484,7 @@ export function PrsView(props: PrsViewProps) {
     <>
       {/* The first pin lands at the top of the list. */}
       {pinned.length === 0 && drag.dropIndex === 0 && <div className="ca-dropline" />}
-      {pinned.length > 0 && <PinnedSection items={pinned} row={row} />}
+      {(pinned.length > 0 || snoozedPins) && <PinnedSection items={pinned} row={row} snoozed={snoozedPins} />}
       {drag.ghost}
       {groupDrag.ghost}
       {groups && groupActs ? (

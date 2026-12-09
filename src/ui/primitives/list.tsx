@@ -140,15 +140,17 @@ export function BayHeader({ bay, count, action, folded, onToggle }: { bay: Bay; 
   );
 }
 
-/** A section that isn't a bay: Pinned, the days in Sessions, Archived. */
-export function SectionHeader({ icon, label, count, hint, folded, onToggle }: { icon?: string; label: string; count: number; hint?: ReactNode; folded?: boolean; onToggle?: () => void }) {
+/** A section that isn't a bay: Pinned, the days in Sessions, Archived. A `chip` goes right after
+ *  its count (Pinned's snoozed pins): a click on the heading's room past it folds it all the same. */
+export function SectionHeader({ icon, label, count, chip, hint, folded, onToggle }: { icon?: string; label: string; count: number; chip?: ReactNode; hint?: ReactNode; folded?: boolean; onToggle?: () => void }) {
   return (
-    <div className={cx('ca-bay ca-bay--section', folded && 'is-folded')} role="heading" aria-level={3}>
+    <div className={cx('ca-bay ca-bay--section', folded && 'is-folded', !!chip && 'has-chip')} role="heading" aria-level={3} onClick={!!chip && onToggle ? (e) => e.target === e.currentTarget && onToggle() : undefined}>
       <BayLead folded={folded} onToggle={onToggle}>
         {icon && <Icon name={icon} size={12} />}
         <span>{label}</span>
         <span className="ca-bay-count">{count}</span>
       </BayLead>
+      {chip && <span className="ca-bay-chip">{chip}</span>}
       {hint && <span className="ca-bay-action ca-bay-hint">{hint}</span>}
     </div>
   );

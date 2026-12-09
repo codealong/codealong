@@ -21,7 +21,7 @@ import type { SelectHow } from '../picks';
 import type { usePins } from '../pins';
 import { inProject } from '../quick';
 import { scheduleOf } from '../schedules';
-import type { useSectionFolds } from '../sectionFolds';
+import { SNOOZED_PINS, SNOOZED_PR_PINS, type useSectionFolds } from '../sectionFolds';
 import type { TodoItem, useTodoStore } from '../todos';
 import type { Board, DevicesView, Lane, Session, Theme } from '../types';
 import { matchesDeviceFilter, type useArchivedSessions } from '../useArchivedSessions';
@@ -40,6 +40,7 @@ import type { GroupActs } from './Groups';
 import { KanbanView } from './KanbanView';
 import { byWords, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting } from './ListBar';
 import type { Drill } from './MainPanel';
+import { snoozedPinsOf } from './PinnedSection';
 import { ALL_PROJECTS } from './ProjectSwitcher';
 import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
 import { Button, cx, Icon, Tabs } from './primitives';
@@ -227,6 +228,7 @@ export function MainBoardList(p: MainBoardListProps) {
     botsListed,
     listeningRows,
     pinnedRows,
+    asleepPinRows,
     topHelpers,
     sessionSecs,
     groupedSecs,
@@ -242,6 +244,7 @@ export function MainBoardList(p: MainBoardListProps) {
     githubPrs,
     prCounts,
     pinnedPrRows,
+    asleepPrPinRows,
     prSecs,
     groupedPrs,
     labelById,
@@ -641,6 +644,7 @@ export function MainBoardList(p: MainBoardListProps) {
             {view === 'prs' && (
               <PrsView
                 pinned={pinnedPrRows}
+                snoozedPins={snoozedPinsOf(asleepPrPinRows, (r) => ({ name: r.pr.title, until: r.pr.snoozedUntil }), !sectionFolds.isFolded(SNOOZED_PR_PINS), sectionFolds.toggleFor(SNOOZED_PR_PINS), now)}
                 onPlacePinned={(key, index) => prPins.place(pinnedPrRows.map((r) => r.pr.key), key, index)}
                 onUnpin={prPins.remove}
                 sections={prSecs}
@@ -675,6 +679,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 onPlaceBot={mainActs.moveBot}
                 listening={listeningRows}
                 pinned={pinnedRows}
+                snoozedPins={snoozedPinsOf(asleepPinRows, (r) => ({ name: r.session.title, until: r.session.snoozedUntil }), !sectionFolds.isFolded(SNOOZED_PINS), sectionFolds.toggleFor(SNOOZED_PINS), now)}
                 topHelpers={topHelpers}
                 sections={sessionSecs}
                 groups={groupedSecs}

@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { archivedSessions, type Reveal } from './api';
 import { ageListingChain, ageListingPr, chainOf, prInDone, revealing, sessionItemOf, sessionItemsOf, unarchived } from './boardLists';
+import { SNOOZED_PR_PINS } from './sectionFolds';
 import { botRowTarget } from './bots';
 import type { useBoards } from './boards/useBoards';
 import { openBotDialog } from './botDialog';
@@ -24,7 +25,7 @@ import type { ArchivedEntry, Board, DevicesView, Lane } from './types';
 import type { Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
 import { ALL_PROJECTS } from './ui/ProjectSwitcher';
-import { inPrTab, type PrRowItem } from './ui/PrsView';
+import { inPrTab, reviewSnoozed, type PrRowItem } from './ui/PrsView';
 import { hasServerArchived } from './useArchivedSessions';
 import type { useBoardLists } from './useBoardLists';
 import type { useNewSession } from './useNewSession';
@@ -71,6 +72,8 @@ export interface MainRevealDeps {
   setSnoozing: Dispatch<SetStateAction<SnoozeAsk | null>>;
   setRevealFind: ReturnType<typeof useRevealFind>['setRevealFind'];
   setShowArchived: (v: boolean) => void;
+  /** Opens a fold of the lists (sectionFolds.ts): a pinned PR's snoozed ones, for one shown. */
+  unfoldSection?: (id: string) => void;
   setShowDonePrs: (v: boolean) => void;
   setOpenGroups: Dispatch<SetStateAction<ReadonlySet<string>>>;
   setOpenPrGroups: Dispatch<SetStateAction<ReadonlySet<string>>>;
@@ -153,6 +156,7 @@ export function useMainReveal(deps: MainRevealDeps) {
       setSnoozing,
       setRevealFind,
       setShowArchived,
+      unfoldSection,
       setShowDonePrs,
       pickProject,
       focusCanvasIds,
@@ -317,6 +321,8 @@ export function useMainReveal(deps: MainRevealDeps) {
       setView('prs');
       clearFilters();
       if (prInDone(pr, prPins.set)) setShowDonePrs(true);
+      // A pin snoozed out of sight in Pinned comes into it.
+      if (prPins.set.has(pr.key) && reviewSnoozed(pr)) unfoldSection?.(SNOOZED_PR_PINS);
       // Under its own tab when the one shown doesn't list it (a pinned one shows in every tab).
       // Only as it's shown: a tab picked after it stays, with it selected out of sight.
       if (!prPins.set.has(pr.key) && !inPrTab(pr, prTab)) setPrTab(pr.mine ? 'mine' : 'others');

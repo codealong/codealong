@@ -72,10 +72,12 @@
   align-items: center;
   gap: 3px;
 }
-/* Asked to list them all under the row: ringed, as a toggle that's on. */
+/* Asked to list them all under the row: ringed, as a toggle that's on. So is Pinned's chip for
+   its snoozed pins while it lists them (PinnedSection.tsx). */
 .ca-chip.ca-helperschip.is-shown,
 .ca-chip.ca-runschip.is-shown,
-.ca-chip.ca-sideschip.is-shown {
+.ca-chip.ca-sideschip.is-shown,
+.ca-chip.ca-pinned-snoozed.is-shown {
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 

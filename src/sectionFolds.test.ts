@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeSessionRows, groupOfRow, hasSessionSections, isSectionFolded, PERSISTED_SECTION_FOLDS, sectionOfRow, toggleFoldList, unfoldList, visibleSessionRows, type SessionSectionParts } from './sectionFolds';
+import { activeSessionRows, foldedSections, groupOfRow, hasSessionSections, isSectionFolded, PERSISTED_SECTION_FOLDS, sectionOfRow, SNOOZED_PINS, SNOOZED_PR_PINS, toggleFoldList, unfoldList, visibleSessionRows, type SessionSectionParts } from './sectionFolds';
 import { lane as makeLane, NOW, session as makeSession } from './testing/fixtures';
 import { groupSessions, sessionSections, type SessionItem } from './ui/SessionsView';
 
@@ -55,6 +55,7 @@ describe('sectionFolds', () => {
       orchestrators: [orch],
       listening: [],
       pinned: [pin],
+      asleepPins: new Set(),
       topHelpers: new Map([['pin', [pinHelper]]]),
       sections,
       groups: null,
@@ -90,6 +91,7 @@ describe('sectionFolds', () => {
       orchestrators: [],
       listening: [],
       pinned: [],
+      asleepPins: new Set(),
       topHelpers: new Map(),
       sections,
       groups,
@@ -116,6 +118,7 @@ describe('sectionFolds', () => {
       orchestrators: [orch],
       listening: [],
       pinned: [pin],
+      asleepPins: new Set(),
       topHelpers: new Map(),
       sections,
       groups: null,
@@ -136,5 +139,41 @@ describe('sectionFolds', () => {
     expect(groupOfRow('lane-a', groups)?.key).toBe('lane-a');
     expect(groupOfRow(work.key, groups)?.key).toBe('lane-b');
     expect(groupOfRow('missing', groups)).toBeNull();
+  });
+
+  // Asked 2026-12-08: a snoozed pin took the room of one at work in Pinned.
+  it('keeps the snoozed pins out of sight until their chip opens them, a search does, or one is shown', () => {
+    const awake = item('awake', { status: 'idle' });
+    const asleep = item('asleep', { status: 'idle', snoozedUntil: NOW + 6 * 86_400_000 });
+    const helper = item('asleep-h', { status: 'working', helper: { parent: 'asleep' } });
+    const needs = item('needs', { status: 'needs' });
+    const parts: SessionSectionParts = {
+      orchestrators: [],
+      listening: [],
+      pinned: [asleep, awake],
+      asleepPins: new Set(['asleep']),
+      topHelpers: new Map([['asleep', [helper]]]),
+      sections: sessionSections([needs], 'status', NOW),
+      groups: null,
+      archived: [],
+    };
+    const keys = (folded: Set<string>, searching = false) => visibleSessionRows(parts, (id) => isSectionFolded(id, folded, false, searching)).map((r) => r.key);
+
+    // At launch the snoozed pin and what's under it are out of sight; the rest of Pinned isn't.
+    const atLaunch = foldedSections([], []);
+    expect(atLaunch.has(SNOOZED_PINS)).toBe(true);
+    expect(atLaunch.has(SNOOZED_PR_PINS)).toBe(true);
+    expect(keys(atLaunch)).toEqual([awake.key, needs.key]);
+    // Its chip opens them, in their places among the pins; a search opens them too.
+    expect(keys(foldedSections([SNOOZED_PINS], []))).toEqual([asleep.key, helper.key, awake.key, needs.key]);
+    expect(keys(atLaunch, true)).toEqual([asleep.key, helper.key, awake.key, needs.key]);
+    // Folded, Pinned hides them all the same; another toggled section still folds as it did.
+    expect(keys(foldedSections([SNOOZED_PINS], ['pinned']))).toEqual([needs.key]);
+    expect(foldedSections(['needs'], []).has('needs')).toBe(true);
+    // Each is still a row of the list, to keep selected, and showing one opens their fold.
+    expect(activeSessionRows(parts).map((r) => r.key)).toEqual([asleep.key, helper.key, awake.key, needs.key]);
+    expect(sectionOfRow(asleep.key, parts)).toBe(SNOOZED_PINS);
+    expect(sectionOfRow(helper.key, parts)).toBe(SNOOZED_PINS);
+    expect(sectionOfRow(awake.key, parts)).toBe('pinned');
   });
 });
