@@ -423,14 +423,16 @@ impl Engine {
     }
 
     /// Sessions a lost connection stopped, each saying whether Codealong tells it to carry on
-    /// once its API can be reached (reconnect.rs): when config.toml says to, it runs, and its
-    /// harness says where its API is.
+    /// once its API can be reached (reconnect.rs): when config.toml says to, it's still open
+    /// where it stopped (`reconnect::open_where_it_stopped`), and its harness says where its API
+    /// is. One Codealong runs isn't running once its adapter retires idle, which the turn's
+    /// ending lets it do (acp/handover.rs `retire_if_stale`).
     fn with_connections(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         let on = self.cfg.sessions.continue_after_network_error;
         for s in &mut sessions {
-            let live = s.live && s.moved_to.is_none() && !self.cfg.sessions.blocks(s);
+            let open = crate::reconnect::open_where_it_stopped(s) && !self.cfg.sessions.blocks(s);
             if let Some(lost) = s.connection_lost.as_mut() {
-                lost.continues = on && live && harness::adapter(s.harness).api_address().is_some();
+                lost.continues = on && open && harness::adapter(s.harness).api_address().is_some();
             }
         }
         sessions
@@ -724,6 +726,28 @@ mod tests {
         e.cfg.accounts = vec![account(false)];
         e.cfg.sessions.continue_after_sign_in = false;
         assert_eq!(continues(&e, out(NOW - 60_000)), Some(false), "the setting is off");
+    }
+
+    /// A session a lost connection stopped is carried on only where reconnect.rs will: with the
+    /// setting on, still open where it stopped, on a harness that says where its API is. As it
+    /// was found: two sessions Codealong ran lost the connection overnight, their adapter retired
+    /// idle as the turns ended, and nothing told them to go on.
+    #[test]
+    fn a_lost_connection_is_carried_on_only_where_codealong_will() {
+        use super::*;
+        use crate::model::{ConnectionLost, Harness, Status};
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let lost = crate::model::Session { status: Status::Unread, connection_lost: Some(ConnectionLost { at: 1_000, continues: false }), ..crate::fixtures::session("a") };
+        let continues = |e: &Engine, s: crate::model::Session| e.with_connections(vec![s]).remove(0).connection_lost.map(|l| l.continues);
+        assert_eq!(continues(&e, lost.clone()), Some(true));
+        assert_eq!(continues(&e, crate::model::Session { hosted: true, live: false, ..lost.clone() }), Some(true), "Codealong runs it, its adapter retired");
+        assert_eq!(continues(&e, crate::model::Session { live: false, ..lost.clone() }), Some(false), "its terminal closed");
+        assert_eq!(continues(&e, crate::model::Session { hosted: true, live: false, archived: true, ..lost.clone() }), Some(false), "archived");
+        assert_eq!(continues(&e, crate::model::Session { moved_to: Some("claude:claude2:copy".into()), ..lost.clone() }), Some(false), "moved");
+        assert_eq!(continues(&e, crate::model::Session { harness: Harness::Codex, ..lost.clone() }), Some(false), "no API address");
+        e.cfg.sessions.continue_after_network_error = false;
+        assert_eq!(continues(&e, lost), Some(false), "the setting is off");
     }
 
     /// A session a usage limit stopped is carried on only where reconnect.rs will: with the
