@@ -15,7 +15,7 @@ use crate::util::{home, now_ms, program_and_rest, program_name};
 
 // The kernel's process table (os/procs).
 use crate::os::procs::listed;
-pub use crate::os::procs::{cwd_of, environment, listeners, open_files, open_kinds, parent_pid, proc_start_ms, tree, tty, Tree};
+pub use crate::os::procs::{cwd_of, environment, listeners, open_files, open_kinds, parent_pid, proc_start_ms, refresh_snapshot, tree, tty, Tree};
 
 pub fn pid_alive(pid: u32) -> bool {
     crate::os::procs::alive(pid)

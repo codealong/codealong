@@ -136,12 +136,23 @@ pub(super) fn by_process_with<'a>(board: &'a Board, extra: impl IntoIterator<Ite
     session_above(chain, &live).or_else(|| hosted_above(chain, &live, |p| procs::environment(p).map(|env| crate::harness::started_under(&env)).unwrap_or_default()))
 }
 
+/// Reads `pid`'s process chain, refreshing any cached OS process snapshot once on a miss so a
+/// newly launched CLI isn't rejected due to a stale Windows Toolhelp cache.
+fn chain_with_refresh(pid: u32, mut read: impl FnMut(u32) -> Vec<(u32, String)>, mut refresh: impl FnMut()) -> Vec<(u32, String)> {
+    let chain = read(pid);
+    if !chain.is_empty() {
+        return chain;
+    }
+    refresh();
+    read(pid)
+}
+
 /// Whether the OS process `pid` connected to `codealong.sock` belongs to an agent session.
 /// Returns `Ok(Some(key))` when `pid` is or runs under a live session (by PID ancestry or
 /// harness/Codealong session env), `Ok(None)` for a user caller (Codealong's GUI app or a user
 /// terminal), and `Err(...)` when the caller process already exited before it could be verified.
 pub(crate) fn caller_session_for_pid<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a Session>, pid: u32) -> std::result::Result<Option<String>, String> {
-    let chain = chain_of(pid);
+    let chain = chain_with_refresh(pid, chain_of, procs::refresh_snapshot);
     let extra: Vec<&'a Session> = extra.into_iter().collect();
     caller_session_in(board, &extra, &chain, std::process::id(), |p| {
         procs::environment(p)
@@ -1138,5 +1149,29 @@ mod tests {
         let app_chain = vec![(700, "python3".into()), (1, "launchd".into())];
         let app_env = |p: u32| if p == 700 { (vec![(Harness::Codex, "app-1".into())], None) } else { (Vec::new(), None) };
         assert_eq!(caller_session_in(&board, &[], &app_chain, 999, app_env), Ok(Some(s_app.key)));
+
+        // Cached hit skips refresh; stale snapshot miss refreshes once and verifies the live caller;
+        // a miss even after refresh still fails closed.
+        let mut refreshes = 0;
+        let hit = chain_with_refresh(500, |_| user_chain.clone(), || refreshes += 1);
+        assert_eq!(hit, user_chain);
+        assert_eq!(refreshes, 0, "cached hit must not refresh snapshot");
+
+        let refreshed = std::cell::Cell::new(false);
+        let recovered = chain_with_refresh(
+            500,
+            |_| if refreshed.get() { user_chain.clone() } else { Vec::new() },
+            || {
+                refreshes += 1;
+                refreshed.set(true);
+            },
+        );
+        assert_eq!(refreshes, 1);
+        assert_eq!(caller_session_in(&board, &[], &recovered, 999, empty_env), Ok(None));
+
+        let mut miss_refreshes = 0;
+        let still_missing = chain_with_refresh(500, |_| Vec::new(), || miss_refreshes += 1);
+        assert_eq!(miss_refreshes, 1);
+        assert!(caller_session_in(&board, &[], &still_missing, 999, empty_env).is_err());
     }
 }

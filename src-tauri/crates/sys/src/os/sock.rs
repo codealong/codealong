@@ -63,6 +63,14 @@ pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
     (ok && cred.pid > 0).then_some(cred.pid as u32)
 }
 
+/// Interprets a `WSAIoctl(SIO_AF_UNIX_GETPEERPID)` result: on Windows 10 2004 (WSL#4676) Winsock
+/// succeeds and writes the `ULONG` peer PID while reporting `returned == 0`, so accept either `0`
+/// or `size_of::<u32>()` bytes on success when `pid > 0`.
+#[cfg(any(windows, test))]
+fn windows_peer_pid(ok: bool, returned: u32, pid: u32) -> Option<u32> {
+    (ok && (returned == 0 || returned as usize == std::mem::size_of::<u32>()) && pid > 0).then_some(pid)
+}
+
 /// The process at the other end of a connection, via `SIO_AF_UNIX_GETPEERPID` (Windows 10 1803+).
 #[cfg(windows)]
 pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
@@ -86,7 +94,7 @@ pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
             None,
         )
     } == 0;
-    (ok && returned as usize == std::mem::size_of::<u32>() && pid > 0).then_some(pid)
+    windows_peer_pid(ok, returned, pid)
 }
 
 /// Cross-platform wake signal paired with [`WakeRx`] for [`wait_readable`], used by `server.rs`
@@ -282,5 +290,15 @@ mod tests {
     fn peer_pid_reports_connected_process_id() {
         let (a, _b) = UnixStream::pair().unwrap();
         assert_eq!(peer_pid(&a), Some(std::process::id()));
+    }
+
+    #[test]
+    fn windows_peer_pid_accepts_zero_and_four_byte_success_and_rejects_failures() {
+        assert_eq!(windows_peer_pid(true, 4, 1234), Some(1234));
+        assert_eq!(windows_peer_pid(true, 0, 1234), Some(1234), "Windows 10 2004 reports 0 bytes on success");
+        assert_eq!(windows_peer_pid(true, 4, 0), None, "PID 0 is invalid");
+        assert_eq!(windows_peer_pid(true, 0, 0), None);
+        assert_eq!(windows_peer_pid(false, 4, 1234), None, "failed WSAIoctl must return None");
+        assert_eq!(windows_peer_pid(true, 2, 1234), None, "unexpected short byte count");
     }
 }

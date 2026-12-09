@@ -40,6 +40,9 @@ pub fn command_line(_pid: u32) -> Option<String> {
     None
 }
 
+/// macOS and Linux read live process metadata per PID without a cached snapshot.
+pub fn refresh_snapshot() {}
+
 /// Sends `sig` to the process `pid`.
 pub fn signal(pid: u32, sig: Signal) -> std::io::Result<()> {
     // SAFETY: kill only sends a signal; a pid that's gone or not ours fails harmlessly.
