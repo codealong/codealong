@@ -296,6 +296,12 @@ pub enum ProcStatus {
     Gone,
     /// A live non-zombie process still occupies `pid`, but its start key could not be queried.
     Unknown,
+    /// The same process instance, working on exiting (macOS's `P_WEXIT`): it runs nothing more
+    /// and isn't signaled, but holds `pid` until it's a zombie, so it's kept until then without
+    /// counting toward an unverifiable tree. A worker killed just now reads so for a while: taken
+    /// for gone, `take_over` returned with it still there; taken for `Unknown`, one that took long
+    /// to end marked its tree unverifiable.
+    Exiting,
 }
 
 /// Checks whether `proc` is still the same live process, confirmed gone/replaced, or unverifiable.
@@ -344,7 +350,7 @@ pub struct DescendantScan {
 /// Consecutive `ProcStatus::Unknown` checks required before treating an unreadable live PID as
 /// persistently unverifiable (so transient `SIGKILL` teardown states like Linux mid-exit procfs
 /// reads resolve cleanly to `Gone` on the next poll tick instead of falsely tainting
-/// `workers_verified()`; macOS reads one working on exiting, `P_WEXIT`, as `Gone` at once).
+/// `workers_verified()`; macOS reads one working on exiting, `P_WEXIT`, as `ProcStatus::Exiting`).
 const UNKNOWN_CONFIRM_TICKS: u8 = 10;
 
 /// Shared ownership and verified-descendant state for a POSIX process tree (`Group`,
@@ -520,26 +526,22 @@ impl ProcessTree {
         }
     }
 
-    /// Drops escaped descendants confirmed gone/replaced; retains transient `Unknown` entries
-    /// (such as processes mid-`SIGKILL` teardown) without signaling them until they either resolve
-    /// to `Gone` or persist for `UNKNOWN_CONFIRM_TICKS`, at which point verification is marked
-    /// incomplete and the entry is dropped so the reaper does not spin forever.
+    /// Drops escaped descendants confirmed gone/replaced; retains exiting ones until they've gone,
+    /// and transient `Unknown` entries (such as processes mid-`SIGKILL` teardown) without
+    /// signaling them until they either resolve to `Gone` or persist for `UNKNOWN_CONFIRM_TICKS`,
+    /// at which point verification is marked incomplete and the entry is dropped so the reaper
+    /// does not spin forever (`prune_step`).
     pub fn prune_escaped(&mut self) {
         let mut incomplete = false;
-        self.escaped.retain_mut(|(p, unknown_ticks)| match verified_status(*p) {
-            ProcStatus::SameAlive => {
-                *unknown_ticks = 0;
+        self.escaped.retain_mut(|(p, unknown_ticks)| match prune_step(verified_status(*p), *unknown_ticks) {
+            Prune::Keep(ticks) => {
+                *unknown_ticks = ticks;
                 true
             }
-            ProcStatus::Gone => false,
-            ProcStatus::Unknown => {
-                *unknown_ticks = unknown_ticks.saturating_add(1);
-                if *unknown_ticks >= UNKNOWN_CONFIRM_TICKS {
-                    incomplete = true;
-                    false
-                } else {
-                    true
-                }
+            Prune::Drop => false,
+            Prune::DropUnverified => {
+                incomplete = true;
+                false
             }
         });
         if incomplete {
@@ -647,9 +649,44 @@ impl ProcessTree {
     }
 }
 
+/// What `ProcessTree::prune_escaped` does with one escaped descendant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Prune {
+    /// Kept, with its count of consecutive unreadable checks.
+    Keep(u8),
+    Drop,
+    /// Dropped after `UNKNOWN_CONFIRM_TICKS` unreadable checks: the tree can't be verified.
+    DropUnverified,
+}
+
+/// What a prune does with an escaped descendant read as `status`, after `unknown_ticks`
+/// consecutive unreadable checks.
+fn prune_step(status: ProcStatus, unknown_ticks: u8) -> Prune {
+    match status {
+        ProcStatus::SameAlive | ProcStatus::Exiting => Prune::Keep(0),
+        ProcStatus::Gone => Prune::Drop,
+        ProcStatus::Unknown if unknown_ticks.saturating_add(1) >= UNKNOWN_CONFIRM_TICKS => Prune::DropUnverified,
+        ProcStatus::Unknown => Prune::Keep(unknown_ticks + 1),
+    }
+}
+
 #[cfg(test)]
 mod proc_tree_tests {
     use super::*;
+
+    /// A worker working on exiting is kept until it has gone, however long that takes, and never
+    /// counts toward an unverifiable tree; one that can't be read is, once it has stayed so.
+    #[test]
+    fn an_exiting_worker_is_kept_until_gone_and_never_unverified() {
+        for ticks in [0, 1, UNKNOWN_CONFIRM_TICKS - 1, UNKNOWN_CONFIRM_TICKS + 5] {
+            assert_eq!(prune_step(ProcStatus::Exiting, ticks), Prune::Keep(0));
+        }
+        assert_eq!(prune_step(ProcStatus::SameAlive, 3), Prune::Keep(0));
+        assert_eq!(prune_step(ProcStatus::Gone, 0), Prune::Drop);
+        assert_eq!(prune_step(ProcStatus::Unknown, 0), Prune::Keep(1));
+        assert_eq!(prune_step(ProcStatus::Unknown, UNKNOWN_CONFIRM_TICKS - 2), Prune::Keep(UNKNOWN_CONFIRM_TICKS - 1));
+        assert_eq!(prune_step(ProcStatus::Unknown, UNKNOWN_CONFIRM_TICKS - 1), Prune::DropUnverified);
+    }
 
     #[test]
     fn verified_status_and_process_tree_carry_unknown_and_unowned_pid_as_incomplete() {

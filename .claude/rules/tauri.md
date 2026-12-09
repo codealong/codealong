@@ -25,9 +25,10 @@ read it before changing a command (`app_commands.rs`), an event or a menu in `li
   programs, which only root sees: `procs.rs` (`environment`). A process working on exiting
   (`P_WEXIT` in KERN_PROC_PID's `p_flag`, not yet a zombie) is refused by `proc_pidinfo` while
   `kill(pid, 0)` still finds it, and `proc_listchildpids` still lists its children, a worker
-  that left its group among them, until it hands them to launchd: it's read as ended, not as one
-  that couldn't be read, and its children are still looked through, its start key read from
-  KERN_PROC_PID's `p_starttime`: `os/procs/macos.rs` (`ended_in`, `Seen`, `kid_of`).
+  that left its group among them, until it hands them to launchd: it's read as exiting, not as
+  one that couldn't be read, kept as one of a tree's until it has gone, and its children still
+  looked through, its start key read from KERN_PROC_PID's `p_starttime`: `os/procs/macos.rs`
+  (`ended_in`, `Seen`, `kid_of`), `os/procs/mod.rs` (`ProcStatus::Exiting`).
 - Only a plain Quit reaches `RunEvent::Exit`: a copy taking over ends the process itself (the
   server tells it to quit, view.rs `take_over`), relaunch.sh sends SIGTERM, and `AppHandle::restart` on the main
   thread skips the exit events (tauri 2.12.5), so what must survive a relaunch is written as it
