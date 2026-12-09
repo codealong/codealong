@@ -284,8 +284,12 @@ didn't go as asked, such as a terminal left open, since the session leaving thei
 rest.
 
 A session whose worktree is gone (removed once its work was done, by Mark as done, Clean up
-worktree… or its own agent) comes back whole when you resume it, send it a message, fork it or
-move it: its worktree is made again where it was, from the branch it worked on (one only its
+worktree… or its own agent) is still listed, under its repo's main checkout, and among what that
+archived once you archive it. Of a worktree outside the repo's folder, Codealong tells the repo by
+the folder's name, beside the main checkout and named after it (`../northwind-app-fix`) or named
+as the repo is (a Codex worktree), else by a pull request the session worked on; a session it
+can't tie to a repo that way isn't listed. It comes back whole when you resume it, send it a
+message, fork it or move it: its worktree is made again where it was, from the branch it worked on (one only its
 remote still has too), without what git doesn't track, such as installed dependencies and env
 files; the toast of a resume, a message or a fork says so. That takes a worktree in the repo's
 `.claude/worktrees/` (Claude Code's) or `.codealong/worktrees/` (Codealong's). Where it can't be
