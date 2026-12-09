@@ -342,9 +342,9 @@ pub struct DescendantScan {
 }
 
 /// Consecutive `ProcStatus::Unknown` checks required before treating an unreadable live PID as
-/// persistently unverifiable (so transient `SIGKILL` teardown states like macOS `P_WEXIT` or
-/// Linux mid-exit procfs reads resolve cleanly to `Gone` on the next poll tick instead of falsely
-/// tainting `workers_verified()`).
+/// persistently unverifiable (so transient `SIGKILL` teardown states like Linux mid-exit procfs
+/// reads resolve cleanly to `Gone` on the next poll tick instead of falsely tainting
+/// `workers_verified()`; macOS reads one working on exiting, `P_WEXIT`, as `Gone` at once).
 const UNKNOWN_CONFIRM_TICKS: u8 = 10;
 
 /// Shared ownership and verified-descendant state for a POSIX process tree (`Group`,
