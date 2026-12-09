@@ -155,7 +155,8 @@ export function shownKeyOf(kind: KidKind, key: string): string {
 }
 
 /** A way back from listing every one of a kind under a session (`shown`), at the end of what's
- *  listed under it: which kind, whose (`key`, `title`), and how many would leave the list. */
+ *  listed under it: which kind, whose (`key`, `title`), and how many would leave the list, never
+ *  none (`foldsOf`). */
 export interface Fold {
   kind: KidKind;
   key: string;
@@ -199,7 +200,8 @@ function staysListed(kind: KidKind, g: KidCount['each'][number], bots: boolean):
 /** The folds for the sessions of one family Sessions lists (`members`: the session at its head,
  *  then the ones under it), each kind listed in full for one of them that has any, with how many
  *  of them would leave the list (`staysListed`); in a bot's family, a snoozed helper stays, as
- *  the bot lists it. */
+ *  the bot lists it. One that would take none away isn't offered (asked 2026-12-09): listing in
+ *  full stays asked for, and its fold comes back once one of them would leave. */
 export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Partial<Pick<Session, 'bot'>>)[], shown: ReadonlySet<string>, counts: Record<KidKind, (key: string) => KidCount | undefined>): Fold[] {
   if (shown.size === 0) return [];
   const bots = !!members[0]?.bot?.current;
@@ -209,6 +211,7 @@ export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Part
       const c = counts[kind](m.key);
       if (!c || c.count === 0 || !shown.has(shownKeyOf(kind, m.key))) continue;
       const away = c.each.filter((g) => !staysListed(kind, g, bots));
+      if (away.length === 0) continue;
       out.push({ kind, key: m.key, title: m.title, hides: away.length, ...(kind === 'helpers' && { snoozed: away.filter(snoozedApart).length }) });
     }
   }
@@ -240,16 +243,10 @@ export function foldWords(f: Fold, head: boolean): string {
   const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
   const what =
     f.kind === 'helpers'
-      ? f.hides > 0
-        ? `Hide ${many(f.hides, `${helpersAwayWord(f.hides, f.snoozed ?? 0)} helper`)}`
-        : 'List only the helpers at work'
+      ? `Hide ${many(f.hides, `${helpersAwayWord(f.hides, f.snoozed ?? 0)} helper`)}`
       : f.kind === 'runs'
-        ? f.hides > 0
-          ? `Hide ${many(f.hides, 'headless run')}`
-          : 'List none of the headless runs'
-        : f.hides > 0
-          ? `Hide ${many(f.hides, 'answered side conversation')}`
-          : 'List only the side conversation answering';
+        ? `Hide ${many(f.hides, 'headless run')}`
+        : `Hide ${many(f.hides, 'answered side conversation')}`;
   return head ? what : `${what} of ${f.title}`;
 }
 

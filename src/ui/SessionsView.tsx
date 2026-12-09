@@ -20,8 +20,8 @@
 // What works for a session goes under its row, set in: its helpers at work, its side conversation
 // while one answers (LaneRow.tsx `SideRow`, which is no session: a click shows it above the
 // session's box), and every one of a kind where its chip's double-click asked, with a row at the
-// end that takes them away again (`FoldRow`); and, with Started sessions under their session, the
-// sessions its agent started. Each of those has what works for it under it in turn, a step
+// end that takes them away again while any would go (`FoldRow`); and, with Started sessions under
+// their session, the sessions its agent started. Each of those has what works for it under it in turn, a step
 // further in, as deep as it goes, joined by a thread (`family`, treeLines.ts).
 
 import { Fragment, type ReactNode } from 'react';

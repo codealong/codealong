@@ -916,8 +916,8 @@ export const StartingListRow = memoRow(StartingListRowView);
 
 /** The end of what's listed under a session where you asked to see every one of a kind (`Fold`,
  *  lanes.ts `foldsOf`): a click lists only the ones at work again, as the kind's chip's
- *  double-click does, so the way back is in sight. `head` is whether it's for the session at the
- *  family's head, which needs no name. */
+ *  double-click does, so the way back is in sight while it would take any away. `head` is
+ *  whether it's for the session at the family's head, which needs no name. */
 export function FoldRow({ fold, head, onFold, tree }: { fold: Fold; head: boolean; onFold: (fold: Fold) => void; tree?: TreeLine }) {
   return (
     <div className={cx('ca-lane', 'is-item', 'is-agent', 'is-slim', 'is-nested', 'is-fold', tree && 'is-tree')} style={treeStyle(tree)} role="presentation">
