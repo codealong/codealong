@@ -225,6 +225,7 @@ export function MainBoardList(p: MainBoardListProps) {
     laneById,
     hasSessions,
     leadListed,
+    botFaceRows,
     botsShown,
     botsListed,
     listeningRows,
@@ -412,7 +413,7 @@ export function MainBoardList(p: MainBoardListProps) {
             />
           )}
           {/* With a bot, the + on the bots' band makes the next one (BotsBand.tsx). */}
-          {view === 'sessions' && botsListed.length === 0 && <NewBotButton />}
+          {view === 'sessions' && botFaceRows.length === 0 && <NewBotButton />}
           {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
         </ListBar>
       )}
@@ -678,7 +679,7 @@ export function MainBoardList(p: MainBoardListProps) {
               <SessionsView
                 orchestrators={leadListed}
                 searching={!!query}
-                bots={botsListed}
+                bots={botFaceRows}
                 botsShown={botsShown}
                 onBotsShown={mainActs.showBots}
                 botKeys={botKeys}

@@ -2,10 +2,10 @@
 // fold caret on the left as every heading's is, then each bot's face in your order (bots.ts
 // `useBotOrder`) with its status at the corner (bots.ts `botBadge`), and a dashed + after them
 // that makes one (BotDialog.tsx); at its right end, the filter that lists the bots in rows under
-// it, only the active ones (as a window starts) or every one (bots.ts `BotsShown`). A face's click
-// opens its bot as its row's would, listed or not; its right-click has its row's menu; resting on
-// it shows a card of where it stands, what it last said and its helpers (HoverCard.tsx). With no
-// bot there's no band, and New bot is in the View bar.
+// it, only the active ones (until you ask for more) or every one (bots.ts `BotsShown`). A face's
+// click opens its bot as its row's would, listed or not; its right-click has its row's menu;
+// resting on it shows a card of where it stands, what it last said and its helpers
+// (HoverCard.tsx). With no bot there's no band, and New bot is in the View bar.
 
 import { botBadge, type BotsShown } from '../bots';
 import { openBotDialog } from '../botDialog';
