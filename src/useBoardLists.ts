@@ -56,7 +56,7 @@ import { needsOn, withDevices, workingOn } from './devices';
 import type { GroupOrders } from './groupPrefs';
 import { groupRows, type ListGroup, type ListGroupBy } from './groups';
 import { filterByAge, inboxCounts, sessionHomes, type Filter, type Placed } from './lanes';
-import { botRows, botsIn, botsListedRows, type BotListing } from './bots';
+import { botFaces, botRows, botsIn, botsListedRows, type BotListing } from './bots';
 import { leadRows } from './orchestrators';
 import type { Pins } from './pins';
 import { ALL_PROJECTS, inProject } from './quick';
@@ -179,8 +179,8 @@ export function useBoardLists(input: ListsInput) {
   const sessionItems = useMemo(() => sessionItemsOf(projectLanes).filter((r) => !r.session.orchestrator && !r.session.bot?.current), [projectLanes]);
   const botList = useMemo(() => botsIn(board?.bots, current, botListing.order), [board?.bots, current, botListing.order]);
   // The bots' own rows, in your order, which a drag or ⌃⌘↑ ⌃⌘↓ moves among themselves.
-  const botsListed = useMemo(() => botRows(botList, sessionItemsOf(lanes), lanes, now), [botList, lanes, now]);
-  const orchestratorRows = useMemo(() => leadRows(botsListed, sessionItemsOf(lanes), botList, current), [botsListed, botList, lanes, current]);
+  const botsOfView = useMemo(() => botRows(botList, sessionItemsOf(lanes), lanes, now), [botList, lanes, now]);
+  const orchestratorRows = useMemo(() => leadRows(botsOfView, sessionItemsOf(lanes), botList, current), [botsOfView, botList, lanes, current]);
   // Helpers under the sessions that started them, or out of sight while they don't need you.
   // The agents a session runs on narrow it after the rest, so each agent's count is of what it
   // would show.
@@ -232,7 +232,11 @@ export function useBoardLists(input: ListsInput) {
   );
   // The bots' band shows every bot; its rows, only the active ones unless you asked for all
   // (bots.ts `botsListedRows`), each by the helpers listed under it.
-  const leadListed = useMemo(() => botsListedRows(orchestratorRows, (k) => topHelpers.get(k), botListing.shown), [orchestratorRows, topHelpers, botListing.shown]);
+  const leadListed = useMemo(() => botsListedRows(orchestratorRows, (k) => topHelpers.get(k), botListing.shown, !!query), [orchestratorRows, topHelpers, botListing.shown, query]);
+  // Every bot's face, and of their rows the ones listed, which a drag or ⌃⌘↑ ⌃⌘↓ moves among, the
+  // bots not listed keeping their places in your order (bots.ts `botOrderAfter`).
+  const botFaceRows = useMemo(() => botFaces(orchestratorRows), [orchestratorRows]);
+  const botsListed = useMemo(() => leadListed.filter((r) => botsOfView.includes(r)), [leadListed, botsOfView]);
   const sessionParts = useMemo<SessionSectionParts>(
     () => ({ orchestrators: leadListed, leads: orchestratorRows, listening: listeningRows, pinned: allPinned, asleepPins, topHelpers, sections: sessionSecs, groups: groupedSecs, archived: archivedShown }),
     [leadListed, orchestratorRows, listeningRows, allPinned, asleepPins, topHelpers, sessionSecs, groupedSecs, archivedShown],
@@ -434,6 +438,7 @@ export function useBoardLists(input: ListsInput) {
     asleepPinRows,
     orchestratorRows,
     leadListed,
+    botFaceRows,
     botsShown: botListing.shown,
     botsListed,
     topHelpers,

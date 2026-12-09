@@ -6555,9 +6555,11 @@ amber) when it or a helper asks you something, your turn, working, idle, or no s
 a face opens its bot, whether its row is listed or not, and rings the face while it's open; a
 right-click has its row's menu; resting on it shows a card of where it stands, what it last said
 and its helpers. The dashed + after the faces makes a bot. Under the band, only the active bots are
-listed in rows, the ones that need you, wait on your turn or are working, as a window starts; the
-filter at the band's right end lists every bot, and again only the active ones, and each window
-keeps your choice. The band's caret folds the rows away, leaving the faces, as any section's does;
+listed in rows, the ones that need you, wait on your turn or are working, until you ask for more;
+the filter at the band's right end lists every bot, and again only the active ones, and your choice
+is kept as your bots' order is. While a search is on, every bot is listed, so a helper it finds
+under an idle bot shows. A bot whose session keeps watch over a project from another has its face
+on that project's band too. The band's caret folds the rows away, leaving the faces, as any section's does;
 with nothing listed under it, the band closes as a folded heading does. With no bot there's no
 band, and New bot is at the end of Sessions' bar. The bots go by name until you drag one's row
 above or below another's (or move it with ⌃⌘↑ ⌃⌘↓), then in your order, which the window keeps, a

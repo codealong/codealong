@@ -114,23 +114,27 @@ export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], 
 }
 
 /** Which bots Sessions lists in rows under their band (BotsBand.tsx): only the active ones
- *  (`botActive`), as a window starts, or every one. Each window keeps its own (mainPrefs.ts). */
+ *  (`botActive`), as it starts, or every one. Kept as your bots' order is (`useBotOrder`). */
 export type BotsShown = 'active' | 'all';
 
 /** What a bot's standing is read from: its session's, and its helpers'. */
 type Standing = Pick<Session, 'status'> & Partial<Pick<Session, 'waitingHelpers' | 'snoozedUntil' | 'aside' | 'reading'>>;
 
-const asksYou = (s: Standing): boolean => s.snoozedUntil == null && (s.status === 'needs' || s.status === 'error');
+/** Whether one stands at `status` as Sessions lists it (lanes.ts `listedStatus`: one set aside for
+ *  its side conversation, or waiting on Jev's read of its reply, is with what's working), and isn't
+ *  snoozed, which waits on nobody. */
+const standsAt = (s: Standing, ...status: Status[]): boolean => s.snoozedUntil == null && status.includes(listedStatus(s));
 
-/** What a bot's avatar says at its corner (BotsBand.tsx), the most urgent first: that it needs
- *  you, when it or a helper under it asks you something or stopped with an error, or a reporting
- *  helper it waits on needs you (`waitingHelpers`); that it's your turn, when it or one of them
- *  has said something for you; that it works, when it or one of them does or it waits on helpers
- *  at work (lanes.ts `listedStatus`); else its own status. A snoozed one waits on nobody. */
+/** What a bot's avatar says at its corner (BotsBand.tsx), the most urgent first, of where it and
+ *  the helpers under it stand as Sessions lists them: that it needs you, when it or a helper asks
+ *  you something or stopped with an error, or a reporting helper it waits on needs you
+ *  (`waitingHelpers`); that it's your turn, when it or one of them has said something for you;
+ *  that it works, when it or one of them does, or it waits on helpers at work; else its own
+ *  status. A snoozed one waits on nobody. */
 export function botBadge(s: Standing, helpers: readonly Standing[] = []): Status {
   const all = [s, ...helpers];
-  if (all.some(asksYou) || (s.snoozedUntil == null && (s.waitingHelpers?.waiting ?? 0) > 0)) return 'needs';
-  if (all.some((x) => x.snoozedUntil == null && x.status === 'unread')) return 'unread';
+  if (all.some((x) => standsAt(x, 'needs', 'error')) || (s.snoozedUntil == null && (s.waitingHelpers?.waiting ?? 0) > 0)) return 'needs';
+  if (all.some((x) => standsAt(x, 'unread'))) return 'unread';
   if (all.some((x) => listedStatus(x) === 'working')) return 'working';
   return s.status === 'stopped' ? 'stopped' : 'idle';
 }
@@ -143,11 +147,25 @@ export function botActive(s: Standing, helpers: readonly Standing[] = []): boole
 }
 
 /** The rows that lead Sessions (orchestrators.ts `leadRows`) as they're listed: every bot's with
- *  `all`, else the active ones' (`botActive`, by the helpers listed under each, `under`), and an
- *  orchestrator's session, which is no bot's, either way. */
-export function botsListedRows(rows: readonly SessionItem[], under: (key: string) => readonly SessionItem[] | undefined, shown: BotsShown): SessionItem[] {
-  if (shown === 'all') return [...rows];
+ *  `all`, and while a search is on (`searching`), which lists what it finds, a helper under an
+ *  idle bot too; else the active ones' (`botActive`, by the helpers listed under each, `under`);
+ *  and an orchestrator's session, which is no bot's, either way. */
+export function botsListedRows(rows: readonly SessionItem[], under: (key: string) => readonly SessionItem[] | undefined, shown: BotsShown, searching = false): SessionItem[] {
+  if (shown === 'all' || searching) return [...rows];
   return rows.filter((r) => !r.session.bot || botActive(r.session, (under(r.session.key) ?? []).map((h) => h.session)));
+}
+
+/** The bots whose faces lead Sessions (BotsBand.tsx): every bot's row of those that lead it
+ *  (orchestrators.ts `leadRows`), each bot once, so one whose session keeps watch over this project
+ *  from another has its face, and its filter, here too. */
+export function botFaces(rows: readonly SessionItem[]): SessionItem[] {
+  const seen = new Set<string>();
+  return rows.filter((r) => {
+    const id = r.session.bot?.id;
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
 }
 
 /** The row in Sessions a bot is listed as (`botRows`), and the project that lists it: its live

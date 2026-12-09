@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botActive, botBadge, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, unlistedUnderBots, wakeWords } from './bots';
+import { botActive, botBadge, botFaces, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, unlistedUnderBots, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem, Session } from './types';
@@ -112,6 +112,10 @@ describe('the bots listed under their band', () => {
     // Waiting on helpers at work is working; a stand-in keeps its own status.
     expect(botBadge({ status: 'idle', waitingHelpers: { working: 2, waiting: 0, since: 0 } })).toBe('working');
     expect(botBadge({ status: 'stopped' })).toBe('stopped');
+    // As Sessions lists them: one set aside for its side conversation, or with its reply waiting
+    // on Jev's read, is with what's working.
+    expect(botBadge({ status: 'needs', aside: 1 })).toBe('working');
+    expect(botBadge({ status: 'idle' }, [{ status: 'unread', reading: 1 }])).toBe('working');
     // A snoozed one waits on nobody.
     expect(botBadge({ status: 'needs', snoozedUntil: 1 })).toBe('idle');
     expect(botActive({ status: 'unread', snoozedUntil: 1 })).toBe(false);
@@ -128,6 +132,23 @@ describe('the bots listed under their band', () => {
     expect(botsListedRows(rows, under, 'active').map((r) => r.session.key)).toEqual(['busy', 'asking', 'orch']);
     expect(botsListedRows(rows, under, 'all').map((r) => r.session.key)).toEqual(['quiet', 'busy', 'asking', 'orch']);
     expect(botActive(quiet.session)).toBe(false);
+    // While a search is on every bot is listed, so a helper it finds under an idle one shows.
+    expect(botsListedRows(rows, under, 'active', true).map((r) => r.session.key)).toEqual(['quiet', 'busy', 'asking', 'orch']);
+  });
+
+  it('shows every bot’s face once, and none for a session that’s no bot’s', () => {
+    const own = botRow('a');
+    // An orchestrator's session whose bot keeps watch from another project, and a second row of a bot.
+    const watching = botRow('w');
+    const again = { ...botRow('a'), key: '/r::a-again' };
+    expect(botFaces([own, row('orch', {}), watching, again]).map((r) => r.key)).toEqual([own.key, watching.key]);
+  });
+
+  it('moves a bot among the ones listed, those not listed keeping their places in your order', () => {
+    const bots = [bot('idle', { name: 'Idle', worktree: '/r' }), bot('a', { name: 'A', worktree: '/r' }), bot('b', { name: 'B', worktree: '/r' })];
+    const listed = [botRow('a'), botRow('b')].map((r) => ({ ...r, session: { ...r.session, bot: { ...r.session.bot!, id: r.session.key } } }));
+    // A dropped below B among the two listed: the idle one, out of sight, keeps its first place.
+    expect(botOrderAfter(['idle', 'a', 'b'], bots, listed, listed[0].session.key, 2)).toEqual(['idle', 'b', 'a']);
   });
 });
 
