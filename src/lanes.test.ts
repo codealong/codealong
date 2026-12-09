@@ -683,8 +683,16 @@ describe('folding what’s listed in full under a session', () => {
     expect(foldsOf(members, new Set([sidesShownKey('helper'), runsShownKey('helper')]), counts)).toEqual([]);
   });
 
-  it('says what it does when nothing would leave the list', () => {
-    expect(foldWords({ kind: 'helpers', key: 'boss', title: 'The boss', hides: 0 }, true)).toBe('List only the helpers at work');
+  it('offers none where folding would take none away, until one would', () => {
+    // Every helper listed in full is at work, waiting on you or with a turn to see: they'd all stay.
+    const atWork = { ...counts, helpers: (k: string) => (k === 'boss' ? count(0, 'working', 'needs', 'unread') : undefined) };
+    expect(foldsOf(members, new Set(['boss']), atWork)).toEqual([]);
+    // One finishes: listing them all is still asked for, and now there's one to put away.
+    const oneDone = { ...counts, helpers: (k: string) => (k === 'boss' ? count(1, 'working', 'needs') : undefined) };
+    expect(foldsOf(members, new Set(['boss']), oneDone).map((f) => foldWords(f, true))).toEqual(['Hide 1 finished helper']);
+  });
+
+  it('says what leaves the list', () => {
     // Snoozed ones are put away with the finished ones, and it says so.
     expect(foldWords({ kind: 'helpers', key: 'boss', title: 'The boss', hides: 2, snoozed: 2 }, true)).toBe('Hide 2 snoozed helpers');
     expect(foldWords({ kind: 'helpers', key: 'boss', title: 'The boss', hides: 3, snoozed: 1 }, true)).toBe('Hide 3 snoozed and finished helpers');
