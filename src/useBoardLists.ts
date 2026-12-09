@@ -9,11 +9,13 @@ import {
   archivedIn,
   archivedListed,
   archivedOn,
+  asleepPrPins,
   boardPart,
   currentProject,
   deviceCountsOf,
   helperCounts,
   inPinOrder,
+  pinsListed,
   NO_PR_SESSIONS,
   placeHelpers,
   prFacetOptions,
@@ -58,7 +60,7 @@ import { botRows, botsIn } from './bots';
 import { leadRows } from './orchestrators';
 import type { Pins } from './pins';
 import { ALL_PROJECTS, inProject } from './quick';
-import { hasSessionSections, visibleSessionRows, type SessionSectionParts } from './sectionFolds';
+import { hasSessionSections, SNOOZED_PINS, SNOOZED_PR_PINS, visibleSessionRows, type SessionSectionParts } from './sectionFolds';
 import { isOpen, itemSection, todoIndex, todoInFilter, todoItem, todoSections, type TodoSectionId, type TodoSort } from './todos';
 import type { Board, DevicesView, Label, Lane, PrItem, Session, Todo } from './types';
 import { inPrTab, prIsOpen, prMove, prPlace, prSections, prTabCounts, waitsOnReview, type PrGroupBy, type PrRowItem, type PrSort, type PrTab } from './ui/PrsView';
@@ -203,7 +205,12 @@ export function useBoardLists(input: ListsInput) {
   // The sessions hearing a meeting lead the list, then the pinned ones, each with its helpers
   // under it (and the sessions it started when they go under it), not among the rest.
   const tops = useMemo(() => sessionTops(shownSessions, sessionPins, sessionStarted), [shownSessions, sessionPins, sessionStarted]);
-  const { listening: listeningRows, pinned: pinnedRows } = tops;
+  const { listening: listeningRows, pinned: allPinned, asleep: asleepPins } = tops;
+  // Pinned lists a snoozed pin only once the chip on its heading opens them (boardLists.ts
+  // `asleepPins`); what's moved among the pins goes by the ones it lists.
+  const snoozedPinsOpen = !sectionFolded(SNOOZED_PINS);
+  const pinnedRows = useMemo(() => pinsListed(allPinned, asleepPins, snoozedPinsOpen, (r) => r.session.key), [allPinned, asleepPins, snoozedPinsOpen]);
+  const asleepPinRows = useMemo(() => allPinned.filter((r) => asleepPins.has(r.session.key)), [allPinned, asleepPins]);
   // A bot's helpers go under its row in Bots, whatever they wait on, and with Started sessions
   // under their session, the sessions it started, leaving the rest (boardLists.ts `botTops`): its
   // helpers at work, or all of them where you asked, and its runs where you asked, from those
@@ -223,8 +230,8 @@ export function useBoardLists(input: ListsInput) {
     [sessionGroup, sessionSecs, groupOrders, openGroups, query],
   );
   const sessionParts = useMemo<SessionSectionParts>(
-    () => ({ orchestrators: orchestratorRows, listening: listeningRows, pinned: pinnedRows, topHelpers, sections: sessionSecs, groups: groupedSecs, archived: archivedShown }),
-    [orchestratorRows, listeningRows, pinnedRows, topHelpers, sessionSecs, groupedSecs, archivedShown],
+    () => ({ orchestrators: orchestratorRows, listening: listeningRows, pinned: allPinned, asleepPins, topHelpers, sections: sessionSecs, groups: groupedSecs, archived: archivedShown }),
+    [orchestratorRows, listeningRows, allPinned, asleepPins, topHelpers, sessionSecs, groupedSecs, archivedShown],
   );
   const sessionRows = useMemo<ListRow[]>(() => visibleSessionRows(sessionParts, sectionFolded, groupCollapsed ? (g) => groupCollapsed('sessions', g) : undefined), [sessionParts, sectionFolded, groupCollapsed]);
   const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived, !!query) || archivedTotal > 0 || !!archived?.error, [sessionParts, showArchived, query, archivedTotal, archived?.error]);
@@ -260,7 +267,12 @@ export function useBoardLists(input: ListsInput) {
   // The pinned PRs show in every tab.
   const prFacets = useMemo(() => prFacetOptions(listedPrs, facets, (r) => inPrTab(r.pr, prTab) || prPins.set.has(r.pr.key)), [listedPrs, facets, prTab, prPins.set]);
   // Pinned PRs lead the PRs view in your order, whatever their age, and leave its sections.
-  const pinnedPrRows = useMemo(() => inPinOrder(prRows, prPins.keys, (r) => r.pr.key), [prRows, prPins.keys]);
+  const allPinnedPrs = useMemo(() => inPinOrder(prRows, prPins.keys, (r) => r.pr.key), [prRows, prPins.keys]);
+  // A snoozed one only once the chip on Pinned's heading opens them, as in Sessions.
+  const asleepPrs = useMemo(() => asleepPrPins(allPinnedPrs), [allPinnedPrs]);
+  const snoozedPrPinsOpen = !sectionFolded(SNOOZED_PR_PINS);
+  const pinnedPrRows = useMemo(() => pinsListed(allPinnedPrs, asleepPrs, snoozedPrPinsOpen, (r) => r.pr.key), [allPinnedPrs, asleepPrs, snoozedPrPinsOpen]);
+  const asleepPrPinRows = useMemo(() => allPinnedPrs.filter((r) => asleepPrs.has(r.pr.key)), [allPinnedPrs, asleepPrs]);
   const prSecs = useMemo(() => prSections(prRows.filter((r) => !prPins.set.has(r.pr.key)), prSort, now, prTab), [prRows, prPins.set, prSort, now, prTab]);
   const prCounts = useMemo(() => prTabCounts(prRows), [prRows]);
   // Grouped by project, repo or worktree (groups.ts): a PR that needs you never folds away, and
@@ -415,6 +427,7 @@ export function useBoardLists(input: ListsInput) {
     shownSessionCount,
     listeningRows,
     pinnedRows,
+    asleepPinRows,
     orchestratorRows,
     botsListed,
     topHelpers,
@@ -430,6 +443,7 @@ export function useBoardLists(input: ListsInput) {
     prRowOf: prRow,
     prRows,
     pinnedPrRows,
+    asleepPrPinRows,
     prSecs,
     prVisible,
     openPrCount,

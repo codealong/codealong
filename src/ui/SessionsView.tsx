@@ -37,7 +37,7 @@ import type { Bay, DesktopPinned, Label, Lane, Session, SideGlance, Starting, St
 import type { HelperActions } from './HelpersCard';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { AgentRow, FoldRow, SideRow, StartingListRow } from './LaneRow';
-import { PinnedSection } from './PinnedSection';
+import { PinnedSection, type SnoozedPins } from './PinnedSection';
 import { byWords, ListTools, rowsOptions, rowsSetting, ViewMenu, viewSetting, type RowLines } from './ListBar';
 import { BAY_WORD, BayHeader, Button, SectionHeader } from './primitives';
 import { openBotDialog } from '../botDialog';
@@ -380,6 +380,8 @@ interface SessionsViewProps {
   /** The sessions hearing a meeting now, which lead the list while they hear, pinned or not. */
   listening: SessionItem[];
   pinned: SessionItem[];
+  /** The pinned ones snoozed out of sight, for the chip on Pinned's heading that lists them. */
+  snoozedPins?: SnoozedPins;
   /** The helpers listed under each listening and pinned session (`helpersUnder`). */
   topHelpers?: Map<string, SessionItem[]>;
   /** The rest under their headings, in `sort`'s order. */
@@ -557,7 +559,7 @@ function ArchivedSection({ archived, recentOnly, recentLoaded, count, hasMore, l
 }
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], botKeys, onPlaceBot, listening, pinned, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
+  const { orchestrators = [], botKeys, onPlaceBot, listening, pinned, snoozedPins, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -712,7 +714,8 @@ export function SessionsView(props: SessionsViewProps) {
     </GroupBlock>
   );
   const reorderCount = groups ? groups.groups.filter((g) => g.key !== '').length : 0;
-  const listedCount = pinned.length + (groups ? groups.groups.length : sections.length);
+  const pinsCount = pinned.length + (snoozedPins?.pins.length ?? 0);
+  const listedCount = pinsCount + (groups ? groups.groups.length : sections.length);
   return (
     <>
       {orchestrators.length > 0 && (
@@ -744,9 +747,10 @@ export function SessionsView(props: SessionsViewProps) {
         <div className="ca-sessionlist" data-drag-list>
           {/* The first pin lands at the top of the list. */}
           {pinned.length === 0 && drag.dropIndex === 0 && <div className="ca-dropline" />}
-          {pinned.length > 0 && (
+          {pinsCount > 0 && (
             <PinnedSection
               items={pinned}
+              snoozed={snoozedPins}
               folded={isFolded('pinned')}
               onToggle={toggleSection('pinned')}
               // Its helpers under it, not pinned themselves: they move with it.

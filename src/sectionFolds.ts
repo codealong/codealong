@@ -6,12 +6,14 @@
 // (`showArchived`). While a search query is active, folded active sections open temporarily and
 // can't be toggled so matching rows are never hidden; Archived opens too, on the Recently done
 // sessions the search finds (boardLists.ts `archivedListed`), and `showArchived` lists the rest.
+// Pinned's snoozed pins (`SNOOZED_PINS`, and the PRs view's `SNOOZED_PR_PINS`) fold inside it:
+// out of sight each launch until the chip on its heading opens them (`START_FOLDED`).
 
 import { useCallback, useMemo, useState } from 'react';
 import { DAYS } from './days';
 import { groupsOf } from './groups';
 import { strings, useStored } from './stored';
-import type { ListRow } from './boardLists';
+import { pinsListed, type ListRow } from './boardLists';
 import { groupHeadRows, headItem, type GroupedSessions, type SessionGroup, type SessionItem, type SessionSection } from './ui/SessionsView';
 
 export const SESSION_FOLDS_KEY = 'codealong.sessionFolds';
@@ -23,12 +25,36 @@ export const PERSISTED_SECTION_FOLDS: ReadonlySet<string> = new Set(['orchestrat
 /** Chronological day headings (Started sort) act as dividers rather than collapsible groups. */
 const NON_FOLDABLE_SECTIONS: ReadonlySet<string> = new Set(DAYS.map((d) => d.id));
 
+/** The snoozed pins in Sessions' Pinned (boardLists.ts `asleepPins`), and in the PRs view's. */
+export const SNOOZED_PINS = 'snoozedPins';
+export const SNOOZED_PR_PINS = 'snoozedPrPins';
+
+/** Folds that start folded at each launch, and stay so until opened (a search opens them as it
+ *  does every other): opened once, a pin you snoozed would be in the way again for good. */
+const START_FOLDED: ReadonlySet<string> = new Set([SNOOZED_PINS, SNOOZED_PR_PINS]);
+
+/** A fold inside another's section: opening it opens that too. */
+const FOLDED_IN: Readonly<Record<string, string>> = { [SNOOZED_PINS]: 'pinned' };
+
+/** The folded sections, from the ones toggled this launch (`toggled`, which for a `START_FOLDED`
+ *  one means opened) and the ambient ones remembered across launches (`persisted`). */
+export function foldedSections(toggled: Iterable<string>, persisted: Iterable<string>): Set<string> {
+  const flipped = new Set(toggled);
+  const out = new Set<string>([...flipped].filter((id) => !START_FOLDED.has(id)));
+  for (const id of START_FOLDED) if (!flipped.has(id)) out.add(id);
+  for (const id of persisted) if (PERSISTED_SECTION_FOLDS.has(id)) out.add(id);
+  return out;
+}
+
 /** The uncollapsed sections of the Sessions view, for computing visible rows and finding which
  *  section holds a row. */
 export interface SessionSectionParts {
   orchestrators: readonly SessionItem[];
   listening: readonly SessionItem[];
+  /** Every pinned one, in your order, and the ones snoozed out of sight in it while
+   *  `SNOOZED_PINS` is folded (boardLists.ts `asleepPins`). */
   pinned: readonly SessionItem[];
+  asleepPins: ReadonlySet<string>;
   topHelpers: ReadonlyMap<string, readonly SessionItem[]>;
   sections: readonly SessionSection[];
   groups: GroupedSessions | null;
@@ -62,14 +88,14 @@ const withTopHelpers = (rows: readonly SessionItem[], topHelpers: ReadonlyMap<st
 /** The Sessions list's visible rows top to bottom, skipping any folded section or collapsed group's
  *  children (a collapsed worktree group still keeps its worktree heading selectable). */
 export function visibleSessionRows(parts: SessionSectionParts, folded: (id: string) => boolean, groupCollapsed?: (g: SessionGroup) => boolean): ListRow[] {
-  const { orchestrators, listening, pinned, topHelpers, sections, groups, archived } = parts;
+  const { orchestrators, listening, pinned, asleepPins, topHelpers, sections, groups, archived } = parts;
   const body: ListRow[] = groups
     ? groups.groups.flatMap((g) => (groupCollapsed?.(g) ? (g.lane ? [headItem(g.lane)] : []) : groupHeadRows(g)))
     : sections.flatMap((s) => (folded(s.id) ? [] : s.rows));
   return [
     ...(folded('orchestrators') ? [] : withTopHelpers(orchestrators, topHelpers)),
     ...(folded('listening') ? [] : withTopHelpers(listening, topHelpers)),
-    ...(folded('pinned') ? [] : withTopHelpers(pinned, topHelpers)),
+    ...(folded('pinned') ? [] : withTopHelpers(pinsListed(pinned, asleepPins, !folded(SNOOZED_PINS), (r) => r.session.key), topHelpers)),
     ...body,
     ...(folded('archived') ? [] : archived),
   ];
@@ -93,12 +119,14 @@ export function hasSessionSections(parts: SessionSectionParts, showArchived: boo
 }
 
 /** Which section holds row `key`, or null when it isn't in a foldable section (e.g. a row inside
- *  the unified grouped list, whose own group handles collapsing). */
+ *  the unified grouped list, whose own group handles collapsing). A snoozed pin, or a row under
+ *  one, is in `SNOOZED_PINS`, which opens Pinned as it opens. */
 export function sectionOfRow(key: string, parts: SessionSectionParts): string | null {
-  const { orchestrators, listening, pinned, topHelpers, sections, groups, archived } = parts;
+  const { orchestrators, listening, pinned, asleepPins, topHelpers, sections, groups, archived } = parts;
   if (withTopHelpers(orchestrators, topHelpers).some((r) => r.key === key)) return 'orchestrators';
   if (withTopHelpers(listening, topHelpers).some((r) => r.key === key)) return 'listening';
-  if (withTopHelpers(pinned, topHelpers).some((r) => r.key === key)) return 'pinned';
+  const pin = pinned.find((r) => r.key === key || !!topHelpers.get(r.session.key)?.some((h) => h.key === key));
+  if (pin) return asleepPins.has(pin.session.key) ? SNOOZED_PINS : 'pinned';
   if (!groups) {
     for (const s of sections) {
       if (s.rows.some((r) => r.key === key)) return s.id;
@@ -127,19 +155,41 @@ export interface SectionFolds {
 }
 
 /** Fold state for the Sessions view's sections: persisted for ambient sections, ephemeral for
- *  urgent sections, non-foldable for day dividers, and default-folded for Archived. */
+ *  urgent sections, non-foldable for day dividers, and default-folded for Archived and the snoozed
+ *  pins (the PRs view's too). */
 export function useSectionFolds(searching: boolean): SectionFolds {
   const [persisted, setPersisted] = useStored(SESSION_FOLDS_KEY, strings, [] as string[]);
   const [ephemeral, setEphemeral] = useState<ReadonlySet<string>>(() => new Set());
   const [showArchived, setShowArchived] = useState(false);
 
-  const foldedSet = useMemo(() => {
-    const out = new Set<string>(ephemeral);
-    for (const id of persisted) if (PERSISTED_SECTION_FOLDS.has(id)) out.add(id);
-    return out;
-  }, [persisted, ephemeral]);
+  const foldedSet = useMemo(() => foldedSections(ephemeral, persisted), [persisted, ephemeral]);
 
   const isFolded = useCallback((id: string) => isSectionFolded(id, foldedSet, showArchived, searching), [foldedSet, showArchived, searching]);
+
+  const unfold = useCallback(
+    (id: string) => {
+      const open = (at: string) => {
+        if (at === 'archived') {
+          setShowArchived(true);
+        } else if (PERSISTED_SECTION_FOLDS.has(at)) {
+          setPersisted((prev) => unfoldList(prev, at));
+        } else {
+          // A start-folded one is open while it's toggled; any other while it isn't.
+          const toggled = START_FOLDED.has(at);
+          setEphemeral((prev) => {
+            if (prev.has(at) === toggled) return prev;
+            const next = new Set(prev);
+            if (toggled) next.add(at);
+            else next.delete(at);
+            return next;
+          });
+        }
+      };
+      if (FOLDED_IN[id]) open(FOLDED_IN[id]);
+      open(id);
+    },
+    [setPersisted],
+  );
 
   const toggle = useCallback(
     (id: string) => {
@@ -147,6 +197,9 @@ export function useSectionFolds(searching: boolean): SectionFolds {
         setShowArchived((s) => !s);
       } else if (searching || NON_FOLDABLE_SECTIONS.has(id)) {
         return;
+      } else if (FOLDED_IN[id] && (foldedSet.has(id) || foldedSet.has(FOLDED_IN[id]))) {
+        // Out of sight, as the section it's in is, it opens with it.
+        unfold(id);
       } else if (PERSISTED_SECTION_FOLDS.has(id)) {
         setPersisted((prev) => toggleFoldList(prev, id));
       } else {
@@ -157,25 +210,7 @@ export function useSectionFolds(searching: boolean): SectionFolds {
         });
       }
     },
-    [searching, setPersisted],
-  );
-
-  const unfold = useCallback(
-    (id: string) => {
-      if (id === 'archived') {
-        setShowArchived(true);
-      } else if (PERSISTED_SECTION_FOLDS.has(id)) {
-        setPersisted((prev) => unfoldList(prev, id));
-      } else {
-        setEphemeral((prev) => {
-          if (!prev.has(id)) return prev;
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-      }
-    },
-    [setPersisted],
+    [searching, setPersisted, foldedSet, unfold],
   );
 
   const toggleFor = useCallback((id: string) => (!NON_FOLDABLE_SECTIONS.has(id) && (!searching || id === 'archived') ? () => toggle(id) : undefined), [searching, toggle]);

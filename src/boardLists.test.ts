@@ -3,6 +3,9 @@ import { STAGE_COLUMNS, stageOfColumn, type BoardColumn, type BoardDoc } from '.
 import { memberTest, subjectsOf } from './boards/rules';
 import {
   ageListingChain,
+  asleepPins,
+  asleepPrPins,
+  pinsListed,
   ageListingPr,
   ageListingSession,
   archivedIn,
@@ -654,6 +657,41 @@ describe('the Sessions view’s lists', () => {
       expect(keysOf(after.rest)).toEqual([call.key, other.key]);
       // Nothing hearing and nothing pinned: all of it is the rest.
       expect(sessionTops(quiet, pins([]), 'apart').rest).toEqual(quiet);
+    });
+
+    // Asked 2026-12-08: a snoozed pin took the room of one at work in Pinned.
+    it('tucks a snoozed pin away behind Pinned’s chip, unless it works or what’s under it waits on you', () => {
+      const later = NOW + 86_400_000;
+      const sleepy = session('claude:claude:sleepy', { status: 'idle', snoozedUntil: later });
+      const turning = session('claude:claude:turning', { status: 'working', snoozedUntil: later });
+      const awake = session('claude:claude:awake', { status: 'idle' });
+      const snoozedBoss = { ...boss, snoozedUntil: later };
+      const pins = (keys: string[]) => ({ keys, set: new Set(keys) });
+      const order = [sleepy.key, turning.key, boss.key, awake.key];
+      // The boss's helper asks you: the boss stays in sight with it.
+      const asking = placeHelpers(sessionItemsOf([lane('/r/a', [snoozedBoss, asks, sleepy, turning, awake])]), false);
+      const tops = sessionTops(asking, pins(order), 'apart');
+      expect([...tops.asleep]).toEqual([sleepy.key]);
+      expect(keysOf(pinsListed(tops.pinned, tops.asleep, false, (r) => r.session.key))).toEqual([turning.key, boss.key, awake.key]);
+      // Opened, each is in its place among the pins.
+      expect(keysOf(pinsListed(tops.pinned, tops.asleep, true, (r) => r.session.key))).toEqual(order);
+      // Its helper at work and asking nothing: the boss sleeps with it.
+      const quiet = placeHelpers(sessionItemsOf([lane('/r/a', [snoozedBoss, busy, sleepy, turning, awake])]), false);
+      const after = sessionTops(quiet, pins(order), 'apart');
+      expect([...after.asleep].sort()).toEqual([boss.key, sleepy.key].sort());
+      expect(asleepPins(after.pinned, new Map())).toEqual(after.asleep);
+      // None asleep: the same pins, as they were.
+      expect(keysOf(pinsListed(after.pinned, new Set(), false, (r) => r.session.key))).toEqual(order);
+    });
+
+    it('tucks a pinned PR away while its review or merge is snoozed', () => {
+      const row = (number: number, over: Parameters<typeof fx.prItem>[0]) => prRowOf(fx.prItem({ number, key: `acme/web#${number}`, ...over }), new Map(), sessionIndexOf([]));
+      const later = NOW + 86_400_000;
+      const review = row(1, { reviewRequested: true, snoozedUntil: later });
+      const merge = row(2, { mine: true, snoozedUntil: later });
+      const open = row(3, { reviewRequested: true });
+      const merged = row(4, { reviewRequested: true, snoozedUntil: later, state: 'merged' });
+      expect([...asleepPrPins([review, merge, open, merged])]).toEqual([review.pr.key, merge.pr.key]);
     });
 
     it('leaves a helper out while it doesn’t need you when its session isn’t listed, and a review always, unless a search finds it', () => {

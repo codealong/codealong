@@ -1,23 +1,69 @@
-// The Pinned section at the top of the Sessions, Worktrees and PRs views: rows in your order. Drag
+// The Pinned section at the top of the Sessions and PRs views: rows in your order. Drag
 // one, or press ⌃⌘↑ ⌃⌘↓, to move it; drag any other row up here to pin it, and one of these down
-// to the list to unpin it (useRowDrag.tsx).
+// to the list to unpin it (useRowDrag.tsx). A snoozed pin is out of sight until the chip on its
+// heading shows it (boardLists.ts `asleepPins`), and back in its place when its snooze ends.
 
 import type { ReactNode } from 'react';
-import { ReorderHint, SectionHeader } from './primitives';
+import { untilShort } from '../format';
+import { untilWords } from '../snooze';
+import { Chip, cx, Icon, ReorderHint, SectionHeader } from './primitives';
+
+/** The pins snoozed out of sight in a Pinned section, for the chip on its heading. */
+export interface SnoozedPins {
+  /** Each one's name and when its snooze ends. */
+  pins: readonly { name: string; until: number }[];
+  /** Whether they're listed with the rest now. */
+  open: boolean;
+  /** Shows them, or hides them again; none while a search lists them anyway. */
+  onToggle?: () => void;
+  now: number;
+}
+
+/** The chip's data for a Pinned section's snoozed pins (`asleep`, boardLists.ts `asleepPins`),
+ *  none without any; `open` and `onToggle` are their fold's (sectionFolds.ts `SNOOZED_PINS`). */
+export function snoozedPinsOf<T>(asleep: readonly T[], said: (r: T) => { name: string; until: number | null | undefined }, open: boolean, onToggle: (() => void) | undefined, now: number): SnoozedPins | undefined {
+  if (asleep.length === 0) return undefined;
+  return { pins: asleep.map((r) => ({ name: said(r).name, until: said(r).until ?? now })), open, onToggle, now };
+}
 
 interface PinnedSectionProps<T> {
+  /** The pins listed, in your order. */
   items: T[];
   /** A pinned row, at its place among them. */
   row: (item: T, index: number) => ReactNode;
   folded?: boolean;
   onToggle?: () => void;
+  snoozed?: SnoozedPins;
 }
 
-export function PinnedSection<T>({ items, row, folded, onToggle }: PinnedSectionProps<T>) {
+export function PinnedSection<T>({ items, row, folded, onToggle, snoozed }: PinnedSectionProps<T>) {
+  // Its count is of every pin, the ones out of sight too, and the chip says how many of them sleep.
+  const away = snoozed && !snoozed.open ? snoozed.pins.length : 0;
+  const chip = snoozed && snoozed.pins.length > 0 ? <SnoozedPinsChip {...snoozed} /> : undefined;
   return (
     <section className="ca-bayblock ca-pinned">
-      <SectionHeader icon="pinned" label="Pinned" count={items.length} hint={folded || items.length < 2 ? undefined : <ReorderHint hover />} folded={folded} onToggle={onToggle} />
+      <SectionHeader icon="pinned" label="Pinned" count={items.length + away} chip={chip} hint={folded || items.length < 2 ? undefined : <ReorderHint hover />} folded={folded} onToggle={onToggle} />
       {!folded && <div className="ca-bay-lanes">{items.map((item, index) => row(item, index))}</div>}
     </section>
+  );
+}
+
+/** How many pins are snoozed, and a click to list them or hide them again. Its tooltip names each
+ *  and says when it's back. */
+function SnoozedPinsChip({ pins, open, onToggle, now }: SnoozedPins) {
+  const one = pins.length === 1;
+  const which = pins.map((p) => `${p.name}: back ${untilWords(p.until, now)} (${untilShort(p.until, now)})`).join('\n');
+  const said = onToggle ? (open ? `listed until you hide ${one ? 'it' : 'them'}` : `out of sight until ${one ? 'it’s' : 'each is'} back`) : 'listed while you search';
+  return (
+    <Chip
+      className={cx('ca-snoozechip', 'ca-pinned-snoozed', open && 'is-shown')}
+      title={`${pins.length} snoozed ${one ? 'pin' : 'pins'}, ${said}:\n${which}`}
+      does={open ? `hide ${one ? 'it' : 'them'} again` : `show ${one ? 'it' : 'them'}`}
+      act={onToggle}
+      label={`${pins.length} snoozed ${one ? 'pin' : 'pins'}`}
+    >
+      <Icon name="zzz" size={12} />
+      {pins.length}
+    </Chip>
   );
 }

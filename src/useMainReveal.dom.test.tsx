@@ -491,3 +491,37 @@ describe('useMainReveal bots', () => {
     expect(state.pickedKeys).toEqual([]);
   });
 });
+
+// Asked 2026-12-08: a snoozed pin is out of sight in Pinned until the chip on its heading lists it.
+describe('useMainReveal snoozed pins', () => {
+  it('opens the PRs view’s snoozed pins for a pinned PR whose review is snoozed, and only for that', async () => {
+    const later = fx.NOW + 86_400_000;
+    const snoozed = fx.prItem({ key: 'acme/web#1', number: 1, project: 'Northwind', reviewRequested: true, snoozedUntil: later });
+    const awake = fx.prItem({ key: 'acme/web#2', number: 2, project: 'Northwind', reviewRequested: true });
+    const loose = fx.prItem({ key: 'acme/web#3', number: 3, project: 'Northwind', reviewRequested: true, snoozedUntil: later });
+    const unfoldSection = vi.fn();
+    let callReveal: (r: Reveal) => void = () => {};
+    function Harness() {
+      const { reveal } = useMainReveal(
+        depsFor({
+          board: fx.board({ lanes: [], prs: [snoozed, awake, loose] }),
+          prPins: { set: new Set([snoozed.key, awake.key]) } as unknown as MainRevealDeps['prPins'],
+          unfoldSection,
+        }),
+      );
+      callReveal = (r) => reveal.current(r);
+      return <div />;
+    }
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+
+    act(() => callReveal({ kind: 'pr', key: awake.key }));
+    act(() => callReveal({ kind: 'pr', key: loose.key }));
+    await settle();
+    expect(unfoldSection).not.toHaveBeenCalled();
+    act(() => callReveal({ kind: 'pr', key: snoozed.key }));
+    await settle();
+    expect(unfoldSection).toHaveBeenCalledWith('snoozedPrPins');
+  });
+});

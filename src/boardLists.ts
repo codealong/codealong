@@ -4,7 +4,7 @@
 // React hook that wires them lives in useBoardLists.ts; these rules are pure functions with
 // tests (boardLists.test.ts).
 
-import { AGENT_BAY, bySession, doneThisWeek, filterByAge, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, unattended, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
+import { AGENT_BAY, bySession, doneThisWeek, filterByAge, heldBack, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
 import type { Pins } from './pins';
 import type { RefKind } from './canvas/model';
 import type { BoardDoc } from './boards/model';
@@ -16,7 +16,7 @@ import { primaryHere } from './prStatus';
 import { scheduleProject } from './schedules';
 import type { Board, HarnessSchedule, Label, Lane, PrItem, PrSession, ProjectSummary, ScheduleItem, Session, TextHit, Todo } from './types';
 import type { ActionCounts } from './ui/ProjectSwitcher';
-import { prIsOpen, prPlaces, type PrRowItem, prSessionsNow } from './ui/PrsView';
+import { prIsOpen, prPlaces, type PrRowItem, prSessionsNow, reviewSnoozed } from './ui/PrsView';
 import { helpersUnder, recentlyDone, type SessionItem, type StartedPlace } from './ui/SessionsView';
 
 const ELSEWHERE = 'Elsewhere';
@@ -711,15 +711,39 @@ export function inPinOrder<T>(rows: T[], keys: string[], keyOf: (r: T) => string
  *  of their own while they hear, in the list's order (lanes.ts `bySession`); a pinned one is there
  *  rather than among the pinned, and back in its place once it stops. Then the pinned ones, in your
  *  order. Each with the helpers listed under it (`helpersUnder`), and with `started` under, the
- *  sessions it started, which leave the rest with it. */
-export function sessionTops(shown: SessionItem[], pins: Pick<Pins, 'keys' | 'set'>, started: StartedPlace): { listening: SessionItem[]; pinned: SessionItem[]; under: Map<string, SessionItem[]>; rest: SessionItem[] } {
+ *  sessions it started, which leave the rest with it. `asleep` has the pinned ones Pinned tucks
+ *  away while they're snoozed (`asleepPins`). */
+export function sessionTops(shown: SessionItem[], pins: Pick<Pins, 'keys' | 'set'>, started: StartedPlace): { listening: SessionItem[]; pinned: SessionItem[]; asleep: Set<string>; under: Map<string, SessionItem[]>; rest: SessionItem[] } {
   const listening = shown.filter((r) => r.session.listening).sort((a, b) => bySession(a.session, b.session));
   const hearing = new Set(listening.map((r) => r.session.key));
   const pinned = inPinOrder(shown, pins.keys, (r) => r.session.key).filter((r) => !hearing.has(r.session.key));
   const heads = hearing.size > 0 ? new Set([...hearing, ...pins.set]) : pins.set;
   const under = helpersUnder(shown, heads, started);
   const listed = new Set([...heads, ...[...under.values()].flat().map((r) => r.session.key)]);
-  return { listening, pinned, under, rest: shown.filter((r) => !listed.has(r.session.key)) };
+  return { listening, pinned, asleep: asleepPins(pinned, under), under, rest: shown.filter((r) => !listed.has(r.session.key)) };
+}
+
+/** The pinned sessions Pinned lists only once you ask for them, by the chip on its heading (asked
+ *  2026-12-08: a snoozed pin took the room of one at work): the ones snoozed apart (lanes.ts
+ *  `snoozedApart`), less one with something listed under it that waits on you, which stays in
+ *  sight with what it asks. */
+export function asleepPins(pinned: readonly SessionItem[], under: ReadonlyMap<string, readonly SessionItem[]>): Set<string> {
+  const asks = (r: SessionItem) => waitingSince(r.session) != null && !heldBack(r.session);
+  return new Set(pinned.filter((r) => snoozedApart(r.session) && !(under.get(r.session.key) ?? []).some(asks)).map((r) => r.session.key));
+}
+
+/** The pinned PRs the PRs view's Pinned lists only once you ask for them, as `asleepPins` has it
+ *  for sessions: the ones whose review or merge you snoozed (PrsView.tsx `reviewSnoozed`), which
+ *  its Snoozed section has when they aren't pinned. */
+export function asleepPrPins(pinned: readonly PrRowItem[]): Set<string> {
+  return new Set(pinned.filter((r) => reviewSnoozed(r.pr)).map((r) => r.pr.key));
+}
+
+/** The pins a Pinned section lists, in your order: all of them while its snoozed ones are opened
+ *  (`open`), and otherwise the ones that aren't `asleep`. What's dragged among them goes by these,
+ *  so a pin out of sight keeps its place (pins.ts `placePinned`). */
+export function pinsListed<T>(pinned: readonly T[], asleep: ReadonlySet<string>, open: boolean, keyOf: (r: T) => string): T[] {
+  return open || asleep.size === 0 ? [...pinned] : pinned.filter((r) => !asleep.has(keyOf(r)));
 }
 
 /** The helpers and headless runs Sessions lists nowhere (`listed` has what it lists) that may go
