@@ -1,5 +1,5 @@
-// Sessions with the snoozed pins listed: the chip on Pinned's heading clicked once it's there
-// (PinnedSection.tsx), for a screenshot of them in their places among the pins, quieter. Where no
+// Sessions with the snoozed pins listed: Show N snoozed on Pinned's heading clicked once it's
+// there (PinnedSection.tsx), for a screenshot of them in their places among the pins, quieter. Where no
 // pinned session is snoozed (the made-up Mac pins none), the first snoozed one that isn't working
 // is pinned at the top, with the latest awake one under it. Without this init, a board with a
 // snoozed pin shows it out of sight, as the view opens.
@@ -32,11 +32,11 @@
   };
   var clicked = false;
   var seen = new MutationObserver(function () {
-    var chip = document.querySelector('.ca-pinned .ca-bay-chip button');
-    if (clicked || !chip) return;
+    var toggle = document.querySelector('.ca-pinned .ca-bay-action button.ca-linkbtn');
+    if (clicked || !toggle) return;
     clicked = true;
     seen.disconnect();
-    chip.click();
+    toggle.click();
   });
   seen.observe(document, { childList: true, subtree: true });
 })();

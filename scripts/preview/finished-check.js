@@ -3,8 +3,9 @@
 // in place of how far its work got; one only its reply says is done says Looks finished; a turn
 // that hands you a next step says so, and one that only reports says nothing more; in Your turn
 // the finished ones come after the turns that want something of you, however long they've waited;
-// the session's header has the same chip; and Your turn's heading picks the finished ones, which
-// the panel then lists, each saying it's finished, to mark as done together.
+// the session's header has the same chip; Your turn's heading no longer has a Select N finished
+// button; and a finished session's right-click menu offers Select N finished when two or more
+// finished sessions are listed, which picks them all to mark as done together.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/finished-check.js
 (function () {
   // This runs before the app's script: the board it gets has five turns that ended, made from
@@ -67,7 +68,6 @@
   var chips = function (el) { return el ? [].map.call(el.querySelectorAll('.ca-insight'), function (c) { return c.textContent; }) : []; };
   var chip = function (el, label) { return el ? [].filter.call(el.querySelectorAll('.ca-insight'), function (c) { return c.textContent === label; })[0] : null; };
   var top = function (i) { return row(i).getBoundingClientRect().top; };
-  var pick = function () { return [].filter.call(document.querySelectorAll('.ca-bay--unread .ca-linkbtn'), function (b) { return /finished$/.test(b.textContent); })[0]; };
   var pickRows = function () { return [].slice.call(document.querySelectorAll('.ca-pick-row')); };
 
   say('finished check: waiting for the list');
@@ -94,22 +94,26 @@
       var head = document.querySelector('.ca-sessinsp-head') || document.querySelector('.ca-sessinsp');
       var a = chip(head, 'Finished');
       check('its header says Finished too', !!a && /#12 merged/.test(a.title), chips(head).join(' | '));
-      check('Your turn’s heading offers to select the finished ones', !!pick() && pick().textContent === 'Select 2 finished', pick() ? pick().textContent : 'no button');
       var offers = [].filter.call(document.querySelectorAll('.ca-bay .ca-linkbtn'), function (b) { return /finished$/.test(b.textContent); });
-      check('and no other heading does', offers.length === 1, offers.map(function (b) { return b.textContent; }).join(' | '));
-      row(1).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      return until(function () { return title() === 'Finished B'; }, 3000, 'another session shown');
+      check('no bay heading offers Select N finished', offers.length === 0, offers.map(function (b) { return b.textContent; }).join(' | '));
+      return menuOf(row(1));
     })
-    .then(function () {
-      pick().click();
-      return until(function () { return pickRows().length === 2; }, 3000, 'the finished ones picked').then(function () { return wait(50); });
+    .then(function (labels) {
+      var has = labels.some(function (l) { return /^Select \d+ finished$/.test(l); });
+      check('an unfinished session’s menu doesn’t offer Select finished', !has, labels.join(' | '));
+      return menuOf(row(0));
+    })
+    .then(function (labels) {
+      check('a finished session’s menu offers to select all finished ones', labels.indexOf('Select 3 finished') >= 0, labels.join(' | '));
+      menuItem('Select 3 finished')();
+      return until(function () { return pickRows().length === 3; }, 3000, 'the finished ones picked').then(function () { return wait(50); });
     })
     .then(function () {
       var names = pickRows().map(function (r) { return r.querySelector('.ca-pick-name').textContent; });
-      check('which picks just them, in the list’s order', names.join(' | ') === 'Finished A | Finished E', names.join(' | '));
-      check('each saying it’s finished, with why', !!chip(pickRows()[0], 'Finished') && /#12 merged/.test(chip(pickRows()[0], 'Finished').title) && !!chip(pickRows()[1], 'Looks finished'), pickRows().map(function (r) { return chips(r).join(','); }).join(' | '));
+      check('which picks just them, in the list’s order', names.join(' | ') === 'Finished A | Finished E | Finished D', names.join(' | '));
+      check('each saying it’s finished, with why', !!chip(pickRows()[0], 'Finished') && /#12 merged/.test(chip(pickRows()[0], 'Finished').title) && !!chip(pickRows()[1], 'Looks finished') && !!chip(pickRows()[2], 'Looks finished'), pickRows().map(function (r) { return chips(r).join(','); }).join(' | '));
       var listed = [0, 1, 2, 3, 4].filter(function (i) { return row(i).classList.contains('is-selected'); });
-      check('and their rows show as picked', listed.join(',') === '0,4', listed.join(','));
+      check('and their rows show as picked', listed.join(',') === '0,3,4', listed.join(','));
     })
     .catch(function (e) { check('ran', false, String(e) + ' at ' + title()); })
     .then(done);

@@ -86,7 +86,7 @@ export const TIPS: readonly Tip[] = [
   { id: 'group-by', places: BOARD, says: says`View, over each list, sorts rows and groups them by project, repo or worktree, and each worktree says its branch, PR and diff.` },
   { id: 'list-filter', places: BOARD, says: says`${key('Alt+Cmd+F')} or ${key('/')} narrows the view's list to the rows that match what you type. ${key('Cmd+F')} finds words in the whole window, hiding nothing.` },
   { id: 'mark-done', places: SESSION_KEYS, says: says`${key(CHORDS.done)} marks a session done: it's closed where it runs, marked seen and archived.` },
-  { id: 'finished', places: BOARD, says: says`A session whose work is done, with nothing left for you, says Finished. Select N finished, over Your turn, picks them all to mark done at once.` },
+  { id: 'finished', places: BOARD, says: says`A session whose work is done, with nothing left for you, says Finished. Right-click a finished session to select them all and mark done at once.` },
   { id: 'mark-seen', places: SESSION_KEYS, says: says`${key(CHORDS.seen)} marks a finished turn seen, which takes it off the bar and out of what waits on you.` },
   { id: 'snooze', places: SESSION_KEYS, says: says`${key(SNOOZE_CHORDS[0])} to ${key(SNOOZE_CHORDS[SNOOZE_CHORDS.length - 1])} snooze a session for one of the Snooze menu's times. It comes back when the time is up.` },
   // Not `snooze-suggested`, which told of ⌃⌘8's snooze until a later time a reply named: whoever saw
