@@ -450,6 +450,9 @@ interface SessionsViewProps {
    *  active sections while searching). */
   sectionFolded?: (id: string) => boolean;
   sectionToggle?: (id: string) => (() => void) | undefined;
+  /** Whether a search is on, which lists what it finds, so a way back from listing every helper
+   *  stays offered (lanes.ts `foldsOf`). */
+  searching?: boolean;
   /** Todos a session is linked to, for its chip. */
   todosFor?: (sessionKey: string) => Todo[] | undefined;
   /** A session's helpers, for their chip on its row. */
@@ -559,7 +562,7 @@ function ArchivedSection({ archived, recentOnly, recentLoaded, count, hasMore, l
 }
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], botKeys, onPlaceBot, listening, pinned, snoozedPins, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
+  const { orchestrators = [], botKeys, onPlaceBot, listening, pinned, snoozedPins, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -659,7 +662,7 @@ export function SessionsView(props: SessionsViewProps) {
    *  after the last row under it; joined by the thread that draws (treeLines.ts). `held` is how
    *  each row is dragged. */
   const family = (head: SessionItem, kids: SessionItem[], index: number | null, held: (r: SessionItem, index: number | null) => DragProps | undefined, inWorktree = false, inRepo = false) => {
-    const folds = foldsOf([head, ...kids].map((r) => r.session), shown, { helpers: (k) => helpersOf?.(k), runs: (k) => runsOf?.(k), sides: (k) => sidesOf?.(k) });
+    const folds = foldsOf([head, ...kids].map((r) => r.session), shown, { helpers: (k) => helpersOf?.(k), runs: (k) => runsOf?.(k), sides: (k) => sidesOf?.(k) }, searching);
     const lines: { depth: number; draw: (tree: TreeLine) => ReactNode }[] = [];
     // The sessions whose rows are still being listed, the deepest last: each one's folds go once
     // a row no deeper than it comes, or the family ends.

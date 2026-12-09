@@ -690,9 +690,13 @@ describe('folding what’s listed in full under a session', () => {
     // One finishes: listing them all is still asked for, and now there's one to put away.
     const oneDone = { ...counts, helpers: (k: string) => (k === 'boss' ? count(1, 'working', 'needs') : undefined) };
     expect(foldsOf(members, new Set(['boss']), oneDone).map((f) => foldWords(f, true))).toEqual(['Hide 1 finished helper']);
+    // While a search is on, a helper at work the search didn't find is listed only for listing them
+    // all, so the way back stays.
+    expect(foldsOf(members, new Set(['boss']), atWork, true).map((f) => foldWords(f, true))).toEqual(['List only the helpers at work']);
   });
 
   it('says what leaves the list', () => {
+    expect(foldWords({ kind: 'helpers', key: 'boss', title: 'The boss', hides: 0 }, true)).toBe('List only the helpers at work');
     // Snoozed ones are put away with the finished ones, and it says so.
     expect(foldWords({ kind: 'helpers', key: 'boss', title: 'The boss', hides: 2, snoozed: 2 }, true)).toBe('Hide 2 snoozed helpers');
     expect(foldWords({ kind: 'helpers', key: 'boss', title: 'The boss', hides: 3, snoozed: 1 }, true)).toBe('Hide 3 snoozed and finished helpers');

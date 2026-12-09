@@ -155,8 +155,8 @@ export function shownKeyOf(kind: KidKind, key: string): string {
 }
 
 /** A way back from listing every one of a kind under a session (`shown`), at the end of what's
- *  listed under it: which kind, whose (`key`, `title`), and how many would leave the list, never
- *  none (`foldsOf`). */
+ *  listed under it: which kind, whose (`key`, `title`), and how many would leave the list, none
+ *  only while a search is on (`foldsOf`). */
 export interface Fold {
   kind: KidKind;
   key: string;
@@ -201,8 +201,10 @@ function staysListed(kind: KidKind, g: KidCount['each'][number], bots: boolean):
  *  then the ones under it), each kind listed in full for one of them that has any, with how many
  *  of them would leave the list (`staysListed`); in a bot's family, a snoozed helper stays, as
  *  the bot lists it. One that would take none away isn't offered (asked 2026-12-09): listing in
- *  full stays asked for, and its fold comes back once one of them would leave. */
-export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Partial<Pick<Session, 'bot'>>)[], shown: ReadonlySet<string>, counts: Record<KidKind, (key: string) => KidCount | undefined>): Fold[] {
+ *  full stays asked for, and its fold comes back once one of them would leave. While a search is
+ *  on (`searching`) it's offered all the same: what a search lists isn't what `staysListed` says
+ *  (boardLists.ts `placeHelpers`), and a helper at work the search didn't find leaves with it. */
+export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Partial<Pick<Session, 'bot'>>)[], shown: ReadonlySet<string>, counts: Record<KidKind, (key: string) => KidCount | undefined>, searching = false): Fold[] {
   if (shown.size === 0) return [];
   const bots = !!members[0]?.bot?.current;
   const out: Fold[] = [];
@@ -211,7 +213,7 @@ export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Part
       const c = counts[kind](m.key);
       if (!c || c.count === 0 || !shown.has(shownKeyOf(kind, m.key))) continue;
       const away = c.each.filter((g) => !staysListed(kind, g, bots));
-      if (away.length === 0) continue;
+      if (away.length === 0 && !searching) continue;
       out.push({ kind, key: m.key, title: m.title, hides: away.length, ...(kind === 'helpers' && { snoozed: away.filter(snoozedApart).length }) });
     }
   }
@@ -243,10 +245,16 @@ export function foldWords(f: Fold, head: boolean): string {
   const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
   const what =
     f.kind === 'helpers'
-      ? `Hide ${many(f.hides, `${helpersAwayWord(f.hides, f.snoozed ?? 0)} helper`)}`
+      ? f.hides > 0
+        ? `Hide ${many(f.hides, `${helpersAwayWord(f.hides, f.snoozed ?? 0)} helper`)}`
+        : 'List only the helpers at work'
       : f.kind === 'runs'
-        ? `Hide ${many(f.hides, 'headless run')}`
-        : `Hide ${many(f.hides, 'answered side conversation')}`;
+        ? f.hides > 0
+          ? `Hide ${many(f.hides, 'headless run')}`
+          : 'List none of the headless runs'
+        : f.hides > 0
+          ? `Hide ${many(f.hides, 'answered side conversation')}`
+          : 'List only the side conversation answering';
   return head ? what : `${what} of ${f.title}`;
 }
 
