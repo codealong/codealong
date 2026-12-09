@@ -1297,21 +1297,28 @@ where
             Dispatch::HandedOff
         }
         Ok(Request::Call { name, args, engine, exe }) => {
-            if let Some(engine) = engine {
-                if !crate::serve::same_build(Some(&engine), exe.as_deref()) {
-                    return Dispatch::Reply(Reply::err(FOREIGN_CALL));
-                }
-            }
-            let mut caller_ctx = ctx.clone();
-            if let Some(pid) = crate::os::sock::peer_pid(out) {
-                caller_ctx.caller = crate::calls::Caller::Pid(pid);
-            }
-            Dispatch::Reply(match crate::calls::call(&caller_ctx, &name, args) {
-                Some(answer) => answered(answer),
-                None => Reply::err(format!("{UNKNOWN_REQUEST}: no call {name}")),
-            })
+            Dispatch::Reply(dispatch_call(ctx, &name, args, engine.as_deref(), exe.as_deref(), crate::os::sock::peer_pid(out)))
         }
         req => Dispatch::Reply(handle_request(ctx, req)),
+    }
+}
+
+/// Dispatches a socket `Request::Call` with caller identity from `os::sock::peer_pid`, failing
+/// closed (`Caller::Unverified`) whenever the OS did not supply a peer PID.
+fn dispatch_call(ctx: &Ctx, name: &str, args: Value, engine: Option<&str>, exe: Option<&str>, peer_pid: Option<u32>) -> Reply {
+    if let Some(engine) = engine {
+        if !crate::serve::same_build(Some(engine), exe) {
+            return Reply::err(FOREIGN_CALL);
+        }
+    }
+    let mut caller_ctx = ctx.clone();
+    caller_ctx.caller = match peer_pid {
+        Some(pid) => crate::calls::Caller::Pid(pid),
+        None => crate::calls::Caller::Unverified,
+    };
+    match crate::calls::call(&caller_ctx, name, args) {
+        Some(answer) => answered(answer),
+        None => Reply::err(format!("{UNKNOWN_REQUEST}: no call {name}")),
     }
 }
 
@@ -3117,20 +3124,23 @@ mod tests {
             wake: std::sync::Arc::new(wake_tx),
         };
         let (mut server_end, _client_end) = UnixStream::pair().unwrap();
-        if crate::os::sock::peer_pid(&server_end).is_none() {
-            return;
-        }
+        assert_eq!(crate::os::sock::peer_pid(&server_end), Some(std::process::id()));
         let mut buf = Vec::new();
-        let req = Request::call(
-            "attach_bot_session",
-            serde_json::json!({ "bot": "b-1", "session": victim.key, "note": "Adopt", "wake": true }),
-        );
+        let args = serde_json::json!({ "bot": "b-1", "session": victim.key, "note": "Adopt", "wake": true });
+        let req = Request::call("attach_bot_session", args.clone());
         let reply = match dispatch_request(&ctx, Ok(req), &mut server_end, &mut buf, &board_asks) {
             Dispatch::Reply(r) => r,
             _ => panic!("expected synchronous reply"),
         };
         assert!(!reply.ok, "agent socket caller must be refused: {reply:?}");
         assert!(reply.error.as_deref().unwrap_or("").contains("Only your user"), "{reply:?}");
+        assert_eq!(seen.lock().unwrap().bot_helper(&victim.key), None);
+        assert!(handle.board().bots[0].attached.is_empty());
+
+        // Missing peer PID (e.g., getsockopt/WSAIoctl error) fails closed instead of keeping Caller::User.
+        let unverified = dispatch_call(&ctx, "attach_bot_session", args, None, None, None);
+        assert!(!unverified.ok, "missing peer PID must fail closed: {unverified:?}");
+        assert!(unverified.error.as_deref().unwrap_or("").contains("Couldn't verify caller process"), "{unverified:?}");
         assert_eq!(seen.lock().unwrap().bot_helper(&victim.key), None);
         assert!(handle.board().bots[0].attached.is_empty());
     }
