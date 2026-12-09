@@ -32,9 +32,10 @@ struct Entry {
 /// for many in a moment, and a snapshot of every process costs a millisecond or two.
 const FRESH: Duration = Duration::from_millis(250);
 
+static LAST_SNAPSHOT: Mutex<Option<(Instant, Arc<Vec<Entry>>)>> = Mutex::new(None);
+
 fn snapshot() -> Arc<Vec<Entry>> {
-    static LAST: Mutex<Option<(Instant, Arc<Vec<Entry>>)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = LAST_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, list)) = last.as_ref().filter(|(at, _)| at.elapsed() < FRESH) {
         let _ = at;
         return list.clone();
@@ -42,6 +43,12 @@ fn snapshot() -> Arc<Vec<Entry>> {
     let list = Arc::new(take_snapshot());
     *last = Some((Instant::now(), list.clone()));
     list
+}
+
+/// Drops the cached Toolhelp process snapshot so the next lookup reads a fresh one from Windows
+/// (used when verifying a newly launched socket caller whose PID isn't in the 250 ms cache yet).
+pub fn refresh_snapshot() {
+    *LAST_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 fn take_snapshot() -> Vec<Entry> {
