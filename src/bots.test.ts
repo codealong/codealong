@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { botMenu, botOfStandIn, botOrderAfter, botPicked, botPlaces, botRowTarget, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, unlistedUnderBots, wakeWords } from './bots';
+import { botActive, botBadge, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, unlistedUnderBots, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
-import type { BotItem, ScheduleItem } from './types';
+import type { BotItem, ScheduleItem, Session } from './types';
 import type { SessionItem } from './ui/SessionsView';
 
 const NOW = 1_800_000_000_000;
@@ -94,6 +94,40 @@ describe('the bots a view lists', () => {
     expect(standIn(bot('x', { emoji: '🚀', face: { emoji: '🚀', name: 'x' } }), lane({ id: '/r', path: '/r' }), NOW).emblem?.emoji).toBe('🚀');
     expect(standIn(bot('x', { emoji: '🚀', face: { emoji: '🚀', picture: 'rocket.png', name: 'x' } }), lane({ id: '/r', path: '/r' }), NOW).emblem?.picture).toBe('rocket.png');
     expect(standIn(bot('x', {}), lane({ id: '/r', path: '/r' }), NOW).emblem).toBeUndefined();
+  });
+});
+
+describe('the bots listed under their band', () => {
+  const l = lane({ id: '/r', path: '/r', sessions: [] });
+  const row = (key: string, over: Partial<Session>): SessionItem => ({ kind: 'agent', key: `/r::${key}`, lane: l, session: session({ key, status: 'idle', ...over }) });
+  const botRow = (key: string, over: Partial<Session> = {}) => row(key, { bot: { id: key, slug: key, name: key, n: 1, current: true }, ...over });
+
+  it('says at a bot’s corner the most urgent of what it and its helpers stand at', () => {
+    expect(botBadge({ status: 'idle' })).toBe('idle');
+    expect(botBadge({ status: 'working' })).toBe('working');
+    expect(botBadge({ status: 'unread' }, [{ status: 'working' }])).toBe('unread');
+    // A helper that asks you, or a reporting one it waits on that does, makes it need you.
+    expect(botBadge({ status: 'idle' }, [{ status: 'working' }, { status: 'needs' }])).toBe('needs');
+    expect(botBadge({ status: 'idle', waitingHelpers: { working: 0, waiting: 1, since: 0 } })).toBe('needs');
+    // Waiting on helpers at work is working; a stand-in keeps its own status.
+    expect(botBadge({ status: 'idle', waitingHelpers: { working: 2, waiting: 0, since: 0 } })).toBe('working');
+    expect(botBadge({ status: 'stopped' })).toBe('stopped');
+    // A snoozed one waits on nobody.
+    expect(botBadge({ status: 'needs', snoozedUntil: 1 })).toBe('idle');
+    expect(botActive({ status: 'unread', snoozedUntil: 1 })).toBe(false);
+  });
+
+  it('lists the active bots’ rows, or every one, and an orchestrator’s session either way', () => {
+    const quiet = botRow('quiet');
+    const busy = botRow('busy', { status: 'working' });
+    const asking = botRow('asking');
+    // An orchestrator's session is no bot's.
+    const orchestrator = row('orch', {});
+    const under = (key: string) => (key === 'asking' ? [row('helper', { status: 'needs' })] : undefined);
+    const rows = [quiet, busy, asking, orchestrator];
+    expect(botsListedRows(rows, under, 'active').map((r) => r.session.key)).toEqual(['busy', 'asking', 'orch']);
+    expect(botsListedRows(rows, under, 'all').map((r) => r.session.key)).toEqual(['quiet', 'busy', 'asking', 'orch']);
+    expect(botActive(quiet.session)).toBe(false);
   });
 });
 

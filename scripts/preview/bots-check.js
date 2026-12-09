@@ -1,4 +1,4 @@
-// Checks bots in Sessions (bots.ts, BotFace.tsx): they lead the list under Bots, a bot's session
+// Checks bots in Sessions (bots.ts, BotFace.tsx): they lead the list on their band (BotsBand.tsx), a bot's session
 // with its helpers under it and a bot with no session as a stand-in, which is no session; the
 // stand-in's panel is a session's with nothing said yet (its face, its name, its bot chip, which
 // opens its settings, whose Its work has what wakes it, its notes and its earlier sessions; an
@@ -12,6 +12,8 @@
 (function () {
   window.__BOTS__ = {};
   localStorage.setItem('codealong.project', 'All projects');
+  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  localStorage.setItem('codealong.botsShown', 'all');
   var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
   var rowOf = function (end) { return q('.ca-orchestrators [id$="::' + end + '"]'); };
   var botOps = function () { return sent('bot_op').map(function (a) { return a.op; }); };
@@ -19,7 +21,7 @@
   until(function () { return rowOf('bot:b-rel'); }, 20000, 'the bot with no session’s row')
     .then(function (stand) {
       var section = q('.ca-orchestrators');
-      check('the bots lead the list under Bots', /Bots/.test(q('.ca-bay', section).textContent), q('.ca-bay', section).textContent);
+      check('the bots lead the list on their band of faces', all('.ca-botsband .ca-botsband-face', section).length === 2, section.textContent.slice(0, 120));
       check('a bot with no session says what wakes it', /No session · wakes/.test(stand.textContent), stand.textContent);
       var live = rowOf('claude:claude:api-openapi');
       check('a bot’s session is listed under Bots', !!live && /Security obligations/.test(live.textContent));

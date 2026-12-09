@@ -1,0 +1,163 @@
+// The band the bots lead Sessions with (SessionsView.tsx): a section heading of their own, its
+// fold caret on the left as every heading's is, then each bot's face in your order (bots.ts
+// `useBotOrder`) with its status at the corner (bots.ts `botBadge`), and a dashed + after them
+// that makes one (BotDialog.tsx); at its right end, the filter that lists the bots in rows under
+// it, only the active ones (as a window starts) or every one (bots.ts `BotsShown`). A face's click
+// opens its bot as its row's would, listed or not; its right-click has its row's menu; resting on
+// it shows a card of where it stands, what it last said and its helpers (HoverCard.tsx). With no
+// bot there's no band, and New bot is in the View bar.
+
+import { botBadge, type BotsShown } from '../bots';
+import { openBotDialog } from '../botDialog';
+import { agoPhrase, duration } from '../format';
+import { helperStands } from '../lanes';
+import type { Session, Status } from '../types';
+import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
+import { cx, Icon, Rich, SessionEmblem, SessionGlyph, StatusGlyph } from './primitives';
+import type { SessionItem } from './SessionsView';
+
+/** How many of a bot's helpers its card names. */
+const CARD_HELPERS = 6;
+
+interface BotsBandProps {
+  /** Every bot's row (bots.ts `botRows`), listed under the band or not. */
+  bots: readonly SessionItem[];
+  /** The rows listed under a bot's session (its helpers, and the sessions it started where those
+   *  go under it), by its session's key. */
+  under: (key: string) => readonly SessionItem[] | undefined;
+  shown: BotsShown;
+  onShown: (next: BotsShown) => void;
+  folded: boolean;
+  /** Folds the rows away and back; none while a search is on, which lists what it finds. */
+  onToggle?: () => void;
+  /** No row is listed under it, folded or not: it closes as a folded heading does. */
+  empty: boolean;
+  /** The row selected in the list, which a face's ring shows. */
+  selectedKey: string | null;
+  now: number;
+  onSelect: (row: SessionItem) => void;
+  onContextMenu: (row: SessionItem) => void;
+}
+
+export function BotsBand({ bots, under, shown, onShown, folded, onToggle, empty, selectedKey, now, onSelect, onContextMenu }: BotsBandProps) {
+  const active = shown === 'active';
+  return (
+    <div className={cx('ca-bay', 'ca-bay--section', 'ca-botsband', (folded || empty) && 'is-folded')} role="heading" aria-level={3}>
+      {onToggle ? (
+        <button type="button" className="ca-bay-toggle ca-botsband-fold" aria-expanded={!folded} aria-label={folded ? 'Show the bots’ rows' : 'Hide the bots’ rows'} title={folded ? 'Show the bots’ rows' : 'Hide the bots’ rows'} onClick={onToggle}>
+          <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={12} className="ca-bay-chevron" />
+        </button>
+      ) : (
+        <span className="ca-botsband-fold" aria-hidden="true" />
+      )}
+      <div className="ca-botsband-faces" role="toolbar" aria-label="Bots">
+        {bots.map((r) => (
+          <BotFaceButton key={r.key} row={r} helpers={under(r.session.key) ?? []} selected={r.key === selectedKey} now={now} onSelect={onSelect} onContextMenu={onContextMenu} />
+        ))}
+        <button type="button" className="ca-botsband-new" aria-label="New bot" title="New bot: an agent Codealong keeps going for you under a name of its own, one session at a time" onClick={() => openBotDialog('new')}>
+          <Icon name="plus" size={16} />
+        </button>
+      </div>
+      <button
+        type="button"
+        className={cx('ca-botsband-filter', active && 'is-on')}
+        aria-pressed={active}
+        aria-label="List only the active bots"
+        title={active ? 'Listing the bots that need you or are working: click to list every bot' : 'Listing every bot: click to list only the ones that need you or are working'}
+        onClick={() => onShown(active ? 'all' : 'active')}
+      >
+        <Icon name="filter" size={14} />
+      </button>
+    </div>
+  );
+}
+
+/** What a face says of its bot, to a reader and on its card. */
+const BADGE_WORD: Record<Status, string> = { needs: 'needs you', error: 'stopped with an error', unread: 'your turn', working: 'working', idle: 'idle', stopped: 'no session' };
+
+/** A bot's name: its own, which its session's title may not be. */
+const nameOf = (s: Session): string => s.bot?.name ?? s.title;
+
+interface FaceProps {
+  row: SessionItem;
+  helpers: readonly SessionItem[];
+  selected: boolean;
+  now: number;
+  onSelect: (row: SessionItem) => void;
+  onContextMenu: (row: SessionItem) => void;
+}
+
+function BotFaceButton({ row, helpers, selected, now, onSelect, onContextMenu }: FaceProps) {
+  const card = useHoverCard();
+  const s = row.session;
+  const badge = botBadge(s, helpers.map((h) => h.session));
+  const name = nameOf(s);
+  return (
+    <>
+      <button
+        ref={(el) => void (card.anchor.current = el)}
+        type="button"
+        className={cx('ca-botsband-face', (badge === 'needs' || badge === 'unread') && `is-${badge}`, selected && 'is-selected')}
+        aria-label={`${name}, ${BADGE_WORD[badge]}`}
+        aria-pressed={selected}
+        onClick={() => {
+          card.close();
+          onSelect(row);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          card.close();
+          onContextMenu(row);
+        }}
+        onMouseEnter={card.show}
+        onMouseLeave={card.hide}
+      >
+        {s.emblem ? <SessionEmblem emblem={s.emblem} of={s.key} size={26} /> : <Icon name="robot" size={18} />}
+        <span className="ca-botsband-badge" aria-hidden="true">
+          <StatusGlyph status={badge} size={10} title="" />
+        </span>
+      </button>
+      {card.open && card.anchor.current && <BotCard card={card} session={s} helpers={helpers} badge={badge} now={now} />}
+    </>
+  );
+}
+
+/** Where a bot stands, as its card's first line says it: what its face says, since when, and which
+ *  of its sessions it's on. */
+export function botStands(s: Pick<Session, 'statusSince' | 'lastActivity' | 'bot'>, badge: Status, now: number): string {
+  const word = BADGE_WORD[badge].charAt(0).toUpperCase() + BADGE_WORD[badge].slice(1);
+  const head = badge === 'working' ? `${word} for ${duration(s.statusSince ?? s.lastActivity, now)}` : word;
+  const since = badge === 'working' || badge === 'stopped' ? '' : `last active ${agoPhrase(s.lastActivity, now)}`;
+  const session = s.bot?.current && s.bot.n > 0 ? `session ${s.bot.n}` : '';
+  return [head, since, session].filter(Boolean).join(' · ');
+}
+
+function BotCard({ card, session: s, helpers, badge, now }: { card: HoverCardState; session: Session; helpers: readonly SessionItem[]; badge: Status; now: number }) {
+  const shown = helpers.slice(0, CARD_HELPERS);
+  return (
+    <HoverCard card={card} label={nameOf(s)} className="ca-botcard">
+      <div className="ca-hovercard-head">
+        {s.emblem && <SessionEmblem emblem={s.emblem} of={s.key} size={18} />}
+        <span className="ca-botcard-name">{nameOf(s)}</span>
+      </div>
+      <p className="ca-hovercard-meta">{botStands(s, badge, now)}</p>
+      {s.detail && (
+        <p className="ca-botcard-says">
+          <Rich text={s.detail} now={now} />
+        </p>
+      )}
+      {shown.length > 0 && (
+        <div className="ca-botcard-helpers" role="list" aria-label="Its helpers">
+          {shown.map((h) => (
+            <div key={h.key} role="listitem" className="ca-botcard-helper">
+              <SessionGlyph s={h.session} size={10} />
+              <span className="ca-botcard-helpername">{h.session.title}</span>
+              <span className="ca-botcard-helperstands">{helperStands({ status: h.session.status, since: h.session.statusSince ?? h.session.lastActivity }, now)}</span>
+            </div>
+          ))}
+          {helpers.length > shown.length && <p className="ca-hovercard-meta">And {helpers.length - shown.length} more under its row.</p>}
+        </div>
+      )}
+    </HoverCard>
+  );
+}

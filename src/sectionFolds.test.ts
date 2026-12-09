@@ -82,6 +82,17 @@ describe('sectionFolds', () => {
     expect(withArchived.map((r) => r.key)).toEqual([needs.key, arch.key]);
   });
 
+  it('keeps a bot its band shows but no row lists in the panel and the list, and keys through only the listed', () => {
+    const quiet = item('quiet', { status: 'idle', bot: { id: 'q', slug: 'q', name: 'Q', n: 1, current: true } });
+    const busy = item('busy', { status: 'working', bot: { id: 'b', slug: 'b', name: 'B', n: 1, current: true } });
+    const parts: SessionSectionParts = { orchestrators: [busy], leads: [quiet, busy], listening: [], pinned: [], asleepPins: new Set(), topHelpers: new Map(), sections: [], groups: null, archived: [] };
+    expect(visibleSessionRows(parts, () => false).map((r) => r.key)).toEqual([busy.key]);
+    // Picked on the band, the quiet one stays in the panel.
+    expect(activeSessionRows(parts).map((r) => r.key)).toEqual([quiet.key, busy.key]);
+    // With none of them listed, the band still has its place.
+    expect(hasSessionSections({ ...parts, orchestrators: [] }, false)).toBe(true);
+  });
+
   it('skips children of collapsed groups in visibleSessionRows while keeping worktree headings selectable', () => {
     const work = item('work', { status: 'working' }, 'lane-a');
     const needs = item('needs', { status: 'needs' }, 'lane-b');

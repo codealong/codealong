@@ -10,6 +10,8 @@
 (function () {
   window.__BOTS__ = {};
   localStorage.setItem('codealong.project', 'All projects');
+  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  localStorage.setItem('codealong.botsShown', 'all');
   var rowOf = function (end) { return q('.ca-orchestrators [id$="::' + end + '"]'); };
   var confirmDialog = function () { return all('.ca-dialog').filter(function (d) { return /^Delete Release captain\?/.test((q('.ca-dialog-title, h2', d) || {}).textContent || ''); })[0]; };
   var buttonOf = function (root, text) { return all('button', root).filter(function (b) { return b.textContent.trim() === text; })[0]; };

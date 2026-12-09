@@ -49,7 +49,13 @@ export function foldedSections(toggled: Iterable<string>, persisted: Iterable<st
 /** The uncollapsed sections of the Sessions view, for computing visible rows and finding which
  *  section holds a row. */
 export interface SessionSectionParts {
+  /** The bots' and orchestrators' rows as listed: only the active bots' unless you asked for
+   *  every one (bots.ts `botsListedRows`). */
   orchestrators: readonly SessionItem[];
+  /** All of them, listed or not, whose avatars the bots' band shows: one picked there stays in the
+   *  panel (`activeSessionRows`), and their band shows with none of them listed. Defaults to
+   *  `orchestrators`. */
+  leads?: readonly SessionItem[];
   listening: readonly SessionItem[];
   /** Every pinned one, in your order, and the ones snoozed out of sight in it while
    *  `SNOOZED_PINS` is folded (boardLists.ts `asleepPins`). */
@@ -104,16 +110,16 @@ export function visibleSessionRows(parts: SessionSectionParts, folded: (id: stri
 /** Every active (non-archived) session in `parts`, folded or not: keeps a selected session in the
  *  panel when the user folds its section or group (mainSelection.ts `selectedRow`). */
 export function activeSessionRows(parts: SessionSectionParts): SessionItem[] {
-  const { orchestrators, listening, pinned, topHelpers, sections, groups } = parts;
+  const { orchestrators, leads = orchestrators, listening, pinned, topHelpers, sections, groups } = parts;
   const body = groups ? groupsOf(groups).flatMap((g) => g.all) : sections.flatMap((s) => s.rows);
-  return [...withTopHelpers(orchestrators, topHelpers), ...withTopHelpers(listening, topHelpers), ...withTopHelpers(pinned, topHelpers), ...body];
+  return [...withTopHelpers(leads, topHelpers), ...withTopHelpers(listening, topHelpers), ...withTopHelpers(pinned, topHelpers), ...body];
 }
 
 /** Whether the Sessions view has any section or group to show (even if every one is folded), so the
  *  empty-list message only shows when there is genuinely nothing listed. */
 export function hasSessionSections(parts: SessionSectionParts, showArchived: boolean, searching = false): boolean {
-  const { orchestrators, listening, pinned, sections, groups, archived } = parts;
-  if (orchestrators.length > 0 || listening.length > 0 || pinned.length > 0) return true;
+  const { orchestrators, leads = orchestrators, listening, pinned, sections, groups, archived } = parts;
+  if (leads.length > 0 || listening.length > 0 || pinned.length > 0) return true;
   if (groups ? groups.groups.length > 0 || groups.apart.length > 0 : sections.length > 0) return true;
   return (showArchived || searching) && archived.length > 0;
 }

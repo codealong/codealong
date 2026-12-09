@@ -11,6 +11,8 @@
 (function () {
   window.__BOTS__ = { started: true };
   localStorage.setItem('codealong.project', 'All projects');
+  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  localStorage.setItem('codealong.botsShown', 'all');
   var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
   var rowOf = function (end) { return q('.ca-orchestrators [id$="::' + end + '"]'); };
   say('bot conversation check: waiting for Sessions');

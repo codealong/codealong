@@ -273,7 +273,7 @@ export function App() {
     sessionStarted: prefs.sessionStarted,
     sessionGroup: prefs.sessionGroup,
     groupOrders: groupPrefs.orders,
-    botOrder: botOrder.order,
+    botListing: botOrder,
     groupCollapsed: groupPrefs.isCollapsed,
     openGroups,
     prGroup: prefs.prGroup,

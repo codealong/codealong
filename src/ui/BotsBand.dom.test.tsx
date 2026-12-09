@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+import '../testing/dom';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it } from 'vitest';
+import { closeBotDialog, useBotDialog } from '../botDialog';
+import type { BotsShown } from '../bots';
+import { lane, session } from '../testing/fixtures';
+import type { Session } from '../types';
+import { BotsBand, botStands } from './BotsBand';
+import type { SessionItem } from './SessionsView';
+
+const NOW = 1_800_000_000_000;
+let cleanup: (() => void) | null = null;
+
+afterEach(() => {
+  cleanup?.();
+  cleanup = null;
+  closeBotDialog();
+});
+
+const l = lane({ id: '/r', path: '/r', sessions: [] });
+const bot = (key: string, over: Partial<Session> = {}): SessionItem => ({
+  kind: 'agent',
+  key: `/r::${key}`,
+  lane: l,
+  session: session({ key, title: key, status: 'idle', statusSince: NOW - 60_000, lastActivity: NOW - 60_000, bot: { id: key, slug: key, name: `Bot ${key}`, n: 3, current: true }, ...over }),
+});
+
+interface Seen {
+  selected: string[];
+  menus: string[];
+  shown: BotsShown[];
+  toggles: number;
+}
+
+function mount(bots: SessionItem[], over: { under?: (k: string) => SessionItem[] | undefined; folded?: boolean; empty?: boolean; selectedKey?: string | null; shown?: BotsShown } = {}) {
+  const seen: Seen = { selected: [], menus: [], shown: [], toggles: 0 };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let dialog: ReturnType<typeof useBotDialog> = null;
+  function Watch() {
+    dialog = useBotDialog();
+    return null;
+  }
+  act(() =>
+    root.render(
+      <>
+        <Watch />
+        <BotsBand
+          bots={bots}
+          under={over.under ?? (() => undefined)}
+          shown={over.shown ?? 'active'}
+          onShown={(next) => seen.shown.push(next)}
+          folded={!!over.folded}
+          onToggle={() => void seen.toggles++}
+          empty={!!over.empty}
+          selectedKey={over.selectedKey ?? null}
+          now={NOW}
+          onSelect={(r) => seen.selected.push(r.key)}
+          onContextMenu={(r) => seen.menus.push(r.key)}
+        />
+      </>,
+    ),
+  );
+  cleanup = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+  return { host, seen, dialog: () => dialog };
+}
+
+const faces = (host: HTMLElement) => [...host.querySelectorAll<HTMLButtonElement>('.ca-botsband-face')];
+
+describe('the bots’ band', () => {
+  it('shows each bot’s face in order, what it stands at, and rings the one the panel shows', () => {
+    const asking = bot('asking', { waitingHelpers: { working: 0, waiting: 1, since: NOW } });
+    const { host } = mount([bot('quiet'), bot('busy', { status: 'working' }), asking], { selectedKey: asking.key });
+    expect(faces(host).map((f) => f.getAttribute('aria-label'))).toEqual(['Bot quiet, idle', 'Bot busy, working', 'Bot asking, needs you']);
+    expect(faces(host).map((f) => f.className)).toEqual(['ca-botsband-face', 'ca-botsband-face', 'ca-botsband-face is-needs is-selected']);
+  });
+
+  it('opens a bot from its face, has its menu on a right-click, and makes one from the +', () => {
+    const one = bot('one');
+    const { host, seen, dialog } = mount([one]);
+    act(() => faces(host)[0].click());
+    act(() => void faces(host)[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    expect(seen.selected).toEqual([one.key]);
+    expect(seen.menus).toEqual([one.key]);
+    act(() => host.querySelector<HTMLButtonElement>('.ca-botsband-new')!.click());
+    expect(dialog()).toBe('new');
+  });
+
+  it('turns the filter on and off, and folds the rows away from its caret', () => {
+    const { host, seen } = mount([bot('one')]);
+    const filter = host.querySelector<HTMLButtonElement>('.ca-botsband-filter')!;
+    expect(filter.getAttribute('aria-pressed')).toBe('true');
+    act(() => filter.click());
+    expect(seen.shown).toEqual(['all']);
+    act(() => host.querySelector<HTMLButtonElement>('.ca-botsband-fold')!.click());
+    expect(seen.toggles).toBe(1);
+  });
+
+  it('closes as a folded heading does when nothing is listed under it', () => {
+    const open = mount([bot('one')]);
+    expect(open.host.querySelector('.ca-botsband')!.classList.contains('is-folded')).toBe(false);
+    cleanup?.();
+    const empty = mount([bot('one')], { empty: true });
+    expect(empty.host.querySelector('.ca-botsband')!.classList.contains('is-folded')).toBe(true);
+  });
+
+  it('says on its card where a bot stands, since when, and on which session', () => {
+    const s = bot('one', { status: 'working', statusSince: NOW - 12 * 60_000 }).session;
+    expect(botStands(s, 'working', NOW)).toBe('Working for 12m · session 3');
+    expect(botStands({ ...s, lastActivity: NOW - 3 * 3600_000 }, 'idle', NOW)).toBe('Idle · last active 3h ago · session 3');
+    expect(botStands({ ...s, bot: { ...s.bot!, current: false } }, 'stopped', NOW)).toBe('No session');
+  });
+});

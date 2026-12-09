@@ -41,6 +41,8 @@ import { PinnedSection, type SnoozedPins } from './PinnedSection';
 import { byWords, ListTools, rowsOptions, rowsSetting, ViewMenu, viewSetting, type RowLines } from './ListBar';
 import { BAY_WORD, BayHeader, Button, SectionHeader } from './primitives';
 import { openBotDialog } from '../botDialog';
+import type { BotsShown } from '../bots';
+import { BotsBand } from './BotsBand';
 import { useRowDrag, type DragProps } from './useRowDrag';
 
 export interface SessionItem {
@@ -377,6 +379,12 @@ interface SessionsViewProps {
    *  insertion point `index` among them: they're dragged among themselves (bots.ts `useBotOrder`). */
   botKeys?: readonly string[];
   onPlaceBot?: (key: string, index: number) => void;
+  /** Every bot's row, listed or not, whose faces their band shows (BotsBand.tsx); with none, no
+   *  band, and the orchestrators' sessions go under a heading of their own. */
+  bots?: readonly SessionItem[];
+  /** Which bots `orchestrators` lists in rows under the band, and changing it. */
+  botsShown?: BotsShown;
+  onBotsShown?: (next: BotsShown) => void;
   /** The sessions hearing a meeting now, which lead the list while they hear, pinned or not. */
   listening: SessionItem[];
   pinned: SessionItem[];
@@ -562,7 +570,7 @@ function ArchivedSection({ archived, recentOnly, recentLoaded, count, hasMore, l
 }
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], botKeys, onPlaceBot, listening, pinned, snoozedPins, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
+  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -721,16 +729,33 @@ export function SessionsView(props: SessionsViewProps) {
   const listedCount = pinsCount + (groups ? groups.groups.length : sections.length);
   return (
     <>
-      {orchestrators.length > 0 && (
+      {(bots.length > 0 || orchestrators.length > 0) && (
         // Above the list its rows are dragged in: an orchestrator's session isn't pinned or grouped
         // (a bot's moves among the bots, `useBotDrag`), and says no worktree, since it keeps watch
         // from a chat of its own. Where several are listed (All projects), their rows' chips also
-        // say what each keeps watch over (LaneRow.tsx `PlaceChip`). A bot's session, or a stand-in
-        // for a bot with none, leads with them (bots.ts), under Bots, saying where it works, its
-        // helpers under it; what's under one is dragged as it would be in the list.
+        // say what each keeps watch over (LaneRow.tsx `PlaceChip`). The bots lead with them, on a
+        // band of their faces (BotsBand.tsx), and those listed in rows under it (bots.ts
+        // `botsListedRows`) say where each works, its helpers under it; what's under one is dragged
+        // as it would be in the list.
         <section className="ca-bayblock ca-orchestrators">
-          <SectionHeader {...leadsHead(orchestrators)} count={orchestrators.length} folded={isFolded('orchestrators')} onToggle={toggleSection('orchestrators')} />
-          {!isFolded('orchestrators') && (
+          {bots.length > 0 ? (
+            <BotsBand
+              bots={bots}
+              under={(k) => topHelpers?.get(k)}
+              shown={botsShown}
+              onShown={(next) => onBotsShown?.(next)}
+              folded={isFolded('orchestrators')}
+              onToggle={toggleSection('orchestrators')}
+              empty={orchestrators.length === 0}
+              selectedKey={selectedKey}
+              now={now}
+              onSelect={(r) => onSelect(r, 'one')}
+              onContextMenu={onContextMenu}
+            />
+          ) : (
+            <SectionHeader {...leadsHead(orchestrators)} count={orchestrators.length} folded={isFolded('orchestrators')} onToggle={toggleSection('orchestrators')} />
+          )}
+          {!isFolded('orchestrators') && orchestrators.length > 0 && (
             <div className="ca-bay-lanes" {...botDrag.listProps}>
               {orchestrators.map((r) => family(r, topHelpers?.get(r.session.key) ?? [], null, botDrag.held(r, listedRow), saysNoPlace(r, orchestrators)))}
             </div>

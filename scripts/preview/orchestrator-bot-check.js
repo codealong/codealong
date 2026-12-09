@@ -7,6 +7,8 @@
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/orchestrator-bot-check.js
 (function () {
   window.__ORCHESTRATES__ = { project: '$first', bot: true };
+  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  localStorage.setItem('codealong.botsShown', 'all');
   var keyOf = function (row) { return row.id.slice(row.id.indexOf('::') + 2); };
   var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
   say('orchestrator bot check: waiting for Sessions');

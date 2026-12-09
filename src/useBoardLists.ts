@@ -56,7 +56,7 @@ import { needsOn, withDevices, workingOn } from './devices';
 import type { GroupOrders } from './groupPrefs';
 import { groupRows, type ListGroup, type ListGroupBy } from './groups';
 import { filterByAge, inboxCounts, sessionHomes, type Filter, type Placed } from './lanes';
-import { botRows, botsIn } from './bots';
+import { botRows, botsIn, botsListedRows, type BotListing } from './bots';
 import { leadRows } from './orchestrators';
 import type { Pins } from './pins';
 import { ALL_PROJECTS, inProject } from './quick';
@@ -103,7 +103,8 @@ export interface ListsInput {
   sessionGroup: ListGroupBy;
   groupOrders: GroupOrders;
   /** Your order of the bots under Bots (bots.ts `useBotOrder`). */
-  botOrder: readonly string[];
+  /** How the window lists the bots: in your order, and the active ones' rows or every one's. */
+  botListing: BotListing;
   groupCollapsed?: (view: string, g: ListGroup<unknown>) => boolean;
   openGroups: ReadonlySet<string>;
   /** Whether PRs and Todo are grouped, and by what, and their groups opened past their fold. */
@@ -135,7 +136,7 @@ export interface ListsInput {
 
 /** The lists, each kept while what it's made from stays the same. */
 export function useBoardLists(input: ListsInput) {
-  const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, botOrder, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen, archived } = input;
+  const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, botListing, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen, archived } = input;
 
   const projects = useMemo(() => projectsOf(board?.projects ?? [], deviceLanes), [board?.projects, deviceLanes]);
   const current = currentProject(project, projects, loading);
@@ -176,7 +177,7 @@ export function useBoardLists(input: ListsInput) {
   // session, or a stand-in for a bot with none (bots.ts), and an orchestrator's lead it instead,
   // under Bots, from whatever worktree each is in.
   const sessionItems = useMemo(() => sessionItemsOf(projectLanes).filter((r) => !r.session.orchestrator && !r.session.bot?.current), [projectLanes]);
-  const botList = useMemo(() => botsIn(board?.bots, current, botOrder), [board?.bots, current, botOrder]);
+  const botList = useMemo(() => botsIn(board?.bots, current, botListing.order), [board?.bots, current, botListing.order]);
   // The bots' own rows, in your order, which a drag or ⌃⌘↑ ⌃⌘↓ moves among themselves.
   const botsListed = useMemo(() => botRows(botList, sessionItemsOf(lanes), lanes, now), [botList, lanes, now]);
   const orchestratorRows = useMemo(() => leadRows(botsListed, sessionItemsOf(lanes), botList, current), [botsListed, botList, lanes, current]);
@@ -229,9 +230,12 @@ export function useBoardLists(input: ListsInput) {
     () => (sessionGroup === 'none' ? null : groupSessions(sessionSecs, sessionGroup, { order: groupOrders[sessionGroup], opened: openGroups, whole: !!query })),
     [sessionGroup, sessionSecs, groupOrders, openGroups, query],
   );
+  // The bots' band shows every bot; its rows, only the active ones unless you asked for all
+  // (bots.ts `botsListedRows`), each by the helpers listed under it.
+  const leadListed = useMemo(() => botsListedRows(orchestratorRows, (k) => topHelpers.get(k), botListing.shown), [orchestratorRows, topHelpers, botListing.shown]);
   const sessionParts = useMemo<SessionSectionParts>(
-    () => ({ orchestrators: orchestratorRows, listening: listeningRows, pinned: allPinned, asleepPins, topHelpers, sections: sessionSecs, groups: groupedSecs, archived: archivedShown }),
-    [orchestratorRows, listeningRows, allPinned, asleepPins, topHelpers, sessionSecs, groupedSecs, archivedShown],
+    () => ({ orchestrators: leadListed, leads: orchestratorRows, listening: listeningRows, pinned: allPinned, asleepPins, topHelpers, sections: sessionSecs, groups: groupedSecs, archived: archivedShown }),
+    [leadListed, orchestratorRows, listeningRows, allPinned, asleepPins, topHelpers, sessionSecs, groupedSecs, archivedShown],
   );
   const sessionRows = useMemo<ListRow[]>(() => visibleSessionRows(sessionParts, sectionFolded, groupCollapsed ? (g) => groupCollapsed('sessions', g) : undefined), [sessionParts, sectionFolded, groupCollapsed]);
   const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived, !!query) || archivedTotal > 0 || !!archived?.error, [sessionParts, showArchived, query, archivedTotal, archived?.error]);
@@ -429,6 +433,8 @@ export function useBoardLists(input: ListsInput) {
     pinnedRows,
     asleepPinRows,
     orchestratorRows,
+    leadListed,
+    botsShown: botListing.shown,
     botsListed,
     topHelpers,
     sessionSecs,
