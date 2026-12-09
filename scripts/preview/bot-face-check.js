@@ -14,6 +14,8 @@
 (function () {
   window.__BOTS__ = { drawn: true };
   localStorage.setItem('codealong.project', 'All projects');
+  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  localStorage.setItem('codealong.botsShown', 'all');
   var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
   var rowOf = function (end) { return q('.ca-orchestrators [id$="::' + end + '"]'); };
   var saves = function () { return sent('bot_op').map(function (a) { return a.op; }).filter(function (o) { return o.op === 'save'; }).map(function (o) { return o.bot; }); };
@@ -143,7 +145,7 @@
       var face = sent('bot_op')[1].face;
       check('saved with its face drawn, and paused', bot.id === 'b-rel' && typeof bot.drawn === 'number' && bot.emoji === '🚀' && bot.paused === true, JSON.stringify({ id: bot.id, drawn: bot.drawn, emoji: bot.emoji, paused: bot.paused }));
       check('wearing the one drawn while it was Emoji, picked after', !!face && pickedHere.indexOf(face.picture) >= 0, JSON.stringify({ face: face, shown: pickedHere }));
-      q('.ca-listbar-newbot').click();
+      q('.ca-botsband-new').click();
       return until(dialog, 5000, 'a new bot’s settings');
     })
     .then(function (dlg) {
@@ -183,7 +185,7 @@
     })
     .then(function () {
       window.__BOT_EMOJI_DELAY__ = 1500;
-      q('.ca-listbar-newbot').click();
+      q('.ca-botsband-new').click();
       return until(dialog, 5000, 'another new bot’s settings');
     })
     .then(function () {

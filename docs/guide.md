@@ -51,7 +51,7 @@ the notch's session, the quick panel and the peek away as Open in main window do
 sidebar shows its keys while you point at it (the folded rail says them; the Board's are those of
 the layout a click on it shows); ⌃Tab and ⌃⇧Tab go through
 the views (`v` too, outside Sessions), ⌥↑ ⌥↓ move along a list as the arrows do, and ⌃⌘↑ ⌃⌘↓ reorder
-what's pinned, a bot under Bots, and a worktree's heading in Sessions grouped by worktree. ⌘F finds in the whole window, as a browser's find does (*Find in the window*), and
+what's pinned, a bot listed under the bots' band, and a worktree's heading in Sessions grouped by worktree. ⌘F finds in the whole window, as a browser's find does (*Find in the window*), and
 ⌥⌘F filters where you are, as Mail and Notes filter their lists: a PR's files in its panel, else
 the view's list (*Find in the list*), which `/` opens too. ⌘K, or the box in the middle of the
 title bar, opens the quick panel, to find a session, a todo or a PR anywhere or to start one.
@@ -137,7 +137,7 @@ worktree's own name says nothing, and under a repo's heading a row names only a 
 or one on another Mac. A working session's age is how long its turn has gone on. A snoozed session's row says how long until it's
 back, and a quiet one's says Quiet. Here letters alone do nothing, so a word typed on the list by
 mistake doesn't pin, archive or rename: the keys are the chords, and they work from the panel's box
-too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading (Bots or Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (Bots or Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Archived starts folded.
+too. Sessions are pinned here, with ⌃⌘P or the right-click menu, and their pins show only here. Clicking any section heading's caret (the bots' band, Orchestrator/Orchestrators, Listening, Pinned, Needs you, Your turn, Working, Snoozed, Idle, or Archived) folds or opens its rows; grouped, the groups take the status headings' place. Ambient sections (the bots' band, Orchestrator/Orchestrators, Pinned, Working, Snoozed, Idle) stay folded across launches, while urgent sections start open and Archived starts folded.
 Archived reads none of its sessions until it's opened or the list searched (its heading counts them
 all, your other Macs' too); then it loads them 50 at a time, this Mac's and the others' together,
 with Show more at its foot for the next, and Retry where a read failed. The ones done this week
@@ -5575,7 +5575,7 @@ agent started goes (one started with `codealong start`, from a task the Claude a
 thread the Codex app made for an agent). On their own, as it starts, lists it as any other session.
 Under their session lists it under the session that started it, set in as a helper is, with its own
 helpers and the sessions it started in turn, under a pinned session among the pinned ones, and under
-a bot's session in Bots. The
+a bot's session under the bots' band. The
 session and what's under it then go where the most urgent of them would: one it started that needs
 you, is your turn or is working takes it up to Needs you, Your turn or Working. A fork stays on its
 own, and so does a session whose starter isn't listed (filtered out, past the age, or archived).
@@ -6444,8 +6444,7 @@ called `Orchestrator`; a name you give it yourself stays, for that day's session
 project it keeps watch over is also in its bot chip's tooltip, in its place in the quick panel and
 in Send to's suggestion, and, where several are listed, on its row's chip, where Elsewhere's chats
 would be; the quick panel's search finds it by the project's name. Its session leads
-the Sessions of what it keeps watch over, above the pinned ones, under Bots (Bot when it's the only
-one), with your other bots: under a project, that project's; under All projects, every one that
+the Sessions of what it keeps watch over, above the pinned ones, on the bots' band, with your other bots: under a project, that project's; under All projects, every one that
 runs. It's quiet:
 as a bot, what you read of it is its conversation, where each run is a turn you didn't start,
 folded into a line with the others in a row; it speaks to you only by `bot say`, for what you don't
@@ -6549,15 +6548,25 @@ the bot's, and its notes stay in its folder. In the app, Delete
 bot… (in its row's menu, and at the foot of its settings) asks first, naming the schedules that go
 with it, its watch among them.
 
-In the app, the bots lead Sessions under Bots, with the orchestrators: under a project, the bots whose
-sessions start in it; under All projects, every one. They're listed by name until you drag one
-above or below another (or move it with ⌃⌘↑ ⌃⌘↓), then in your order, which the window keeps, a
+In the app, the bots lead Sessions on a band of their faces, with the orchestrators: under a
+project, the bots whose sessions start in it; under All projects, every one. Each face says at its
+corner where its bot stands, the most urgent of it and its helpers: needs you (its tile tinted
+amber) when it or a helper asks you something, your turn, working, idle, or no session. A click on
+a face opens its bot, whether its row is listed or not, and rings the face while it's open; a
+right-click has its row's menu; resting on it shows a card of where it stands, what it last said
+and its helpers. The dashed + after the faces makes a bot. Under the band, only the active bots are
+listed in rows, the ones that need you, wait on your turn or are working, as a window starts; the
+filter at the band's right end lists every bot, and again only the active ones, and each window
+keeps your choice. The band's caret folds the rows away, leaving the faces, as any section's does;
+with nothing listed under it, the band closes as a folded heading does. With no bot there's no
+band, and New bot is at the end of Sessions' bar. The bots go by name until you drag one's row
+above or below another's (or move it with ⌃⌘↑ ⌃⌘↓), then in your order, which the window keeps, a
 new bot going after the rest. A bot's row is its session's, saying what it's
 doing and where it works, with its helpers under it, at work or waiting on you (one that asks you
 something is there, not in Needs you, though Next and the count of what waits still take it) and,
 with Started sessions set to Under their session, the sessions it started as yours (`codealong
 start` without `--helper`), whatever they wait on, as under a pinned session; a bot with no session has a row of its own all the same, its glyph a dashed ring,
-saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its face,
+saying what wakes it next. The band's + (New bot at the end of Sessions' bar, with none yet) makes one (Bot settings: its face,
 its name and what it's named by, where its sessions start and on what, where they run (out of
 sight, as a helper's, unless you pick a place; `--in`; a new session of it starts out of sight when
 none of the accounts it starts on can start there, the place kept for later, and a start fails,

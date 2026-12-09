@@ -7,6 +7,8 @@
 (function () {
   window.__BOTS__ = {};
   localStorage.setItem('codealong.project', 'All projects');
+  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  localStorage.setItem('codealong.botsShown', 'all');
   localStorage.removeItem('codealong.botOrder');
   var pointer = function (target, type, x, y) {
     target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y, pointerId: 1, isPrimary: true, pointerType: 'mouse' }));

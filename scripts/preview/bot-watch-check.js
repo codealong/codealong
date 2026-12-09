@@ -10,6 +10,8 @@
 (function () {
   window.__BOTS__ = {};
   localStorage.setItem('codealong.project', 'All projects');
+  // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
+  localStorage.setItem('codealong.botsShown', 'all');
   var dialog = function () { return q('.ca-botdlg'); };
   var watchSelect = function () { return q('select[aria-label="What it keeps watch over"]', dialog()); };
   var options = function () { return all('option', watchSelect()).map(function (o) { return { id: o.value, label: o.textContent }; }); };
@@ -52,7 +54,7 @@
       var w = watches()[0];
       check('the project’s watch wakes it', w.project === project && w.bot === 'b-rel', JSON.stringify(w));
       check('nothing removed', !sent('schedule_op').some(function (a) { return a.op.op === 'remove'; }), JSON.stringify(sent('schedule_op')));
-      q('.ca-listbar-newbot').click();
+      q('.ca-botsband-new').click();
       return until(function () { return dialog() && watchSelect(); }, 5000, 'a new bot’s settings');
     })
     .then(function () {
@@ -75,7 +77,7 @@
       check('made as the template has it', b.name === 'Orchestrator' && b.emoji === '🧭' && /orchestrate\.md/.test(b.prompt) && b.folder === '' && !b.may.send && !b.may.start, JSON.stringify(b));
       var w = watches()[1];
       check('its watch follows it by the id it was given', w.project === null && w.bot === 'b-new', JSON.stringify(w));
-      q('.ca-listbar-newbot').click();
+      q('.ca-botsband-new').click();
       return until(function () { return dialog() && watchSelect(); }, 5000, 'another new bot’s settings');
     })
     .then(function () {

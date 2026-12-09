@@ -1,0 +1,40 @@
+/* The bots' band (BotsBand.tsx): a section heading of their own, as tall as their faces, on the
+   list's ground like the other headings. Its caret sits where theirs does, the faces after it,
+   the filter at its right end. */
+.ca-bay.ca-botsband { height: auto; min-height: 52px; gap: var(--space-1); }
+.ca-botsband .ca-botsband-fold { flex: none; width: 18px; }
+span.ca-botsband-fold { flex: none; width: 18px; height: 100%; }
+.ca-botsband-faces { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-2) 0; }
+
+/* A bot's face, on a tile the size of an avatar, its status at the corner. */
+.ca-botsband-face { position: relative; display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--radius-md); background: var(--surface); box-shadow: 0 0 0 1px var(--line); cursor: default; transition: box-shadow var(--dur-fast) ease-out; }
+.ca-botsband-face:hover { box-shadow: 0 0 0 1px var(--line-strong); }
+.ca-botsband-face:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* One that waits on you is tinted as what waits is, wherever it shows. */
+.ca-botsband-face.is-needs { background: var(--attn-tint); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--attn-solid) 55%, transparent); }
+.ca-botsband-face.is-unread { background: var(--unread-tint); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--unread-solid) 55%, transparent); }
+/* The bot the panel shows, listed or not. */
+.ca-botsband-face.is-selected { box-shadow: 0 0 0 2px var(--ground), 0 0 0 3.5px var(--ink-2); }
+.ca-botsband-badge { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--ground); }
+@media (prefers-reduced-motion: reduce) {
+  .ca-botsband-face { transition: none; }
+}
+
+/* The + that makes a bot: an avatar's place, drawn dashed. */
+.ca-botsband-new { display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; box-sizing: border-box; padding: 0; border: 1.5px dashed var(--line-strong); border-radius: var(--radius-md); background: transparent; color: var(--ink-3); opacity: 0.75; transition: opacity var(--dur-fast) ease-out; }
+.ca-botsband-new:hover { opacity: 1; background: var(--surface-hover); }
+.ca-botsband-new:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* The filter: on, the rows list only the active bots. */
+.ca-botsband-filter { display: inline-grid; place-items: center; flex: none; align-self: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-3); }
+.ca-botsband-filter:hover { color: var(--ink-2); }
+.ca-botsband-filter.is-on { background: var(--surface); box-shadow: 0 0 0 1px var(--line); color: var(--ink); }
+.ca-botsband-filter:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* A face's card: where it stands, what it last said, and its helpers. */
+.ca-botcard-name { font: var(--type-body-strong); color: var(--ink); }
+.ca-botcard-says { margin: 0; font: var(--type-meta); color: var(--ink-2); }
+.ca-botcard-helpers { display: grid; gap: var(--space-1); padding-top: var(--space-1); border-top: 1px solid var(--line); }
+.ca-botcard-helper { display: flex; align-items: center; gap: 6px; min-width: 0; font: var(--type-meta); }
+.ca-botcard-helpername { min-width: 0; overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.ca-botcard-helperstands { flex: none; color: var(--ink-3); }

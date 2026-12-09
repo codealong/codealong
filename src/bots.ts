@@ -1,7 +1,8 @@
 // Bots in the windows (the engine's bots/): an agent Codealong keeps going under a name of its own
 // (`bot:security`), one session at a time, with a standing prompt, notes it keeps between its
-// sessions, and the schedules that wake it. Its session leads Sessions under Bots, the
-// orchestrators with it (`botRows`); a bot with no session is listed by a stand-in (`standIn`),
+// sessions, and the schedules that wake it. Its session leads Sessions, the orchestrators with
+// it (`botRows`), under a band of every bot's face (BotsBand.tsx) that lists in rows only the active
+// ones unless you ask for all (`botsListedRows`); a bot with no session is listed by a stand-in (`standIn`),
 // a session that isn't one, keyed `bot:<id>`, whose panel is the bot's own (BotPanel.tsx) and
 // which nothing sends a session's request for (`isStandIn`). Its earlier sessions are archived,
 // listed only under it; its helpers go under its session, whatever they wait on, and with Started
@@ -14,12 +15,12 @@ import { botOp } from './api';
 import type { MenuAction, MenuSpec } from './contextMenu';
 import { resetsPhrase } from './format';
 import { reorderGroup } from './groups';
-import { listedUnder } from './lanes';
+import { listedStatus, listedUnder } from './lanes';
 import { errorText, type Report } from './report';
-import type { Bot, BotItem, BotOp, Lane, RoutingGroup, ScheduleItem, SchedulePastSession, Session, StartPlace } from './types';
+import type { Bot, BotItem, BotOp, Lane, RoutingGroup, ScheduleItem, SchedulePastSession, Session, StartPlace, Status } from './types';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
-import { strings, useStored } from './stored';
+import { oneOf, strings, useStored } from './stored';
 
 /** What a bot is named by, and a stand-in's key begins with. */
 export const BOT_PREFIX = 'bot:';
@@ -75,11 +76,24 @@ export function botOrderAfter(order: readonly string[], bots: readonly BotItem[]
   return next.every((x, i) => x === listed[i]) ? null : next;
 }
 
-/** Your order of the bots (`botsIn`), and moving one in it (`botOrderAfter`). */
-export function useBotOrder(): { order: string[]; move: (bots: readonly BotItem[], rows: readonly SessionItem[], key: string, index: number) => void } {
+/** Where this window keeps which bots Sessions lists in rows (`BotsShown`). */
+export const BOTS_SHOWN_KEY = 'codealong.botsShown';
+const BOTS_SHOWN_STORED = oneOf<BotsShown>(['active', 'all']);
+
+/** How this window lists the bots: in your order (`botsIn`), and only the active ones' rows or
+ *  every one's (`botsListedRows`). */
+export interface BotListing {
+  order: readonly string[];
+  shown: BotsShown;
+}
+
+/** Your order of the bots (`botsIn`) and moving one in it (`botOrderAfter`), and which of them
+ *  Sessions lists in rows and changing that, as this window keeps them. */
+export function useBotOrder(): BotListing & { order: string[]; move: (bots: readonly BotItem[], rows: readonly SessionItem[], key: string, index: number) => void; setShown: (next: BotsShown) => void } {
   const [order, setOrder] = useStored(BOT_ORDER_KEY, strings, [] as string[]);
+  const [shown, setShown] = useStored<BotsShown>(BOTS_SHOWN_KEY, BOTS_SHOWN_STORED, 'active');
   const move = useCallback((bots: readonly BotItem[], rows: readonly SessionItem[], key: string, index: number) => setOrder((prev) => botOrderAfter(prev, bots, rows, key, index) ?? prev), [setOrder]);
-  return useMemo(() => ({ order, move }), [order, move]);
+  return useMemo(() => ({ order, move, shown, setShown }), [order, move, shown, setShown]);
 }
 
 /** A bot's rows in Sessions, under Bots: its session's, where the board lists it, else a stand-in
@@ -97,6 +111,43 @@ export function botRows(bots: readonly BotItem[], rows: readonly SessionItem[], 
     if (lane) out.push({ kind: 'agent', key: `${lane.id}::${BOT_PREFIX}${b.id}`, lane, session: standIn(b, lane, now) });
   }
   return out;
+}
+
+/** Which bots Sessions lists in rows under their band (BotsBand.tsx): only the active ones
+ *  (`botActive`), as a window starts, or every one. Each window keeps its own (mainPrefs.ts). */
+export type BotsShown = 'active' | 'all';
+
+/** What a bot's standing is read from: its session's, and its helpers'. */
+type Standing = Pick<Session, 'status'> & Partial<Pick<Session, 'waitingHelpers' | 'snoozedUntil' | 'aside' | 'reading'>>;
+
+const asksYou = (s: Standing): boolean => s.snoozedUntil == null && (s.status === 'needs' || s.status === 'error');
+
+/** What a bot's avatar says at its corner (BotsBand.tsx), the most urgent first: that it needs
+ *  you, when it or a helper under it asks you something or stopped with an error, or a reporting
+ *  helper it waits on needs you (`waitingHelpers`); that it's your turn, when it or one of them
+ *  has said something for you; that it works, when it or one of them does or it waits on helpers
+ *  at work (lanes.ts `listedStatus`); else its own status. A snoozed one waits on nobody. */
+export function botBadge(s: Standing, helpers: readonly Standing[] = []): Status {
+  const all = [s, ...helpers];
+  if (all.some(asksYou) || (s.snoozedUntil == null && (s.waitingHelpers?.waiting ?? 0) > 0)) return 'needs';
+  if (all.some((x) => x.snoozedUntil == null && x.status === 'unread')) return 'unread';
+  if (all.some((x) => listedStatus(x) === 'working')) return 'working';
+  return s.status === 'stopped' ? 'stopped' : 'idle';
+}
+
+/** Whether a bot is active, and so listed in a row while only the active ones are: it needs you,
+ *  it's your turn, or it works (`botBadge`). */
+export function botActive(s: Standing, helpers: readonly Standing[] = []): boolean {
+  const b = botBadge(s, helpers);
+  return b === 'needs' || b === 'unread' || b === 'working';
+}
+
+/** The rows that lead Sessions (orchestrators.ts `leadRows`) as they're listed: every bot's with
+ *  `all`, else the active ones' (`botActive`, by the helpers listed under each, `under`), and an
+ *  orchestrator's session, which is no bot's, either way. */
+export function botsListedRows(rows: readonly SessionItem[], under: (key: string) => readonly SessionItem[] | undefined, shown: BotsShown): SessionItem[] {
+  if (shown === 'all') return [...rows];
+  return rows.filter((r) => !r.session.bot || botActive(r.session, (under(r.session.key) ?? []).map((h) => h.session)));
 }
 
 /** The row in Sessions a bot is listed as (`botRows`), and the project that lists it: its live
