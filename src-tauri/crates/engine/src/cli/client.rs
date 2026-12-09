@@ -164,6 +164,7 @@ impl Client {
             engine,
             peers: crate::peers::Peers::for_tests(),
             reviews: std::sync::Arc::new(std::sync::Mutex::new(crate::autoreview::Reviewer::default())),
+            caller: crate::calls::Caller::User,
         };
         let cfg_arc = std::sync::Arc::new(cfg.unwrap_or_default());
         let check_cfg = cfg_arc.clone();

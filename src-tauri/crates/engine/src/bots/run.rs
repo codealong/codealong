@@ -36,12 +36,20 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
         if messages.is_empty() {
             return Some(Done { fired: cause.fired.clone(), ..Done::default() });
         }
-        let q = waiting(track, &cause, messages, now);
+        let (attached, cleared_next) = carry_attached(board, &s.id, track);
+        let mut merged = attached;
+        merged.extend(messages);
+        let q = waiting(track, &cause, merged, now);
         let said = if moving { "You're asked whether to move its session to another account: it gets this once you've answered." } else { "Its new session is still starting: it gets this once it has shown." };
-        return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, said, None)), queued: Some(Some(q)), fired: cause.fired.clone(), ..Done::default() });
+        return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, said, None)), queued: Some(Some(q)), cleared_next, fired: cause.fired.clone(), ..Done::default() });
     }
-    // What waited for its session's turn goes first, with this, where this goes now.
-    let all = with_waiting(track, &messages);
+    if !cause.fresh && messages.is_empty() && track.queued.is_none() {
+        return Some(Done { fired: cause.fired.clone(), ..Done::default() });
+    }
+    // What waited for its session's turn goes first, then any quiet-attach notices carried into
+    // this wake, then what's new.
+    let (attached, cleared_next) = carry_attached(board, &s.id, track);
+    let all = wake_messages(track, &attached, &messages);
     let mut cause = cause;
     cause.codealong |= track.queued.as_ref().is_some_and(|q| q.codealong);
     let sent = prompt::send(&all);
@@ -67,8 +75,10 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
     runner::retire(engine, s, before.as_deref(), &mut rec);
     rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
     // Waiting, it waits with what waited (act's queue begins from it); gone, what waited went too.
+    let consumed = queued.is_some() || runner::went(&rec);
     let queued = match queued {
         Some(mut q) => {
+            q.messages.extend(attached);
             q.messages.extend(messages);
             q.codealong |= cause.codealong;
             Some(Some(q))
@@ -76,7 +86,14 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
         None if track.queued.is_some() && runner::went(&rec) => Some(None),
         None => None,
     };
-    Some(Done { thread: runner::thread_after(s, &to), queued, record: Some(rec), fired: cause.fired.clone(), ..Done::default() })
+    Some(Done {
+        thread: runner::thread_after(s, &to),
+        queued,
+        record: Some(rec),
+        fired: cause.fired.clone(),
+        cleared_next: if consumed { cleared_next } else { Vec::new() },
+        ..Done::default()
+    })
 }
 
 /// Whether you're asked to move the bot's session to another account (bots/switch.rs), as `asked`
@@ -90,9 +107,34 @@ fn asked_to_move(key: &str) -> bool {
     crate::agentmove::pending_for(key).is_some()
 }
 
-/// What a bot's session is sent now: what waited for its turn to end, then what's new.
-fn with_waiting(track: &Track, messages: &[String]) -> Vec<String> {
-    track.queued.iter().flat_map(|q| q.messages.iter().cloned()).chain(messages.iter().cloned()).collect()
+/// Quietly attached session notices carried into a bot's next wake (`Track::next_wake`).
+/// Notices whose session was detached before the wake are skipped and still pruned from `next_wake`.
+fn carry_attached(board: &Board, bot_id: &str, track: &Track) -> (Vec<String>, Vec<String>) {
+    if track.next_wake.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let item = board.bots.iter().find(|b| b.bot.id == bot_id);
+    let mut texts = Vec::new();
+    let mut keys = Vec::new();
+    for n in &track.next_wake {
+        keys.push(n.key.clone());
+        if item.is_some_and(|b| b.attached.iter().any(|k| k == &n.key)) {
+            texts.push(n.text.clone());
+        }
+    }
+    (texts, keys)
+}
+
+/// What a bot's session is sent now: what waited for its turn to end, any quiet-attach notices
+/// carried into this wake, then what's new.
+fn wake_messages(track: &Track, attached: &[String], messages: &[String]) -> Vec<String> {
+    track
+        .queued
+        .iter()
+        .flat_map(|q| q.messages.iter().cloned())
+        .chain(attached.iter().cloned())
+        .chain(messages.iter().cloned())
+        .collect()
 }
 
 /// What waits for a bot's session: what waited already, and this.
@@ -118,16 +160,19 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     if runner::starting(&board, s, track) || waits_for_a_move(&board, s, track, asked_to_move) {
         return back();
     }
-    let count = q.messages.len().max(q.why.len());
+    let (attached, cleared_next) = carry_attached(&board, &s.id, track);
+    let mut delivered_msgs = q.messages.clone();
+    delivered_msgs.extend(attached);
+    let count = delivered_msgs.len().max(q.why.len());
     let cause = Cause { why: if count == 1 { q.why.first().cloned().unwrap_or_default() } else { format!("{count} messages that waited") }, codealong: q.codealong, ..Cause::default() };
-    let sent = prompt::send(&q.messages);
+    let sent = prompt::send(&delivered_msgs);
     let support = crate::config::support_dir();
     // Into its turn when sent now, or dropped after a day, and you're told (schedules/mod.rs
     // `dropped_notices`), as what waits for a schedule's session is (runner.rs `after_waiting`).
     let Some((step, dropped)) = runner::after_waiting(runner::step(&board, cfg, s, track, &sent, &[], now), &board, s, track, &q, now) else { return back() };
     let step = match step {
         Step::Start { mut spec } => {
-            spec.prompt = start_prompt(&board, cfg, s, track, &q.messages, &support);
+            spec.prompt = start_prompt(&board, cfg, s, track, &delivered_msgs, &support);
             Step::Start { spec }
         }
         other => other,
@@ -141,7 +186,13 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     runner::retire(engine, s, before.as_deref(), &mut rec);
     rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
     rec.dropped = dropped;
-    Some(Done { record: Some(rec), thread: runner::thread_after(s, &went), delivered: true, ..Done::default() })
+    Some(Done {
+        record: Some(rec.clone()),
+        thread: runner::thread_after(s, &went),
+        delivered: true,
+        cleared_next: if runner::went(&rec) { cleared_next } else { Vec::new() },
+        ..Done::default()
+    })
 }
 
 /// Why the session a bot kept going is taken over from by a new one: none before its first. A new
@@ -302,8 +353,53 @@ mod tests {
     #[test]
     fn what_waited_goes_before_what_is_new() {
         let track = Track { queued: Some(Queued { messages: vec!["first".into(), "second".into()], ..Queued::default() }), ..Track::default() };
-        assert_eq!(with_waiting(&track, &["third".into()]), vec!["first", "second", "third"]);
-        assert_eq!(with_waiting(&Track::default(), &["only".into()]), vec!["only"]);
+        assert_eq!(wake_messages(&track, &[], &["third".into()]), vec!["first", "second", "third"]);
+        assert_eq!(wake_messages(&Track::default(), &[], &["only".into()]), vec!["only"]);
+    }
+
+    /// Quietly attaching an idle session leaves the bot asleep (no fired wake) and carries the
+    /// handoff notice into the bot's next scheduled wake on BOTH paths: first start (`start_prompt`)
+    /// and reusing an existing session (`prompt::send`). Detaching before the wake drops it.
+    #[test]
+    fn quiet_attached_idle_session_stays_asleep_and_carries_into_next_wake_both_paths() {
+        let dir = crate::fixtures::scratch("bot-quiet-attach");
+        let bot = super::super::Bot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), prompt: "Watch CI.".into(), ..Default::default() };
+        let s = super::super::schedule(&bot);
+        let idle = crate::model::Session { status: Status::Idle, live: true, title: "Fix flaky build".into(), ..crate::fixtures::session("claude:claude:idle1") };
+        let lane = crate::fixtures::lane("/r/app", vec![idle.clone()]);
+        super::super::queue_attached(&dir, "b-1", &lane, &idle, Some("Check on Monday"), true).unwrap();
+
+        let runs = schedules::load_runs_in(&dir).unwrap();
+        assert!(runs.fired.is_empty(), "quiet attach must not wake the bot immediately");
+        let track = runs.of.get("b-1").expect("track holds next_wake notice").clone();
+        assert_eq!(track.next_wake.len(), 1);
+
+        let board = Board {
+            lanes: vec![lane.clone()],
+            bots: vec![super::super::Item { bot: bot.clone(), attached: vec![idle.key.clone()], ..Default::default() }],
+            ..Board::default()
+        };
+        let (attached, cleared) = carry_attached(&board, "b-1", &track);
+        assert_eq!(cleared, vec![idle.key.clone()]);
+        assert_eq!(attached.len(), 1);
+        assert!(attached[0].contains("Fix flaky build") && attached[0].contains("Check on Monday"), "{attached:?}");
+
+        // Path 1: First start (start_prompt) carries the idle attached helper alongside the wake message.
+        let wake_msgs = wake_messages(&track, &attached, &["Monday scheduled check.".into()]);
+        let first_prompt = start_prompt(&board, &Config::default(), &s, &track, &wake_msgs, &dir);
+        assert!(first_prompt.contains("Fix flaky build") && first_prompt.contains("Check on Monday"), "{first_prompt}");
+        assert!(first_prompt.contains("Monday scheduled check."), "{first_prompt}");
+
+        // Path 2: Reusing an existing session (prompt::send) carries the notice alongside the wake message.
+        let reused_msg = prompt::send(&wake_msgs);
+        assert!(reused_msg.contains("Fix flaky build") && reused_msg.contains("Check on Monday"), "{reused_msg}");
+        assert!(reused_msg.contains("Monday scheduled check."), "{reused_msg}");
+
+        // Detaching the session before the next wake drops its stale notice while still pruning it.
+        let detached_board = Board { bots: vec![super::super::Item { bot, attached: vec![], ..Default::default() }], ..board };
+        let (skipped, pruned) = carry_attached(&detached_board, "b-1", &track);
+        assert!(skipped.is_empty(), "detached session notice must not be delivered");
+        assert_eq!(pruned, vec![idle.key]);
     }
 
     #[test]

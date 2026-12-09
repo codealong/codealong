@@ -1296,6 +1296,21 @@ where
             }
             Dispatch::HandedOff
         }
+        Ok(Request::Call { name, args, engine, exe }) => {
+            if let Some(engine) = engine {
+                if !crate::serve::same_build(Some(&engine), exe.as_deref()) {
+                    return Dispatch::Reply(Reply::err(FOREIGN_CALL));
+                }
+            }
+            let mut caller_ctx = ctx.clone();
+            if let Some(pid) = crate::os::sock::peer_pid(out) {
+                caller_ctx.caller = crate::calls::Caller::Pid(pid);
+            }
+            Dispatch::Reply(match crate::calls::call(&caller_ctx, &name, args) {
+                Some(answer) => answered(answer),
+                None => Reply::err(format!("{UNKNOWN_REQUEST}: no call {name}")),
+            })
+        }
         req => Dispatch::Reply(handle_request(ctx, req)),
     }
 }
@@ -2056,7 +2071,7 @@ mod tests {
     fn a_call_from_another_build_is_turned_away_unrun() {
         let dir = crate::fixtures::scratch("server-call");
         let hooks = crate::peers::Hooks { snapshot: Box::new(Default::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
-        let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() };
+        let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default(), caller: crate::calls::Caller::User };
         let call = |engine: Option<&str>, exe: Option<String>| Request::Call { name: "setup_needed".into(), args: serde_json::json!({}), engine: engine.map(String::from), exe };
         let other = handle_request(&ctx, Ok(call(Some("0000000000000000"), None)));
         assert_eq!(other.error.as_deref(), Some(FOREIGN_CALL));
@@ -2233,6 +2248,7 @@ mod tests {
             engine: Handle::over(crate::model::Board::default()),
             peers: crate::peers::Peers::new(dir.to_path_buf(), hooks),
             reviews: Default::default(),
+            caller: crate::calls::Caller::User,
         };
         serve_with_pool_config(
             sock.clone(),
@@ -2325,6 +2341,7 @@ mod tests {
             engine: Handle::over(crate::model::Board::default()),
             peers: crate::peers::Peers::new(dir.to_path_buf(), hooks),
             reviews: Default::default(),
+            caller: crate::calls::Caller::User,
         };
         serve_with_pool_config(
             sock.clone(),
@@ -2482,6 +2499,7 @@ mod tests {
             engine: Handle::over(crate::model::Board::default()),
             peers: crate::peers::Peers::new(dir.to_path_buf(), hooks),
             reviews: Default::default(),
+            caller: crate::calls::Caller::User,
         };
         let (wake_tx, _wake_rx) = crate::os::sock::waker().unwrap();
         let (done_tx, _done_rx) = std::sync::mpsc::channel();
@@ -2920,7 +2938,7 @@ mod tests {
     fn legacy_search_and_elsewhere_requests_match_calls_dispatch() {
         let dir = crate::fixtures::scratch("server-legacy-calls");
         let hooks = crate::peers::Hooks { snapshot: Box::new(Default::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
-        let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() };
+        let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default(), caller: crate::calls::Caller::User };
 
         let legacy_search = handle_request(&ctx, Ok(Request::Search { words: vec![] }));
         let call_search = handle_request(&ctx, Ok(Request::call("search_text", serde_json::json!({ "words": [], "limit": crate::search::CLI_LIMIT }))));
@@ -2959,7 +2977,7 @@ mod tests {
 
         let dir = crate::fixtures::scratch("server-search-limit");
         let hooks = crate::peers::Hooks { snapshot: Box::new(Default::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
-        let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() };
+        let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default(), caller: crate::calls::Caller::User };
 
         // Quick-panel call (omitted limit) stays capped at 200.
         let quick_reply = handle_request(&ctx, Ok(Request::call("search_text", serde_json::json!({ "words": ["quartz"] }))));
@@ -3059,9 +3077,61 @@ mod tests {
             engine,
             peers: crate::peers::Peers::for_tests(),
             reviews: std::sync::Arc::new(std::sync::Mutex::new(crate::autoreview::Reviewer::default())),
+            caller: crate::calls::Caller::User,
         };
         let reply = handle_request_for_tests(&ctx, Request::HygieneBoard);
         assert!(!reply.ok, "poisoned published lock must not return an empty ready HygieneBoard");
         assert!(reply.error.as_deref().unwrap_or("").contains("poisoned"), "{reply:?}");
+    }
+
+    #[test]
+    fn socket_attach_bot_session_rejects_peer_pid_belonging_to_a_live_agent_session() {
+        let mut agent = crate::fixtures::session("claude:claude:bot-session");
+        agent.live = true;
+        agent.pid = Some(std::process::id());
+        let victim = crate::fixtures::session("claude:claude:victim");
+        let bot = crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-1".into(), slug: "sec".into(), name: "Security".into(), account: "claude".into(), ..Default::default() },
+            session: Some(agent.key.clone()),
+            ..Default::default()
+        };
+        let board = crate::model::Board {
+            lanes: vec![crate::fixtures::lane("/r/app", vec![agent, victim.clone()])],
+            bots: vec![bot],
+            ..crate::model::Board::default()
+        };
+        let (handle, seen) = Handle::for_tests_attaching(board);
+        let ctx = crate::calls::Ctx {
+            engine: handle.clone(),
+            peers: crate::peers::Peers::for_tests(),
+            reviews: Default::default(),
+            caller: crate::calls::Caller::User,
+        };
+        let (wake_tx, _wake_rx) = crate::os::sock::waker().unwrap();
+        let (done_tx, _done_rx) = std::sync::mpsc::channel();
+        let board_asks = BoardAsks {
+            active: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            limit: MAX_BOARD_ASKS,
+            wait: Duration::from_secs(5),
+            done_tx,
+            wake: std::sync::Arc::new(wake_tx),
+        };
+        let (mut server_end, _client_end) = UnixStream::pair().unwrap();
+        if crate::os::sock::peer_pid(&server_end).is_none() {
+            return;
+        }
+        let mut buf = Vec::new();
+        let req = Request::call(
+            "attach_bot_session",
+            serde_json::json!({ "bot": "b-1", "session": victim.key, "note": "Adopt", "wake": true }),
+        );
+        let reply = match dispatch_request(&ctx, Ok(req), &mut server_end, &mut buf, &board_asks) {
+            Dispatch::Reply(r) => r,
+            _ => panic!("expected synchronous reply"),
+        };
+        assert!(!reply.ok, "agent socket caller must be refused: {reply:?}");
+        assert!(reply.error.as_deref().unwrap_or("").contains("Only your user"), "{reply:?}");
+        assert_eq!(seen.lock().unwrap().bot_helper(&victim.key), None);
+        assert!(handle.board().bots[0].attached.is_empty());
     }
 }

@@ -177,6 +177,47 @@ impl Handle {
         (Handle { tx, published, terminal_use: None, in_memory: true }, archived)
     }
 
+    /// A handle on a published board whose `Msg::AttachBot` updates a real `SeenState` and
+    /// republishes `board.bots[*].attached`, for testing attach/reject/rollback flows.
+    #[cfg(test)]
+    pub fn for_tests_attaching(board: Board) -> (Handle, Arc<Mutex<crate::state::SeenState>>) {
+        let (tx, rx) = channel();
+        let published = Arc::new(RwLock::new(Published {
+            archived: Arc::new(crate::archived::ArchivedIndex::from_board(&board)),
+            board: Arc::new(board),
+        }));
+        let seen = Arc::new(Mutex::new(crate::state::SeenState::default()));
+        let (p, s) = (published.clone(), seen.clone());
+        std::thread::spawn(move || {
+            let mut gen = 1_000i64;
+            for msg in rx {
+                if let Msg::AttachBot(key, op, reply) = msg {
+                    let prev = {
+                        let mut guard = s.lock().unwrap();
+                        let prev = guard.bot_attach_prev(&key);
+                        let changed = match op {
+                            BotAttachOp::Attach(bot_id) => guard.attach_bot(&key, &bot_id),
+                            BotAttachOp::Restore(old) => guard.restore_bot_attach(&key, &old),
+                        };
+                        if changed {
+                            gen += 1;
+                            if let Ok(mut pub_guard) = p.write() {
+                                let board = Arc::make_mut(&mut pub_guard.board);
+                                for item in &mut board.bots {
+                                    item.attached = guard.attached_to_bot(&item.bot.id);
+                                }
+                                board.generated_at = gen;
+                            }
+                        }
+                        prev
+                    };
+                    let _ = reply.send((gen, prev));
+                }
+            }
+        });
+        (Handle { tx, published, terminal_use: None, in_memory: true }, seen)
+    }
+
     /// A handle on `board` for tests that observe `Msg::Hosted` refreshes (running `on_hosted` to
     /// build the replacement board, then swapping it in) and `Msg::Talking` updates.
     #[cfg(test)]
@@ -443,11 +484,19 @@ impl Handle {
     }
 
     /// Puts an existing session under a bot as its helper (`SeenState::bot_helpers`). Returns the
-    /// time of the board that shows it, as `make_own` does.
-    pub fn attach_bot(&self, key: String, bot_id: String) -> Option<i64> {
+    /// time of the board that shows it and the session's prior ownership marks so a failed handoff
+    /// write can roll back atomically.
+    pub fn attach_bot(&self, key: String, bot_id: String) -> Option<(i64, crate::state::BotAttachPrev)> {
         let (tx, rx) = channel();
-        self.tx.send(Msg::AttachBot(key, bot_id, tx)).ok()?;
+        self.tx.send(Msg::AttachBot(key, BotAttachOp::Attach(bot_id), tx)).ok()?;
         rx.recv_timeout(SHOWN_WAIT).ok()
+    }
+
+    /// Restores a session's ownership marks saved before a failed `attach_bot` handoff write.
+    pub fn restore_bot_attach(&self, key: String, prev: crate::state::BotAttachPrev) -> Option<i64> {
+        let (tx, rx) = channel();
+        self.tx.send(Msg::AttachBot(key, BotAttachOp::Restore(prev), tx)).ok()?;
+        rx.recv_timeout(SHOWN_WAIT).ok().map(|(at, _)| at)
     }
 
     /// Notes that you sent the session `key` a message (`yours`), or that an agent or a review's

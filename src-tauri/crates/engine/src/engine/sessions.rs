@@ -224,11 +224,13 @@ impl Engine {
 
     /// Explicit user bot attachment (`SeenState::bot_helpers`), resolved to the bot's live session
     /// when it has one, else its stand-in key (`bot:<id>`), leaving historical `origin` untouched.
-    fn attached_helper(&self, s: &Session, moves: &origins::MoveIndex, active_keys: &HashSet<String>, review: Option<&str>) -> Option<crate::model::Helper> {
-        if s.headless || crate::bots::of_session(&self.bots, &self.schedule_runs, &s.key).is_some() {
-            return None;
+    /// Returns `Some(None)` if the session was attached to a bot that has since been deleted so
+    /// `apply_origins` releases it to the user instead of falling back to an earlier parent.
+    fn attached_helper(&self, s: &Session, moves: &origins::MoveIndex, active_keys: &HashSet<String>, review: Option<&str>) -> Option<Option<crate::model::Helper>> {
+        let bot_id = self.seen.bot_helper(&s.key)?;
+        if s.headless || crate::bots::of_session(&self.bots, &self.schedule_runs, &s.key).is_some() || !self.bots.bots.iter().any(|b| b.id == bot_id) {
+            return Some(None);
         }
-        let bot_id = self.seen.bot_helper(&s.key).filter(|id| self.bots.bots.iter().any(|b| b.id == *id))?;
         let parent = self
             .schedule_runs
             .of
@@ -237,7 +239,7 @@ impl Engine {
             .map(|k| moves.follow(k, |m| active_keys.contains(m)))
             .filter(|k| active_keys.contains(k) && *k != s.key)
             .unwrap_or_else(|| crate::bots::stand_in_key(bot_id));
-        Some(crate::model::Helper { parent: Some(parent), pr: review.map(String::from), report: true, yours: false })
+        Some(Some(crate::model::Helper { parent: Some(parent), pr: review.map(String::from), report: true, yours: false }))
     }
 
     fn apply_origins(&self, mut sessions: Vec<Session>, store: &origins::Store) -> Vec<Session> {
@@ -254,7 +256,7 @@ impl Engine {
                 continue;
             }
             if let Some(attached) = self.attached_helper(s, &moves, &active_keys, reviewers.get(s.key.as_str()).copied()) {
-                s.helper = Some(attached);
+                s.helper = attached;
                 continue;
             }
             let parent = store.helper_of(&s.key).and_then(|(p, report)| {
@@ -1046,11 +1048,21 @@ mod tests {
         let out = e.apply_origins(vec![sess("bot2", false), sess("s", false)], &store);
         assert_eq!(out.iter().find(|x| x.key == "claude:claude:s").unwrap().helper, None);
 
-        // Re-attaching works, and deleting the bot releases it back to yours.
+        // Re-attaching works, and deleting the bot releases it to the user even when it originally
+        // started as another session's helper (never restoring the old parent or its messaging trust).
+        store.sessions.insert("claude:claude:former-helper".into(), origins::Entry { from: "claude:claude:orig".into(), how: OriginHow::Started, at: 2, helper: true, report: true, known: true });
         e.seen.attach_bot("claude:claude:s", "b-1");
+        e.seen.attach_bot("claude:claude:former-helper", "b-1");
         e.bots.bots.clear();
-        let out = e.apply_origins(vec![sess("bot2", false), sess("s", false)], &store);
+        // Before prune_bot_helpers runs: apply_origins still releases it rather than reverting to orig.
+        let out = e.apply_origins(vec![sess("orig", false), sess("bot2", false), sess("s", false), sess("former-helper", false)], &store);
         assert_eq!(out.iter().find(|x| x.key == "claude:claude:s").unwrap().helper, None);
+        assert_eq!(out.iter().find(|x| x.key == "claude:claude:former-helper").unwrap().helper, None);
+        // After prune_bot_helpers runs: marked `own` so orig is still not restored.
+        assert!(e.seen.prune_bot_helpers(&HashSet::new()));
+        let out = e.apply_origins(vec![sess("orig", false), sess("bot2", false), sess("s", false), sess("former-helper", false)], &store);
+        assert_eq!(out.iter().find(|x| x.key == "claude:claude:former-helper").unwrap().helper, None);
+        assert!(e.seen.is_own("claude:claude:former-helper"));
     }
 
     /// A bot's sessions, and their helpers, show its face: its picture once it's drawn, else its

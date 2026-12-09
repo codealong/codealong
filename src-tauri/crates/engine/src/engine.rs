@@ -125,6 +125,12 @@ const HELD_WARN_AFTER: Duration = Duration::from_secs(10);
 /// Reads that land within this of each other are used by one scan.
 const LANDED_QUIET: Duration = Duration::from_millis(150);
 
+/// What `Msg::AttachBot` asks the engine to do with a session's explicit bot attachment.
+pub enum BotAttachOp {
+    Attach(String),
+    Restore(crate::state::BotAttachPrev),
+}
+
 pub enum Msg {
     Fs(Vec<PathBuf>),
     /// The watcher dropped events under these folders, the ones it watches: what changed there
@@ -180,9 +186,10 @@ pub enum Msg {
     /// Helpers made sessions of your own. The reply is the time of the board that shows it,
     /// published at once.
     Own(Vec<String>, Sender<i64>),
-    /// An existing session put under a bot as its helper (`SeenState::bot_helpers`). The reply is
-    /// the time of the board that shows it, published at once.
-    AttachBot(String, String, Sender<i64>),
+    /// Explicit bot-helper ownership change (`SeenState::bot_helpers`): attach a session under a
+    /// bot (returning the board time and prior marks for rollback) or restore prior marks on a
+    /// failed wake/handoff write.
+    AttachBot(String, BotAttachOp, Sender<(i64, crate::state::BotAttachPrev)>),
     /// A helper you sent a message to, or one an agent sent a message to (`SeenState::talking`).
     Talking(String, bool),
     /// The setup wizard was finished or skipped (setup.rs).
@@ -1382,7 +1389,7 @@ impl Engine {
                     }
                     let _ = reply.send(self.published_at());
                 }
-                Ok(Msg::AttachBot(key, bot_id, reply)) => self.attach_bot(key, bot_id, reply),
+                Ok(Msg::AttachBot(key, op, reply)) => self.attach_bot(key, op, reply),
                 Ok(Msg::Talking(key, yours)) => {
                     // Only an automatic PR review's is kept: a helper of a session or bot stays its
                     // owner's when you reply to it (ownership is explicit via Make it my own),
@@ -1643,13 +1650,18 @@ impl Engine {
         perf::took(|| "engine tick".into(), t.elapsed());
     }
 
-    /// Puts an existing session under a bot as its helper (`SeenState::bot_helpers`).
-    fn attach_bot(&mut self, key: String, bot_id: String, reply: Sender<i64>) {
-        if self.seen.attach_bot(&key, &bot_id) {
+    /// Applies or rolls back an explicit bot-helper attachment (`SeenState::bot_helpers`).
+    fn attach_bot(&mut self, key: String, op: BotAttachOp, reply: Sender<(i64, crate::state::BotAttachPrev)>) {
+        let prev = self.seen.bot_attach_prev(&key);
+        let changed = match op {
+            BotAttachOp::Attach(bot_id) => self.seen.attach_bot(&key, &bot_id),
+            BotAttachOp::Restore(old) => self.seen.restore_bot_attach(&key, &old),
+        };
+        if changed {
             self.save_state();
             self.publish_for("attached to bot");
         }
-        let _ = reply.send(self.published_at());
+        let _ = reply.send((self.published_at(), prev));
     }
 
     /// schedules.json, schedule-runs.json and bots.json as they are now. One that doesn't read

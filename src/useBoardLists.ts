@@ -56,7 +56,7 @@ import { needsOn, withDevices, workingOn } from './devices';
 import type { GroupOrders } from './groupPrefs';
 import { groupRows, type ListGroup, type ListGroupBy } from './groups';
 import { filterByAge, inboxCounts, sessionHomes, type Filter, type Placed } from './lanes';
-import { botFaces, botRows, botsIn, botsListedRows, type BotListing } from './bots';
+import { botFaces, botHeadsOf, botRows, botsIn, botsListedRows, type BotListing } from './bots';
 import { leadRows } from './orchestrators';
 import type { Pins } from './pins';
 import { ALL_PROJECTS, inProject } from './quick';
@@ -184,9 +184,9 @@ export function useBoardLists(input: ListsInput) {
   // Helpers under the sessions that started them, or out of sight while they don't need you.
   // The agents a session runs on narrow it after the rest, so each agent's count is of what it
   // would show.
-  // A bot's session leads under Bots, out of the rest, and is on the board all the same: its runs
-  // aren't ones no session started, which are listed on their own.
-  const botHeads = useMemo(() => orchestratorRows.filter((r) => r.session.bot?.current), [orchestratorRows]);
+  // A bot's session (or stand-in row `bot:<id>` when it has none yet) leads under Bots, out of
+  // the rest, and holds its helpers and runs there (`bots.ts` `botHeadsOf`).
+  const botHeads = useMemo(() => botHeadsOf(orchestratorRows), [orchestratorRows]);
   const listedSessions = useMemo(() => placeHelpers(shownSessionsOf(sessionItems, cutoff, sessionPins.set, query, filter, said), !!query, helpersShown, [...sessionItems, ...botHeads], sessionPins.set), [sessionItems, cutoff, sessionPins.set, query, filter, said, helpersShown, botHeads]);
   const shownSessions = useMemo(() => (facets.agents?.length || facets.sessionLabels?.length ? listedSessions.filter((r) => sessionInFacets(r, facets)) : listedSessions), [listedSessions, facets]);
   const agents = useMemo(() => agentOptions(listedSessions, facets), [listedSessions, facets]);

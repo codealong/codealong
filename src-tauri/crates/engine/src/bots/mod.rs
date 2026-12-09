@@ -1015,8 +1015,43 @@ pub fn post_attached(
         codealong: true,
         ..Fired::default()
     };
-    post_in(support, asked.clone())?;
+    let key = sess.key.clone();
+    schedules::change_runs_in(support, |r| {
+        if let Some(t) = r.of.get_mut(bot_id) {
+            t.next_wake.retain(|n| n.key != key);
+        }
+        r.fired.push(asked.clone());
+    })?;
+    schedules::runner::poke();
     Ok(asked)
+}
+
+/// A notice piggybacked onto a bot's next wake (`Track::next_wake`) without waking it immediately.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PendingNotice {
+    /// Session key the notice is about, so detaching it before the next wake drops the notice.
+    pub key: String,
+    pub text: String,
+}
+
+/// Records a handoff notice for bot `bot_id` to be carried into its next wake (whether a first
+/// start or a reused session) without waking the bot now (`--no-wake` / unticked "Tell now").
+pub fn queue_attached(
+    support: &std::path::Path,
+    bot_id: &str,
+    lane: &crate::model::Lane,
+    sess: &crate::model::Session,
+    note: Option<&str>,
+    may_send: bool,
+) -> Result<()> {
+    let text = attach_message(lane, sess, note, may_send);
+    let key = sess.key.clone();
+    schedules::change_runs_in(support, |r| {
+        let notices = &mut r.of.entry(bot_id.to_string()).or_default().next_wake;
+        notices.retain(|n| n.key != key);
+        notices.push(PendingNotice { key, text });
+    })
 }
 
 /// The bot whose session `key` is now (`Item::session`): not one whose earlier session it is, nor
