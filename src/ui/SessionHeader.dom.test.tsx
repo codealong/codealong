@@ -5,7 +5,8 @@ import { createRoot } from 'react-dom/client';
 import * as fx from '../testing/fixtures';
 import { ALL_PROJECTS } from './ProjectSwitcher';
 import { ProjectIcons, projectIconMap, ProjectShown } from './ProjectSaid';
-import { BotChip } from './BotFace';
+import type { BotItem } from '../types';
+import { BotChip, BotPanel } from './BotFace';
 import { SessionHeader } from './SessionHeader';
 
 // The header's place (its worktree, after the status) leads with one icon: its project's org
@@ -257,6 +258,76 @@ describe('the session header’s browser tab chips', () => {
     act(() => root.render(<SessionHeader lane={lane} session={session} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />));
     const meta = el.querySelector('.ca-sessinsp-meta')?.textContent ?? '';
     expect(meta).toContain('Waiting on 3 helpers · 1 needs you · for 3m');
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('places a bot’s status beside the title on the top row in both SessionHeader and BotPanel', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const botRef = { id: 'b-sec', slug: 'security', name: 'Security', n: 2, current: true };
+    const bot: BotItem = {
+      id: 'b-sec',
+      slug: 'security',
+      name: 'Security',
+      prompt: 'Keep watch.',
+      folder: '',
+      account: '',
+      freshAfter: '1d',
+      quiet: true,
+      paused: false,
+      may: { send: true, start: true, wake: false },
+      createdAt: 0,
+      updatedAt: 0,
+      n: 2,
+      waiting: 0,
+      triggers: [],
+      past: [],
+      runs: [],
+      notes: '',
+      status: { line: '2 at work · 1 asks you', at: fx.NOW - 60_000, session: 'claude:claude:sec' },
+    };
+
+    // SessionHeader: status sits inside .ca-sessinsp-top right after .ca-sessinsp-title.
+    act(() =>
+      root.render(
+        <SessionHeader lane={lane} session={fx.session({ title: 'Security', bot: botRef })} bot={bot} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
+      ),
+    );
+    const title = el.querySelector('.ca-sessinsp-top > .ca-sessinsp-title');
+    const status = el.querySelector('.ca-sessinsp-top > .ca-botconv-status');
+    expect(status?.textContent).toBe('2 at work · 1 asks you');
+    expect(title?.nextElementSibling).toBe(status);
+    expect(status?.getAttribute('title')).toContain('2 at work · 1 asks you');
+
+    // While renaming, the inline status yields to the name field.
+    act(() =>
+      root.render(
+        <SessionHeader lane={lane} session={fx.session({ title: 'Security', bot: botRef })} bot={bot} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} renaming onRename={() => {}} />,
+      ),
+    );
+    expect(el.querySelector('.ca-botconv-status')).toBeNull();
+
+    // Non-current bot session does not show the bot's current status.
+    act(() =>
+      root.render(
+        <SessionHeader lane={lane} session={fx.session({ title: 'Security', bot: { ...botRef, current: false } })} bot={bot} apps={fx.board().apps} now={fx.NOW} onOpen={() => {}} />,
+      ),
+    );
+    expect(el.querySelector('.ca-botconv-status')).toBeNull();
+
+    // BotPanel (bot with no session): status also sits inside .ca-sessinsp-top right after .ca-sessinsp-title.
+    act(() =>
+      root.render(
+        <BotPanel bot={bot} session={fx.session({ title: 'Security', bot: { ...botRef, current: false } })} lane={lane} now={fx.NOW} usage={[]} lanes={[lane]} onEdit={() => {}} report={{ error: () => {}, info: () => {} }} />,
+      ),
+    );
+    const panelTitle = el.querySelector('.ca-sessinsp-top > .ca-sessinsp-title');
+    const panelStatus = el.querySelector('.ca-sessinsp-top > .ca-botconv-status');
+    expect(panelStatus?.textContent).toBe('2 at work · 1 asks you');
+    expect(panelTitle?.nextElementSibling).toBe(panelStatus);
 
     act(() => root.unmount());
     el.remove();
