@@ -25,8 +25,11 @@ pub fn proc_start_ms(pid: u32) -> Option<i64> {
 
 /// Process start identity key (microseconds from `proc_bsdinfo`) for PID-reuse verification.
 pub fn proc_start_key(pid: u32) -> Option<u64> {
-    let info = bsd_info(pid)?;
-    Some((info.pbi_start_tvsec as u64).saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec as u64))
+    bsd_info(pid).map(|info| bsd_start(&info))
+}
+
+fn bsd_start(info: &libc::proc_bsdinfo) -> u64 {
+    (info.pbi_start_tvsec as u64).saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec as u64)
 }
 
 /// Checks `proc` against `bsd_info` and `kinfo_proc` so zombies, exiting and vanished processes
@@ -103,29 +106,77 @@ fn other_group_members_with(pgid: u32, exclude: &[u32], mut list_pgrp: impl FnMu
 /// start keys. Preserves all observed descendants even if part of the scan fails or truncates,
 /// reporting `complete = false` so callers still kill observed workers while withholding recovery.
 pub fn snapshot_descendants(root_pid: u32) -> super::DescendantScan {
-    snapshot_descendants_with(root_pid, |parent, buf| {
-        let bytes = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
-        // SAFETY: `__error()` returns this thread's `errno` slot; `proc_listchildpids` writes
-        // at most `bytes` into zeroed `buf` (libproc translates `-1` to `0` while keeping errno).
-        unsafe {
-            *libc::__error() = 0;
-            let n = libc::proc_listchildpids(parent as libc::pid_t, buf.as_mut_ptr() as *mut libc::c_void, bytes);
-            (n, *libc::__error())
+    snapshot_descendants_with(
+        root_pid,
+        |parent, buf| {
+            let bytes = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+            // SAFETY: `__error()` returns this thread's `errno` slot; `proc_listchildpids` writes
+            // at most `bytes` into zeroed `buf` (libproc translates `-1` to `0` while keeping errno).
+            unsafe {
+                *libc::__error() = 0;
+                let n = libc::proc_listchildpids(parent as libc::pid_t, buf.as_mut_ptr() as *mut libc::c_void, bytes);
+                (n, *libc::__error())
+            }
+        },
+        seen,
+    )
+}
+
+/// What the descendant scan reads of one process besides its children (`seen`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen {
+    /// Running, as `proc_pidinfo` reads it: its parent and start key.
+    Running { ppid: u32, start: u64 },
+    /// Working on exiting (`P_WEXIT`, `ended_in`), as only `kinfo_proc` still reads it. It starts
+    /// nothing more, but the children it started are listed as its own until it hands them to
+    /// launchd, and one may be a worker in a group of its own that's still running.
+    Exiting { ppid: u32, start: u64 },
+    /// A zombie, whose children have been handed to launchd.
+    Zombie,
+    /// There, but neither table reads it: another user's process, or one caught between the two.
+    Unreadable,
+    Gone,
+}
+
+impl Seen {
+    fn start(self) -> Option<u64> {
+        match self {
+            Seen::Running { start, .. } | Seen::Exiting { start, .. } => Some(start),
+            Seen::Zombie | Seen::Unreadable | Seen::Gone => None,
         }
-    })
+    }
+}
+
+fn seen(pid: u32) -> Seen {
+    if let Some(info) = bsd_info(pid) {
+        return Seen::Running { ppid: info.pbi_ppid, start: bsd_start(&info) };
+    }
+    match kinfo_proc(pid) {
+        Some(bytes) if bytes[P_STAT] == SZOMB => Seen::Zombie,
+        Some(bytes) if ended_in(&bytes) => Seen::Exiting { ppid: kinfo_int(&bytes, E_PPID) as u32, start: kinfo_start(&bytes) },
+        Some(_) => Seen::Unreadable,
+        None if super::alive(pid) => Seen::Unreadable,
+        None => Seen::Gone,
+    }
 }
 
 fn list_child_pids(
     parent_pid: u32,
     root_pid: u32,
     list_children: &mut impl FnMut(u32, &mut [libc::pid_t]) -> (libc::c_int, libc::c_int),
+    seen: &mut impl FnMut(u32) -> Seen,
 ) -> (Vec<libc::pid_t>, bool) {
     let mut cap = 64usize;
     loop {
         let mut buf = vec![0 as libc::pid_t; cap];
         let (n, err) = list_children(parent_pid, &mut buf);
         if n < 0 || (n == 0 && err != 0) {
-            let ok = is_zombie(parent_pid) || (parent_pid != root_pid && !super::alive(parent_pid));
+            // A zombie's children are launchd's, but an exiting parent's may not be yet.
+            let ok = match seen(parent_pid) {
+                Seen::Zombie => true,
+                Seen::Gone => parent_pid != root_pid,
+                Seen::Running { .. } | Seen::Exiting { .. } | Seen::Unreadable => false,
+            };
             return (Vec::new(), ok);
         }
         let full = n > 0 && (buf[cap - 1] != 0 || (n as usize) >= buf.len() * std::mem::size_of::<libc::pid_t>());
@@ -139,59 +190,87 @@ fn list_child_pids(
     }
 }
 
-fn snapshot_descendants_with(root_pid: u32, mut list_children: impl FnMut(u32, &mut [libc::pid_t]) -> (libc::c_int, libc::c_int)) -> super::DescendantScan {
-    if root_pid <= 1 || is_zombie(root_pid) {
+/// How a process listed among a parent's children stands.
+enum Kid {
+    /// The parent's, and running: one of the tree's workers.
+    Running(u64),
+    /// The parent's, and working on exiting: not a worker any more, but its own children are
+    /// looked through.
+    Exiting(u64),
+    /// Ended, or not the parent's after all.
+    Not,
+    /// There, and not to be read.
+    Unverified,
+}
+
+/// How `kid`, listed among `parent`'s children at `listed_at` (a start key's microseconds), stands.
+/// It's the parent's while its parent is, or once handed to launchd as the parent ended, if it
+/// started before the listing: a process that did is the one that was listed, as no other could
+/// have had its pid since. One that started after is another process under a pid used again.
+fn kid_of(kid: u32, parent: u32, parent_start: u64, listed_at: u64, seen: &mut impl FnMut(u32) -> Seen) -> Kid {
+    let mut look = seen(kid);
+    if look == Seen::Unreadable {
+        // A live child can fail to read for a moment: once more, through the same checks.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        look = seen(kid);
+    }
+    let (ppid, start) = match look {
+        Seen::Running { ppid, start } | Seen::Exiting { ppid, start } => (ppid, start),
+        Seen::Zombie | Seen::Gone => return Kid::Not,
+        Seen::Unreadable => return Kid::Unverified,
+    };
+    let still_its = ppid == parent && seen(parent).start() == Some(parent_start);
+    let handed_on = ppid == 1 && start < listed_at;
+    if !still_its && !handed_on {
+        Kid::Not
+    } else if matches!(look, Seen::Running { .. }) {
+        Kid::Running(start)
+    } else {
+        Kid::Exiting(start)
+    }
+}
+
+fn snapshot_descendants_with(
+    root_pid: u32,
+    mut list_children: impl FnMut(u32, &mut [libc::pid_t]) -> (libc::c_int, libc::c_int),
+    mut seen: impl FnMut(u32) -> Seen,
+) -> super::DescendantScan {
+    if root_pid <= 1 {
         return super::DescendantScan { procs: Vec::new(), complete: true };
     }
-    // A root that has begun to exit is as good as a zombie: it starts nothing more, and what it
-    // started is in its group or was captured before. `proc_pidinfo` refuses it from then on.
-    let Some(root_start) = proc_start_key(root_pid) else {
-        return super::DescendantScan { procs: Vec::new(), complete: ended(root_pid) };
+    let root_start = match seen(root_pid) {
+        Seen::Zombie => return super::DescendantScan { procs: Vec::new(), complete: true },
+        look => match look.start() {
+            Some(start) => start,
+            None => return super::DescendantScan { procs: Vec::new(), complete: false },
+        },
     };
     let mut complete = true;
-    let mut seen = std::collections::HashSet::from([root_pid]);
+    let mut listed = std::collections::HashSet::from([root_pid]);
     let mut queue = vec![(root_pid, root_start)];
     let mut out = Vec::new();
     let mut idx = 0;
     while idx < queue.len() {
         let (parent_pid, parent_start) = queue[idx];
         idx += 1;
-        let (kids, listed_ok) = list_child_pids(parent_pid, root_pid, &mut list_children);
+        let listed_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64);
+        let (kids, listed_ok) = list_child_pids(parent_pid, root_pid, &mut list_children, &mut seen);
         complete &= listed_ok;
         for &k in &kids {
-            if k <= 0 {
-                continue;
-            }
-            let kid = k as u32;
-            if !seen.insert(kid) {
+            if k <= 0 || !listed.insert(k as u32) {
                 continue;
             }
             if out.len() >= 1024 {
                 return super::DescendantScan { procs: out, complete: false };
             }
-            // Retry `bsd_info` once if a live non-zombie child briefly failed `proc_pidinfo`, and
-            // feed any successful retry through the exact same parent/start-key validation.
-            let info = bsd_info(kid).or_else(|| {
-                if !ended(kid) && super::alive(kid) {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    bsd_info(kid)
-                } else {
-                    None
+            match kid_of(k as u32, parent_pid, parent_start, listed_at, &mut seen) {
+                Kid::Running(start) => {
+                    out.push(super::VerifiedProc { pid: k as u32, start_key: start });
+                    queue.push((k as u32, start));
                 }
-            });
-            match info {
-                Some(info) => {
-                    if info.pbi_ppid == parent_pid && proc_start_key(parent_pid) == Some(parent_start) {
-                        let kid_start = (info.pbi_start_tvsec as u64).saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec as u64);
-                        out.push(super::VerifiedProc { pid: kid, start_key: kid_start });
-                        queue.push((kid, kid_start));
-                    }
-                }
-                None => {
-                    if !ended(kid) && super::alive(kid) {
-                        complete = false;
-                    }
-                }
+                Kid::Exiting(start) => queue.push((k as u32, start)),
+                Kid::Not => {}
+                Kid::Unverified => complete = false,
             }
         }
     }
@@ -224,9 +303,12 @@ fn kinfo_proc(pid: u32) -> Option<[u8; 648]> {
     (got_pid == pid as i32).then_some(out)
 }
 
-/// Where `struct extern_proc` keeps `p_flag` and `p_stat` in a `kinfo_proc` (`sys/proc.h`).
+/// Where `struct kinfo_proc` keeps `p_starttime`, `p_flag` and `p_stat` (its `struct
+/// extern_proc`), and `e_ppid` (its `struct eproc`): `sys/proc.h`, `sys/sysctl.h`.
+const P_STARTTIME: usize = 0;
 const P_FLAG: usize = 32;
 const P_STAT: usize = 36;
+const E_PPID: usize = 560;
 /// `p_stat` of a process that has exited and waits to be reaped.
 const SZOMB: u8 = 5;
 /// `p_flag` of a process working on exiting, which it can't come back from.
@@ -250,8 +332,19 @@ fn ended(pid: u32) -> bool {
 /// (2026-12-09: an adapter's leader read so, `p_flag` 0x6004 and `p_stat` 2, a zombie a moment
 /// later).
 fn ended_in(kinfo: &[u8; 648]) -> bool {
-    let flag = i32::from_ne_bytes([kinfo[P_FLAG], kinfo[P_FLAG + 1], kinfo[P_FLAG + 2], kinfo[P_FLAG + 3]]);
-    kinfo[P_STAT] == SZOMB || flag & P_WEXIT != 0
+    kinfo[P_STAT] == SZOMB || kinfo_int(kinfo, P_FLAG) & P_WEXIT != 0
+}
+
+fn kinfo_int(kinfo: &[u8; 648], at: usize) -> i32 {
+    i32::from_ne_bytes([kinfo[at], kinfo[at + 1], kinfo[at + 2], kinfo[at + 3]])
+}
+
+/// A process's start key (`proc_start_key`) from its `kinfo_proc`, which still reads a process
+/// working on exiting: `p_starttime`, a `timeval` (64-bit seconds, then 32-bit microseconds).
+fn kinfo_start(kinfo: &[u8; 648]) -> u64 {
+    let mut secs = [0u8; 8];
+    secs.copy_from_slice(&kinfo[P_STARTTIME..P_STARTTIME + 8]);
+    (i64::from_ne_bytes(secs) as u64).saturating_mul(1_000_000).saturating_add(kinfo_int(kinfo, P_STARTTIME + 8) as u64)
 }
 
 /// A process's entry in the kernel's process table (`sysctl` KERN_PROC_PID), which `ps` reads
@@ -263,7 +356,6 @@ fn ended_in(kinfo: &[u8; 648]) -> bool {
 pub(crate) fn listed(pid: u32) -> Option<Listed> {
     const P_COMM: usize = 243;
     const COMM_LEN: usize = 17;
-    const E_PPID: usize = 560;
     const E_TDEV: usize = 572;
     const E_TPGID: usize = 576;
     let bytes = kinfo_proc(pid)?;
@@ -684,7 +776,7 @@ mod tests {
         let scan = snapshot_descendants(pid);
         assert!(scan.complete, "empty child list on live process must scan complete");
         assert!(scan.procs.is_empty());
-        let failed = snapshot_descendants_with(pid, |_, _| (0, libc::EPERM));
+        let failed = snapshot_descendants_with(pid, |_, _| (0, libc::EPERM), seen);
         assert!(!failed.complete, "zero return with EPERM on live parent must mark descendant scan incomplete");
         let _ = child.kill();
         let _ = child.wait();
@@ -722,6 +814,89 @@ mod tests {
         assert!(ended(pid), "an exited child not yet reaped has ended");
         assert!(snapshot_descendants(pid).complete);
         let _ = child.wait();
+    }
+
+    /// `kinfo_proc`'s start key is `proc_pidinfo`'s, so a parent read by one when it was queued
+    /// and by the other once it began to exit is still the same parent.
+    #[test]
+    fn a_process_starts_when_both_tables_say() {
+        let me = std::process::id();
+        assert_eq!(Some(kinfo_start(&kinfo_proc(me).unwrap())), proc_start_key(me));
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().expect("spawn sleep");
+        let pid = child.id();
+        assert_eq!(seen(pid), Seen::Running { ppid: me, start: kinfo_start(&kinfo_proc(pid).unwrap()) });
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(seen(pid), Seen::Gone);
+    }
+
+    /// The scan over a made-up process table: each pid as it's read, and the children listed as
+    /// its own.
+    fn scan_over(root: u32, table: &[(u32, Seen, &[i32])]) -> crate::os::procs::DescendantScan {
+        let table: HashMap<u32, (Seen, Vec<i32>)> = table.iter().map(|(pid, look, kids)| (*pid, (*look, kids.to_vec()))).collect();
+        snapshot_descendants_with(
+            root,
+            |parent, buf| {
+                let kids = table.get(&parent).map(|(_, kids)| kids.clone()).unwrap_or_default();
+                buf[..kids.len()].copy_from_slice(&kids);
+                (kids.len() as libc::c_int, 0)
+            },
+            |pid| table.get(&pid).map_or(Seen::Gone, |(look, _)| *look),
+        )
+    }
+
+    /// A tree caught as its leader exits: the children it hasn't handed to launchd yet are still
+    /// its own, a worker in a group of its own among them, and one exiting too is looked through
+    /// for its own. Only what's read and checked makes the scan complete.
+    #[test]
+    fn a_tree_caught_exiting_still_has_its_workers_found() {
+        let running = |ppid, start| Seen::Running { ppid, start };
+        let exiting = |ppid, start| Seen::Exiting { ppid, start };
+        let found = |scan: &crate::os::procs::DescendantScan| {
+            let mut procs: Vec<(u32, u64)> = scan.procs.iter().map(|p| (p.pid, p.start_key)).collect();
+            procs.sort();
+            procs
+        };
+        // The leader (100) is exiting; 200 is a worker that moved to a session of its own; 250 is
+        // exiting with a worker of its own, 300.
+        let tree = [
+            (100, exiting(1, 10), &[200, 250][..]),
+            (200, running(100, 20), &[][..]),
+            (250, exiting(100, 25), &[300][..]),
+            (300, running(250, 30), &[][..]),
+        ];
+        let scan = scan_over(100, &tree);
+        assert_eq!(found(&scan), vec![(200, 20), (300, 30)], "the workers of a leader working on exiting are still found");
+        assert!(scan.complete);
+
+        // A worker that can't be read leaves the scan incomplete, the rest found all the same.
+        let mut unreadable = tree;
+        unreadable[1].1 = Seen::Unreadable;
+        let scan = scan_over(100, &unreadable);
+        assert_eq!(found(&scan), vec![(300, 30)]);
+        assert!(!scan.complete, "a listed worker that can't be checked keeps the scan incomplete");
+
+        // Handed to launchd between the listing and the reading: still the leader's, as it started
+        // before the listing. One that started after is another process under that pid.
+        let mut handed_on = tree;
+        handed_on[1].1 = running(1, 20);
+        assert_eq!(found(&scan_over(100, &handed_on)), vec![(200, 20), (300, 30)]);
+        handed_on[1].1 = running(1, u64::MAX / 2);
+        assert_eq!(found(&scan_over(100, &handed_on)), vec![(300, 30)]);
+
+        // A zombie's children are launchd's already: nothing more to find. A leader that can't be
+        // read, or is gone, says nothing of its workers.
+        let zombie = [(100, Seen::Zombie, &[200][..]), (200, running(100, 20), &[][..])];
+        let scan = scan_over(100, &zombie);
+        assert!(scan.complete && scan.procs.is_empty());
+        for look in [Seen::Unreadable, Seen::Gone] {
+            let scan = scan_over(100, &[(100, look, &[200][..]), (200, running(100, 20), &[][..])]);
+            assert!(!scan.complete && scan.procs.is_empty());
+        }
+
+        // An exiting leader whose children can't be listed may still have some.
+        let failed = snapshot_descendants_with(100, |_, _| (0, libc::EPERM), |pid| if pid == 100 { exiting(1, 10) } else { Seen::Gone });
+        assert!(!failed.complete, "an exiting parent's children may not have been handed to launchd yet");
     }
 }
 
