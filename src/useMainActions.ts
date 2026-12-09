@@ -18,7 +18,7 @@ import { boardOrderWith, columnWith, kanbanCardId, kanbanStep, orderedIds, type 
 import type { BoardRow } from './lanes';
 import { useLatest } from './latest';
 import { movedTargets } from './lineage';
-import { laneCanOf, sessionCanOf, type MainHas, type MovingSession } from './mainCan';
+import { laneCanOf, selectFinishedAction, sessionCanOf, type MainHas, type MovingSession } from './mainCan';
 import { helperActsOf } from './mainHelpers';
 import { reorderKey } from './mainKeys';
 import type { useMainPrefs } from './mainPrefs';
@@ -370,6 +370,11 @@ export function useMainActions(deps: MainActionsDeps) {
     sidesOf,
     helpersShown,
     toggleHelpers,
+    selectFinished: (lane, s) =>
+      selectFinishedAction(lists.sessionRows, lane, s, (keys) => {
+        picks.worktrees.clear();
+        picks.sessions.these(keys);
+      }),
     todoStore,
     setPreviewFor,
     openSettings,

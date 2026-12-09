@@ -265,7 +265,7 @@ describe('PinnedSection reorder hint', () => {
 });
 
 // Asked 2026-12-08: a snoozed pin took the room of one at work in Pinned.
-describe('PinnedSection snoozed pins chip', () => {
+describe('PinnedSection snoozed pins link', () => {
   // A snooze till its account has room, or till CI finishes, says so, as the Snooze menu does.
   it('says what ends each snooze', () => {
     const now = fx.NOW;
@@ -276,7 +276,7 @@ describe('PinnedSection snoozed pins chip', () => {
   });
   const snoozed = (open: boolean, onToggle?: () => void) => ({ pins: [{ name: 'Kestrel pricing notes', until: 'Tue 9 AM' }], open, onToggle });
 
-  it('counts the pins out of sight, says which on its chip, and shows them or hides them again', () => {
+  it('counts the pins out of sight and offers a Show N snoozed / Hide snoozed link', () => {
     let toggled = 0;
     let folded = 0;
     const view = mount(
@@ -287,6 +287,9 @@ describe('PinnedSection snoozed pins chip', () => {
         <div id="open">
           <PinnedSection items={['a', 'b', 'c']} row={(x) => <div key={x}>{x}</div>} snoozed={snoozed(true, () => toggled++)} />
         </div>
+        <div id="folded">
+          <PinnedSection items={['a', 'b']} row={(x) => <div key={x}>{x}</div>} folded snoozed={snoozed(false, () => toggled++)} onToggle={() => folded++} />
+        </div>
         <div id="searching">
           <PinnedSection items={['a']} row={(x) => <div key={x}>{x}</div>} snoozed={snoozed(true)} />
         </div>
@@ -296,28 +299,31 @@ describe('PinnedSection snoozed pins chip', () => {
       </>,
     );
     try {
-      const away = view.el.querySelector<HTMLButtonElement>('#away .ca-bay-chip button')!;
-      // Every pin is counted, the sleeping one too, and the chip says how many sleep.
+      const away = view.el.querySelector<HTMLButtonElement>('#away .ca-bay-action button.ca-linkbtn')!;
+      // Every pin is counted, the sleeping one too, and the link says how many sleep.
       expect(view.el.querySelector('#away .ca-bay-count')?.textContent).toBe('3');
-      expect(away.textContent).toBe('1');
+      expect(away.textContent).toBe('Show 1 snoozed');
+      expect(away.getAttribute('aria-expanded')).toBe('false');
       expect(away.title).toContain('Kestrel pricing notes, until Tue 9 AM');
-      expect(away.title).toMatch(/Click to show it\.$/);
       act(() => away.click());
       expect([toggled, folded]).toEqual([1, 0]);
-      // The heading's room past the chip still folds it.
-      act(() => view.el.querySelector<HTMLElement>('#away .ca-bay')!.click());
+      // Clicking the heading's lead still folds it.
+      act(() => view.el.querySelector<HTMLButtonElement>('#away .ca-bay-toggle')!.click());
       expect([toggled, folded]).toEqual([1, 1]);
-      // Listed: the count is the rows', and the chip, ringed as a toggle that's on, hides it again.
-      expect(away.classList.contains('is-shown')).toBe(false);
-      expect(view.el.querySelector('#open .ca-bay-chip button')?.classList.contains('is-shown')).toBe(true);
+      // Listed: the count is the rows', and the link says Hide snoozed with aria-expanded=true.
+      const openBtn = view.el.querySelector<HTMLButtonElement>('#open .ca-bay-action button.ca-linkbtn')!;
+      expect(openBtn.textContent).toBe('Hide snoozed');
+      expect(openBtn.getAttribute('aria-expanded')).toBe('true');
       expect(view.el.querySelector('#open .ca-bay-count')?.textContent).toBe('3');
-      expect(view.el.querySelector<HTMLButtonElement>('#open .ca-bay-chip button')?.title).toMatch(/Click to hide it again\.$/);
-      // A search lists it anyway: the chip only says so.
-      expect(view.el.querySelector('#searching .ca-bay-chip button')).toBeNull();
-      expect(view.el.querySelector<HTMLElement>('#searching .ca-bay-chip .ca-chip')?.title).toContain('listed while you search');
-      // No snoozed pins, no chip.
-      expect(view.el.querySelector('#none .ca-bay-chip')).toBeNull();
-      expect(view.el.querySelector('#none .ca-bay')?.classList.contains('has-chip')).toBe(false);
+      // Folded: no link shown while the section itself is folded, count still includes sleeping pin.
+      expect(view.el.querySelector('#folded .ca-bay-action')).toBeNull();
+      expect(view.el.querySelector('#folded .ca-bay-count')?.textContent).toBe('3');
+      // A search lists it anyway: a plain note says so, no toggle button.
+      expect(view.el.querySelector('#searching .ca-bay-action button')).toBeNull();
+      expect(view.el.querySelector<HTMLElement>('#searching .ca-bay-action span')?.textContent).toBe('1 snoozed');
+      expect(view.el.querySelector<HTMLElement>('#searching .ca-bay-action span')?.title).toContain('listed while you search');
+      // No snoozed pins, no snoozed link.
+      expect(view.el.querySelector('#none .ca-bay-action')).toBeNull();
     } finally {
       view.unmount();
     }

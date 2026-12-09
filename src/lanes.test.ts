@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
-import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, branchLabel, bySession, byStatusTime, waitsFinished, raisedBy, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, listedStatus, liveOrLatest, narrowed, relaned, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitingHelpersWords, waitingOnHelpers, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
+import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, branchLabel, bySession, byStatusTime, isFinished, waitsFinished, raisedBy, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, listedStatus, liveOrLatest, narrowed, relaned, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitingHelpersWords, waitingOnHelpers, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
 import * as fx from './testing/fixtures';
 import type { Lane, Pr, PrItem, Session, SideGlance } from './types';
 
@@ -150,6 +150,7 @@ describe('bySession', () => {
     const idle = session('idle', 'idle', NOW - 60_000, NOW - 60_000);
     expect([idle, seen].sort(bySession).map((s) => s.key)).toEqual(['seen', 'idle']);
     expect(waitsFinished(wrapped) && !waitsFinished(seen) && !waitsFinished(open)).toBe(true);
+    expect(isFinished(wrapped) && isFinished(seen) && isFinished({ ...seen, status: 'stopped' }) && !isFinished(open) && !isFinished({ ...wrapped, status: 'working' })).toBe(true);
   });
 
   it('lists Needs you as a queue, the longest wait first, as the engine does', () => {

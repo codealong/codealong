@@ -228,6 +228,11 @@ export function sidesListed(list: readonly SideGlance[] | undefined, key: string
   if (!list || list.length === 0) return NO_SIDES;
   return shown.has(sidesShownKey(key)) ? list : list.filter((g) => g.running);
 }
+/** Whether a session's work is finished (`Session.finished`) and its turn is still over (not
+ *  sent a prompt since, which puts it in Working ahead of the engine). */
+export function isFinished(s: Pick<Session, 'status' | 'finished'>): boolean {
+  return !!s.finished && (s.status === 'unread' || s.status === 'idle' || s.status === 'stopped');
+}
 /** Your turn only to be read: its turn ended, you haven't seen it, and its work is finished
  *  (`Session.finished`). It comes after the turns that want something of you wherever Your turn
  *  is listed or worked through. The engine's `Session::waits_finished` says the same. */

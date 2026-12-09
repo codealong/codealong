@@ -21,11 +21,6 @@
 }
 .ca-bay-count { font: var(--type-code-sm); letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .ca-bay-action { margin-left: auto; font: var(--type-meta-strong); letter-spacing: 0; text-transform: none; color: var(--ink-3); }
-/* A chip right after a section's count (Pinned's snoozed pins, PinnedSection.tsx): the toggle gives
-   up the room past it, and a click there folds the section as one on the toggle does. */
-.ca-bay.has-chip { cursor: pointer; }
-.ca-bay.has-chip .ca-bay-toggle { flex: 0 1 auto; }
-.ca-bay-chip { display: flex; align-items: center; letter-spacing: 0; text-transform: none; }
 
 .ca-lane { display: grid; grid-template-columns: 32px 176px minmax(0, 1fr) 52px; min-height: var(--lane-h); background: var(--surface); border-bottom: 1px solid var(--line); color: var(--ink); cursor: default; outline: none; transition: background var(--dur-fast) ease-out; }
 /* While dragging a panel resizer (Resizer.tsx), skip laying out and painting offscreen list rows.
@@ -178,7 +173,7 @@ body.is-resizing .ca-lane.is-slim {
 .ca-lane.is-agent.is-snoozed .ca-seg-glyph {
   box-shadow: none;
 }
-/* A snoozed pin listed by the chip on Pinned's heading reads quieter than the pins at work. */
+/* A snoozed pin listed by the link on Pinned's heading reads quieter than the pins at work. */
 .ca-pinned .ca-lane.is-agent.is-snoozed:not(.is-working) .ca-agentline-title,
 .ca-pinned .ca-prrow.is-snoozed .ca-lane-headline {
   color: var(--ink-2);

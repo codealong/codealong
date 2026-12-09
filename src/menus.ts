@@ -129,6 +129,9 @@ export interface SessionCan {
   /** Toggle items in Sessions to show or hide finished helpers, headless runs and answered side
    *  conversations under a session's row (rowSignal.ts `relatedMenuItems`). */
   related?: MenuSpec;
+  /** Selects every finished session listed in Sessions together, on a finished session's menu
+   *  when there are two or more (`mainCan.ts`). */
+  selectFinished?: MenuAction;
   /** The labels todos wear, for Labels, where the window has them. Without them it offers only
    *  the ones the session wears, to take off. */
   labels?: readonly Label[];
@@ -159,7 +162,7 @@ export interface SessionCan {
  *  conversation there links, is its part and `waitingNamed`. */
 export const SESSION_CAN = {
   /** The main window's lists and panels (mainCan.ts). */
-  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'labels', 'editBot', 'deleteBot', 'botSessions'],
+  main: ['report', 'keys', 'open', 'terminal', 'editors', 'newSession', 'ownTerminal', 'todos', 'pin', 'desktop', 'windows', 'rename', 'worktrees', 'archive', 'undoDone', 'left', 'failed', 'mergeDone', 'doneHelpers', 'moving', 'boards', 'related', 'selectFinished', 'labels', 'editBot', 'deleteBot', 'botSessions'],
   /** A row of the quick panel (ui/Quick.tsx). */
   quick: ['doneHelpers', 'report', 'open', 'terminal', 'reveal', 'reply', 'rename', 'labels', 'worktrees', 'editors', 'desktop'],
   /** A pill on the floating bar (ui/Bar.tsx). */
@@ -889,7 +892,7 @@ const SESSION_MENU = [
   ['look', 'showSession', 'earlierSessions', 'fresh', 'turnOff', 'editBot', 'deleteBot'],
   ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
-  ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'close', 'done', 'mergeDone', 'archive'],
+  ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'close', 'done', 'mergeDone', 'archive', 'selectFinished'],
   ['copyId', 'copyResume'],
 ] as const;
 
@@ -910,6 +913,7 @@ export function sessionMenu(lane: Lane, s: Session, can: SessionCan): MenuSpec {
     todos: can.todos ?? [],
     boards: s.visitor ? [] : (can.boards ?? []),
     related: s.visitor ? [] : (can.related ?? []),
+    selectFinished: s.visitor || !can.selectFinished ? [] : [can.selectFinished],
   };
   return laidOut(SESSION_MENU, sessionActions(lane, s, can), extras, can.keys);
 }

@@ -736,6 +736,7 @@ describe('what each window can do to a session', () => {
     moving: ['main', 'waiting', 'notch', 'peek'],
     boards: ['main'],
     related: ['main'],
+    selectFinished: ['main'],
     editBot: ['main'],
     deleteBot: ['main'],
     botSessions: ['main'],
@@ -775,6 +776,7 @@ describe('what each window can do to a session', () => {
     moving: noop,
     boards: [{ label: 'Add to board', items: [] }],
     related: [{ label: 'Show finished helper', run: noop }],
+    selectFinished: { label: 'Select 2 finished', run: noop },
     labels: [{ id: 'l1', name: 'urgent', color: 'red' }],
     mergeDone: { prs: [fx.prItem({ repoSlug: 'acme/api', number: 7, mine: true, merge: 'clean', primary: mine.key })], ask: () => true },
     doneHelpers: { lanes, ask: noop },
@@ -809,7 +811,7 @@ describe('what each window can do to a session', () => {
     const plain = labels(sessionMenu(lane(), mine, base));
     const more = (menu: Menu) => labels(sessionMenu(lane(), mine, canOf(menu))).filter((l) => l !== '-' && !plain.includes(l));
     expect(Object.fromEntries(Object.entries(MENUS).map(([name, menu]) => [name, more(menu)]))).toEqual({
-      'the main window': ['New terminal', 'Open in its own window', 'Move to worktree ›', 'Add to todo ›', 'Add to board ›', 'Labels ›', 'Show finished helper', 'Rename…', 'Pin session', 'Pin to desktop', 'Merge #7 and done…'],
+      'the main window': ['New terminal', 'Open in its own window', 'Move to worktree ›', 'Add to todo ›', 'Add to board ›', 'Labels ›', 'Show finished helper', 'Rename…', 'Pin session', 'Pin to desktop', 'Merge #7 and done…', 'Select 2 finished'],
       'the quick panel': ['Open in main window', 'Reply here', 'Move to worktree ›', 'Labels ›', 'Rename…', 'Pin to desktop'],
       'a pill on the bar': ['Fix login · api', 'Open in main window', 'Reply here', 'Rename…', 'Pin to desktop'],
       'a card on the desktop': ['Open in main window', 'Reply here', 'Rename…', 'Pin to desktop'],

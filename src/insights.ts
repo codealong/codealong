@@ -4,6 +4,7 @@
 // works that out from the read and what it knows of the session's work (board.rs `finished_of`).
 // Kept free of React so the rules have tests.
 
+import { isFinished } from './lanes';
 import type { Ending, Session, SessionInsight } from './types';
 
 export type Tone = 'good' | 'info' | 'warn' | 'bad' | 'quiet';
@@ -69,7 +70,7 @@ export function riskLabel(s: Pick<Session, 'status' | 'insight'>): InsightLabel 
  */
 export function finishedLabel(s: Pick<Session, 'status' | 'finished'>): InsightLabel | null {
   const f = s.finished;
-  if (!f || !(s.status === 'unread' || s.status === 'idle' || s.status === 'stopped')) return null;
+  if (!f || !isFinished(s)) return null;
   const why = f.why.join(', ');
   if (f.sure) return { label: 'Finished', tone: 'good', title: `Its work is done and nothing is left for you: ${why}. Mark it as done once you’ve read it.` };
   return { label: 'Looks finished', tone: 'quiet', title: `Nothing seems left for you: ${why}. Nothing else says so, so read its reply before you mark it as done.` };

@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { engine, settle } from './testing/dom';
 import * as fx from './testing/fixtures';
-import { laneCanOf, sessionCanOf, type MainHas, type MovingSession } from './mainCan';
+import { laneCanOf, selectFinishedAction, sessionCanOf, type MainHas, type MovingSession } from './mainCan';
 import type { MoveFollow } from './handoff';
 import * as menus from './menus';
 import type { Pins } from './pins';
@@ -116,6 +116,39 @@ describe('what the main window can do to a session', () => {
     expect([can.terminal, can.worktrees, can.mergeDone?.prs]).toEqual(['Ghostty', [app], []]);
     const before = sessionCanOf(has({ board: null }), app, kestrel, 'session');
     expect([before.terminal, before.worktrees, before.mergeDone]).toEqual(['Terminal', undefined, undefined]);
+  });
+
+  it('offers Select N finished only on session menus in Sessions', () => {
+    const pick = { label: 'Select 2 finished', run: () => void did.push('picked') };
+    const selectFinished = () => pick;
+    expect(sessionCanOf(has({ selectFinished }), app, kestrel, 'session').selectFinished).toBe(pick);
+    expect(sessionCanOf(has({ selectFinished }), app, kestrel, 'worktree').selectFinished).toBeUndefined();
+    expect(sessionCanOf(has({ view: 'kanban', selectFinished }), app, kestrel, 'session').selectFinished).toBeUndefined();
+  });
+
+  it('builds Select N finished only for finished sessions when two or more are listed', () => {
+    const done = { sure: true, why: ['#12 merged'] };
+    const a = fx.session({ key: 'claude:northwind:a', status: 'unread', finished: done });
+    const b = fx.session({ key: 'claude:northwind:b', status: 'unread' });
+    const c = fx.session({ key: 'claude:northwind:c', status: 'idle', finished: { sure: false, why: ['its reply reads as done'] } });
+    const working = fx.session({ key: 'claude:northwind:w', status: 'working', finished: done });
+    const archived = fx.session({ key: 'claude:northwind:x', status: 'idle', archived: true, finished: done });
+    const row = (s: typeof a) => sessionItemOf({ lane: app, session: s });
+
+    // Only one finished session: never offered.
+    expect(selectFinishedAction([row(a), row(b), row(working), row(archived)], app, a, () => {})).toBeUndefined();
+
+    // Two finished sessions: offered on either finished session, not on an unfinished one.
+    const rows = [row(a), row(b), row(c), row(working), row(archived)];
+    expect(selectFinishedAction(rows, app, b, () => {})).toBeUndefined();
+    let picked: string[] = [];
+    const act = selectFinishedAction(rows, app, a, (keys) => {
+      picked = keys;
+    });
+    expect(act?.label).toBe('Select 2 finished');
+    act?.run();
+    expect(picked).toEqual([row(a).key, row(c).key]);
+    expect(selectFinishedAction(rows, app, c, () => {})?.label).toBe('Select 2 finished');
   });
 
   it('offers a terminal of Codealong’s own under a session on this Mac, unless they’re kept in your terminal app', () => {

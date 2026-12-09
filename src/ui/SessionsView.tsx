@@ -27,7 +27,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { byDay, newestFirst } from '../days';
 import { groupOptions, groupRows, groupsOf, noneLabel, placeIn, type Grouped, type GroupOptions, type ListGroup, type ListGroupBy, type PlaceBy } from '../groups';
-import { bySession, byStatusTime, doneThisWeek, foldsOf, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, waitingSince, waitsFinished, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
+import { bySession, byStatusTime, doneThisWeek, foldsOf, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, waitingSince, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
 import { sortStarting } from '../lineage';
 import { treeLines, type TreeLine } from '../treeLines';
 import type { SelectHow } from '../picks';
@@ -411,8 +411,6 @@ interface SessionsViewProps {
   /** A row pressed with the primary button, alone or with ⌘ or ⇧: a right-click leaves the
    *  selection alone. */
   onSelect: (row: SessionItem, how: SelectHow) => void;
-  /** Picks just these rows: Your turn's heading picks its finished ones, to mark as done together. */
-  onPickThese?: (rows: SessionItem[]) => void;
   onOpen: (row: SessionItem) => void;
   /** Right-click on a row. */
   onContextMenu: (row: SessionItem) => void;
@@ -570,7 +568,7 @@ function ArchivedSection({ archived, recentOnly, recentLoaded, count, hasMore, l
 }
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
+  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -695,17 +693,6 @@ export function SessionsView(props: SessionsViewProps) {
     return <Fragment key={head.key}>{lines.map((l, i) => l.draw(trees[i]))}</Fragment>;
   };
   const listedRow = (x: SessionItem) => drag.rowProps(x.session.key, null, pinned.length);
-  // Your turn's heading picks its finished turns, which are only yours to read (lanes.ts
-  // `waitsFinished`): what's done to several picked together then marks them all as done.
-  const pickFinished = (bay: Bay, rows: SessionItem[]) => {
-    const finished = bay === 'unread' && onPickThese ? rows.filter((r) => waitsFinished(r.session)) : [];
-    if (finished.length === 0) return undefined;
-    return (
-      <button type="button" className="ca-linkbtn" title="Select the finished ones, which are only yours to read, to mark them as done together" onClick={() => onPickThese?.(finished)}>
-        Select {finished.length} finished
-      </button>
-    );
-  };
 
   /** A group: its collapsible heading, a row of its own for a worktree, its sessions, and the
    *  way to the ones folded away. `index` is its place among the reorderable groups. */
@@ -792,7 +779,7 @@ export function SessionsView(props: SessionsViewProps) {
               const f = isFolded(s.id);
               return (
                 <section key={s.id} className="ca-bayblock">
-                  {s.bay ? <BayHeader bay={s.bay} count={s.rows.length} action={f ? undefined : pickFinished(s.bay, s.rows)} folded={f} onToggle={toggleSection(s.id)} /> : <SectionHeader icon={s.icon} label={s.label} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} />}
+                  {s.bay ? <BayHeader bay={s.bay} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} /> : <SectionHeader icon={s.icon} label={s.label} count={s.rows.length} folded={f} onToggle={toggleSection(s.id)} />}
                   {!f && <div className="ca-bay-lanes">{familiesOf(s.rows).map(({ head, kids }) => family(head, kids, null, listedRow))}</div>}
                 </section>
               );

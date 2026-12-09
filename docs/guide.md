@@ -301,8 +301,9 @@ where that's fewer, a right-click on one of them is the menu for all (Pin, Quiet
 sessions to board › and Copy session IDs too), and the same chords act on all of them; Esc goes back
 to one. Archive and Mark as done have one Undo for the lot. Where any of them was cut off (a
 restart leaves many so), Carry on leads: each cut off resumes where its own Carry on would take it,
-one after another, told to carry on. Your turn's heading picks its finished sessions for you
-(**Select N finished**; see [Finished sessions](#finished-sessions)), each saying Finished or Looks
+one after another, told to carry on. A finished session's right-click menu picks all finished
+sessions for you once two or more are listed (**Select N finished**; see
+[Finished sessions](#finished-sessions)), each saying Finished or Looks
 finished in the panel, with why in its tooltip. With a search typed, Sessions' Archived heading
 counts the archived sessions it finds. The Recently done ones among them are listed under it even
 while Archived is shut, so what you finished this week is found as the rest of the list is; **Show
@@ -2206,7 +2207,7 @@ newer one's) is passed over and said, so teammates on other versions still read 
 
 The PRs you pinned come first, in your order (`p`, Pin PR in its menu, or drag its row up to the
 top; drag a pinned one down to unpin it, or ⌃⌘↑ ⌃⌘↓ to reorder), whatever the age filter says; one
-whose review or merge you snoozed is out of sight behind the chip on Pinned's heading until its
+whose review or merge you snoozed is out of sight behind **Show N snoozed** on Pinned's heading until its
 time, as a snoozed pinned session is in Sessions. Then
 reviews asked of you; they're listed for every repo a project has here, one checked out only on its
 default branch too, whose other PRs aren't read. Approve is on the strip over a PR's panel and in
@@ -5471,8 +5472,8 @@ The chip's tooltip says why (`#12 merged, its todo is done`), and it takes the p
 work got, which is among its reasons. A finished session stays Your turn until you've seen it,
 and is counted there, but comes after the turns that want something of you: in Sessions, on the
 floating bar, in the notch and in the waiting window, and so last as you work through what waits.
-Mark as done files it, and in Sessions the Your turn heading's **Select N finished** picks them
-all, so one Mark as done files them together (see [Picking several](#picking-several)).
+Mark as done files it, and in Sessions a finished session's right-click menu offers **Select N
+finished** once two or more are listed, so one Mark as done files them together (see [Picking several](#picking-several)).
 `codealong sessions --finished` lists them, and each session's `finished` in `sessions`, `session
 show` and `changes` says whether it's sure and why.
 
@@ -5682,7 +5683,7 @@ for one) and Hide finished helpers, while its panel still names them all. A help
 put away as a finished one is until its time, whatever it waits on, unless it's working: it neither
 keeps the chip nor makes it amber, and the menu and the row at the end say *snoozed* (*Show snoozed
 helper*, *Hide 2 snoozed and finished helpers*). Helpers under a bot are listed as before, and a helper you
-pinned stays in Pinned, put away behind its chip as any snoozed pin is. Resting the pointer on the chip
+pinned stays in Pinned, put away behind **Show N snoozed** as any snoozed pin is. Resting the pointer on the chip
 brings up a card with every one of them: what it's called (*Review of #204* for an automatic
 review), where it stands since when (*Working for 3m*, *Done 12m ago*), what it's doing, asking you
 or last said, and who runs it, on which model, in which worktree when it isn't the session's. A

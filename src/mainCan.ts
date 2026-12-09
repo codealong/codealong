@@ -8,8 +8,9 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { HelperCount, ListRow, RunCount, SideCount } from './boardLists';
 import { openBotDelete, openBotDialog } from './botDialog';
 import type { RefKind } from './canvas/model';
-import type { MenuSpec } from './contextMenu';
+import type { MenuAction, MenuSpec } from './contextMenu';
 import { forkOriginKeys } from './handoff';
+import { isFinished } from './lanes';
 import type { View } from './mainViews';
 import * as menus from './menus';
 import type { Pins } from './pins';
@@ -74,6 +75,8 @@ export interface MainHas {
   sidesOf?: (sessionKey: string) => SideCount | undefined;
   helpersShown?: ReadonlySet<string>;
   toggleHelpers?: (shownKey: string) => void;
+  /** Offers `Select N finished` on a finished session's menu in Sessions when two or more are listed. */
+  selectFinished?: (lane: Lane, s: Session) => MenuAction | undefined;
   todoStore: { labels: Label[] };
   /** The worktree whose preview URL is being set, Settings at a section, Clean up worktree… and
    *  Delete worktree…. */
@@ -156,8 +159,17 @@ export function sessionCanOf(has: MainHas, lane: Lane, s: Session, pin: 'session
             !!s.bot?.current,
           )
         : [],
+    selectFinished: view === 'sessions' && pin === 'session' ? has.selectFinished?.(lane, s) : undefined,
     labels: has.todoStore.labels,
   } satisfies menus.CanIn<'main'>;
+}
+
+/** Offers `Select N finished` on a finished session's menu in Sessions once two or more finished
+ *  sessions are listed, picking them all together in the list's order. */
+export function selectFinishedAction(rows: readonly ListRow[], lane: Lane, s: Session, onPick: (keys: string[]) => void): MenuAction | undefined {
+  const finished = rows.filter((r): r is SessionItem => r.kind === 'agent' && !r.session.archived && !r.session.visitor && isFinished(r.session));
+  if (finished.length < 2 || !finished.some((r) => r.lane.id === lane.id && r.session.key === s.key)) return undefined;
+  return { label: `Select ${finished.length} finished`, run: () => onPick(finished.map((r) => r.key)) };
 }
 
 /** What this window can do to a worktree, for its menu and its keys. */
