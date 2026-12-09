@@ -5678,7 +5678,10 @@ end of its conversation (and on the floating bar). While one of its helpers work
 seen, the session's row has a chip with each of its
 helpers' status glyphs, the most urgent first (three, then +N); once they've all finished the chip
 goes, and the session's right-click menu in Sessions has Show all N helpers (Show finished helper
-for one) and Hide finished helpers, while its panel still names them all. Resting the pointer on the chip
+for one) and Hide finished helpers, while its panel still names them all. A helper you snoozed is
+put away as a finished one is until its time, whatever it waits on, unless it's working: it neither
+keeps the chip nor makes it amber, and the menu and the row at the end say *snoozed* (*Show snoozed
+helper*, *Hide 2 snoozed and finished helpers*). Helpers under a bot are listed as before. Resting the pointer on the chip
 brings up a card with every one of them: what it's called (*Review of #204* for an automatic
 review), where it stands since when (*Working for 3m*, *Done 12m ago*), what it's doing, asking you
 or last said, and who runs it, on which model, in which worktree when it isn't the session's. A
@@ -5689,7 +5692,7 @@ until another, or until the row at the end of what's listed under it (*Hide 3 fi
 takes them away again; Codealong remembers that across launches. Its panel lists them all under its title, as *Its helper*. The helper's own panel
 says *Helper of* that session over its title, and an automatic review's says *Review of* its PR.
 A helper whose session isn't listed (filtered out, or a review of a PR that waits on your review,
-which has no session of yours) is listed on its own only while it waits on you, with a *Helper* or
+which has no session of yours) is listed on its own only while it waits on you, not snoozed, with a *Helper* or
 *Review of #N* chip; a search finds every one.
 
 A helper you send a message to from Codealong (on this Mac or your phone), or ask something on the

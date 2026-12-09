@@ -72,6 +72,11 @@
   align-items: center;
   gap: 3px;
 }
+/* A snoozed helper's glyph, quieter: it's put away till its time, as a finished one is. */
+.ca-helperschip-asleep {
+  display: inline-flex;
+  opacity: 0.4;
+}
 /* Asked to list them all under the row: ringed, as a toggle that's on. So is Pinned's chip for
    its snoozed pins while it lists them (PinnedSection.tsx). */
 .ca-chip.ca-helperschip.is-shown,

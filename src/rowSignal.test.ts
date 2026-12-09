@@ -101,6 +101,8 @@ describe('active helper, run and side chip rules', () => {
     expect(hasActiveHelpers({ count: 1, working: 1, waiting: 0, each: [glance('working')] })).toBe(true);
     expect(hasActiveHelpers({ count: 1, working: 0, waiting: 1, each: [glance('needs')] })).toBe(true);
     expect(hasActiveHelpers({ count: 1, working: 0, waiting: 0, each: [glance('unread')] })).toBe(true);
+    // A snoozed one asking you or with a turn to see is put away till its time, as a finished one is.
+    expect(hasActiveHelpers({ count: 2, working: 0, waiting: 0, each: [{ ...glance('needs'), snoozedUntil: fx.NOW + 60_000 }, { ...glance('unread'), snoozedUntil: fx.NOW + 60_000 }] })).toBe(false);
   });
 
   it('hides RunsChip when no headless run is working or waiting', () => {
@@ -186,6 +188,15 @@ describe('relatedMenuItems', () => {
       if (item !== 'separator' && 'run' in item) item.run();
     }
     expect(toggle.mock.calls.map((c) => c[0])).toEqual(['boss', 'runs:boss', 'sides:boss']);
+
+    // A snoozed one is put away as a finished one is, and the menu says which it puts away.
+    const later = fx.NOW + 86_400_000;
+    const snoozed: HelperCount = { count: 1, working: 0, waiting: 0, each: [{ ...glance('needs', 'h1'), snoozedUntil: later }] };
+    expect(relatedMenuItems('boss', { helpers: snoozed }, new Set(), toggle).map((i) => (i !== 'separator' ? i.label : '-'))).toEqual(['Show snoozed helper']);
+    const both: HelperCount = { count: 3, working: 1, waiting: 0, each: [glance('working', 'h1'), { ...glance('needs', 'h2'), snoozedUntil: later }, glance('idle', 'h3')] };
+    expect(relatedMenuItems('boss', { helpers: both }, new Set(['boss']), toggle).map((i) => (i !== 'separator' ? i.label : '-'))).toEqual(['Hide snoozed and finished helpers']);
+    // At work, snoozed or not, it stays.
+    expect(relatedMenuItems('boss', { helpers: { count: 1, working: 1, waiting: 0, each: [{ ...glance('working', 'h1'), snoozedUntil: later }] } }, new Set(), toggle)).toEqual([]);
 
     // When all helpers are already active and not expanded, nothing is hidden so no toggle is needed.
     const activeOnly: HelperCount = { count: 1, working: 1, waiting: 0, each: [glance('working', 'h1')] };

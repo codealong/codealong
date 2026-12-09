@@ -11,7 +11,7 @@ import { DeviceBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
 import { useContext, type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
-import { branchLabel, doneThisWeek, foldWords, helperLine, listedStatus, raisedBy, sideTitle, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
+import { branchLabel, doneThisWeek, foldWords, helperLine, listedStatus, raisedBy, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
 import type { TreeLine } from '../treeLines';
 import { hasActiveHelpers, hasActiveRuns, hasActiveSides, stripWorkingFor } from '../rowSignal';
@@ -619,9 +619,8 @@ export function HelpersChip({ helpers: h, now, shown = false, onToggle, actions 
     <Chip className={cx('ca-helperschip', h.waiting > 0 && 'is-waiting', shown && 'is-shown')} title={actions ? undefined : `${h.count === 1 ? 'Its helper' : `Its ${h.count} helpers`}:\n${lines}${how}`} act={onToggle} inRow>
       <Icon name="subtask" size={12} />
       <span className="ca-helperschip-glyphs">
-        {h.each.slice(0, HELPER_GLYPHS).map((g) => (
-          <SessionGlyph key={g.key} s={g} size={10} />
-        ))}
+        {/* A snoozed one is drawn quieter: it's put away till its time (lanes.ts `helperAtWork`). */}
+        {h.each.slice(0, HELPER_GLYPHS).map((g) => (snoozedApart(g) ? <span key={g.key} className="ca-helperschip-asleep"><SessionGlyph s={g} size={10} /></span> : <SessionGlyph key={g.key} s={g} size={10} />))}
       </span>
       {more > 0 && `+${more}`}
     </Chip>

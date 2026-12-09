@@ -5,7 +5,7 @@
 
 import type { HelperCount, RunCount, SideCount } from './boardLists';
 import type { MenuSpec } from './contextMenu';
-import { AGENT_BAY, runsShownKey, sidesShownKey } from './lanes';
+import { helperAtWork, helpersAwayWord, type HelperGlance, runsShownKey, sidesShownKey, snoozedApart } from './lanes';
 import type { Lane, Session } from './types';
 import { projectSaid } from './ui/ProjectSaid';
 
@@ -61,9 +61,15 @@ export function repoChipParts(repo: string, project: string | null | undefined, 
 }
 
 /** Whether a session's helpers chip should show without the user having expanded finished ones:
- *  only while at least one helper is waiting on you, working or has an unread turn. */
+ *  only while at least one helper is waiting on you, working or has an unread turn, and isn't
+ *  snoozed (lanes.ts `helperAtWork`). */
 export function hasActiveHelpers(h: HelperCount | undefined): boolean {
-  return !!h && (h.waiting > 0 || h.working > 0 || h.each.some((g) => AGENT_BAY[g.status] != null));
+  return !!h && (h.waiting > 0 || h.working > 0 || h.each.some(helperAtWork));
+}
+
+/** What the helpers a session's row lists only on asking are, in a menu's words. */
+function awayWord(away: readonly HelperGlance[]): string {
+  return helpersAwayWord(away.length, away.filter(snoozedApart).length);
 }
 
 /** Whether a session's headless runs chip should show without the user having expanded them: only
@@ -132,9 +138,9 @@ export function relatedMenuItems(
   const { helpers, runs, sides } = counts;
   if (helpers && helpers.count > 0) {
     const isShown = shown.has(sessionKey);
-    const hidden = helpers.each.filter((g) => AGENT_BAY[g.status] == null).length;
-    if (isShown || hidden > 0) {
-      const label = isShown ? 'Hide finished helpers' : helpers.count === 1 ? 'Show finished helper' : `Show all ${helpers.count} helpers`;
+    const away = helpers.each.filter((g) => !helperAtWork(g));
+    if (isShown || away.length > 0) {
+      const label = isShown ? `Hide ${awayWord(away)} helpers` : helpers.count === 1 ? `Show ${awayWord(away)} helper` : `Show all ${helpers.count} helpers`;
       items.push({ label, run: () => onToggle(sessionKey) });
     }
   }
