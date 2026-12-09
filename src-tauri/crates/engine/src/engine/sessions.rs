@@ -424,15 +424,16 @@ impl Engine {
 
     /// Sessions a lost connection stopped, each saying whether Codealong tells it to carry on
     /// once its API can be reached (reconnect.rs): when config.toml says to, it's still open
-    /// where it stopped (`reconnect::open_where_it_stopped`), and its harness says where its API
-    /// is. One Codealong runs isn't running once its adapter retires idle, which the turn's
-    /// ending lets it do (acp/handover.rs `retire_if_stale`).
-    fn with_connections(&self, mut sessions: Vec<Session>) -> Vec<Session> {
+    /// where it stopped (`reconnect::open_where_it_stopped`), the loss is recent enough to
+    /// (`reconnect::MAX_AGE_MS`), and its harness says where its API is. One Codealong runs isn't
+    /// running once its adapter retires idle, which the turn's ending lets it do
+    /// (acp/handover.rs `retire_if_stale`).
+    fn with_connections(&self, mut sessions: Vec<Session>, now: i64) -> Vec<Session> {
         let on = self.cfg.sessions.continue_after_network_error;
         for s in &mut sessions {
             let open = crate::reconnect::open_where_it_stopped(s) && !self.cfg.sessions.blocks(s);
             if let Some(lost) = s.connection_lost.as_mut() {
-                lost.continues = on && open && harness::adapter(s.harness).api_address().is_some();
+                lost.continues = on && open && now - lost.at <= crate::reconnect::MAX_AGE_MS && harness::adapter(s.harness).api_address().is_some();
             }
         }
         sessions
@@ -588,7 +589,7 @@ impl Engine {
         let sessions = self.with_suggestions(sessions);
         let sessions = self.with_snoozes(sessions, sides, listenings, now);
         let sessions = self.with_limits(sessions, usage, now);
-        let sessions = self.with_connections(sessions);
+        let sessions = self.with_connections(sessions, now);
         let sessions = self.with_sign_ins(sessions, now);
         let sessions = self.with_waiting_helpers(sessions, now);
         let sessions = self.settled(sessions);
@@ -736,12 +737,17 @@ mod tests {
     fn a_lost_connection_is_carried_on_only_where_codealong_will() {
         use super::*;
         use crate::model::{ConnectionLost, Harness, Status};
+        const NOW: i64 = 1_800_000_000_000;
         let (tx, _rx) = channel();
         let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
-        let lost = crate::model::Session { status: Status::Unread, connection_lost: Some(ConnectionLost { at: 1_000, continues: false }), ..crate::fixtures::session("a") };
-        let continues = |e: &Engine, s: crate::model::Session| e.with_connections(vec![s]).remove(0).connection_lost.map(|l| l.continues);
+        let lost = crate::model::Session { status: Status::Unread, connection_lost: Some(ConnectionLost { at: NOW - 60_000, continues: false }), ..crate::fixtures::session("a") };
+        let continues = |e: &Engine, s: crate::model::Session| e.with_connections(vec![s], NOW).remove(0).connection_lost.map(|l| l.continues);
         assert_eq!(continues(&e, lost.clone()), Some(true));
-        assert_eq!(continues(&e, crate::model::Session { hosted: true, live: false, ..lost.clone() }), Some(true), "Codealong runs it, its adapter retired");
+        let retired = crate::model::Session { hosted: true, live: false, ..lost.clone() };
+        assert_eq!(continues(&e, retired.clone()), Some(true), "Codealong runs it, its adapter retired");
+        let at = |at: i64| crate::model::Session { connection_lost: Some(ConnectionLost { at, continues: false }), ..retired.clone() };
+        assert_eq!(continues(&e, at(NOW - crate::reconnect::MAX_AGE_MS)), Some(true), "at the 24h edge");
+        assert_eq!(continues(&e, at(NOW - crate::reconnect::MAX_AGE_MS - 1)), Some(false), "too long ago: an automatic review waiting on it would never time out");
         assert_eq!(continues(&e, crate::model::Session { live: false, ..lost.clone() }), Some(false), "its terminal closed");
         assert_eq!(continues(&e, crate::model::Session { hosted: true, live: false, archived: true, ..lost.clone() }), Some(false), "archived");
         assert_eq!(continues(&e, crate::model::Session { moved_to: Some("claude:claude2:copy".into()), ..lost.clone() }), Some(false), "moved");
