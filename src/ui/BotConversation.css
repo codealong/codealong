@@ -3,10 +3,11 @@
    line, where another session took over, its work going on, and the bar over its record. */
 
 /* Its status line, beside its name in the header: takes what's left between the name and the
-   tools, and gives way first when the row is tight. Aligned with the title's baseline. */
+   tools, keeps a readable stub when the title is long so its text and tooltip stay reachable,
+   and aligns with the title's baseline. */
 .ca-botconv-status {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 2 80px;
+  min-width: 56px;
   margin: 3px 0 0;
   color: var(--ink-2);
   font: var(--type-meta);

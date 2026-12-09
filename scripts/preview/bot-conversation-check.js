@@ -11,8 +11,6 @@
 (function () {
   window.__BOTS__ = { started: true };
   localStorage.setItem('codealong.project', 'All projects');
-  localStorage.setItem('codealong.sidebarCollapsed', '1');
-  localStorage.setItem('codealong.sessionPanelWidth', '760');
   var press = function (el) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); };
   var rowOf = function (end) { return q('.ca-orchestrators [id$="::' + end + '"]'); };
   say('bot conversation check: waiting for Sessions');
@@ -31,15 +29,29 @@
       var titleRect = titleEl && titleEl.getBoundingClientRect();
       var statusRect = statusEl && statusEl.getBoundingClientRect();
       check(
-        'its status is beside its name on the same row',
+        'its status is beside its name on the same row at the default panel width',
         !!statusEl &&
           /2 at work · 1 asks you/.test(statusEl.textContent || '') &&
           titleEl.nextElementSibling === statusEl &&
-          statusRect.width > 40 &&
+          statusRect.width >= 56 &&
           statusRect.left >= titleRect.right &&
           Math.abs(statusRect.top - titleRect.top) < 8,
         JSON.stringify({ text: statusEl && statusEl.textContent, titleRect, statusRect }),
       );
+      var origTitle = titleEl && titleEl.textContent;
+      if (titleEl && statusEl) {
+        titleEl.textContent = 'Very long bot title that would otherwise consume the entire header row';
+        var longTitleRect = titleEl.getBoundingClientRect();
+        var longStatusRect = statusEl.getBoundingClientRect();
+        check(
+          'its status stays visible beside a long bot title',
+          longStatusRect.width >= 56 &&
+            longStatusRect.left >= longTitleRect.right &&
+            Math.abs(longStatusRect.top - longTitleRect.top) < 8,
+          JSON.stringify({ longTitleRect, longStatusRect }),
+        );
+        titleEl.textContent = origTitle;
+      }
       check('where another session took over is a line across', /Session 14 took over/.test((q('.ca-botconv-took', log) || {}).textContent || ''));
       var saids = all('.ca-botconv-said', log).map(function (s) { return s.textContent; });
       check('what it said to you shows whole', saids.some(function (t) { return /This week’s sweep/.test(t); }) && saids.some(function (t) { return /One: the session-signing key rotation/.test(t); }), saids.join(' | ').slice(0, 300));
