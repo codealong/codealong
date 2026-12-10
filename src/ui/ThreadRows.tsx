@@ -312,15 +312,7 @@ function SaidView({ item, result, asked, now, label, who, head, foot, toYou, onP
           it, Writing) comes only after it's been read. */}
       {head !== undefined && <span className="ca-sr">{who}</span>}
       {ran ? (
-        <div className="ca-thread-ran">
-          {/* As typed in the session's box, led by its `!`. */}
-          <CodeBlock text={`! ${item.input ?? ''}`} className="ca-thread-in" run={item.shell ? { folder: item.cwd ?? undefined, session: true } : undefined} />
-          {result?.output && (
-            <CodeBlock text={result.output} className="ca-thread-out">
-              {linked(result.output)}
-            </CodeBlock>
-          )}
-        </div>
+        <RanCommand item={item} result={result} />
       ) : answers ? (
         <YourAnswers answers={answers} />
       ) : item.kind === 'you' ? (
@@ -401,6 +393,25 @@ function WritingView({ reply, active, recorded, now, label, who, head, onMenu, o
   return null;
 }
 export const Writing = memoRow(WritingView);
+
+/** A command you ran in the session's shell with `!` or in Codealong's terminal: the command as
+ *  typed (led by `!`), its output underneath with links clickable and failure styling when non-zero,
+ *  and a quiet status note when it failed, printed nothing, or was truncated. */
+function RanCommand({ item, result }: { item: TranscriptItem; result?: TranscriptItem }) {
+  const failed = !!result?.failed;
+  return (
+    <div className="ca-thread-ran">
+      {/* As typed in the session's box, led by its `!`. */}
+      <CodeBlock text={`! ${item.input ?? ''}`} className="ca-thread-in" run={item.shell ? { folder: item.cwd ?? undefined, session: true } : undefined} />
+      {result?.output && (
+        <CodeBlock text={result.output} className={cx('ca-thread-out', failed && 'is-failed')}>
+          {linked(result.output)}
+        </CodeBlock>
+      )}
+      {result?.text && <div className={cx('ca-meta ca-thread-ranmeta', failed && 'is-failed')}>{result.text}</div>}
+    </div>
+  );
+}
 
 /** What you wrote, as you wrote it but for its Markdown, which is drawn (a prompt an agent or a
  *  schedule wrote is mostly headings and lists), with the images you sent shown in place and files

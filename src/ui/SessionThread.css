@@ -430,8 +430,13 @@
 .ca-thread-tooldetail .ca-thread-in {
   color: var(--ink);
 }
-.ca-thread-tooldetail .ca-thread-out.is-failed {
+.ca-thread-tooldetail .ca-thread-out.is-failed,
+.ca-thread-ran .ca-thread-out.is-failed,
+.ca-thread-ranmeta.is-failed {
   color: var(--alert);
+}
+.ca-thread-ranmeta {
+  padding: 0 2px;
 }
 /* Why the file a call worked on didn't open (it's often gone from a scratch folder), under the
    call's line and in line with its label. */

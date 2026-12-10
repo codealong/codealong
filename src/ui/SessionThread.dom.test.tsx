@@ -546,3 +546,52 @@ describe('a bot’s session’s record', () => {
     act(() => root.unmount());
   });
 });
+
+describe('commands run in your terminal', () => {
+  it('renders command, output, failure styling, and status note in .ca-thread-ran', async () => {
+    engine.answer('session_page', () => ({
+      items: [
+        item(0, 'you', '! kubectl get pods', { id: 'ran:1:0:0', input: 'kubectl get pods', shell: true, cwd: '/Users/me/projects/app' }),
+        item(0, 'result', '', { id: 'ran:1:0:0', n: 1, output: 'web-1 Running' }),
+        item(10, 'you', '! npm test', { id: 'ran:2:10:0', input: 'npm test', shell: true, failed: true }),
+        item(10, 'result', 'Exited with status 1 · Last 60 lines', { id: 'ran:2:10:0', n: 1, output: 'FAIL auth.test.ts', failed: true }),
+        item(20, 'you', '! true', { id: 'ran:3:20:0', input: 'true', shell: true }),
+        item(20, 'result', 'Printed nothing', { id: 'ran:3:20:0', n: 1 }),
+      ],
+      before: null,
+      after: 30,
+    }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 30 }));
+    engine.answer('session_stream', () => null);
+    const s = session({ key: 'claude:claude:ran-test', status: 'idle' });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(SessionThread, { session: s, now: 1_700_000_500_000, onOpen: () => {}, fallback: null })));
+    for (let i = 0; i < 4; i++) await settle();
+
+    const blocks = [...host.querySelectorAll('.ca-thread-ran')];
+    expect(blocks.length).toBe(3);
+
+    // 1. Clean successful run: command + output, no status note, not failed.
+    expect(blocks[0].querySelector('.ca-thread-in')?.textContent).toBe('! kubectl get pods');
+    expect(blocks[0].querySelector('.ca-thread-out')?.textContent).toBe('web-1 Running');
+    expect(blocks[0].querySelector('.ca-thread-out')?.classList.contains('is-failed')).toBe(false);
+    expect(blocks[0].querySelector('.ca-thread-ranmeta')).toBeNull();
+
+    // 2. Failed truncated run: output + status note both marked is-failed.
+    expect(blocks[1].querySelector('.ca-thread-in')?.textContent).toBe('! npm test');
+    expect(blocks[1].querySelector('.ca-thread-out')?.classList.contains('is-failed')).toBe(true);
+    const failedMeta = blocks[1].querySelector('.ca-thread-ranmeta');
+    expect(failedMeta?.textContent).toBe('Exited with status 1 · Last 60 lines');
+    expect(failedMeta?.classList.contains('is-failed')).toBe(true);
+
+    // 3. Empty output run: no output block, quiet non-failed status note.
+    expect(blocks[2].querySelector('.ca-thread-in')?.textContent).toBe('! true');
+    expect(blocks[2].querySelector('.ca-thread-out')).toBeNull();
+    const emptyMeta = blocks[2].querySelector('.ca-thread-ranmeta');
+    expect(emptyMeta?.textContent).toBe('Printed nothing');
+    expect(emptyMeta?.classList.contains('is-failed')).toBe(false);
+
+    act(() => root.unmount());
+  });
+});
