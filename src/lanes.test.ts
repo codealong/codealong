@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
-import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, botHelperListed, branchLabel, bySession, byStatusTime, isFinished, waitsFinished, raisedBy, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helpersAwayWord, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, listedStatus, liveOrLatest, narrowed, relaned, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitingHelpersWords, waitingOnHelpers, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
+import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, botHelperListed, branchLabel, bySession, byStatusTime, isFinished, waitsFinished, raisedBy, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helpersAwayWord, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, listedStatus, liveOrLatest, narrowed, relaned, rowPrsOf, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitingHelpersWords, waitingOnHelpers, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
 import * as fx from './testing/fixtures';
 import type { Lane, Pr, PrItem, Session, SideGlance } from './types';
 
@@ -551,6 +551,31 @@ describe('sessionPrs', () => {
     expect(sessionPrs([], onBranch('main', pr('open')), s)).toEqual([]);
     expect(sessionPrs([], onBranch('fix', null), s)).toEqual([]);
     expect(sessionPrs([], onBranch('fix', pr('open')), { ...s, branch: null }).map((p) => p.number)).toEqual([7]);
+  });
+
+  it('includes open viaHelper PRs, omits ended viaHelper PRs, and puts open PRs before ended ones', () => {
+    const directMerged = fx.prItem({ number: 10, url: 'u/10', state: 'merged', sessions: [{ key: 'k', lane: '/r' }] });
+    const helperOpen = fx.prItem({ number: 11, url: 'u/11', state: 'open', sessions: [{ key: 'h', lane: '/w' }, { key: 'k', lane: '/r', viaHelper: true }] });
+    const helperMerged = fx.prItem({ number: 12, url: 'u/12', state: 'merged', sessions: [{ key: 'h', lane: '/w' }, { key: 'k', lane: '/r', viaHelper: true }] });
+    const helperClosed = fx.prItem({ number: 13, url: 'u/13', state: 'closed', sessions: [{ key: 'h', lane: '/w' }, { key: 'k', lane: '/r', viaHelper: true }] });
+    expect(sessionPrs([directMerged, helperMerged, helperClosed, helperOpen], onBranch('main', null), s).map((p) => p.number)).toEqual([11, 10]);
+  });
+});
+
+describe('rowPrsOf', () => {
+  const mkPr = (number: number, state: Pr['state'] = 'open'): Pr => ({ ...pr(state), number, url: `u/${number}` });
+
+  it('shows open board/helper PRs on rows without a worktree PR and deduplicates with lane.pr', () => {
+    const open1 = mkPr(11, 'open');
+    const open2 = mkPr(12, 'approved');
+    const mergedLane = mkPr(7, 'merged');
+    expect(rowPrsOf(lane([], null), [open1, open2]).map((p) => p.number)).toEqual([11, 12]);
+    // Same URL as lane.pr is deduplicated; merged lane.pr still shows on its own worktree.
+    expect(rowPrsOf(lane([], open1), [open1, open2]).map((p) => p.number)).toEqual([11, 12]);
+    expect(rowPrsOf(lane([], mergedLane), undefined).map((p) => p.number)).toEqual([7]);
+    // Under a worktree heading, lane.pr stays on the heading while helper PRs from other worktrees still show.
+    expect(rowPrsOf(lane([], open1), [open1, open2], true).map((p) => p.number)).toEqual([12]);
+    expect(rowPrsOf(lane([], open1), undefined, true)).toEqual([]);
   });
 });
 

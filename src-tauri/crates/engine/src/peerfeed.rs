@@ -394,8 +394,10 @@ pub fn pr_cards(board: &Board) -> Vec<PrCard> {
             updated_at: p.updated_at,
             merged_at: p.merged_at,
             closed_at: p.closed_at,
-            sessions: p.sessions.iter().map(|s| s.key.clone()).collect(),
-            session_lanes: p.sessions.iter().map(|s| s.lane.clone()).collect(),
+            // Non-primary `via_helper` parents stay local so older Macs' `working_elsewhere`
+            // doesn't treat a busy parent/bot as actively working on its helper's PR.
+            sessions: p.sessions.iter().filter(|s| !s.via_helper || p.primary.as_deref() == Some(s.key.as_str())).map(|s| s.key.clone()).collect(),
+            session_lanes: p.sessions.iter().filter(|s| !s.via_helper || p.primary.as_deref() == Some(s.key.as_str())).map(|s| s.lane.clone()).collect(),
             primary: p.primary.clone(),
             primary_by: p.primary_by,
             labels: p.labels.clone(),
@@ -1081,7 +1083,7 @@ pub fn pr_sessions_for_windows(short: &str, replica: &Replica) -> Vec<(String, P
     };
     // The engine says the two together (board.rs `pr_primary`); a Mac from before says neither.
     let primary = |p: &PrCard, k: &str| p.primary_by.filter(|_| p.primary.as_deref() == Some(k));
-    let listed = move |p: &PrCard, i: usize, k: &String| lane_of(p, i, k).map(|lane| (p.key.to_lowercase(), PrSession { key: remote_key(short, k), lane: remote_key(short, &lane.id), pushes: 0, primary: primary(p, k) }));
+    let listed = move |p: &PrCard, i: usize, k: &String| lane_of(p, i, k).map(|lane| (p.key.to_lowercase(), PrSession { key: remote_key(short, k), lane: remote_key(short, &lane.id), pushes: 0, primary: primary(p, k), via_helper: false }));
     replica.prs.iter().flat_map(|p| p.sessions.iter().enumerate().filter_map(move |(i, k)| listed(p, i, k))).collect()
 }
 
@@ -1670,12 +1672,15 @@ mod tests {
         p.primary = Some("claude:claude:s1".into());
         p.primary_by = Some(crate::model::PrimaryBy::Opened);
         for k in ["claude:claude:v", "claude:claude:gone"] {
-            p.sessions.push(PrSession { key: k.into(), lane: "/a".into(), pushes: 0, primary: None });
+            p.sessions.push(PrSession { key: k.into(), lane: "/a".into(), pushes: 0, primary: None, via_helper: false });
         }
+        // A non-primary via_helper parent is omitted from peer PrCard.sessions so older Macs don't
+        // count it as actively working on the PR.
+        p.sessions.push(PrSession { key: "claude:claude:parent".into(), lane: "/b".into(), pushes: 0, primary: None, via_helper: true });
         let b = Board { generated_at: 10, prs: vec![p], ..board(lanes.clone()) };
         let mut replica = Replica::default();
         replica.apply(FeedMsg { rev: 1, full: true, lanes, prs: Some(pr_cards(&b)), ..Default::default() });
-        let at = |key: &str, lane: &str| ("o/r#1".to_string(), PrSession { key: format!("@a1b2c3d4e5:{key}"), lane: format!("@a1b2c3d4e5:{lane}"), pushes: 0, primary: None });
+        let at = |key: &str, lane: &str| ("o/r#1".to_string(), PrSession { key: format!("@a1b2c3d4e5:{key}"), lane: format!("@a1b2c3d4e5:{lane}"), pushes: 0, primary: None, via_helper: false });
         let primary = |key: &str, lane: &str| {
             let (pr, s) = at(key, lane);
             (pr, PrSession { primary: Some(crate::model::PrimaryBy::Opened), ..s })
@@ -1698,8 +1703,8 @@ mod tests {
         let mut p = pr(7, crate::model::PrState::Open, false, None);
         p.key = "org/repo#7".into();
         p.sessions = vec![
-            PrSession { key: "claude:claude:live1".into(), lane: "/a".into(), pushes: 0, primary: None },
-            PrSession { key: "claude:claude:arch1".into(), lane: "/a".into(), pushes: 0, primary: None },
+            PrSession { key: "claude:claude:live1".into(), lane: "/a".into(), pushes: 0, primary: None, via_helper: false },
+            PrSession { key: "claude:claude:arch1".into(), lane: "/a".into(), pushes: 0, primary: None, via_helper: false },
         ];
         let mut b = Board { generated_at: 10, prs: vec![p], ..board(vec![lane("/a", vec![live, arch])]) };
         let idx = crate::archived::ArchivedIndex::extract(&mut b);
@@ -1748,7 +1753,7 @@ mod tests {
         // PR session from a visited worktree keeps its visited lane on an `archived_on_demand` replica.
         let mut visited_pr = pr(8, crate::model::PrState::Open, false, None);
         visited_pr.key = "org/repo#8".into();
-        visited_pr.sessions = vec![PrSession { key: "claude:claude:arch1".into(), lane: "/visited".into(), pushes: 0, primary: None }];
+        visited_pr.sessions = vec![PrSession { key: "claude:claude:arch1".into(), lane: "/visited".into(), pushes: 0, primary: None, via_helper: false }];
         let mut visited_board = Board { generated_at: 10, prs: vec![visited_pr], ..board(vec![lane("/home", vec![arch_for_visited()]), lane("/visited", vec![])]) };
         let visited_idx = crate::archived::ArchivedIndex::extract(&mut visited_board);
         let visited_snap = snapshot_with_archived_mode(&visited_board, &visited_idx, info("Mini"), false);

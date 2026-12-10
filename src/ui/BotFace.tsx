@@ -17,7 +17,7 @@ import { scopeWords } from '../orchestrators';
 import { OUTCOME_ICON, OUTCOME_WORD, whenIcon } from '../schedules';
 import { AUTO, isAuto } from '../start';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
-import type { Bot, BotItem, DashKept, Emblem, Lane, ScheduleItem, Session, SessionBot, Usage } from '../types';
+import type { Bot, BotItem, DashKept, Emblem, Lane, Pr, ScheduleItem, Session, SessionBot, Usage } from '../types';
 import { AgentMenu } from './AgentMenu';
 import { BoxMenu } from './ModelMenu';
 import { BoxText, Button, Chip, headerMenu, Icon, SessionEmblem, SessionGlyph, cx } from './primitives';
@@ -27,6 +27,7 @@ import { placeIcon } from './StartControls';
 import { SessionLink } from './SessionLink';
 import { BotAskOver } from './BotAsk';
 import { BotConversation, BotStatus } from './BotConversation';
+import { PrChipCard } from './PrLink';
 
 /** The first lines of a bot's notes, read again when it writes them. */
 function useNotes(path: string, at: number | undefined): string | null {
@@ -358,13 +359,22 @@ export interface BotPanelProps {
   report: Report;
   queue?: Queue;
   hotkeys?: Hotkeys;
+  /** Open PRs from its helpers while the bot has no live session. */
+  prs?: Pr[];
+  onShowPr?: (pr: Pr) => void;
+  onOpenPr?: (pr: Pr) => void;
+  onPrMenu?: (pr: Pr) => void;
 }
+
+/** How many helper PR chips a stand-in bot's header shows before "+N", matching SessionHeader. */
+const BOT_PR_CHIPS = 3;
 
 /** A bot's panel while it has no session, as its session's would be: the strip with what's done
  *  to it, a header with its face, its name, where it works and its `bot:` chip, which opens its
  *  settings (where its standing prompt and its work are), an empty conversation that says what
  *  wakes it next, and the box, which starts its session with what's written. */
-export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys }: BotPanelProps) {
+export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu, report, queue, hotkeys, prs = [], onShowPr, onOpenPr, onPrMenu }: BotPanelProps) {
+  const [allPrs, setAllPrs] = useState(false);
   const acts = botActions(bot, report, onEdit);
   const said = noSessionWords(bot, now);
   return (
@@ -401,6 +411,14 @@ export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu
         </div>
         <div className="ca-sessinsp-links">
           <BotChip bot={session.bot ?? { id: bot.id, slug: bot.slug, name: bot.name, n: bot.n, current: false, paused: bot.paused }} showIcon={!(bot.face?.picture || bot.face?.emoji)} none now={now} onOpen={onEdit} />
+          {(allPrs ? prs : prs.slice(0, BOT_PR_CHIPS)).map((pr) => (
+            <PrChipCard key={pr.url} pr={pr} onShow={onShowPr && (() => onShowPr(pr))} onOpen={onOpenPr && (() => onOpenPr(pr))} onMenu={onPrMenu && (() => onPrMenu(pr))} />
+          ))}
+          {!allPrs && prs.length > BOT_PR_CHIPS && (
+            <button type="button" className="ca-linkbtn ca-sessinsp-more" title={prs.slice(BOT_PR_CHIPS).map((p) => `#${p.number} ${p.title}`).join('\n')} onClick={() => setAllPrs(true)}>
+              +{prs.length - BOT_PR_CHIPS}
+            </button>
+          )}
         </div>
       </header>
       {/* Its conversation lasts across its sessions, and shows while it has none. */}

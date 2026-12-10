@@ -244,6 +244,12 @@ body.is-resizing .ca-lane.is-slim {
 .ca-lane.is-slim .ca-lane-tags:empty + * {
   margin-left: auto;
 }
+.ca-row-prs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--chip-gap);
+  flex: none;
+}
 
 /* A line of what was said, for a session a search found by its conversation (`SaidText`): the
    words it found underlined, in the quick panel's rows and the main window's alike. */

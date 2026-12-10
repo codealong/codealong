@@ -569,6 +569,39 @@ describe('Another device on a row', () => {
       view.unmount();
     }
   });
+
+  it('shows helper open PR chips (with +N overflow) on main bot/session rows without showing them on nested helper rows', () => {
+    const mainLane = fx.lane({ id: '/r/main', callsign: 'main', branch: 'main', pr: null });
+    const bot = fx.session({ key: 'claude:a:bot', title: 'Spotbot' });
+    const helper = fx.session({ key: 'claude:a:h1', title: 'Fix triage' });
+    const pr1 = fx.pr({ number: 544, title: 'Fix timeout', url: 'https://github.com/o/r/pull/544', state: 'open' });
+    const pr2 = fx.pr({ number: 547, title: 'Cap activity', url: 'https://github.com/o/r/pull/547', state: 'approved' });
+    const shown: number[] = [];
+    const view = mount(
+      <>
+        <div id="one">
+          <AgentRow lane={mainLane} session={bot} domId="row-p1" now={fx.NOW} slim selected={false} onSelect={() => {}} onOpen={() => {}} prs={[pr1]} onPrShow={(p) => shown.push(p.number)} />
+        </div>
+        <div id="many">
+          <AgentRow lane={mainLane} session={bot} domId="row-p2" now={fx.NOW} slim selected={false} onSelect={() => {}} onOpen={() => {}} prs={[pr1, pr2]} onPrShow={(p) => shown.push(p.number)} />
+        </div>
+        <div id="nested">
+          <AgentRow lane={fx.lane({ id: '/r/h', pr: pr1 })} session={helper} domId="row-p3" now={fx.NOW} slim nested selected={false} onSelect={() => {}} onOpen={() => {}} prs={[pr1]} />
+        </div>
+      </>,
+    );
+    try {
+      expect(view.el.querySelector('#one .ca-pr')?.textContent).toContain('#544');
+      expect(view.el.querySelector('#one .ca-chip--more')).toBeNull();
+      expect(view.el.querySelector('#many .ca-row-prs .ca-pr')?.textContent).toContain('#544');
+      const more = view.el.querySelector<HTMLElement>('#many .ca-row-prs .ca-chip--more');
+      expect(more?.textContent).toBe('+1');
+      expect(more?.title).toBe('#547 Cap activity');
+      expect(view.el.querySelector('#nested .ca-pr')).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
 });
 
 describe('SchedulesView orchestrator display and search parity', () => {

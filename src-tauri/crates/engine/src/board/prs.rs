@@ -234,14 +234,17 @@ pub fn working_elsewhere(lanes: &[Lane], pr_sessions: &BTreeMap<String, Vec<PrSe
     let online = |l: &&Lane| l.device.as_ref().is_some_and(|d| d.online);
     let mut out: BTreeSet<String> = BTreeSet::new();
     for (pr, sessions) in pr_sessions {
-        let working = sessions.iter().any(|x| {
-            lanes
-                .iter()
-                .filter(online)
-                .find(|l| l.id == x.lane)
-                .and_then(|l| l.sessions.iter().find(|s| s.key == x.key))
-                .is_some_and(pr_session_at_work)
-        });
+        let working = sessions
+            .iter()
+            .filter(|x| !x.via_helper || x.primary == Some(PrimaryBy::Helper))
+            .any(|x| {
+                lanes
+                    .iter()
+                    .filter(online)
+                    .find(|l| l.id == x.lane)
+                    .and_then(|l| l.sessions.iter().find(|s| s.key == x.key))
+                    .is_some_and(pr_session_at_work)
+            });
         if working {
             out.insert(crate::prlinks::pr_key(pr));
         }
@@ -280,7 +283,8 @@ pub fn merge_waits(prs: &mut [PrItem], lanes: &[Lane], working_elsewhere: &BTree
         let strip = p.primary.as_deref().filter(|k| !p.taken_over && merge_ready(p) && session(k).is_some() && !on_strip.contains(*k)).map(String::from);
         let merged_from = strip.as_deref().and_then(session).is_some_and(waits);
         on_strip.extend(strip);
-        let worked = || working_elsewhere.contains(&crate::prlinks::pr_key(&p.key)) || p.sessions.iter().filter_map(listed).any(pr_session_at_work);
+        let works_on = |x: &PrSession| !x.via_helper || (p.taken_over && p.primary.as_deref() == Some(x.key.as_str()));
+        let worked = || working_elsewhere.contains(&crate::prlinks::pr_key(&p.key)) || p.sessions.iter().filter(|x| works_on(x)).filter_map(listed).any(pr_session_at_work);
         p.waits_to_merge = p.waits_to_merge && merge_ready(p) && !merged_from && !worked();
     }
 }
@@ -429,7 +433,7 @@ pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: 
         let pushers = here.iter().flat_map(|&l| l.sessions.iter().filter(move |s| s.visitor.is_none() && during(s) && pushes(l, &s.key) > 0).map(move |s| (l, s)));
         for (l, s) in own.chain(guests).chain(pushers) {
             if !sessions.iter().any(|x| x.key == s.key) {
-                sessions.push(PrSession { key: s.key.clone(), lane: l.id.clone(), pushes: pushes(l, &s.key), primary: None });
+                sessions.push(PrSession { key: s.key.clone(), lane: l.id.clone(), pushes: pushes(l, &s.key), primary: None, via_helper: false });
             }
         }
     }
@@ -447,7 +451,7 @@ pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: 
         }
         // The lane it's in, else one it visited.
         if let Some((l, s)) = home(lanes, k) {
-            sessions.push(PrSession { key: s.key.clone(), lane: l.id.clone(), pushes: pushes(l, &s.key), primary: None });
+            sessions.push(PrSession { key: s.key.clone(), lane: l.id.clone(), pushes: pushes(l, &s.key), primary: None, via_helper: false });
         }
     }
     sessions.retain(|x| !links.unlinked.contains(&(key.clone(), x.key.clone())));
@@ -456,7 +460,29 @@ pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: 
     // shows with it and its menu can pick it.
     if let (Some(k), Some(PrimaryBy::Helper)) = (&primary, primary_by) {
         if let Some((l, _)) = home(lanes, k).filter(|_| !sessions.iter().any(|x| &x.key == k)) {
-            sessions.push(PrSession { key: k.clone(), lane: l.id.clone(), pushes: 0, primary: None });
+            sessions.push(PrSession { key: k.clone(), lane: l.id.clone(), pushes: 0, primary: None, via_helper: true });
+        }
+    }
+    // While the PR is open, any helper's main conversation (bot or session, walking nested
+    // helpers) is also associated with it (`via_helper: true`) so the PR shows on the main
+    // conversation and the main conversation shows on the PR, without taking primary or affecting
+    // working/merge/finished rules.
+    if p.state.is_open() {
+        let mut parents: Vec<String> = Vec::new();
+        for x in &sessions {
+            if let Some(parent) = helper_parent(lanes, &x.key) {
+                if !links.unlinked.contains(&(key.clone(), parent.clone()))
+                    && !sessions.iter().any(|s| s.key == parent)
+                    && !parents.contains(&parent)
+                {
+                    parents.push(parent);
+                }
+            }
+        }
+        for parent in parents {
+            if let Some((l, _)) = home(lanes, &parent) {
+                sessions.push(PrSession { key: parent, lane: l.id.clone(), pushes: 0, primary: None, via_helper: true });
+            }
         }
     }
     // Its primary did none of its work: it took the PR over from a helper it started, or was
@@ -682,13 +708,26 @@ pub fn done_primaries(prs: &mut [PrItem], lanes: &[Lane], links: &PrLinks, since
     }
 }
 
-/// The session that started the helper `key` (`Helper::parent`), where the board lists it and you
-/// haven't archived it; none for a session that isn't a helper, or is an automatic review, which
-/// reads a PR rather than making it.
+/// The main conversation (bot or session) that owns the helper `key` (`Helper::parent`), walking
+/// up nested non-review helpers to the topmost unarchived parent on the board; none for a session
+/// that isn't a helper, or is an automatic review, which reads a PR rather than making it.
 fn helper_parent(lanes: &[Lane], key: &str) -> Option<String> {
-    let (_, s) = home(lanes, key)?;
-    let parent = s.helper.as_ref().filter(|h| h.pr.is_none())?.parent.as_deref()?;
-    home(lanes, parent).filter(|(_, p)| !p.archived).map(|(_, p)| p.key.clone())
+    let mut cur = key;
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut best: Option<String> = None;
+    while seen.insert(cur) {
+        let (_, s) = home(lanes, cur)?;
+        let Some(parent) = s.helper.as_ref().filter(|h| h.pr.is_none()).and_then(|h| h.parent.as_deref()) else { break };
+        if let Some((_, p)) = home(lanes, parent) {
+            if !p.archived {
+                best = Some(p.key.clone());
+            }
+            cur = p.key.as_str();
+        } else {
+            break;
+        }
+    }
+    best
 }
 
 #[cfg(test)]
@@ -950,7 +989,7 @@ mod tests {
         assert_eq!(p.key, "sprucehq/spark#1037");
         assert!(p.mine);
         assert_eq!(p.lanes, vec!["/r/spark-portal".to_string()]);
-        assert_eq!(p.sessions, vec![PrSession { key: on_branch.key, lane: "/r/spark-portal".into(), pushes: 0, primary: None }]);
+        assert_eq!(p.sessions, vec![PrSession { key: on_branch.key, lane: "/r/spark-portal".into(), pushes: 0, primary: None, via_helper: false }]);
         assert_eq!(board.github_login.as_deref(), Some("gwen"));
     }
 
@@ -1141,7 +1180,7 @@ mod tests {
         // An automatic review of the PR, in its worktree on its branch, started first of all.
         let review = Session { helper: Some(Helper { pr: Some("o/r#1".into()), ..Default::default() }), ..s("review", 5) };
         let lanes = vec![crate::fixtures::lane("/w", vec![s("a", 30), s("b", 10), s("c", 20), s("copy", 40), review])];
-        let listed = |keys: &[&str]| keys.iter().map(|k| PrSession { key: (*k).into(), lane: "/w".into(), pushes: 0, primary: None }).collect::<Vec<_>>();
+        let listed = |keys: &[&str]| keys.iter().map(|k| PrSession { key: (*k).into(), lane: "/w".into(), pushes: 0, primary: None, via_helper: false }).collect::<Vec<_>>();
         let primary = |keys: &[&str], links: &PrLinks| pr_primary(&lanes, &listed(keys), "o/r#1", links).map(|(k, _)| k);
         let mut links = PrLinks::default();
         // Nothing in the records: the one that started first.
@@ -1401,8 +1440,9 @@ mod tests {
         };
         let on_branch = ["helper /r/spark-portal".to_string(), "review /r/spark-portal".to_string()];
         let with_lead = [&on_branch[..], &["lead /r/infra".to_string()]].concat();
-        // While the helper isn't done, it's the PR's own.
-        assert_eq!(card(&lanes(false, false, None), &links), (on_branch.to_vec(), Some("helper".into()), Some(PrimaryBy::Opened), false));
+        // While the helper isn't done, it stays the PR's primary, and its parent is also listed
+        // on the open PR via the helper.
+        assert_eq!(card(&lanes(false, false, None), &links), (with_lead.clone(), Some("helper".into()), Some(PrimaryBy::Opened), false));
         // Done, its PR goes to the lead, which didn't do its work.
         assert_eq!(card(&lanes(true, false, None), &links), (with_lead.clone(), Some("lead".into()), Some(PrimaryBy::Helper), true));
         // Not to a lead you archived too, nor past another session at work on the PR's branch.
@@ -1446,6 +1486,59 @@ mod tests {
         // Taken off by hand, it stays off.
         links = PrLinks { made: links.made, unlinked: HashSet::from([(key, "lead".to_string())]), ..Default::default() };
         assert_eq!(card(&lanes(true, false, None), &links), (on_branch.to_vec(), None, None, false));
+    }
+
+    /// An open PR worked on by a live (or nested) non-review helper is associated with the main
+    /// conversation / bot (`via_helper: true`) while the helper stays primary, without affecting
+    /// merge waits, finished standing, or merged/closed PRs.
+    #[test]
+    fn a_live_helpers_open_pr_associates_with_its_main_conversation() {
+        let s = |key: &str, cwd: &str, branch: &str, status: Status, archived: bool| Session {
+            cwd: cwd.into(),
+            branch: Some(branch.into()),
+            started_at: Some(NOW - 3 * 3_600_000),
+            last_activity: NOW,
+            status,
+            archived,
+            ..crate::fixtures::session(key)
+        };
+        let bot = s("bot", "/r/infra", "main", Status::Working, false);
+        let mid = Session { helper: Some(Helper { parent: Some("bot".into()), report: true, ..Default::default() }), ..s("mid", "/r/infra", "main", Status::Idle, true) };
+        let leaf = Session { helper: Some(Helper { parent: Some("mid".into()), report: true, ..Default::default() }), ..s("leaf", "/r/spark-portal", "portal", Status::Idle, false) };
+        let review = Session { helper: Some(Helper { parent: Some("bot".into()), pr: Some("sprucehq/spark#1037".into()), ..Default::default() }), ..s("rev", "/r/spark-portal", "portal", Status::Idle, false) };
+        let lanes = vec![
+            Lane { repo_slug: Some("sprucehq/spark".into()), branch: Some("portal".into()), ..crate::fixtures::lane("/r/spark-portal", vec![leaf, review.clone()]) },
+            Lane { repo_slug: Some("sprucehq/infra".into()), branch: Some("main".into()), ..crate::fixtures::lane("/r/infra", vec![bot.clone(), mid]) },
+        ];
+        let seeds = vec![seed("/r/spark-portal", "portal")];
+        let key = "sprucehq/spark#1037".to_string();
+        let links = PrLinks { made: HashMap::from([(key.clone(), vec![("leaf".to_string(), NOW - 2 * 3_600_000)])]), ..Default::default() };
+        let ready = PrRaw { merge: Merge::Clean, writes: Some(true), ..pr(PrState::Approved, 0) };
+        let open = pr_card(&seeds, &lanes, "sprucehq/spark", &HashMap::new(), &ready, Some("gwen"), &links, &BTreeSet::new());
+        // Nested helper walks past archived `mid` to `bot`; `leaf` stays primary; `bot` is tagged `via_helper`.
+        assert_eq!(open.primary.as_deref(), Some("leaf"));
+        assert!(!open.taken_over);
+        let bot_entry = open.sessions.iter().find(|x| x.key == "bot").expect("bot associated with open helper PR");
+        assert!(bot_entry.via_helper);
+        assert_eq!(bot_entry.lane, "/r/infra");
+        // Busy `bot` does not suppress `waits_to_merge` on its idle helper's ready PR.
+        assert!(open.waits_to_merge);
+        // Nor does a helper PR count as the parent's own work in `works`.
+        assert!(works(&lanes, &[open], &[]).get("bot").is_some_and(|w| w.prs.is_empty()));
+        // Merged PRs from a live helper do not associate the parent.
+        let merged = pr_card(&seeds, &lanes, "sprucehq/spark", &HashMap::new(), &pr(PrState::Merged, 0), Some("gwen"), &links, &BTreeSet::new());
+        assert!(!merged.sessions.iter().any(|x| x.key == "bot"));
+        // An automatic PR review alone never associates its parent with the PR.
+        let review_only = vec![
+            Lane { repo_slug: Some("sprucehq/spark".into()), branch: Some("portal".into()), ..crate::fixtures::lane("/r/spark-portal", vec![review]) },
+            Lane { repo_slug: Some("sprucehq/infra".into()), branch: Some("main".into()), ..crate::fixtures::lane("/r/infra", vec![bot]) },
+        ];
+        let reviewed = pr_card(&seeds, &review_only, "sprucehq/spark", &HashMap::new(), &pr(PrState::Open, 0), Some("gwen"), &PrLinks::default(), &BTreeSet::new());
+        assert!(!reviewed.sessions.iter().any(|x| x.key == "bot"));
+        // Unlinked by hand, the parent stays off the open PR.
+        let unlinked = PrLinks { unlinked: HashSet::from([(key, "bot".to_string())]), ..links };
+        let off = pr_card(&seeds, &lanes, "sprucehq/spark", &HashMap::new(), &ready, Some("gwen"), &unlinked, &BTreeSet::new());
+        assert!(!off.sessions.iter().any(|x| x.key == "bot"));
     }
 
     /// A PR of yours that GitHub would merge now waits on you to merge it, unless an agent is at
@@ -1562,9 +1655,9 @@ mod tests {
             ),
         ];
         let pr_sessions = BTreeMap::from([
-            ("SpruceHQ/Spark#10".to_string(), vec![PrSession { key: "@abc:lead".into(), lane: "@abc:/w/lead".into(), pushes: 0, primary: None }]),
-            ("sprucehq/spark#99".to_string(), vec![PrSession { key: "@def:off".into(), lane: "@def:/w/off".into(), pushes: 0, primary: None }]),
-            ("sprucehq/spark#77".to_string(), vec![PrSession { key: "@abc:rev".into(), lane: "@abc:/w/skip".into(), pushes: 0, primary: None }]),
+            ("SpruceHQ/Spark#10".to_string(), vec![PrSession { key: "@abc:lead".into(), lane: "@abc:/w/lead".into(), pushes: 0, primary: None, via_helper: false }]),
+            ("sprucehq/spark#99".to_string(), vec![PrSession { key: "@def:off".into(), lane: "@def:/w/off".into(), pushes: 0, primary: None, via_helper: false }]),
+            ("sprucehq/spark#77".to_string(), vec![PrSession { key: "@abc:rev".into(), lane: "@abc:/w/skip".into(), pushes: 0, primary: None, via_helper: false }]),
         ]);
         assert_eq!(working_elsewhere(&lanes, &pr_sessions), BTreeSet::from(["sprucehq/spark#10".to_string(), "sprucehq/spark#42".to_string(), "sprucehq/spark-new#42".to_string()]));
     }
@@ -1612,7 +1705,7 @@ mod tests {
             review_snoozes: &[],
             session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new(),
         });
-        assert_eq!(board.prs[0].sessions, vec![PrSession { key: s.key.clone(), lane: "/r/spark-portal".into(), pushes: 0, primary: None }]);
+        assert_eq!(board.prs[0].sessions, vec![PrSession { key: s.key.clone(), lane: "/r/spark-portal".into(), pushes: 0, primary: None, via_helper: false }]);
         // Main was the checkout's branch, not one it worked on: the windows show the worktree's,
         // and its PR in the session's header.
         let branch = |key: &str| board.lanes.iter().flat_map(|l| &l.sessions).find(|x| x.key == key).unwrap().branch.clone();
@@ -1692,7 +1785,7 @@ mod tests {
             session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new(),
         });
         let get = |n: u64| board.prs.iter().find(|p| p.number == n).unwrap();
-        let listed = |key: &str| PrSession { key: key.into(), lane: "/r/spark-portal".into(), pushes: 0, primary: None };
+        let listed = |key: &str| PrSession { key: key.into(), lane: "/r/spark-portal".into(), pushes: 0, primary: None, via_helper: false };
         assert_eq!(get(1037).lanes, vec!["/r/spark-portal".to_string()]);
         assert_eq!(get(1037).sessions, vec![listed(&latest.key)]);
         assert!(get(1015).lanes.is_empty(), "the worktree holds the newer PR, as its heading in Sessions shows");
@@ -1746,7 +1839,7 @@ mod tests {
                 session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new(),
             })
         };
-        let listed = |key: &str| PrSession { key: key.into(), lane: scratch.into(), pushes: 0, primary: None };
+        let listed = |key: &str| PrSession { key: key.into(), lane: scratch.into(), pushes: 0, primary: None, via_helper: false };
         let board = board_with(pr(PrState::Open, 0));
         assert_eq!(board.prs[0].lanes, vec![scratch.to_string()]);
         // The maker, and the session that worked there while the PR was open, listed under the

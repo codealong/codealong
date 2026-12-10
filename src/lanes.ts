@@ -409,13 +409,43 @@ export function stoppable(s: Session): boolean {
   return !!s.stoppable || (!!s.hosted && s.status === 'working');
 }
 
+const isOpenPr = (p: Pick<Pr, 'state'>): boolean => p.state !== 'merged' && p.state !== 'closed';
+
 /** The PRs a session worked on, newest activity first, as the PRs view links them (board.rs
- *  `pr_items`); else its worktree's PR, when the session is on the worktree's branch. A PR the
- *  board doesn't list (one on another device's repo) still comes from its worktree. */
+ *  `pr_items`); else its worktree's PR, when the session is on the worktree's branch. A PR
+ *  associated only through a helper (`PrSession.viaHelper`) shows while open so long-lived bots
+ *  don't pile up merged/closed PRs; open PRs come before ended ones. A PR the board doesn't list
+ *  (one on another device's repo) still comes from its worktree. */
 export function sessionPrs(prs: PrItem[], lane: Lane, s: Session): Pr[] {
-  const worked = prs.filter((p) => p.sessions.some((x) => x.key === s.key));
-  if (worked.length > 0) return worked;
+  const worked = prs.filter((p) => {
+    const entry = p.sessions.find((x) => x.key === s.key);
+    return !!entry && (!entry.viaHelper || isOpenPr(p));
+  });
+  if (worked.length > 0) {
+    return [...worked.filter(isOpenPr), ...worked.filter((p) => !isOpenPr(p))];
+  }
   return lane.pr && (s.branch ?? lane.branch) === lane.branch ? [lane.pr] : [];
+}
+
+/** The PRs a session's row in Sessions shows: its open PRs from the board (`openPrs`, including
+ *  open PRs associated through its helpers), plus its worktree's PR (unless hidden under its
+ *  worktree's heading, `inWorktree`, which already shows `lane.pr`). Deduplicated by URL. */
+export function rowPrsOf(lane: Lane, openPrs?: readonly Pr[], inWorktree = false): Pr[] {
+  const out: Pr[] = [];
+  const seen = new Set<string>();
+  const add = (p: Pr) => {
+    if (seen.has(p.url)) return;
+    seen.add(p.url);
+    out.push(p);
+  };
+  if (openPrs) {
+    for (const p of openPrs) {
+      if (inWorktree && p.url === lane.pr?.url) continue;
+      add(p);
+    }
+  }
+  if (!inWorktree && lane.pr) add(lane.pr);
+  return out;
 }
 
 export function closable(s: Session): boolean {

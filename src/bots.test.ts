@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { botActive, botBadge, botFaces, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
+import { botActive, botBadge, botFaces, botMenu, botOfStandIn, botsListedRows, botOrderAfter, botPicked, botPlaces, botRowTarget, canAttachToBot, helperBotId, NO_PICKS, picksMade, picksSaved, picksShown, placeFor, botRows, botsIn, deleteWords, earlierSession, endedWords, isStandIn, noSessionWords, standIn, standInBotPrs, underBotMenu, unlistedUnderBots, wakeWords } from './bots';
 import { ALL_PROJECTS } from './quick';
-import { lane, session } from './testing/fixtures';
+import { lane, prItem, session } from './testing/fixtures';
 import type { BotItem, ScheduleItem, Session } from './types';
 import type { SessionItem } from './ui/SessionsView';
 
@@ -315,5 +315,23 @@ describe('putting an existing session under a bot', () => {
       '-',
       'Release:off:en',
     ]);
+  });
+
+  it('finds open PRs from helpers attached to a stand-in bot or started by its earlier sessions', () => {
+    const pastBot = session({ key: 'claude:c:old-bot', archived: true, bot: { id: 'b-sec', slug: 'sec', name: 'Security', n: 1, current: false, paused: false } });
+    const attached = session({ key: 'claude:c:h1', helper: { parent: 'bot:b-sec' } });
+    const nested = session({ key: 'claude:c:h2', helper: { parent: 'claude:c:h1' } });
+    const fromPast = session({ key: 'claude:c:h3', helper: { parent: 'claude:c:old-bot' } });
+    const review = session({ key: 'claude:c:rev', helper: { parent: 'bot:b-sec', pr: 'o/r#9' } });
+    const lanes = [lane({ id: '/r', sessions: [pastBot, attached, nested, fromPast, review] })];
+    const prs = [
+      prItem({ number: 1, state: 'open', sessions: [{ key: 'claude:c:h1', lane: '/r' }] }),
+      prItem({ number: 2, state: 'draft', sessions: [{ key: 'claude:c:h2', lane: '/r' }] }),
+      prItem({ number: 3, state: 'approved', sessions: [{ key: 'claude:c:h3', lane: '/r' }] }),
+      prItem({ number: 4, state: 'merged', sessions: [{ key: 'claude:c:h1', lane: '/r' }] }),
+      prItem({ number: 9, state: 'open', sessions: [{ key: 'claude:c:rev', lane: '/r' }] }),
+    ];
+    expect(standInBotPrs(prs, lanes, 'b-sec').map((p) => p.number)).toEqual([1, 2, 3]);
+    expect(standInBotPrs(prs, lanes, 'b-other')).toEqual([]);
   });
 });

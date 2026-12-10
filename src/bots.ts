@@ -15,9 +15,9 @@ import { botOp } from './api';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
 import { resetsPhrase } from './format';
 import { reorderGroup } from './groups';
-import { listedStatus, listedUnder } from './lanes';
+import { listedStatus, listedUnder, sessionPrs } from './lanes';
 import { errorText, type Report } from './report';
-import type { Bot, BotItem, BotOp, Lane, RoutingGroup, ScheduleItem, SchedulePastSession, Session, StartPlace, Status } from './types';
+import type { Bot, BotItem, BotOp, Lane, Pr, PrItem, RoutingGroup, ScheduleItem, SchedulePastSession, Session, StartPlace, Status } from './types';
 import type { SessionItem } from './ui/SessionsView';
 import { ALL_PROJECTS } from './quick';
 import { oneOf, strings, useStored } from './stored';
@@ -44,6 +44,58 @@ export function botOfStandIn(bots: readonly BotItem[] | undefined, key: string):
 /** The bot whose session `s` is, now or before. */
 export function botOf(bots: readonly BotItem[] | undefined, s: Pick<Session, 'key' | 'bot'>): BotItem | undefined {
   return isStandIn(s) ? botOfStandIn(bots, s.key) : s.bot ? bots?.find((b) => b.id === s.bot?.id) : undefined;
+}
+
+/** Open PRs whose direct worker is a non-review helper belonging to bot `botId` (attached to its
+ *  stand-in `bot:<id>`, or started by an earlier session of the bot), so a bot with no live
+ *  session still shows its helpers' open PRs. */
+export function standInBotPrs(prs: readonly PrItem[], lanes: readonly Lane[], botId: string): PrItem[] {
+  const standInKey = `${BOT_PREFIX}${botId}`;
+  const byKey = new Map<string, Session>();
+  for (const lane of lanes) for (const s of lane.sessions) if (!s.visitor && !byKey.has(s.key)) byKey.set(s.key, s);
+  const belongsToBot = (key: string): boolean => {
+    let cur: string | undefined = key;
+    const seen = new Set<string>();
+    let hopped = false;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const s = byKey.get(cur);
+      if (!s) return hopped && cur === standInKey;
+      if (hopped && s.bot?.id === botId) return true;
+      const parent = s.helper && !s.helper.pr ? s.helper.parent : null;
+      if (!parent) return false;
+      if (parent === standInKey) return true;
+      hopped = true;
+      cur = parent;
+    }
+    return false;
+  };
+  return prs.filter((p) => p.state !== 'merged' && p.state !== 'closed' && p.sessions.some((x) => !x.viaHelper && belongsToBot(x.key)));
+}
+
+/** Open PRs indexed by session key (including PRs associated via helpers, and stand-in bots whose
+ *  helpers have open PRs), for session list rows (`MainBoardList`). */
+export function openPrsBySession(prs: readonly PrItem[], lanes: readonly Lane[], bots: readonly SessionItem[]): Map<string, Pr[]> {
+  const byKey = new Map<string, Pr[]>();
+  for (const pr of prs) {
+    if (pr.state === 'merged' || pr.state === 'closed') continue;
+    for (const x of pr.sessions) {
+      let list = byKey.get(x.key);
+      if (!list) byKey.set(x.key, (list = []));
+      list.push(pr);
+    }
+  }
+  for (const r of bots) {
+    if (!isStandIn(r.session) || !r.session.bot) continue;
+    const found = standInBotPrs(prs, lanes, r.session.bot.id);
+    if (found.length > 0) byKey.set(r.session.key, found);
+  }
+  return byKey;
+}
+
+/** The PRs a session's (or stand-in bot's) header shows in its panel. */
+export function sessionPanelPrs(prs: PrItem[], lanes: readonly Lane[], lane: Lane, session: Session, bot?: BotItem): Pr[] {
+  return isStandIn(session) && bot ? standInBotPrs(prs, lanes, bot.id) : sessionPrs(prs, lane, session);
 }
 
 function sameProject(a: string | null | undefined, b: string | null | undefined): boolean {

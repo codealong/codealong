@@ -130,7 +130,7 @@ pub fn settled(board: &Board, now: i64) -> Vec<&str> {
 fn allowed(board: &Board, pr: &PrItem, global: &PullRequestsCfg) -> bool {
     // A primary that took the PR over works on its own things (`PrItem::taken_over`).
     let taker = |k: &str| pr.taken_over && pr.primary.as_deref() == Some(k);
-    board.repo_settings.pull_requests(global, pr).rerequest_after_fixes && !pr.sessions.iter().filter(|s| !taker(&s.key)).any(|s| board.session(&s.key).is_some_and(|(_, s)| crate::automate::in_turn(s)))
+    board.repo_settings.pull_requests(global, pr).rerequest_after_fixes && !pr.sessions.iter().filter(|s| !s.via_helper && !taker(&s.key)).any(|s| board.session(&s.key).is_some_and(|(_, s)| crate::automate::in_turn(s)))
 }
 
 /// The reviewers `pr` owes a request to now: it's yours, its fixes went unsaid (`ReplyNeeded`, each
@@ -228,7 +228,7 @@ mod tests {
             merged_at: None,
             closed_at: None,
             lanes: vec!["/work".into()],
-            sessions: vec![PrSession { key: A.into(), lane: "/work".into(), pushes: 1, primary: None }],
+            sessions: vec![PrSession { key: A.into(), lane: "/work".into(), pushes: 1, primary: None, via_helper: false }],
             head_oid: Some("bbb".into()),
             authored_by: None,
             labels: Vec::new(),
@@ -392,5 +392,14 @@ mod tests {
         // A PR that's gone from the board is forgotten.
         r.due(&Board::default(), &ON, at);
         assert!(r.tried.is_empty());
+    }
+
+    #[test]
+    fn a_busy_parent_listed_via_helper_does_not_block_rerequest() {
+        let mut p = pr(unsaid(NOW - SETTLE_MS));
+        p.sessions.push(PrSession { key: "bot".into(), lane: "/main".into(), pushes: 0, primary: None, via_helper: true });
+        let mut b = board(p, Status::Idle);
+        b.lanes.push(crate::fixtures::lane("/main", vec![Session { status: Status::Working, ..crate::fixtures::session("bot") }]));
+        assert!(allowed(&b, &b.prs[0], &ON));
     }
 }

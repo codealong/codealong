@@ -659,7 +659,7 @@ pub fn snoozes_woken(board: &Board, snoozed: &[Snooze], now: i64) -> Vec<String>
         let pr_info = board
             .prs
             .iter()
-            .find(|p| p.sessions.iter().any(|ps| ps.key == s.key))
+            .find(|p| p.sessions.iter().any(|ps| ps.key == s.key && (!ps.via_helper || p.state.is_open())))
             .map(|p| (p.state, &p.checks, p.updated_at))
             .or_else(|| lane.pr.as_ref().map(|p| (p.state, &p.checks, p.updated_at)));
         match wake {

@@ -11,7 +11,7 @@ import { DeviceBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
 import { useContext, type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
-import { branchLabel, doneThisWeek, foldWords, helperLine, listedStatus, raisedBy, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
+import { branchLabel, doneThisWeek, foldWords, helperLine, listedStatus, raisedBy, rowPrsOf, sideTitle, snoozedApart, startedOf, waitingHelpersWords, waitingOnHelpers, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
 import type { TreeLine } from '../treeLines';
 import { hasActiveHelpers, hasActiveRuns, hasActiveSides, stripWorkingFor } from '../rowSignal';
@@ -20,8 +20,8 @@ import { untilWords } from '../snooze';
 import type { HelperCount, RunCount, SideCount } from '../boardLists';
 import type { RepoName } from '../groups';
 import type { SaidLine } from '../quick';
-import type { AgentSeen, GitInfo, Label, Lane, Raised, Session, SideGlance, Starting, Suggestions, Todo } from '../types';
-import { Chip, cx, Drift, HarnessChip, Icon, PrChip, Rich, Row, SaidText, STATUS_WORD, SessionEmblem, SessionGlyph, WorktreeChip } from './primitives';
+import type { AgentSeen, GitInfo, Label, Lane, Pr, Raised, Session, SideGlance, Starting, Suggestions, Todo } from '../types';
+import { Chip, cx, Drift, HarnessChip, Icon, MoreChip, PrChip, Rich, Row, SaidText, STATUS_WORD, SessionEmblem, SessionGlyph, WorktreeChip } from './primitives';
 import type { DragProps } from './useRowDrag';
 import { FlagChip, InsightChips, LooksFinished } from './InsightBits';
 import { PeerChatterChip } from './PeerTalkBits';
@@ -400,12 +400,15 @@ interface AgentRowProps {
   pinned?: boolean;
   /** Right-click: the session's menu (open, pin, archive…). */
   onContextMenu?: () => void;
-  /** Right-click on its worktree's PR: the PR's menu (open it, copy its link…). */
-  onPrMenu?: () => void;
-  /** A click on its worktree's PR: shows it in PRs. */
-  onPrShow?: () => void;
-  /** A double-click on it: opens it on GitHub. */
-  onPrOpen?: () => void;
+  /** Open PRs associated with this session (direct or via its helpers), shown beside or in place
+   *  of `lane.pr`. */
+  prs?: readonly Pr[];
+  /** Right-click on one of its PRs: the PR's menu (open it, copy its link…). */
+  onPrMenu?: (pr: Pr) => void;
+  /** A click on one of its PRs: shows it in PRs. */
+  onPrShow?: (pr: Pr) => void;
+  /** A double-click on one of its PRs: opens it on GitHub. */
+  onPrOpen?: (pr: Pr) => void;
   /** Dragging the row (useRowDrag.tsx): among the pinned ones, or out of the window. */
   drag?: DragProps;
   /** Todos the session is linked to. */
@@ -688,7 +691,7 @@ export function SuggestedChip({ suggestions: g }: { suggestions: Suggestions | u
  * Under its worktree's heading (`inWorktree`) it leaves those to the heading too. A search that
  * found it by what was said in it adds the line that has the words, under the first.
  */
-function AgentRowView({ lane, session: s, domId, now, age, slim = false, selected, onSelect, onOpen, pinned, onContextMenu, onPrMenu, onPrShow, onPrOpen, drag, todos, onShowTodo, onFilterLabel, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, nested, elsewhere, tree, inWorktree = false, inRepo = false, said, movedTo, onShowMoved }: AgentRowProps) {
+function AgentRowView({ lane, session: s, domId, now, age, slim = false, selected, onSelect, onOpen, pinned, onContextMenu, prs, onPrMenu, onPrShow, onPrOpen, drag, todos, onShowTodo, onFilterLabel, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, nested, elsewhere, tree, inWorktree = false, inRepo = false, said, movedTo, onShowMoved }: AgentRowProps) {
   const started = age === 'started';
   const oneLine = slim || nested;
   // Where it works, said where neither its session's row nor its heading says it: under a repo's
@@ -696,7 +699,29 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
   // reusable slots still name themselves.
   const where = nested ? !!elsewhere : !inWorktree && (!inRepo || (!!lane.reuse && lane.origin !== 'main') || !!lane.device || !!s.orchestrator || !!s.bot);
   const runSince = !started && listedStatus(s) === 'working' ? workingSince(s) : null;
-  const pr = !nested && !inWorktree && lane.pr && <PrChip pr={lane.pr} compact onMenu={onPrMenu} onShow={onPrShow} onOpen={onPrOpen} inRow />;
+  const shownPrs = nested ? [] : rowPrsOf(lane, prs, inWorktree);
+  const leadPr = shownPrs[0];
+  const morePrs = shownPrs.slice(1);
+  const prChip = leadPr && (
+    <PrChip
+      pr={leadPr}
+      compact
+      onMenu={onPrMenu && (() => onPrMenu(leadPr))}
+      onShow={onPrShow && (() => onPrShow(leadPr))}
+      onOpen={onPrOpen && (() => onPrOpen(leadPr))}
+      inRow
+    />
+  );
+  const pr = leadPr && (
+    morePrs.length > 0 ? (
+      <span className="ca-row-prs">
+        {prChip}
+        <MoreChip names={morePrs.map((p) => `#${p.number} ${p.title}`)} />
+      </span>
+    ) : (
+      prChip
+    )
+  );
   // Another device's session says so outside its chips, which fold away when the row is short of
   // room; under its worktree's heading, or its session's row for a helper, that says it already.
   const device = !nested && !inWorktree && lane.device && <DeviceBadge device={lane.device} now={now} />;
@@ -755,10 +780,10 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
             device={device}
             where={where && <PlaceChip session={s} lane={lane} />}
             end={
-              !inWorktree && (
+              (pr || (!inWorktree && lane.git)) && (
                 <>
                   {pr}
-                  <Diff git={lane.git} />
+                  {!inWorktree && <Diff git={lane.git} />}
                 </>
               )
             }

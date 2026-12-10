@@ -397,7 +397,7 @@ pub(super) fn session_show(c: &mut Client, key: &str, json: bool) -> Result<()> 
         pr_state: lane.pr.as_ref().map(|p| lower_debug(&p.state)),
         records: account.as_deref().map(|a| records_for(a, s)).unwrap_or_default(),
         linked_todos: board.todos.iter().filter(|t| t.sessions.contains(&s.key)).map(|t| todo_row(t, &store_of(board), &board.lanes, false)).collect(),
-        prs: board.prs.iter().filter(|p| p.sessions.iter().any(|x| x.key == s.key)).map(|p| p.key.clone()).collect(),
+        prs: board.prs.iter().filter(|p| p.sessions.iter().any(|x| x.key == s.key && (!x.via_helper || p.state.is_open()))).map(|p| p.key.clone()).collect(),
         moved_to: if here { crate::origins::current().moved_to(&s.key, |k| board.session(k).is_some()) } else { None },
         row,
     };
