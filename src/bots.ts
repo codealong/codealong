@@ -50,9 +50,10 @@ export function botOf(bots: readonly BotItem[] | undefined, s: Pick<Session, 'ke
  *  stand-in `bot:<id>`, or started by its current/past sessions — including earlier sessions that
  *  `ArchivedIndex::extract` stripped from `lanes`), so a bot with no live session still shows its
  *  helpers' open PRs. */
-export function standInBotPrs(prs: readonly PrItem[], lanes: readonly Lane[], bot: Pick<BotItem, 'id' | 'past' | 'session'>): PrItem[] {
+export function standInBotPrs(prs: readonly PrItem[], lanes: readonly Lane[], bot: Pick<BotItem, 'id' | 'past' | 'session' | 'kept'>): PrItem[] {
   const botKeys = new Set<string>([`${BOT_PREFIX}${bot.id}`, ...bot.past.map((p) => p.key)]);
   if (bot.session) botKeys.add(bot.session);
+  if (bot.kept) botKeys.add(bot.kept);
   const byKey = new Map<string, Session>();
   for (const lane of lanes) for (const s of lane.sessions) if (!s.visitor && !byKey.has(s.key)) byKey.set(s.key, s);
   const belongsToBot = (key: string): boolean => {
