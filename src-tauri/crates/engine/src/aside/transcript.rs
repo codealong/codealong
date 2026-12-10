@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Result};
 use serde_json::Value;
 
-use crate::transcript::{clip_input, clip_output, file_newer, file_page, item, Item, Page};
+use crate::transcript::{clip_input, clip_output_to, file_newer, file_page, file_tool_output, item, Item, Page, FULL_OUTPUT_MAX, OUTPUT_MAX};
 use crate::util::{code, one_line, truncate};
 
 use super::db;
@@ -101,8 +101,22 @@ fn turns_page(turns: &[db::TurnRow], before: Option<u64>, limit: usize) -> Page 
     Page { items, before: next_before, after: end }
 }
 
+/// Reads full tool output for item `(cursor, n)` from `messages.jsonl`.
+pub fn tool_output(home: &Path, id: &str, cursor: u64, n: u32) -> Result<Option<codealong_peer::api::ToolOutput>> {
+    let Some(path) = find(home, id) else { return Ok(None) };
+    file_tool_output(&path, line_items_full, cursor, n)
+}
+
 /// Parses one line of `messages.jsonl` into transcript items.
 pub fn line_items(v: &Value, fallback_at: i64) -> Vec<Item> {
+    line_items_capped(v, fallback_at, OUTPUT_MAX)
+}
+
+fn line_items_full(v: &Value, fallback_at: i64) -> Vec<Item> {
+    line_items_capped(v, fallback_at, FULL_OUTPUT_MAX)
+}
+
+fn line_items_capped(v: &Value, fallback_at: i64, output_max: usize) -> Vec<Item> {
     let at = v.get("timestamp").and_then(Value::as_i64).map(db::to_ms).unwrap_or(fallback_at);
     match v.get("role").and_then(Value::as_str) {
         Some("user") => {
@@ -142,9 +156,16 @@ pub fn line_items(v: &Value, fallback_at: i64) -> Vec<Item> {
         Some("toolResult") => {
             let text = extract_text(v.get("content"));
             let failed = v.get("isError").and_then(Value::as_bool).unwrap_or(false);
+            let (output, output_clipped) = if text.is_empty() {
+                (None, false)
+            } else {
+                let (o, clipped) = clip_output_to(&text, output_max);
+                (Some(o), clipped)
+            };
             vec![Item {
                 id: v.get("toolCallId").and_then(Value::as_str).map(String::from),
-                output: (!text.is_empty()).then(|| clip_output(&text)),
+                output,
+                output_clipped,
                 failed,
                 ..item(at, "result", "")
             }]

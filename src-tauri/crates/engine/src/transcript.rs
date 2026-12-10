@@ -34,9 +34,16 @@ use crate::harness::{adapter, find, find_with, Ctx};
 use crate::model::{Board, OriginHow, Session, SessionOrigin};
 use crate::util::{parse_rfc3339_ms, truncate, whole_end};
 
-/// What a tool's input and output keep: enough to read, not a build log.
+/// What a tool's input and output keep in a conversation page: enough to read, not a build log.
 const INPUT_MAX: usize = 4000;
-const OUTPUT_MAX: usize = 6000;
+pub const OUTPUT_MAX: usize = 6000;
+/// What a tool's output keeps when loaded on demand on expand: enough for transcripts and test
+/// logs without choking the webview on a multi-megabyte dump.
+pub const FULL_OUTPUT_MAX: usize = 1024 * 1024;
+/// How far from a cut `clip_output_to` will snap to a newline before keeping the line as cut:
+/// keeps multi-line logs on clean line boundaries without discarding huge single lines (such as
+/// JSON with a multi-kilobyte string field).
+const LINE_SNAP: usize = 200;
 const CHUNK: u64 = 256 * 1024;
 /// Lines past this are skipped rather than parsed: a pasted image or a huge tool output.
 const LINE_MAX: usize = crate::tailer::MAX_LINE_BYTES;
@@ -133,6 +140,10 @@ pub struct Item {
     pub input: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// True when `output` was clipped from a longer record (`OUTPUT_MAX`): the panel fetches the
+    /// full output on demand when the call is expanded (`api::SESSION_TOOL_OUTPUT`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub output_clipped: bool,
     pub failed: bool,
     /// A shell command's call whose `input` is the whole command: its panel can run it again in
     /// a new terminal (runcode.rs).
@@ -269,7 +280,55 @@ pub fn page_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: 
             Err(e) => Err(e),
         }
     };
-    page_back(find, copied, key, before, limit)
+    let page = page_back(find, copied, key, before, limit);
+    page
+}
+
+/// Full tool output for the clipped item at `(cursor, n)` in session `key`, walking back into
+/// copied sessions (`EARLIER`) under the same boundary checks as `page_with`.
+pub fn tool_output_with(
+    board: &Board,
+    archived: &crate::archived::ArchivedIndex,
+    cfg: &Config,
+    key: &str,
+    cursor: u64,
+    n: u32,
+    may_read: impl Fn(&str) -> Result<(), String>,
+) -> Result<codealong_peer::api::ToolOutput> {
+    let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
+    let find = |k: &str| {
+        may_read(k).map_err(|why| anyhow::anyhow!(why))?;
+        match find_with(board, archived, cfg, k) {
+            Ok((s, account)) => Ok((Cow::Borrowed(s), account)),
+            Err(e) if k != key => unlisted(cfg, k).ok_or(e),
+            Err(e) => Err(e),
+        }
+    };
+    tool_output_back(find, copied, key, cursor, n)
+}
+
+/// Resolves `(cursor, n)` across `cursor / EARLIER` copied ancestors and asks the resolved
+/// session's adapter for that item's full output.
+fn tool_output_back<'a>(
+    find: impl Fn(&str) -> Found<'a>,
+    copied: impl Fn(&Session) -> Option<String>,
+    key: &str,
+    cursor: u64,
+    n: u32,
+) -> Result<codealong_peer::api::ToolOutput> {
+    let back = cursor / EARLIER;
+    let (mut s, mut account) = find(key)?;
+    for _ in 0..back {
+        let from = copied_before(&find, &copied, &s).ok_or_else(|| anyhow::anyhow!("Codealong can't find the session this one was copied from any more."))?;
+        (s, account) = find(&from)?;
+        if let Some(shows) = shows(&s) {
+            find(&shows)?;
+        }
+    }
+    let ctx = Ctx { account: &account };
+    adapter(s.harness)
+        .tool_output(&ctx, &s, cursor % EARLIER, n)?
+        .ok_or_else(|| anyhow::anyhow!("That tool output is no longer in the session's record."))
 }
 
 /// The session `s` is a copy of. The board gives a copy moved to another account the origin of
@@ -680,7 +739,23 @@ fn items_of(line: &[u8], parse: Parse, cursor: u64) -> Vec<Item> {
 }
 
 pub fn item(at: i64, kind: &'static str, text: impl Into<String>) -> Item {
-    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, failed: false, shell: false, cwd: None, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 0, n: 0 }
+    Item { at, kind, text: text.into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, shell: false, cwd: None, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 0, n: 0 }
+}
+
+/// Reads one line at `cursor` from a JSON-lines record and returns item `n`'s full tool output
+/// using `parse` (which clips only at `FULL_OUTPUT_MAX`).
+pub fn file_tool_output(path: &Path, parse: Parse, cursor: u64, n: u32) -> Result<Option<codealong_peer::api::ToolOutput>> {
+    let Some(line) = crate::util::read_line_at(path, cursor, LINE_MAX as u64 + 1) else {
+        return Ok(None);
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&line) else {
+        return Ok(None);
+    };
+    let at = v.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms).unwrap_or(0);
+    let items = parse(&v, at);
+    Ok(items.into_iter().nth(n as usize).and_then(|it| {
+        it.output.map(|output| codealong_peer::api::ToolOutput { output, clipped: it.output_clipped })
+    }))
 }
 
 /// A file a call names (`Item::file`), as a full path: one named from the folder the call worked
@@ -728,14 +803,34 @@ pub fn placed(mut items: Vec<Item>, cursor: u64) -> Vec<Item> {
     items
 }
 
-/// Keeps the end of long output, where a command's result usually is.
-pub fn clip_output(s: &str) -> String {
+/// Keeps the head and tail of long output, up to `max` characters total, snapping to a nearby
+/// newline when one is within `LINE_SNAP` characters of the cut so multi-line logs stay on line
+/// boundaries while huge single lines (like JSON with a multi-kilobyte string field) keep their
+/// content instead of collapsing to `…`. Returns `(text, clipped)`.
+pub fn clip_output_to(s: &str, max: usize) -> (String, bool) {
     let s = s.trim_end();
-    if s.chars().count() <= OUTPUT_MAX {
-        return s.to_string();
+    let total = s.chars().count();
+    if total <= max {
+        return (s.to_string(), false);
     }
-    let tail: String = s.chars().rev().take(OUTPUT_MAX).collect::<Vec<_>>().into_iter().rev().collect();
-    format!("…\n{}", tail.trim_start_matches(|c| c != '\n').trim_start())
+    let head_max = max / 3;
+    let tail_max = max - head_max;
+    let head_end = s.char_indices().nth(head_max).map(|(i, _)| i).unwrap_or(s.len());
+    let raw_head = &s[..head_end];
+    let head_snap = LINE_SNAP.min(head_max / 2);
+    let head = match raw_head.rfind('\n') {
+        Some(nl) if raw_head[nl + 1..].chars().count() <= head_snap => raw_head[..nl].trim_end(),
+        _ => raw_head.trim_end(),
+    };
+    let tail_start = s.char_indices().nth(total - tail_max).map(|(i, _)| i).unwrap_or(s.len());
+    let raw_tail = &s[tail_start..];
+    let tail_snap = LINE_SNAP.min(tail_max / 2);
+    let tail = match raw_tail.find('\n') {
+        Some(nl) if raw_tail[..nl].chars().count() <= tail_snap => raw_tail[nl + 1..].trim_start_matches('\n'),
+        _ => raw_tail,
+    };
+    let clipped = if head.is_empty() { format!("…\n{tail}") } else { format!("{head}\n…\n{tail}") };
+    (clipped, true)
 }
 
 pub fn clip_input(s: &str) -> String {
@@ -913,7 +1008,7 @@ mod tests {
     /// A page goes to other devices as it is; the phone app reads it with codealong-peer's `Page`.
     #[test]
     fn pages_read_back_on_other_devices() {
-        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), output: output.map(String::from), failed: kind == "result", shell: false, cwd: None, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 40, n: 2 };
+        let item = |kind: &'static str, id: Option<&str>, output: Option<&str>| Item { at: 7, kind, text: format!("{kind} text"), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: id.map(String::from), input: output.map(|_| "cargo test".to_string()), output: output.map(String::from), output_clipped: false, failed: kind == "result", shell: false, cwd: None, withdrawn: false, stop: false, queued: false, questions: Vec::new(), answers: BTreeMap::new(), link: None, sent: None, file: None, images: Vec::new(), earlier: false, cursor: 40, n: 2 };
         let page = Page { items: vec![Item { withdrawn: true, ..item("you", None, None) }, item("agent", None, None), item("tool", Some("t1"), None), item("result", Some("t1"), Some("ok")), item("note", None, None), Item { from: Some("Review the parser".into()), ..item("peer", None, None) }], before: Some(12), after: 900 };
         let theirs: codealong_peer::api::Page = serde_json::from_value(serde_json::to_value(&page).unwrap()).unwrap();
         assert_eq!((theirs.before, theirs.after, theirs.items.len()), (Some(12), 900, 6));
@@ -1351,10 +1446,53 @@ mod tests {
     }
 
     #[test]
-    fn long_output_keeps_its_end() {
-        let long = format!("{}\nthe end", "x\n".repeat(OUTPUT_MAX));
-        let clipped = clip_output(&long);
-        assert!(clipped.starts_with('…') && clipped.ends_with("the end") && clipped.chars().count() <= OUTPUT_MAX + 2);
+    fn long_output_keeps_head_and_tail_even_on_huge_single_lines() {
+        // Multi-line output keeps opening and closing lines separated by `…`.
+        let long = format!("the start\n{}\nthe end", "x\n".repeat(OUTPUT_MAX));
+        let (clipped, was_clipped) = clip_output_to(&long, OUTPUT_MAX);
+        assert!(was_clipped);
+        assert!(clipped.starts_with("the start") && clipped.contains("\n…\n") && clipped.ends_with("the end"));
+        assert!(clipped.chars().count() <= OUTPUT_MAX + 3);
+
+        // Pretty-printed JSON whose value is one huge string line followed by `\n}` (like MCP
+        // transcript results) must keep both head and tail rather than collapsing to `…\n}`.
+        let json = format!("{{\n  \"truncated\": true,\n  \"transcript\": \"{}END_OF_TRANSCRIPT\"\n}}", "a".repeat(20_000));
+        let (clipped, was_clipped) = clip_output_to(&json, OUTPUT_MAX);
+        assert!(was_clipped);
+        assert!(clipped.starts_with("{\n  \"truncated\": true,"), "got: {}", &clipped[..clipped.len().min(80)]);
+        assert!(clipped.ends_with("END_OF_TRANSCRIPT\"\n}"), "got tail: {}", &clipped[clipped.len().saturating_sub(40)..]);
+        assert!(clipped.chars().count() > OUTPUT_MAX - 100, "should not throw away the line");
+
+        // Single-line output with no newlines at all (minified JSON) keeps head + tail, not `…`.
+        let one_line = format!("START{}END", "🎵".repeat(OUTPUT_MAX));
+        let (clipped, was_clipped) = clip_output_to(&one_line, OUTPUT_MAX);
+        assert!(was_clipped);
+        assert!(clipped.starts_with("START") && clipped.contains("\n…\n") && clipped.ends_with("END"));
+
+        // Short output stays intact and is not marked clipped.
+        assert_eq!(clip_output_to("short output\n", OUTPUT_MAX), ("short output".into(), false));
+    }
+
+    #[test]
+    fn file_tool_output_reads_full_output_for_clipped_result() {
+        let body = format!("{{\n  \"title\": \"Demo\",\n  \"body\": \"{}TAIL_MARKER\"\n}}", "x".repeat(OUTPUT_MAX + 5000));
+        let line = serde_json::json!({
+            "type": "user",
+            "timestamp": "2026-09-26T10:00:02Z",
+            "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": body }] }
+        })
+        .to_string();
+        let p = write(&[PROMPT, &line]);
+        let page = file_page(&p, crate::claude::conversation_items, None, 10).unwrap();
+        let res = page.items.iter().find(|i| i.kind == "result").expect("result item");
+        assert!(res.output_clipped, "page item is flagged as clipped");
+        assert!(res.output.as_deref().is_some_and(|o| o.contains("\n…\n") && o.ends_with("TAIL_MARKER\"\n}")));
+
+        let full = file_tool_output(&p, crate::claude::conversation_items_full, res.cursor, res.n)
+            .unwrap()
+            .expect("full output");
+        assert!(!full.clipped);
+        assert_eq!(full.output, body);
     }
 
     /// A copy moved to another account is listed under the session that started the one it was
@@ -1403,6 +1541,7 @@ mod tests {
             id: Some("call-1".into()),
             input: Some("cargo test".into()),
             output: Some("ok".into()),
+            output_clipped: true,
             failed: true,
             shell: true,
             cwd: Some("/tmp/repo".into()),

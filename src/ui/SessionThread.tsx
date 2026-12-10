@@ -101,7 +101,7 @@ import { Told } from './Listening';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { useToolDisplay } from '../toolDisplay';
 import { foldTurns, hasAnswers, itemKey as keyOf, rowsOf, type ThreadRow } from '../turnFolds';
-import { flash, HeldCard, heldItem, NotYetSaid, queuedKey, queuedState, questionsLine, Said, ToolLine, ToolRun, TurnFoldView, uneditable, Unsaid, Writing, YourPrompt, type CallState } from './ThreadRows';
+import { flash, HeldCard, heldItem, NotYetSaid, queuedKey, queuedState, questionsLine, Said, ThreadToolOutput, ToolLine, ToolRun, TurnFoldView, uneditable, Unsaid, useToolOutputLoader, Writing, YourPrompt, type CallState } from './ThreadRows';
 
 export { questionsLine, rowsOf, YourPrompt };
 
@@ -881,6 +881,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   // a prompt taken back does.
   const followUp = useCallback((prompt: string) => void putBack(s.key, `followup:${prompt}`, prompt, true), [s.key]);
 
+  const toolOutputLoader = useToolOutputLoader(s.key);
+
   // ⌘F finds in it as in the rest of the window, and in its pages further back (ThreadFind.tsx).
   useThreadFind({ key: s.key, scroller, roots: FIND_IN, ready: loaded && current, read: reading.current, before, pageAt, show }, find);
 
@@ -952,7 +954,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     <RunContext.Provider value={run ?? null}>
       <FollowUpContext.Provider value={answeredBelow ? followUp : null}>
         <ImagesFrom.Provider value={shortOf(s.key)}>
-          <ThreadGrows.Provider value={grew}>
+          <ThreadToolOutput.Provider value={toolOutputLoader}>
+            <ThreadGrows.Provider value={grew}>
             <div className="ca-thread" ref={scroller} onScroll={onScroll}>
               {/* Takes no room: it floats over the top of the view while it has a prompt to show. */}
               <div className="ca-thread-pin">
@@ -1108,6 +1111,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               )}
             </div>
           </ThreadGrows.Provider>
+          </ThreadToolOutput.Provider>
         </ImagesFrom.Provider>
       </FollowUpContext.Provider>
     </RunContext.Provider>

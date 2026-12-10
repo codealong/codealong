@@ -452,6 +452,11 @@ calls! {
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_PAGE, &key, actions::params::Page { before, ..Default::default() })?)
     }
 
+    /// Full output of a single clipped tool item at `(cursor, n)`, read on demand when expanded.
+    fn session_tool_output(c, key: String, cursor: u64, n: u32) -> Result<api::ToolOutput, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_TOOL_OUTPUT, &key, actions::params::ToolOutput { cursor, n, ..Default::default() })?)
+    }
+
     /// The terminal tab a session shown in a window runs in, for Improve Codealong to picture
     /// (improve.rs `capture`): None when it isn't live in one whose tabs' windows can be found.
     /// The app's own question, about this Mac's screen, so no other device asks it.

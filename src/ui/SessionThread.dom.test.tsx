@@ -595,3 +595,145 @@ describe('commands run in your terminal', () => {
     act(() => root.unmount());
   });
 });
+
+describe('on-demand full tool output', () => {
+  it('loads full output when a clipped tool call is expanded, caches it, and toggles height', async () => {
+    const calls: Array<{ key: string; cursor: number; n: number }> = [];
+    let resolveLoad!: (value: { output: string; clipped: boolean }) => void;
+    engine.answer('session_page', () => ({
+      items: [
+        item(0, 'you', 'Check the transcript'),
+        item(10, 'tool', 'Granola · get_meeting_transcript', { id: 'call-1', input: '{"meeting_id":"m1"}' }),
+        item(20, 'result', '', { id: 'call-1', n: 2, output: '{"title":"Demo"}\n…\n"end"}', outputClipped: true }),
+      ],
+      before: null,
+      after: 30,
+    }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 30 }));
+    engine.answer('session_stream', () => null);
+    engine.answer('session_tool_output', (args: Record<string, unknown>) => {
+      calls.push({ key: args.key as string, cursor: args.cursor as number, n: args.n as number });
+      return new Promise((resolve) => {
+        resolveLoad = resolve;
+      });
+    });
+
+    const s = session({ key: 'claude:claude:clip-test', status: 'idle' });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(SessionThread, { session: s, now: 1_700_000_500_000, onOpen: () => {}, fallback: null })));
+    for (let i = 0; i < 4; i++) await settle();
+
+    // Collapsed: nothing fetched yet.
+    expect(calls.length).toBe(0);
+
+    // Expand the tool call: preview shows immediately while loading full output.
+    const head = host.querySelector<HTMLButtonElement>('.ca-thread-toolhead');
+    expect(head).not.toBeNull();
+    act(() => head!.click());
+    await settle();
+
+    expect(calls).toEqual([{ key: 'claude:claude:clip-test', cursor: 20, n: 2 }]);
+    expect(host.querySelector('.ca-thread-out')?.textContent).toBe('{"title":"Demo"}\n…\n"end"}');
+    expect(host.querySelector('.ca-thread-outmeta')?.textContent).toContain('Loading full output…');
+
+    // Resolve full output: replaces preview, shows size and Expand height toggle.
+    const fullText = `{"title":"Demo","transcript":"${'a'.repeat(4000)}END"}`;
+    act(() => resolveLoad({ output: fullText, clipped: false }));
+    for (let i = 0; i < 3; i++) await settle();
+
+    expect(host.querySelector('.ca-thread-out')?.textContent).toBe(fullText);
+    expect(host.querySelector('.ca-thread-outmeta')?.textContent).toContain('Full output');
+    const toggle = [...host.querySelectorAll<HTMLButtonElement>('.ca-thread-outbtn')].find((b) => b.textContent === 'Expand height');
+    expect(toggle).toBeDefined();
+    act(() => toggle!.click());
+    expect(host.querySelector('.ca-thread-out')?.classList.contains('is-tall')).toBe(true);
+    expect(toggle!.textContent).toBe('Shorter');
+
+    // Collapse and re-expand: served from per-thread cache without a second RPC.
+    act(() => head!.click());
+    await settle();
+    act(() => head!.click());
+    await settle();
+    expect(calls.length).toBe(1);
+    expect(host.querySelector('.ca-thread-out')?.textContent).toBe(fullText);
+
+    act(() => root.unmount());
+  });
+
+  it('keeps the clipped preview and offers Retry if loading full output fails', async () => {
+    let attempt = 0;
+    engine.answer('session_page', () => ({
+      items: [
+        item(0, 'you', 'Run check'),
+        item(10, 'tool', 'Bash · `cat big.json`', { id: 'call-err', input: 'cat big.json' }),
+        item(20, 'result', '', { id: 'call-err', n: 0, output: 'head\n…\ntail', outputClipped: true }),
+      ],
+      before: null,
+      after: 30,
+    }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 30 }));
+    engine.answer('session_stream', () => null);
+    engine.answer('session_tool_output', () => {
+      attempt += 1;
+      if (attempt === 1) return Promise.reject(new Error('Device offline'));
+      return { output: 'head\nmiddle\ntail', clipped: true };
+    });
+
+    const s = session({ key: 'claude:claude:clip-err', status: 'idle' });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(SessionThread, { session: s, now: 1_700_000_500_000, onOpen: () => {}, fallback: null })));
+    for (let i = 0; i < 4; i++) await settle();
+
+    act(() => host.querySelector<HTMLButtonElement>('.ca-thread-toolhead')!.click());
+    for (let i = 0; i < 4; i++) await settle();
+
+    expect(host.querySelector('.ca-thread-out')?.textContent).toBe('head\n…\ntail');
+    expect(host.querySelector('.ca-thread-outmeta')?.textContent).toContain('Couldn’t load full output: Device offline');
+    const retry = [...host.querySelectorAll<HTMLButtonElement>('.ca-thread-outbtn')].find((b) => b.textContent === 'Retry');
+    expect(retry).toBeDefined();
+
+    act(() => retry!.click());
+    for (let i = 0; i < 4; i++) await settle();
+    expect(host.querySelector('.ca-thread-out')?.textContent).toBe('head\nmiddle\ntail');
+    expect(host.querySelector('.ca-thread-outmeta')?.textContent).toContain('exceeds 1 MB');
+
+    act(() => root.unmount());
+  });
+
+  it('loads clipped ! shell command output only when Show full output is clicked', async () => {
+    let calls = 0;
+    engine.answer('session_page', () => ({
+      items: [
+        item(0, 'you', '! cat log.txt', { id: 'ran:1:0:0', input: 'cat log.txt', shell: true }),
+        item(0, 'result', '', { id: 'ran:1:0:0', n: 1, output: 'start\n…\nfinish', outputClipped: true }),
+      ],
+      before: null,
+      after: 10,
+    }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 10 }));
+    engine.answer('session_stream', () => null);
+    engine.answer('session_tool_output', () => {
+      calls += 1;
+      return { output: 'start\nall the middle lines\nfinish', clipped: false };
+    });
+
+    const s = session({ key: 'claude:claude:clip-bang', status: 'idle' });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(SessionThread, { session: s, now: 1_700_000_500_000, onOpen: () => {}, fallback: null })));
+    for (let i = 0; i < 4; i++) await settle();
+
+    expect(calls).toBe(0);
+    const btn = [...host.querySelectorAll<HTMLButtonElement>('.ca-thread-outbtn')].find((b) => b.textContent === 'Show full output');
+    expect(btn).toBeDefined();
+
+    act(() => btn!.click());
+    for (let i = 0; i < 4; i++) await settle();
+    expect(calls).toBe(1);
+    expect(host.querySelector('.ca-thread-out')?.textContent).toBe('start\nall the middle lines\nfinish');
+
+    act(() => root.unmount());
+  });
+});

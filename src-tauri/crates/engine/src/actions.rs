@@ -282,6 +282,7 @@ const ANY: Request = Request { name: "", only_here: None, command: |_| Ok(()), h
 const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_PAGE, here: page, ..ANY },
     Request { name: api::SESSION_NEWER, here: newer, ..ANY },
+    Request { name: api::SESSION_TOOL_OUTPUT, here: tool_output, ..ANY },
     Request { name: api::SESSION_PENDING, here: pending, ..ANY },
     Request { name: api::SESSION_WAY, here: way, ..ANY },
     Request { name: api::SESSION_STREAM, here: stream, ..ANY },
@@ -773,7 +774,7 @@ pub fn local(engine: &Handle, from: &From, name: &str, key: &str, params: impl S
 
 /// The requests that hand over what a session said: its conversation, what it waits on, what it
 /// printed, a side conversation about it.
-pub(crate) const READS_TEXT: [&str; 12] = [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF];
+pub(crate) const READS_TEXT: [&str; 13] = [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF];
 
 /// Turns down, from a session outside a boundary group (boundary.rs), a request that would hand
 /// it what one of the group's sessions said: asked by the `codealong` command, which says which

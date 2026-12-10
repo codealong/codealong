@@ -39,7 +39,7 @@ use crate::config::AccountCfg;
 use crate::harness::{Applied, Ctx, Look};
 use crate::model::{Harness, ModeKind, Session, SessionMode, Status, Surface};
 use crate::procs;
-use crate::transcript::{clip_input, clip_output, item, kept_whole, placed, Item, Page};
+use crate::transcript::{clip_input, clip_output_to, item, kept_whole, placed, Item, Page, FULL_OUTPUT_MAX, OUTPUT_MAX};
 use crate::util::{code, command_dir, file_name, note_work, one_line, only_looks, parse_rfc3339_ms};
 
 /// The command line as its installer names it (it also installs it as `agent`).
@@ -1087,6 +1087,13 @@ impl crate::harness::Adapter for Cursor {
                 let path = self.transcript(ctx.account, s)?;
                 Ok(timed(crate::transcript::file_newer(&path, transcript_items, after)?, s, true, crate::util::mtime_ms(&path)))
             }
+        }
+    }
+
+    fn tool_output(&self, ctx: &Ctx, s: &Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
+        match s.surface {
+            Surface::App => Ok(app_tool_output(&self.app_database(ctx.account)?, &s.id, cursor, n)),
+            Surface::Cli => Ok(None),
         }
     }
 

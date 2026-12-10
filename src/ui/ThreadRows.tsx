@@ -2,7 +2,8 @@
 // folded tool runs, collapsed turn folds, messages said by you or the agent (or commands you ran
 // and your answers to questions), live streaming replies, and outgoing/queued prompts.
 
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { sessionToolOutput } from '../api';
 import { dismiss, type Ahead } from '../ahead';
 import { selectedForMenu, type MenuSpec } from '../contextMenu';
 import { fileInLine } from '../filePaths';
@@ -11,7 +12,8 @@ import { harnessOfKey, heldUntil } from '../harness';
 import { LiveReply } from '../liveReply';
 import { shownText } from '../threadFind';
 import { itemKey as keyOf, summarizeTools, summaryIcon, turnFoldLabel, turnMatchesFind, type ThreadRow, type ToolCall } from '../turnFolds';
-import type { Harness, Question, QueuedMessage, TranscriptItem } from '../types';
+import type { Harness, Question, QueuedMessage, ToolOutput, TranscriptItem } from '../types';
+import { errorText } from '../report';
 import { says } from '../windowFind';
 import { CodeBlock } from './CopyButton';
 import { DescriptionView, ImagesFrom } from './DescriptionEditor';
@@ -64,6 +66,151 @@ function MadeLine({ link }: { link: NonNullable<TranscriptItem['link']> }) {
   );
 }
 
+/** Per-thread on-demand loader and cache for clipped tool outputs (`SessionThread.tsx`). */
+export interface ToolOutputLoader {
+  get: (cursor: number, n: number) => ToolOutput | undefined;
+  load: (cursor: number, n: number) => Promise<ToolOutput>;
+}
+export const ThreadToolOutput = createContext<ToolOutputLoader | null>(null);
+
+/** Per-session cache and deduplicated loader for clipped tool outputs fetched on demand. */
+export function useToolOutputLoader(sessionKey: string): ToolOutputLoader {
+  const cached = useRef(new Map<string, ToolOutput>());
+  const inflight = useRef(new Map<string, Promise<ToolOutput>>());
+  useEffect(() => {
+    cached.current.clear();
+    inflight.current.clear();
+  }, [sessionKey]);
+  return useMemo<ToolOutputLoader>(
+    () => ({
+      get: (cursor, n) => cached.current.get(`${sessionKey}:${cursor}:${n}`),
+      load: (cursor, n) => {
+        const k = `${sessionKey}:${cursor}:${n}`;
+        const hit = cached.current.get(k);
+        if (hit) return Promise.resolve(hit);
+        const pendingReq = inflight.current.get(k);
+        if (pendingReq) return pendingReq;
+        const req = sessionToolOutput(sessionKey, cursor, n)
+          .then((res) => {
+            cached.current.set(k, res);
+            return res;
+          })
+          .finally(() => {
+            inflight.current.delete(k);
+          });
+        inflight.current.set(k, req);
+        return req;
+      },
+    }),
+    [sessionKey],
+  );
+}
+
+/** Skip URL linkifying on very large outputs to keep rendering responsive. */
+const LINKIFY_MAX = 200_000;
+/** Length or line count above which a tool output offers an Expand height / Shorter toggle. */
+const TALL_TOGGLE_MIN = 1500;
+const TALL_TOGGLE_LINES = 14;
+
+function isTallOutput(text: string): boolean {
+  if (text.length > TALL_TOGGLE_MIN) return true;
+  let lines = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10 && ++lines >= TALL_TOGGLE_LINES) return true;
+  }
+  return false;
+}
+
+function formatOutputSize(chars: number): string {
+  if (chars < 1000) return `${chars} chars`;
+  const kb = chars / 1024;
+  return kb >= 100 ? `${Math.round(kb)} KB` : `${kb.toFixed(1).replace(/\.0$/, '')} KB`;
+}
+
+/** A tool call's (or `!` command's) output block. When the page clipped it (`outputClipped`) and
+ *  `auto` is true (a tool call the user just expanded), fetches the full output on demand while
+ *  showing the head + tail preview immediately so there is no blank flash. When `auto` is false
+ *  (an inline `!` command always visible in the thread), offers a button to load it on click. */
+function ToolOutputBlock({ item, failed, auto, linkify = true }: { item: TranscriptItem; failed: boolean; auto: boolean; linkify?: boolean }) {
+  const loader = useContext(ThreadToolOutput);
+  const clippedOnPage = !!item.outputClipped && !!loader;
+  const [loaded, setLoaded] = useState<ToolOutput | null>(() => (clippedOnPage ? (loader.get(item.cursor, item.n) ?? null) : null));
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tall, setTall] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const fetchFull = useCallback(() => {
+    if (!loader) return;
+    setLoading(true);
+    setError(null);
+    loader.load(item.cursor, item.n).then(
+      (res) => {
+        if (!mounted.current) return;
+        setLoaded(res);
+        setLoading(false);
+      },
+      (err: unknown) => {
+        if (!mounted.current) return;
+        setError(errorText(err));
+        setLoading(false);
+      },
+    );
+  }, [loader, item.cursor, item.n]);
+
+  useEffect(() => {
+    if (!auto || !clippedOnPage || loaded) return;
+    fetchFull();
+  }, [auto, clippedOnPage, loaded, fetchFull]);
+
+  const text = loaded?.output ?? item.output ?? '';
+  const body = useMemo(() => (linkify && text.length <= LINKIFY_MAX ? linked(text) : undefined), [linkify, text]);
+  if (!text) return null;
+  const showHeightToggle = isTallOutput(text);
+  const status = loading ? (
+    <span>Loading full output…</span>
+  ) : error ? (
+    <>
+      <span>Couldn’t load full output: {error}</span>
+      <button type="button" className="ca-thread-outbtn" onClick={fetchFull}>
+        Retry
+      </button>
+    </>
+  ) : loaded?.clipped ? (
+    <span>Showing first and last 512 KB (output exceeds 1 MB).</span>
+  ) : !auto && clippedOnPage && !loaded ? (
+    <button type="button" className="ca-thread-outbtn" onClick={fetchFull}>
+      Show full output
+    </button>
+  ) : loaded ? (
+    <span>Full output · {formatOutputSize(text.length)}</span>
+  ) : null;
+
+  return (
+    <div className="ca-thread-outwrap">
+      <CodeBlock text={text} className={cx('ca-thread-out', failed && 'is-failed', tall && 'is-tall')}>
+        {body}
+      </CodeBlock>
+      {(status || showHeightToggle) && (
+        <div className="ca-meta ca-thread-outmeta">
+          <span className="ca-thread-outstatus">{status}</span>
+          {showHeightToggle && (
+            <button type="button" className="ca-thread-outbtn" onClick={() => setTall((v) => !v)}>
+              {tall ? 'Shorter' : 'Expand height'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** How a call shows (SessionThread `callState`): finished, running, waiting on you to allow it,
  *  or the last call of a turn that ended without its result (`unrun`). */
 export type CallState = 'done' | 'running' | 'asks' | 'open' | 'unrun';
@@ -72,7 +219,8 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
   const questions = item.questions?.length ? item.questions : null;
   // Questions it waits on you for show without a click, unless the reply area below shows them.
   const [open, setOpen] = useState(!!questions && state === 'asks' && !!onOpen);
-  const output = item.output ?? result?.output;
+  const outputItem = item.output != null ? item : result?.output != null ? result : undefined;
+  const output = outputItem?.output;
   const failed = item.failed || !!result?.failed;
   const detail = questions || item.input || output;
   const link = item.link ?? result?.link;
@@ -166,17 +314,13 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
         <div className="ca-thread-tooldetail">
           <QuestionList questions={questions} answers={result?.answers} />
           {/* Declined, or refused: why, from its result. Answered, the picks above say it all. */}
-          {failed && output && <CodeBlock text={output} className="ca-thread-out is-failed" />}
+          {failed && outputItem && <ToolOutputBlock item={outputItem} failed auto linkify={false} />}
         </div>
       )}
       {open && !questions && (
         <div className="ca-thread-tooldetail">
           {item.input && <CodeBlock text={item.input} className="ca-thread-in" run={item.shell && state !== 'asks' ? { folder: item.cwd ?? undefined } : undefined} />}
-          {output && (
-            <CodeBlock text={output} className={cx('ca-thread-out', failed && 'is-failed')}>
-              {linked(output)}
-            </CodeBlock>
-          )}
+          {outputItem && <ToolOutputBlock item={outputItem} failed={failed} auto />}
         </div>
       )}
     </div>
@@ -403,11 +547,7 @@ function RanCommand({ item, result }: { item: TranscriptItem; result?: Transcrip
     <div className="ca-thread-ran">
       {/* As typed in the session's box, led by its `!`. */}
       <CodeBlock text={`! ${item.input ?? ''}`} className="ca-thread-in" run={item.shell ? { folder: item.cwd ?? undefined, session: true } : undefined} />
-      {result?.output && (
-        <CodeBlock text={result.output} className={cx('ca-thread-out', failed && 'is-failed')}>
-          {linked(result.output)}
-        </CodeBlock>
-      )}
+      {result?.output && <ToolOutputBlock item={result} failed={failed} auto={false} />}
       {result?.text && <div className={cx('ca-meta ca-thread-ranmeta', failed && 'is-failed')}>{result.text}</div>}
     </div>
   );

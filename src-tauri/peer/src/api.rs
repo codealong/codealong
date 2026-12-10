@@ -10,6 +10,10 @@ use crate::model::Harness;
 /// The requests, by name.
 pub const SESSION_PAGE: &str = "session-page";
 pub const SESSION_NEWER: &str = "session-newer";
+/// Full output of a single clipped tool call (`params::ToolOutput`), read on demand when the call
+/// is expanded in the panel; answering `ToolOutput`. Macs before 2026-12-10 refuse it as a request
+/// they don't know.
+pub const SESSION_TOOL_OUTPUT: &str = "session-tool-output";
 pub const SESSION_PENDING: &str = "session-pending";
 pub const SESSION_ANSWER: &str = "session-answer";
 pub const SESSION_SEND: &str = "session-send";
@@ -279,590 +283,7 @@ pub const BOT_FRESH: &str = "bot-fresh";
 /// empty when it's missing, as the requests of older devices may leave it out. Where makers
 /// once wrote a request differently, the shape is the engine's windows', which every Mac has
 /// read from other Macs (`answers: null`, `now: false`, which Macs before them ignore).
-pub mod params {
-    use serde::{Deserialize, Serialize};
-    use serde_json::Value;
-
-    use super::{Place, StartSpec};
-
-    /// For a request about a session that carries nothing else: `session-pending`,
-    /// `session-way`, `session-stream`, `session-cancel`.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Session {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-    }
-
-    /// `session-page`: the newest page without `before`, else the one before that cursor.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Page {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub before: Option<u64>,
-    }
-
-    /// `session-newer`: what was said after the cursor `after`.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Newer {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub after: u64,
-    }
-
-    /// `session-answer`: allows or denies the call `id`, or with `answers` answers the
-    /// questions it asks (keyed by each question's text). A deny with `message` tells it what to
-    /// do instead, as Claude Code's own "No, and tell Claude what to do differently" does: Macs
-    /// before 2026-10-05 deny it and drop the words.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Answer {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub answer: Option<super::Answer>,
-        pub answers: Option<Value>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub message: Option<String>,
-    }
-
-    /// `session-send`: a prompt, into the turn the session is taking at once with `now`. `fyi`
-    /// marks an agent's message as a one-way notice so the receiver is told not to reply unless
-    /// blocked. `side` is the secret the `codealong` command hands on when the copy answering in a
-    /// side conversation runs it, there to tell its session something its user asked it to: the Mac
-    /// believes it's that copy's only when the secret is the one it gave a copy of that session.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Send {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub text: String,
-        pub now: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub fyi: bool,
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub side: String,
-    }
-
-    /// `session-steer` and `session-unqueue`: the queued message, by its id in
-    /// `Session::queued`.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Steer {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub id: String,
-    }
-
-    /// `session-discard-held`: discards a held outbox message (`id`, one of `Pending::held`).
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct DiscardHeld {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub id: String,
-    }
-
-    /// `session-use-held`: answers the pending question (`pending_id`) with the held outbox
-    /// message (`held_id`, one of `Pending::held`).
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    #[serde(rename_all = "camelCase")]
-    pub struct UseHeld {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub pending_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub pending_instance: Option<i64>,
-        pub held_id: String,
-    }
-
-    /// `session-ack-returned`: the returned queued message ids already saved into the reply box.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct AckReturned {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub ids: Vec<String>,
-    }
-
-    /// `session-task-output` and `session-task-stop`: the command, by its id in `Session::tasks`.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Task {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub id: String,
-    }
-
-    /// `session-run-command`: the command, led by `!` as the session's box takes one, or with
-    /// `block` a shell block from its conversation, whose own `!` is the shell's and whose
-    /// comments are left out. It runs in `folder`, or with none the folder the session works in.
-    /// With `fresh`, opens a new runner tab in `folder` instead of reusing an idle runner shell.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct RunCommand {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub text: String,
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub folder: String,
-        pub block: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub fresh: bool,
-    }
-
-    /// `session-model`: the model, as its account's list names it (`opus`, `haiku[1m]`).
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Model {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub model: String,
-    }
-
-    /// `session-effort`: the level, as its account's list names it (`high`, `xhigh`).
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Effort {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub effort: String,
-    }
-
-    /// `session-mode`: the mode, by its id (`SessionMode::id`: `auto`, `acceptEdits`).
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Mode {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub mode: String,
-    }
-
-    /// `session-resume`: where it goes on, and the prompt it goes on with, or none to wait for one.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Resume {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub resume: super::ResumeIn,
-        pub prompt: String,
-    }
-
-    /// `session-archive`: archives, or unarchives with `archived` false.
-    #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-    #[serde(default)]
-    pub struct Archive {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub archived: bool,
-    }
-
-    impl Default for Archive {
-        fn default() -> Archive {
-            Archive { key: String::new(), archived: true }
-        }
-    }
-
-    /// `session-done`: whether to end work under way too (a turn, or a command its turn left
-    /// running in the background), and, for a session the `codealong` command ends once its own
-    /// turn has (`session done me --archive`), whether its user asked it to close, so it's
-    /// marked seen and archived then too. A window's or another device's Done archives anyway.
-    /// `end_helpers` and `keep_helpers`: what you chose for its helpers whose work isn't over
-    /// (`Session::unfinished`), by their keys on its device, as you were shown them: those to end
-    /// with it, their work stopped, and those to make your own sessions, which they stay though
-    /// one finished meanwhile. Of the rest, one whose work isn't over is made yours and one whose
-    /// work is over ends, as all do from a request that names none (the command, older builds).
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default, rename_all = "camelCase")]
-    pub struct Done {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub stop: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub archive: bool,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        pub end_helpers: Vec<String>,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        pub keep_helpers: Vec<String>,
-    }
-
-    /// `session-rename`.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Rename {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub name: String,
-    }
-
-    /// `session-suggest`: the replies, in place of any it had; none takes them away. `picks`
-    /// are choices of the questions it asks to pick in place of replies, each by its label or as
-    /// `<header>: <label>` (suggestions.rs `picked`), and `pending` the id of those questions as
-    /// they were read (`Pending::id`): picks for others are turned down. `by` and `by_title` name the session that
-    /// suggests them, as its own device knows it, and `prompt_at` is the session's last prompt as
-    /// it read it: they're turned down when the session's been sent another since. Macs before
-    /// 2026-10-09 ignore it, and Macs before 2026-10-10 take picks without replies for none.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default, rename_all = "camelCase")]
-    pub struct Suggest {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub replies: Vec<String>,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        pub picks: Vec<String>,
-        /// Why each of `picks`, briefly, in their order: empty for a pick without one, and none
-        /// at all for picks without any. Macs before 2026-10-11 ignore them.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        pub why: Vec<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub pending: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub note: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub by: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub by_title: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub prompt_at: Option<i64>,
-    }
-
-    /// `session-tag`: an agent's read of a session, each field as `SessionInsight` has it and
-    /// left out where the agent didn't say (`asks_you` and `finished` 0 or 1, `risk` 0 to 3,
-    /// `landing`, `background` and `ending` by their names), in place of any tag it had; with
-    /// every field left out, the tag is taken away. A Mac from before 2026-11-10 doesn't know
-    /// `ending` and tags without it, nor one from before 2026-11-11 `waits_until` (when the reply
-    /// says the work goes on, in ms since the epoch). `by` and `by_title` name the tagging session as its own
-    /// device knows it, `note` is why in a sentence or two, and `prompt_at` is the session's
-    /// last prompt as the agent read it: the tag is turned down when the session's been sent
-    /// another since, and goes once it is.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default, rename_all = "camelCase")]
-    pub struct Tag {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub asks_you: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub landing: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub finished: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub risk: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub background: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub ending: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub waits_until: Option<i64>,
-        /// The words `waits_until` was read from (`--waits-until`): the session's Mac reads them
-        /// again from when its last reply was written, which only it knows (tags.rs
-        /// `waits_until`). A Mac from before 2026-11-18 takes `waits_until` as sent.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub waits_words: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub note: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub by: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub by_title: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub prompt_at: Option<i64>,
-    }
-
-    /// `session-fork`: the copy starts on `prompt`, or waits for one when it's empty. Forked from
-    /// one of the session's side conversations (`/fork` in its box), `side` is that one's id
-    /// (`Side::id`), and the copy is told what was said there first, which the session never
-    /// saw: only by a Mac that says `proto::SIDE_FORK`.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Fork {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub prompt: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub side: Option<String>,
-    }
-
-    /// `session-edit`: the copy goes up to just before the prompt whose conversation item has
-    /// `cursor` (`Item::cursor`), and starts on `prompt` in its place.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Edit {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub cursor: u64,
-        pub prompt: String,
-    }
-
-    /// Sessions by key: `mark-seen`, `mark-unread`, `session-aside`, `session-watch`.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Keys {
-        pub keys: Vec<String>,
-    }
-
-    /// `worktree-remove`: whether only to say what would happen, and whether to throw away what
-    /// only it has (Delete worktree), as `seen` (its `Lost::stamp`) says you were shown. A Mac
-    /// before 2026-12-07 reads neither, and removes it only where nothing would be lost.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Remove {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub dry_run: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub discard: bool,
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub seen: String,
-    }
-
-    /// `image-keep`: the image's name, and its bytes in base64.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct ImageKeep {
-        pub name: String,
-        pub data: String,
-    }
-
-    /// `image-read`: how a prompt refers to it, `images/<hash>.<ext>`.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct ImageRead {
-        pub path: String,
-    }
-
-    /// A PR, by its repo (`owner/name`) and number: `pr-detail`, `pr-merge-box`.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Pr {
-        pub repo: String,
-        pub number: u64,
-    }
-
-    /// `pr-review`: what the review says, and what it writes (optional for an approval). `draft`
-    /// is the stamp of the draft review the asking device showed (`pr::Draft::stamp`), none for
-    /// none shown: a review submits your draft, so the device asked refuses one whose draft isn't
-    /// the one shown, rather than publish what nobody read.
-    #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-    pub struct PrReview {
-        pub repo: String,
-        pub number: u64,
-        pub verdict: crate::pr::Verdict,
-        #[serde(default)]
-        pub body: String,
-        #[serde(default)]
-        pub draft: Option<String>,
-    }
-
-    /// `pr-merge`: the PR's node id, as its merge box gave it, and what to do.
-    #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-    pub struct PrMerge {
-        pub repo: String,
-        pub number: u64,
-        pub id: String,
-        pub op: crate::pr::Op,
-    }
-
-    /// `session-snooze`: until when (ms since the epoch), or awake with none.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Snooze {
-        pub keys: Vec<String>,
-        pub until: Option<i64>,
-        /// Until each one's account has room again, `until` at the latest: it comes back sooner
-        /// once the usage limit that stopped it is over. A device of a build before 2026-11-26
-        /// snoozes it until `until`.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub room: bool,
-        /// Event that wakes the snooze early before `until` (`SnoozeWake`). When `Room`, `room`
-        /// is also set so older builds honor it; older callers that set only `room: true` read
-        /// as `Some(SnoozeWake::Room)` via `wake_on`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub wake: Option<crate::model::SnoozeWake>,
-    }
-
-    impl Snooze {
-        /// The early wakeup event requested, whether given as `wake` or the legacy `room` flag.
-        pub fn wake_on(&self) -> Option<crate::model::SnoozeWake> {
-            self.wake.or(self.room.then_some(crate::model::SnoozeWake::Room))
-        }
-    }
-
-    /// `session-quiet`: quiet, or heard again.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Quiet {
-        pub keys: Vec<String>,
-        pub quiet: bool,
-    }
-
-    /// `session-label`: labels put on, by name or id, and taken off, by id or name.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Label {
-        pub keys: Vec<String>,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        pub add: Vec<String>,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        pub remove: Vec<String>,
-    }
-
-    /// `session-raise`: moved to the top, or back to their places. An agent's (`agent`, or one
-    /// asked through the command) says who it was and why, and goes after the ones you moved.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default, rename_all = "camelCase")]
-    pub struct Raise {
-        pub keys: Vec<String>,
-        pub raised: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub agent: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub by: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub by_title: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub note: Option<String>,
-    }
-
-    /// `session-pin`: pinned, or unpinned.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Pin {
-        pub keys: Vec<String>,
-        pub pinned: bool,
-    }
-
-    /// `session-own`: the helpers to make sessions of your own.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Own {
-        pub keys: Vec<String>,
-    }
-
-    /// `search`: sessions whose prompts and replies have every word.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Search {
-        pub words: Vec<String>,
-        /// Most sessions to return; omitted uses the quick panel's default (200).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub limit: Option<u32>,
-    }
-
-    /// `route`: where `text` goes among `project`'s worktrees (empty for all of them).
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Route {
-        pub project: String,
-        pub text: String,
-    }
-
-    /// `start`: a session in one of the device's worktrees.
-    #[derive(Serialize, Deserialize, Clone, Debug)]
-    pub struct Start {
-        pub spec: StartSpec,
-    }
-
-    /// `start-pick`: what `codealong start` was given, for the device to pick by.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default, rename_all = "camelCase")]
-    pub struct StartPick {
-        /// A folder on the device, `~/` for its home: the worktree it's in. Empty for `repo`'s
-        /// main checkout there.
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub folder: String,
-        /// The repo (`owner/name`) whose main checkout an empty `folder` names.
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub repo: String,
-        /// In none of its worktrees: a folder of its own among the device's chats.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub chat: bool,
-        /// An account, a routing group, or `auto`.
-        pub account: String,
-        /// None for the account's own first place (its `start` setting's).
-        pub place: Option<Place>,
-        pub model: Option<String>,
-        pub effort: Option<String>,
-    }
-
-    /// `side-ask`: the question for its side conversation, and the one it goes on in where a
-    /// window showed one as it was asked (`SideKept::id`). A device of a build before `from` asks
-    /// the open one, or starts a new one, so it's asked with `from` only when it says it knows
-    /// `proto::SIDE_FROM`.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct Side {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub text: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub from: Option<String>,
-        /// Marks the session seen as of when the question came, once its copy has it: an answer
-        /// is later whenever the mark is taken, so it brings the session back (⌘⏎ in the side
-        /// conversation's box). A device of a build before 2026-11-10 leaves it unseen.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub seen: bool,
-        /// Sends the question immediately while the copy is answering, steering into or
-        /// interrupting the active turn instead of queueing behind it.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub now: bool,
-    }
-
-    /// `account-sign-in`: the account, by the name the device asked has it by.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct AccountSignIn {
-        pub account: String,
-    }
-
-    /// `account-sign-in-code`, `account-sign-in-state`, `account-sign-in-cancel`: the sign-in, by
-    /// its id (`SignInRun::id`), and for `account-sign-in-code` the code its page gave you.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct SignInStep {
-        pub id: String,
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub code: String,
-    }
-
-    /// `side-forget`: the kept side conversation, by its id (`SideKept::id`).
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct SideForget {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub id: String,
-    }
-
-    /// `side-stop`: stops the session's running side conversation turn (the open one, or `from`
-    /// when viewing a closed one still answering), returning any drained queued question texts.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct SideStop {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub from: Option<String>,
-    }
-
-    /// `side-unqueue`, `side-steer`: acts on one queued turn (`SideTurn::id`) of a session's
-    /// side conversation.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default)]
-    pub struct SideTurnAct {
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub key: String,
-        pub id: String,
-    }
-
-    /// `bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`: kept with the bots'
-    /// other shapes.
-    pub use crate::bots::{BotAnswer, BotFresh, BotPage, BotPause, BotSend};
-}
+pub mod params;
 
 /// Who may make a request of a device, as the device asked decides it (the engine's peers.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -879,9 +300,10 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 70] = [
+pub const REQUESTS: [(&str, Reach); 71] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
+    (SESSION_TOOL_OUTPUT, Reach::Read),
     (SESSION_PENDING, Reach::Read),
     (SESSION_WAY, Reach::Read),
     (SESSION_STREAM, Reach::Read),
@@ -1019,6 +441,11 @@ pub struct Item {
     pub input: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// True when `output` was clipped from a longer record (`transcript::OUTPUT_MAX`): a window
+    /// fetches the full output on demand when the call is expanded (`SESSION_TOOL_OUTPUT`). Macs
+    /// before 2026-12-10 sent none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub output_clipped: bool,
     #[serde(default)]
     pub failed: bool,
     /// A prompt of yours the session took back before its agent answered, so the agent never
@@ -1091,6 +518,17 @@ pub struct Page {
     pub before: Option<u64>,
     /// Where reading on, for what comes next, starts.
     pub after: u64,
+}
+
+/// Full output of a single tool call read on demand from a session's record (`SESSION_TOOL_OUTPUT`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ToolOutput {
+    pub output: String,
+    /// True when the output still exceeded the on-demand cap (`transcript::FULL_OUTPUT_MAX`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clipped: bool,
 }
 
 /// What a session waits on you for, when it's a tool call you can allow or deny.
@@ -1843,9 +1281,9 @@ mod tests {
     fn a_page_reads_back_what_it_wrote() {
         let page = Page {
             items: vec![
-                Item { at: 1, kind: "you".into(), text: "Fix the build".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, failed: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 0, n: 0 },
-                Item { at: 2, kind: "tool".into(), text: "Bash · `cargo test`".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: Some("t1".into()), input: Some("cargo test".into()), output: Some("ok".into()), failed: false, withdrawn: false, stop: false, questions: vec![Question { question: "Which?".into(), header: None, options: vec![Choice { label: "This".into(), description: None, recommended: false }], multi_select: false, form: None }], answers: [("Which?".to_string(), vec!["This".to_string()])].into(), link: Some(Link { url: "https://claude.ai/artifact/Vuaw".into(), title: "Dashboard".into(), note: None }), sent: Some(SentFiles { files: vec!["/Users/me/app/shot.png".into()], caption: Some("Before and after".into()) }), earlier: true, cursor: 120, n: 1 },
-                Item { at: 3, kind: "peer".into(), text: "Which test fails?\n\nThe parser's, I think.".into(), from: Some("Review the parser".into()), from_key: Some("claude:work:parser".into()), from_side: None, fyi: true, glance: None, id: None, input: None, output: None, failed: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 300, n: 0 },
+                Item { at: 1, kind: "you".into(), text: "Fix the build".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 0, n: 0 },
+                Item { at: 2, kind: "tool".into(), text: "Bash · `cargo test`".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: Some("t1".into()), input: Some("cargo test".into()), output: Some("ok".into()), output_clipped: true, failed: false, withdrawn: false, stop: false, questions: vec![Question { question: "Which?".into(), header: None, options: vec![Choice { label: "This".into(), description: None, recommended: false }], multi_select: false, form: None }], answers: [("Which?".to_string(), vec!["This".to_string()])].into(), link: Some(Link { url: "https://claude.ai/artifact/Vuaw".into(), title: "Dashboard".into(), note: None }), sent: Some(SentFiles { files: vec!["/Users/me/app/shot.png".into()], caption: Some("Before and after".into()) }), earlier: true, cursor: 120, n: 1 },
+                Item { at: 3, kind: "peer".into(), text: "Which test fails?\n\nThe parser's, I think.".into(), from: Some("Review the parser".into()), from_key: Some("claude:work:parser".into()), from_side: None, fyi: true, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 300, n: 0 },
                 Item {
                     at: 5,
                     kind: "codealong".into(),
@@ -1862,6 +1300,7 @@ mod tests {
                     id: None,
                     input: None,
                     output: None,
+                    output_clipped: false,
                     failed: false,
                     withdrawn: false,
                     stop: false,
@@ -1873,7 +1312,7 @@ mod tests {
                     cursor: 380,
                     n: 0,
                 },
-                Item { at: 4, kind: "note".into(), text: "Stopped from Codealong (your phone)".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, failed: false, withdrawn: false, stop: true, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 360, n: 0 },
+                Item { at: 4, kind: "note".into(), text: "Stopped from Codealong (your phone)".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, output_clipped: false, failed: false, withdrawn: false, stop: true, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 360, n: 0 },
             ],
             before: Some(0),
             after: 400,

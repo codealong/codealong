@@ -46,8 +46,8 @@ export interface FindAsk {
 }
 
 /** Inside a root but not the conversation's words: the buttons on a code block, what it says
- *  when a run fails. */
-const SKIP = '.ca-codeblock-tools, .ca-codeblock-note, [aria-hidden="true"]';
+ *  when a run fails, and a tool output's loading/height footer. */
+const SKIP = '.ca-codeblock-tools, .ca-codeblock-note, .ca-thread-outmeta, [aria-hidden="true"]';
 /** What a line of a message is laid out in: text in two of them reads with a break between it, as
  *  the pages further back are counted (threadFind.ts), where their text nodes would run together. */
 const BLOCK = 'p, li, pre, blockquote, td, th, div';

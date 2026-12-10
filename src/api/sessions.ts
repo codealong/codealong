@@ -1,6 +1,6 @@
 // Session triage, lifecycle (start/fork/move/resume/done), transcript, control, skills, and routing.
 
-import type { Answers, ArchivedPage, ArchivedQuery, CloseOutcome, HostedStream, IdlePlan, ModeSwitched, Pending, ResumeIn, Route, RouteNote, Sent, SkillsListed, SnoozeWake, StaleOutcome, StalePlan, Started, StartOptions, StartPlace, StartSpec, TranscriptPage, Unqueued, Way } from '../types';
+import type { Answers, ArchivedPage, ArchivedQuery, CloseOutcome, HostedStream, IdlePlan, ModeSwitched, Pending, ResumeIn, Route, RouteNote, Sent, SkillsListed, SnoozeWake, StaleOutcome, StalePlan, Started, StartOptions, StartPlace, StartSpec, ToolOutput, TranscriptPage, Unqueued, Way } from '../types';
 import { serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
 /** Answers what the terminal of a start that hasn't made its session waits on with one of the
@@ -256,6 +256,12 @@ export async function sessionPage(key: string, before: number | null): Promise<T
 export async function sessionNewer(key: string, after: number): Promise<TranscriptPage> {
   if (!inTauri) return { items: [], before: null, after };
   return serverCall('session_newer', { key, after });
+}
+
+/** Full output of a single clipped tool item (`outputClipped`), read on demand when expanded. */
+export async function sessionToolOutput(key: string, cursor: number, n: number): Promise<ToolOutput> {
+  if (!inTauri) return { output: '', clipped: false };
+  return serverCall('session_tool_output', { key, cursor, n });
 }
 
 /** How a message sent to a session would reach it, for its box to say (send.rs `way_in`); null

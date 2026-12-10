@@ -112,6 +112,12 @@ pub trait Adapter: Sync {
         bail!("Codealong can't read {} conversations yet.", self.harness().word())
     }
 
+    /// Full output of the clipped tool item at `(cursor, n)` in the session's record, loaded on
+    /// demand when the call is expanded (`api::SESSION_TOOL_OUTPUT`).
+    fn tool_output(&self, _ctx: &Ctx, _session: &Session, _cursor: u64, _n: u32) -> Result<Option<codealong_peer::api::ToolOutput>> {
+        Ok(None)
+    }
+
     /// What the session is writing that its record doesn't have yet, where the harness hands
     /// Codealong a reply as it's written: the panel shows it at the end of the conversation until
     /// the record catches up. Asked as a panel opens and as the record grows, so it only looks.

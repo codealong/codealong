@@ -1583,6 +1583,13 @@ window.__TAURI_INTERNALS__ = {
         ] };
       });
     }
+    // On-demand full output of a clipped tool call (calls.rs `session_tool_output`).
+    if (cmd === 'session_tool_output') {
+      var a = args || {};
+      var hit = (window.__TOOL_OUTPUTS__ || {})[a.cursor + ':' + a.n];
+      if (hit) return typeof hit === 'string' ? { output: hit, clipped: false } : hit;
+      return Promise.reject(new Error("That tool output is no longer in the session's record."));
+    }
     // What PREVIEW_TRANSCRIPT's session waits on you to allow, as the engine read it, or what an
     // insights fixture says a session waits on; nothing else waits.
     if (cmd === 'session_pending') {

@@ -556,6 +556,10 @@ pub(super) fn tail_of(bubbles: &[Bubble], own: Option<&str>) -> Tail {
 /// A message's items (transcript.rs): your prompt, the agent's words, or one of its calls with
 /// what it gave back, which the app keeps on the call itself.
 pub(super) fn bubble_items(v: &Value) -> Vec<Item> {
+    bubble_items_capped(v, OUTPUT_MAX)
+}
+
+fn bubble_items_capped(v: &Value, output_max: usize) -> Vec<Item> {
     let Some(b) = bubble(v) else { return Vec::new() };
     let mut out = Vec::new();
     if b.you {
@@ -566,10 +570,18 @@ pub(super) fn bubble_items(v: &Value) -> Vec<Item> {
     }
     if let Some(c) = &b.call {
         let shell = c.command.as_deref().is_some_and(|cmd| !cmd.trim().is_empty() && kept_whole(cmd));
+        let (output, output_clipped) = match c.output.as_deref() {
+            Some(o) => {
+                let (clipped_out, clipped) = clip_output_to(o, output_max);
+                (Some(clipped_out), clipped)
+            }
+            None => (None, false),
+        };
         out.push(Item {
             id: Some(c.id.clone()).filter(|id| !id.is_empty()),
             input: Some(clip_input(&c.input)).filter(|i| !i.is_empty()),
-            output: c.output.as_deref().map(clip_output),
+            output,
+            output_clipped,
             failed: c.failed,
             shell,
             cwd: c.cwd.clone().filter(|_| shell),
@@ -583,6 +595,18 @@ pub(super) fn bubble_items(v: &Value) -> Vec<Item> {
         out.push(item(b.at, "note", e.clone()));
     }
     out
+}
+
+/// Full tool output for item `(cursor, n)` of an app chat (`cursor` is 1-based message index).
+pub(super) fn app_tool_output(db: &Connection, chat: &str, cursor: u64, n: u32) -> Option<codealong_peer::api::ToolOutput> {
+    let idx = cursor.checked_sub(1)? as usize;
+    let ids = message_ids(db, chat);
+    let entry = ids.get(idx)?;
+    let found = messages(db, chat, std::slice::from_ref(entry));
+    let v = found.get(&entry.0)?;
+    bubble_items_capped(v, FULL_OUTPUT_MAX).into_iter().nth(n as usize).and_then(|it| {
+        it.output.map(|output| codealong_peer::api::ToolOutput { output, clipped: it.output_clipped })
+    })
 }
 
 /// A page of an app chat's conversation, back from `before` (from the newest when none). A

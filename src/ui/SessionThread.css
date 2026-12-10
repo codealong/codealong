@@ -430,6 +430,42 @@
 .ca-thread-tooldetail .ca-thread-in {
   color: var(--ink);
 }
+.ca-thread-tooldetail .ca-thread-out.is-tall,
+.ca-thread-ran .ca-thread-out.is-tall {
+  max-height: 70vh;
+}
+.ca-thread-outwrap {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.ca-thread-outmeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 2px;
+}
+.ca-thread-outstatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ca-thread-outbtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.ca-thread-outbtn:hover {
+  color: var(--ink);
+}
 .ca-thread-tooldetail .ca-thread-out.is-failed,
 .ca-thread-ran .ca-thread-out.is-failed,
 .ca-thread-ranmeta.is-failed {
