@@ -109,6 +109,18 @@ pub(super) fn image_read(_engine: &Handle, c: &Call) -> Result<Value, String> {
     serde_json::to_value(api::Image { data: data_encoding::BASE64.encode(&bytes), mime: attachments::mime(&p.path).into() }).map_err(words)
 }
 
+/// A part of a file a session's agent handed you, for another device to show in the conversation:
+/// which file, its record says (`transcript::sent_at`), so nothing else on this Mac can be read.
+pub(super) fn sent_file(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::SentFile = c.read()?;
+    let (board, archived) = engine.snapshot();
+    let cfg = config::current().map_err(words)?;
+    let may_read = |key: &str| boundary_may_read_in(&cfg, &board, &archived, c.from, key);
+    let sent = transcript::sent_at(&board, &archived, &cfg, c.session()?, (p.cursor, p.n), may_read).map_err(words)?;
+    let file = sent.get(p.file as usize).ok_or("That session sent no such file.")?;
+    to_value(crate::sentfile::part(std::path::Path::new(file), p.from)?)
+}
+
 /// An image a session on another device refers to (`images/<hash>.<ext>`), for a window here to
 /// show (lib.rs `serve_image`): asked of that device (`api::IMAGE_READ`) and kept here by the
 /// bytes that came (`attachments::keep_image_in`), so it's asked for once. One at a time from

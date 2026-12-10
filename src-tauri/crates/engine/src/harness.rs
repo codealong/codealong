@@ -118,6 +118,12 @@ pub trait Adapter: Sync {
         Ok(None)
     }
 
+    /// What the session said and did at `cursor`, a place one of its items has: for the files a
+    /// call there handed you (`transcript::sent_at`), so only of a harness whose calls hand any.
+    fn conversation_at(&self, _ctx: &Ctx, _session: &Session, _cursor: u64) -> Result<Vec<crate::transcript::Item>> {
+        Ok(Vec::new())
+    }
+
     /// What the session is writing that its record doesn't have yet, where the harness hands
     /// Codealong a reply as it's written: the panel shows it at the end of the conversation until
     /// the record catches up. Asked as a panel opens and as the record grows, so it only looks.

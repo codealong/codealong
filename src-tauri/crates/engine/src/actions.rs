@@ -336,6 +336,8 @@ const REQUESTS: &[Request] = &[
     // An image is megabytes, which a connection through a relay takes a while over.
     Request { name: api::IMAGE_KEEP, here: image_keep, wait: Some(IMAGE_WAIT), ..ANY },
     Request { name: api::IMAGE_READ, here: image_read, wait: Some(IMAGE_WAIT), ..ANY },
+    // So is a part of a file a session handed you.
+    Request { name: api::SENT_FILE, here: sent_file, wait: Some(IMAGE_WAIT), ..ANY },
     // A search runs as you type, so a device slow to answer is left out rather than waited for.
     Request { name: api::SEARCH, here: search, back: found_back, wait: Some(Duration::from_secs(4)), ..ANY },
     Request { name: api::ARCHIVED_SESSIONS, here: archived_sessions, wait: Some(Duration::from_secs(4)), ..ANY },
@@ -775,8 +777,8 @@ pub fn local(engine: &Handle, from: &From, name: &str, key: &str, params: impl S
 }
 
 /// The requests that hand over what a session said: its conversation, what it waits on, what it
-/// printed, a side conversation about it.
-pub(crate) const READS_TEXT: [&str; 13] = [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF];
+/// printed, the files it sent, a side conversation about it.
+pub(crate) const READS_TEXT: [&str; 14] = [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_TOOL_OUTPUT, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SENT_FILE, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF];
 
 /// Turns down, from a session outside a boundary group (boundary.rs), a request that would hand
 /// it what one of the group's sessions said: asked by the `codealong` command, which says which
@@ -2574,8 +2576,9 @@ mod tests {
         let archived = crate::archived::ArchivedIndex::default();
 
         // All three side mutation/control endpoints must be gated by `READS_TEXT` so `actions::local`
-        // rejects restricted remote Macs (`From::Device`) before mutating or returning any side text.
-        for name in [api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER] {
+        // rejects restricted remote Macs (`From::Device`) before mutating or returning any side text,
+        // and so must the files a session sent.
+        for name in [api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, api::SENT_FILE] {
             assert!(READS_TEXT.contains(&name), "{name} must be in READS_TEXT");
             let err = boundary_may_read_in(&cfg, &board, &archived, &From::Device, &key).unwrap_err();
             assert!(err.contains("Work"), "{name}: {err}");

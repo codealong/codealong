@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::http::{header, Response, StatusCode};
 
-use crate::os;
+use codealong_engine::sentfile::asks_first;
 
 /// The most of a file one ranged request is answered with.
 const PART: u64 = 4 << 20;
@@ -36,27 +36,6 @@ fn requested(path: &str) -> Option<PathBuf> {
     let decoded = urlencoding::decode(path.strip_prefix('/')?).ok()?;
     let path = PathBuf::from(decoded.into_owned());
     path.is_absolute().then_some(path)
-}
-
-/// Whether macOS asks before Codealong reads a file there: in Desktop, Documents or Downloads, on
-/// another volume, in iCloud Drive or a cloud folder, or in another app's container (held.rs,
-/// .claude/rules/macos-privacy.md). Asked of where a file really is (`real`): a link into
-/// Downloads, or a path through `..`, reads Downloads all the same, and so does one through the
-/// data volume's own name for it, which realpath keeps. No other OS asks.
-fn asks_first(real: &Path) -> bool {
-    if !os::is_macos() {
-        return false;
-    }
-    let real = real.strip_prefix("/System/Volumes/Data").map_or(real.to_path_buf(), |p| Path::new("/").join(p));
-    let mut parts = real.components().map(|c| c.as_os_str().to_string_lossy());
-    let (Some(_root), Some(top)) = (parts.next(), parts.next()) else { return false };
-    if top == "Volumes" {
-        return true;
-    }
-    let (Some(_user), Some(first), second) = (parts.next(), parts.next(), parts.next()) else { return false };
-    top == "Users"
-        && (matches!(first.as_ref(), "Desktop" | "Documents" | "Downloads")
-            || (first == "Library" && second.is_some_and(|s| matches!(s.as_ref(), "Mobile Documents" | "CloudStorage" | "Containers" | "Group Containers"))))
 }
 
 /// What a window can do with a file a session sent you, found by looking it up, never reading it,
@@ -295,26 +274,6 @@ mod tests {
     }
 
     #[test]
-    fn macos_asks_first_in_its_protected_places() {
-        let _mac = os::AsIf::new(os::Os::MacOs);
-        let asks = |p: &str| asks_first(Path::new(p));
-        assert!(asks("/Users/me/Downloads/clip.mp4"));
-        assert!(asks("/Users/me/Desktop/shot.png"));
-        assert!(asks("/Users/me/Documents/northwind/after.png"));
-        assert!(asks("/Users/me/Library/Mobile Documents/com~apple~CloudDocs/a.png"));
-        assert!(asks("/Users/me/Library/Containers/com.example.atlas/Data/a.png"));
-        assert!(asks("/Volumes/Atlas/renders/b.mov"));
-        assert!(asks("/System/Volumes/Data/Users/me/Downloads/clip.mp4"));
-        assert!(!asks("/System/Volumes/Data/private/tmp/clip.mp4"));
-        assert!(!asks("/private/tmp/scratchpad/teaser.mp4"));
-        assert!(!asks("/Users/me/Library/Application Support/Codealong/chats/videos/a.mp4"));
-        assert!(!asks("/Users/me/projects/kestrel/Downloads/a.png"));
-        assert!(!asks("/Users/me/DownloadsArchive/a.png"));
-        assert!(!asks("/Users/me"));
-        os::as_if(os::Os::Linux, || assert!(!asks("/Users/me/Downloads/clip.mp4")));
-    }
-
-    #[test]
     fn a_file_is_answered_in_part_or_whole() {
         let dir = std::env::temp_dir().join(format!("codealong-sentfiles-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -342,7 +301,7 @@ mod tests {
 
         // A link named as a picture to a file that isn't one is neither shown nor served.
         let link = dir.join("preview.png");
-        os::files::symlink(&notes, &link).unwrap();
+        crate::os::files::symlink(&notes, &link).unwrap();
         assert_eq!(respond(&format!("/{}", urlencoding::encode(link.to_str().unwrap())), false, None).unwrap_err(), StatusCode::FORBIDDEN);
         let states = states(&[film.to_str().unwrap().into(), link.to_str().unwrap().into(), notes.to_str().unwrap().into(), dir.join("gone.png").to_str().unwrap().into(), "shots/after.png".into()]);
         assert_eq!(states, [State::Here, State::Gone, State::Gone, State::Gone, State::Gone]);
@@ -363,7 +322,7 @@ mod tests {
 
         // A `.md` symlink pointing to a non-markdown file is refused too.
         let link = dir.join("tricky.md");
-        os::files::symlink(&secret, &link).unwrap();
+        crate::os::files::symlink(&secret, &link).unwrap();
         assert!(read_markdown(&link, false).is_err());
 
         assert!(read_markdown(Path::new("relative.md"), false).is_err());

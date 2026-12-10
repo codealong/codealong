@@ -947,7 +947,9 @@ that opens its kind, as a double-click in the Finder would; an app, a script or 
 in the Finder instead, so a click never runs anything. A file sent from a scratch folder is often
 cleared by the time you look: it's left as its name, which says so where you clicked. One
 Codealong can't play (a format its web view doesn't take) says so in its place. A session on
-another machine has its files there, so they're listed, not shown, and don't open. An Antigravity
+another machine has its files there, so they're listed, not shown, and don't open. On your phone an
+image shows in place too and any of the files opens on a tap, read from the session's machine, which
+hands over only files a session of its sent you; one in a folder macOS asks about opens only there. An Antigravity
 conversation shows the files it writes for you to read (the ones it marks for you, a plan or a
 walkthrough) the same way, under their call with the summary it gave and the images they hold, and
 the call stays out of a fold; a carousel it writes is drawn as one, a slide at a time. A full path an agent writes as code in a reply (`/private/tmp/…/plan.md`,

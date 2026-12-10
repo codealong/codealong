@@ -195,6 +195,13 @@ pub const IMAGE_MAX_BYTES: usize = 20 * 1024 * 1024;
 /// An image a prompt refers to (`path`, `images/<hash>.<ext>`), answering `Image`. Only images
 /// Codealong kept are read.
 pub const IMAGE_READ: &str = "image-read";
+/// A file a session's agent handed you (`params::SentFile`: one of those a call lists, `Item::sent`),
+/// a part at a time (`FILE_PART_BYTES`), answering `FilePart`. Named by the call, not by its path:
+/// the device asked reads which file that is from the session's own record, so nothing else there
+/// can be read through it. Devices before 2026-12-11 refuse it as a request they don't know.
+pub const SENT_FILE: &str = "session-sent-file";
+/// The most of a file one `session-sent-file` answers with.
+pub const FILE_PART_BYTES: usize = 1024 * 1024;
 /// Removes a worktree (`key`, its lane's id) when nothing in it would be lost (the lane's
 /// `cleanup`), through the repo's own teardown when it declares one, answering `Removal`; with
 /// `dry_run`, only says whether it can go and what would run; with `discard`, Delete worktree's
@@ -305,7 +312,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 72] = [
+pub const REQUESTS: [(&str, Reach); 73] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_TOOL_OUTPUT, Reach::Read),
@@ -326,6 +333,7 @@ pub const REQUESTS: [(&str, Reach); 72] = [
     (PR_DETAIL, Reach::Read),
     (PR_MERGE_BOX, Reach::Read),
     (IMAGE_READ, Reach::Read),
+    (SENT_FILE, Reach::Read),
     (BOT_CONVERSATION, Reach::Read),
     (MARK_SEEN, Reach::Organize),
     (MARK_UNREAD, Reach::Organize),
@@ -855,6 +863,19 @@ pub struct Image {
     pub mime: String,
 }
 
+/// A part of a file an agent handed you (`session-sent-file`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FilePart {
+    /// The part's bytes, in base64: none past the file's end.
+    pub data: String,
+    /// How big the whole file is now.
+    pub size: u64,
+    /// When it last changed, in ms: another in a later part than in the first means the parts are
+    /// of two different files, to read again from the start.
+    pub changed: i64,
+}
+
 /// What being done with a session came to (`session-done`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -1347,6 +1368,7 @@ mod tests {
         assert_eq!(v(&params::Page { key: String::new(), before: None }), json!({ "before": null }));
         assert_eq!(v(&params::Page { key: key(), before: Some(120) }), json!({ "key": "claude:claude:abc", "before": 120 }));
         assert_eq!(v(&params::Newer { key: key(), after: 400 }), json!({ "key": "claude:claude:abc", "after": 400 }));
+        assert_eq!(v(&params::SentFile { key: key(), cursor: 400, n: 1, file: 2, from: 4096 }), json!({ "key": "claude:claude:abc", "cursor": 400, "n": 1, "file": 2, "from": 4096 }));
         let answer = params::Answer { key: String::new(), id: "t1".into(), answer: Some(Answer::Deny), answers: None, message: None };
         assert_eq!(v(&answer), json!({ "id": "t1", "answer": "deny", "answers": null }));
         let saying = params::Answer { message: Some("Explain it first".into()), ..answer.clone() };

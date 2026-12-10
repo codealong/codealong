@@ -1541,6 +1541,10 @@ impl crate::harness::Adapter for Antigravity {
         crate::transcript::file_tool_output(&path, conversation_items_full, cursor, n)
     }
 
+    fn conversation_at(&self, ctx: &Ctx, s: &Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
+        crate::transcript::file_at(&self.record(ctx, s)?, conversation_items, cursor)
+    }
+
     /// The command line's conversation takes a prompt typed into its terminal, or a new terminal
     /// that resumes it; one a print run has open takes nothing until that ends. Nothing reaches
     /// the app's from outside: the app comes forward with the prompt on the clipboard.
