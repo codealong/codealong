@@ -1917,10 +1917,10 @@ mod tests {
             cut_off: Some(NOW + 1),
             ..session(Status::Error, NOW + 1)
         });
-        crate::procs::record_unverifiable_cleanup(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, true);
         assert!(r.due(&b, &on(), NOW + 60_000).is_empty(), "cut-off hosted reviewer must not emit Job::CarryOn while account cleanup is blocked");
         assert_eq!(r.store.prs["o/r#7"].rounds[0].stage, ReviewStage::Reviewing, "review round must stay pending until cleanup settles");
-        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, false);
         let jobs = r.due(&b, &on(), NOW + 61_000);
         assert!(matches!(jobs.as_slice(), [Job::CarryOn { .. }]), "cut-off hosted reviewer must emit Job::CarryOn once cleanup clears: {jobs:?}");
     }
@@ -1945,7 +1945,7 @@ mod tests {
                 ..session(Status::Error, NOW + 1)
             });
         }
-        crate::procs::record_unverifiable_cleanup(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, true);
 
         // 1. Add AT_ONCE - 1 healthy PRs (3 when AT_ONCE=4): cleanup-blocked rounds must NOT starve them.
         let healthy_nums: Vec<u64> = (100..100 + (AT_ONCE as u64 - 1)).collect();
@@ -1984,7 +1984,7 @@ mod tests {
 
         // 3. Once cleanup settles while AT_ONCE - 1 healthy PRs are STILL running, returning rounds
         // must reacquire `AT_ONCE` capacity: only ONE waiting round may emit `Job::CarryOn`.
-        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, false);
         let resumed_first = r.due(&b, &on(), after_stuck + 1_000);
         assert_eq!(
             resumed_first.len(),
@@ -2021,7 +2021,7 @@ mod tests {
             cut_off: Some(cut_at),
             ..session(Status::Error, cut_at)
         });
-        crate::procs::record_unverifiable_cleanup(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, true);
         let jobs = r.due(&b, &on(), NOW + 60_000);
         assert!(jobs.is_empty(), "exhausted reviewer must not emit CarryOn: {jobs:?}");
         assert_eq!(
@@ -2029,7 +2029,7 @@ mod tests {
             ReviewStage::Failed,
             "exhausted reviewer must fail instead of waiting forever on unverifiable cleanup"
         );
-        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, false);
     }
 
     #[test]
@@ -2073,7 +2073,7 @@ mod tests {
                 ..session(Status::Error, NOW + 1)
             });
         }
-        crate::procs::record_unverifiable_cleanup(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, true);
         let healthy_nums: Vec<u64> = (100..100 + (AT_ONCE as u64 - 1)).collect();
         for &n in &healthy_nums {
             b2.prs.push(pr(n, HEAD));
@@ -2092,7 +2092,7 @@ mod tests {
             });
         }
         // Clear cleanup while STILL inside SHOW_MS: AT_ONCE - 1 healthy PRs are Working, so only 1 may CarryOn.
-        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, false);
         let capped = r2.due(&b2, &on(), NOW + 61_000);
         assert_eq!(capped.len(), 1, "returning CarryOns inside SHOW_MS must still respect AT_ONCE: {capped:?}");
         assert!(matches!(capped[0], Job::CarryOn { .. }));
@@ -2137,17 +2137,17 @@ mod tests {
         }
         // Add an extra fresh PR waiting for a slot.
         b.prs.push(pr(AT_ONCE as u64 + 1, HEAD));
-        crate::procs::record_unverifiable_cleanup(acct_blocked);
+        crate::procs::set_cleanup_blocked_for_test(acct_blocked, true);
 
         // Settle cleanup right AFTER `running`/`active` are computed (both start at AT_ONCE - 1)
         // and BEFORE the loop visits the cut-off PR (`CarryOn`) and the extra PR (`Review`).
         AFTER_SLOT_COUNT_HOOK.with(|slot| {
             *slot.borrow_mut() = Some(Box::new(move || {
-                crate::procs::clear_unverifiable_cleanup_for_test(acct_blocked);
+                crate::procs::set_cleanup_blocked_for_test(acct_blocked, false);
             }));
         });
         let due = r.due(&b, &on(), NOW + 60_000);
-        crate::procs::clear_unverifiable_cleanup_for_test(acct_blocked);
+        crate::procs::set_cleanup_blocked_for_test(acct_blocked, false);
         assert_eq!(
             due.len(),
             1,

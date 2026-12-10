@@ -6208,7 +6208,7 @@ done
         );
 
         // Park a switch-only `Waiting` entry behind a cleanup block.
-        crate::procs::record_unverifiable_cleanup(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, true);
         queue::flush_queued(ag.clone(), key.clone());
         assert!(handover::has_waiting_idle_dispatch(&key));
 
@@ -6220,7 +6220,7 @@ done
         assert!(!handover::has_active_idle_dispatch(&key), "clearing last pending switch must retire empty Waiting entry");
 
         // Clear cleanup block -> subsequent explicit switch runs immediately (`Switched::Now`).
-        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, false);
         assert_eq!(switch(&a_cfg, &key, Switch::Model("haiku"), None).unwrap(), Switched::Now);
         assert_eq!(current_option(&state().sessions[&key].options, "model").as_deref(), Some("haiku"));
         drop(ag);

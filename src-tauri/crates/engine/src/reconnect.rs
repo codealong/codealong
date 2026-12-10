@@ -298,8 +298,8 @@ pub struct Continuer {
     /// Exact interrupted turn identity for a hosted cut-off (`acp::cut_off_turn`), so two distinct
     /// cuts sharing the same displayed `s.last_activity` are each dispatched once.
     cut_turn: fn(&str) -> Option<i64>,
-    /// Whether automatic cut-off continuation for `account` is gated by a pending or unverifiable
-    /// adapter cleanup (`procs::is_cleanup_blocked`).
+    /// Whether automatic cut-off continuation for `account` is gated by a pending adapter cleanup
+    /// (`procs::is_cleanup_blocked`).
     cleanup_blocked: fn(&str) -> bool,
     /// Follow-up wake timer so retry deadlines fire even when no new board is published.
     wake: crate::automate::WakeTimer,
