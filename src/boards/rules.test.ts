@@ -76,6 +76,26 @@ describe('where an open PR is in its loop of checks, reviews and fixes', () => {
     expect(subjectsOf({ todoItems, todos, sessionItems: sessionItemsOf([lane]), lanes: [lane], prs: [] }).get('todo:p')?.stage).toBe('review');
   });
 
+  it('keeps a working parent with only a viaHelper ready PR in progress rather than ready to merge', () => {
+    const parent = fx.session({ key: 'claude:claude:parent', status: 'working' });
+    const helper = fx.session({ key: 'claude:claude:helper', status: 'idle', helper: { parent: parent.key } });
+    const mainLane: Lane = fx.lane({ id: '/r/main', repoSlug: 'acme/app', branch: 'main', pr: null, sessions: [parent] });
+    const helperLane: Lane = fx.lane({ id: '/r/h', repoSlug: 'acme/app', branch: 'feat', pr: fx.pr({ number: 23, state: 'approved' }), sessions: [helper] });
+    const readyPr = fx.prItem({
+      number: 23,
+      state: 'approved',
+      merge: 'clean',
+      lanes: ['/r/h'],
+      sessions: [
+        { key: helper.key, lane: '/r/h' },
+        { key: parent.key, lane: '/r/main', viaHelper: true },
+      ],
+    });
+    const subjects = subjectsOf({ todoItems: [], todos: [], sessionItems: sessionItemsOf([mainLane, helperLane]), lanes: [mainLane, helperLane], prs: [readyPr] });
+    expect(at2(subjects, `session:${parent.key}`).stage).toBe('progress');
+    expect(at2(subjects, `session:${helper.key}`).stage).toBe('ready');
+  });
+
   it('takes a todo into the loop by the board’s copy of its PR, though its worktree’s still says draft', () => {
     const lane: Lane = fx.lane({ id: '/r/app', pr: fx.pr({ state: 'draft' }) });
     const t = fx.todo({ id: 'p', status: 'in-progress', worktrees: ['/r/app'] });

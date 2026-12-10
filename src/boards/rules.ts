@@ -7,7 +7,7 @@
 // without a rule (`columnOf`).
 
 import { refId, type RefKind } from '../canvas/model';
-import { AGENT_BAY, sessionPrs } from '../lanes';
+import { AGENT_BAY, sessionDirectPrs } from '../lanes';
 import { agentReviewing, prReady, type PrFacts } from '../prStatus';
 import { sectionOf, todoPr, withReviewers, type TodoItem } from '../todos';
 import type { Label, Lane, Pr, PrItem, Session, Todo } from '../types';
@@ -59,7 +59,7 @@ export function sessionStage(r: SessionItem, prs: PrItem[]): Exclude<Stage, 'tod
   const s = r.session;
   const busy = s.status === 'working' || s.status === 'needs' || s.status === 'error';
   if (s.archived && !busy) return 'done';
-  const worked = sessionPrs(prs, r.lane, s);
+  const worked = sessionDirectPrs(prs, r.lane, s);
   const pr = worked.find((p) => p.state !== 'merged' && p.state !== 'closed') ?? worked[0];
   const stage = prStage(pr && factsOf(pr, prs));
   if (inPrLoop(stage)) return stage;

@@ -427,6 +427,14 @@ export function sessionPrs(prs: PrItem[], lane: Lane, s: Session): Pr[] {
   return lane.pr && (s.branch ?? lane.branch) === lane.branch ? [lane.pr] : [];
 }
 
+/** The PRs a session directly worked on (excluding `viaHelper` links from its helpers), for
+ *  work-status classification in Kanban (`sessionStage`) and Canvas (`actionOf`). */
+export function sessionDirectPrs(prs: PrItem[], lane: Lane, s: Session): Pr[] {
+  const worked = prs.filter((p) => p.sessions.some((x) => x.key === s.key && !x.viaHelper));
+  if (worked.length > 0) return worked;
+  return lane.pr && (s.branch ?? lane.branch) === lane.branch ? [lane.pr] : [];
+}
+
 /** The PRs a session's row in Sessions shows: its open PRs from the board (`openPrs`, including
  *  open PRs associated through its helpers), plus its worktree's PR (unless hidden under its
  *  worktree's heading, `inWorktree`, which already shows `lane.pr`). Deduplicated by URL. */

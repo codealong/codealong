@@ -656,10 +656,16 @@ pub fn snoozes_woken(board: &Board, snoozed: &[Snooze], now: i64) -> Vec<String>
     let woke = |z: &Snooze| -> bool {
         let Some(wake) = z.wake_on() else { return false };
         let Some((lane, s)) = here.iter().find(|(_, s)| s.key == z.key).copied() else { return false };
-        let pr_info = board
-            .prs
-            .iter()
-            .find(|p| p.sessions.iter().any(|ps| ps.key == s.key && (!ps.via_helper || p.state.is_open())))
+        let pr_info = lane
+            .pr
+            .as_ref()
+            .and_then(|lp| board.prs.iter().find(|p| p.url == lp.url))
+            .or_else(|| {
+                lane.pr
+                    .is_none()
+                    .then(|| board.prs.iter().find(|p| p.sessions.iter().any(|ps| ps.key == s.key && !ps.via_helper)))
+                    .flatten()
+            })
             .map(|p| (p.state, &p.checks, p.updated_at))
             .or_else(|| lane.pr.as_ref().map(|p| (p.state, &p.checks, p.updated_at)));
         match wake {
@@ -2311,6 +2317,40 @@ mod tests {
         // None has happened yet.
         let b0 = Board { lanes: vec![lane.clone()], ..Board::default() };
         assert!(snoozes_woken(&b0, &snoozed, NOW).is_empty());
+
+        // A newer passing helper PR associated via_helper does not wake a parent whose own lane.pr
+        // still has pending checks or no new activity.
+        let mut parent_lane = crate::fixtures::lane("/r", vec![crate::fixtures::session("ci")]);
+        parent_lane.pr = Some(Pr { url: "https://github.com/o/r/pull/9".into(), ..pr(1, 2, NOW - 10 * MIN) });
+        let helper_pr = crate::model::PrItem {
+            key: "o/r#20".into(), repo_slug: "o/r".into(), repo: "r".into(), project: "P".into(),
+            number: 20, title: "Helper PR".into(), url: "https://github.com/o/r/pull/20".into(),
+            state: PrState::Open, author: None, mine: true, review_requested: false,
+            requested_by: None, requested_at: None, reviewers_asked: vec![],
+            snoozed_until: None, snoozed_wake: None, nudge: false, nudge_by_default: false,
+            watched: false, review_first: false, waits_to_merge: false, taken_over: false,
+            primary: Some("helper".into()), primary_by: None, head: "h".into(), base: None,
+            checks: Checks { passed: 4, failed: 0, pending: 0, skipped: 0, failing: vec![] },
+            merge: Merge::Clean, additions: 1, deletions: 0, changed_files: 1,
+            created_at: NOW - 10 * MIN, updated_at: NOW - MIN, merged_at: None, closed_at: None,
+            lanes: vec!["/h".into()],
+            sessions: vec![
+                crate::model::PrSession { key: "helper".into(), lane: "/h".into(), pushes: 1, primary: None, via_helper: false },
+                crate::model::PrSession { key: "ci".into(), lane: "/r".into(), pushes: 0, primary: None, via_helper: true },
+            ],
+            head_oid: None, authored_by: None, labels: vec![], auto_review: None,
+            last_review: None, stale_approval: None, turn: None, shared_review: Default::default(),
+        };
+        let own_pr = crate::model::PrItem {
+            key: "o/r#9".into(), number: 9, title: "Fix".into(), url: "https://github.com/o/r/pull/9".into(),
+            checks: Checks { passed: 2, failed: 0, pending: 1, skipped: 0, failing: vec![] },
+            updated_at: NOW - 10 * MIN, lanes: vec!["/r".into()],
+            sessions: vec![crate::model::PrSession { key: "ci".into(), lane: "/r".into(), pushes: 1, primary: None, via_helper: false }],
+            ..helper_pr.clone()
+        };
+        // Helper's newer passing PR appears first in `board.prs`.
+        let b_both = Board { lanes: vec![parent_lane], prs: vec![helper_pr, own_pr], ..Board::default() };
+        assert!(snoozes_woken(&b_both, &snoozed[..1], NOW).is_empty());
 
         // Checks finish, PR updates, and turn ends.
         lane.pr = Some(pr(0, 3, NOW - MIN));

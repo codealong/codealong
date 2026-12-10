@@ -470,7 +470,7 @@ pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: 
     if p.state.is_open() {
         let mut parents: Vec<String> = Vec::new();
         for x in &sessions {
-            if let Some(parent) = helper_parent(lanes, &x.key) {
+            if let Some(parent) = helper_root(lanes, &x.key) {
                 if !links.unlinked.contains(&(key.clone(), parent.clone()))
                     && !sessions.iter().any(|s| s.key == parent)
                     && !parents.contains(&parent)
@@ -708,10 +708,30 @@ pub fn done_primaries(prs: &mut [PrItem], lanes: &[Lane], links: &PrLinks, since
     }
 }
 
+/// The immediate unarchived parent that started the helper `key` (`Helper::parent`), walking past
+/// archived intermediate helpers only when needed; none for a session that isn't a helper, or is
+/// an automatic review, which reads a PR rather than making it. Used by `pr_primary` so an
+/// archived grandchild helper hands nudges to its active parent helper rather than jumping over it
+/// to the root.
+fn helper_parent(lanes: &[Lane], key: &str) -> Option<String> {
+    let mut cur = key;
+    let mut seen: HashSet<&str> = HashSet::new();
+    while seen.insert(cur) {
+        let (_, s) = home(lanes, cur)?;
+        let parent = s.helper.as_ref().filter(|h| h.pr.is_none())?.parent.as_deref()?;
+        let (_, p) = home(lanes, parent)?;
+        if !p.archived {
+            return Some(p.key.clone());
+        }
+        cur = p.key.as_str();
+    }
+    None
+}
+
 /// The main conversation (bot or session) that owns the helper `key` (`Helper::parent`), walking
 /// up nested non-review helpers to the topmost unarchived parent on the board; none for a session
-/// that isn't a helper, or is an automatic review, which reads a PR rather than making it.
-fn helper_parent(lanes: &[Lane], key: &str) -> Option<String> {
+/// that isn't a helper, or is an automatic review.
+fn helper_root(lanes: &[Lane], key: &str) -> Option<String> {
     let mut cur = key;
     let mut seen: HashSet<&str> = HashSet::new();
     let mut best: Option<String> = None;
@@ -1536,9 +1556,34 @@ mod tests {
         let reviewed = pr_card(&seeds, &review_only, "sprucehq/spark", &HashMap::new(), &pr(PrState::Open, 0), Some("gwen"), &PrLinks::default(), &BTreeSet::new());
         assert!(!reviewed.sessions.iter().any(|x| x.key == "bot"));
         // Unlinked by hand, the parent stays off the open PR.
-        let unlinked = PrLinks { unlinked: HashSet::from([(key, "bot".to_string())]), ..links };
+        let unlinked = PrLinks { unlinked: HashSet::from([(key, "bot".to_string())]), ..links.clone() };
         let off = pr_card(&seeds, &lanes, "sprucehq/spark", &HashMap::new(), &ready, Some("gwen"), &unlinked, &BTreeSet::new());
         assert!(!off.sessions.iter().any(|x| x.key == "bot"));
+        // When an intermediate helper `mid` is still active and its child `leaf` is archived,
+        // `mid` becomes primary (`PrimaryBy::Helper`) so PR nudges go to `mid`, while the root
+        // `bot` is still associated via_helper for display.
+        let active_mid_lanes = vec![
+            Lane {
+                repo_slug: Some("sprucehq/spark".into()),
+                branch: Some("portal".into()),
+                ..crate::fixtures::lane("/r/spark-portal", vec![Session { helper: Some(Helper { parent: Some("mid".into()), report: true, ..Default::default() }), ..s("leaf", "/r/spark-portal", "portal", Status::Idle, true) }])
+            },
+            Lane {
+                repo_slug: Some("sprucehq/infra".into()),
+                branch: Some("main".into()),
+                ..crate::fixtures::lane(
+                    "/r/infra",
+                    vec![
+                        s("bot", "/r/infra", "main", Status::Idle, false),
+                        Session { helper: Some(Helper { parent: Some("bot".into()), report: true, ..Default::default() }), ..s("mid", "/r/infra", "main", Status::Idle, false) },
+                    ],
+                )
+            },
+        ];
+        let handed = pr_card(&seeds, &active_mid_lanes, "sprucehq/spark", &HashMap::new(), &ready, Some("gwen"), &links, &BTreeSet::new());
+        assert_eq!(handed.primary.as_deref(), Some("mid"));
+        assert_eq!(handed.primary_by, Some(PrimaryBy::Helper));
+        assert!(handed.sessions.iter().any(|x| x.key == "bot" && x.via_helper));
     }
 
     /// A PR of yours that GitHub would merge now waits on you to merge it, unless an agent is at

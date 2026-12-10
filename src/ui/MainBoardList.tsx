@@ -285,7 +285,7 @@ export function MainBoardList(p: MainBoardListProps) {
   const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, schedulesAll, setSchedulesAll, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
   const { prMenu, prMenuSpec, prChipMenu } = prMenus;
   const botKeys = useMemo(() => botsListed.map((r) => r.session.key), [botsListed]);
-  const sessionOpenPrs = useMemo(() => openPrsBySession(board?.prs ?? [], board?.lanes ?? [], botFaceRows), [board?.prs, board?.lanes, botFaceRows]);
+  const sessionOpenPrs = useMemo(() => openPrsBySession(board?.prs ?? [], board?.lanes ?? [], botFaceRows, board?.bots ?? []), [board?.prs, board?.lanes, botFaceRows, board?.bots]);
 
 
   // The box that adds a todo: at the top of the Todo view, and of the column of a board's Kanban

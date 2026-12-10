@@ -8,7 +8,7 @@
 
 import { takesAll, type BoardDoc } from '../boards/model';
 import { duration, resetsPhrase } from '../format';
-import { sessionPrs, type Placed } from '../lanes';
+import { sessionDirectPrs, sessionPrs, type Placed } from '../lanes';
 import { prReady } from '../prStatus';
 import { runsOnce } from '../schedules';
 import type { Label, LabelColor, Lane, Pr, PrItem, ScheduleItem, Session, Todo } from '../types';
@@ -517,7 +517,7 @@ export function buildWorkingSet(input: WorkingSetInput): WorkingSetGraph {
 
     const sPrs = sessionPrs(prs, lane, s);
     const timers = timersBySession.get(s.key) ?? [];
-    const action = actionOf(s, sPrs, timers, now);
+    const action = actionOf(s, sessionDirectPrs(prs, lane, s), timers, now);
 
     if (shelvedSet.has(id) || shelvedSet.has(s.key)) {
       shelvedSessions.push(placed);
