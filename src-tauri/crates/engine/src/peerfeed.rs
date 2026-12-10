@@ -196,6 +196,9 @@ pub fn snapshot_with_archived_for(
     let archived_rev = board.archived_rev;
     let has_boundaries = cfg.is_none_or(|c| c.routing.groups.iter().any(|g| g.boundary));
     let outsider = crate::boundary::Reader { account: String::new(), qualifies: false };
+    // The rows of sessions outside every group that a bot inside one keeps going, which carry its
+    // question and status line (`bots::veil_rows`). With no settings, every row is cut anyway.
+    let bot_rows = cfg.map(|c| crate::bots::rows_kept_out(c, &outsider, &board.bots)).unwrap_or_default();
 
     let mut snap = build_snapshot(
         board.generated_at,
@@ -213,7 +216,7 @@ pub fn snapshot_with_archived_for(
         for l in &mut out_lanes {
             l.detail = None;
             for s in &mut l.sessions {
-                if cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account)) {
+                if cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account)) || bot_rows.contains(&s.key) {
                     crate::boundary::veil(s);
                 }
             }
@@ -241,7 +244,7 @@ pub fn snapshot_with_archived_for(
         let mut seen_keys: Vec<HashSet<String>> = out_lanes.iter().map(|l| l.sessions.iter().map(|s| s.key.clone()).collect()).collect();
         for (lane, s) in archived.iter() {
             let mut s = shareable_session(s);
-            if apply_veil && cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account)) {
+            if apply_veil && (cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account)) || bot_rows.contains(&s.key)) {
                 crate::boundary::veil(&mut s);
             }
             s.pin = board.pinned.iter().position(|k| *k == s.key).map(|i| i as u32);
@@ -1225,6 +1228,34 @@ mod tests {
         phone.restart();
         assert!(phone.next(&changed).unwrap().bots.is_some());
         assert_eq!(phone.next(&snap_of(Vec::new(), &cfg)).unwrap().bots, Some(Vec::new()));
+    }
+
+    /// After a session outside a boundary group takes over from one inside it that asked you
+    /// something, the bot's question is on the new session's row as well as its card: another
+    /// machine finds it in neither, whichever way it's sent its lanes; your phone reads both.
+    #[test]
+    fn a_bots_question_from_inside_a_boundary_reaches_another_machine_on_no_row() {
+        let mut cfg = crate::config::Config::default();
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        });
+        let successor = Session { excerpt: Some("Asks you · Rotate the vault/prod key?".into()), ..session("claude:atlas:s2", Status::Needs) };
+        let ask = crate::bots::voice::OpenAsk { at: 7, question: "Rotate the vault/prod key?".into(), choices: vec!["Rotate it".into()], session: "claude:work:s1".into() };
+        let bot = crate::bots::Item { bot: crate::bots::Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), ..crate::bots::Bot::default() }, session: Some(successor.key.clone()), kept: Some(successor.key.clone()), ask: Some(ask), ..crate::bots::Item::default() };
+        let b = Board { bots: vec![bot], ..board(vec![lane("/a", vec![successor, session("claude:atlas:s3", Status::Idle)])]) };
+        let snap = snapshot_with_archived_for(&b, &crate::archived::ArchivedIndex::default(), info("Mini"), true, true, true, Some(&cfg));
+        let knows: Vec<String> = codealong_peer::proto::KNOWS.map(String::from).to_vec();
+        let before_archived: Vec<String> = knows.iter().filter(|k| *k != codealong_peer::proto::ARCHIVED && *k != codealong_peer::proto::ARCHIVED_HINTS).cloned().collect();
+        for knows in [&knows, &before_archived] {
+            let sent = serde_json::to_string(&Outbox::for_device(knows).next(&snap).unwrap()).unwrap();
+            assert!(!sent.contains("vault/prod"), "{sent}");
+            assert!(sent.contains("claude:atlas:s3"), "the rest of the lane goes");
+        }
+        let sent = serde_json::to_string(&Outbox::for_device_trusted(&before_archived, true).next(&snap).unwrap()).unwrap();
+        assert_eq!(sent.matches("vault/prod").count(), 2, "your phone reads the row and the card: {sent}");
     }
 
     #[test]

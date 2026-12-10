@@ -398,16 +398,25 @@ impl Client {
             return Ok(());
         }
         let reader = self.reader()?;
-        let mut keys = HashSet::new();
-        for lanes in [self.board.as_mut().map(|b| &mut b.lanes), self.elsewhere.as_mut()].into_iter().flatten() {
-            keys.extend(crate::boundary::veil_lanes(&cfg, reader.as_ref(), lanes));
-        }
-        // And what was sent to a bot of such a group, waiting for its session.
-        if let Some(b) = self.board.as_mut() {
-            crate::bots::veil(&cfg, reader.as_ref(), &mut b.bots);
-        }
+        let keys = self.veil_boards(&cfg, reader.as_ref());
         self.veiled = Some(keys);
         Ok(())
+    }
+
+    /// `veil`'s cut of this Mac's board and your other Macs' for `reader`: the group's sessions,
+    /// the sessions outside it that a bot inside one keeps going (whose rows carry its question
+    /// and status line, `bots::veil_rows`, read before the bots are cut), and what was sent to a
+    /// bot of such a group, waiting for its session. Says which sessions it cut.
+    fn veil_boards(&mut self, cfg: &crate::config::Config, reader: Option<&crate::boundary::Reader>) -> HashSet<String> {
+        let mut keys = HashSet::new();
+        for lanes in [self.board.as_mut().map(|b| &mut b.lanes), self.elsewhere.as_mut()].into_iter().flatten() {
+            keys.extend(crate::boundary::veil_lanes(cfg, reader, lanes));
+        }
+        if let Some(b) = self.board.as_mut() {
+            keys.extend(crate::bots::veil_rows(cfg, reader, &b.bots, &mut b.lanes));
+            crate::bots::veil(cfg, reader, &mut b.bots);
+        }
+        keys
     }
 
     /// Who's reading, for a boundary group: the account of the session running this command and
@@ -489,10 +498,7 @@ impl Client {
         // with a newer raw board (`self.veiled = None`), veil the replacement live board too
         // before marking `self.veiled` populated so subsequent `board()` calls stay redacted.
         if self.veiled.is_none() {
-            let mut keys = HashSet::new();
-            for lanes in [self.board.as_mut().map(|b| &mut b.lanes), self.elsewhere.as_mut()].into_iter().flatten() {
-                keys.extend(crate::boundary::veil_lanes(&cfg, reader.as_ref(), lanes));
-            }
+            let keys = self.veil_boards(&cfg, reader.as_ref());
             self.veiled = Some(keys);
         }
         let hidden = crate::boundary::veil_sessions(&cfg, reader.as_ref(), entries.iter_mut().map(|e| &mut e.session));

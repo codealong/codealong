@@ -485,6 +485,36 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
 }
 
 
+/// The row of a session outside every boundary group that a bot inside one keeps going carries the
+/// bot's question and status line (`board::apply_bot_ask`, `mark_status`), so a reader the group
+/// keeps out gets it cut as the group's own sessions are; a reader inside it, and you, read it.
+#[test]
+fn the_row_a_bot_inside_a_boundary_keeps_going_is_cut_for_a_reader_outside() {
+    use crate::config::{GroupMemberCfg, RoutingGroupCfg};
+    let mut cfg = Config::default();
+    cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), members: vec![GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }], boundary: true, ..RoutingGroupCfg::default() }];
+    let outside = crate::boundary::Reader { account: "claude".into(), qualifies: true };
+    let inside = crate::boundary::Reader { account: "claude-work".into(), qualifies: true };
+    // Its session inside the group asked, then one outside it took over.
+    let ask = voice::OpenAsk { at: 2, question: "Rotate the vault/prod key?".into(), choices: vec![], session: "claude:claude-work:s1".into() };
+    let bots = vec![
+        Item { bot: bot("b-1", "security"), session: Some("claude:claude:s2".into()), kept: Some("claude:claude:s2".into()), ask: Some(ask), ..Item::default() },
+        Item { bot: bot("b-2", "release"), session: Some("claude:claude:s3".into()), ..Item::default() },
+    ];
+    let row = |key: &str| Session { excerpt: Some("Asks you · Rotate the vault/prod key?".into()), detail: Some("Rotating keys".into()), ..session(key) };
+    let lanes = || vec![lane("/r", vec![row("claude:claude:s2"), row("claude:claude:s3"), row("claude:claude:s4")])];
+    let mut seen = lanes();
+    assert_eq!(veil_rows(&cfg, Some(&outside), &bots, &mut seen), vec!["claude:claude:s2".to_string()]);
+    let s = &seen[0].sessions;
+    assert!(s[0].excerpt.is_none() && s[0].detail.is_none(), "{:?}", s[0]);
+    assert!(s[1].excerpt.is_some() && s[2].excerpt.is_some(), "a bot outside every group, and no bot's session, stay whole");
+    for reader in [Some(&inside), None] {
+        let mut seen = lanes();
+        assert!(veil_rows(&cfg, reader, &bots, &mut seen).is_empty());
+        assert!(seen[0].sessions[0].excerpt.is_some());
+    }
+}
+
 /// What a bot's sessions kept watch over is each session's (`watched_of`): the one it keeps going
 /// and those before, noted once each, a session to come included; and deleting the bot keeps it
 /// theirs.

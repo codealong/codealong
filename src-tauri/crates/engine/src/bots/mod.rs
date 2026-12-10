@@ -828,6 +828,27 @@ pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut 
     }
 }
 
+/// The rows of the sessions that bots a boundary group keeps from reader `r` (`kept_out`) keep
+/// going, cut as the group's own sessions are (boundary.rs `veil`): the board lays a bot's open
+/// question and its status line over that session's row (`board::apply_bot_ask`, `mark_status`),
+/// and after a takeover it can be one outside the group, which `veil_lanes` leaves whole. Says
+/// which it cut. Nothing changes for a person's own windows, terminal or phone (no reader).
+pub fn veil_rows(cfg: &Config, reader: Option<&crate::boundary::Reader>, bots: &[Item], lanes: &mut [crate::model::Lane]) -> Vec<String> {
+    let Some(r) = reader else { return Vec::new() };
+    let keys = rows_kept_out(cfg, r, bots);
+    let mut cut = Vec::new();
+    for s in lanes.iter_mut().flat_map(|l| l.sessions.iter_mut()).filter(|s| keys.contains(&s.key)) {
+        crate::boundary::veil(s);
+        cut.push(s.key.clone());
+    }
+    cut
+}
+
+/// The sessions `veil_rows` cuts for reader `r`, by key.
+pub fn rows_kept_out(cfg: &Config, r: &crate::boundary::Reader, bots: &[Item]) -> std::collections::HashSet<String> {
+    bots.iter().filter(|i| kept_out(cfg, r, i)).flat_map(|i| [i.session.clone(), i.kept.clone()]).flatten().collect()
+}
+
 /// Whether a boundary group keeps what bot `i` is at from reader `r` (`veil`), by where it starts
 /// and by where its sessions ran: an Auto bot (no account named) runs on whichever account Auto
 /// picks, which can be a boundary group's, as can the session that set its status, asked its open
