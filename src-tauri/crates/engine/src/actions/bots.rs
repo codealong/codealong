@@ -112,12 +112,25 @@ pub(super) fn bot_answer(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(answer_in(&support_dir(), &*cfg()?, &engine.board(), &p, now_ms())?)
 }
 
-/// Answers the question a bot asked at `at`: refused once it's been answered, or the bot asked
-/// another since (bots/mod.rs `answer_in`).
+/// Answers an open ask of a bot, by `ask_id` or `at`: refused once it's been answered or dismissed
+/// (bots/mod.rs `answer_in`).
 pub(crate) fn answer_in(support: &std::path::Path, cfg: &Config, board: &Board, p: &params::BotAnswer, now: i64) -> Result<BotSent, String> {
     let item = bot_of(board, &p.bot)?;
-    bots::apply_op_in(support, Op::Answer { id: item.bot.id.clone(), at: p.at, text: p.text.clone() }, None, Some(board), cfg, now).map_err(words)?;
-    Ok(BotSent { message: format!("Answered {}'s question.", item.bot.name), entry: yours_said(&p.text, now) })
+    bots::apply_op_in(
+        support,
+        Op::Answer { id: item.bot.id.clone(), ask_id: p.ask_id.clone(), at: p.at, answers: p.answers.clone(), text: p.text.clone() },
+        None,
+        Some(board),
+        cfg,
+        now,
+    )
+    .map_err(words)?;
+    let entry = voice::read_in(support, &item.bot.id)
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == BotEntryKind::You && e.at == now)
+        .unwrap_or_else(|| yours_said(&p.text, now));
+    Ok(BotSent { message: format!("Answered {}'s question.", item.bot.name), entry })
 }
 
 pub(super) fn bot_pause(engine: &Handle, c: &Call) -> Result<Value, String> {
@@ -295,19 +308,32 @@ mod tests {
     fn your_phone_answers_a_bots_open_question_and_a_stale_answer_is_refused() {
         let (dir, board) = mac("answer", security("atlas"), Some("claude:atlas:s1"));
         let cfg = atlas();
-        let ask = |question: &str, at: i64| bots::apply_op_in(&dir, Op::Ask { question: question.into(), choices: vec!["Upgrade now".into(), "Pin v4".into()] }, Some("claude:atlas:s1"), Some(&board), &cfg, at).unwrap();
+        let ask = |question: &str, at: i64| {
+            bots::apply_op_in(
+                &dir,
+                Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Upgrade now".into(), "Pin v4".into()], questions: vec![], about: vec![] },
+                Some("claude:atlas:s1"),
+                Some(&board),
+                &cfg,
+                at,
+            )
+            .unwrap()
+        };
         ask("Upgrade to v5 now, or pin v4?", 20);
-        let answer = |at: i64, text: &str| answer_in(&dir, &cfg, &board, &params::BotAnswer { bot: "b-1".into(), at, text: text.into() }, 30);
+        let answer = |at: i64, text: &str| answer_in(&dir, &cfg, &board, &params::BotAnswer { bot: "b-1".into(), at, text: text.into(), ..Default::default() }, 30);
         assert!(answer(19, "Pin v4").unwrap_err().contains("isn't open any more"), "a question it didn't ask");
         let sent = answer(20, "Pin v4").unwrap();
         assert_eq!((sent.message.as_str(), sent.entry.text.as_str(), sent.entry.kind), ("Answered Security's question.", "Pin v4", BotEntryKind::You));
-        assert_eq!(voice::open_ask(&voice::read_in(&dir, "b-1")), None, "answered");
+        assert!(voice::open_asks(&voice::read_in(&dir, "b-1")).is_empty(), "answered");
         assert!(answer(20, "Upgrade now").unwrap_err().contains("isn't open any more"), "answered already");
-        // Asked again: the question before it takes no answer, the newer one does.
+        // Asked twice: both ID-keyed asks stay open independently; each can be answered once.
         ask("Which branch?", 40);
         ask("Which branch, main or release?", 41);
-        assert!(answer(40, "main").unwrap_err().contains("isn't open any more"), "replaced since");
+        assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1")).len(), 2);
+        assert!(answer(40, "main").is_ok());
+        assert!(answer(40, "main").unwrap_err().contains("isn't open any more"), "answered already");
         assert!(answer(41, "main").is_ok());
+        assert!(voice::open_asks(&voice::read_in(&dir, "b-1")).is_empty());
     }
 
     #[test]

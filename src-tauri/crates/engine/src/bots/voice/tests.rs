@@ -403,3 +403,16 @@ fn a_dash_says_nothing_in_a_bots_conversation() {
     let got = closing(&asked, &[(900, "Anything new?".into())], &[], "k", 1, false);
     assert_eq!((got[0].kind, got[0].text.as_str()), (Kind::Reply, "--"));
 }
+
+/// Answering a multi-question ask sends a bullet list after `\n\n` whose exact body is stored in
+/// `Kind::You`; `closing` matches that turn as your reply even when delivered as a `codealong`
+/// prompt, and `Kind::Dismiss` neither speaks nor matches as a user message.
+#[test]
+fn a_multi_question_answer_is_matched_as_your_reply_and_dismiss_stays_quiet() {
+    let body = "- Worker cap: Apply the cap now\n- Cache PR: Push and open PR";
+    let prompt = format!("Your user answered your ask “Log triage” (ask-12345678):\n\n{body}");
+    let items = vec![item(1_000, "codealong", &prompt), item(2_000, "agent", "On it — opening both PRs now.")];
+    let got = closing(&items, &[(900, body.into())], &[], "k", 1, false);
+    assert_eq!((got.len(), got[0].kind, got[0].heard, got[0].text.as_str()), (1, Kind::Reply, Some(900), "On it — opening both PRs now."));
+    assert!(!Entry { kind: Kind::Dismiss, at: 3_000, reply_to: Some("ask-12345678".into()), ..Entry::default() }.speaks());
+}

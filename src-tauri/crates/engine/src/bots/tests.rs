@@ -436,8 +436,13 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
     cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude-work")], boundary: true, ..RoutingGroupCfg::default() }];
     let queued = schedules::Queued { at: 1, why: vec!["Its helpers".into()], messages: vec!["The key is in vault/prod.".into()], ..schedules::Queued::default() };
     let status = voice::StatusLine { line: "3 wait on you · the auth migration at risk".into(), at: 1, session: "k".into() };
-    let ask = voice::OpenAsk { at: 2, question: "Rotate the prod key now?".into(), choices: vec![], ..Default::default() };
-    let item = |account: &str| Item { bot: Bot { id: "b-1".into(), account: account.into(), ..Bot::default() }, waiting: 1, queued: Some(queued.clone()), status: Some(status.clone()), ask: Some(ask.clone()), ..Item::default() };
+    let ask = voice::OpenAsk {
+        id: "ask-1".into(),
+        at: 2,
+        questions: vec![codealong_peer::api::Question { question: "Rotate the prod key now?".into(), header: None, options: vec![], multi_select: false, form: None }],
+        ..Default::default()
+    };
+    let item = |account: &str| Item { bot: Bot { id: "b-1".into(), account: account.into(), ..Bot::default() }, waiting: 1, queued: Some(queued.clone()), status: Some(status.clone()), asks: vec![ask.clone()], ..Item::default() };
     let outside = crate::boundary::Reader { account: "claude".into(), qualifies: true };
     let inside = crate::boundary::Reader { account: "claude-work".into(), qualifies: true };
     let mut items = vec![item("authorized"), item("claude-work"), item("claude")];
@@ -445,14 +450,14 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
     for i in &items[..2] {
         let q = i.queued.as_ref().unwrap();
         assert!(q.messages.is_empty() && q.why == ["Its helpers"] && i.waiting == 1, "{q:?}");
-        assert!(i.status.is_none() && i.ask.is_none(), "what it's at, and what it asks");
+        assert!(i.status.is_none() && i.asks.is_empty(), "what it's at, and what it asks");
     }
-    assert!(items[2].status.is_some() && items[2].ask.is_some());
+    assert!(items[2].status.is_some() && !items[2].asks.is_empty());
     assert_eq!(items[2].queued.as_ref().unwrap().messages.len(), 1, "a bot outside every boundary keeps its");
     let mut items = vec![item("authorized")];
     veil(&cfg, Some(&inside), &mut items);
     assert_eq!(items[0].queued.as_ref().unwrap().messages.len(), 1, "a reader inside reads it");
-    assert!(items[0].status.is_some() && items[0].ask.is_some());
+    assert!(items[0].status.is_some() && !items[0].asks.is_empty());
     veil(&cfg, None, &mut items);
     assert_eq!(items[0].queued.as_ref().unwrap().messages.len(), 1, "your own terminal reads it");
     // An Auto bot (no account) whose session ran inside the boundary: by its sessions' accounts.
@@ -460,20 +465,20 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
     let mut items = vec![on("claude:claude-work:s1", Some("claude:claude-work:s1")), on("claude:claude:s2", Some("claude:claude-work:s3")), on("claude:claude:s4", Some("claude:claude:s4"))];
     veil(&cfg, Some(&outside), &mut items);
     for i in &items[..2] {
-        assert!(i.status.is_none() && i.ask.is_none() && i.queued.as_ref().unwrap().messages.is_empty(), "an Auto bot's, written inside");
+        assert!(i.status.is_none() && i.asks.is_empty() && i.queued.as_ref().unwrap().messages.is_empty(), "an Auto bot's, written inside");
     }
-    assert!(items[2].status.is_some() && items[2].ask.is_some(), "an Auto bot's, written outside every boundary");
+    assert!(items[2].status.is_some() && !items[2].asks.is_empty(), "an Auto bot's, written outside every boundary");
     let mut items = vec![on("claude:claude-work:s1", Some("claude:claude-work:s1"))];
     veil(&cfg, Some(&inside), &mut items);
-    assert!(items[0].status.is_some() && items[0].ask.is_some(), "a reader inside reads an Auto bot's");
+    assert!(items[0].status.is_some() && !items[0].asks.is_empty(), "a reader inside reads an Auto bot's");
     // Taken over by a session outside every group, which set its status: what the session before
-    // asked, inside one, is still the open question; and a session it had inside one before
+    // asked, inside one, is still an open question; and a session it had inside one before
     // shows in none of what it says now.
     let asked = voice::OpenAsk { session: "claude:claude-work:s1".into(), ..ask.clone() };
     let past = vec![PastSession { key: "claude:claude-work:s0".into(), n: 1, ..Default::default() }];
-    let mut items = vec![Item { ask: Some(asked), ..on("claude:claude:s2", Some("claude:claude:s2")) }, Item { past, ..on("claude:claude:s2", Some("claude:claude:s2")) }];
+    let mut items = vec![Item { asks: vec![asked], ..on("claude:claude:s2", Some("claude:claude:s2")) }, Item { past, ..on("claude:claude:s2", Some("claude:claude:s2")) }];
     veil(&cfg, Some(&outside), &mut items);
-    assert!(items.iter().all(|i| i.status.is_none() && i.ask.is_none()), "{items:?}");
+    assert!(items.iter().all(|i| i.status.is_none() && i.asks.is_empty()), "{items:?}");
     // Attached helpers inside a boundary are veiled for an outside reader, even on an open bot.
     let mut attached_items = vec![
         Item { attached: vec!["claude:claude-work:h1".into()], ..item("authorized") },
@@ -612,9 +617,10 @@ fn a_bots_next_session_is_started_with_the_number_it_takes_over_with() {
     assert_eq!((next, t.n), (4, 4));
 }
 
-/// A bot's session asks you something, with the choices it offers, which keeps its question open
-/// in its conversation; your answer goes to it as yours, the question quoted ahead of your words,
-/// and closes the question. Only its session now asks, and only you answer, a question it asked.
+/// A bot's session asks you one or more questions; several asks can stay open concurrently,
+/// normal chat messages leave open asks open, answering closes only the targeted ask and formats
+/// the picks back to the bot, and dismissing closes it (sending a quiet FYI when done by you, and
+/// no self-wake when withdrawn by the bot).
 #[test]
 fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
     let dir = support("ask");
@@ -629,35 +635,118 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
         lanes: vec![lane("/r", vec![Session { bot: Some(of(14, true)), ..session("claude:claude:now") }, Session { bot: Some(of(13, false)), ..session("claude:claude:before") }, session("claude:claude:plain")])],
         ..Board::default()
     };
-    let ask = |question: &str, by: &str| apply_op_in(&dir, Op::Ask { question: question.into(), choices: vec!["Upgrade now".into(), " ".into(), "Pin v4".into()] }, Some(by), Some(&board), &cfg, 20);
+    let ask = |question: &str, by: &str| {
+        apply_op_in(
+            &dir,
+            Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Upgrade now".into(), " ".into(), "Pin v4".into()], questions: vec![], about: vec![] },
+            Some(by),
+            Some(&board),
+            &cfg,
+            20,
+        )
+    };
     let asked = match ask(" Upgrade to v5 now, or pin v4? ", "claude:claude:now").unwrap() {
         OpResult::Said(e) => e,
         other => panic!("{other:?}"),
     };
-    assert_eq!((asked.kind, asked.text.as_str(), asked.choices.clone(), asked.n), (voice::Kind::Ask, "Upgrade to v5 now, or pin v4?", vec!["Upgrade now".to_string(), "Pin v4".to_string()], 14));
+    assert!(asked.id.starts_with("ask-"));
+    assert_eq!((asked.kind, asked.questions.len(), asked.questions[0].question.as_str(), asked.questions[0].options.len(), asked.n), (voice::Kind::Ask, 1, "Upgrade to v5 now, or pin v4?", 2, 14));
     assert!(asked.speaks());
-    let open = voice::open_ask(&voice::read_in(&dir, "b-1")).unwrap();
-    assert_eq!((open.at, open.question.as_str(), open.choices.len()), (20, "Upgrade to v5 now, or pin v4?", 2));
+    let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
+    assert_eq!(open.len(), 1);
+    assert_eq!((open[0].id.as_str(), open[0].at, open[0].questions[0].question.as_str(), open[0].questions[0].options.len()), (asked.id.as_str(), 20, "Upgrade to v5 now, or pin v4?", 2));
     assert!(ask("Hi?", "claude:claude:before").is_err() && ask("Hi?", "claude:claude:plain").is_err() && ask("  ", "claude:claude:now").is_err());
-    let answer = |text: &str, at: i64, by: Option<&str>| apply_op_in(&dir, Op::Answer { id: "b-1".into(), at, text: text.into() }, by, Some(&board), &cfg, 30);
-    assert!(answer("Pin v4", 20, Some("claude:claude:plain")).is_err(), "another session's");
-    assert!(answer("Pin v4", 99, None).is_err(), "a question it didn't ask");
-    assert!(answer("  ", 20, None).is_err());
-    let sent = match answer(" Pin v4 ", 20, None).unwrap() {
+
+    // A normal clarifying chat message from you does NOT close an ID-keyed open ask.
+    voice::heard_in(&dir, "b-1", "", 0, "What changed in v5?", 25).unwrap();
+    assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1")).len(), 1, "normal chat keeps open ask open");
+
+    let answer = |text: &str, ask_id: Option<&str>, at: i64, by: Option<&str>| {
+        apply_op_in(&dir, Op::Answer { id: "b-1".into(), ask_id: ask_id.map(str::to_string), at, answers: BTreeMap::new(), text: text.into() }, by, Some(&board), &cfg, 30)
+    };
+    assert!(answer("Pin v4", Some(&asked.id), 20, Some("claude:claude:plain")).is_err(), "another session's");
+    assert!(answer("Pin v4", Some("ask-nope"), 0, None).is_err(), "a question it didn't ask");
+    assert!(answer("  ", Some(&asked.id), 20, None).is_err());
+    let sent = match answer(" Pin v4 ", Some(&asked.id), 20, None).unwrap() {
         OpResult::Sent(f) => f,
         other => panic!("{other:?}"),
     };
-    assert_eq!((sent.text.as_str(), sent.codealong, sent.by_hand), ("Your user answered your question “Upgrade to v5 now, or pin v4?”:\n\nPin v4", false, true));
+    assert_eq!((sent.text.as_str(), sent.codealong, sent.by_hand), (format!("Your user answered your question “Upgrade to v5 now, or pin v4?” ({}):\n\nPin v4", asked.id).as_str(), false, true));
     let log = voice::read_in(&dir, "b-1");
-    assert_eq!(log.last().map(|e| (e.kind, e.text.as_str(), e.at)), Some((voice::Kind::You, "Pin v4", 30)));
-    assert_eq!(voice::open_ask(&log), None, "answered");
-    assert!(answer("Upgrade now", 20, None).is_err(), "answered already");
-    // Asked again: only the newer question takes an answer.
-    let ask_at = |question: &str, at: i64| apply_op_in(&dir, Op::Ask { question: question.into(), choices: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, at).unwrap();
-    ask_at("Which branch?", 40);
-    ask_at("Which branch, main or release?", 41);
-    assert!(apply_op_in(&dir, Op::Answer { id: "b-1".into(), at: 40, text: "main".into() }, None, Some(&board), &cfg, 50).is_err(), "asked again since");
-    assert!(apply_op_in(&dir, Op::Answer { id: "b-1".into(), at: 41, text: "main".into() }, None, Some(&board), &cfg, 51).is_ok());
+    assert_eq!(log.last().map(|e| (e.kind, e.text.as_str(), e.reply_to.as_deref(), e.at)), Some((voice::Kind::You, "Pin v4", Some(asked.id.as_str()), 30)));
+    assert!(voice::open_asks(&log).is_empty(), "answered");
+    assert!(answer("Upgrade now", Some(&asked.id), 20, None).is_err(), "answered already");
+
+    // Several concurrent asks (including a multi-question ask) stay open together, oldest first.
+    let q_multi = vec![
+        codealong_peer::api::Question {
+            question: "Apply cap at 8?".into(),
+            header: Some("Worker cap".into()),
+            options: vec![
+                codealong_peer::api::Choice { label: "Apply now".into(), description: Some("Two-line change".into()), recommended: true },
+                codealong_peer::api::Choice { label: "Leave".into(), description: None, recommended: false },
+            ],
+            multi_select: false,
+            form: None,
+        },
+        codealong_peer::api::Question {
+            question: "Push both UI fixes?".into(),
+            header: Some("UI fixes".into()),
+            options: vec![codealong_peer::api::Choice { label: "Push both".into(), description: None, recommended: true }],
+            multi_select: false,
+            form: None,
+        },
+    ];
+    // Multi-question ask without a title is rejected.
+    assert!(apply_op_in(&dir, Op::Ask { title: "".into(), text: "".into(), question: "".into(), choices: vec![], questions: q_multi.clone(), about: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 40).is_err());
+    let ask_a = match apply_op_in(&dir, Op::Ask { title: "Low disk".into(), text: "".into(), question: "Clear Nx cache?".into(), choices: vec!["Clear".into()], questions: vec![], about: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 40).unwrap() {
+        OpResult::Said(e) => e,
+        other => panic!("{other:?}"),
+    };
+    let ask_b = match apply_op_in(&dir, Op::Ask { title: "Log triage".into(), text: "From morning run.".into(), question: "".into(), choices: vec![], questions: q_multi, about: vec!["claude:claude:h1".into()] }, Some("claude:claude:now"), Some(&board), &cfg, 41).unwrap() {
+        OpResult::Said(e) => e,
+        other => panic!("{other:?}"),
+    };
+    let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
+    assert_eq!(open.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec![ask_a.id.as_str(), ask_b.id.as_str()], "oldest first, neither supersedes the other");
+    // Answer ask_b with structured answers; ask_a stays open.
+    let mut ans = BTreeMap::new();
+    ans.insert("Apply cap at 8?".into(), vec!["Apply now".into()]);
+    ans.insert("Push both UI fixes?".into(), vec!["Push both".into()]);
+    let sent_b = match apply_op_in(&dir, Op::Answer { id: "b-1".into(), ask_id: Some(ask_b.id.clone()), at: 0, answers: ans, text: String::new() }, None, Some(&board), &cfg, 50).unwrap() {
+        OpResult::Sent(f) => f,
+        other => panic!("{other:?}"),
+    };
+    assert!(sent_b.text.contains("- Worker cap: Apply now\n- UI fixes: Push both"), "{}", sent_b.text);
+    assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1")).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec![ask_a.id.as_str()], "only answered ask closed");
+
+    // Dismissing ask_a as the user closes it and posts a quiet codealong FYI (no Kind::You).
+    let dismissed = match apply_op_in(&dir, Op::DismissAsk { id: "b-1".into(), ask_id: Some(ask_a.id.clone()), at: 0, reason: "Cleared manually".into() }, None, Some(&board), &cfg, 55).unwrap() {
+        OpResult::Said(e) => e,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((dismissed.kind, dismissed.reply_to.as_deref()), (voice::Kind::Dismiss, Some(ask_a.id.as_str())));
+    assert!(voice::open_asks(&voice::read_in(&dir, "b-1")).is_empty());
+    let queued = crate::schedules::load_runs_in(&dir).unwrap().fired;
+    assert!(queued.iter().any(|f| f.codealong && !f.by_hand && f.text.contains("dismissed your ask") && f.text.contains("Cleared manually")));
+
+    // A bot can withdraw its own open ask without queueing a self-message.
+    let ask_c = match apply_op_in(&dir, Op::Ask { title: "#alerts".into(), text: "".into(), question: "Post?".into(), choices: vec!["Post".into()], questions: vec![], about: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 60).unwrap() {
+        OpResult::Said(e) => e,
+        other => panic!("{other:?}"),
+    };
+    let fired_before = crate::schedules::load_runs_in(&dir).unwrap().fired.len();
+    assert!(apply_op_in(&dir, Op::DismissAsk { id: String::new(), ask_id: Some(ask_c.id.clone()), at: 0, reason: "Auto-resolved".into() }, Some("claude:claude:now"), Some(&board), &cfg, 61).is_ok());
+    assert!(voice::open_asks(&voice::read_in(&dir, "b-1")).is_empty());
+    assert_eq!(crate::schedules::load_runs_in(&dir).unwrap().fired.len(), fired_before, "bot self-dismiss posts no self-wake");
+
+    // Legacy asks (written without an id) keep legacy semantics and remain answerable by `at`.
+    voice::append_in(&dir, "b-1", &[voice::Entry { kind: voice::Kind::Ask, at: 70, text: "Legacy question?".into(), choices: vec!["Yes".into()], ..Default::default() }]).unwrap();
+    let legacy = voice::open_asks(&voice::read_in(&dir, "b-1"));
+    assert_eq!(legacy.len(), 1);
+    assert_eq!((legacy[0].id.as_str(), legacy[0].questions[0].question.as_str()), ("", "Legacy question?"));
+    assert!(apply_op_in(&dir, Op::Answer { id: "b-1".into(), ask_id: None, at: 70, answers: BTreeMap::new(), text: "Yes".into() }, None, Some(&board), &cfg, 71).is_ok());
+    assert!(voice::open_asks(&voice::read_in(&dir, "b-1")).is_empty());
 }
 
 #[test]

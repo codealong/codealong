@@ -247,7 +247,7 @@ pub(super) fn questions_of(args: &Value) -> Vec<Question> {
     listed
         .iter()
         .filter_map(|q| {
-            let options = q.get("options").and_then(Value::as_array).map(|o| o.iter().filter_map(|c| text(c).or_else(|| c.get("label").and_then(text))).map(|label| codealong_peer::api::Choice { label, description: None }).collect()).unwrap_or_default();
+            let options = q.get("options").and_then(Value::as_array).map(|o| o.iter().filter_map(|c| text(c).or_else(|| c.get("label").and_then(text))).map(|label| codealong_peer::api::Choice { label, description: None, recommended: false }).collect()).unwrap_or_default();
             Some(Question { question: q.get("question").and_then(text)?, header: None, options, multi_select: q.get("is_multi_select").and_then(Value::as_bool) == Some(true), form: None })
         })
         .collect()

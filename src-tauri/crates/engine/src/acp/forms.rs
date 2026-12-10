@@ -295,11 +295,11 @@ fn field(key: &str, p: &Value, words: Option<String>, required: bool, single: bo
             },
         };
         let label = text(c, "title").or_else(|| names.and_then(|n| n.get(i)).and_then(Value::as_str).map(String::from)).unwrap_or_else(|| value.clone());
-        options.push(Choice { label, description: text(c, "description") });
+        options.push(Choice { label, description: text(c, "description"), recommended: false });
         values.push(value);
     }
     if kind == Kind::YesNo {
-        options = ["Yes", "No"].map(|l| Choice { label: l.into(), description: None }).to_vec();
+        options = ["Yes", "No"].map(|l| Choice { label: l.into(), description: None, recommended: false }).to_vec();
         values = ["true", "false"].map(String::from).to_vec();
     }
     let mut other = None;

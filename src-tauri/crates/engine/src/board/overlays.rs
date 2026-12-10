@@ -211,15 +211,25 @@ pub fn apply_start_waits(s: &mut Session, since: i64, excerpt: String) {
     s.asks = false;
 }
 
-/// Lays a bot's open question to you (`codealong bot ask`, bots/voice.rs `OpenAsk`, asked at `at`)
-/// over its session now, out of its turn (engine/sessions.rs `with_bot_asks`): Needs you with the
-/// question, as one whose reply asks you something is (`asks`, so what you write, your answer
-/// among it, goes to it rather than waiting).
-pub fn apply_bot_ask(s: &mut Session, at: i64, question: &str) {
-    let since = if s.status == Status::Needs { s.status_since.unwrap_or(0).max(at) } else { at };
+/// Lays a bot's open asks to you (`codealong bot ask`, bots/voice.rs `OpenAsk`) over its session
+/// now, out of its turn (engine/sessions.rs `with_bot_asks`): Needs you with the oldest open ask's
+/// headline (and count when several asks or questions wait), using the latest ask's timestamp so a
+/// newly arriving ask wakes a snoozed session.
+pub fn apply_bot_asks(s: &mut Session, asks: &[crate::bots::voice::OpenAsk]) {
+    let Some(first) = asks.first() else { return };
+    let latest_at = asks.iter().map(|a| a.at).max().unwrap_or(first.at);
+    let since = if s.status == Status::Needs { s.status_since.unwrap_or(0).max(latest_at) } else { latest_at };
     s.status = Status::Needs;
     s.status_since = Some(since);
-    s.excerpt = Some(format!("Asks you · {}", crate::util::truncate(question.split_whitespace().collect::<Vec<_>>().join(" ").as_str(), 300)));
+    let head = crate::util::truncate(first.headline().split_whitespace().collect::<Vec<_>>().join(" ").as_str(), 300);
+    let prefix = if asks.len() > 1 {
+        format!("Asks you ({} asks) · ", asks.len())
+    } else if first.questions.len() > 1 {
+        format!("Asks you ({} questions) · ", first.questions.len())
+    } else {
+        "Asks you · ".into()
+    };
+    s.excerpt = Some(format!("{prefix}{head}"));
     s.asks = true;
     s.stalled_since = None;
 }
@@ -1057,11 +1067,24 @@ mod tests {
     /// from when it asked, or from when it began to wait already.
     #[test]
     fn a_bots_question_to_you_puts_its_session_in_needs_you() {
+        let one = |at: i64, title: &str, qs: &[&str]| crate::bots::voice::OpenAsk {
+            id: format!("ask-{at}"),
+            at,
+            title: title.into(),
+            questions: qs.iter().map(|q| codealong_peer::api::Question { question: (*q).into(), header: None, options: vec![], multi_select: false, form: None }).collect(),
+            ..Default::default()
+        };
         let mut s = Session { status: Status::Working, status_since: Some(5), ..crate::fixtures::session("claude:claude:bot") };
-        apply_bot_ask(&mut s, 10, "Upgrade to v5 now,\n or pin v4?");
+        apply_bot_asks(&mut s, &[one(10, "", &["Upgrade to v5 now,\n or pin v4?"])]);
         assert_eq!((s.status, s.status_since, s.asks, s.excerpt.as_deref()), (Status::Needs, Some(10), true, Some("Asks you · Upgrade to v5 now, or pin v4?")));
+        let mut multi_q = Session { status: Status::Idle, ..crate::fixtures::session("claude:claude:bot") };
+        apply_bot_asks(&mut multi_q, &[one(12, "Log triage", &["Cap?", "Cache PR?"])]);
+        assert_eq!(multi_q.excerpt.as_deref(), Some("Asks you (2 questions) · Log triage"));
+        let mut multi_a = Session { status: Status::Idle, ..crate::fixtures::session("claude:claude:bot") };
+        apply_bot_asks(&mut multi_a, &[one(10, "Low disk", &["Clear?"]), one(25, "Log triage", &["Cap?", "Cache PR?"])]);
+        assert_eq!((multi_a.status_since, multi_a.excerpt.as_deref()), (Some(25), Some("Asks you (2 asks) · Low disk")));
         let mut waiting = Session { status: Status::Needs, status_since: Some(40), ..crate::fixtures::session("claude:claude:bot") };
-        apply_bot_ask(&mut waiting, 10, "Upgrade?");
+        apply_bot_asks(&mut waiting, &[one(10, "", &["Upgrade?"])]);
         assert_eq!(waiting.status_since, Some(40));
     }
 

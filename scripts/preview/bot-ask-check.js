@@ -1,7 +1,7 @@
-// Checks a bot's question to you (BotAsk.tsx): its session waits on you, its row saying it asks
-// you; the question shows where it was asked in the bot's conversation, with the choices it
-// offers and a box for an answer of your own; a choice goes to the bot as your answer to that
-// question, and the card then says what you answered.
+// Checks a bot's multi-question, multi-open asks (BotAsk.tsx): its session waits on you, its row
+// says how many asks wait; open asks show inline pointers in the conversation and the docked tray
+// above the composer queues extra asks oldest-first, keeps drafts across switches, submits
+// structured answers, and dismisses asks cleanly.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-ask-check.js
 (function () {
   window.__BOTS__ = { asking: true };
@@ -12,24 +12,50 @@
     .then(function (row) {
       check('its row says it asks you', /Asks you/.test(row.textContent), row.textContent.slice(0, 160));
       press(row);
-      return until(function () { return q('.ca-botconv .ca-botask'); }, 5000, 'its question in its conversation');
+      return until(function () { return q('.ca-botask-tray'); }, 5000, 'its open-asks tray above the composer');
     })
-    .then(function (card) {
-      check('the question shows in its words', /fixed upstream only in v5/.test(card.textContent), card.textContent.slice(0, 200));
-      var choices = all('.ca-botask-choices button', card).map(function (b) { return b.textContent.trim(); });
-      check('with the choices it offers', choices.join('|') === 'Upgrade to v5 now|Pin v4 and wait', choices.join('|'));
-      check('and a box for an answer of your own', !!q('.ca-botask-own input', card));
-      all('.ca-botask-choices button', card).filter(function (b) { return /Pin v4/.test(b.textContent); })[0].click();
-      return until(function () { return sent('bot_op').some(function (a) { return a.op && a.op.op === 'answer'; }); }, 3000, 'the answer sent');
+    .then(function (tray) {
+      check('inline conversation shows open-ask pointers', all('.ca-botconv .ca-botask-conv').length === 2, String(all('.ca-botconv .ca-botask-conv').length));
+      check('oldest ask opens first in the tray', /Image library advisory/.test((q('.ca-botask-title', tray) || {}).textContent || ''), tray.textContent.slice(0, 180));
+      var queued = all('.ca-botask-qrow', tray);
+      check('second ask waits as a queued row below', queued.length === 1 && /Sweep decisions/.test(queued[0].textContent) && /2 questions/.test(queued[0].textContent), queued.map(function (r) { return r.textContent; }).join('|'));
+      // Switch to the multi-question ask, pick question 1, check Recommended badge, then step to question 2.
+      queued[0].click();
+      return until(function () { return /Sweep decisions/.test((q('.ca-botask-tray .ca-botask-title') || {}).textContent || ''); }, 3000, 'switched to Sweep decisions');
+    })
+    .then(function () {
+      var tray = q('.ca-botask-tray');
+      check('recommended choice shows quiet Recommended label', /Recommended/.test((q('.ca-question-rec', tray) || {}).textContent || ''), tray.textContent.slice(0, 220));
+      var choices = all('.ca-question-choice', tray);
+      choices[0].click();
+      return until(function () { return /Which stale advisories/.test((q('.ca-botask-tray .ca-approval-label') || {}).textContent || ''); }, 3000, 'advanced to second question');
+    })
+    .then(function () {
+      var tray = q('.ca-botask-tray');
+      var choices = all('.ca-question-choice', tray);
+      choices[0].click();
+      var answerBtn = all('.ca-composer-foot button', tray).filter(function (b) { return /Answer/.test(b.textContent); })[0];
+      check('Answer button enables once questions are picked', !!answerBtn && !answerBtn.disabled, answerBtn ? answerBtn.textContent : 'missing');
+      answerBtn.click();
+      return until(function () { return sent('bot_op').some(function (a) { return a.op && a.op.op === 'answer'; }); }, 3000, 'the structured answer sent');
     })
     .then(function () {
       var op = sent('bot_op').filter(function (a) { return a.op && a.op.op === 'answer'; })[0].op;
-      check('a choice goes to the bot as your answer to that question', op.id === 'b-sec' && op.text === 'Pin v4 and wait' && typeof op.at === 'number', JSON.stringify(op));
-      return until(function () { return q('.ca-botask.is-answered'); }, 3000, 'the card answered');
+      check('answer carries ask_id and structured answers map', op.id === 'b-sec' && op.ask_id === 'ask-triage' && op.answers && op.answers['Rotate the staging signing key today or wait for Monday?'][0] === 'Rotate today', JSON.stringify(op));
+      return until(function () { return /Image library advisory/.test((q('.ca-botask-tray .ca-botask-title') || {}).textContent || ''); }, 3000, 'remaining ask surfaces');
     })
-    .then(function (card) {
-      check('then it says what you answered', /You answered: Pin v4 and wait/.test(card.textContent), card.textContent);
-      check('and offers no more choices', !q('.ca-botask-choices', card));
+    .then(function () {
+      var tray = q('.ca-botask-tray');
+      var dismissBtn = all('.ca-composer-foot button', tray).filter(function (b) { return b.textContent.trim() === 'Dismiss'; })[0];
+      dismissBtn.click();
+      return until(function () { return sent('bot_op').some(function (a) { return a.op && a.op.op === 'dismiss-ask'; }); }, 3000, 'dismiss-ask sent');
+    })
+    .then(function () {
+      var op = sent('bot_op').filter(function (a) { return a.op && a.op.op === 'dismiss-ask'; })[0].op;
+      check('dismiss sends dismiss-ask with ask_id', op.id === 'b-sec' && op.ask_id === 'ask-pin-v4', JSON.stringify(op));
+      return until(function () { return !q('.ca-botask-tray'); }, 3000, 'tray closes once all asks are handled');
+    })
+    .then(function () {
       done();
     })
     .catch(stopped);

@@ -4,13 +4,17 @@
 // Turns that said nothing to you fold together (`botRows`); the session's record is a step away
 // (`showBotSession`), through its menu's Show the session or a turn's In the session.
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { codealongNameOf, botLink, scheduleLink, sessionLink, todoLink } from './codealongLinks';
+import { onDraftChange, readAnswers, readDraft } from './drafts';
 import { plainOf } from './threadFind';
-import type { BotConversation, BotEntry, Session, TranscriptItem } from './types';
+import type { BotAsk, BotConversation, BotEntry, Question, Session, TranscriptItem } from './types';
 
 /** How many of its entries a read brings, and each read further back. */
 export const BOT_PAGE = 120;
+
+/** A bot ask row's lifecycle state in the conversation. */
+export type BotAskStatus = 'open' | 'answered' | 'dismissed' | 'superseded';
 
 /** A row of a bot's conversation as its panel shows it. */
 export type BotRow =
@@ -19,10 +23,88 @@ export type BotRow =
   | { kind: 'said'; entry: BotEntry }
   /** Turns in a row that said nothing to you, folded into one line. */
   | { kind: 'quiet'; entries: BotEntry[] }
-  /** A question it asked you, and what you answered: the first you wrote after it, none yet; or,
-   *  asked again before you answered, `superseded`, which takes no answer (bots/mod.rs `answer_in`). */
-  | { kind: 'ask'; entry: BotEntry; answered: string | null; superseded: boolean }
+  /** An ask in the conversation: open (pointer to the docked tray), answered with your picks,
+   *  dismissed, or (for legacy pre-id asks only) superseded by a later legacy ask. */
+  | {
+      kind: 'ask';
+      entry: BotEntry;
+      ask: BotAsk;
+      status: BotAskStatus;
+      answered: string | null;
+      answers?: Record<string, string[]>;
+      answeredAt?: number;
+      dismissReason?: string;
+      superseded: boolean;
+    }
   | { kind: 'took-over'; entry: BotEntry };
+
+/** Stable key addressing an ask across the tray, conversation pointers, and drafts. */
+export function askKeyOf(a: { id?: string | null; at: number }): string {
+  return a.id?.trim() ? a.id.trim() : `at:${a.at}`;
+}
+
+/** Normalized `BotAsk` view of a `kind: 'ask'` conversation entry (wrapping legacy `text` + `choices`). */
+export function askFromEntry(entry: BotEntry): BotAsk {
+  if (entry.questions?.length) {
+    return {
+      ...(entry.id ? { id: entry.id } : {}),
+      at: entry.at,
+      ...(entry.title ? { title: entry.title } : {}),
+      ...(entry.text ? { text: entry.text } : {}),
+      questions: entry.questions,
+      ...(entry.about?.length ? { about: entry.about } : {}),
+    };
+  }
+  const options = (entry.choices ?? []).map((label) => ({ label, description: null }));
+  return {
+    ...(entry.id ? { id: entry.id } : {}),
+    at: entry.at,
+    ...(entry.title ? { title: entry.title } : {}),
+    questions: [{ question: entry.text ?? '', header: null, options, multiSelect: false, form: null }],
+    ...(entry.about?.length ? { about: entry.about } : {}),
+  };
+}
+
+/** Short headline for an ask: its title, else its first question, else its context text. */
+export function askHeadlineOf(ask: { title?: string | null; text?: string | null; questions?: readonly Question[] | null }): string {
+  const title = ask.title?.trim();
+  if (title) return title;
+  const first = ask.questions?.[0]?.question?.trim();
+  if (first) return first;
+  return ask.text?.trim() ?? '';
+}
+
+/** LocalStorage draft key keeping in-progress picks for one bot ask across switches and windows. */
+export function botAskDraftKey(botId: string, askKey: string): string {
+  return `botask:${botId}:${askKey}`;
+}
+
+/** Questions of `ask` that currently have a saved local draft pick or typed own answer. */
+export function draftedQuestions(botId: string, ask: Pick<BotAsk, 'id' | 'at' | 'questions'>): Set<string> {
+  const key = askKeyOf(ask);
+  const kept = readAnswers(readDraft(botAskDraftKey(botId, key)), key);
+  const done = new Set<string>();
+  if (!kept) return done;
+  for (const q of ask.questions) {
+    const picked = (kept.picks[q.question] ?? []).filter((l) => q.options.some((o) => o.label === l));
+    const typed = (kept.own[q.question] ?? '').trim();
+    if (picked.length > 0 || typed.length > 0) done.add(q.question);
+  }
+  return done;
+}
+
+/** Re-renders when any of `askKeys`' local drafts change in this window or another. */
+export function useBotAskDrafts(botId: string, askKeys: readonly string[]): number {
+  const [tick, setTick] = useState(0);
+  const sig = askKeys.join('\n');
+  useEffect(() => {
+    if (!sig) return;
+    const keys = sig.split('\n');
+    const offs = keys.map((k) => onDraftChange(botAskDraftKey(botId, k), () => setTick((t) => t + 1)));
+    return () => offs.forEach((off) => off());
+  }, [botId, sig]);
+  return tick;
+}
 
 /** Whether `e` says nothing to you: a turn something else woke it for that didn't fail (what it
  *  posted shows as its own entries), or a reply of no words of its own that didn't fail. */
@@ -31,22 +113,61 @@ export function isQuiet(e: BotEntry): boolean {
   return e.kind === 'turn' || (e.kind === 'reply' && !e.text?.trim());
 }
 
+/** Resolves an ask entry's status against the entries that followed it. */
+function askState(entry: BotEntry, after: readonly BotEntry[]): Pick<Extract<BotRow, { kind: 'ask' }>, 'status' | 'answered' | 'answers' | 'answeredAt' | 'dismissReason' | 'superseded'> {
+  const key = askKeyOf(entry);
+  const targeted = after.find((e) => (e.kind === 'you' || e.kind === 'dismiss') && e.replyTo === key);
+  if (targeted?.kind === 'you') {
+    return { status: 'answered', answered: targeted.text ?? '', answers: targeted.answers ?? undefined, answeredAt: targeted.at, superseded: false };
+  }
+  if (targeted?.kind === 'dismiss') {
+    return { status: 'dismissed', answered: null, dismissReason: targeted.text ?? '', superseded: false };
+  }
+  if (entry.id) {
+    return { status: 'open', answered: null, superseded: false };
+  }
+  // Legacy ask (no id): closed by the first later un-targeted `you` or superseded by a later legacy ask.
+  const next = after.find((e) => (e.kind === 'you' && !e.replyTo) || (e.kind === 'ask' && !e.id));
+  if (next?.kind === 'you') return { status: 'answered', answered: next.text ?? '', answeredAt: next.at, superseded: false };
+  if (next?.kind === 'ask') return { status: 'superseded', answered: null, superseded: true };
+  return { status: 'open', answered: null, superseded: false };
+}
+
 /** The rows `entries` show as, oldest first: quiet turns in a row are one row. */
 export function botRows(entries: readonly BotEntry[]): BotRow[] {
   const rows: BotRow[] = [];
+  // Track the ask row immediately preceding a targeted answer (ignoring quiet turns) so answering
+  // right after an ask doesn't render a duplicate `You` bubble right under the answered ask card.
+  let adjacentAskKey: string | null = null;
   for (const [i, entry] of entries.entries()) {
+    if (entry.kind === 'dismiss') continue;
     if (entry.kind === 'ask') {
-      const next = entries.slice(i + 1).find((e) => e.kind === 'you' || e.kind === 'ask');
-      rows.push({ kind: 'ask', entry, answered: next?.kind === 'you' ? (next.text ?? '') : null, superseded: next?.kind === 'ask' });
+      const ask = askFromEntry(entry);
+      const state = askState(entry, entries.slice(i + 1));
+      rows.push({ kind: 'ask', entry, ask, ...state });
+      adjacentAskKey = askKeyOf(entry);
       continue;
     }
     if (isQuiet(entry)) {
       const last = rows[rows.length - 1];
       if (last?.kind === 'quiet') last.entries.push(entry);
       else rows.push({ kind: 'quiet', entries: [entry] });
-    } else if (entry.kind === 'you') rows.push({ kind: 'you', entry });
-    else if (entry.kind === 'took-over') rows.push({ kind: 'took-over', entry });
-    else rows.push({ kind: 'said', entry });
+      continue;
+    }
+    if (entry.kind === 'you') {
+      if (entry.replyTo && entry.replyTo === adjacentAskKey) {
+        adjacentAskKey = null;
+        continue;
+      }
+      adjacentAskKey = null;
+      rows.push({ kind: 'you', entry });
+    } else if (entry.kind === 'took-over') {
+      adjacentAskKey = null;
+      rows.push({ kind: 'took-over', entry });
+    } else {
+      adjacentAskKey = null;
+      rows.push({ kind: 'said', entry });
+    }
   }
   return rows;
 }
@@ -133,21 +254,30 @@ export function suggestedAnswer(s: Pick<Session, 'suggestions' | 'excerpt'>): { 
   return reply ? { pick: reply, why: sug.note ?? null, by } : null;
 }
 
+/** What a post or ask is about (`Entry.about`: keys, ids or links), normalized into bare links. */
+export function aboutLinks(about: readonly string[] | null | undefined): string[] {
+  const out: string[] = [];
+  for (const a of about ?? []) {
+    const it = a.trim();
+    if (/^(codealong|https?):\/\//i.test(it)) {
+      out.push(it);
+      continue;
+    }
+    const named = codealongNameOf(it);
+    if (!named) continue;
+    if (named.kind === 'session') out.push(sessionLink(named.name));
+    else if (named.kind === 'todo') out.push(todoLink(named.id));
+    else if (named.kind === 'schedule') out.push(scheduleLink(named.id));
+    else out.push(botLink(named.name));
+  }
+  return out;
+}
+
 /** What a post is about (`Entry.about`: keys, ids or links), as bare links its Markdown shows as
  *  chips: a session, todo, schedule or bot by its link, a PR by its address. What's none of
  *  those is left out. */
 export function aboutText(about: readonly string[] | null | undefined): string {
-  const links = (about ?? []).map((a) => {
-    const it = a.trim();
-    if (/^(codealong|https?):\/\//i.test(it)) return it;
-    const named = codealongNameOf(it);
-    if (!named) return null;
-    if (named.kind === 'session') return sessionLink(named.name);
-    if (named.kind === 'todo') return todoLink(named.id);
-    if (named.kind === 'schedule') return scheduleLink(named.id);
-    return botLink(named.name);
-  });
-  return links.filter((l): l is string => !!l).join(' ');
+  return aboutLinks(about).join(' ');
 }
 
 /** What a bot's panel shows: its conversation, or its session's record, by the session's key, and
@@ -220,5 +350,50 @@ export function useBotView(key: string): BotView {
       return () => listeners.delete(l);
     },
     () => botViewOf(key),
+  );
+}
+
+/** Per-bot open-ask tray state in this window: which ask is expanded and whether the tray is folded. */
+export interface BotAskUi {
+  /** Key of the ask expanded in the tray (`askKeyOf`); null defaults to the oldest open ask. */
+  selected: string | null;
+  /** Folded down to one line while you read the conversation or chat. */
+  folded: boolean;
+}
+
+const DEFAULT_ASK_UI: BotAskUi = { selected: null, folded: false };
+const askUi = new Map<string, BotAskUi>();
+const askUiListeners = new Set<() => void>();
+const emitAskUi = () => {
+  for (const l of askUiListeners) l();
+};
+
+export function botAskUiOf(botId: string): BotAskUi {
+  return askUi.get(botId) ?? DEFAULT_ASK_UI;
+}
+
+/** Brings `askKey` up in `botId`'s docked tray and opens the tray if it was minimized. */
+export function selectBotAsk(botId: string, askKey: string | null): void {
+  const was = botAskUiOf(botId);
+  if (was.selected === askKey && !was.folded) return;
+  askUi.set(botId, { selected: askKey, folded: false });
+  emitAskUi();
+}
+
+/** Minimizes `botId`'s docked ask tray to one line, or opens it again. */
+export function foldBotAsk(botId: string, folded: boolean): void {
+  const was = botAskUiOf(botId);
+  if (was.folded === folded) return;
+  askUi.set(botId, { ...was, folded });
+  emitAskUi();
+}
+
+export function useBotAskUi(botId: string): BotAskUi {
+  return useSyncExternalStore(
+    (l) => {
+      askUiListeners.add(l);
+      return () => askUiListeners.delete(l);
+    },
+    () => botAskUiOf(botId),
   );
 }

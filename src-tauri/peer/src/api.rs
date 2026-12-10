@@ -1299,13 +1299,18 @@ pub struct FormField {
     pub secret: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "QuestionChoice"))]
 pub struct Choice {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Marked by the asking bot/agent as its recommended option (rendered quietly beside the
+    /// label, distinct from another session's sparkle suggestion).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub recommended: bool,
 }
 
 /// Your answer to a pending request. `Always` is offered only where `Pending::always` says so;
@@ -1839,7 +1844,7 @@ mod tests {
         let page = Page {
             items: vec![
                 Item { at: 1, kind: "you".into(), text: "Fix the build".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: None, input: None, output: None, failed: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 0, n: 0 },
-                Item { at: 2, kind: "tool".into(), text: "Bash · `cargo test`".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: Some("t1".into()), input: Some("cargo test".into()), output: Some("ok".into()), failed: false, withdrawn: false, stop: false, questions: vec![Question { question: "Which?".into(), header: None, options: vec![Choice { label: "This".into(), description: None }], multi_select: false, form: None }], answers: [("Which?".to_string(), vec!["This".to_string()])].into(), link: Some(Link { url: "https://claude.ai/artifact/Vuaw".into(), title: "Dashboard".into(), note: None }), sent: Some(SentFiles { files: vec!["/Users/me/app/shot.png".into()], caption: Some("Before and after".into()) }), earlier: true, cursor: 120, n: 1 },
+                Item { at: 2, kind: "tool".into(), text: "Bash · `cargo test`".into(), from: None, from_key: None, from_side: None, fyi: false, glance: None, id: Some("t1".into()), input: Some("cargo test".into()), output: Some("ok".into()), failed: false, withdrawn: false, stop: false, questions: vec![Question { question: "Which?".into(), header: None, options: vec![Choice { label: "This".into(), description: None, recommended: false }], multi_select: false, form: None }], answers: [("Which?".to_string(), vec!["This".to_string()])].into(), link: Some(Link { url: "https://claude.ai/artifact/Vuaw".into(), title: "Dashboard".into(), note: None }), sent: Some(SentFiles { files: vec!["/Users/me/app/shot.png".into()], caption: Some("Before and after".into()) }), earlier: true, cursor: 120, n: 1 },
                 Item { at: 3, kind: "peer".into(), text: "Which test fails?\n\nThe parser's, I think.".into(), from: Some("Review the parser".into()), from_key: Some("claude:work:parser".into()), from_side: None, fyi: true, glance: None, id: None, input: None, output: None, failed: false, withdrawn: false, stop: false, questions: Vec::new(), answers: Default::default(), link: None, sent: None, earlier: false, cursor: 300, n: 0 },
                 Item {
                     at: 5,
@@ -1947,7 +1952,7 @@ mod tests {
         assert_eq!(v(&params::BotPage { bot: "b-1".into(), before: Some(40), limit: 20 }), json!({ "bot": "b-1", "before": 40, "limit": 20 }));
         assert_eq!(serde_json::from_value::<params::BotPage>(json!({ "bot": "security" })).unwrap(), params::BotPage { bot: "security".into(), before: None, limit: 0 });
         assert_eq!(v(&params::BotSend { bot: "b-1".into(), text: "Look at #7".into() }), json!({ "bot": "b-1", "text": "Look at #7" }));
-        assert_eq!(v(&params::BotAnswer { bot: "b-1".into(), at: 1_797_000_000_000, text: "Pin v4".into() }), json!({ "bot": "b-1", "at": 1_797_000_000_000i64, "text": "Pin v4" }));
+        assert_eq!(v(&params::BotAnswer { bot: "b-1".into(), at: 1_797_000_000_000, text: "Pin v4".into(), ..Default::default() }), json!({ "bot": "b-1", "at": 1_797_000_000_000i64, "text": "Pin v4" }));
         assert_eq!(v(&params::BotPause { bot: "b-1".into(), paused: true }), json!({ "bot": "b-1", "paused": true }));
         assert_eq!(v(&params::BotFresh { bot: "b-1".into() }), json!({ "bot": "b-1" }));
     }

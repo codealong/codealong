@@ -1159,6 +1159,9 @@ impl Inner {
             if notes && (method == codealong_peer::api::SESSION_PAGE || method == codealong_peer::api::SESSION_NEWER) {
                 peerfeed::peer_items_as_notes(v);
             }
+            if method == codealong_peer::api::BOT_CONVERSATION && !knows.iter().any(|k| k == peerproto::BOT_ASKS) {
+                peerfeed::bot_conversation_for_older(v);
+            }
         }
         if acts {
             audit(&them, short_of(from), method, &about, &got, started.elapsed());
@@ -2305,11 +2308,11 @@ mod tests {
     #[test]
     fn a_phone_keeps_a_macs_bots_and_writes_to_them_with_remote_control_on() {
         let mac = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Idle)])]);
-        let ask = crate::bots::voice::OpenAsk { at: 7, question: "Merge it?".into(), choices: vec!["Yes".into(), "Not yet".into()], session: "claude:claude:s2".into() };
+        let ask = crate::bots::voice::OpenAsk { at: 7, question: "Merge it?".into(), choices: vec!["Yes".into(), "Not yet".into()], session: "claude:claude:s2".into(), ..Default::default() };
         mac.board.lock().unwrap().bots = vec![crate::bots::Item {
             bot: crate::bots::Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), ..crate::bots::Bot::default() },
             session: Some("claude:claude:s2".into()),
-            ask: Some(ask.clone()),
+            asks: vec![ask.clone()],
             said: Some(2),
             ..crate::bots::Item::default()
         }];

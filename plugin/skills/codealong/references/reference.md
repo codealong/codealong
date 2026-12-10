@@ -2471,19 +2471,21 @@ Commands:
           you say it here. Say what finished, failed or changed the plan, or ask what no
           helper of yours is already asking them; never relay a helper's question, which
           they see, or say that you're still working. Shows to them as news
-  ask     From a bot's session: ask your user something none of your helpers is already
-          asking, with the choices you'd offer (`--choice`, more than once); they can
-          write their own answer too. It doesn't stop you: go on with what doesn't wait
-          on it. The bot is in Needs you until they answer, and their answer comes to
-          you as a message from them, with your question
+  ask     From a bot's session: ask your user one or more questions none of your helpers
+          is already asking, with choices to pick from (`--choice`, or `--file` for
+          structured multi-question JSON); they can write their own answer too. Several
+          asks can stay open concurrently, and `--dismiss <id>` withdraws one. It
+          doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you
+          until they answer, and their answer comes to you as a message from them
+  asks    Open asks awaiting your user's answer for a bot (defaults to your bot session
+          when run inside one)
   status  From a bot's session: set the bot's one-line status, what it's at in a few
           words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot. Set it
           again as it changes
   mcp     Codealong's own MCP server for a bot's session, over stdio, which Codealong
           hands the session as it starts or resumes (Claude Code, and sessions Codealong
-          runs itself): its tools `say` and `status` are `bot say` and `bot status`,
-          spoken for the bot by its session numbered `--n` while that's the bot's
-          session now
+          runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask` and `status` speak
+          for the bot by its session numbered `--n` while that's the bot's session now
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3041,22 +3043,72 @@ Options:
 ## codealong bot ask
 
 ```
-From a bot's session: ask your user something none of your helpers is already asking,
-with the choices you'd offer (`--choice`, more than once); they can write their own
-answer too. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs
-you until they answer, and their answer comes to you as a message from them, with your
-question
+From a bot's session: ask your user one or more questions none of your helpers is
+already asking, with choices to pick from (`--choice`, or `--file` for structured
+multi-question JSON); they can write their own answer too. Several asks can stay open
+concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what
+doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to
+you as a message from them
 
-Usage: codealong bot ask [OPTIONS] <QUESTION>
+Usage: codealong bot ask [OPTIONS] [QUESTION]
 
 Arguments:
-  <QUESTION>
-          The question, in Markdown; `-` reads it from stdin
+  [QUESTION]
+          The question, in Markdown; `-` reads it from stdin (omit when using `--file`
+          or `--dismiss`)
 
 Options:
+      --json
+          JSON output. The default when stdout isn't a terminal
+
+      --title <TITLE>
+          Short title for the ask (shown in queued ask rows and the minimized tray)
+
       --choice <CHOICES>
           A choice to offer, in a few words. Give it more than once for more
 
+      --table
+          Tables, even when piped
+
+      --about <ABOUT>
+          A session, todo, PR or schedule this ask concerns, shown as link chips. Give
+          it more than once for more
+
+      --verbose
+          Say on stderr whether Codealong's server or the files answered
+
+      --file <FILE>
+          Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask`
+          schema (`title`, `text`, `questions`, `about`)
+
+      --dismiss <ASK_ID>
+          Withdraw an open ask by its id (`ask-…`)
+
+      --reason <REASON>
+          Optional reason recorded when dismissing an ask (`--dismiss`)
+
+      --bot <BOT>
+          Bot to dismiss an ask on when running `--dismiss` from your own terminal
+          (`bot:<slug>`, slug, name or id)
+
+  -h, --help
+          Print help
+```
+
+## codealong bot asks
+
+```
+Open asks awaiting your user's answer for a bot (defaults to your bot session when run
+inside one)
+
+Usage: codealong bot asks [OPTIONS] [BOT]
+
+Arguments:
+  [BOT]
+          The bot (`bot:<slug>`, slug, name or id). Optional when run from inside a
+          bot's session
+
+Options:
       --json
           JSON output. The default when stdout isn't a terminal
 
@@ -3101,8 +3153,8 @@ Options:
 ```
 Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the
 session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its
-tools `say` and `status` are `bot say` and `bot status`, spoken for the bot by its
-session numbered `--n` while that's the bot's session now
+tools `say`, `ask`, `asks`, `dismiss_ask` and `status` speak for the bot by its session
+numbered `--n` while that's the bot's session now
 
 Usage: codealong bot mcp [OPTIONS] --n <N> <BOT>
 

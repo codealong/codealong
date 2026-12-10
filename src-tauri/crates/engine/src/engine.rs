@@ -587,9 +587,9 @@ struct Engine {
     schedule_runs: crate::schedules::Runs,
     /// The bots (`bots.json`), as last read: the scheduler runs them as schedules of their own.
     bots: crate::bots::File,
-    /// Each bot's question to you still open, by the bot's id (bots/voice.rs `open_ask`), read again
-    /// as its conversation changes (engine/watch.rs): it puts the bot's session in Needs you.
-    bot_asks: HashMap<String, crate::bots::voice::OpenAsk>,
+    /// Each bot's open asks to you, oldest first, by the bot's id (bots/voice.rs `open_asks`),
+    /// read again as its conversation changes (engine/watch.rs): puts the bot's session in Needs you.
+    bot_asks: HashMap<String, Vec<crate::bots::voice::OpenAsk>>,
     /// Why one of those files doesn't read, while it doesn't.
     schedules_problem: Option<String>,
     /// Worktrees' preview URLs (`previews.json`) and the servers in their folders.
@@ -1680,10 +1680,18 @@ impl Engine {
         self.schedules_problem = file.and(runs).and(bots).err().map(crate::util::words);
     }
 
-    /// Each bot's open question to you, from its conversation (`bot_asks`).
+    /// Each bot's open asks to you, from its conversation (`bot_asks`).
     fn load_bot_asks(&mut self) {
         let support = config::support_dir();
-        self.bot_asks = self.bots.bots.iter().filter_map(|b| Some((b.id.clone(), crate::bots::voice::open_ask(&crate::bots::voice::read_in(&support, &b.id))?))).collect();
+        self.bot_asks = self
+            .bots
+            .bots
+            .iter()
+            .filter_map(|b| {
+                let open = crate::bots::voice::open_asks(&crate::bots::voice::read_in(&support, &b.id));
+                (!open.is_empty()).then(|| (b.id.clone(), open))
+            })
+            .collect();
     }
 
     /// reviews.json as autoreview.rs last saved it, for the PRs' cards. One that doesn't read

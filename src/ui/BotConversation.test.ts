@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { act, engine, mountHook, settle } from '../testing/dom';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { botViewOf, showBotConversation, showBotSession } from '../botConversation';
+import { botAskDraftKey, botAskUiOf, botViewOf, selectBotAsk, showBotConversation, showBotSession } from '../botConversation';
+import { writeDraft, writtenAnswers } from '../drafts';
 import * as fx from '../testing/fixtures';
 import type { BotItem } from '../types';
 import type { FindAsk } from './ThreadFind';
@@ -152,6 +153,74 @@ describe('a bot’s session’s panel', () => {
     await settle();
     const line = host.querySelector('.ca-working.is-waiting');
     expect(line?.textContent).toContain('Waiting on 3 helpers · 1 needs you');
+    act(() => root.unmount());
+  });
+
+  it('renders open asks as clickable pointers to the tray and answered/dismissed asks inline', async () => {
+    selectBotAsk('b-sec', null);
+    writeDraft(
+      botAskDraftKey('b-sec', 'ask-multi'),
+      writtenAnswers({ call: 'ask-multi', picks: { 'Apply cap?': ['Apply'] }, own: {}, at: 1 }),
+    );
+    engine.answer('bot_conversation', {
+      start: 0,
+      entries: [
+        {
+          kind: 'ask',
+          id: 'ask-done',
+          at: 1_000,
+          session: s.key,
+          n: 3,
+          title: 'Dashboard refresh',
+          questions: [{ question: 'Relabel?', header: 'KSI cards', options: [{ label: 'Relabel Open' }], multiSelect: false }],
+        },
+        { kind: 'you', at: 1_100, text: 'Relabel Open', replyTo: 'ask-done', answers: { 'Relabel?': ['Relabel Open'] } },
+        {
+          kind: 'ask',
+          id: 'ask-line',
+          at: 1_500,
+          session: s.key,
+          n: 3,
+          title: 'Low disk',
+          questions: [{ question: 'Clear cache?', options: [{ label: 'Clear' }], multiSelect: true }],
+        },
+        {
+          kind: 'ask',
+          id: 'ask-multi',
+          at: 2_000,
+          session: s.key,
+          n: 3,
+          title: 'Log triage',
+          questions: [
+            { question: 'Apply cap?', header: 'Worker cap', options: [{ label: 'Apply' }], multiSelect: false },
+            { question: 'Push PR?', header: 'Cache PR', options: [{ label: 'Push' }], multiSelect: false },
+          ],
+        },
+        {
+          kind: 'ask',
+          id: 'ask-drop',
+          at: 2_500,
+          session: s.key,
+          n: 3,
+          title: 'Old alert',
+          questions: [{ question: 'Post?', options: [{ label: 'Post' }], multiSelect: false }],
+        },
+        { kind: 'dismiss', at: 2_600, replyTo: 'ask-drop', text: 'Auto-resolved' },
+      ],
+    });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(createElement(BotConversation, { bot: { ...bot, said: 2_600 } as BotItem, session: { ...s, status: 'idle' as const }, now: 3_000, onShowSession: () => {} })));
+    await settle();
+    expect(host.querySelector('.ca-botask-answered')?.textContent).toContain('Dashboard refresh');
+    expect(host.querySelector('.ca-botask-answered')?.textContent).toContain('Relabel Open');
+    expect(host.querySelector('.ca-botask-conv.is-line')?.textContent).toContain('Low disk');
+    expect(host.querySelector('.ca-botask-conv:not(.is-line)')?.textContent).toContain('1 of 2 answered');
+    expect(host.querySelector('.ca-botask.is-dismissed')?.textContent).toContain('Dismissed · Old alert');
+    act(() => host.querySelector<HTMLButtonElement>('.ca-botask-conv:not(.is-line) .ca-botask-conv-open')!.click());
+    expect(botAskUiOf('b-sec').selected).toBe('ask-multi');
+    writeDraft(botAskDraftKey('b-sec', 'ask-multi'), '');
+    selectBotAsk('b-sec', null);
     act(() => root.unmount());
   });
 });

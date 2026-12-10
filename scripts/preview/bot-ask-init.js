@@ -13,7 +13,8 @@
       var title = (document.querySelector('.ca-sessinsp-title') || {}).textContent || '';
       if (/Security obligations/.test(title) || steps > 40) return clearInterval(tick);
       steps++;
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', metaKey: true, bubbles: true, cancelable: true }));
+      var mac = !window.__CODEALONG_PLATFORM__ || window.__CODEALONG_PLATFORM__ === 'mac';
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
       return;
     }
     var row = document.querySelector('.ca-orchestrators [id$="::claude:claude:api-openapi"]');

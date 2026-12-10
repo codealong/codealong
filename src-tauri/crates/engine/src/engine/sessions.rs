@@ -122,9 +122,9 @@ impl Engine {
             return;
         }
         for s in sessions.iter_mut().filter(|s| !crate::automate::in_turn(s)) {
-            let ask = s.bot.as_ref().filter(|b| b.current).and_then(|b| self.bot_asks.get(&b.id)).cloned();
-            if let Some(ask) = ask {
-                board::apply_bot_ask(s, ask.at, &ask.question);
+            let asks = s.bot.as_ref().filter(|b| b.current).and_then(|b| self.bot_asks.get(&b.id));
+            if let Some(asks) = asks {
+                board::apply_bot_asks(s, asks);
             }
         }
     }
@@ -1111,7 +1111,21 @@ mod tests {
         e.bots = crate::bots::File { bots: vec![crate::bots::Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), ..crate::bots::Bot::default() }] };
         let past = crate::schedules::PastSession { key: "claude:claude:old".into(), n: 13, ..Default::default() };
         e.schedule_runs.of.insert("b-1".into(), crate::schedules::Track { thread: Some("claude:claude:now".into()), n: 14, was: vec![past], ..Default::default() });
-        e.bot_asks.insert("b-1".into(), crate::bots::voice::OpenAsk { at: 10, question: "Upgrade to v5 now?".into(), choices: vec!["Upgrade".into()], ..Default::default() });
+        e.bot_asks.insert(
+            "b-1".into(),
+            vec![crate::bots::voice::OpenAsk {
+                id: "ask-1".into(),
+                at: 10,
+                questions: vec![codealong_peer::api::Question {
+                    question: "Upgrade to v5 now?".into(),
+                    header: None,
+                    options: vec![codealong_peer::api::Choice { label: "Upgrade".into(), description: None, recommended: false }],
+                    multi_select: false,
+                    form: None,
+                }],
+                ..Default::default()
+            }],
+        );
         let idle = |id: &str| Session { status: Status::Idle, ..Session::new(Harness::Claude, "claude", id) };
         let mut sessions = e.with_bots(vec![idle("now"), idle("old"), idle("else")]);
         e.with_bot_asks(&mut sessions);

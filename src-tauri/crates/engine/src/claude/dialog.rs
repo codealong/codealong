@@ -218,7 +218,7 @@ fn choice(text: &str) -> Option<(Option<usize>, Choice)> {
         return None;
     }
     let (label, does) = text.split_once("  ").map_or((text, ""), |(l, d)| (l, d.trim()));
-    Some((number, Choice { label: label.trim().to_string(), description: (!does.is_empty()).then(|| does.to_string()) }))
+    Some((number, Choice { label: label.trim().to_string(), description: (!does.is_empty()).then(|| does.to_string()), recommended: false }))
 }
 
 /// The registry entry of a live session that waits on a dialog, with what its terminal shows when
@@ -484,9 +484,9 @@ mod tests {
         assert_eq!(
             d.choices,
             [
-                Choice { label: "Default (recommended) ✔".into(), description: Some("Opus 5.5 · Most capable".into()) },
-                Choice { label: "Sonnet".into(), description: Some("Sonnet 5.5 · Everyday".into()) },
-                Choice { label: "Haiku".into(), description: Some("Haiku 5.5 · Fastest for quick answers".into()) },
+                Choice { label: "Default (recommended) ✔".into(), description: Some("Opus 5.5 · Most capable".into()), recommended: false },
+                Choice { label: "Sonnet".into(), description: Some("Sonnet 5.5 · Everyday".into()), recommended: false },
+                Choice { label: "Haiku".into(), description: Some("Haiku 5.5 · Fastest for quick answers".into()), recommended: false },
             ]
         );
     }
