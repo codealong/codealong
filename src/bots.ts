@@ -46,11 +46,13 @@ export function botOf(bots: readonly BotItem[] | undefined, s: Pick<Session, 'ke
   return isStandIn(s) ? botOfStandIn(bots, s.key) : s.bot ? bots?.find((b) => b.id === s.bot?.id) : undefined;
 }
 
-/** Open PRs whose direct worker is a non-review helper belonging to bot `botId` (attached to its
- *  stand-in `bot:<id>`, or started by an earlier session of the bot), so a bot with no live
- *  session still shows its helpers' open PRs. */
-export function standInBotPrs(prs: readonly PrItem[], lanes: readonly Lane[], botId: string): PrItem[] {
-  const standInKey = `${BOT_PREFIX}${botId}`;
+/** Open PRs whose direct worker is a non-review helper belonging to `bot` (attached to its
+ *  stand-in `bot:<id>`, or started by its current/past sessions — including earlier sessions that
+ *  `ArchivedIndex::extract` stripped from `lanes`), so a bot with no live session still shows its
+ *  helpers' open PRs. */
+export function standInBotPrs(prs: readonly PrItem[], lanes: readonly Lane[], bot: Pick<BotItem, 'id' | 'past' | 'session'>): PrItem[] {
+  const botKeys = new Set<string>([`${BOT_PREFIX}${bot.id}`, ...bot.past.map((p) => p.key)]);
+  if (bot.session) botKeys.add(bot.session);
   const byKey = new Map<string, Session>();
   for (const lane of lanes) for (const s of lane.sessions) if (!s.visitor && !byKey.has(s.key)) byKey.set(s.key, s);
   const belongsToBot = (key: string): boolean => {
@@ -60,11 +62,11 @@ export function standInBotPrs(prs: readonly PrItem[], lanes: readonly Lane[], bo
     while (cur && !seen.has(cur)) {
       seen.add(cur);
       const s = byKey.get(cur);
-      if (!s) return hopped && cur === standInKey;
-      if (hopped && s.bot?.id === botId) return true;
+      if (!s) return hopped && botKeys.has(cur);
+      if (hopped && (s.bot?.id === bot.id || botKeys.has(s.key))) return true;
       const parent = s.helper && !s.helper.pr ? s.helper.parent : null;
       if (!parent) return false;
-      if (parent === standInKey) return true;
+      if (botKeys.has(parent)) return true;
       hopped = true;
       cur = parent;
     }
@@ -75,7 +77,7 @@ export function standInBotPrs(prs: readonly PrItem[], lanes: readonly Lane[], bo
 
 /** Open PRs indexed by session key (including PRs associated via helpers, and stand-in bots whose
  *  helpers have open PRs), for session list rows (`MainBoardList`). */
-export function openPrsBySession(prs: readonly PrItem[], lanes: readonly Lane[], bots: readonly SessionItem[]): Map<string, Pr[]> {
+export function openPrsBySession(prs: readonly PrItem[], lanes: readonly Lane[], bots: readonly SessionItem[], botItems: readonly BotItem[] = []): Map<string, Pr[]> {
   const byKey = new Map<string, Pr[]>();
   for (const pr of prs) {
     if (pr.state === 'merged' || pr.state === 'closed') continue;
@@ -87,7 +89,8 @@ export function openPrsBySession(prs: readonly PrItem[], lanes: readonly Lane[],
   }
   for (const r of bots) {
     if (!isStandIn(r.session) || !r.session.bot) continue;
-    const found = standInBotPrs(prs, lanes, r.session.bot.id);
+    const item = botItems.find((b) => b.id === r.session.bot?.id) ?? { id: r.session.bot.id, past: [], session: undefined };
+    const found = standInBotPrs(prs, lanes, item);
     if (found.length > 0) byKey.set(r.session.key, found);
   }
   return byKey;
@@ -95,7 +98,7 @@ export function openPrsBySession(prs: readonly PrItem[], lanes: readonly Lane[],
 
 /** The PRs a session's (or stand-in bot's) header shows in its panel. */
 export function sessionPanelPrs(prs: PrItem[], lanes: readonly Lane[], lane: Lane, session: Session, bot?: BotItem): Pr[] {
-  return isStandIn(session) && bot ? standInBotPrs(prs, lanes, bot.id) : sessionPrs(prs, lane, session);
+  return isStandIn(session) && bot ? standInBotPrs(prs, lanes, bot) : sessionPrs(prs, lane, session);
 }
 
 function sameProject(a: string | null | undefined, b: string | null | undefined): boolean {

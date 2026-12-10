@@ -351,6 +351,40 @@ describe('buildWorkingSet', () => {
     expect(handIds).toEqual([refId('session', atlasIdle.key), refId('session', kestrelOld.key)].sort());
     expect(gHand.folded.quietSessions.map((p) => p.session.key)).toContain(kestrelNeeds.key);
   });
+
+  it('keeps a working parent’s action badge Working when its only ready PR is viaHelper', () => {
+    const parent = fx.session({ key: 'claude:a:parent', status: 'working', title: 'Main work' });
+    const helper = fx.session({ key: 'claude:a:helper', status: 'idle', helper: { parent: parent.key }, title: 'Helper PR' });
+    const mainLane = fx.lane({ id: '/r/main', branch: 'main', pr: null, sessions: [parent] });
+    const helperLane = fx.lane({ id: '/r/h', branch: 'feat', pr: fx.pr({ number: 23, state: 'approved' }), sessions: [helper] });
+    const readyPr = fx.prItem({
+      number: 23,
+      state: 'approved',
+      merge: 'clean',
+      lanes: ['/r/h'],
+      sessions: [
+        { key: helper.key, lane: '/r/h' },
+        { key: parent.key, lane: '/r/main', viaHelper: true },
+      ],
+    });
+    const entities = entitiesOf(null, [mainLane, helperLane], [], () => true);
+    const g = buildWorkingSet({
+      entities,
+      schedules: [],
+      prs: [readyPr],
+      todos: [],
+      labels: new Map(),
+      now: fx.NOW,
+      prefs: emptyPrefs(),
+    });
+    const parentNode = g.nodes.find((n) => n.id === refId('session', parent.key));
+    expect(parentNode?.kind).toBe('session');
+    if (parentNode?.kind === 'session') {
+      expect(parentNode.action.tier).toBe('working');
+      expect(parentNode.action.label).toBe('Working');
+      expect(parentNode.prs.map((p) => p.number)).toEqual([23]);
+    }
+  });
 });
 
 describe('edgeLabelPos', () => {
