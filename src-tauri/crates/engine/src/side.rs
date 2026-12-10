@@ -247,9 +247,15 @@ struct State {
     /// (`side-copies.json`, `take_over_copies`).
     inherited: Vec<Running>,
     next: u64,
+    /// Monotonic revision counter stamped onto every `Side` emitted to windows (`Side::rev`).
+    rev: u64,
 }
 
 impl State {
+    fn next_rev(&mut self) -> u64 {
+        self.rev += 1;
+        self.rev
+    }
     /// The side conversation copy `id` answers: its open one or one closed while it answered,
     /// resolved by the stable copy `id` so a session move (`follow`) that rekeys an open copy
     /// never strands its running process's output or exit callbacks.
@@ -665,6 +671,7 @@ fn ask_with_opts(key: &str, text: &str, reading: Option<Reading>, chosen: Option
             closed
         });
         let turn_id = format!("{now}-t{id}");
+        let rev = st.next_rev();
         let o = st.open.entry(key.to_string()).or_insert_with(|| Open::new(Side { key: key.to_string(), ..Default::default() }, String::new(), now, None));
         let mut sent = sent;
         if let Some((copy, title)) = copy {
@@ -710,6 +717,7 @@ fn ask_with_opts(key: &str, text: &str, reading: Option<Reading>, chosen: Option
                 write(p, &lines);
             }
         }
+        o.side.rev = rev;
         (o.side.clone(), closed, kept_now)
     };
     // The one open before is closed, and the one asked shows in its place.
@@ -756,6 +764,7 @@ pub fn stop(key: &str, from: Option<&str>) -> Result<Vec<String>> {
     let from = from.map(str::trim).filter(|id| !id.is_empty());
     let (returned, side, kept, killed, closed_done) = {
         let mut st = state();
+        let rev = st.next_rev();
         let o = match from {
             Some(id) if !st.open.get(key).is_some_and(|o| o.side.id == id) => st.closing.iter_mut().find(|o| o.side.key == key && o.side.id == id),
             _ => st.open.get_mut(key),
@@ -803,6 +812,7 @@ pub fn stop(key: &str, from: Option<&str>) -> Result<Vec<String>> {
             }
             (ended.then(|| kept_of(o)).flatten(), None)
         };
+        o.side.rev = rev;
         let side = o.side.clone();
         let closed_done = side.closed && !side.running;
         (returned, side, kept, killed, closed_done)
@@ -839,6 +849,7 @@ fn find_queued<'a>(st: &'a mut State, key: &str, turn_id: &str) -> Option<&'a mu
 pub fn unqueue(key: &str, turn_id: &str) -> Result<String> {
     let (question, side) = {
         let mut st = state();
+        let rev = st.next_rev();
         let Some(o) = find_queued(&mut st, key, turn_id) else {
             bail!("That question has already started.");
         };
@@ -850,6 +861,7 @@ pub fn unqueue(key: &str, turn_id: &str) -> Result<String> {
             None => bail!("That question has already started."),
         };
         o.used = Instant::now();
+        o.side.rev = rev;
         (question, o.side.clone())
     };
     notify(side);
@@ -862,6 +874,7 @@ pub fn unqueue(key: &str, turn_id: &str) -> Result<String> {
 pub fn steer_queued(key: &str, turn_id: &str) -> Result<Side> {
     let (side, kept) = {
         let mut st = state();
+        let rev = st.next_rev();
         let Some(o) = find_queued(&mut st, key, turn_id) else {
             bail!("That question has already started.");
         };
@@ -874,6 +887,7 @@ pub fn steer_queued(key: &str, turn_id: &str) -> Result<Side> {
         let turn = o.side.turns.remove(t_pos);
         o.used = Instant::now();
         let kept = start_steer(o, turn, q);
+        o.side.rev = rev;
         (o.side.clone(), kept)
     };
     let ended = kept.is_some();
@@ -924,6 +938,7 @@ fn take_open(st: &mut State, key: &str, finish: bool) -> Option<Away> {
     let mut o = st.open.remove(key)?;
     if finish && o.side.running && o.proc.is_some() {
         o.side.closed = true;
+        o.side.rev = st.next_rev();
         let side = o.side.clone();
         st.closing.push(o);
         return Some(Away { kept: None, proc: None, closing: Some(side) });
@@ -1463,6 +1478,7 @@ fn heard(id: u64, line: &Value) {
 fn heard_with_keep(id: u64, line: &Value, write_kept: impl FnOnce(Option<Kept>)) {
     let (side, kept) = {
         let mut st = state();
+        let rev = st.next_rev();
         let Some(o) = st.of_copy(id) else { return };
         let Some(p) = o.proc.as_mut() else { return };
         let (events, replies) = p.dialect.hear(line);
@@ -1477,6 +1493,7 @@ fn heard_with_keep(id: u64, line: &Value, write_kept: impl FnOnce(Option<Kept>))
         for e in events {
             apply(o, e);
         }
+        o.side.rev = rev;
         (o.side.clone(), if ended { kept_of(o) } else { None })
     };
     let ended = kept.is_some();
@@ -1588,6 +1605,7 @@ fn stopped(id: u64, complaint: &str) {
 fn stopped_with_keep(id: u64, complaint: &str, write_kept: impl FnOnce(Option<Kept>)) {
     let (side, kept) = {
         let mut st = state();
+        let rev = st.next_rev();
         let Some(o) = st.of_copy(id) else { return };
         // Dropped, which reaps its process.
         o.proc = None;
@@ -1600,6 +1618,7 @@ fn stopped_with_keep(id: u64, complaint: &str, write_kept: impl FnOnce(Option<Ke
         o.queue.clear();
         finished(o);
         o.side.ended = true;
+        o.side.rev = rev;
         (o.side.clone(), kept_of(o))
     };
     write_kept(kept);
@@ -1621,6 +1640,7 @@ fn end_idle(idle: Duration) {
     // has one leave (`ask_with`).
     let stuck: Vec<(String, Option<Kept>, Option<Proc>)> = {
         let mut st = state();
+        let rev = st.next_rev();
         for o in st.open.values_mut() {
             if o.side.running || o.used.elapsed() < idle {
                 continue;
@@ -1628,6 +1648,7 @@ fn end_idle(idle: Duration) {
             if let Some(p) = o.proc.take() {
                 end(p);
                 o.side.ended = true;
+                o.side.rev = rev;
                 ended.push(o.side.clone());
             }
         }
@@ -1643,6 +1664,7 @@ fn end_idle(idle: Duration) {
                 }
                 finished(o);
                 o.side.ended = true;
+                o.side.rev = rev;
                 (o.side.id.clone(), kept_of(o), o.proc.take())
             })
             .collect()

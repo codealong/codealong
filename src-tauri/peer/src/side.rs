@@ -4,6 +4,10 @@
 
 use serde::{Deserialize, Serialize};
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// One question in a side conversation, and its answer.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -65,6 +69,12 @@ pub struct Side {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub closed: bool,
+    /// Monotonic revision bumped on every state change of this side conversation (ask, stop,
+    /// unqueue, steer, close, reopen, streaming event) so windows can tell stale out-of-order
+    /// events apart even when stop/unqueue shrinks `turns`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub rev: u64,
 }
 
 /// A side conversation as Codealong keeps it, to read once its copy is gone: the turns that

@@ -37,15 +37,30 @@ const sides = new Map<string, Side>();
 /** The side conversations closed while their copies answered, by id, as the engine last said, until
  *  they've answered: a new map whenever one changes, for `useClosing`. */
 let closing: ReadonlyMap<string, Side> = new Map();
-/** How many questions each one closed had as it closed, and each one whose copy stopped as it
- *  stopped, by id. A closed one is open again only once it's asked again (side.rs `Reading`),
- *  with a question more, nor answering once it has stopped, so what says so with no more
- *  questions was sent before and came late: the engine tells of one from more than one thread
- *  (its copy's, a window's close). One forgotten is never back. */
-const closedAt = new Map<string, number>();
-const stoppedAt = new Map<string, number>();
-/** Whether what's said of a side conversation was said before what `at` holds of it. */
-const saidBefore = (at: ReadonlyMap<string, number>, side: Side) => side.turns.length <= (at.get(side.id) ?? -1);
+/** Recorded high-water mark for a closed or stopped side conversation, by id. Uses the
+ *  engine's monotonic `rev` when present so stopping or unqueueing (which shrinks `turns`) never
+ *  causes a reopened follow-up with the same or fewer turns to be dropped as stale; falls back to
+ *  `turns.length` for older peers without `rev`. */
+interface Stamp {
+  turns: number;
+  rev?: number;
+}
+const closedAt = new Map<string, Stamp>();
+const stoppedAt = new Map<string, Stamp>();
+const markOf = (side: Side): Stamp => ({ turns: side.turns.length, ...(side.rev ? { rev: side.rev } : {}) });
+const newerStamp = (prev: Stamp | undefined, next: Stamp): Stamp => {
+  if (!prev) return next;
+  if (prev.rev && next.rev) return next.rev >= prev.rev ? next : prev;
+  return { turns: Math.max(prev.turns, next.turns), ...(next.rev || prev.rev ? { rev: Math.max(prev.rev ?? 0, next.rev ?? 0) } : {}) };
+};
+/** Whether what's said of a side conversation was said at or before what `at` holds of it. */
+function saidBefore(at: ReadonlyMap<string, Stamp>, side: Side): boolean {
+  const mark = at.get(side.id);
+  if (!mark) return false;
+  if (mark.turns === Infinity) return true;
+  if (mark.rev && side.rev) return side.rev <= mark.rev;
+  return side.turns.length <= mark.turns;
+}
 const hearers = new Set<() => void>();
 let listening = false;
 
@@ -126,17 +141,17 @@ export function noteSide(side: Side): void {
  *  kept of it is what it said, until that's read again. */
 function noteClosing(side: Side): void {
   if (saidBefore(stoppedAt, side)) return;
-  // Open again with a question more since, as another window asked it.
+  // Open again with a question more (or newer revision) since, as another window asked it.
   const open = sides.get(side.key);
-  if (open?.id === side.id && open.turns.length > side.turns.length) return;
-  closedAt.set(side.id, Math.max(closedAt.get(side.id) ?? 0, side.turns.length));
+  if (open?.id === side.id && (open.rev && side.rev ? open.rev > side.rev : open.turns.length > side.turns.length)) return;
+  closedAt.set(side.id, newerStamp(closedAt.get(side.id), markOf(side)));
   // Closed in another window, its open copy may have come late, after the word that it's gone.
   if (sides.get(side.key)?.id === side.id) sides.delete(side.key);
   const before = closing.get(side.id);
   const next = new Map(closing);
   if (side.running) next.set(side.id, side);
   else {
-    stoppedAt.set(side.id, side.turns.length);
+    stoppedAt.set(side.id, newerStamp(stoppedAt.get(side.id), markOf(side)));
     next.delete(side.id);
     const list = kept.get(side.key);
     if (list) kept.set(side.key, list.map((k) => (k.id === side.id ? { ...k, turns: side.turns, answering: false } : k)));
@@ -377,7 +392,7 @@ function answeredSince(key: string, list: SideKept[]): void {
   if (done.length === 0) return;
   const next = new Map(closing);
   for (const c of done) {
-    stoppedAt.set(c.id, c.turns.length);
+    stoppedAt.set(c.id, newerStamp(stoppedAt.get(c.id), markOf(c)));
     next.delete(c.id);
   }
   closing = next;
@@ -402,7 +417,7 @@ export function endSide(key: string, close: (key: string) => Promise<void>, fail
   const side = sides.get(key);
   if (!side) return;
   const was = closedAt.get(side.id);
-  closedAt.set(side.id, side.turns.length);
+  closedAt.set(side.id, newerStamp(was, markOf(side)));
   noteSide({ id: side.id, key, turns: [], running: false, ended: true });
   close(key).catch((e: unknown) => {
     if (was === undefined) closedAt.delete(side.id);
@@ -420,7 +435,7 @@ export function forgetSide(key: string, id: string): void {
     key,
     (kept.get(key) ?? NONE).filter((k) => k.id !== id),
   );
-  stoppedAt.set(id, Infinity);
+  stoppedAt.set(id, { turns: Infinity, rev: Infinity });
   if (closing.has(id)) {
     const next = new Map(closing);
     next.delete(id);
