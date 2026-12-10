@@ -421,9 +421,23 @@ pub struct BotFresh {
     pub bot: String,
 }
 
-/// What pausing a bot, resuming it or starting it afresh came to (`api::BOT_PAUSE`,
-/// `api::BOT_FRESH`). The card shows the rest once the feed brings it (`BotCard::paused`,
-/// `starting`, `session`).
+/// `api::BOT_DISMISS`'s params (`api::params::BotDismiss`): the bot, by its id; its open ask, by
+/// `ask_id` (`BotAsk::id`), or by `at` for one from before asks had ids, as `BotAnswer` names it;
+/// and why, if you say (`reason`), which its conversation shows under the ask and the bot is told.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct BotDismiss {
+    pub bot: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask_id: Option<String>,
+    pub at: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+}
+
+/// What pausing a bot, resuming it, starting it afresh or dismissing its ask came to
+/// (`api::BOT_PAUSE`, `api::BOT_FRESH`, `api::BOT_DISMISS`). The card shows the rest once the feed
+/// brings it (`BotCard::paused`, `starting`, `session`, `asks`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct BotChanged {
@@ -512,6 +526,18 @@ mod tests {
         let v = serde_json::to_value(&changed).unwrap();
         assert_eq!(v, json!({ "message": "Security's schedules wake it again." }));
         assert_eq!(serde_json::from_value::<BotChanged>(v).unwrap(), changed);
+    }
+
+    #[test]
+    fn dismissing_a_bots_ask_names_it_by_its_id_or_when_it_was_asked() {
+        let by_id = BotDismiss { bot: "b-1".into(), ask_id: Some("ask-7".into()), at: 7, reason: "Done by hand".into() };
+        let v = serde_json::to_value(&by_id).unwrap();
+        assert_eq!(v, json!({ "bot": "b-1", "ask_id": "ask-7", "at": 7, "reason": "Done by hand" }));
+        assert_eq!(serde_json::from_value::<BotDismiss>(v).unwrap(), by_id);
+        // One from before asks had ids goes by `at`, and no reason is left out.
+        let legacy = BotDismiss { bot: "b-1".into(), at: 7, ..BotDismiss::default() };
+        assert_eq!(serde_json::to_value(&legacy).unwrap(), json!({ "bot": "b-1", "at": 7 }));
+        assert_eq!(serde_json::from_value::<BotDismiss>(json!({ "bot": "b-1", "at": 7 })).unwrap(), legacy);
     }
 
     #[test]

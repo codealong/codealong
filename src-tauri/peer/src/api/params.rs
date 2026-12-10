@@ -590,6 +590,6 @@ pub struct SideTurnAct {
     pub id: String,
 }
 
-/// `bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`: kept with the bots'
-/// other shapes.
-pub use crate::bots::{BotAnswer, BotFresh, BotPage, BotPause, BotSend};
+/// `bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`, `bot-dismiss`: kept
+/// with the bots' other shapes.
+pub use crate::bots::{BotAnswer, BotDismiss, BotFresh, BotPage, BotPause, BotSend};

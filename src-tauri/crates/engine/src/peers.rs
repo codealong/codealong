@@ -2080,6 +2080,8 @@ mod tests {
                     "bot-pause" if params["paused"] == json!(true) => Ok(json!({ "message": "Security's schedules are paused." })),
                     "bot-pause" => Ok(json!({ "message": "Security's schedules wake it again." })),
                     "bot-fresh" => Ok(json!({ "message": "A new session takes over for Security." })),
+                    "bot-dismiss" if params["ask_id"] == "ask-gone" => Err("That ask of Security's isn't open any more: it's already answered or dismissed.".into()),
+                    "bot-dismiss" => Ok(json!({ "message": "Dismissed Security's ask." })),
                     "side-ask" => Ok(json!({ "id": "9-1", "key": params["key"], "turns": [{ "question": params["text"], "at": 3 }], "running": true })),
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
                     "session-rename" | "mark-seen" | "session-archive" => Ok(Value::Null),
@@ -2333,6 +2335,7 @@ mod tests {
         assert!(phone.bot_answer(&d.short, "b-1", 7, "Yes").unwrap_err().contains("Remote control is off on Mini"));
         assert!(phone.bot_pause(&d.short, "b-1", true).unwrap_err().contains("Remote control is off on Mini"));
         assert!(phone.bot_fresh(&d.short, "b-1").unwrap_err().contains("Remote control is off on Mini"));
+        assert!(phone.bot_dismiss(&d.short, "b-1", Some("ask-1"), 7, "").unwrap_err().contains("Remote control is off on Mini"));
         let on = DevicesCfg { remote_control: true, ..mac.peers.0.lock().cfg.clone() };
         mac.board.lock().unwrap().devices = on.clone();
         mac.peers.configure(&on);
@@ -2351,6 +2354,14 @@ mod tests {
         assert_eq!(phone.bot_fresh(&d.short, "b-1").unwrap().message, "A new session takes over for Security.");
         let (method, asked) = mac.asked.lock().unwrap().last().cloned().unwrap();
         assert_eq!((method.as_str(), &asked["params"]), ("bot-fresh", &json!({ "bot": "b-1" })));
+        // An ask dismissed, by its id with a reason, or by when it was asked for one from before
+        // asks had ids; one that's closed already is refused in the Mac's words.
+        assert_eq!(phone.bot_dismiss(&d.short, "b-1", Some("ask-1"), 7, "Done by hand").unwrap().message, "Dismissed Security's ask.");
+        let (method, asked) = mac.asked.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((method.as_str(), &asked["params"], &asked["watching"]), ("bot-dismiss", &json!({ "bot": "b-1", "ask_id": "ask-1", "at": 7, "reason": "Done by hand" }), &json!(true)));
+        assert!(phone.bot_dismiss(&d.short, "b-1", None, 7, "").is_ok());
+        assert_eq!(mac.asked.lock().unwrap().last().unwrap().1["params"], json!({ "bot": "b-1", "at": 7 }));
+        assert!(phone.bot_dismiss(&d.short, "b-1", Some("ask-gone"), 7, "").unwrap_err().contains("isn't open any more"));
         phone.stop();
         let _ = std::fs::remove_dir_all(dir);
     }

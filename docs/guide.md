@@ -6297,6 +6297,18 @@ install script, have you trust the developer on the phone once the app is on it,
 with this Mac by a link code. With a free Apple developer team
 the app runs for a week before it needs installing again, which the same button does.
 
+The iPhone app has a Mac's bots too (see *Bots*), from Codealong 0.48 or later there (a build from
+2026-12-10 or later). Their faces lead By project and Recent, as the band of faces leads the Mac's
+Sessions, and of those bots only the active ones' sessions are listed in rows under them. A tap on a
+face opens the bot's page: its conversation, read from its Mac; its open asks, each answered
+question by question, as the Mac's tray answers them, or dismissed, which closes it with a quiet
+note to the bot; a box that writes to it as you; and a menu that starts it afresh (Wake now while it
+has no session), pauses or resumes its schedules, and opens its earlier sessions. Its oldest open
+ask also shows over the box of the session it keeps going, answered there as on its page. Reading a
+bot is any linked phone's; writing to it, answering or dismissing its asks, pausing it and starting
+it afresh act on its Mac as you, so they need remote control on there. No other Mac does those:
+they're yours, from the bot's own Mac or your phone.
+
 Each machine names its own projects, and another machine's worktrees go into this one's by their
 repos. To have the same work be the same project on both, under the same name, Sync projects on a
 linked machine's card opens the quick panel on a chat of its own with a prompt that lists that

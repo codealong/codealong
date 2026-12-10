@@ -275,6 +275,11 @@ pub const BOT_PAUSE: &str = "bot-pause";
 /// the new one has shown; with no session, one starts. Only your phone asks for it, as
 /// `BOT_SEND`. Answers `bots::BotChanged`. A Mac from before it refuses it, as `BOT_PAUSE`.
 pub const BOT_FRESH: &str = "bot-fresh";
+/// Dismisses one of a bot's open asks (`params::BotDismiss`), as Dismiss on its ask in a window
+/// there does: the ask closes in its conversation and the bot is told, quietly, to drop it.
+/// Refused when it's been answered or dismissed since. Only your phone asks for it, as
+/// `BOT_SEND`. Answers `bots::BotChanged`. A Mac from before it refuses it, as `BOT_PAUSE`.
+pub const BOT_DISMISS: &str = "bot-dismiss";
 
 /// What each request carries, as its makers write it (the engine's windows and command, and a
 /// device that only watches, client.rs) and the device asked reads it (the engine's actions.rs).
@@ -300,7 +305,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 71] = [
+pub const REQUESTS: [(&str, Reach); 72] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_TOOL_OUTPUT, Reach::Read),
@@ -378,6 +383,8 @@ pub const REQUESTS: [(&str, Reach); 71] = [
     // So does pausing one, resuming it or starting it afresh.
     (BOT_PAUSE, Reach::Control),
     (BOT_FRESH, Reach::Control),
+    // And dismissing its ask, which tells it to drop it.
+    (BOT_DISMISS, Reach::Control),
 ];
 
 /// Who may make `method` of a device; None for a request this crate doesn't know.
@@ -967,7 +974,7 @@ pub enum Way {
 
 pub use crate::side::{Side, SideKept, SideTurn};
 
-// ---- bots (`bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`, `FeedMsg::bots`) ----
+// ---- bots (`bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`, `bot-dismiss`, `FeedMsg::bots`) ----
 
 pub use crate::bots::{BotAsk, BotCard, BotChanged, BotConversation, BotEnded, BotEntry, BotEntryKind, BotPast, BotSent, BotStatusLine};
 
@@ -1394,10 +1401,12 @@ mod tests {
         assert_eq!(v(&params::BotAnswer { bot: "b-1".into(), at: 1_797_000_000_000, text: "Pin v4".into(), ..Default::default() }), json!({ "bot": "b-1", "at": 1_797_000_000_000i64, "text": "Pin v4" }));
         assert_eq!(v(&params::BotPause { bot: "b-1".into(), paused: true }), json!({ "bot": "b-1", "paused": true }));
         assert_eq!(v(&params::BotFresh { bot: "b-1".into() }), json!({ "bot": "b-1" }));
+        assert_eq!(v(&params::BotDismiss { bot: "b-1".into(), ask_id: Some("ask-7".into()), at: 7, reason: String::new() }), json!({ "bot": "b-1", "ask_id": "ask-7", "at": 7 }));
     }
 
     /// The requests about bots read for any linked device, and write only with remote control on:
-    /// what's written to one drives its session, as pausing it and starting it afresh do.
+    /// what's written to one drives its session, as pausing it, starting it afresh and dismissing
+    /// its ask do.
     #[test]
     fn a_bots_conversation_is_read_and_writing_to_it_is_control() {
         assert_eq!(reach(BOT_CONVERSATION), Some(Reach::Read));
@@ -1405,6 +1414,7 @@ mod tests {
         assert_eq!(reach(BOT_ANSWER), Some(Reach::Control));
         assert_eq!(reach(BOT_PAUSE), Some(Reach::Control));
         assert_eq!(reach(BOT_FRESH), Some(Reach::Control));
+        assert_eq!(reach(BOT_DISMISS), Some(Reach::Control));
         let mut names: Vec<&str> = REQUESTS.iter().map(|(m, _)| *m).collect();
         names.sort_unstable();
         names.dedup();

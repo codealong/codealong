@@ -424,12 +424,14 @@ const REQUESTS: &[Request] = &[
     // A bot runs on its machine alone (bots/mod.rs), and your phone reads and writes to it there
     // (actions/bots.rs). What's written to one goes as yours, so only you write it: here or from
     // your phone, never another machine or the command, which has `codealong bot send`. So it is
-    // with pausing one and starting it afresh, which the command has `bot pause` and `bot fresh` for.
+    // with pausing one and starting it afresh, which the command has `bot pause` and `bot fresh` for,
+    // and dismissing its ask, which it has `bot ask --dismiss` for.
     Request { name: api::BOT_CONVERSATION, here: bots::bot_conversation, ..ANY },
     Request { name: api::BOT_SEND, here: bots::bot_send, command: bots::bot_is_yours, ..ANY },
     Request { name: api::BOT_ANSWER, here: bots::bot_answer, command: bots::bot_is_yours, ..ANY },
     Request { name: api::BOT_PAUSE, here: bots::bot_pause, command: bots::bot_run_is_yours, ..ANY },
     Request { name: api::BOT_FRESH, here: bots::bot_fresh, command: bots::bot_run_is_yours, ..ANY },
+    Request { name: api::BOT_DISMISS, here: bots::bot_dismiss, command: bots::bot_dismiss_is_yours, ..ANY },
 ];
 
 fn find(name: &str) -> Option<&'static Request> {
