@@ -16,6 +16,10 @@ fn is_zero(n: &u32) -> bool {
 /// (`params::BotPage::limit` 0): the windows' own page (botConversation.ts `BOT_PAGE`).
 pub const PAGE: u32 = 120;
 
+/// How many of a bot's earlier sessions its card lists (`BotCard::past`): as many as its Mac's
+/// windows offer under Earlier sessions (menus.ts, BotConversation.tsx).
+pub const PAST: usize = 12;
+
 /// What an entry of a bot's conversation is. A build before a kind can't read an entry of it, and
 /// with it the page it's in: a new kind goes only to a device that says a word of its own in
 /// `proto::KNOWS`.
@@ -186,6 +190,10 @@ pub struct BotCard {
     /// When the first of the schedules that wake it runs next.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_at: Option<i64>,
+    /// How many schedules wake it: with none, writing to it is what starts its next session (bots.ts
+    /// `noSessionWords`).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub schedules: u32,
     /// Its session, by its key on its Mac, as the next message would find it: none before its
     /// first, once it's archived, or while one that takes over is starting.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,6 +205,14 @@ pub struct BotCard {
     /// Its session's number among its sessions, the first being 1; 0 before its first.
     #[serde(skip_serializing_if = "is_zero")]
     pub n: u32,
+    /// When its session took over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// Its earlier sessions, the latest first, the first `PAST` of them: each is a session on its
+    /// Mac, opened by its key as any archived session is. Another machine gets none of a bot a
+    /// boundary group keeps from it, as it gets no status line.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub past: Vec<BotPast>,
     /// Why it can't start a session as it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -207,6 +223,37 @@ pub struct BotCard {
     /// The project of the worktree it starts in, which lists it there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+}
+
+/// One of a bot's earlier sessions, as its card lists it (`BotCard::past`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BotPast {
+    /// The session, by its key on the bot's Mac.
+    pub key: String,
+    /// Its number among the bot's sessions, the first being 1.
+    pub n: u32,
+    /// When it took over, and when another took over from it (ms).
+    pub from: i64,
+    pub to: i64,
+    pub ended: BotEnded,
+}
+
+/// Why one of a bot's sessions was taken over from (the engine's `schedules::Ended`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum BotEnded {
+    /// It had gone on as long as the bot lets one before the next takes over from its notes.
+    Stale,
+    /// It was started afresh (`api::BOT_FRESH`, or at its Mac).
+    Fresh,
+    /// It was marked done, or archived.
+    Done,
+    /// It left the board; and a reason a later Mac gives that this build doesn't know, so a card
+    /// still reads.
+    #[default]
+    #[serde(other)]
+    Gone,
 }
 
 /// `api::BOT_CONVERSATION`'s params (`api::params::BotPage`): the bot, by its id (`BotCard::id`;
@@ -241,6 +288,32 @@ pub struct BotAnswer {
     pub text: String,
 }
 
+/// `api::BOT_PAUSE`'s params (`api::params::BotPause`): the bot, by its id, and whether its
+/// schedules are to be skipped (true) or wake it again (false).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct BotPause {
+    pub bot: String,
+    pub paused: bool,
+}
+
+/// `api::BOT_FRESH`'s params (`api::params::BotFresh`): the bot, by its id.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct BotFresh {
+    pub bot: String,
+}
+
+/// What pausing a bot, resuming it or starting it afresh came to (`api::BOT_PAUSE`,
+/// `api::BOT_FRESH`). The card shows the rest once the feed brings it (`BotCard::paused`,
+/// `starting`, `session`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct BotChanged {
+    /// One sentence to show, as its Mac's windows say it.
+    pub message: String,
+}
+
 /// What writing to a bot came to (`api::BOT_SEND`, `api::BOT_ANSWER`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -273,6 +346,9 @@ mod tests {
             session: Some("claude:atlas:s1".into()),
             kept: Some("claude:atlas:s1".into()),
             n: 3,
+            since: Some(6),
+            past: vec![BotPast { key: "claude:atlas:s0".into(), n: 2, from: 3, to: 6, ended: BotEnded::Fresh }],
+            schedules: 2,
             problem: Some("atlas isn't one of the accounts.".into()),
             said: Some(8),
             project: Some("Northwind".into()),
@@ -280,6 +356,8 @@ mod tests {
         };
         let v = serde_json::to_value(&full).unwrap();
         assert_eq!(v["nextAt"], 9);
+        assert_eq!((&v["since"], &v["schedules"]), (&json!(6), &json!(2)));
+        assert_eq!(v["past"], json!([{ "key": "claude:atlas:s0", "n": 2, "from": 3, "to": 6, "ended": "fresh" }]));
         assert_eq!(v["ask"], json!({ "at": 7, "question": "Rotate the key now?", "choices": ["Now", "Tomorrow"], "session": "claude:atlas:s1" }));
         // A question kept from before it said who asked reads as asked by none.
         assert_eq!(serde_json::from_value::<BotAsk>(json!({ "at": 7, "question": "Merge it?", "choices": [] })).unwrap().session, "");
@@ -290,6 +368,33 @@ mod tests {
         assert_eq!(older, BotCard { id: "b-1".into(), name: "Security".into(), ..BotCard::default() });
         let newer: BotCard = serde_json::from_value(json!({ "id": "b-1", "slug": "security", "name": "Security", "mood": "calm" })).unwrap();
         assert_eq!(newer, empty);
+    }
+
+    #[test]
+    fn a_bots_earlier_sessions_say_why_each_ended_in_the_engines_words() {
+        for (word, ended) in [("stale", BotEnded::Stale), ("fresh", BotEnded::Fresh), ("done", BotEnded::Done), ("gone", BotEnded::Gone)] {
+            assert_eq!(serde_json::to_value(ended).unwrap(), json!(word));
+            assert_eq!(serde_json::from_value::<BotEnded>(json!(word)).unwrap(), ended);
+        }
+        // A reason a later Mac gives reads as gone, so the card and the list it's in still read.
+        let later: BotCard = serde_json::from_value(json!({ "id": "b-1", "past": [{ "key": "k", "n": 1, "from": 1, "to": 2, "ended": "retired" }] })).unwrap();
+        assert_eq!(later.past[0].ended, BotEnded::Gone);
+        // One with nothing said reads as empty, and a card from before these fields reads as none.
+        assert_eq!(serde_json::from_value::<BotPast>(json!({})).unwrap(), BotPast::default());
+        let older: BotCard = serde_json::from_value(json!({ "id": "b-1", "name": "Security", "n": 2 })).unwrap();
+        assert_eq!((older.since, older.past.len(), older.schedules), (None, 0, 0));
+    }
+
+    #[test]
+    fn pausing_a_bot_or_starting_it_afresh_names_it_and_says_what_came_of_it() {
+        assert_eq!(serde_json::to_value(BotPause { bot: "b-1".into(), paused: true }).unwrap(), json!({ "bot": "b-1", "paused": true }));
+        assert_eq!(serde_json::to_value(BotPause { bot: "b-1".into(), paused: false }).unwrap(), json!({ "bot": "b-1", "paused": false }));
+        assert_eq!(serde_json::from_value::<BotPause>(json!({ "bot": "security" })).unwrap(), BotPause { bot: "security".into(), paused: false });
+        assert_eq!(serde_json::to_value(BotFresh { bot: "b-1".into() }).unwrap(), json!({ "bot": "b-1" }));
+        let changed = BotChanged { message: "Security's schedules wake it again.".into() };
+        let v = serde_json::to_value(&changed).unwrap();
+        assert_eq!(v, json!({ "message": "Security's schedules wake it again." }));
+        assert_eq!(serde_json::from_value::<BotChanged>(v).unwrap(), changed);
     }
 
     #[test]

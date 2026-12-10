@@ -788,6 +788,20 @@ impl Client {
         read(self.ask(device, api::BOT_ANSWER, of(params::BotAnswer { bot: bot.into(), at, text: text.into() }), ACT_WAIT)?)
     }
 
+    /// Pauses a bot on `device`, so the schedules that wake it are skipped, or with `paused` false
+    /// lets them wake it again. Says what came of it, as the Mac's windows do; the card shows it
+    /// once the feed brings it (`BotCard::paused`). A Mac from before it refuses it as a request it
+    /// doesn't know.
+    pub fn bot_pause(&self, device: &str, bot: &str, paused: bool) -> std::result::Result<api::BotChanged, String> {
+        read(self.ask(device, api::BOT_PAUSE, of(params::BotPause { bot: bot.into(), paused }), ACT_WAIT)?)
+    }
+
+    /// Starts a bot's session on `device` afresh: a new one takes over now, going on from its
+    /// notes, or with none, one starts. Says what came of it, as `bot_pause` does.
+    pub fn bot_fresh(&self, device: &str, bot: &str) -> std::result::Result<api::BotChanged, String> {
+        read(self.ask(device, api::BOT_FRESH, of(params::BotFresh { bot: bot.into() }), ACT_WAIT)?)
+    }
+
     fn side_told(&self, hex: &str, key: &str) -> u64 {
         self.0.lock().sides.get(hex).map_or(0, |s| s.told(key))
     }

@@ -21,7 +21,7 @@ use std::hash::{Hash, Hasher};
 use serde::Serialize;
 
 pub use codealong_peer::feed::{remote_key, split_remote, DeviceInfo, FeedMsg, Replica};
-use codealong_peer::bots::BotCard;
+use codealong_peer::bots::{BotCard, BotEnded, BotPast};
 use codealong_peer::pr::PrCard;
 use codealong_peer::schedules::Shared;
 
@@ -286,17 +286,24 @@ pub fn snapshot_with_archived_for(
 
 /// The bots another device is told of, as they are and, where there are boundary groups, as
 /// another machine is told of them: what a group keeps from one outside it (its status line, its
-/// question) cut, as from a reader outside every group. With no settings to say what a group
-/// keeps out, all of it is.
+/// question, its earlier sessions) cut, as from a reader outside every group. With no settings to
+/// say what a group keeps out, all of it is.
 fn bots_of(board: &Board, cfg: Option<&crate::config::Config>, has_boundaries: bool) -> Bots {
     let cards = bot_cards(&board.bots);
     let veiled = has_boundaries.then(|| {
         let mut items = board.bots.clone();
         match cfg {
-            Some(c) => crate::bots::veil(c, Some(&crate::boundary::Reader { account: String::new(), qualifies: false }), &mut items),
+            Some(c) => {
+                let outside = crate::boundary::Reader { account: String::new(), qualifies: false };
+                // Asked before the veil, which clears what says where its sessions ran.
+                let kept_out: Vec<bool> = items.iter().map(|i| crate::bots::kept_out(c, &outside, i)).collect();
+                crate::bots::veil(c, Some(&outside), &mut items);
+                items.iter_mut().zip(kept_out).filter(|(_, out)| *out).for_each(|(i, _)| i.past.clear());
+            }
             None => items.iter_mut().for_each(|i| {
                 i.status = None;
                 i.ask = None;
+                i.past.clear();
             }),
         }
         let cards = bot_cards(&items);
@@ -306,8 +313,9 @@ fn bots_of(board: &Board, cfg: Option<&crate::config::Config>, has_boundaries: b
     Bots { hash: hash_of(&cards), cards, veiled }
 }
 
-/// The bots another device is told of, each cut down to a card: who it is and what it's at, not
-/// its settings, schedules and runs, which only its Mac's windows show.
+/// The bots another device is told of, each cut down to a card: who it is, what it's at and the
+/// latest of its earlier sessions (as many as the windows offer, `bots::PAST`), not its settings,
+/// schedules and runs, which only its Mac's windows show (of its schedules, only how many wake it).
 pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
     items
         .iter()
@@ -323,14 +331,29 @@ pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
             starting: i.starting,
             waiting: u32::try_from(i.waiting).unwrap_or(u32::MAX),
             next_at: i.next_at,
+            schedules: u32::try_from(i.triggers.len()).unwrap_or(u32::MAX),
             session: i.session.clone(),
             kept: i.kept.clone(),
             n: i.n,
+            since: i.since,
+            past: i.past.iter().take(codealong_peer::bots::PAST).map(bot_past).collect(),
             problem: i.problem.clone(),
             said: i.said,
             project: i.project.clone(),
         })
         .collect()
+}
+
+/// One of a bot's earlier sessions, as its card lists it.
+fn bot_past(p: &crate::schedules::PastSession) -> BotPast {
+    use crate::schedules::Ended;
+    let ended = match p.ended {
+        Ended::Stale => BotEnded::Stale,
+        Ended::Fresh => BotEnded::Fresh,
+        Ended::Done => BotEnded::Done,
+        Ended::Gone => BotEnded::Gone,
+    };
+    BotPast { key: p.key.clone(), n: p.n, from: p.from, to: p.to, ended }
 }
 
 /// The PRs another device is told of: the open ones, and ones merged or closed in the last day,
@@ -1150,7 +1173,9 @@ mod tests {
             said: Some(9),
             problem: Some("It can't start.".into()),
             project: Some("Northwind".into()),
-            triggers: vec!["s-1".into()],
+            triggers: vec!["s-1".into(), "s-2".into()],
+            since: Some(8),
+            past: (1..=14).rev().map(|n| crate::schedules::PastSession { key: format!("claude:{account}:p{n}"), n, from: i64::from(n), to: i64::from(n) + 1, ended: crate::schedules::Ended::Stale, watched: vec![Some("acme/web".into())] }).collect(),
             ..crate::bots::Item::default()
         };
         let snap_of = |bots: Vec<crate::bots::Item>, cfg: &crate::config::Config| snapshot_with_archived_for(&Board { bots, ..board(vec![lane("/a", vec![])]) }, &crate::archived::ArchivedIndex::default(), info("Mini"), true, false, false, Some(cfg));
@@ -1178,10 +1203,14 @@ mod tests {
             session: Some("claude:work:s1".into()),
             kept: Some("claude:work:s1".into()),
             n: 3,
+            since: Some(8),
+            past: (3..=14).rev().map(|n| BotPast { key: format!("claude:work:p{n}"), n, from: i64::from(n), to: i64::from(n) + 1, ended: BotEnded::Stale }).collect(),
+            schedules: 2,
             problem: Some("It can't start.".into()),
             said: Some(9),
             project: Some("Northwind".into()),
         };
+        assert_eq!((cards[0].past.len(), cards[0].past[0].n, cards[0].past[11].n), (12, 14, 3), "the latest twelve, the latest first");
         assert_eq!(cards, [expected, BotCard { id: "b-2".into(), slug: "b-2".into(), name: "Bot b-2".into(), status: Some(crate::bots::voice::StatusLine { line: "All quiet".into(), at: 5, session: "claude:atlas:s1".into() }), session: Some("claude:atlas:s1".into()), kept: Some("claude:atlas:s1".into()), ..cards[1].clone() }]);
         let mut replica = Replica::default();
         replica.apply(FeedMsg { full: true, bots: Some(cards), ..Default::default() });
@@ -1197,9 +1226,9 @@ mod tests {
         // keeps from it; the rest, and the other bot's, it reads.
         let mut mac = Outbox::for_device(&knows);
         let cards = mac.next(&changed).unwrap().bots.unwrap();
-        assert!(cards[0].status.is_none() && cards[0].ask.is_none(), "{:?}", cards[0]);
-        assert!(cards[0].waiting == 2 && cards[0].face.is_some() && cards[0].session.is_some());
-        assert!(cards[1].status.is_some() && cards[1].ask.is_some());
+        assert!(cards[0].status.is_none() && cards[0].ask.is_none() && cards[0].past.is_empty(), "{:?}", cards[0]);
+        assert!(cards[0].waiting == 2 && cards[0].face.is_some() && cards[0].session.is_some() && cards[0].since == Some(8) && cards[0].schedules == 2);
+        assert!(cards[1].status.is_some() && cards[1].ask.is_some() && cards[1].past.len() == 12);
         // With no boundary groups, it reads them all.
         let open = snap_of(vec![item("b-1", "work", "1 PR waits")], &crate::config::Config::default());
         assert!(Outbox::for_device(&knows).next(&open).unwrap().bots.unwrap()[0].ask.is_some());
@@ -1214,9 +1243,9 @@ mod tests {
         let ran_inside = crate::bots::Item { past: vec![crate::schedules::PastSession { key: "claude:work:s0".into(), n: 1, ..Default::default() }], ask: None, ..auto("b-2") };
         let taken_over = snap_of(vec![asked_inside, ran_inside], &cfg);
         let mine = Outbox::for_device_trusted(&knows, true).next(&taken_over).unwrap().bots.unwrap();
-        assert!(mine[0].ask.is_some() && mine[1].status.is_some(), "your phone reads them");
+        assert!(mine[0].ask.is_some() && mine[1].status.is_some() && mine[1].past.len() == 1, "your phone reads them");
         let theirs = Outbox::for_device(&knows).next(&taken_over).unwrap().bots.unwrap();
-        assert!(theirs[0].ask.is_none() && theirs[1].status.is_none(), "{theirs:?}");
+        assert!(theirs[0].ask.is_none() && theirs[1].status.is_none() && theirs[0].past.is_empty() && theirs[1].past.is_empty(), "{theirs:?}");
 
         // A device that draws no pictures gets no faces.
         let cards = Outbox::for_device_trusted(&without(EMBLEM_PICTURES), true).next(&snap).unwrap().bots.unwrap();
