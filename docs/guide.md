@@ -1163,6 +1163,10 @@ review of a PR takes the place of an older one still waiting, and Codealong's me
 after another go in one turn together, each still its own line to edit or remove. In a Claude Code
 or Antigravity session it runs, each has Send now (the bolt) too, which puts just that one into the
 running turn and leaves the rest waiting; a Codex or OpenCode session's wait for the turn to end.
+In a Claude Code session it runs, denying a call the agent asks to make sends yours into the turn
+too, in the order you sent them, since the agent carries on with that turn and would otherwise try
+something else with them unread; Codealong's and other agents' still wait for the turn to end. Of calls it asks about together,
+the last you deny sends them. Denying a plan or declining its questions sends none.
 A Claude Code session whose turn has ended, leaving agents it started running in the background,
 takes what you send at once, as it would in a terminal, though its agent keeps that turn open until
 they end, and messages that waited for that turn go in the same way, one at a time, each after the
@@ -1430,10 +1434,12 @@ question's box, and Answer sends it). In a session run In Codealong, what you wr
 answer to each of its questions, since its agent hears nothing from a decline but that you skipped
 them; a form an MCP server asks is declined, and your words follow once its turn ends. Elsewhere Send
 works again once the session isn't waiting (a session run In Codealong takes it at once, after its
-current turn, while it waits on a call). An answer that lets the session go on (Allow, Always, Deliver, your picks, or a deny
+current turn, while it waits on a call; denied with what you wrote, a Claude Code one takes it into
+that turn). An answer that lets the session go on (Allow, Always, Deliver, your picks, or a deny
 with words) shows it working in every window as you give it, before its agent has said it went on;
 one that doesn't go brings the call back, saying why. After a plain Deny the session shows as its
-agent has it once that's read: Claude Code ends the turn there, others carry on.
+agent has it once that's read: Claude Code ends the turn there, others carry on, as it does itself
+in a session run In Codealong.
 
 #### What the box says
 

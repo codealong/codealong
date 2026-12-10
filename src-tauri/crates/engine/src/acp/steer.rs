@@ -663,6 +663,12 @@ fn steer_mode(ag: &Agent, require_prompt_required: bool) -> Option<SteerMode> {
     }
 }
 
+/// Whether `ag` takes a message into the turn it's taking by `_session/steering`, starting none
+/// of its own when that turn has ended (`steer_mode`).
+pub(super) fn takes_into_turn(ag: &Agent) -> bool {
+    steer_mode(ag, true) == Some(SteerMode::Extension)
+}
+
 fn can_steer_hosted(h: &Hosted, ag: Option<&Agent>, require_prompt_required: bool) -> bool {
     let Some(mode) = ag.filter(|a| !a.client.is_closed()).and_then(|a| steer_mode(a, require_prompt_required)) else {
         return false;
@@ -1091,7 +1097,7 @@ fn held_steers() -> std::sync::MutexGuard<'static, HashMap<String, HeldSteer>> {
 
 /// What came of putting a message that waited into a held turn (`steer_held_head`).
 #[derive(Debug, PartialEq)]
-enum HeldSteered {
+pub(super) enum HeldSteered {
     /// It went in, or nothing was due after all.
     Went,
     /// The adapter wouldn't take it (`id`), and it's back at the head of the queue.
@@ -1120,12 +1126,17 @@ pub fn steer_held_queues(board: &crate::model::Board, report: impl Fn(std::resul
                 Some(HeldSteered::Went) => report(Ok(())),
                 Some(HeldSteered::Unknown(why)) => {
                     eprintln!("codealong: a message held for {done}'s turn left the queue without an answer: {why}");
-                    report(Err(format!("A message that waited for “{title}” went into its turn, but no answer came to say it got there. Look in its conversation before sending it again.")));
+                    report(Err(unconfirmed(&title)));
                 }
                 _ => {}
             }
         });
     }
+}
+
+/// What's said of a message that waited and left the queue without its delivery being known.
+pub(super) fn unconfirmed(title: &str) -> String {
+    format!("A message that waited for “{title}” went into its turn, but no answer came to say it got there. Look in its conversation before sending it again.")
 }
 
 /// The hosted sessions on `board` (with their titles) whose turn, ended by its records with
@@ -1178,7 +1189,13 @@ fn steer_held_head(key: &str, account: impl Fn(&str) -> Option<AccountCfg>) -> H
     if let Some(e) = held_steers().get_mut(key) {
         e.at = crate::util::now_ms();
     }
-    let result = steer_queued(&a, key, &id, None);
+    steer_waiting(&a, key, id)
+}
+
+/// Puts the message `id` that waits for the hosted session `key` into the turn it's taking, as
+/// Send now does (`steer_queued`), and says what came of it.
+pub(super) fn steer_waiting(a: &AccountCfg, key: &str, id: String) -> HeldSteered {
+    let result = steer_queued(a, key, &id, None);
     held_steered(result.map(|_| ()), state().sessions.get(key).is_some_and(|h| h.queue.iter().any(|m| m.id == id)), id)
 }
 
