@@ -2074,6 +2074,9 @@ mod tests {
                     "session-stream" | "side-get" | "side-close" | "side-forget" => Ok(Value::Null),
                     "bot-conversation" => Ok(json!({ "entries": [{ "kind": "post", "at": 2, "text": "PR #7 waits on you.", "session": "claude:claude:s2", "n": 1 }], "start": 0 })),
                     "bot-send" | "bot-answer" => Ok(json!({ "message": "Sent to Security.", "entry": { "kind": "you", "at": 3, "text": params["text"] } })),
+                    "bot-pause" if params["paused"] == json!(true) => Ok(json!({ "message": "Security's schedules are paused." })),
+                    "bot-pause" => Ok(json!({ "message": "Security's schedules wake it again." })),
+                    "bot-fresh" => Ok(json!({ "message": "A new session takes over for Security." })),
                     "side-ask" => Ok(json!({ "id": "9-1", "key": params["key"], "turns": [{ "question": params["text"], "at": 3 }], "running": true })),
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
                     "session-rename" | "mark-seen" | "session-archive" => Ok(Value::Null),
@@ -2325,6 +2328,8 @@ mod tests {
         assert_eq!((page.entries[0].kind, page.entries[0].text.as_str()), (codealong_peer::bots::BotEntryKind::Post, "PR #7 waits on you."));
         assert!(phone.bot_send(&d.short, "b-1", "Merge it").unwrap_err().contains("Remote control is off on Mini"));
         assert!(phone.bot_answer(&d.short, "b-1", 7, "Yes").unwrap_err().contains("Remote control is off on Mini"));
+        assert!(phone.bot_pause(&d.short, "b-1", true).unwrap_err().contains("Remote control is off on Mini"));
+        assert!(phone.bot_fresh(&d.short, "b-1").unwrap_err().contains("Remote control is off on Mini"));
         let on = DevicesCfg { remote_control: true, ..mac.peers.0.lock().cfg.clone() };
         mac.board.lock().unwrap().devices = on.clone();
         mac.peers.configure(&on);
@@ -2334,6 +2339,15 @@ mod tests {
         assert_eq!((method.as_str(), &asked["params"], &asked["watching"]), ("bot-send", &json!({ "bot": "b-1", "text": "Merge it" }), &json!(true)), "asked as your phone");
         assert_eq!(phone.bot_answer(&d.short, "b-1", 7, "Yes").unwrap().entry.text, "Yes");
         assert_eq!(mac.asked.lock().unwrap().last().unwrap().1["params"], json!({ "bot": "b-1", "at": 7, "text": "Yes" }));
+        // Paused and resumed, and started afresh, as your phone.
+        assert_eq!(phone.bot_pause(&d.short, "b-1", true).unwrap().message, "Security's schedules are paused.");
+        let (method, asked) = mac.asked.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((method.as_str(), &asked["params"], &asked["watching"]), ("bot-pause", &json!({ "bot": "b-1", "paused": true }), &json!(true)));
+        assert_eq!(phone.bot_pause(&d.short, "b-1", false).unwrap().message, "Security's schedules wake it again.");
+        assert_eq!(mac.asked.lock().unwrap().last().unwrap().1["params"], json!({ "bot": "b-1", "paused": false }));
+        assert_eq!(phone.bot_fresh(&d.short, "b-1").unwrap().message, "A new session takes over for Security.");
+        let (method, asked) = mac.asked.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((method.as_str(), &asked["params"]), ("bot-fresh", &json!({ "bot": "b-1" })));
         phone.stop();
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -1,9 +1,10 @@
 //! This machine's bots as another device asks about them (`api::BOT_CONVERSATION`,
-//! `api::BOT_SEND`, `api::BOT_ANSWER`): a page of one's conversation, and what you write to one,
-//! as the windows' own `bot_conversation` and `bot_op` (calls.rs) read and send them. The bots
-//! themselves go to a device in its feed (peerfeed.rs `bot_cards`).
+//! `api::BOT_SEND`, `api::BOT_ANSWER`, `api::BOT_PAUSE`, `api::BOT_FRESH`): a page of one's
+//! conversation, what you write to one, and pausing it or starting it afresh, as the windows' own
+//! `bot_conversation` and `bot_op` (calls.rs) read and send them. The bots themselves go to a
+//! device in its feed (peerfeed.rs `bot_cards`).
 
-use codealong_peer::api::{params, BotConversation, BotEntry, BotEntryKind, BotSent};
+use codealong_peer::api::{params, BotChanged, BotConversation, BotEntry, BotEntryKind, BotSent};
 use serde_json::Value;
 
 use super::{boundary_reader_for, cfg, to_value, Call, From};
@@ -33,6 +34,24 @@ const COMMAND_WRITES: &str = "The command writes to a bot with `codealong bot se
 /// The command never asks for these: it has `codealong bot send` of its own (`yours`).
 pub(super) fn bot_is_yours(_: &Value) -> Result<(), String> {
     Err(COMMAND_WRITES.into())
+}
+
+/// Pausing a bot, resuming it and starting it afresh are yours too, as what's written to one is
+/// (`yours`): at a window here or on your phone. Not another machine, where an agent may have
+/// asked, nor the command, which has `codealong bot pause`, `bot resume` and `bot fresh`.
+fn yours_to_run(from: &From) -> Result<(), String> {
+    match from {
+        From::Here | From::Phone => Ok(()),
+        From::Device => Err("A bot is paused, resumed or started afresh at its machine or from your phone, not from another machine.".into()),
+        From::Command(_) => Err(COMMAND_RUNS.into()),
+    }
+}
+
+const COMMAND_RUNS: &str = "The command pauses, resumes and starts a bot afresh with `codealong bot pause`, `bot resume` and `bot fresh`.";
+
+/// The command never asks for these: it has commands of its own for them (`yours_to_run`).
+pub(super) fn bot_run_is_yours(_: &Value) -> Result<(), String> {
+    Err(COMMAND_RUNS.into())
 }
 
 /// The bot `name` names among the board's (its id, slug or name).
@@ -99,6 +118,38 @@ pub(crate) fn answer_in(support: &std::path::Path, cfg: &Config, board: &Board, 
     let item = bot_of(board, &p.bot)?;
     bots::apply_op_in(support, Op::Answer { id: item.bot.id.clone(), at: p.at, text: p.text.clone() }, None, Some(board), cfg, now).map_err(words)?;
     Ok(BotSent { message: format!("Answered {}'s question.", item.bot.name), entry: yours_said(&p.text, now) })
+}
+
+pub(super) fn bot_pause(engine: &Handle, c: &Call) -> Result<Value, String> {
+    yours_to_run(c.from)?;
+    let p: params::BotPause = c.read()?;
+    to_value(pause_in(&support_dir(), &*cfg()?, &engine.board(), &p, now_ms())?)
+}
+
+/// Pauses a bot, so the schedules that wake it are skipped, or lets them wake it again: in the
+/// windows' words for it (bots.ts `botActions`).
+fn pause_in(support: &std::path::Path, cfg: &Config, board: &Board, p: &params::BotPause, now: i64) -> Result<BotChanged, String> {
+    let item = bot_of(board, &p.bot)?;
+    bots::apply_op_in(support, Op::Pause { id: item.bot.id.clone(), paused: p.paused }, None, Some(board), cfg, now).map_err(words)?;
+    let name = &item.bot.name;
+    let message = if p.paused { format!("{name}'s schedules are paused: each run is skipped, and what you and other sessions write still reaches it.") } else { format!("{name}'s schedules wake it again.") };
+    Ok(BotChanged { message })
+}
+
+pub(super) fn bot_fresh(engine: &Handle, c: &Call) -> Result<Value, String> {
+    yours_to_run(c.from)?;
+    let p: params::BotFresh = c.read()?;
+    to_value(fresh_in(&support_dir(), &*cfg()?, &engine.board(), &p, now_ms())?)
+}
+
+/// Starts a bot's session afresh: a new one takes over, going on from its notes, or with none, one
+/// starts. In the windows' words for it (bots.ts `botActions`).
+fn fresh_in(support: &std::path::Path, cfg: &Config, board: &Board, p: &params::BotFresh, now: i64) -> Result<BotChanged, String> {
+    let item = bot_of(board, &p.bot)?;
+    bots::apply_op_in(support, Op::Fresh { id: item.bot.id.clone() }, None, Some(board), cfg, now).map_err(words)?;
+    let name = &item.bot.name;
+    let message = if item.session.is_some() { format!("A new session takes over for {name}, going on from its notes.") } else { format!("{name} starts a session, from its standing prompt and notes.") };
+    Ok(BotChanged { message })
 }
 
 /// What writing to a bot puts in its conversation (voice.rs `heard_in`): what you wrote, as yours,
@@ -168,6 +219,55 @@ mod tests {
             assert!(super::super::answer(&engine, name, asked.clone(), false).unwrap_err().contains("your phone"), "{name}");
             assert!(super::super::local(&engine, &From::Command(Some("claude:atlas:s".into())), name, "", asked.clone()).unwrap_err().contains("codealong bot send"), "{name}");
         }
+    }
+
+    #[test]
+    fn pausing_a_bot_or_starting_it_afresh_is_yours_from_a_window_or_your_phone_and_no_one_elses() {
+        for from in [From::Here, From::Phone] {
+            assert!(yours_to_run(&from).is_ok());
+        }
+        assert!(yours_to_run(&From::Device).unwrap_err().contains("your phone"));
+        for from in [From::Command(None), From::Command(Some("claude:atlas:s".into()))] {
+            assert!(yours_to_run(&from).unwrap_err().contains("codealong bot pause"));
+        }
+        assert!(bot_run_is_yours(&serde_json::json!({ "bot": "b-1" })).is_err());
+        // As each asks it: another machine through peers.rs, the command through the server.
+        let engine = Handle::for_tests();
+        let asked = serde_json::json!({ "bot": "b-1", "paused": true });
+        for name in [codealong_peer::api::BOT_PAUSE, codealong_peer::api::BOT_FRESH] {
+            assert!(super::super::answer(&engine, name, asked.clone(), false).unwrap_err().contains("your phone"), "{name}");
+            assert!(super::super::local(&engine, &From::Command(Some("claude:atlas:s".into())), name, "", asked.clone()).unwrap_err().contains("codealong bot pause"), "{name}");
+        }
+    }
+
+    #[test]
+    fn your_phone_pauses_a_bot_and_resumes_it() {
+        let (dir, board) = mac("pause", security("atlas"), Some("claude:atlas:s1"));
+        let cfg = atlas();
+        let paused = pause_in(&dir, &cfg, &board, &params::BotPause { bot: "b-1".into(), paused: true }, 50).unwrap();
+        assert_eq!(paused.message, "Security's schedules are paused: each run is skipped, and what you and other sessions write still reaches it.");
+        let saved = bots::load_in(&dir).unwrap().find("b-1").cloned().unwrap();
+        assert!(saved.paused && saved.updated_at == 50, "{saved:?}");
+        // By its slug too, as the card names it; and resumed.
+        assert_eq!(pause_in(&dir, &cfg, &board, &params::BotPause { bot: "security".into(), paused: false }, 60).unwrap().message, "Security's schedules wake it again.");
+        assert!(!bots::load_in(&dir).unwrap().find("b-1").unwrap().paused);
+        assert!(pause_in(&dir, &cfg, &board, &params::BotPause { bot: "b-9".into(), paused: true }, 70).unwrap_err().contains("no bot named b-9"));
+    }
+
+    #[test]
+    fn your_phone_starts_a_bots_session_afresh_or_wakes_one_with_none() {
+        let (dir, board) = mac("fresh", security("atlas"), Some("claude:atlas:s1"));
+        let cfg = atlas();
+        let fresh = fresh_in(&dir, &cfg, &board, &params::BotFresh { bot: "b-1".into() }, 50).unwrap();
+        assert_eq!(fresh.message, "A new session takes over for Security, going on from its notes.");
+        // It's asked of the bot as the windows' Start afresh is: by hand, afresh, at once.
+        let runs = crate::schedules::load_runs_in(&dir).unwrap();
+        let asked = runs.fired.iter().find(|f| f.schedule == "b-1").expect("asked of the bot");
+        assert!(asked.by_hand && asked.fresh && asked.at == 50 && !asked.codealong, "{asked:?}");
+        // With no session, one starts; a bot that isn't there is refused.
+        let (dir, board) = mac("fresh-none", security("atlas"), None);
+        assert_eq!(fresh_in(&dir, &cfg, &board, &params::BotFresh { bot: "b-1".into() }, 60).unwrap().message, "Security starts a session, from its standing prompt and notes.");
+        assert!(fresh_in(&dir, &cfg, &board, &params::BotFresh { bot: "b-9".into() }, 60).unwrap_err().contains("no bot named b-9"));
     }
 
     #[test]

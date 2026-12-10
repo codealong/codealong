@@ -261,6 +261,16 @@ pub const BOT_SEND: &str = "bot-send";
 /// Refused when that question has been answered since, or the bot asked another; only your phone
 /// asks for it, as `BOT_SEND`. Answers `bots::BotSent`.
 pub const BOT_ANSWER: &str = "bot-answer";
+/// Pauses one of the device's bots, so the schedules that wake it are skipped, or resumes it
+/// (`params::BotPause`), as its menu in a window there does: what you and other sessions write
+/// still reaches it. Only your phone asks for it, as `BOT_SEND`. Answers `bots::BotChanged`. A
+/// Mac from before it (2026-12-10, after `BOT_SEND`) refuses it as a request it doesn't know.
+pub const BOT_PAUSE: &str = "bot-pause";
+/// Starts a bot's session afresh (`params::BotFresh`), as Start afresh in a window there does: a
+/// new session takes over now, going on from its notes, and the one it had is marked done once
+/// the new one has shown; with no session, one starts. Only your phone asks for it, as
+/// `BOT_SEND`. Answers `bots::BotChanged`. A Mac from before it refuses it, as `BOT_PAUSE`.
+pub const BOT_FRESH: &str = "bot-fresh";
 
 /// What each request carries, as its makers write it (the engine's windows and command, and a
 /// device that only watches, client.rs) and the device asked reads it (the engine's actions.rs).
@@ -849,8 +859,9 @@ pub mod params {
         pub id: String,
     }
 
-    /// `bot-conversation`, `bot-send`, `bot-answer`: kept with the bots' other shapes.
-    pub use crate::bots::{BotAnswer, BotPage, BotSend};
+    /// `bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`: kept with the bots'
+    /// other shapes.
+    pub use crate::bots::{BotAnswer, BotFresh, BotPage, BotPause, BotSend};
 }
 
 /// Who may make a request of a device, as the device asked decides it (the engine's peers.rs).
@@ -868,7 +879,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 68] = [
+pub const REQUESTS: [(&str, Reach); 70] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_PENDING, Reach::Read),
@@ -942,6 +953,9 @@ pub const REQUESTS: [(&str, Reach); 68] = [
     // What's written to a bot drives its session, as yours.
     (BOT_SEND, Reach::Control),
     (BOT_ANSWER, Reach::Control),
+    // So does pausing one, resuming it or starting it afresh.
+    (BOT_PAUSE, Reach::Control),
+    (BOT_FRESH, Reach::Control),
 ];
 
 /// Who may make `method` of a device; None for a request this crate doesn't know.
@@ -1510,9 +1524,9 @@ pub enum Way {
 
 pub use crate::side::{Side, SideKept, SideTurn};
 
-// ---- bots (`bot-conversation`, `bot-send`, `bot-answer`, `FeedMsg::bots`) ----
+// ---- bots (`bot-conversation`, `bot-send`, `bot-answer`, `bot-pause`, `bot-fresh`, `FeedMsg::bots`) ----
 
-pub use crate::bots::{BotAsk, BotCard, BotConversation, BotEntry, BotEntryKind, BotSent, BotStatusLine};
+pub use crate::bots::{BotAsk, BotCard, BotChanged, BotConversation, BotEnded, BotEntry, BotEntryKind, BotPast, BotSent, BotStatusLine};
 
 // ---- starting a session (`start-options`, `start`) ----
 
@@ -1934,15 +1948,19 @@ mod tests {
         assert_eq!(serde_json::from_value::<params::BotPage>(json!({ "bot": "security" })).unwrap(), params::BotPage { bot: "security".into(), before: None, limit: 0 });
         assert_eq!(v(&params::BotSend { bot: "b-1".into(), text: "Look at #7".into() }), json!({ "bot": "b-1", "text": "Look at #7" }));
         assert_eq!(v(&params::BotAnswer { bot: "b-1".into(), at: 1_797_000_000_000, text: "Pin v4".into() }), json!({ "bot": "b-1", "at": 1_797_000_000_000i64, "text": "Pin v4" }));
+        assert_eq!(v(&params::BotPause { bot: "b-1".into(), paused: true }), json!({ "bot": "b-1", "paused": true }));
+        assert_eq!(v(&params::BotFresh { bot: "b-1".into() }), json!({ "bot": "b-1" }));
     }
 
     /// The requests about bots read for any linked device, and write only with remote control on:
-    /// what's written to one drives its session.
+    /// what's written to one drives its session, as pausing it and starting it afresh do.
     #[test]
     fn a_bots_conversation_is_read_and_writing_to_it_is_control() {
         assert_eq!(reach(BOT_CONVERSATION), Some(Reach::Read));
         assert_eq!(reach(BOT_SEND), Some(Reach::Control));
         assert_eq!(reach(BOT_ANSWER), Some(Reach::Control));
+        assert_eq!(reach(BOT_PAUSE), Some(Reach::Control));
+        assert_eq!(reach(BOT_FRESH), Some(Reach::Control));
         let mut names: Vec<&str> = REQUESTS.iter().map(|(m, _)| *m).collect();
         names.sort_unstable();
         names.dedup();
