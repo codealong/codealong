@@ -436,7 +436,7 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
     cfg.routing.groups = vec![RoutingGroupCfg { name: "authorized".into(), members: vec![member("claude-work")], boundary: true, ..RoutingGroupCfg::default() }];
     let queued = schedules::Queued { at: 1, why: vec!["Its helpers".into()], messages: vec!["The key is in vault/prod.".into()], ..schedules::Queued::default() };
     let status = voice::StatusLine { line: "3 wait on you · the auth migration at risk".into(), at: 1, session: "k".into() };
-    let ask = voice::OpenAsk { at: 2, question: "Rotate the prod key now?".into(), choices: vec![] };
+    let ask = voice::OpenAsk { at: 2, question: "Rotate the prod key now?".into(), choices: vec![], ..Default::default() };
     let item = |account: &str| Item { bot: Bot { id: "b-1".into(), account: account.into(), ..Bot::default() }, waiting: 1, queued: Some(queued.clone()), status: Some(status.clone()), ask: Some(ask.clone()), ..Item::default() };
     let outside = crate::boundary::Reader { account: "claude".into(), qualifies: true };
     let inside = crate::boundary::Reader { account: "claude-work".into(), qualifies: true };
@@ -466,6 +466,14 @@ fn what_waits_for_a_bot_inside_a_boundary_is_cut_for_a_reader_outside() {
     let mut items = vec![on("claude:claude-work:s1", Some("claude:claude-work:s1"))];
     veil(&cfg, Some(&inside), &mut items);
     assert!(items[0].status.is_some() && items[0].ask.is_some(), "a reader inside reads an Auto bot's");
+    // Taken over by a session outside every group, which set its status: what the session before
+    // asked, inside one, is still the open question; and a session it had inside one before
+    // shows in none of what it says now.
+    let asked = voice::OpenAsk { session: "claude:claude-work:s1".into(), ..ask.clone() };
+    let past = vec![PastSession { key: "claude:claude-work:s0".into(), n: 1, ..Default::default() }];
+    let mut items = vec![Item { ask: Some(asked), ..on("claude:claude:s2", Some("claude:claude:s2")) }, Item { past, ..on("claude:claude:s2", Some("claude:claude:s2")) }];
+    veil(&cfg, Some(&outside), &mut items);
+    assert!(items.iter().all(|i| i.status.is_none() && i.ask.is_none()), "{items:?}");
     // Attached helpers inside a boundary are veiled for an outside reader, even on an open bot.
     let mut attached_items = vec![
         Item { attached: vec!["claude:claude-work:h1".into()], ..item("authorized") },

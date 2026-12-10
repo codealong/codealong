@@ -2302,7 +2302,7 @@ mod tests {
     #[test]
     fn a_phone_keeps_a_macs_bots_and_writes_to_them_with_remote_control_on() {
         let mac = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Idle)])]);
-        let ask = crate::bots::voice::OpenAsk { at: 7, question: "Merge it?".into(), choices: vec!["Yes".into(), "Not yet".into()] };
+        let ask = crate::bots::voice::OpenAsk { at: 7, question: "Merge it?".into(), choices: vec!["Yes".into(), "Not yet".into()], session: "claude:claude:s2".into() };
         mac.board.lock().unwrap().bots = vec![crate::bots::Item {
             bot: crate::bots::Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), ..crate::bots::Bot::default() },
             session: Some("claude:claude:s2".into()),

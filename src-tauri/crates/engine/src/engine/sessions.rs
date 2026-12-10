@@ -1111,7 +1111,7 @@ mod tests {
         e.bots = crate::bots::File { bots: vec![crate::bots::Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), ..crate::bots::Bot::default() }] };
         let past = crate::schedules::PastSession { key: "claude:claude:old".into(), n: 13, ..Default::default() };
         e.schedule_runs.of.insert("b-1".into(), crate::schedules::Track { thread: Some("claude:claude:now".into()), n: 14, was: vec![past], ..Default::default() });
-        e.bot_asks.insert("b-1".into(), crate::bots::voice::OpenAsk { at: 10, question: "Upgrade to v5 now?".into(), choices: vec!["Upgrade".into()] });
+        e.bot_asks.insert("b-1".into(), crate::bots::voice::OpenAsk { at: 10, question: "Upgrade to v5 now?".into(), choices: vec!["Upgrade".into()], ..Default::default() });
         let idle = |id: &str| Session { status: Status::Idle, ..Session::new(Harness::Claude, "claude", id) };
         let mut sessions = e.with_bots(vec![idle("now"), idle("old"), idle("else")]);
         e.with_bot_asks(&mut sessions);

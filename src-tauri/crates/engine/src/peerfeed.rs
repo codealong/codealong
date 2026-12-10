@@ -1140,7 +1140,7 @@ mod tests {
             bot: crate::bots::Bot { id: id.into(), slug: id.into(), name: format!("Bot {id}"), emoji: " 🛡️ ".into(), account: account.into(), paused: true, ..crate::bots::Bot::default() },
             face: Some(face.clone()),
             status: Some(crate::bots::voice::StatusLine { line: line.into(), at: 5, session: format!("claude:{account}:s1") }),
-            ask: Some(crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()] }),
+            ask: Some(crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()], session: format!("claude:{account}:s1") }),
             session: Some(format!("claude:{account}:s1")),
             kept: Some(format!("claude:{account}:s1")),
             n: 3,
@@ -1170,7 +1170,7 @@ mod tests {
             emoji: Some("🛡️".into()),
             face: Some(face.clone()),
             status: Some(crate::bots::voice::StatusLine { line: "2 PRs wait".into(), at: 5, session: "claude:work:s1".into() }),
-            ask: Some(crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()] }),
+            ask: Some(crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()], session: "claude:work:s1".into() }),
             paused: true,
             starting: true,
             waiting: 2,
@@ -1203,6 +1203,20 @@ mod tests {
         // With no boundary groups, it reads them all.
         let open = snap_of(vec![item("b-1", "work", "1 PR waits")], &crate::config::Config::default());
         assert!(Outbox::for_device(&knows).next(&open).unwrap().bots.unwrap()[0].ask.is_some());
+        // An Auto bot whose session inside the group asked something, then was taken over by one
+        // outside it, which set its status: only your phone reads the question. Nor does another
+        // machine read the status line of one that had a session inside the group before.
+        let auto = |id: &str| {
+            let i = item(id, "atlas", "All quiet");
+            crate::bots::Item { bot: crate::bots::Bot { account: String::new(), ..i.bot.clone() }, ..i }
+        };
+        let asked_inside = crate::bots::Item { ask: Some(crate::bots::voice::OpenAsk { session: "claude:work:s0".into(), ..auto("b-1").ask.unwrap() }), ..auto("b-1") };
+        let ran_inside = crate::bots::Item { past: vec![crate::schedules::PastSession { key: "claude:work:s0".into(), n: 1, ..Default::default() }], ask: None, ..auto("b-2") };
+        let taken_over = snap_of(vec![asked_inside, ran_inside], &cfg);
+        let mine = Outbox::for_device_trusted(&knows, true).next(&taken_over).unwrap().bots.unwrap();
+        assert!(mine[0].ask.is_some() && mine[1].status.is_some(), "your phone reads them");
+        let theirs = Outbox::for_device(&knows).next(&taken_over).unwrap().bots.unwrap();
+        assert!(theirs[0].ask.is_none() && theirs[1].status.is_none(), "{theirs:?}");
 
         // A device that draws no pictures gets no faces.
         let cards = Outbox::for_device_trusted(&without(EMBLEM_PICTURES), true).next(&snap).unwrap().bots.unwrap();
