@@ -3365,7 +3365,7 @@ mod tests {
         let long = "word ".repeat(2_000);
         let result = serde_json::json!({"step_index": 6, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-10-15T02:12:36Z", "content": format!("Created At: 2026-10-14T19:12:36-07:00\nA1: {long}\nA2: Mon\nA3: Small")});
         let items = [conversation_items(&serde_json::from_str(ASKED[0]).unwrap(), 0), conversation_items(&result, 0)].concat();
-        assert!(items[1].output.as_deref().unwrap().starts_with('…'));
+        assert!(items[1].output_clipped && items[1].output.as_deref().unwrap().contains("\n…\n"));
         let answers = &with_answers(Path::new("/nowhere"), Page { items, before: None, after: 0 }).items[1].answers;
         assert_eq!((answers["Which color?"][0].len(), &answers["Which days?"], &answers["Which size?"]), (long.trim_end().len(), &vec!["Mon".to_string()], &vec!["Small".to_string()]));
         // A label with a comma of its own is found whole, among others or alone.
