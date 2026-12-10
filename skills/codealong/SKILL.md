@@ -671,11 +671,11 @@ user's sessions with nothing tying them to yours.
   one or the other, not both, or you'll hear of it twice. A turn that ends with the helper
   messaging you itself isn't told of again: its message is its report. Your user can still reply to a
   helper to steer it in place without taking ownership — `--report` wakeups keep coming to you until
-  they explicitly choose *Make it my own*. Keep
-  `--helper --report` for bounded, parent-owned work (reviews, lookups, focused fixes); a
-  long-lived PR or session your user will steer directly is better as a standalone session
-  (`codealong start`, without `--helper --report`) that notifies you with `session send --fyi` at
-  real handoff boundaries.
+  they explicitly choose *Make it my own*. Favor `--helper --report` by default for delegated work —
+  including work that opens and shepherds a PR — so your user's lists stay focused and they see a
+  helper only when it needs them; start a standalone session (`codealong start`, without `--helper`)
+  only for work your user explicitly asks to take up or steer themselves (having it notify you with
+  `session send --fyi` at real handoff boundaries).
 - Leave `--in` out unless your user asked for a place: out of sight is already where a helper
   goes. Don't pass `--in background` for a harness with no background service of its own (Codex,
   OpenCode, Antigravity, Cursor): for those it means a terminal behind your user's windows, where
