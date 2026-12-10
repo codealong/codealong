@@ -1371,15 +1371,21 @@ createdBy?: string | null, };
 
 export type BotAsk = { 
 /**
- * When it asked, which an answer names it by (the engine's `bots::Op::Answer`, another
- * device's `params::BotAnswer::at`).
+ * Stable ID (`ask-<hex>`) for new asks; empty for legacy asks addressed by `at`.
  */
-at: number, question: string, choices: Array<string>, 
+id?: string, 
 /**
- * The session that asked, by its key on the bot's Mac: what a boundary group keeps from a
- * reader outside it goes by it, after another session has taken over too.
+ * When it asked (ms).
  */
-session?: string, };
+at: number, title?: string, 
+/**
+ * Optional brief context above the questions (empty when the single question carries all text).
+ */
+text?: string, 
+/**
+ * Normalized questions (always at least one: legacy asks synthesize one from `text` + `choices`).
+ */
+questions: Array<Question>, about?: Array<string>, };
 
 export type BotConversation = { 
 /**
@@ -1387,8 +1393,8 @@ export type BotConversation = {
  */
 entries: Array<BotEntry>, 
 /**
- * Where they start among all of its entries: the page before is asked for from there
- * (`params::BotPage::before`), and there's none before 0.
+ * Where they start among all of its entries: the page before is asked for from there, and
+ * there's none before 0.
  */
 start: number, };
 
@@ -1398,8 +1404,7 @@ export type BotEntry = { kind: BotEntryKind,
  */
 at: number, text?: string, 
 /**
- * The session it's of, by its key on the bot's Mac; none for what you wrote before a session
- * was there to take it.
+ * The session it's of; none for what you wrote before a session was there to take it.
  */
 session?: string, 
 /**
@@ -1438,11 +1443,32 @@ failed?: boolean,
  */
 posts?: number, 
 /**
- * The choices an ask offers, besides what you'd write yourself.
+ * The choices an ask offers, besides what you'd write yourself (legacy single-question asks).
  */
-choices?: Array<string>, };
+choices?: Array<string>, 
+/**
+ * Stable ID for an `Ask` entry (`ask-<hex>`). Empty on legacy pre-multi-ask entries.
+ */
+id?: string, 
+/**
+ * Short title for an `Ask` entry (shown in queued ask rows and the minimized tray).
+ */
+title?: string, 
+/**
+ * Structured questions on an `Ask` entry; empty on legacy asks, which synthesize one from
+ * `text` and `choices`.
+ */
+questions?: Array<Question>, 
+/**
+ * The `Ask::id` (or `at:<ms>` for a legacy ask) that this `You` answer or `Dismiss` closes.
+ */
+replyTo?: string | null, 
+/**
+ * Structured picks on a `You` entry answering an ask (question text -> labels or own words).
+ */
+answers?: { [key in string]: Array<string> }, };
 
-export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over" | "ask";
+export type BotEntryKind = "you" | "reply" | "post" | "turn" | "took-over" | "ask" | "dismiss";
 
 export type BotItem = { 
 /**
@@ -1528,10 +1554,10 @@ status?: BotStatusLine,
  */
 said?: number, 
 /**
- * Its question to you still open (voice.rs `open_ask`): the engine's, as it last read its
- * conversation (publish.rs).
+ * Its questions to you still open, oldest first (voice.rs `open_asks`): the engine's, as it
+ * last read its conversation (publish.rs).
  */
-ask?: BotAsk, 
+asks?: Array<BotAsk>, 
 /**
  * Sessions your user explicitly put under this bot (`SeenState::bot_helpers`), by key: the
  * engine's (publish.rs), so `send.rs` treats them as known helpers and the windows know which
@@ -1617,13 +1643,13 @@ export type BotOp = { "op": "save", bot: Bot, } | { "op": "remove", id: string, 
  * The schedules you were shown going with it, by id: one that has begun to wake it since
  * isn't removed unasked, and nothing is.
  */
-shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, } | { "op": "ask", question: string, choices: Array<string>, } | { "op": "answer", id: string, at: number, text: string, };
+shown?: Array<string> | null, } | { "op": "pause", id: string, paused: boolean, } | { "op": "fresh", id: string, } | { "op": "send", id: string, text: string, } | { "op": "say", text: string, about: Array<string>, } | { "op": "status", line: string, } | { "op": "ask", title?: string, text?: string, question?: string, choices?: Array<string>, questions?: Array<Question>, about?: Array<string>, } | { "op": "answer", id: string, ask_id?: string | null, at: number, answers?: { [key in string]: Array<string> }, text?: string, } | { "op": "dismiss-ask", id?: string, ask_id?: string | null, at: number, reason?: string, };
 
 export type BotOpResult = Bot | { removed: string, } | ScheduleFired | BotEntry | BotStatusLine;
 
 export type BotStatusLine = { line: string, at: number, 
 /**
- * The session that wrote it, by its key on the bot's Mac.
+ * The session that wrote it.
  */
 session: string, };
 
@@ -4615,7 +4641,12 @@ multiSelect?: boolean,
  */
 form?: FormField | null, };
 
-export type QuestionChoice = { label: string, description?: string | null, };
+export type QuestionChoice = { label: string, description?: string | null, 
+/**
+ * Marked by the asking bot/agent as its recommended option (rendered quietly beside the
+ * label, distinct from another session's sparkle suggestion).
+ */
+recommended?: boolean, };
 
 export type QueueCfg = { 
 /**

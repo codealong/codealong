@@ -14,7 +14,7 @@ import { absolute, agoPhrase, count, duration } from '../format';
 import { waitingOnHelpers } from '../lanes';
 import { LiveReply } from '../liveReply';
 import type { BotEntry, BotItem, BotStatusLine, Session, TranscriptItem } from '../types';
-import { BotAsk } from './BotAsk';
+import { BotAskInline } from './BotAsk';
 import { inline, Markdown } from './Markdown';
 import { linkHost } from './PrLink';
 import { keysIn } from '../platform';
@@ -130,7 +130,7 @@ function Row({ row, bot, now, inSession }: { row: BotRow; bot: BotItem; now: num
   if (row.kind === 'you') return <Said item={said(row.entry, 'you')} now={now} who="You" foot={row.entry.at} />;
   if (row.kind === 'took-over') return <TookOver entry={row.entry} now={now} />;
   if (row.kind === 'quiet') return <Quiet entries={row.entries} now={now} inSession={inSession} />;
-  if (row.kind === 'ask') return <BotAsk bot={bot} ask={{ at: row.entry.at, question: row.entry.text ?? '', choices: row.entry.choices ?? [] }} answered={row.answered} superseded={row.superseded} />;
+  if (row.kind === 'ask') return <BotAskInline bot={bot} row={row} now={now} />;
   return <BotSaid entry={row.entry} now={now} onShow={row.entry.kind === 'post' ? undefined : inSession(row.entry)} />;
 }
 

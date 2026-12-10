@@ -138,12 +138,44 @@ describe('a bot’s conversation', () => {
     expect(backToConversation(null)).toBe(false);
   });
 
-  it('shows a question it asked you with what you answered: the first you wrote after it, none while it’s open', () => {
-    const rows = botRows([entry('ask', 1, { text: 'Upgrade?', choices: ['Yes', 'No'] }), entry('turn', 2), entry('you', 3, { text: 'No' }), entry('ask', 4, { text: 'Pin it?' })]);
-    expect(rows.filter((r) => r.kind === 'ask').map((r) => (r.kind === 'ask' ? [r.entry.text, r.answered, r.superseded] : null))).toEqual([['Upgrade?', 'No', false], ['Pin it?', null, false]]);
-    // Asked again before you answered: the first takes no answer.
-    const again = botRows([entry('ask', 1, { text: 'Which branch?' }), entry('ask', 2, { text: 'Main or release?' }), entry('you', 3, { text: 'main' })]);
-    expect(again.filter((r) => r.kind === 'ask').map((r) => (r.kind === 'ask' ? [r.answered, r.superseded] : null))).toEqual([[null, true], ['main', false]]);
+  it('tracks ID-keyed asks independently across normal chat messages, targeted answers, dismissals, and legacy asks', () => {
+    // Legacy asks (no id) preserve legacy closing / superseding rules.
+    const legacy = botRows([entry('ask', 1, { text: 'Upgrade?', choices: ['Yes', 'No'] }), entry('turn', 2), entry('you', 3, { text: 'No' }), entry('ask', 4, { text: 'Pin it?' })]);
+    expect(legacy.filter((r) => r.kind === 'ask').map((r) => (r.kind === 'ask' ? [r.ask.questions[0].question, r.status, r.answered, r.superseded] : null))).toEqual([
+      ['Upgrade?', 'answered', 'No', false],
+      ['Pin it?', 'open', null, false],
+    ]);
+    const superseded = botRows([entry('ask', 1, { text: 'Which branch?' }), entry('ask', 2, { text: 'Main or release?' }), entry('you', 3, { text: 'main' })]);
+    expect(superseded.filter((r) => r.kind === 'ask').map((r) => (r.kind === 'ask' ? [r.status, r.answered, r.superseded] : null))).toEqual([
+      ['superseded', null, true],
+      ['answered', 'main', false],
+    ]);
+
+    // ID-keyed asks stay open across newer asks AND across clarifying chat messages (`you` with no replyTo).
+    const multi = botRows([
+      entry('ask', 10, { id: 'ask-a', title: 'Low disk', questions: [{ question: 'Clear cache?', options: [{ label: 'Clear' }], multiSelect: false }] }),
+      entry('ask', 20, { id: 'ask-b', title: 'Log triage', questions: [{ question: 'Apply cap?', header: 'Cap', options: [{ label: 'Apply', recommended: true }], multiSelect: false }] }),
+      entry('you', 25, { text: 'What was the previous cap?' }),
+      entry('reply', 26, { text: 'There was no cap.', heard: 25 }),
+      entry('you', 30, { text: 'Apply', replyTo: 'ask-b', answers: { 'Apply cap?': ['Apply'] } }),
+      entry('dismiss', 35, { replyTo: 'ask-a', text: 'Cleared manually' }),
+    ]);
+    const asks = multi.filter((r) => r.kind === 'ask');
+    expect(asks.map((r) => (r.kind === 'ask' ? [r.ask.id, r.status, r.answers, r.dismissReason] : null))).toEqual([
+      ['ask-a', 'dismissed', undefined, 'Cleared manually'],
+      ['ask-b', 'answered', { 'Apply cap?': ['Apply'] }, undefined],
+    ]);
+    // Dismiss entry produces no standalone row, and non-adjacent targeted answer stays in timeline above reply.
+    expect(multi.some((r) => r.kind === 'you' && r.entry.at === 25)).toBe(true);
+    expect(multi.some((r) => r.kind === 'you' && r.entry.at === 30)).toBe(true);
+
+    // Adjacent targeted answer right after its ask is folded into the answered ask card (no duplicate You bubble).
+    const adjacent = botRows([
+      entry('ask', 10, { id: 'ask-c', title: 'Refresh', questions: [{ question: 'Run?', options: [{ label: 'Yes' }], multiSelect: false }] }),
+      entry('you', 11, { text: 'Yes', replyTo: 'ask-c', answers: { 'Run?': ['Yes'] } }),
+      entry('reply', 12, { text: 'Done.', heard: 11 }),
+    ]);
+    expect(adjacent.map((r) => r.kind)).toEqual(['ask', 'said']);
   });
 
   it('has what of a session’s record went to you: its replies there, and a copy’s before it, by their words and when', () => {

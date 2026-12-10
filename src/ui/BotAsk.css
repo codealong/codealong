@@ -1,17 +1,269 @@
-/* A bot's question to you (BotAsk.tsx): in its conversation, and over its session's box in a card.
-   Waiting on you, it's set apart as what waits on you is; answered, it's plain. */
+/* A bot's asks to you (BotAsk.tsx): docked over its composer (`BotAskOver`, reusing
+   `.ca-composer.is-approval.is-questions`) and inline in its conversation (`BotAskInline`). */
 
+/* ---------- docked open-asks tray ---------- */
+.ca-botask-tray {
+  gap: var(--space-2);
+}
+.ca-botask-headrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 18px;
+}
+.ca-botask-headrow > .ca-icon {
+  flex: none;
+  color: var(--attn);
+}
+.ca-botask-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font: var(--type-heading-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-botask-age {
+  flex: none;
+  color: var(--ink-3);
+  font: var(--type-meta);
+}
+.ca-botask-headrow > .ca-approval-fold {
+  margin: -4px -5px -4px auto;
+}
+.ca-botask-context {
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-botask-context p {
+  margin: 0;
+}
+.ca-botask-about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.ca-botask-about.is-compact {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.ca-botask-more-about {
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: var(--type-caption-strong);
+  cursor: pointer;
+}
+.ca-botask-more-about:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.ca-botask-tray .ca-question-steps {
+  margin-top: 2px;
+}
+
+/* Queued open asks stacked below the expanded ask's footer, oldest first. */
+.ca-botask-queue {
+  display: grid;
+  margin: 4px -12px -10px;
+  border-top: 1px solid color-mix(in srgb, var(--attn) 22%, transparent);
+  background: color-mix(in srgb, var(--attn) 5%, transparent);
+  overflow: hidden;
+}
+.ca-botask-qrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: var(--type-meta);
+  text-align: left;
+  cursor: pointer;
+}
+.ca-botask-qrow + .ca-botask-qrow {
+  border-top: 1px solid color-mix(in srgb, var(--attn) 14%, transparent);
+}
+.ca-botask-qrow:hover {
+  background: color-mix(in srgb, var(--attn) 9%, transparent);
+}
+.ca-botask-qrow:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.ca-botask-qrow > .ca-icon {
+  flex: none;
+  color: var(--attn);
+}
+.ca-botask-qrow-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font: var(--type-meta-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-botask-qrow-what {
+  flex: none;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.ca-botask-qrow-what.is-begun {
+  color: var(--ink-2);
+}
+.ca-botask-qrow-age {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.ca-botask-qmore {
+  color: var(--attn);
+  font: var(--type-caption-strong);
+}
+
+/* Minimized tray: one line with the ask title, current question or "+N more asks". */
+.ca-botask-folded-mark {
+  flex: none;
+  align-self: center;
+  color: var(--attn);
+}
+.ca-botask-folded-ask {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font: var(--type-meta-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-botask-folded-sep,
+.ca-botask-dot {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-botask-folded-more {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-3);
+  color: var(--ink-2);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- inline conversation entries ---------- */
+/* An open ask where it was asked: compact pointer with an amber edge (not a second form). */
+.ca-botask-conv {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--attn-solid);
+}
+.ca-botask-conv-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink-2);
+  font: var(--type-meta-strong);
+}
+.ca-botask-conv-head > .ca-icon {
+  flex: none;
+  color: var(--attn);
+}
+.ca-botask-conv-age {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+  font: var(--type-meta);
+}
+.ca-botask-conv-title {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-heading-sm);
+}
+.ca-botask-conv-text {
+  color: var(--ink-2);
+  font: var(--type-reading);
+}
+.ca-botask-conv-text p {
+  margin: 0;
+}
+.ca-botask-conv-qs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ca-botask-conv-qs .ca-chip .ca-icon {
+  color: var(--pr-open);
+}
+.ca-botask-conv-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--attn);
+  font: var(--type-caption-strong);
+  cursor: pointer;
+}
+.ca-botask-conv-open:hover {
+  text-decoration: underline;
+}
+/* Single-question open ask: one crisp line. */
+.ca-botask-conv.is-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-block: 3px;
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-botask-conv.is-line > .ca-icon {
+  flex: none;
+  color: var(--attn);
+}
+.ca-botask-conv-said,
+.ca-botask-conv-count {
+  flex: none;
+}
+.ca-botask-conv-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font: var(--type-meta-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ca-botask-conv.is-line .ca-botask-conv-open {
+  flex: none;
+}
+
+/* Answered, dismissed, and legacy superseded asks in the conversation. */
 .ca-botask {
   display: grid;
   gap: var(--space-2);
   margin-top: 6px;
   padding: var(--space-3);
-  border: 1px solid var(--attn);
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  background: var(--attn-tint);
-}
-.ca-botask.is-answered {
-  border-color: var(--line);
   background: var(--surface);
 }
 .ca-botask-head {
@@ -22,46 +274,34 @@
   font: var(--type-meta-strong);
 }
 .ca-botask-head .ca-icon {
-  color: var(--attn);
-}
-.ca-botask.is-answered .ca-botask-head .ca-icon {
+  flex: none;
   color: var(--ink-3);
 }
-.ca-botask-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-.ca-botask-own {
-  display: flex;
-  gap: var(--space-1);
-}
-.ca-botask-own input {
-  flex: 1;
-  min-width: 0;
-  padding: 3px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
-  font: var(--type-body);
-}
-.ca-botask-own input:focus {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.ca-botask-done,
-.ca-botask-note,
-.ca-botask-failed {
+.ca-botask-answered-title {
   margin: 0;
-  font: var(--type-meta);
+  color: var(--ink);
+  font: var(--type-heading-sm);
+}
+.ca-botask-answered .ca-thread-answers {
+  display: grid;
+  gap: 6px;
+}
+.ca-botask-ansrow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ca-botask-ansval {
+  color: var(--ink);
+  font: var(--type-reading);
+  overflow-wrap: anywhere;
 }
 .ca-botask-done {
+  margin: 0;
   color: var(--ink-2);
+  font: var(--type-meta);
 }
-.ca-botask-note {
-  color: var(--ink-3);
-}
-.ca-botask-failed {
-  color: var(--alert);
+.ca-botask.is-dismissed {
+  padding: var(--space-2) var(--space-3);
 }

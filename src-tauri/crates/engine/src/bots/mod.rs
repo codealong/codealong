@@ -30,10 +30,11 @@ pub mod voice;
 pub mod switch;
 pub(crate) mod run;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use anyhow::{bail, Result};
+use codealong_peer::api;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{support_dir, Config};
@@ -277,6 +278,12 @@ pub fn new_id() -> String {
     format!("b-{}", &id[..8])
 }
 
+/// A new bot ask's id.
+pub fn ask_id() -> String {
+    let id = crate::start::new_session_id();
+    format!("ask-{}", &id[..8])
+}
+
 /// A new bot's id that none of `file`'s bots has, from the ids `next` makes: one given a bot
 /// before it's saved, which a bot's id saved over would make an edit of that bot (`save_in`).
 pub fn unused_id(file: &File, next: impl FnMut() -> String) -> String {
@@ -358,16 +365,58 @@ pub enum Op {
     },
     /// Its session sets its one-line status (`codealong bot status`).
     Status { line: String },
-    /// Its session asks you something, with choices besides what you'd write (`codealong bot
-    /// ask`): it goes on meanwhile, and the bot is in Needs you until you answer.
+    /// Its session asks you one or more questions (`codealong bot ask`): it goes on meanwhile,
+    /// and the bot is in Needs you until you answer or dismiss them.
     Ask {
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        title: String,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        text: String,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         question: String,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         choices: Vec<String>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        questions: Vec<api::Question>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        about: Vec<String>,
     },
-    /// You answer the question it asked at `at` (`voice::OpenAsk`): your words go to it as yours,
-    /// the question with them.
-    Answer { id: String, at: i64, text: String },
+    /// You answer an open ask of bot `id` (named by `ask_id`, or `at` for legacy asks): your picks
+    /// go to it as yours, the ask quoted ahead of them.
+    Answer {
+        id: String,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+        ask_id: Option<String>,
+        #[serde(default)]
+        at: i64,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        answers: BTreeMap<String, Vec<String>>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        text: String,
+    },
+    /// Dismisses an open ask (by you from a window/CLI, or withdrawn by the bot's own session).
+    DismissAsk {
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        id: String,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+        ask_id: Option<String>,
+        #[serde(default)]
+        at: i64,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+        reason: String,
+    },
 }
 
 /// What `apply_op` came to.
@@ -399,39 +448,172 @@ fn speaking<'a>(by: Option<&str>, board: Option<&'a Board>) -> Result<(&'a crate
     }
 }
 
-/// What the session `by` asks you for its bot (`Op::Ask`), with the choices it offers.
-fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, question: &str, choices: Vec<String>, now: i64) -> Result<voice::Entry> {
-    let (s, bot) = speaking(by, board)?;
-    if question.trim().is_empty() {
+/// Cleans and validates structured questions (or wraps a single-question shorthand into one).
+fn normalize_ask_questions(title: &str, question: &str, choices: Vec<String>, raw: Vec<api::Question>) -> Result<Vec<api::Question>> {
+    if !raw.is_empty() {
+        if raw.len() > 1 && title.is_empty() {
+            bail!("Give a multi-question ask a short title.");
+        }
+        let mut seen = HashSet::new();
+        let mut out = Vec::with_capacity(raw.len());
+        for q in raw {
+            let text = q.question.trim().to_string();
+            if text.is_empty() {
+                bail!("Say what to ask your user.");
+            }
+            if !seen.insert(text.clone()) {
+                bail!("Each question in an ask must have distinct wording.");
+            }
+            let header = q.header.map(|h| h.trim().to_string()).filter(|h| !h.is_empty());
+            let options = q
+                .options
+                .into_iter()
+                .filter_map(|o| {
+                    let label = o.label.trim().to_string();
+                    if label.is_empty() {
+                        return None;
+                    }
+                    let description = o.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+                    Some(api::Choice { label, description, recommended: o.recommended })
+                })
+                .collect();
+            out.push(api::Question { question: text, header, options, multi_select: q.multi_select, form: q.form });
+        }
+        return Ok(out);
+    }
+    let q = question.trim().to_string();
+    if q.is_empty() {
         bail!("Say what to ask your user.");
     }
-    let choices = choices.into_iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
-    let asked = voice::Entry { kind: voice::Kind::Ask, at: now, text: question.trim().to_string(), session: s.key.clone(), n: bot.n, choices, ..voice::Entry::default() };
+    let options = choices
+        .into_iter()
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+        .map(|label| api::Choice { label, description: None, recommended: false })
+        .collect();
+    Ok(vec![api::Question { question: q, header: None, options, multi_select: false, form: None }])
+}
+
+/// Whether `a` matches the caller's target (`ask_id`, or `at` for legacy callers/asks).
+fn matches_ask(a: &voice::OpenAsk, ask_id: Option<&str>, at: i64) -> bool {
+    if let Some(aid) = ask_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return a.id == aid || a.target_key() == aid;
+    }
+    at > 0 && a.at == at
+}
+
+/// What the session `by` asks you for its bot (`Op::Ask`), with one or more structured questions.
+fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, title: &str, text: &str, question: &str, choices: Vec<String>, questions: Vec<api::Question>, about: Vec<String>, now: i64) -> Result<voice::Entry> {
+    let (s, bot) = speaking(by, board)?;
+    let title = title.trim().to_string();
+    let text = text.trim().to_string();
+    let questions = normalize_ask_questions(&title, question, choices, questions)?;
+    let about = about.into_iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
+    let asked = voice::Entry { kind: voice::Kind::Ask, at: now, id: ask_id(), title, text, session: s.key.clone(), n: bot.n, about, questions, ..voice::Entry::default() };
     voice::append_in(support, &bot.id, std::slice::from_ref(&asked))?;
     Ok(asked)
 }
 
-/// Your answer to the question bot `id` asked at `at` (`Op::Answer`): sent to it as yours, as `bot
-/// send` from you is, the question quoted ahead of it and your words a paragraph of their own, so
-/// its conversation takes its reply as the answer to them.
-fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, at: i64, text: &str, now: i64) -> Result<Fired> {
+/// Cleans structured `answers`, falling back to plain `text` when `answers` is empty.
+fn normalize_answers(asked: &voice::OpenAsk, raw: BTreeMap<String, Vec<String>>, text: &str) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut cleaned = BTreeMap::new();
+    for (k, vals) in raw {
+        let key = k.trim().to_string();
+        if key.is_empty() {
+            continue;
+        }
+        let vals: Vec<String> = vals.into_iter().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect();
+        if !vals.is_empty() {
+            cleaned.insert(key, vals);
+        }
+    }
+    if !cleaned.is_empty() {
+        return Ok(cleaned);
+    }
+    let t = text.trim();
+    if t.is_empty() {
+        bail!("Say what to answer it.");
+    }
+    let key = asked.questions.first().map(|q| q.question.clone()).unwrap_or_else(|| asked.headline().to_string());
+    cleaned.insert(key, vec![t.to_string()]);
+    Ok(cleaned)
+}
+
+/// Formats the prompt sent to the bot and the matching body stored in `Kind::You` (`voice::holds`).
+fn format_answer(asked: &voice::OpenAsk, answers: &BTreeMap<String, Vec<String>>) -> (String, String) {
+    let id_part = if asked.id.is_empty() { String::new() } else { format!(" ({})", asked.id) };
+    if asked.questions.len() == 1 && answers.len() == 1 {
+        if let Some(vals) = answers.get(&asked.questions[0].question) {
+            let body = vals.join(", ");
+            let prompt = format!("Your user answered your question “{}”{id_part}:\n\n{body}", asked.questions[0].question.trim());
+            return (prompt, body);
+        }
+    }
+    let mut lines = Vec::new();
+    let mut seen = HashSet::new();
+    for q in &asked.questions {
+        if let Some(vals) = answers.get(&q.question) {
+            let label = q.header.as_deref().unwrap_or(q.question.as_str()).trim();
+            lines.push(format!("- {label}: {}", vals.join(", ")));
+            seen.insert(q.question.as_str());
+        }
+    }
+    for (k, vals) in answers {
+        if !seen.contains(k.as_str()) {
+            lines.push(format!("- {k}: {}", vals.join(", ")));
+        }
+    }
+    let body = lines.join("\n");
+    let prompt = format!("Your user answered your ask “{}”{id_part}:\n\n{body}", asked.headline());
+    (prompt, body)
+}
+
+/// Your answer to an open ask of bot `id` (`Op::Answer`): sent to it as yours, the ask quoted
+/// ahead of your picks as paragraphs of their own, so `voice::closing` takes its reply as yours.
+fn answer_in(support: &std::path::Path, by: Option<&str>, id: &str, ask_id: Option<&str>, at: i64, answers: BTreeMap<String, Vec<String>>, text: &str, now: i64) -> Result<Fired> {
     if by.is_some() {
         bail!("Only its user answers a bot's question.");
     }
     let Some(bot) = load_in(support)?.find(id).cloned() else { bail!("There's no bot named {id}. `codealong bot list` lists them.") };
-    let text = text.trim();
-    if text.is_empty() {
-        bail!("Say what to answer it.");
-    }
-    // Only the question still open: one it asked again since, or you've answered, takes none.
-    let Some(asked) = voice::open_ask(&voice::read_in(support, &bot.id)).filter(|a| a.at == at) else {
-        bail!("That question of {}'s isn't open any more: it asked again since, or it's been answered.", bot.name)
+    let Some(asked) = voice::open_asks(&voice::read_in(support, &bot.id)).into_iter().find(|a| matches_ask(a, ask_id, at)) else {
+        bail!("That question of {}'s isn't open any more: it's been answered or dismissed.", bot.name)
     };
-    let prompt = format!("Your user answered your question “{}”:\n\n{text}", asked.question.trim());
+    let answers = normalize_answers(&asked, answers, text)?;
+    let (prompt, body) = format_answer(&asked, &answers);
     let fired = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: "From you".into(), text: prompt, by_hand: true, codealong: false, ..Fired::default() };
     post_in(support, fired.clone())?;
-    voice::heard_in(support, &bot.id, "", 0, text, now)?;
+    voice::answered_in(support, &bot.id, asked.target_key(), &body, answers, now)?;
     Ok(fired)
+}
+
+/// Dismisses an open ask: from you (closing it in the conversation and sending the bot a quiet FYI
+/// so it drops it from its notes), or withdrawn by the bot's own current session (no self-wake).
+fn dismiss_ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, id: &str, ask_id: Option<&str>, at: i64, reason: &str, now: i64) -> Result<voice::Entry> {
+    let file = load_in(support)?;
+    let lookup = |name: &str| file.find(name).cloned().ok_or_else(|| anyhow::anyhow!("There's no bot named {name}. `codealong bot list` lists them."));
+    let (bot, session_key, session_n) = match by {
+        Some(_) => {
+            let (s, sb) = speaking(by, board)?;
+            let bot = lookup(&sb.id)?;
+            if !id.trim().is_empty() && file.find(id).is_none_or(|b| b.id != bot.id) {
+                bail!("A bot's session may only dismiss its own asks.");
+            }
+            (bot, s.key.as_str(), sb.n)
+        }
+        None => (lookup(id)?, "", 0),
+    };
+    let Some(asked) = voice::open_asks(&voice::read_in(support, &bot.id)).into_iter().find(|a| matches_ask(a, ask_id, at)) else {
+        bail!("That ask of {}'s isn't open any more: it's already answered or dismissed.", bot.name)
+    };
+    let entry = voice::dismissed_in(support, &bot.id, session_key, session_n, asked.target_key(), reason, now)?;
+    if by.is_none() {
+        let id_part = if asked.id.is_empty() { String::new() } else { format!(" ({})", asked.id) };
+        let why = if entry.text.is_empty() { String::new() } else { format!(" Reason: {}.", entry.text) };
+        let text = format!("Your user dismissed your ask “{}”{id_part}.{why} Drop it from your open decisions; no reply needed.", asked.headline());
+        let fired = Fired { id: schedules::fired_id(), schedule: bot.id.clone(), at: now, title: "Ask dismissed".into(), text, by_hand: false, codealong: true, ..Fired::default() };
+        post_in(support, fired)?;
+    }
+    Ok(entry)
 }
 
 /// What the session `by` says to you for its bot (`Op::Say`).
@@ -561,8 +743,9 @@ pub(crate) fn apply_op_in(support: &std::path::Path, op: Op, by: Option<&str>, b
         }
         Op::Say { text, about } => OpResult::Said(say_in(support, by, board, &text, about, now)?),
         Op::Status { line } => OpResult::Status(status_in(support, by, board, &line, now)?),
-        Op::Ask { question, choices } => OpResult::Said(ask_in(support, by, board, &question, choices, now)?),
-        Op::Answer { id, at, text } => OpResult::Sent(answer_in(support, by, &id, at, &text, now)?),
+        Op::Ask { title, text, question, choices, questions, about } => OpResult::Said(ask_in(support, by, board, &title, &text, &question, choices, questions, about, now)?),
+        Op::Answer { id, ask_id, at, answers, text } => OpResult::Sent(answer_in(support, by, &id, ask_id.as_deref(), at, answers, &text, now)?),
+        Op::DismissAsk { id, ask_id, at, reason } => OpResult::Said(dismiss_ask_in(support, by, board, &id, ask_id.as_deref(), at, &reason, now)?),
     };
     schedules::runner::poke();
     Ok(out)
@@ -724,10 +907,11 @@ pub struct Item {
     /// on: the server watches it (engine/watch.rs), whoever writes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub said: Option<i64>,
-    /// Its question to you still open (voice.rs `open_ask`): the engine's, as it last read its
-    /// conversation (publish.rs).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ask: Option<voice::OpenAsk>,
+    /// Its questions to you still open, oldest first (voice.rs `open_asks`): the engine's, as it
+    /// last read its conversation (publish.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub asks: Vec<voice::OpenAsk>,
     /// Sessions your user explicitly put under this bot (`SeenState::bot_helpers`), by key: the
     /// engine's (publish.rs), so `send.rs` treats them as known helpers and the windows know which
     /// bot a session is attached to.
@@ -782,7 +966,7 @@ pub fn items(bots: &File, file: &schedules::File, runs: &Runs, board: &Board, cf
                 status: voice::status_in(&support_dir(), &bot.id),
                 said: crate::util::mtime_ms(&voice::path_in(&support_dir(), &bot.id)),
                 // The engine's (publish.rs).
-                ask: None,
+                asks: Vec::new(),
                 attached: Vec::new(),
                 bot: bot.clone(),
             }
@@ -820,7 +1004,7 @@ pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut 
                 q.messages.clear();
             }
             i.status = None;
-            i.ask = None;
+            i.asks.clear();
             i.attached.clear();
         } else {
             i.attached.retain(|k| crate::boundary::account_of_key(k).is_none_or(|a| crate::boundary::may_read(cfg, Some(r), a)));
@@ -834,8 +1018,8 @@ pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut 
 /// question or that it keeps going, whose messages those are; and any session it had before,
 /// whose question can still be open and whose notes its later sessions go on from.
 pub fn kept_out(cfg: &Config, r: &crate::boundary::Reader, i: &Item) -> bool {
-    let wrote = [i.status.as_ref().map(|s| s.session.as_str()), i.ask.as_ref().map(|a| a.session.as_str()), i.session.as_deref(), i.kept.as_deref()];
-    let sessions = wrote.into_iter().flatten().chain(i.past.iter().map(|p| p.key.as_str()));
+    let wrote = [i.status.as_ref().map(|s| s.session.as_str()), i.session.as_deref(), i.kept.as_deref()];
+    let sessions = wrote.into_iter().flatten().chain(i.asks.iter().map(|a| a.session.as_str())).chain(i.past.iter().map(|p| p.key.as_str()));
     !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies) || sessions.filter_map(crate::boundary::account_of_key).any(|a| !crate::boundary::may_read(cfg, Some(r), a))
 }
 

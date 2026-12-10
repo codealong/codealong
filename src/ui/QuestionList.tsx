@@ -244,6 +244,8 @@ interface QuestionStepsProps {
   /** What ends the top row, beside the strip of questions or the one question's header: the
    *  suggestions' mark and dismiss, and the button that minimizes the box. */
   tools?: ReactNode;
+  /** Hides the single-question header chip when an enclosing head (like a bot ask's title) already names it. */
+  hideSingleHeader?: boolean;
   /** ⌘⏎ in the box for your own answer. */
   onAnswer: () => void;
 }
@@ -253,7 +255,7 @@ interface QuestionStepsProps {
  *  their headers to go between them: all at once, a few long ones ran off the bottom of the
  *  panel. Enter in your own answer goes on to the next question; it never answers, so a
  *  half-typed answer isn't sent. */
-export function QuestionSteps({ questions, picks: p, busy, choicesOnly = false, suggested, tools, onAnswer }: QuestionStepsProps) {
+export function QuestionSteps({ questions, picks: p, busy, choicesOnly = false, suggested, tools, hideSingleHeader = false, onAnswer }: QuestionStepsProps) {
   // The answer box to take the keyboard once Enter there went on to the next question.
   const ownRef = useRef<HTMLInputElement>(null);
   const typing = useRef(false);
@@ -274,7 +276,7 @@ export function QuestionSteps({ questions, picks: p, busy, choicesOnly = false, 
         value={p.at}
         onPick={p.go}
       />
-    ) : q.header ? (
+    ) : !hideSingleHeader && q.header ? (
       <Chip className="ca-question-header">{q.header}</Chip>
     ) : null;
   return (
@@ -310,6 +312,7 @@ export function QuestionSteps({ questions, picks: p, busy, choicesOnly = false, 
                       <span>
                         <Rich text={o.label} now={0} />
                       </span>
+                      {o.recommended && <span className="ca-question-rec">Recommended</span>}
                       {/* The suggested one keeps its sparkle once you pick another. */}
                       {p.offered(q).includes(o.label) && (
                         <span className="ca-question-suggested" title={suggested?.byTitle ? `Suggested by ${suggested.byTitle}` : 'Suggested'}>

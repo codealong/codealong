@@ -302,7 +302,7 @@ fn bots_of(board: &Board, cfg: Option<&crate::config::Config>, has_boundaries: b
             }
             None => items.iter_mut().for_each(|i| {
                 i.status = None;
-                i.ask = None;
+                i.asks.clear();
                 i.past.clear();
             }),
         }
@@ -326,7 +326,8 @@ pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
             emoji: Some(i.bot.emoji.trim()).filter(|e| !e.is_empty()).map(str::to_string),
             face: i.face.clone(),
             status: i.status.clone(),
-            ask: i.ask.clone(),
+            ask: i.asks.first().cloned(),
+            asks: i.asks.clone(),
             paused: i.bot.paused,
             starting: i.starting,
             waiting: u32::try_from(i.waiting).unwrap_or(u32::MAX),
@@ -474,6 +475,39 @@ pub fn peer_items_as_notes(page: &mut serde_json::Value) {
         let said = crate::util::one_line(it.get("text").and_then(Value::as_str).unwrap_or_default(), 200);
         it["kind"] = "note".into();
         it["text"] = format!("{}{from}: {said}", crate::send::FROM_ANOTHER_SESSION).into();
+    }
+}
+
+/// A bot's conversation page for a device from before `proto::BOT_ASKS`, which can't deserialize
+/// `BotEntryKind::Dismiss` and reads only `text` + `choices` on `ask` entries.
+pub fn bot_conversation_for_older(page: &mut serde_json::Value) {
+    use serde_json::Value;
+    let Some(entries) = page.get_mut("entries").and_then(Value::as_array_mut) else { return };
+    entries.retain(|e| e.get("kind").and_then(Value::as_str) != Some("dismiss"));
+    for e in entries.iter_mut().filter(|e| e.get("kind").and_then(Value::as_str) == Some("ask")) {
+        let text_empty = e.get("text").and_then(Value::as_str).is_none_or(|s| s.trim().is_empty());
+        if text_empty {
+            let fallback = e
+                .get("title")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| e.pointer("/questions/0/question").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                .map(str::to_string);
+            if let Some(t) = fallback {
+                e["text"] = t.into();
+            }
+        }
+        let choices_empty = e.get("choices").and_then(Value::as_array).is_none_or(Vec::is_empty);
+        if choices_empty {
+            let labels: Vec<Value> = e
+                .pointer("/questions/0/options")
+                .and_then(Value::as_array)
+                .map(|opts| opts.iter().filter_map(|o| o.get("label").and_then(Value::as_str)).map(|s| Value::String(s.to_string())).collect())
+                .unwrap_or_default();
+            if !labels.is_empty() {
+                e["choices"] = Value::Array(labels);
+            }
+        }
     }
 }
 
@@ -1163,7 +1197,7 @@ mod tests {
             bot: crate::bots::Bot { id: id.into(), slug: id.into(), name: format!("Bot {id}"), emoji: " 🛡️ ".into(), account: account.into(), paused: true, ..crate::bots::Bot::default() },
             face: Some(face.clone()),
             status: Some(crate::bots::voice::StatusLine { line: line.into(), at: 5, session: format!("claude:{account}:s1") }),
-            ask: Some(crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()], session: format!("claude:{account}:s1") }),
+            asks: vec![crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()], session: format!("claude:{account}:s1"), ..Default::default() }],
             session: Some(format!("claude:{account}:s1")),
             kept: Some(format!("claude:{account}:s1")),
             n: 3,
@@ -1195,7 +1229,8 @@ mod tests {
             emoji: Some("🛡️".into()),
             face: Some(face.clone()),
             status: Some(crate::bots::voice::StatusLine { line: "2 PRs wait".into(), at: 5, session: "claude:work:s1".into() }),
-            ask: Some(crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()], session: "claude:work:s1".into() }),
+            ask: Some(crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()], session: "claude:work:s1".into(), ..Default::default() }),
+            asks: vec![crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()], session: "claude:work:s1".into(), ..Default::default() }],
             paused: true,
             starting: true,
             waiting: 2,
@@ -1239,13 +1274,27 @@ mod tests {
             let i = item(id, "atlas", "All quiet");
             crate::bots::Item { bot: crate::bots::Bot { account: String::new(), ..i.bot.clone() }, ..i }
         };
-        let asked_inside = crate::bots::Item { ask: Some(crate::bots::voice::OpenAsk { session: "claude:work:s0".into(), ..auto("b-1").ask.unwrap() }), ..auto("b-1") };
-        let ran_inside = crate::bots::Item { past: vec![crate::schedules::PastSession { key: "claude:work:s0".into(), n: 1, ..Default::default() }], ask: None, ..auto("b-2") };
+        let asked_inside = crate::bots::Item { asks: vec![crate::bots::voice::OpenAsk { session: "claude:work:s0".into(), ..auto("b-1").asks.remove(0) }], ..auto("b-1") };
+        let ran_inside = crate::bots::Item { past: vec![crate::schedules::PastSession { key: "claude:work:s0".into(), n: 1, ..Default::default() }], asks: Vec::new(), ..auto("b-2") };
         let taken_over = snap_of(vec![asked_inside, ran_inside], &cfg);
         let mine = Outbox::for_device_trusted(&knows, true).next(&taken_over).unwrap().bots.unwrap();
-        assert!(mine[0].ask.is_some() && mine[1].status.is_some() && mine[1].past.len() == 1, "your phone reads them");
+        assert!(mine[0].ask.is_some() && !mine[0].asks.is_empty() && mine[1].status.is_some() && mine[1].past.len() == 1, "your phone reads them");
         let theirs = Outbox::for_device(&knows).next(&taken_over).unwrap().bots.unwrap();
-        assert!(theirs[0].ask.is_none() && theirs[1].status.is_none() && theirs[0].past.is_empty() && theirs[1].past.is_empty(), "{theirs:?}");
+        assert!(theirs[0].ask.is_none() && theirs[0].asks.is_empty() && theirs[1].status.is_none() && theirs[0].past.is_empty() && theirs[1].past.is_empty(), "{theirs:?}");
+
+        // Older peers without proto::BOT_ASKS get dismiss entries filtered and legacy text/choices filled.
+        let mut legacy_page = serde_json::json!({
+            "start": 0,
+            "entries": [
+                { "kind": "ask", "at": 1, "id": "ask-1", "title": "Sweep", "questions": [{ "question": "Rotate?", "options": [{ "label": "Now" }, { "label": "Later" }] }] },
+                { "kind": "dismiss", "at": 2, "replyTo": "ask-1", "text": "Handled" }
+            ]
+        });
+        bot_conversation_for_older(&mut legacy_page);
+        let entries = legacy_page["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["text"], "Sweep");
+        assert_eq!(entries[0]["choices"], serde_json::json!(["Now", "Later"]));
 
         // A device that draws no pictures gets no faces.
         let cards = Outbox::for_device_trusted(&without(EMBLEM_PICTURES), true).next(&snap).unwrap().bots.unwrap();

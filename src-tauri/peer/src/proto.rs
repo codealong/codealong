@@ -140,7 +140,11 @@ pub const TABLET: &str = "tablet";
 /// doesn't say it still receives archived sessions inline in `FeedMsg::lanes`. `BOTS` says it
 /// keeps the sender's bots (`FeedMsg::bots`, `bots::BotCard`): only a device that says it is sent
 /// them. The requests about a bot (`api::BOT_CONVERSATION`, `api::BOT_SEND`, `api::BOT_ANSWER`)
-/// came with it: a Mac from before refuses them as requests it doesn't know.
+/// came with it: a Mac from before refuses them as requests it doesn't know. `BOT_ASKS` says it
+/// reads multi-question / multi-open bot asks (`BotCard::asks`, `BotEntryKind::Dismiss`, and
+/// structured `BotEntry` / `BotAsk` / `BotAnswer` fields): a device that doesn't say it gets
+/// `BotEntryKind::Dismiss` entries omitted and fallback `text`/`choices` filled on `ask` entries
+/// when reading `api::BOT_CONVERSATION`.
 pub const HAVE: &str = "have";
 pub const WATCH: &str = "watch";
 pub const CURSOR: &str = "cursor";
@@ -165,7 +169,8 @@ pub const ARCHIVED: &str = "archived";
 /// Retire after v0.40: kept in `KNOWS` only so unreleased v0.40 dev peers skip local reduction.
 pub const ARCHIVED_HINTS: &str = "archived-hints";
 pub const BOTS: &str = "bots";
-pub const KNOWS: [&str; 19] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS];
+pub const BOT_ASKS: &str = "bot-asks";
+pub const KNOWS: [&str; 20] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS, BOT_ASKS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

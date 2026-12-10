@@ -785,7 +785,7 @@ impl Client {
     /// choices or words of your own. Refused when that question has been answered since, or the
     /// bot asked another.
     pub fn bot_answer(&self, device: &str, bot: &str, at: i64, text: &str) -> std::result::Result<api::BotSent, String> {
-        read(self.ask(device, api::BOT_ANSWER, of(params::BotAnswer { bot: bot.into(), at, text: text.into() }), ACT_WAIT)?)
+        read(self.ask(device, api::BOT_ANSWER, of(params::BotAnswer { bot: bot.into(), at, text: text.into(), ..Default::default() }), ACT_WAIT)?)
     }
 
     /// Pauses a bot on `device`, so the schedules that wake it are skipped, or with `paused` false

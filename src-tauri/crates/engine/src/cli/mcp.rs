@@ -71,8 +71,9 @@ fn answer(msg: &Value, call: &dyn Fn(&str, &Value) -> Result<String, String>) ->
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
-/// Its tools, as `tools/list` lists them: what the bot's prompt says of `codealong bot say` and
-/// `bot status` (bots/prompt.rs), for an agent that reads only this.
+/// Its tools, as `tools/list` lists them: what the bot's prompt says of `codealong bot say`,
+/// `bot ask`, `bot asks`, `bot ask --dismiss`, and `bot status` (bots/prompt.rs), for an agent
+/// that reads only this.
 fn tools() -> Value {
     json!([
         {
@@ -89,14 +90,61 @@ fn tools() -> Value {
         },
         {
             "name": "ask",
-            "description": "Ask your user something none of your helpers is already asking, with the choices you'd offer; they can write their own answer too. It doesn't stop you: go on with what doesn't wait on it. You're in their Needs you until they answer, and their answer comes to you as a message from them, with your question.",
+            "description": "Ask your user one or more questions none of your helpers is already asking, with choices to pick from; they can write their own answer too. It doesn't stop you, and several asks can stay open concurrently without clobbering one another. Give either `question` (+ optional `choices`) for a single question, or `title` + `questions` for a multi-question ask (optionally with `text` context and `about` links). Returns the ask's id; their answer arrives as a message from them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "question": { "type": "string", "description": "The question, in Markdown." },
-                    "choices": { "type": "array", "items": { "type": "string" }, "description": "The choices to offer, a few words each." },
+                    "title": { "type": "string", "description": "Short title for the ask (required when `questions` has more than one question; shown in queued ask rows)." },
+                    "text": { "type": "string", "description": "Optional brief context shown above the questions, in Markdown." },
+                    "question": { "type": "string", "description": "Shorthand for a single question, in Markdown (used when `questions` is omitted)." },
+                    "choices": { "type": "array", "items": { "type": "string" }, "description": "Choices for the single-question shorthand, a few words each." },
+                    "questions": {
+                        "type": "array",
+                        "description": "One or more structured questions asked together.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "header": { "type": "string", "description": "Short tab label (2-3 words), e.g. 'Worker cap'." },
+                                "question": { "type": "string", "description": "The question, in Markdown." },
+                                "multiSelect": { "type": "boolean", "description": "Allow selecting multiple options." },
+                                "options": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "label": { "type": "string", "description": "Option label, a few words." },
+                                            "description": { "type": "string", "description": "What picking this option does." },
+                                            "recommended": { "type": "boolean", "description": "Mark as your recommended choice (prefer this over putting '(Recommended)' in the label)." },
+                                        },
+                                        "required": ["label"],
+                                    },
+                                },
+                            },
+                            "required": ["question"],
+                        },
+                    },
+                    "about": { "type": "array", "items": { "type": "string" }, "description": "Sessions, todos, PRs or schedules this ask concerns, shown as link chips." },
                 },
-                "required": ["question"],
+            },
+        },
+        {
+            "name": "asks",
+            "description": "List your currently open asks awaiting your user's answer (oldest first), with each ask's id, title, timestamp, and questions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+        {
+            "name": "dismiss_ask",
+            "description": "Withdraw one of your open asks by its id (e.g. when an alert or PR resolved itself before your user answered).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ask_id": { "type": "string", "description": "The ask id returned by `ask` or `asks` (e.g. 'ask-9f3a1c2d')." },
+                    "reason": { "type": "string", "description": "Optional brief note on why it was withdrawn." },
+                },
+                "required": ["ask_id"],
             },
         },
         {
@@ -113,14 +161,71 @@ fn tools() -> Value {
 
 /// Runs tool `tool` for the bot's session `tools.n`: what it said, or why it didn't.
 fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
+    if tool == "asks" {
+        let _ = speaker(tools)?;
+        let open = bots::voice::open_asks(&bots::voice::read_in(&crate::config::support_dir(), &tools.bot));
+        return serde_json::to_string_pretty(&open).map_err(|e| e.to_string());
+    }
     let op = op_of(tool, args)?;
     let (key, board, cfg) = speaker(tools)?;
     match bots::apply_op(op, Some(&key), Some(&board), &cfg, now_ms()).map_err(crate::util::words)? {
-        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => Ok("Asked, in your conversation with your user: their answer comes to you as a message.".into()),
+        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => Ok(format!("Asked ({}) in your conversation with your user: their answer comes to you as a message.", e.id)),
+        OpResult::Said(e) if e.kind == bots::voice::Kind::Dismiss => Ok(format!("Dismissed {}.", e.reply_to.as_deref().unwrap_or("ask"))),
         OpResult::Said(_) => Ok("Said, in your conversation with your user.".into()),
         OpResult::Status(s) => Ok(format!("Your status: {}", s.line)),
         _ => Ok("Done.".into()),
     }
+}
+
+/// Parses an `ask` payload (used by both MCP `ask` and `codealong bot ask --file`).
+pub(super) fn parse_ask_args(args: &Value) -> Result<Op, String> {
+    let str_field = |k: &str| args.get(k).and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default();
+    let str_vec = |k: &str| args.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>()).unwrap_or_default();
+    let title = str_field("title");
+    let text = str_field("text");
+    let question = str_field("question");
+    let choices = str_vec("choices");
+    let about = str_vec("about");
+    let mut questions = Vec::new();
+    if let Some(arr) = args.get("questions").and_then(Value::as_array) {
+        for q in arr {
+            let qtext = q.get("question").and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default();
+            if qtext.is_empty() {
+                return Err("Every entry in `questions` needs a non-empty `question`.".into());
+            }
+            let header = q.get("header").and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let multi_select = q.get("multiSelect").or_else(|| q.get("multi_select")).and_then(Value::as_bool).unwrap_or(false);
+            let options = q
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|opts| {
+                    opts.iter()
+                        .filter_map(|o| {
+                            if let Some(s) = o.as_str() {
+                                let label = s.trim().to_string();
+                                return (!label.is_empty()).then(|| codealong_peer::api::Choice { label, description: None, recommended: false });
+                            }
+                            let label = o.get("label").and_then(Value::as_str)?.trim().to_string();
+                            if label.is_empty() {
+                                return None;
+                            }
+                            let description = o.get("description").and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                            let recommended = o.get("recommended").and_then(Value::as_bool).unwrap_or(false);
+                            Some(codealong_peer::api::Choice { label, description, recommended })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            questions.push(codealong_peer::api::Question { question: qtext, header, options, multi_select, form: None });
+        }
+    }
+    if questions.is_empty() && question.is_empty() {
+        return Err("Say what to ask with `question` or `questions`.".into());
+    }
+    if questions.len() > 1 && title.is_empty() {
+        return Err("Give a multi-question ask a short `title`.".into());
+    }
+    Ok(Op::Ask { title, text, question, choices, questions, about })
 }
 
 /// What tool `tool` does with `args`.
@@ -132,9 +237,11 @@ fn op_of(tool: &str, args: &Value) -> Result<Op, String> {
             Ok(Op::Say { text: text("text")?, about })
         }
         "status" => Ok(Op::Status { line: text("line")? }),
-        "ask" => {
-            let choices = args.get("choices").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-            Ok(Op::Ask { question: text("question")?, choices })
+        "ask" => parse_ask_args(args),
+        "dismiss_ask" => {
+            let ask_id = args.get("ask_id").or_else(|| args.get("askId")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).ok_or_else(|| "Give the `ask_id` to dismiss.".to_string())?;
+            let reason = args.get("reason").and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default();
+            Ok(Op::DismissAsk { id: String::new(), ask_id: Some(ask_id), at: 0, reason })
         }
         _ => Err(format!("There's no tool {tool}.")),
     }
@@ -219,7 +326,37 @@ mod tests {
         assert_eq!(op_of("status", &json!({ "line": "2 at work" })).unwrap(), Op::Status { line: "2 at work".into() });
         assert!(op_of("say", &json!({ "text": "  " })).is_err());
         assert!(op_of("status", &json!({})).is_err());
-        assert_eq!(op_of("ask", &json!({ "question": "Upgrade now?", "choices": ["Upgrade", "Wait"] })).unwrap(), Op::Ask { question: "Upgrade now?".into(), choices: vec!["Upgrade".into(), "Wait".into()] });
+        assert_eq!(
+            op_of("ask", &json!({ "question": "Upgrade now?", "choices": ["Upgrade", "Wait"] })).unwrap(),
+            Op::Ask { title: String::new(), text: String::new(), question: "Upgrade now?".into(), choices: vec!["Upgrade".into(), "Wait".into()], questions: vec![], about: vec![] }
+        );
+        let multi = op_of(
+            "ask",
+            &json!({
+                "title": "Log triage",
+                "about": ["claude:claude:h1"],
+                "questions": [
+                    { "header": "Cap", "question": "Apply cap?", "options": [{ "label": "Apply", "description": "Set to 8", "recommended": true }, "Leave"] },
+                    { "header": "Disk", "question": "Clean what?", "multiSelect": true, "options": [{ "label": "Nx cache" }] }
+                ]
+            }),
+        )
+        .unwrap();
+        match multi {
+            Op::Ask { title, questions, about, .. } => {
+                assert_eq!((title.as_str(), questions.len(), about), ("Log triage", 2, vec!["claude:claude:h1".to_string()]));
+                assert_eq!(questions[0].options[0].recommended, true);
+                assert_eq!(questions[0].options[1].label, "Leave");
+                assert!(questions[1].multi_select);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(op_of("ask", &json!({ "questions": [{ "question": "A?" }, { "question": "B?" }] })).is_err(), "multi-question requires title");
+        assert_eq!(
+            op_of("dismiss_ask", &json!({ "ask_id": "ask-1", "reason": "Resolved" })).unwrap(),
+            Op::DismissAsk { id: String::new(), ask_id: Some("ask-1".into()), at: 0, reason: "Resolved".into() }
+        );
+        assert!(op_of("dismiss_ask", &json!({})).is_err());
         assert!(op_of("ask", &json!({})).is_err());
         assert!(op_of("rm", &json!({})).is_err());
     }

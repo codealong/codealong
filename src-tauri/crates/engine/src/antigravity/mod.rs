@@ -3364,12 +3364,12 @@ mod tests {
         let answers = &with_answers(Path::new("/nowhere"), Page { items, before: None, after: 0 }).items[1].answers;
         assert_eq!((answers["Which color?"][0].len(), &answers["Which days?"], &answers["Which size?"]), (long.trim_end().len(), &vec!["Mon".to_string()], &vec!["Small".to_string()]));
         // A label with a comma of its own is found whole, among others or alone.
-        let q = Question { question: "Which?".into(), header: None, options: ["Mon, Tue", "Wed"].map(|l| codealong_peer::api::Choice { label: l.into(), description: None }).to_vec(), multi_select: true, form: None };
+        let q = Question { question: "Which?".into(), header: None, options: ["Mon, Tue", "Wed"].map(|l| codealong_peer::api::Choice { label: l.into(), description: None, recommended: false }).to_vec(), multi_select: true, form: None };
         assert_eq!(picks_of("Mon, Tue, Wed", &q), ["Mon, Tue", "Wed"]);
         assert_eq!(picks_of("Mon, Tue", &q), ["Mon, Tue"]);
         assert_eq!(picks_of("Fri", &q), ["Fri"]);
         // Words of yours after the picks stay yours, a choice's name in them or not.
-        let days = Question { options: ["Mon", "Tue"].map(|l| codealong_peer::api::Choice { label: l.into(), description: None }).to_vec(), ..q };
+        let days = Question { options: ["Mon", "Tue"].map(|l| codealong_peer::api::Choice { label: l.into(), description: None, recommended: false }).to_vec(), ..q };
         assert_eq!(picks_of("Tue, Mon, if needed", &days), ["Tue", "Mon, if needed"]);
     }
 
@@ -3413,7 +3413,7 @@ mod tests {
         assert_eq!(question_keys(&questions, None).unwrap(), [K(Key::Left), K(Key::Left), K(Key::Escape), K(Key::Escape), K(Key::Escape), K(Key::Escape)]);
         // Only nine choices have a key, Write-in among them.
         let mut long = questions[..1].to_vec();
-        long[0].options = (1..=9).map(|n| codealong_peer::api::Choice { label: format!("Choice {n}"), description: None }).collect();
+        long[0].options = (1..=9).map(|n| codealong_peer::api::Choice { label: format!("Choice {n}"), description: None, recommended: false }).collect();
         assert_eq!(question_keys(&long, Some(&serde_json::json!({"Which color?": "Choice 9"}))).unwrap(), [K(Key::Digit(9))]);
         assert!(question_keys(&long, Some(&serde_json::json!({"Which color?": "Purple"}))).unwrap_err().to_string().contains("more choices than Codealong picks among"));
     }

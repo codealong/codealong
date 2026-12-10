@@ -6647,18 +6647,25 @@ helper of a bot's waiting on you isn't news to the bot: you see the helper under
 `codealong bot status "<line>"` keeps its one-line status beside its conversation;
 `codealong --snapshot --bot-conversation <bot>` prints both.
 
-A bot asks you something with `codealong bot ask "<question>" --choice <a> --choice <b>` (or its
-`ask` tool), for what none of its helpers is already asking. It goes on with its other work
-meanwhile, and its session is in Needs you, saying it asks you, until you answer: its question
-shows where it was asked in its conversation, and over its session's box in the notch, the waiting
-window and the peek, with a button for each choice and a box for an answer of your own. Your answer
-goes to it as a message from you, the question quoted ahead of it, and its reply to that is its
-reply to you; anything else you write to it closes the question too.
+A bot asks you one or more questions with `codealong bot ask "<question>" --choice <a> --choice <b>`
+(or `--file` for a structured multi-question ask with option descriptions, `recommended` choices,
+multi-select and `--about` links, or its MCP `ask` tool), for what none of its helpers is already
+asking. It goes on with its other work meanwhile, and several asks can stay open concurrently
+without replacing one another; `codealong bot asks` (MCP `asks`) lists open asks and
+`codealong bot ask --dismiss <id>` (MCP `dismiss_ask`) withdraws one. Its session is in Needs you
+until every open ask is answered or dismissed: open asks dock in a tray above the composer in the
+main window, the notch, the waiting window and the peek (the oldest expanded with `QuestionSteps`,
+any others waiting as one-line rows underneath, keeping your draft picks as you switch or minimize),
+while the conversation shows compact pointers to them and answered asks with your picks. Sending a
+regular chat message to the bot (such as a clarifying question) never closes open asks; your answer
+to an ask goes to it as a message from you with the ask and picks quoted, and dismissing closes it
+with a quiet note to the bot.
 
 A bot's session is handed Codealong's own MCP server as it starts or resumes, where its harness
 takes one for a single session: Claude Code (out of sight or in a terminal, by `--mcp-config` on its
 command line) and the sessions Codealong runs itself (an ACP agent's `session/new` and `session/load`).
-Its tools, `say`, `ask` and `status`, do what `codealong bot say`, `bot ask` and `bot status` do,
+Its tools, `say`, `ask`, `asks`, `dismiss_ask` and `status`, do what `codealong bot say`, `bot ask`,
+`bot asks`, `bot ask --dismiss` and `bot status` do,
 and Claude Code lets them through without asking. It's `codealong bot mcp <bot> --n <n>`, and speaks for the bot only by
 its session numbered `n` while that's the bot's: a session taken over from can't. It's never put in
 an account's settings, where every session would have it, so Codex app threads and the other

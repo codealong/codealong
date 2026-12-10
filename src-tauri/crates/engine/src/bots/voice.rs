@@ -21,7 +21,7 @@
 //! The log is only ever added to, a line at a time (a line that doesn't read, half written, is
 //! passed over and never rewritten), from the server and the `codealong` command alike.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -44,7 +44,7 @@ const NOTE_CHARS: usize = 240;
 // What a bot's conversation and status line are, as its windows and your other devices read them,
 // are codealong-peer's (peer/src/bots.rs): kept here in those shapes, under the names this
 // module has always given them.
-pub use codealong_peer::bots::{BotAsk as OpenAsk, BotConversation as Conversation, BotEntry as Entry, BotEntryKind as Kind, BotStatusLine as StatusLine};
+pub use codealong_peer::bots::{legacy_ask_key as legacy_key, BotAsk as OpenAsk, BotConversation as Conversation, BotEntry as Entry, BotEntryKind as Kind, BotStatusLine as StatusLine};
 
 /// A bot's conversation, where `support` is Codealong's data folder.
 /// A bot's conversation and its status line, in its folder.
@@ -96,14 +96,36 @@ pub fn read_in(support: &Path, id: &str) -> Vec<Entry> {
     text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
-/// The question in `entries` still open: the last ask, when nothing you wrote came after it.
-pub fn open_ask(entries: &[Entry]) -> Option<OpenAsk> {
-    let last = entries.iter().rposition(|e| e.kind == Kind::Ask)?;
-    if entries[last..].iter().any(|e| e.kind == Kind::You) {
-        return None;
+/// All asks in `entries` still open, oldest first.
+///
+/// ID-keyed asks stay open across later asks and regular chat messages (`Kind::You` with no
+/// `reply_to`) until a `Kind::You` or `Kind::Dismiss` targets their `id`. Legacy asks (no `id`)
+/// keep their original rule: closed by any later regular `Kind::You`, later legacy `Kind::Ask`,
+/// or a targeted `Kind::You`/`Kind::Dismiss` naming `at:<ms>`.
+pub fn open_asks(entries: &[Entry]) -> Vec<OpenAsk> {
+    let closed: HashSet<&str> = entries
+        .iter()
+        .filter(|e| matches!(e.kind, Kind::You | Kind::Dismiss))
+        .filter_map(|e| e.reply_to.as_deref())
+        .collect();
+    let mut out = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        if e.kind != Kind::Ask {
+            continue;
+        }
+        let open = if !e.id.is_empty() {
+            !closed.contains(e.id.as_str())
+        } else {
+            let key = legacy_key(e.at);
+            !closed.contains(key.as_str()) && !entries[i + 1..].iter().any(|later| (later.kind == Kind::You && later.reply_to.is_none()) || (later.kind == Kind::Ask && later.id.is_empty()))
+        };
+        if open {
+            if let Some(ask) = OpenAsk::from_entry(e) {
+                out.push(ask);
+            }
+        }
     }
-    let e = &entries[last];
-    Some(OpenAsk { at: e.at, question: e.text.clone(), choices: e.choices.clone(), session: e.session.clone() })
+    out
 }
 
 /// The `limit` entries of bot `id`'s conversation before its `before`th, or its last ones. An
@@ -126,6 +148,20 @@ pub fn page_of(mut all: Vec<Entry>, before: Option<u32>, limit: u32) -> Conversa
 /// bot with none there yet.
 pub fn heard_in(support: &Path, id: &str, session: &str, n: u32, text: &str, at: i64) -> Result<()> {
     append_in(support, id, &[Entry { kind: Kind::You, at, text: text.trim().to_string(), session: session.to_string(), n, ..Entry::default() }])
+}
+
+/// Notes your answer to a bot's open ask (`reply_to`), with both formatted text (matched by
+/// `closing` against the prompt sent to the bot) and structured `answers` per question.
+pub fn answered_in(support: &Path, id: &str, reply_to: String, text: &str, answers: BTreeMap<String, Vec<String>>, at: i64) -> Result<()> {
+    append_in(support, id, &[Entry { kind: Kind::You, at, text: text.trim().to_string(), reply_to: Some(reply_to), answers, ..Entry::default() }])
+}
+
+/// Notes that an open ask (`reply_to`) was dismissed by you (empty `session`) or withdrawn by the
+/// bot (`session`, `n`), with an optional reason in `text`.
+pub fn dismissed_in(support: &Path, id: &str, session: &str, n: u32, reply_to: String, reason: &str, at: i64) -> Result<Entry> {
+    let entry = Entry { kind: Kind::Dismiss, at, text: reason.trim().to_string(), session: session.to_string(), n, reply_to: Some(reply_to), ..Entry::default() };
+    append_in(support, id, std::slice::from_ref(&entry))?;
+    Ok(entry)
 }
 
 /// The bot whose session `key` is now, on `board`: what you write to it goes in its conversation

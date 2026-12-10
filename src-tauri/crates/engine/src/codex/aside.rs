@@ -53,7 +53,7 @@ pub fn of(payload: &Value, at: i64) -> Option<Aside> {
         .iter()
         .filter_map(|q| {
             let title = q.get("title")?.as_str()?.trim();
-            let options = q.get("options").and_then(Value::as_array).map(|o| o.iter().filter_map(Value::as_str).filter(|l| !l.trim().is_empty()).map(|l| Choice { label: l.to_string(), description: None }).collect()).unwrap_or_default();
+            let options = q.get("options").and_then(Value::as_array).map(|o| o.iter().filter_map(Value::as_str).filter(|l| !l.trim().is_empty()).map(|l| Choice { label: l.to_string(), description: None, recommended: false }).collect()).unwrap_or_default();
             (!title.is_empty()).then(|| Question { question: title.to_string(), header: None, options, multi_select: false, form: None })
         })
         .collect();

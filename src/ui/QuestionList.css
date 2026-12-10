@@ -212,6 +212,12 @@
   row-gap: 2px;
   font: var(--type-meta-strong);
 }
+/* A choice the asking bot recommends (`option.recommended`): a quiet word beside its label,
+   distinct from the sparkle used for another session's suggestion. */
+.ca-question-rec {
+  color: var(--ink-3);
+  font: var(--type-caption-strong);
+}
 /* The sparkle on a choice another session picked, in suggestions' own color. */
 .ca-question-suggested {
   display: inline-flex;

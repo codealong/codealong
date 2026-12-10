@@ -43,15 +43,20 @@ pub(super) enum BotCmd {
     Notes { bot: String },
     /// From a bot's session: say something to your user in the bot's conversation, which is what they read of it rather than the session. A turn your user started is answered by your last words in it; any other turn (a schedule's run, a helper's report, another session's message) says nothing to them unless you say it here. Say what finished, failed or changed the plan, or ask what no helper of yours is already asking them; never relay a helper's question, which they see, or say that you're still working. Shows to them as news.
     Say(BotSayArgs),
-    /// From a bot's session: ask your user something none of your helpers is already asking, with the choices you'd offer (`--choice`, more than once); they can write their own answer too. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to you as a message from them, with your question.
+    /// From a bot's session: ask your user one or more questions none of your helpers is already asking, with choices to pick from (`--choice`, or `--file` for structured multi-question JSON); they can write their own answer too. Several asks can stay open concurrently, and `--dismiss <id>` withdraws one. It doesn't stop you: go on with what doesn't wait on it. The bot is in Needs you until they answer, and their answer comes to you as a message from them.
     Ask(BotAskArgs),
+    /// Open asks awaiting your user's answer for a bot (defaults to your bot session when run inside one).
+    Asks {
+        /// The bot (`bot:<slug>`, slug, name or id). Optional when run from inside a bot's session.
+        bot: Option<String>,
+    },
     /// From a bot's session: set the bot's one-line status, what it's at in a few words (`2 at work · 1 asks you · next sweep 9:00`), shown with the bot. Set it again as it changes.
     Status {
         /// The line; `-` reads it from stdin.
         #[arg(allow_hyphen_values = true)]
         line: String,
     },
-    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say` and `status` are `bot say` and `bot status`, spoken for the bot by its session numbered `--n` while that's the bot's session now.
+    /// Codealong's own MCP server for a bot's session, over stdio, which Codealong hands the session as it starts or resumes (Claude Code, and sessions Codealong runs itself): its tools `say`, `ask`, `asks`, `dismiss_ask` and `status` speak for the bot by its session numbered `--n` while that's the bot's session now.
     Mcp {
         /// The bot, by its id.
         bot: String,
@@ -76,12 +81,30 @@ pub(super) struct BotSayArgs {
 
 #[derive(Args, Debug)]
 pub(super) struct BotAskArgs {
-    /// The question, in Markdown; `-` reads it from stdin.
+    /// The question, in Markdown; `-` reads it from stdin (omit when using `--file` or `--dismiss`).
     #[arg(allow_hyphen_values = true)]
-    pub(super) question: String,
+    pub(super) question: Option<String>,
+    /// Short title for the ask (shown in queued ask rows and the minimized tray).
+    #[arg(long)]
+    pub(super) title: Option<String>,
     /// A choice to offer, in a few words. Give it more than once for more.
     #[arg(long = "choice")]
     pub(super) choices: Vec<String>,
+    /// A session, todo, PR or schedule this ask concerns, shown as link chips. Give it more than once for more.
+    #[arg(long)]
+    pub(super) about: Vec<String>,
+    /// Structured ask JSON from a file (or `-` for stdin), matching the MCP `ask` schema (`title`, `text`, `questions`, `about`).
+    #[arg(long, conflicts_with_all = ["question", "dismiss"])]
+    pub(super) file: Option<String>,
+    /// Withdraw an open ask by its id (`ask-…`).
+    #[arg(long, value_name = "ASK_ID", conflicts_with_all = ["question", "file"])]
+    pub(super) dismiss: Option<String>,
+    /// Optional reason recorded when dismissing an ask (`--dismiss`).
+    #[arg(long, requires = "dismiss")]
+    pub(super) reason: Option<String>,
+    /// Bot to dismiss an ask on when running `--dismiss` from your own terminal (`bot:<slug>`, slug, name or id).
+    #[arg(long, requires = "dismiss")]
+    pub(super) bot: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -291,13 +314,15 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
         BotCmd::Attach(a) => return attach(c, a, json),
         BotCmd::Say(a) => Op::Say { text: message_of(a.message, a.message_file)?, about: a.about },
         BotCmd::Status { line } => Op::Status { line: message_of(Some(line), None)? },
-        BotCmd::Ask(a) => Op::Ask { question: message_of(Some(a.question), None)?, choices: a.choices },
+        BotCmd::Asks { bot } => return list_asks(c, bot.as_deref(), json),
+        BotCmd::Ask(a) => ask_op(a)?,
         // Run before the client is made, its stdout being the harness's connection (cli.rs `main`).
         BotCmd::Mcp { bot, n } => std::process::exit(super::mcp::bot_mcp(&bot, n)),
     };
     let by = match &op {
         Op::Save { bot } if bot.id.is_empty() => find_me(c)?.0,
         Op::Send { .. } | Op::Say { .. } | Op::Status { .. } | Op::Ask { .. } => find_me(c)?.0,
+        Op::DismissAsk { id, .. } if id.trim().is_empty() => find_me(c)?.0,
         _ => None,
     };
     // Whether a bot being removed has a session, for the line that says what becomes of it.
@@ -314,22 +339,28 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     if json {
         return print_json(&done);
     }
+    print_op_result(done, c.app.is_some(), had_session);
+    Ok(())
+}
+
+/// Prints a human-readable summary of a `bots::Op` result in terminal mode.
+fn print_op_result(done: OpResult, has_server: bool, had_session: bool) {
     match done {
         OpResult::Bot(b) => {
             println!("{}", saved_line(&b));
-            if c.app.is_none() {
+            if !has_server {
                 println!("Codealong's server isn't running: bots run in it.");
             }
         }
         OpResult::Removed { .. } if had_session => println!("Removed. Its session is marked done once its turn is over, and its notes are still in its folder."),
         OpResult::Removed { .. } => println!("Removed. Its notes are still in its folder."),
-        OpResult::Sent(f) if c.app.is_none() => println!("{}. Codealong's server isn't running: it goes once the server starts.", if f.fresh { "Asked" } else { "Sent" }),
+        OpResult::Sent(f) if !has_server => println!("{}. Codealong's server isn't running: it goes once the server starts.", if f.fresh { "Asked" } else { "Sent" }),
         OpResult::Sent(f) => println!("{}: it goes within a few seconds. `codealong bot show` has how it went.", if f.fresh { "Asked" } else { "Sent" }),
-        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => println!("Asked, in its conversation: your user answers there, and their answer comes to you."),
+        OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => println!("Asked ({}), in its conversation: your user answers there, and their answer comes to you.", e.id),
+        OpResult::Said(e) if e.kind == bots::voice::Kind::Dismiss => println!("Dismissed {}.", e.reply_to.as_deref().unwrap_or("ask")),
         OpResult::Said(_) => println!("Said, in its conversation."),
         OpResult::Status(st) => println!("Its status: {}", st.line),
     }
-    Ok(())
 }
 
 /// What `--watch` says a bot keeps watch over, once it's saved: a project, `all` for All projects
@@ -510,6 +541,13 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     }
     println!("Notes: {}{}", tilde(std::path::Path::new(&item.notes)), item.notes_at.map(|at| format!(" (written {} ago)", ago(now - at))).unwrap_or_else(|| " (none yet)".into()));
     println!("Prompt: {}", b.prompt.trim());
+    if !item.asks.is_empty() {
+        println!("Open asks ({}):", item.asks.len());
+        for a in &item.asks {
+            let id = if a.id.is_empty() { format!("at:{}", a.at) } else { a.id.clone() };
+            println!("  {id} · {} ({} question{}) · {} ago", a.headline(), a.questions.len(), if a.questions.len() == 1 { "" } else { "s" }, ago(now - a.at));
+        }
+    }
     if !item.past.is_empty() {
         println!("Earlier sessions:");
         for p in &item.past {
@@ -524,6 +562,52 @@ fn show(item: &bots::Item, now: i64) -> Result<()> {
     }
     for r in &item.runs {
         println!("  {} · {} · {:?}{}", schedules::clock_text(r.at, &Local), r.why, r.outcome, if r.said.is_empty() { String::new() } else { format!(" · {}", one_line(&r.said, 120)) });
+    }
+    Ok(())
+}
+
+/// Parses `codealong bot ask` into an `Op::Ask` or `Op::DismissAsk`.
+fn ask_op(a: BotAskArgs) -> Result<Op> {
+    if let Some(ask_id) = a.dismiss {
+        return Ok(Op::DismissAsk { id: a.bot.unwrap_or_default(), ask_id: Some(ask_id), at: 0, reason: a.reason.unwrap_or_default() });
+    }
+    if let Some(path) = a.file {
+        let raw = message_of(None, Some(path))?;
+        let val: serde_json::Value = serde_json::from_str(&raw).map_err(|e| anyhow!("Couldn't parse ask JSON: {e}"))?;
+        return super::mcp::parse_ask_args(&val).map_err(|e| anyhow!("{e}"));
+    }
+    let question = message_of(a.question, None)?;
+    Ok(Op::Ask { title: a.title.unwrap_or_default(), text: String::new(), question, choices: a.choices, questions: vec![], about: a.about })
+}
+
+/// Lists open asks awaiting your user's answer for `bot` (or for the current bot session when omitted).
+fn list_asks(c: &mut Client, bot: Option<&str>, json: bool) -> Result<()> {
+    let id = match bot {
+        Some(name) => bots::load()?.find(name).ok_or_else(|| no_bot(name))?.id.clone(),
+        None => {
+            let Some(me) = find_me(c)?.0 else {
+                bail!("Name a bot (`codealong bot asks <bot>`), or run this from inside a bot's session.");
+            };
+            let board = c.board()?;
+            let Some((_, s)) = board.session(&me) else { bail!("Codealong doesn't know the session {me}.") };
+            match s.bot.as_ref() {
+                Some(b) => b.id.clone(),
+                None => bail!("This session isn't one of Codealong's bots: pass a bot name (`codealong bot asks <bot>`)."),
+            }
+        }
+    };
+    let open = bots::voice::open_asks(&bots::voice::read_in(&crate::config::support_dir(), &id));
+    if json {
+        return print_json(&open);
+    }
+    if open.is_empty() {
+        println!("No open asks.");
+        return Ok(());
+    }
+    let now = now_ms();
+    for a in &open {
+        let aid = if a.id.is_empty() { format!("at:{}", a.at) } else { a.id.clone() };
+        println!("{aid}  {}  ({} question{}, {} ago)", a.headline(), a.questions.len(), if a.questions.len() == 1 { "" } else { "s" }, ago(now - a.at));
     }
     Ok(())
 }

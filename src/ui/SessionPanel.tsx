@@ -656,7 +656,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
                   <MovedNote to={copy} onShow={header.onShowSession} />
                 ) : (
                   <>
-                    <BotAskOver bot={botAsk} session={s} />
+                    <BotAskOver bot={botAsk} fallbackBot={header.bot} session={s} now={now} compact={variant === 'card'} keys={keys} />
                     <SnoozeSuggestion session={s} snooze={header.actions?.snooze} now={now} />
                   </>
                 )

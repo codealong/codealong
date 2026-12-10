@@ -724,13 +724,63 @@ function withBots(out, opts) {
     },
   ]);
   window.__BOT_SAID__ = botSaid(key, now);
-  // With `asking`, a question it asks you, open (bots/voice.rs `open_ask`), which the engine lays
-  // over its session (board/overlays.rs `apply_bot_ask`).
+  // With `asking`, two open asks (a single-question ask and a multi-question ask, bots/voice.rs
+  // `open_asks`), which the engine lays over its session (board/overlays.rs `apply_bot_asks`).
   if (opts.asking) {
-    var asked = { kind: 'ask', at: now - 20e3, session: key, n: 14, text: 'The image library advisory (GHSA-4x9q) is fixed upstream only in v5, a major version. Upgrade now, or pin v4 and wait for a backport?', choices: ['Upgrade to v5 now', 'Pin v4 and wait'] };
-    window.__BOT_SAID__.push(asked);
-    out.bots.filter(function (b) { return b.id === 'b-sec'; })[0].ask = { at: asked.at, question: asked.text, choices: asked.choices };
-    Object.assign(home.session, { status: 'needs', asks: true, statusSince: asked.at, excerpt: 'Asks you · ' + asked.text });
+    var ask1 = {
+      kind: 'ask',
+      id: 'ask-pin-v4',
+      at: now - 14 * min,
+      session: key,
+      n: 14,
+      title: 'Image library advisory',
+      questions: [
+        {
+          question: 'The image library advisory (GHSA-4x9q) is fixed upstream only in v5, a major version. Upgrade now, or pin v4 and wait for a backport?',
+          header: 'Advisory',
+          options: [
+            { label: 'Upgrade to v5 now', description: 'Apply the major upgrade and run the suite.', recommended: true },
+            { label: 'Pin v4 and wait', description: 'Keep v4 pinned until a backport lands.' },
+          ],
+          multiSelect: false,
+        },
+      ],
+    };
+    var ask2 = {
+      kind: 'ask',
+      id: 'ask-triage',
+      at: now - 2 * min,
+      session: key,
+      n: 14,
+      title: 'Sweep decisions',
+      about: ['claude:claude:search-filters', 'https://github.com/northwind/api/pull/61'],
+      questions: [
+        {
+          question: 'Rotate the staging signing key today or wait for Monday?',
+          header: 'Signing key',
+          options: [
+            { label: 'Rotate today', description: 'Starts a helper in a fresh worktree.', recommended: true },
+            { label: 'Wait for Monday', description: 'Keep on the weekday sweep.' },
+          ],
+          multiSelect: false,
+        },
+        {
+          question: 'Which stale advisories should I close as not affected?',
+          header: 'Stale items',
+          options: [
+            { label: 'GHSA-8m2c (unused)', description: 'Not present in any lockfile.' },
+            { label: 'GHSA-3p1k (test-only)', description: 'Dev dependency only.' },
+          ],
+          multiSelect: true,
+        },
+      ],
+    };
+    window.__BOT_SAID__.push(ask1, ask2);
+    out.bots.filter(function (b) { return b.id === 'b-sec'; })[0].asks = [
+      { id: ask1.id, at: ask1.at, title: ask1.title, questions: ask1.questions },
+      { id: ask2.id, at: ask2.at, title: ask2.title, questions: ask2.questions, about: ask2.about },
+    ];
+    Object.assign(home.session, { status: 'needs', asks: true, statusSince: ask2.at, excerpt: 'Asks you (2 asks) · ' + ask1.title });
   }
   // Its session says its status as what it's doing, as the engine marks it (bots.rs `mark_status`).
   home.session.detail = '2 at work · 1 asks you · a PR to review · next sweep 9:00';

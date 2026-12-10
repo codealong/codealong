@@ -4,8 +4,11 @@
 //! (its bots/voice.rs, `conversation.jsonl` in the bot's folder) in these same shapes, which its
 //! windows read too, so a device reads what a window does.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
+use crate::api;
 use crate::model::Emblem;
 
 fn is_zero(n: &u32) -> bool {
@@ -38,9 +41,12 @@ pub enum BotEntryKind {
     Turn,
     /// Another of its sessions took over.
     TookOver,
-    /// A question it asked you by itself (`codealong bot ask`), with the choices it offers: open,
-    /// keeping it in Needs you, until you write to it again (the engine's voice.rs `open_ask`).
+    /// A question (or several) it asked you by itself (`codealong bot ask`): open, keeping it in
+    /// Needs you, until you answer or dismiss it (the engine's voice.rs `open_asks`).
     Ask,
+    /// Closes an open ask without sending a user chat turn (dismissed by you or withdrawn by the
+    /// bot). Sent only to peers advertising `proto::BOT_ASKS`.
+    Dismiss,
 }
 
 /// One entry of a bot's conversation.
@@ -92,10 +98,30 @@ pub struct BotEntry {
     #[serde(skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub posts: u32,
-    /// The choices an ask offers, besides what you'd write yourself.
+    /// The choices an ask offers, besides what you'd write yourself (legacy single-question asks).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub choices: Vec<String>,
+    /// Stable ID for an `Ask` entry (`ask-<hex>`). Empty on legacy pre-multi-ask entries.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub id: String,
+    /// Short title for an `Ask` entry (shown in queued ask rows and the minimized tray).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub title: String,
+    /// Structured questions on an `Ask` entry; empty on legacy asks, which synthesize one from
+    /// `text` and `choices`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub questions: Vec<api::Question>,
+    /// The `Ask::id` (or `at:<ms>` for a legacy ask) that this `You` answer or `Dismiss` closes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    /// Structured picks on a `You` entry answering an ask (question text -> labels or own words).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub answers: BTreeMap<String, Vec<String>>,
 }
 
 impl BotEntry {
@@ -106,7 +132,7 @@ impl BotEntry {
             BotEntryKind::Reply => !self.text.trim().is_empty() || self.failed || self.posts > 0,
             BotEntryKind::Turn => self.failed || self.posts > 0,
             BotEntryKind::Post | BotEntryKind::Ask => true,
-            BotEntryKind::You | BotEntryKind::TookOver => false,
+            BotEntryKind::You | BotEntryKind::TookOver | BotEntryKind::Dismiss => false,
         }
     }
 }
@@ -122,21 +148,105 @@ pub struct BotStatusLine {
     pub session: String,
 }
 
-/// A bot's question to you still open: its last ask, with nothing you wrote after it.
+/// A bot's ask to you still open: one or more structured questions, optional title/context and
+/// `about` links, closed only when you answer or dismiss it (the engine's voice.rs `open_asks`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default, rename_all = "camelCase")]
 pub struct BotAsk {
-    /// When it asked, which an answer names it by (the engine's `bots::Op::Answer`, another
-    /// device's `params::BotAnswer::at`).
+    /// Stable ID (`ask-<hex>`) for new asks; empty for legacy asks addressed by `at`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub id: String,
+    /// When it asked (ms), which legacy answers name it by (`params::BotAnswer::at`).
     pub at: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub title: String,
+    /// Optional brief context above the questions (empty when the single question carries all text).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub text: String,
+    /// Normalized questions (always at least one on newly built asks: legacy asks synthesize one
+    /// from `text` + `choices`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<api::Question>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub about: Vec<String>,
+    /// Legacy single-question text, populated alongside `questions` so older peers reading
+    /// `BotCard::ask` keep working.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub question: String,
+    /// Legacy single-question choice labels, populated alongside `questions` for older peers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub choices: Vec<String>,
     /// The session that asked, by its key on the bot's Mac: what a boundary group keeps from a
     /// reader outside it goes by it, after another session has taken over too.
     #[serde(skip_serializing_if = "String::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub session: String,
+}
+
+/// Synthetic `reply_to` key for a legacy ask that has no `id`.
+pub fn legacy_ask_key(at: i64) -> String {
+    format!("at:{at}")
+}
+
+impl BotAsk {
+    /// Normalized `BotAsk` view of a `BotEntryKind::Ask` conversation entry.
+    pub fn from_entry(e: &BotEntry) -> Option<Self> {
+        if e.kind != BotEntryKind::Ask {
+            return None;
+        }
+        let (questions, text) = if !e.questions.is_empty() {
+            (e.questions.clone(), e.text.clone())
+        } else {
+            let options = e.choices.iter().map(|label| api::Choice { label: label.clone(), description: None, recommended: false }).collect();
+            (vec![api::Question { question: e.text.clone(), header: None, options, multi_select: false, form: None }], String::new())
+        };
+        let question = questions
+            .first()
+            .map(|q| q.question.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| if !e.title.trim().is_empty() { e.title.clone() } else { e.text.clone() });
+        let choices = questions
+            .first()
+            .map(|q| q.options.iter().map(|o| o.label.clone()).collect())
+            .unwrap_or_default();
+        Some(Self {
+            id: e.id.clone(),
+            at: e.at,
+            title: e.title.clone(),
+            text,
+            questions,
+            about: e.about.clone(),
+            question,
+            choices,
+            session: e.session.clone(),
+        })
+    }
+
+    /// Key used in `reply_to` to target this ask: its stable id, or `at:<ms>` for legacy asks.
+    pub fn target_key(&self) -> String {
+        if !self.id.is_empty() { self.id.clone() } else { legacy_ask_key(self.at) }
+    }
+
+    /// Short display label: its title when given, else its first question, else its context text.
+    pub fn headline(&self) -> &str {
+        if !self.title.trim().is_empty() {
+            return self.title.trim();
+        }
+        if let Some(q) = self.questions.first().map(|q| q.question.trim()).filter(|s| !s.is_empty()) {
+            return q;
+        }
+        if !self.question.trim().is_empty() {
+            return self.question.trim();
+        }
+        self.text.trim()
+    }
 }
 
 /// A page of a bot's conversation, as a window shows it.
@@ -174,10 +284,13 @@ pub struct BotCard {
     /// Its one-line status, as its session last set it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<BotStatusLine>,
-    /// Its question to you still open, which `api::BOT_ANSWER` answers with one of its choices or
-    /// words of your own.
+    /// Its oldest open ask, kept populated alongside `asks` so older devices reading only
+    /// `BotCard::ask` keep working.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<BotAsk>,
+    /// All asks still open, oldest first, for devices reading `proto::BOT_ASKS`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<BotAsk>,
     /// Nothing wakes it: the schedules that would are skipped. What you write still reaches it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
@@ -278,14 +391,18 @@ pub struct BotSend {
     pub text: String,
 }
 
-/// `api::BOT_ANSWER`'s params (`api::params::BotAnswer`): the bot, by its id; its question, by
-/// when it asked (`BotAsk::at`); and your answer, one of its choices or words of your own.
+/// `api::BOT_ANSWER`'s params (`api::params::BotAnswer`): the bot, by its id; its ask, by `ask_id`
+/// (or `at` for legacy asks / older callers); and your structured `answers` or single-question `text`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct BotAnswer {
     pub bot: String,
     pub at: i64,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask_id: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub answers: BTreeMap<String, Vec<String>>,
 }
 
 /// `api::BOT_PAUSE`'s params (`api::params::BotPause`): the bot, by its id, and whether its
@@ -338,7 +455,7 @@ mod tests {
             emoji: Some("🛡️".into()),
             face: Some(Emblem { emoji: Some("🛡️".into()), picture: Some("3f2a.png".into()), name: "Security".into() }),
             status: Some(BotStatusLine { line: "2 PRs wait on you".into(), at: 5, session: "claude:atlas:s1".into() }),
-            ask: Some(BotAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into(), "Tomorrow".into()], session: "claude:atlas:s1".into() }),
+            ask: Some(BotAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into(), "Tomorrow".into()], session: "claude:atlas:s1".into(), ..BotAsk::default() }),
             paused: true,
             starting: true,
             waiting: 2,
