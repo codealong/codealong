@@ -56,9 +56,12 @@ pub(super) fn bot_conversation(engine: &Handle, c: &Call) -> Result<Value, Strin
 /// answer one inside a group word for word.
 pub(crate) fn conversation_in(support: &std::path::Path, cfg: &Config, board: &Board, reader: Option<&crate::boundary::Reader>, p: &params::BotPage) -> Result<BotConversation, String> {
     let item = bot_of(board, &p.bot)?;
+    // Read once: what's added to it meanwhile, from a session inside a group, isn't in the page
+    // without having been looked at.
+    let all = voice::read_in(support, &item.bot.id);
     if let Some(r) = reader {
         let inside = |e: &BotEntry| crate::boundary::account_of_key(&e.session).is_some_and(|a| !crate::boundary::may_read(cfg, Some(r), a));
-        if bots::kept_out(cfg, r, item) || voice::read_in(support, &item.bot.id).iter().any(inside) {
+        if bots::kept_out(cfg, r, item) || all.iter().any(inside) {
             return Err(format!("{} runs in a boundary group, or did, so what it says is read on its own machine or your phone.", item.bot.name));
         }
     }
@@ -66,7 +69,7 @@ pub(crate) fn conversation_in(support: &std::path::Path, cfg: &Config, board: &B
         0 => codealong_peer::bots::PAGE,
         n => n.min(MOST),
     };
-    Ok(voice::page_in(support, &item.bot.id, p.before, limit))
+    Ok(voice::page_of(all, p.before, limit))
 }
 
 pub(super) fn bot_send(engine: &Handle, c: &Call) -> Result<Value, String> {
