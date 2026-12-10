@@ -65,6 +65,17 @@ describe('shownText', () => {
     expect(pageHits(findPattern('red')!, [answers])).toBe(1);
     expect(pageHits(findPattern('red large')!, [answers])).toBe(0);
   });
+
+  it('counts output-only and status matches for results paired with user commands', () => {
+    const ran = [
+      item('you', '[Codealong · user ran in terminal · exit 1]', { id: 'ran:1:0:0', input: 'npm test', shell: true }),
+      item('result', 'Exited with status 1 · codealong terminal read run-1 --lines 2000', { id: 'ran:1:0:0', output: 'ECONNREFUSED 127.0.0.1:5432', failed: true }),
+    ];
+    expect(pageHits(findPattern('ECONNREFUSED')!, ran)).toBe(1);
+    expect(pageHits(findPattern('run-1')!, ran)).toBe(1);
+    // Output and status are counted separately so a phrase cannot span across them.
+    expect(pageHits(findPattern('5432 Exited')!, ran)).toBe(0);
+  });
 });
 
 describe('chainFrom', () => {

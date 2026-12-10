@@ -101,9 +101,14 @@ function answersShown(it: TranscriptItem): string[] {
 }
 
 /** How many times a page's items say it. Your answers to questions are each laid out apart, so a
- *  match never runs from one into the next. */
+ *  match never runs from one into the next. A result paired with a command you ran (`you` with
+ *  `input`) shows its output and status openly (`RanCommand`), so both are counted here too. */
 export function pageHits(pattern: RegExp, items: TranscriptItem[]): number {
-  return items.reduce((n, it) => n + (it.kind === 'result' ? answersShown(it) : [shownText(it)]).reduce((m, text) => m + countIn(pattern, text), 0), 0);
+  const ranIds = new Set(items.filter((it) => it.kind === 'you' && it.input != null && it.id).map((it) => it.id!));
+  return items.reduce((n, it) => {
+    const texts = it.kind === 'result' ? (it.id && ranIds.has(it.id) ? [it.output ?? '', it.text] : answersShown(it)) : [shownText(it)];
+    return n + texts.reduce((m, text) => m + countIn(pattern, text), 0);
+  }, 0);
 }
 
 /** Pages read back from the conversation's start in view, as a chain: from `before` (where what's

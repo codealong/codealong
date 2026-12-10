@@ -141,6 +141,11 @@ export function heads(last: Speaker, kind: 'you' | 'agent' | 'codealong' | 'peer
   return kind !== last.kind || (at > 0 && last.at > 0 && at - last.at >= PAUSE);
 }
 
+/** What a prompt of yours shows when pinned at the top of the conversation: a command you ran
+ *  shows as `! <cmd>` even when `text` preserves the full terminal report for CLI and handoff
+ *  consumers; an image-only prompt says `Image`. */
+const pinText = (it: Pick<TranscriptItem, 'text' | 'input'>) => snippet(it.input != null ? `! ${it.input}` : it.text, 1200) || 'Image';
+
 /** Your prompts Edit from here can go back to (`SessionThreadProps.onEdit`), by key: ones you
  *  wrote, not commands you ran nor prompts the session took back, with something of the agent's
  *  before them, which there may be above a page that doesn't begin at the session's start. Not
@@ -827,8 +832,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     const words = new Map<string, string>();
     // A prompt that was only an image has no words of its own.
     const of = (text: string) => snippet(text, 1200) || 'Image';
-    if (before != null && earlier) words.set(keyOf(earlier), of(earlier.text));
-    for (const it of folded) if (it.kind === 'you') words.set(keyOf(it), of(it.text));
+    if (before != null && earlier) words.set(keyOf(earlier), pinText(earlier));
+    for (const it of folded) if (it.kind === 'you') words.set(keyOf(it), pinText(it));
     for (const a of showing) if (a.change.kind === 'send') words.set(`ahead:${a.id}`, of(a.change.text));
     for (const m of queued) words.set(queuedKey(m), of(m.text));
     return words;
