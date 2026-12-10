@@ -31,7 +31,12 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   2026-12-02) the SDK sets `CLAUDE_CODE_ENTRYPOINT=sdk-ts`, `kind: interactive`. acp.rs (`overlay`)
   marks it hosted, and never headless. Modes `default` (asks), `acceptEdits`, `plan`, `auto` (when
   not disabled by settings), `bypassPermissions`; its `model` option takes `opus`, `sonnet`,
-  `haiku`, `opus[1m]`… A denied call doesn't end the turn: the agent carries on and says so. A
+  `haiku`, `opus[1m]`… A denied call doesn't end the turn: the agent carries on and says so, so a
+  deny sends what you'd queued into it (`acp/denied.rs`). The adapter says the call is over with a
+  `tool_call_update` of `failed` about 10 ms after the answer, and gives a `_session/steering` to
+  Claude Code at once only with no request of its own open (`steeringPriority`, else `later`):
+  steered from then on, it's the next thing the agent reads, its reply to the deny dropped, and
+  two in a row come in order (checked 2026-12-10 on 0.114.0 over stdio). A
   session its command line started (an `sdk-cli` one from `claude -p` among them) is taken on by
   its ID with `session/resume`, its conversation and all, and its model set after (`acp.rs`
   `adopt`, `acp_takes_on_a_session`; checked 2026-10-06): the transcript gets a `/model` line for

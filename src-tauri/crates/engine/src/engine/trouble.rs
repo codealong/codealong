@@ -58,8 +58,8 @@ pub enum Trouble {
     /// (outbox.rs).
     HeldMessages,
     /// Which message that waited for a session's turn, put into it while its agent held it open
-    /// for its background agents, left the queue without its delivery being known
-    /// (`acp::steer_held_queues`).
+    /// for its background agents (`acp::steer_held_queues`) or as you denied a call
+    /// (`acp::denied`), left the queue without its delivery being known.
     HeldQueue,
     /// Why the last emblem drawn wasn't, until one is.
     Emblems,

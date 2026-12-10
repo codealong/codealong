@@ -30,6 +30,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+pub(crate) mod denied;
 mod forms;
 mod handover;
 mod install;
@@ -717,6 +718,7 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
                 let status = u.get("status").and_then(Value::as_str);
                 if matches!(status, Some("completed") | Some("failed")) {
                     h.tool = None;
+                    denied::on_call_over(&key, u);
                 } else if let Some(title) = u.get("title").and_then(Value::as_str) {
                     h.tool = Some(truncate(&one_line(title), 120));
                 }
