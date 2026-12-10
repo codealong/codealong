@@ -257,6 +257,19 @@ describe('noteSide', () => {
       rev: afterRestartDoneRev,
     });
     expect(sideAnswering(key)).toBe(false);
+    // A delayed running snapshot at an earlier rev must not overwrite the completed answer.
+    noteSide({
+      id: 's-restart',
+      key,
+      turns: [
+        turn({ id: 't1', question: 'before restart', answer: 'Saved.', done: true }),
+        turn({ id: 't2', question: 'follow-up after restart', done: false }),
+      ],
+      running: true,
+      ended: false,
+      rev: afterRestartAskRev,
+    });
+    expect(sideAnswering(key)).toBe(false);
     const closeAfter = vi.fn(() => Promise.resolve());
     endSide(key, closeAfter);
     expect(closeAfter).toHaveBeenCalledTimes(1);

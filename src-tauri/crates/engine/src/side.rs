@@ -720,6 +720,7 @@ fn ask_with_opts(key: &str, text: &str, reading: Option<Reading>, chosen: Option
         }
         o.used = Instant::now();
         o.answered_at = None;
+        o.side.rev = rev;
         let turn = Turn { id: Some(turn_id.clone()), question: text.to_string(), at: now, ..Default::default() };
         let mut kept_now = None;
         if o.side.running {
@@ -741,7 +742,6 @@ fn ask_with_opts(key: &str, text: &str, reading: Option<Reading>, chosen: Option
                 write(p, &lines);
             }
         }
-        o.side.rev = rev;
         (o.side.clone(), closed, kept_now)
     };
     // The one open before is closed, and the one asked shows in its place.
@@ -811,6 +811,7 @@ pub fn stop(key: &str, from: Option<&str>) -> Result<Vec<String>> {
         }
         o.queue.clear();
         o.used = Instant::now();
+        o.side.rev = rev;
         let (kept, killed) = if o.stopping || o.proc.is_none() {
             // Second stop while still stopping (or copy already gone): end the copy cleanly.
             let killed = o.proc.take();
@@ -836,7 +837,6 @@ pub fn stop(key: &str, from: Option<&str>) -> Result<Vec<String>> {
             }
             (ended.then(|| kept_of(o)).flatten(), None)
         };
-        o.side.rev = rev;
         let side = o.side.clone();
         let closed_done = side.closed && !side.running;
         (returned, side, kept, killed, closed_done)
@@ -910,8 +910,8 @@ pub fn steer_queued(key: &str, turn_id: &str) -> Result<Side> {
         };
         let turn = o.side.turns.remove(t_pos);
         o.used = Instant::now();
-        let kept = start_steer(o, turn, q);
         o.side.rev = rev;
+        let kept = start_steer(o, turn, q);
         (o.side.clone(), kept)
     };
     let ended = kept.is_some();
@@ -1117,7 +1117,10 @@ fn as_it_is(o: &Open) -> Kept {
 /// A side conversation as it's kept: the turns that have ended. None before the first has.
 fn kept_of(o: &Open) -> Option<Kept> {
     let turns: Vec<Turn> = o.side.turns.iter().filter(|t| t.done).map(|t| Turn { tool: None, ..t.clone() }).collect();
-    (!turns.is_empty()).then(|| Kept { id: o.side.id.clone(), key: o.side.key.clone(), title: o.title.clone(), started_at: o.started_at, last_at: now_ms(), turns, answering: false, answered_at: o.answered_at })
+    // Cover `o.side.rev` so reopening after a restart advances past the revision actually emitted
+    // even if the wall clock rolled back before the answer was saved.
+    let last_at = now_ms().max((o.side.rev / 1_000) as i64);
+    (!turns.is_empty()).then(|| Kept { id: o.side.id.clone(), key: o.side.key.clone(), title: o.title.clone(), started_at: o.started_at, last_at, turns, answering: false, answered_at: o.answered_at })
 }
 
 fn keep(kept: Option<Kept>) {
@@ -3065,6 +3068,30 @@ mod tests {
         clock_back.floor_rev_from_kept(saved_ms);
         let r4 = clock_back.next_rev_at(t0 - 5_000_000);
         assert!(r4 > r2, "reopen floor keeps rev strictly above any pre-restart rev from saved_ms");
+
+        // Even if the wall clock stepped backward BEFORE `kept_of` saved the closing answer (so
+        // `now_ms()` is behind the pre-rollback `rev`), `kept_of` persists a `last_at` covering
+        // `o.side.rev` and reopening after restart floors past the revision actually emitted.
+        let pre_rollback_rev = (now_ms() as u64 + 60_000) * 1_000 + 850;
+        let rolled_back_open = Open::new(
+            Side {
+                id: "rollback-save".into(),
+                key: "test:side:rollback".into(),
+                turns: vec![Turn { id: Some("t1".into()), question: "q".into(), answer: "a".into(), done: true, ..Default::default() }],
+                closed: true,
+                rev: pre_rollback_rev,
+                ..Default::default()
+            },
+            "A session".into(),
+            1,
+            None,
+        );
+        let saved_after_rollback = kept_of(&rolled_back_open).unwrap();
+        assert!(saved_after_rollback.last_at >= (pre_rollback_rev / 1_000) as i64);
+        let mut after_rollback_restart = State::default();
+        after_rollback_restart.floor_rev_from_kept(saved_after_rollback.last_at);
+        let reopened_rev = after_rollback_restart.next_rev_at(now_us());
+        assert!(reopened_rev > pre_rollback_rev, "reopened rev {reopened_rev} must beat pre-rollback emitted rev {pre_rollback_rev}");
 
         // 2. End-to-end reopen of a saved `Kept` ID from `sides.json` with `last_at` ahead of wall clock.
         let key = "test:side:reopen-restart-rev";

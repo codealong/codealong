@@ -204,6 +204,10 @@ impl Sides {
             if self.stopped_at.get(&side.id).is_some_and(|m| m.covers(&side)) {
                 return;
             }
+            // Don't let an older buffered closing snapshot overwrite newer progress for this ID.
+            if self.closing.get(&side.id).is_some_and(|c| c.rev > 0 && side.rev > 0 && side.rev < c.rev) {
+                return;
+            }
             // Open again with a question more (or newer revision) since.
             let open = self.open.get(&side.key).filter(|o| o.id == side.id);
             let open_newer = open.is_some_and(|o| if o.rev > 0 && side.rev > 0 { o.rev > side.rev } else { o.turns.len() > side.turns.len() });
@@ -223,6 +227,11 @@ impl Sides {
         } else if side.turns.is_empty() {
             self.open.remove(&side.key);
         } else if !self.closed_at.get(&side.id).is_some_and(|m| m.covers(&side)) {
+            // Don't let a delayed `Msg::Side` (e.g. running rev 12) overwrite a newer cached
+            // snapshot for the same ID (e.g. completed answer rev 13 from `side_get`).
+            if self.open.get(&side.key).is_some_and(|o| o.id == side.id && o.rev > 0 && side.rev > 0 && side.rev < o.rev) {
+                return;
+            }
             // Asked again as it was read, one closed is the open one.
             self.closing.remove(&side.id);
             self.open.insert(side.key.clone(), side);
@@ -1259,6 +1268,17 @@ mod tests {
         sides.take(api::Side { running: false, rev: 13, ..side(&["half", "Here!"]) });
         assert!(!sides.open["k"].running);
         assert_eq!(sides.open["k"].turns[1].answer, "Here!");
+        // A delayed running snapshot (rev 12) arriving after the completed answer (rev 13) must
+        // not erase the answer from `open`.
+        sides.take(api::Side { running: true, rev: 12, ..side(&["half", ""]) });
+        assert!(!sides.open["k"].running);
+        assert_eq!(sides.open["k"].rev, 13);
+        assert_eq!(sides.open["k"].turns[1].answer, "Here!");
+        // Similarly, an older running closing snapshot must not overwrite newer closing progress.
+        sides.take(api::Side { closed: true, running: true, rev: 15, ..side(&["half", "Here!", "more"]) });
+        sides.take(api::Side { closed: true, running: true, rev: 14, ..side(&["half", "Here!", ""]) });
+        assert_eq!(sides.closing["7-1"].rev, 15);
+        assert_eq!(sides.closing["7-1"].turns[2].answer, "more");
         // Reopening across a Mac server restart also works when `rev` advances monotonically.
         sides.take(api::Side { closed: true, running: false, rev: 1_797_000_000_000_000, ..side(&["half", "Here!"]) });
         assert!(sides.open.is_empty());
