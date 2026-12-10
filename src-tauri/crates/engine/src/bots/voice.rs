@@ -110,10 +110,16 @@ pub fn open_ask(entries: &[Entry]) -> Option<OpenAsk> {
 /// entry keeps its place: the log is only added to, and a line torn at its end is one that's
 /// still being written.
 pub fn page_in(support: &Path, id: &str, before: Option<u32>, limit: u32) -> Conversation {
-    let all = read_in(support, id);
+    page_of(read_in(support, id), before, limit)
+}
+
+/// `page_in` of a conversation read already (`read_in`), for a reader that looks at all of it
+/// first: the page is cut from what it looked at, not from the log read again.
+pub fn page_of(mut all: Vec<Entry>, before: Option<u32>, limit: u32) -> Conversation {
     let end = before.map_or(all.len(), |b| (b as usize).min(all.len()));
     let start = end.saturating_sub(limit as usize);
-    Conversation { entries: all[start..end].to_vec(), start: start as u32 }
+    all.truncate(end);
+    Conversation { entries: all.split_off(start), start: start as u32 }
 }
 
 /// Notes what you wrote to a bot, as it's sent: to its session `session` (its `n`th), or to the
