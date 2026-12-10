@@ -1371,7 +1371,8 @@ createdBy?: string | null, };
 
 export type BotAsk = { 
 /**
- * When it asked, which an answer names it by (`Op::Answer`).
+ * When it asked, which an answer names it by (the engine's `bots::Op::Answer`, another
+ * device's `params::BotAnswer::at`).
  */
 at: number, question: string, choices: Array<string>, };
 
@@ -1381,8 +1382,8 @@ export type BotConversation = {
  */
 entries: Array<BotEntry>, 
 /**
- * Where they start among all of its entries: the page before is asked for from there, and
- * there's none before 0.
+ * Where they start among all of its entries: the page before is asked for from there
+ * (`params::BotPage::before`), and there's none before 0.
  */
 start: number, };
 
@@ -1392,7 +1393,8 @@ export type BotEntry = { kind: BotEntryKind,
  */
 at: number, text?: string, 
 /**
- * The session it's of; none for what you wrote before a session was there to take it.
+ * The session it's of, by its key on the bot's Mac; none for what you wrote before a session
+ * was there to take it.
  */
 session?: string, 
 /**
@@ -1616,7 +1618,7 @@ export type BotOpResult = Bot | { removed: string, } | ScheduleFired | BotEntry 
 
 export type BotStatusLine = { line: string, at: number, 
 /**
- * The session that wrote it.
+ * The session that wrote it, by its key on the bot's Mac.
  */
 session: string, };
 

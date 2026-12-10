@@ -1,9 +1,9 @@
 //! What a device tells the devices it's linked with about itself: its name, and its board's
-//! worktrees, sessions and plan usage, its PR list for a device that knows PRs, and the schedules
-//! it shares with your other machines for one that keeps them. A connection starts with
-//! everything, then carries only the worktrees that changed and the ids of the ones that left, and
-//! the PR list and the schedules again only when they changed (the engine's peerfeed.rs cuts them
-//! from each board it publishes).
+//! worktrees, sessions and plan usage, its PR list for a device that knows PRs, the schedules it
+//! shares with your other machines for one that keeps them, and its bots for one that keeps them.
+//! A connection starts with everything, then carries only the worktrees that changed and the ids of
+//! the ones that left, and the PR list, the schedules and the bots again only when they changed
+//! (the engine's peerfeed.rs cuts them from each board it publishes).
 //!
 //! The receiving device keeps a `Replica` of each linked device's feed. Keys from another device
 //! go around with that device's short id in front (`remote_key`), so an id from there is never
@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::bots::BotCard;
 use crate::model::{Lane, Load, Session, Usage};
 use crate::pr::PrCard;
 use crate::schedules::Shared;
@@ -92,6 +93,10 @@ pub struct FeedMsg {
     /// a device that says it keeps them (`proto::SCHEDULES`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedules: Option<Shared>,
+    /// The sender's bots, whole, when they changed: only to a device that says it keeps them
+    /// (`proto::BOTS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bots: Option<Vec<BotCard>>,
     /// Number of archived own sessions per lane id on the sender, when it changed: only sent to a
     /// device that says it queries archives on demand (`proto::ARCHIVED`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,6 +152,9 @@ pub struct Replica {
     /// The schedules it shares, as its feeds last said.
     #[serde(default)]
     pub schedules: Shared,
+    /// Its bots, as its feeds last said; none from a device that sends none.
+    #[serde(default)]
+    pub bots: Vec<BotCard>,
     /// Archived own session counts per lane id on the sender (`proto::ARCHIVED`).
     #[serde(default)]
     pub archived_counts: BTreeMap<String, usize>,
@@ -175,10 +183,14 @@ impl Replica {
     }
 
     /// The sender connected again, saying what it knows: a sender that doesn't know PRs sends no PR
-    /// list, and a resumed feed (`have`) starts with none, so the one kept from before goes.
+    /// list, and a resumed feed (`have`) starts with none, so the one kept from before goes; so
+    /// do its bots, from a sender that doesn't know them.
     pub fn heard_from(&mut self, knows: &[String]) {
         if !knows.iter().any(|k| k == crate::proto::PRS) {
             self.prs.clear();
+        }
+        if !knows.iter().any(|k| k == crate::proto::BOTS) {
+            self.bots.clear();
         }
         if !knows.iter().any(|k| k == crate::proto::SCHEDULES) {
             self.schedules = Shared::default();
@@ -222,6 +234,9 @@ impl Replica {
         }
         if let Some(schedules) = msg.schedules {
             self.schedules = schedules;
+        }
+        if let Some(bots) = msg.bots {
+            self.bots = bots;
         }
         if msg.archived_on_demand {
             self.archived_on_demand = true;
@@ -436,6 +451,42 @@ mod tests {
         // Back as a build that keeps none: what it said before goes.
         replica.heard_from(&[crate::proto::PRS.to_string()]);
         assert_eq!(replica.schedules, Shared::default());
+    }
+
+    #[test]
+    fn the_bots_are_replaced_whole_and_go_with_a_build_that_keeps_none() {
+        let card = |id: &str| BotCard { id: id.into(), slug: id.into(), name: format!("Bot {id}"), ..BotCard::default() };
+        let ids = |r: &Replica| r.bots.iter().map(|b| b.id.clone()).collect::<Vec<_>>();
+        let mut replica = Replica::default();
+        replica.apply(FeedMsg { rev: 1, full: true, bots: Some(vec![card("b-1"), card("b-2")]), ..Default::default() });
+        // A feed that doesn't carry them leaves them as they were.
+        replica.apply(FeedMsg { rev: 2, lanes: vec![lane("/a")], ..Default::default() });
+        assert_eq!(ids(&replica), ["b-1", "b-2"]);
+        replica.apply(FeedMsg { rev: 3, bots: Some(vec![card("b-2")]), ..Default::default() });
+        assert_eq!(ids(&replica), ["b-2"]);
+        // An empty list is none left.
+        replica.apply(FeedMsg { rev: 4, bots: Some(Vec::new()), ..Default::default() });
+        assert!(replica.bots.is_empty());
+        replica.apply(FeedMsg { rev: 5, bots: Some(vec![card("b-3")]), ..Default::default() });
+        // Back as a build that knows them, they stay until its feed says otherwise; back as one
+        // that doesn't, what it said before goes, though the feed that resumes is no full one.
+        replica.heard_from(&crate::proto::KNOWS.map(String::from));
+        assert_eq!(ids(&replica), ["b-3"]);
+        replica.heard_from(&[crate::proto::PRS.to_string(), crate::proto::SCHEDULES.into()]);
+        replica.apply(FeedMsg { rev: 6, lanes: vec![lane("/a")], ..Default::default() });
+        assert!(replica.bots.is_empty());
+        // Written to disk and read back, and read from a copy kept before bots.
+        replica.apply(FeedMsg { rev: 7, bots: Some(vec![card("b-4")]), ..Default::default() });
+        let back: Replica = serde_json::from_value(serde_json::to_value(&replica).unwrap()).unwrap();
+        assert_eq!(ids(&back), ["b-4"]);
+        let older: Replica = serde_json::from_value(serde_json::json!({ "rev": 3, "generatedAt": 1, "device": { "name": "Mac", "app": "0.1.0" }, "lanes": [], "usage": [] })).unwrap();
+        assert!(older.bots.is_empty());
+        // A feed from a build before bots says nothing of them; one from this build says them.
+        let old: FeedMsg = serde_json::from_str(r#"{"rev":8}"#).unwrap();
+        assert!(old.bots.is_none());
+        let json = serde_json::to_string(&FeedMsg { rev: 9, bots: Some(vec![card("b-5")]), ..Default::default() }).unwrap();
+        assert!(json.contains(r#""bots":[{"id":"b-5","slug":"b-5","name":"Bot b-5"}]"#), "{json}");
+        assert!(!serde_json::to_string(&FeedMsg { rev: 9, ..Default::default() }).unwrap().contains("bots"));
     }
 
     #[test]

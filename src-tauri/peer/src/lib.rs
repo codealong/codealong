@@ -16,6 +16,8 @@
 //! - `schedules`: the schedules your machines share, as each tells the others of its copies, so
 //!   one of them runs each, or every one does.
 //! - `side`: side conversations (`Side`, `SideTurn`, `SideKept`) as devices share and keep them.
+//! - `bots`: a Mac's bots as another device lists them (`BotCard`), and their conversations
+//!   (`BotConversation`, `BotEntry`).
 //! - `client`: a device that only watches: it links, keeps feeds and asks, and answers nothing.
 //!
 //! `fixtures` is the tests' own: the sessions, lanes and scratch folders they build on, which the
@@ -27,6 +29,7 @@
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
 pub mod api;
+pub mod bots;
 pub mod client;
 pub mod feed;
 pub mod glance;

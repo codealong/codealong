@@ -245,6 +245,22 @@ pub const ACCOUNT_SIGN_IN_CODE: &str = "account-sign-in-code";
 pub const ACCOUNT_SIGN_IN_STATE: &str = "account-sign-in-state";
 /// Stops a running sign-in (`id`) that isn't done.
 pub const ACCOUNT_SIGN_IN_CANCEL: &str = "account-sign-in-cancel";
+/// A page of one of the device's bots' conversations (`params::BotPage`), as its windows read one,
+/// answering `bots::BotConversation`. It hands over what the bot's sessions said, so a machine
+/// outside a boundary group the bot or its sessions run in is refused it, as it is a session's
+/// conversation; your phone isn't. The bots themselves come in the feed (`FeedMsg::bots`), to a
+/// device that says `proto::BOTS`. Macs before 2026-12-10 refuse these as requests they don't know.
+pub const BOT_CONVERSATION: &str = "bot-conversation";
+/// Writes to one of the device's bots (`params::BotSend`), as its box in a window there does:
+/// its session gets it once it can, or a session starts for it. It goes as yours, so only your
+/// phone asks for it, never another machine, where an agent may have asked. Answers
+/// `bots::BotSent`.
+pub const BOT_SEND: &str = "bot-send";
+/// Answers a bot's open question (`params::BotAnswer`), as its question card in a window there
+/// does: your words, one of its choices or your own, go to it as yours, the question with them.
+/// Refused when that question has been answered since, or the bot asked another; only your phone
+/// asks for it, as `BOT_SEND`. Answers `bots::BotSent`.
+pub const BOT_ANSWER: &str = "bot-answer";
 
 /// What each request carries, as its makers write it (the engine's windows and command, and a
 /// device that only watches, client.rs) and the device asked reads it (the engine's actions.rs).
@@ -832,6 +848,9 @@ pub mod params {
         pub key: String,
         pub id: String,
     }
+
+    /// `bot-conversation`, `bot-send`, `bot-answer`: kept with the bots' other shapes.
+    pub use crate::bots::{BotAnswer, BotPage, BotSend};
 }
 
 /// Who may make a request of a device, as the device asked decides it (the engine's peers.rs).
@@ -849,7 +868,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 65] = [
+pub const REQUESTS: [(&str, Reach); 68] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_PENDING, Reach::Read),
@@ -869,6 +888,7 @@ pub const REQUESTS: [(&str, Reach); 65] = [
     (PR_DETAIL, Reach::Read),
     (PR_MERGE_BOX, Reach::Read),
     (IMAGE_READ, Reach::Read),
+    (BOT_CONVERSATION, Reach::Read),
     (MARK_SEEN, Reach::Organize),
     (MARK_UNREAD, Reach::Organize),
     (SESSION_SNOOZE, Reach::Organize),
@@ -919,6 +939,9 @@ pub const REQUESTS: [(&str, Reach); 65] = [
     (ACCOUNT_SIGN_IN_CODE, Reach::Control),
     (ACCOUNT_SIGN_IN_STATE, Reach::Control),
     (ACCOUNT_SIGN_IN_CANCEL, Reach::Control),
+    // What's written to a bot drives its session, as yours.
+    (BOT_SEND, Reach::Control),
+    (BOT_ANSWER, Reach::Control),
 ];
 
 /// Who may make `method` of a device; None for a request this crate doesn't know.
@@ -1487,6 +1510,10 @@ pub enum Way {
 
 pub use crate::side::{Side, SideKept, SideTurn};
 
+// ---- bots (`bot-conversation`, `bot-send`, `bot-answer`, `FeedMsg::bots`) ----
+
+pub use crate::bots::{BotAsk, BotCard, BotConversation, BotEntry, BotEntryKind, BotSent, BotStatusLine};
+
 // ---- starting a session (`start-options`, `start`) ----
 
 /// Where a new session runs.
@@ -1901,6 +1928,25 @@ mod tests {
         let (answer, archive) = read(json!({ "key": "claude:claude:abc" }));
         assert_eq!((answer.answer, answer.answers, archive.archived), (None, None, true));
         assert_eq!(serde_json::from_value::<params::Send>(json!({ "key": "k", "text": "hi" })).unwrap().now, false);
+        // A bot is named by `bot`, never `key`, which names a session wherever a device reads it.
+        assert_eq!(v(&params::BotPage { bot: "b-1".into(), before: None, limit: 120 }), json!({ "bot": "b-1", "limit": 120 }));
+        assert_eq!(v(&params::BotPage { bot: "b-1".into(), before: Some(40), limit: 20 }), json!({ "bot": "b-1", "before": 40, "limit": 20 }));
+        assert_eq!(serde_json::from_value::<params::BotPage>(json!({ "bot": "security" })).unwrap(), params::BotPage { bot: "security".into(), before: None, limit: 0 });
+        assert_eq!(v(&params::BotSend { bot: "b-1".into(), text: "Look at #7".into() }), json!({ "bot": "b-1", "text": "Look at #7" }));
+        assert_eq!(v(&params::BotAnswer { bot: "b-1".into(), at: 1_797_000_000_000, text: "Pin v4".into() }), json!({ "bot": "b-1", "at": 1_797_000_000_000i64, "text": "Pin v4" }));
+    }
+
+    /// The requests about bots read for any linked device, and write only with remote control on:
+    /// what's written to one drives its session.
+    #[test]
+    fn a_bots_conversation_is_read_and_writing_to_it_is_control() {
+        assert_eq!(reach(BOT_CONVERSATION), Some(Reach::Read));
+        assert_eq!(reach(BOT_SEND), Some(Reach::Control));
+        assert_eq!(reach(BOT_ANSWER), Some(Reach::Control));
+        let mut names: Vec<&str> = REQUESTS.iter().map(|(m, _)| *m).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), REQUESTS.len(), "a request is listed once");
     }
 
 }

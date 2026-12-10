@@ -23,6 +23,7 @@ use crate::stops::Stop;
 use crate::util::{now_ms, words};
 use crate::{acp, config, harness, peerfeed, send, stops, transcript};
 mod aside;
+mod bots;
 mod device;
 mod lifecycle;
 mod prompts;
@@ -419,6 +420,12 @@ const REQUESTS: &[Request] = &[
     Request { name: api::ACCOUNT_SIGN_IN_CODE, here: sign_in_code, command: sign_in_is_yours, wait: Some(SIGN_IN_WAIT), ..ANY },
     Request { name: api::ACCOUNT_SIGN_IN_STATE, here: sign_in_state, command: sign_in_is_yours, ..ANY },
     Request { name: api::ACCOUNT_SIGN_IN_CANCEL, here: sign_in_cancel, command: sign_in_is_yours, ..ANY },
+    // A bot runs on its machine alone (bots/mod.rs), and your phone reads and writes to it there
+    // (actions/bots.rs). What's written to one goes as yours, so only you write it: here or from
+    // your phone, never another machine or the command, which has `codealong bot send`.
+    Request { name: api::BOT_CONVERSATION, here: bots::bot_conversation, ..ANY },
+    Request { name: api::BOT_SEND, here: bots::bot_send, command: bots::bot_is_yours, ..ANY },
+    Request { name: api::BOT_ANSWER, here: bots::bot_answer, command: bots::bot_is_yours, ..ANY },
 ];
 
 fn find(name: &str) -> Option<&'static Request> {
