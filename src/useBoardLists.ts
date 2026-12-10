@@ -35,6 +35,7 @@ import {
   sessionTops,
   botFamilyListed,
   botTops,
+  withBotCounts,
   unlistedHelpers,
   shownSessionsOf,
   sideCounts,
@@ -195,8 +196,6 @@ export function useBoardLists(input: ListsInput) {
   // A session found only by what was said in it shows the line that has the words.
   const saidLines = useMemo(() => saidLinesOf([...sessionItems, ...archivedItems], query, said), [sessionItems, archivedItems, query, said]);
   const saidOf = useCallback((k: string) => saidLines.get(k), [saidLines]);
-  const helpers = useMemo(() => helperCounts(sessionItems), [sessionItems]);
-  const helpersOf = useCallback((k: string) => helpers.get(k), [helpers]);
   const runs = useMemo(() => runCounts(sessionItems), [sessionItems]);
   const runsOf = useCallback((k: string) => runs.get(k), [runs]);
   // Each session's side conversations: counted on its chip, and listed under it while one answers.
@@ -221,13 +220,20 @@ export function useBoardLists(input: ListsInput) {
   // helpers chip (`botFamilyListed`); its face and whether its row is listed go by all of them
   // (`families`).
   const botParts = useMemo(() => {
-    if (botHeads.length === 0) return { under: tops.under, families: tops.under, rest: tops.rest };
+    if (botHeads.length === 0) return { under: tops.under, families: tops.under, rest: tops.rest, botKeys: [] };
     const listed = new Set(shownSessions.map((r) => r.session.key));
     const bots = botTops(botHeads, tops.rest, unlistedHelpers(sessionItemsOf(lanes), listed, helpersShown), sessionStarted);
-    const rows = [...bots.under].map(([k, family]): [string, SessionItem[]] => [k, botFamilyListed(k, family, helpersShown, sessionStarted, !!query)]);
-    return { under: new Map([...tops.under, ...rows.filter(([, r]) => r.length > 0)]), families: new Map([...tops.under, ...bots.under]), rest: bots.rest };
+    const rows = [...bots.under].map(([k, family]): [string, SessionItem[]] => [k, botFamilyListed(k, family, helpersShown, sessionStarted, query ? listed : null)]);
+    const botKeys = [...botHeads, ...[...bots.under.values()].flat()].map((r) => r.session.key);
+    return { under: new Map([...tops.under, ...rows.filter(([, r]) => r.length > 0)]), families: new Map([...tops.under, ...bots.under]), rest: bots.rest, botKeys };
   }, [botHeads, tops.under, tops.rest, shownSessions, lanes, helpersShown, sessionStarted, query]);
   const { under: topHelpers, families: botFamilies, rest: restRows } = botParts;
+  // Each session's helpers, a bot's family's from every project, as its rows come (`withBotCounts`).
+  const helpers = useMemo(() => {
+    const own = helperCounts(sessionItems);
+    return botParts.botKeys.length === 0 ? own : withBotCounts(own, helperCounts(sessionItemsOf(lanes)), botParts.botKeys);
+  }, [sessionItems, lanes, botParts.botKeys]);
+  const helpersOf = useCallback((k: string) => helpers.get(k), [helpers]);
   const sessionSecs = useMemo(() => sessionSections(restRows, sessionSort, now, sessionStarted), [restRows, sessionSort, now, sessionStarted]);
   // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list
   // of groups (custom or alphabetical) with sorting applied underneath each group.

@@ -183,7 +183,7 @@ export function helpersAwayWord(hides: number, snoozed: number, working = 0): st
  *  `HelperCount`): where each stands. */
 export interface KidCount {
   count: number;
-  each: readonly { status: Status; snoozedUntil?: number | null }[];
+  each: readonly { key?: string; status: Status; snoozedUntil?: number | null }[];
 }
 
 /** Whether a helper stays in sight under its session without asking for all of them (Sessions'
@@ -227,19 +227,33 @@ function staysListed(kind: KidKind, g: KidCount['each'][number], bots: boolean):
 export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Partial<Pick<Session, 'bot' | 'helper'>>)[], shown: ReadonlySet<string>, counts: Record<KidKind, (key: string) => KidCount | undefined>, searching = false): Fold[] {
   if (shown.size === 0) return [];
   const bot = !!members[0]?.bot?.current;
+  // In a bot's family, a helper with a row listed under it stays for that row (boardLists.ts
+  // `botFamilyListed`), whatever its own fold: what's under it doesn't go by that.
+  const holds = bot ? holdersOf(members) : NO_KEYS;
   const out: Fold[] = [];
   members.forEach((m, i) => {
     const bots = bot && (i === 0 || helpsAnAgent({ helper: m.helper ?? null }));
     for (const kind of ['helpers', 'runs', 'sides'] as const) {
       const c = counts[kind](m.key);
       if (!c || c.count === 0 || !shown.has(shownKeyOf(kind, m.key))) continue;
-      const away = c.each.filter((g) => !staysListed(kind, g, bots));
+      const away = c.each.filter((g) => !staysListed(kind, g, bots) && !(kind === 'helpers' && bots && holds.has(g.key ?? '')));
       if (away.length === 0 && !searching) continue;
       out.push({ kind, key: m.key, title: m.title, hides: away.length, ...(kind === 'helpers' && { ...awayCounts(away, bots), ...(bots && { bot: true }) }) });
     }
   });
   return out;
 }
+
+/** The helpers among a family's rows (`members`) that have one listed under them, by key. */
+function holdersOf(members: readonly (Pick<Session, 'key'> & Partial<Pick<Session, 'helper'>>)[]): Set<string> {
+  const byKey = new Map(members.map((m) => [m.key, m]));
+  const out = new Set<string>();
+  for (const m of members) {
+    for (let up = m.helper?.parent; up && byKey.has(up) && !out.has(up); up = byKey.get(up)?.helper?.parent) out.add(up);
+  }
+  return out;
+}
+const NO_KEYS: ReadonlySet<string> = new Set();
 
 /** Of the helpers that leave the list (`away`), how many are snoozed and, under a bot (`bots`),
  *  how many are at work, as a fold or a menu says them (`helpersAwayWord`). Under a bot a snoozed
