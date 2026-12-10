@@ -1903,9 +1903,10 @@ mod tests {
         let mut cmd = std::process::Command::new(crate::procs::posix_tool("sleep"));
         crate::os::procs::own_group(&mut cmd);
         cmd.arg("30");
-        let child = cmd.spawn().unwrap();
+        let mut child = cmd.spawn().unwrap();
+        let _group = crate::os::procs::Group::attach(&mut child).unwrap();
         let pid = child.id();
-        std::mem::forget(child);
+        refresh_snapshot();
 
         let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let trace = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1923,6 +1924,7 @@ mod tests {
         {
             std::thread::sleep(Duration::from_millis(20));
         }
+        drop(child);
         assert!(!is_cleanup_blocked(pending_acct), "reaped incomplete tree must not keep account blocked");
         assert!(!has_pending_orphan_for(pending_acct));
         assert!(!pid_alive(pid));
