@@ -1,8 +1,8 @@
 //! This machine's bots as another device asks about them (`api::BOT_CONVERSATION`,
-//! `api::BOT_SEND`, `api::BOT_ANSWER`, `api::BOT_PAUSE`, `api::BOT_FRESH`): a page of one's
-//! conversation, what you write to one, and pausing it or starting it afresh, as the windows' own
-//! `bot_conversation` and `bot_op` (calls.rs) read and send them. The bots themselves go to a
-//! device in its feed (peerfeed.rs `bot_cards`).
+//! `api::BOT_SEND`, `api::BOT_ANSWER`, `api::BOT_PAUSE`, `api::BOT_FRESH`, `api::BOT_DISMISS`): a
+//! page of one's conversation, what you write to one, pausing it or starting it afresh, and
+//! dismissing its ask, as the windows' own `bot_conversation` and `bot_op` (calls.rs) read and send
+//! them. The bots themselves go to a device in its feed (peerfeed.rs `bot_cards`).
 
 use codealong_peer::api::{params, BotChanged, BotConversation, BotEntry, BotEntryKind, BotSent};
 use serde_json::Value;
@@ -52,6 +52,24 @@ const COMMAND_RUNS: &str = "The command pauses, resumes and starts a bot afresh 
 /// The command never asks for these: it has commands of its own for them (`yours_to_run`).
 pub(super) fn bot_run_is_yours(_: &Value) -> Result<(), String> {
     Err(COMMAND_RUNS.into())
+}
+
+/// Dismissing a bot's ask is yours too, as answering it is (`yours`): at a window here or on your
+/// phone. Not another machine, where an agent may have asked, nor the command, which has `codealong
+/// bot ask --dismiss`.
+fn yours_to_dismiss(from: &From) -> Result<(), String> {
+    match from {
+        From::Here | From::Phone => Ok(()),
+        From::Device => Err("A bot's ask is dismissed at its machine or from your phone, not from another machine.".into()),
+        From::Command(_) => Err(COMMAND_DISMISSES.into()),
+    }
+}
+
+const COMMAND_DISMISSES: &str = "The command dismisses a bot's ask with `codealong bot ask --dismiss`.";
+
+/// The command never asks for it: it has `codealong bot ask --dismiss` (`yours_to_dismiss`).
+pub(super) fn bot_dismiss_is_yours(_: &Value) -> Result<(), String> {
+    Err(COMMAND_DISMISSES.into())
 }
 
 /// The bot `name` names among the board's (its id, slug or name).
@@ -165,6 +183,23 @@ fn fresh_in(support: &std::path::Path, cfg: &Config, board: &Board, p: &params::
     Ok(BotChanged { message })
 }
 
+pub(super) fn bot_dismiss(engine: &Handle, c: &Call) -> Result<Value, String> {
+    yours_to_dismiss(c.from)?;
+    let p: params::BotDismiss = c.read()?;
+    to_value(dismiss_in(&support_dir(), &*cfg()?, &engine.board(), &p, now_ms())?)
+}
+
+/// Dismisses an open ask of a bot, by `ask_id` or `at`, as yours (bots/mod.rs `dismiss_ask_in` with
+/// no session asking): it closes in the conversation, and the bot is told quietly to drop it.
+/// Refused once it's been answered or dismissed. The windows say nothing of it but close the ask
+/// (BotAsk.tsx), so the sentence is a plain one.
+fn dismiss_in(support: &std::path::Path, cfg: &Config, board: &Board, p: &params::BotDismiss, now: i64) -> Result<BotChanged, String> {
+    let item = bot_of(board, &p.bot)?;
+    let op = Op::DismissAsk { id: item.bot.id.clone(), ask_id: p.ask_id.clone(), at: p.at, reason: p.reason.clone() };
+    bots::apply_op_in(support, op, None, Some(board), cfg, now).map_err(words)?;
+    Ok(BotChanged { message: format!("Dismissed {}'s ask.", item.bot.name) })
+}
+
 /// What writing to a bot puts in its conversation (voice.rs `heard_in`): what you wrote, as yours,
 /// to no session yet.
 fn yours_said(text: &str, at: i64) -> BotEntry {
@@ -251,6 +286,64 @@ mod tests {
             assert!(super::super::answer(&engine, name, asked.clone(), false).unwrap_err().contains("your phone"), "{name}");
             assert!(super::super::local(&engine, &From::Command(Some("claude:atlas:s".into())), name, "", asked.clone()).unwrap_err().contains("codealong bot pause"), "{name}");
         }
+    }
+
+    #[test]
+    fn dismissing_a_bots_ask_is_yours_from_a_window_or_your_phone_and_no_one_elses() {
+        for from in [From::Here, From::Phone] {
+            assert!(yours_to_dismiss(&from).is_ok());
+        }
+        assert!(yours_to_dismiss(&From::Device).unwrap_err().contains("your phone"));
+        for from in [From::Command(None), From::Command(Some("claude:atlas:s".into()))] {
+            assert!(yours_to_dismiss(&from).unwrap_err().contains("codealong bot ask --dismiss"));
+        }
+        assert!(bot_dismiss_is_yours(&serde_json::json!({ "bot": "b-1", "at": 1 })).is_err());
+        // As each asks it: another machine through peers.rs, the command through the server.
+        let engine = Handle::for_tests();
+        let asked = serde_json::json!({ "bot": "b-1", "ask_id": "ask-1", "at": 1 });
+        assert!(super::super::answer(&engine, codealong_peer::api::BOT_DISMISS, asked.clone(), false).unwrap_err().contains("your phone"));
+        let command = super::super::local(&engine, &From::Command(Some("claude:atlas:s".into())), codealong_peer::api::BOT_DISMISS, "", asked);
+        assert!(command.unwrap_err().contains("codealong bot ask --dismiss"));
+    }
+
+    #[test]
+    fn your_phone_dismisses_a_bots_ask_which_closes_it_and_tells_the_bot() {
+        let (dir, board) = mac("dismiss", security("atlas"), Some("claude:atlas:s1"));
+        let cfg = atlas();
+        let ask = |question: &str, at: i64| {
+            let op = Op::Ask { title: String::new(), text: String::new(), question: question.into(), choices: vec!["Now".into(), "Later".into()], questions: vec![], about: vec![] };
+            bots::apply_op_in(&dir, op, Some("claude:atlas:s1"), Some(&board), &cfg, at).unwrap();
+            voice::open_asks(&voice::read_in(&dir, "b-1")).into_iter().find(|a| a.at == at).expect("asked")
+        };
+        let rotate = ask("Rotate the key now?", 20);
+        let merge = ask("Merge PR #7?", 21);
+        let dismiss = |ask_id: Option<&str>, at: i64, reason: &str, now: i64| {
+            let p = params::BotDismiss { bot: "security".into(), ask_id: ask_id.map(str::to_string), at, reason: reason.into() };
+            dismiss_in(&dir, &cfg, &board, &p, now)
+        };
+        // By its id, with a reason: it closes in the conversation as yours, the other stays open.
+        assert_eq!(dismiss(Some(&rotate.id), 0, "Done by hand", 30).unwrap().message, "Dismissed Security's ask.");
+        let said = voice::read_in(&dir, "b-1");
+        let closed = said.iter().rev().find(|e| e.kind == voice::Kind::Dismiss).expect("a Dismiss entry");
+        assert_eq!((closed.at, closed.text.as_str(), closed.session.as_str(), closed.reply_to.as_deref()), (30, "Done by hand", "", Some(rotate.id.as_str())));
+        assert_eq!(voice::open_asks(&said).iter().map(|a| a.at).collect::<Vec<_>>(), [21]);
+        // The bot is told, quietly, as Codealong's: never a turn you started.
+        let runs = crate::schedules::load_runs_in(&dir).unwrap();
+        let told = runs.fired.iter().find(|f| f.schedule == "b-1" && f.title == "Ask dismissed").expect("the bot is told");
+        assert!(told.codealong && !told.by_hand && told.at == 30 && told.text.contains("dismissed your ask") && told.text.contains("Done by hand"), "{told:?}");
+        // Dismissed already: refused in the engine's words.
+        let again = dismiss(Some(&rotate.id), 0, "", 31).unwrap_err();
+        assert!(again.contains("isn't open any more: it's already answered or dismissed"), "{again}");
+        // By when it was asked, as a phone names one from before asks had ids.
+        assert!(dismiss(None, 19, "", 32).unwrap_err().contains("isn't open any more"), "an ask it didn't make");
+        assert!(dismiss(None, merge.at, "", 32).is_ok());
+        assert!(voice::open_asks(&voice::read_in(&dir, "b-1")).is_empty());
+        // An answered ask is closed too, and a bot that isn't there is refused.
+        let later = ask("Ship it?", 40);
+        answer_in(&dir, &cfg, &board, &params::BotAnswer { bot: "b-1".into(), ask_id: Some(later.id.clone()), text: "Now".into(), ..Default::default() }, 41).unwrap();
+        assert!(dismiss(Some(&later.id), 0, "", 42).unwrap_err().contains("isn't open any more"));
+        let p = params::BotDismiss { bot: "b-9".into(), ask_id: Some(later.id), ..Default::default() };
+        assert!(dismiss_in(&dir, &cfg, &board, &p, 43).unwrap_err().contains("no bot named b-9"));
     }
 
     #[test]

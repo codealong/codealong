@@ -802,6 +802,16 @@ impl Client {
         read(self.ask(device, api::BOT_FRESH, of(params::BotFresh { bot: bot.into() }), ACT_WAIT)?)
     }
 
+    /// Dismisses a bot's open ask on `device`: by `ask_id` (its `BotAsk::id`), or with none by
+    /// `at` (its `BotAsk::at`) for one from before asks had ids, with `reason` (may be empty) for
+    /// the bot. It closes in the bot's conversation and the bot is told to drop it. Refused when
+    /// it's been answered or dismissed since; a Mac from before it refuses it as a request it
+    /// doesn't know.
+    pub fn bot_dismiss(&self, device: &str, bot: &str, ask_id: Option<&str>, at: i64, reason: &str) -> std::result::Result<api::BotChanged, String> {
+        let p = params::BotDismiss { bot: bot.into(), ask_id: ask_id.map(str::to_string), at, reason: reason.into() };
+        read(self.ask(device, api::BOT_DISMISS, of(p), ACT_WAIT)?)
+    }
+
     fn side_told(&self, hex: &str, key: &str) -> u64 {
         self.0.lock().sides.get(hex).map_or(0, |s| s.told(key))
     }
