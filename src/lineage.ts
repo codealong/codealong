@@ -275,3 +275,19 @@ export function movedTargets(homes: Map<string, Placed>): Map<string, Placed> {
   }
   return out;
 }
+
+/** For every full session a bot started (`codealong start` without `--helper`), maps its key to
+ *  the bot's session that started it, as `lineageOf` looks it up. Sessions lists one on its own
+ *  unless you list started sessions under their session, so its row says which bot started it
+ *  (LaneRow.tsx `StartedByChip`), or it reads as one of yours, or as a helper out of its place.
+ *  Not a helper, whose row says so itself, nor a headless run, which is counted on its starter's. */
+export function botStarters(homes: Map<string, Placed>): Map<string, Placed> {
+  const out = new Map<string, Placed>();
+  for (const p of homes.values()) {
+    const s = p.session;
+    if (s.origin?.how !== 'started' || s.helper || s.headless) continue;
+    const by = homes.get(s.origin.key);
+    if (by?.session.bot && by.session.key !== s.key) out.set(s.key, by);
+  }
+  return out;
+}

@@ -280,7 +280,7 @@ export function MainBoardList(p: MainBoardListProps) {
     fit: canvasFit,
   } = mainCanvas;
   const { boardMenu, setBoardEdit, columnMenu, setColumnEdit } = boardEdits;
-  const { sessionMenu, sessionMenuSpec, laneMenuSpec, showPrOf, kanbanActs, showSideOf, helperActions, movedByKey, showSessionFromPanel } = mainActs;
+  const { sessionMenu, sessionMenuSpec, laneMenuSpec, showPrOf, kanbanActs, showSideOf, helperActions, movedByKey, botStartersByKey, showSessionFromPanel } = mainActs;
   const { pickedKeys, pickedRows, selectTodoRow, clearPick: clearTodoPick, pickMenu, pickMenuSpec, todoMenu, todoMenuSpec, moveTodo, showTodo } = todoView;
   const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, schedulesAll, setSchedulesAll, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
   const { prMenu, prMenuSpec, prChipMenu } = prMenus;
@@ -762,6 +762,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 onFilterLabel={(l) => setFacets((f) => onlyPick(f, 'sessionLabels', labelPick(l)))}
                 saidOf={saidOf}
                 movedToOf={(key) => movedByKey.get(key)}
+                startedByOf={(key) => botStartersByKey.get(key)}
                 onShowSession={(home) => showSessionFromPanel(home.lane, home.session)}
               />
             )}

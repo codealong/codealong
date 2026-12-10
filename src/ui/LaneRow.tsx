@@ -341,6 +341,9 @@ interface SessionLinesProps {
   said?: SaidLine;
   /** The copy this session moved to on another account, if it moved and the copy is on the board. */
   movedTo?: Placed;
+  /** The bot that started it, when it's a full session of yours a bot started. */
+  startedBy?: Placed;
+  /** Shows the copy it moved to, or the bot that started it. */
   onShowMoved?: (to: Placed) => void;
 }
 
@@ -350,7 +353,7 @@ interface SessionLinesProps {
  * the top, snooze, quiet, its agent's seen, todo, labels and Jev's read, then its account), with `end` at the second line's end. A search
  * that found it by what was said puts the line that has the words between them.
  */
-function SessionLines({ s, now, stripFor = false, device, where, end, todos, onShowTodo, onFilterLabel, onOpen, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, said, movedTo, onShowMoved }: SessionLinesProps) {
+function SessionLines({ s, now, stripFor = false, device, where, end, todos, onShowTodo, onFilterLabel, onOpen, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, said, movedTo, startedBy, onShowMoved }: SessionLinesProps) {
   return (
     <>
       <div className="ca-agentrow-line1">
@@ -362,6 +365,7 @@ function SessionLines({ s, now, stripFor = false, device, where, end, todos, onS
         <span className="ca-chips ca-lane-lead ca-agentrow-chips">
           {where}
           <MovedChip to={movedTo} onShow={onShowMoved} inRow />
+          <StartedByChip by={startedBy} onShow={onShowMoved} />
           <HelperChip session={s} />
           <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} bot={!!s.bot?.current} />
           <RunsChip runs={runs} shown={runsShown} onToggle={onToggleRuns} actions={helperActions} now={now} />
@@ -454,6 +458,10 @@ interface AgentRowProps {
   /** The copy this session moved to on another account (lineage.ts `movedTargets`), shown as a
    *  chip that jumps to it. */
   movedTo?: Placed;
+  /** The bot that started it, when it's a full session a bot started (lineage.ts `botStarters`),
+   *  shown as a chip that jumps to the bot. */
+  startedBy?: Placed;
+  /** Shows the copy it moved to, or the bot that started it. */
   onShowMoved?: (to: Placed) => void;
 }
 
@@ -548,6 +556,28 @@ export function HelperChip({ session: s, nested }: { session: Session; nested?: 
     <Chip className="ca-helperchip" title={title}>
       <Icon name="subtask" size={12} />
       {label}
+    </Chip>
+  );
+}
+
+/** A full session a bot started, where it isn't under the bot (Started sessions on their own):
+ *  "Started by" and the bot's face (its name where it has none, and in the tooltip), so it reads
+ *  as neither a session you started nor a helper out of its place, and a click shows the bot.
+ *  Short, as a crowded row drops whole chips from its end. Under the bot, its place says it. */
+export function StartedByChip({ by, onShow, nested }: { by: Placed | undefined; onShow?: (to: Placed) => void; nested?: boolean }) {
+  const bot = by?.session.bot;
+  if (!by || !bot || nested) return null;
+  const face = by.session.emblem?.picture || by.session.emblem?.emoji;
+  return (
+    <Chip
+      className="ca-startedbychip"
+      title={`Started by ${bot.name}: a full session of yours, listed on its own as any of yours is. A bot’s helpers go under its row; this one doesn’t`}
+      does={`show ${bot.name}`}
+      act={onShow && (() => onShow(by))}
+      inRow
+    >
+      Started by
+      {face ? <SessionEmblem emblem={by.session.emblem} of={by.session.key} size={12} /> : ` ${bot.name}`}
     </Chip>
   );
 }
@@ -691,7 +721,7 @@ export function SuggestedChip({ suggestions: g }: { suggestions: Suggestions | u
  * Under its worktree's heading (`inWorktree`) it leaves those to the heading too. A search that
  * found it by what was said in it adds the line that has the words, under the first.
  */
-function AgentRowView({ lane, session: s, domId, now, age, slim = false, selected, onSelect, onOpen, pinned, onContextMenu, prs, onPrMenu, onPrShow, onPrOpen, drag, todos, onShowTodo, onFilterLabel, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, nested, elsewhere, tree, inWorktree = false, inRepo = false, said, movedTo, onShowMoved }: AgentRowProps) {
+function AgentRowView({ lane, session: s, domId, now, age, slim = false, selected, onSelect, onOpen, pinned, onContextMenu, prs, onPrMenu, onPrShow, onPrOpen, drag, todos, onShowTodo, onFilterLabel, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, nested, elsewhere, tree, inWorktree = false, inRepo = false, said, movedTo, startedBy, onShowMoved }: AgentRowProps) {
   const started = age === 'started';
   const oneLine = slim || nested;
   // Where it works, said where neither its session's row nor its heading says it: under a repo's
@@ -751,6 +781,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
             <span className="ca-chips ca-lane-tags">
               <MovedChip to={movedTo} onShow={onShowMoved} inRow />
               <FlagChip session={s} />
+              <StartedByChip by={startedBy} onShow={onShowMoved} nested={nested} />
               <HelperChip session={s} nested={nested} />
               <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} bot={!!s.bot?.current} />
               <RunsChip runs={runs} shown={runsShown} onToggle={onToggleRuns} actions={helperActions} now={now} />
@@ -804,6 +835,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
             sideActions={sideActions}
             said={said}
             movedTo={movedTo}
+            startedBy={nested ? undefined : startedBy}
             onShowMoved={onShowMoved}
           />
         </div>

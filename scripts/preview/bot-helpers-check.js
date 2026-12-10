@@ -1,6 +1,7 @@
 // Checks that a bot's helper that asks you is listed under the bot's row in Bots with its helpers
 // at work on its chip, and not in Needs you, with Started sessions apart (the default), while a session the
-// bot started as one of yours stays among the rest of Sessions (boardLists.ts `botTops`).
+// bot started as one of yours stays among the rest of Sessions (boardLists.ts `botTops`), its row
+// saying the bot started it (LaneRow.tsx `StartedByChip`).
 // bot-started-check.js has Started sessions under their session.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-helpers-check.js
 (function () {
@@ -23,7 +24,23 @@
       check('and not in Needs you', !q('.ca-sessionlist [id$="::' + key + '"]'));
       var started = rowOf(window.__BOT_STARTED__);
       check('a session it started stays among the rest', started.length === 1 && !!started[0].closest('.ca-sessionlist') && !started[0].closest('.ca-orchestrators'), started.map(function (r) { return r.id; }).join(' '));
-      done();
+      // Its row names the bot, so it reads as neither yours alone nor a helper (LaneRow.tsx `StartedByChip`).
+      var by = started[0] && started[0].querySelector('.ca-startedbychip');
+      check('saying the bot started it, by its face', !!by && /Started by/.test(by.textContent) && by.textContent.indexOf('🛡️') >= 0 && /Started by Security obligations/.test(by.title), by ? by.textContent + ' / ' + by.title : started[0] && started[0].textContent);
+      check('and no helper chip', !!started[0] && !started[0].querySelector('.ca-helperchip'));
+      check('no other row says it', all('.ca-startedbychip').length === 1, String(all('.ca-startedbychip').length));
+      if (!by) return done();
+      // Its row selected first, a double-click on the chip (a row's chips act on one) selects the bot.
+      var botSelected = function () { return q('.ca-orchestrators .is-selected[id$="::claude:claude:api-openapi"]'); };
+      var fireOn = function (el, type, detail) { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail: detail })); };
+      ['mousedown', 'mouseup', 'click'].forEach(function (t) { fireOn(started[0], t, 1); });
+      return until(function () { return started[0].classList.contains('is-selected') && !botSelected(); }, 5000, 'its row selected')
+        .then(function () {
+          [1, 2].forEach(function (n) { ['mousedown', 'mouseup', 'click'].forEach(function (t) { fireOn(by, t, n); }); });
+          fireOn(by, 'dblclick', 2);
+          return until(botSelected, 5000, 'the bot selected');
+        })
+        .then(function () { check('a double-click on it shows the bot', true); done(); });
     })
     .then(null, stopped);
 })();

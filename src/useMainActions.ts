@@ -17,7 +17,7 @@ import { findMovedCopy } from './handoff';
 import { boardOrderWith, columnWith, kanbanCardId, kanbanStep, orderedIds, type KanbanActs } from './kanban';
 import type { BoardRow } from './lanes';
 import { useLatest } from './latest';
-import { movedTargets } from './lineage';
+import { botStarters, movedTargets } from './lineage';
 import { laneCanOf, selectFinishedAction, sessionCanOf, type MainHas, type MovingSession } from './mainCan';
 import { helperActsOf } from './mainHelpers';
 import { reorderKey } from './mainKeys';
@@ -402,6 +402,8 @@ export function useMainActions(deps: MainActionsDeps) {
   // here; its menu. And a side conversation's row under its session, or a row of its chip's card:
   // the session selected, and the side conversation above its box, which takes what's typed.
   const movedByKey = useMemo(() => movedTargets(allHomes), [allHomes]);
+  // The bot that started each full session a bot started, which its row names (lineage.ts `botStarters`).
+  const botStartersByKey = useMemo(() => botStarters(allHomes), [allHomes]);
   const { showSideOf, helperActions } = helperActsOf({ homes, archivedItems, picks, focusBox, facets, setFacets, setHelpersShownList, sessionRows: activeSessions, lanes, openRow, sessionMenu });
 
   /** A worktree's right-click menu, as every window has it (menus.ts), with this window's own. */
@@ -528,6 +530,7 @@ export function useMainActions(deps: MainActionsDeps) {
     laneMenu,
     actionsRef,
     movedByKey,
+    botStartersByKey,
     showSideOf,
     helperActions,
     kanbanActs,
