@@ -122,6 +122,7 @@ mod runcode;
 pub mod schedules;
 mod search;
 mod send;
+pub mod sentfile;
 pub mod serve;
 pub mod server;
 mod setup;

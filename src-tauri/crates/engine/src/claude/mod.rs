@@ -335,6 +335,10 @@ impl crate::harness::Adapter for ClaudeCode {
         crate::transcript::file_tool_output(&path, conversation::conversation_items_full, cursor, n)
     }
 
+    fn conversation_at(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64) -> anyhow::Result<Vec<crate::transcript::Item>> {
+        crate::transcript::file_at(&record(self, ctx, s)?, conversation_items, cursor)
+    }
+
     fn writing(&self, s: &crate::model::Session) -> Option<String> {
         live::stream(&s.key)
     }

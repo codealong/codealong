@@ -270,18 +270,18 @@ const MAX_BACK: u64 = (1 << 53) / EARLIER - 1;
 /// read (actions.rs `boundary_may_read_in`).
 pub fn page_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, before: Option<u64>, limit: usize, may_read: impl Fn(&str) -> Result<(), String>) -> Result<Page> {
     let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
-    let find = |k: &str| {
-        may_read(k).map_err(|why| anyhow::anyhow!(why))?;
-        match find_with(board, archived, cfg, k) {
-            Ok((s, account)) => Ok((Cow::Borrowed(s), account)),
-            // One whose conversation went on in its copy doesn't show (`/background`'s job hides
-            // the window's it left), though its record is still there.
-            Err(e) if k != key => unlisted(cfg, k).ok_or(e),
-            Err(e) => Err(e),
-        }
-    };
-    let page = page_back(find, copied, key, before, limit);
-    page
+    page_back(|k| found(board, archived, cfg, key, &may_read, k), copied, key, before, limit)
+}
+
+/// The files the call at `(cursor, n)` in the conversation of the session `key` handed you
+/// (`Item::sent`), each a full path, as the session's own record says; none where no call there
+/// handed you any. They're what another device may read of this one's files (actions.rs
+/// `sent_file`), so nothing the device says of them counts.
+pub fn sent_at(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, (cursor, n): (u64, u32), may_read: impl Fn(&str) -> Result<(), String>) -> Result<Vec<String>> {
+    let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
+    let (s, account) = copies_back(&|k: &str| found(board, archived, cfg, key, &may_read, k), &copied, key, cursor / EARLIER)?;
+    let items = adapter(s.harness).conversation_at(&Ctx { account: &account }, &s, cursor % EARLIER)?;
+    Ok(items.into_iter().find(|i| i.n == n).and_then(|i| i.sent).map(|sent| sent.files).unwrap_or_default())
 }
 
 /// Full tool output for the clipped item at `(cursor, n)` in session `key`, walking back into
@@ -296,39 +296,23 @@ pub fn tool_output_with(
     may_read: impl Fn(&str) -> Result<(), String>,
 ) -> Result<codealong_peer::api::ToolOutput> {
     let copied = |s: &Session| copy_of(s, |k| crate::origins::current().origin_of(k));
-    let find = |k: &str| {
-        may_read(k).map_err(|why| anyhow::anyhow!(why))?;
-        match find_with(board, archived, cfg, k) {
-            Ok((s, account)) => Ok((Cow::Borrowed(s), account)),
-            Err(e) if k != key => unlisted(cfg, k).ok_or(e),
-            Err(e) => Err(e),
-        }
-    };
-    tool_output_back(find, copied, key, cursor, n)
+    let (s, account) = copies_back(&|k: &str| found(board, archived, cfg, key, &may_read, k), &copied, key, cursor / EARLIER)?;
+    adapter(s.harness)
+        .tool_output(&Ctx { account: &account }, &s, cursor % EARLIER, n)?
+        .ok_or_else(|| anyhow::anyhow!("That tool output is no longer in the session's record."))
 }
 
-/// Resolves `(cursor, n)` across `cursor / EARLIER` copied ancestors and asks the resolved
-/// session's adapter for that item's full output.
-fn tool_output_back<'a>(
-    find: impl Fn(&str) -> Found<'a>,
-    copied: impl Fn(&Session) -> Option<String>,
-    key: &str,
-    cursor: u64,
-    n: u32,
-) -> Result<codealong_peer::api::ToolOutput> {
-    let back = cursor / EARLIER;
-    let (mut s, mut account) = find(key)?;
-    for _ in 0..back {
-        let from = copied_before(&find, &copied, &s).ok_or_else(|| anyhow::anyhow!("Codealong can't find the session this one was copied from any more."))?;
-        (s, account) = find(&from)?;
-        if let Some(shows) = shows(&s) {
-            find(&shows)?;
-        }
+/// The session `k` for reading the conversation of the session `key` (its own, or one it was
+/// copied from), if `may_read` lets its asker.
+fn found<'a>(board: &'a Board, archived: &'a crate::archived::ArchivedIndex, cfg: &'a Config, key: &str, may_read: &impl Fn(&str) -> Result<(), String>, k: &str) -> Found<'a> {
+    may_read(k).map_err(|why| anyhow::anyhow!(why))?;
+    match find_with(board, archived, cfg, k) {
+        Ok((s, account)) => Ok((Cow::Borrowed(s), account)),
+        // One whose conversation went on in its copy doesn't show (`/background`'s job hides
+        // the window's it left), though its record is still there.
+        Err(e) if k != key => unlisted(cfg, k).ok_or(e),
+        Err(e) => Err(e),
     }
-    let ctx = Ctx { account: &account };
-    adapter(s.harness)
-        .tool_output(&ctx, &s, cursor % EARLIER, n)?
-        .ok_or_else(|| anyhow::anyhow!("That tool output is no longer in the session's record."))
 }
 
 /// The session `s` is a copy of. The board gives a copy moved to another account the origin of
@@ -358,15 +342,7 @@ type Found<'a> = Result<(Cow<'a, Session>, Cow<'a, AccountCfg>)>;
 /// back, `find` looking a session up and `copied` naming the session one was copied from.
 fn page_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session) -> Option<String>, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
     let back = before.map_or(0, |b| b / EARLIER);
-    let (mut s, mut account) = find(key)?;
-    for _ in 0..back {
-        let from = copied_before(&find, &copied, &s).ok_or_else(|| anyhow::anyhow!("Codealong can't find the session this one was copied from any more."))?;
-        (s, account) = find(&from)?;
-        // One that shows another's record until it writes its own: that one's to read too.
-        if let Some(shows) = shows(&s) {
-            find(&shows)?;
-        }
-    }
+    let (s, account) = copies_back(&find, &copied, key, back)?;
     let ctx = Ctx { account: &account };
     let a = adapter(s.harness);
     let mut page = a.conversation(&ctx, &s, before.map(|b| b % EARLIER), limit)?;
@@ -386,6 +362,21 @@ fn page_back<'a>(find: impl Fn(&str) -> Found<'a>, copied: impl Fn(&Session) -> 
         }
     }
     Ok(page)
+}
+
+/// The session `back` copies back from the session `key`: itself at 0.
+fn copies_back<'a>(find: &impl Fn(&str) -> Found<'a>, copied: &impl Fn(&Session) -> Option<String>, key: &str, back: u64) -> Found<'a> {
+    anyhow::ensure!(back <= MAX_BACK, "Codealong can't read that far back.");
+    let (mut s, mut account) = find(key)?;
+    for _ in 0..back {
+        let from = copied_before(find, copied, &s).ok_or_else(|| anyhow::anyhow!("Codealong can't find the session this one was copied from any more."))?;
+        (s, account) = find(&from)?;
+        // One that shows another's record until it writes its own: that one's to read too.
+        if let Some(shows) = shows(&s) {
+            find(&shows)?;
+        }
+    }
+    Ok((s, account))
 }
 
 /// The session whose record comes before the one `s` shows: the one it was copied from, or, for
@@ -725,6 +716,21 @@ pub fn file_newer(path: &Path, parse: Parse, after: u64) -> Result<Page> {
         }
     }
     Ok(Page { items, before: None, after: end })
+}
+
+/// What the line of a JSON-lines record that starts at `cursor` says; nothing where no line starts.
+pub fn file_at(path: &Path, parse: Parse, cursor: u64) -> Result<Vec<Item>> {
+    let mut f = std::fs::File::open(path)?;
+    if cursor > 0 {
+        let mut before = [0u8; 1];
+        f.seek(SeekFrom::Start(cursor - 1))?;
+        // Past the record's end, too.
+        if f.read(&mut before)? == 0 || before[0] != b'\n' {
+            return Ok(Vec::new());
+        }
+    }
+    let line = crate::util::read_line_at(path, cursor, LINE_MAX as u64 + 1).unwrap_or_default();
+    Ok(items_of(line.as_bytes(), parse, cursor))
 }
 
 fn items_of(line: &[u8], parse: Parse, cursor: u64) -> Vec<Item> {
@@ -1572,6 +1578,33 @@ mod tests {
         let minimal = serde_json::json!({ "items": [{ "at": 1, "kind": "agent", "text": "Hi", "cursor": 0, "n": 0 }], "before": null, "after": 5 });
         let parsed: WirePage = serde_json::from_value(minimal).unwrap();
         assert_eq!((parsed.items.len(), parsed.items[0].shell, &parsed.items[0].file, parsed.after), (1, false, &None, 5));
+    }
+
+    /// What another device may read of this one's files is what the session's own record says a
+    /// call handed you, at the place its conversation has that call.
+    #[test]
+    fn the_files_a_call_sent_are_read_from_the_record_at_its_place() {
+        let dir = crate::fixtures::scratch("sent-at");
+        let path = dir.join("s.jsonl");
+        let call = |id: &str, name: &str, files: &[&str]| serde_json::json!({ "type": "tool_use", "id": id, "name": name, "input": { "files": files, "caption": "Before and after" } });
+        let said = |content: Vec<Value>| serde_json::json!({ "type": "assistant", "timestamp": "2026-12-10T10:00:00Z", "cwd": "/Users/me/projects/northwind-app", "message": { "content": content } }).to_string();
+        let lines = [
+            said(vec![serde_json::json!({ "type": "text", "text": "Here they are." }), call("t1", "SendUserFile", &["/tmp/shots/before.png", "shots/after.png"])]),
+            said(vec![call("t2", "Read", &["/Users/me/.ssh/id_ed25519"])]),
+            said(vec![call("t3", "SendUserFile", &["/tmp/shots/teaser.mp4"])]),
+        ];
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let sent = |at: u64, n: u32| file_at(&path, crate::claude::conversation_items, at).unwrap().into_iter().find(|i| i.n == n).and_then(|i| i.sent).map(|s| s.files).unwrap_or_default();
+        // As a page places it.
+        let page = file_page(&path, crate::claude::conversation_items, None, 60).unwrap();
+        let placed: Vec<(u64, u32)> = page.items.iter().filter(|i| i.sent.is_some()).map(|i| (i.cursor, i.n)).collect();
+        assert_eq!(placed.iter().map(|&(at, n)| sent(at, n)).collect::<Vec<_>>(), [vec!["/tmp/shots/before.png".to_string(), "/Users/me/projects/northwind-app/shots/after.png".into()], vec!["/tmp/shots/teaser.mp4".into()]]);
+        // What isn't such a call hands over nothing, whatever it names: the words beside one, a
+        // read, the middle of a line, past the record's end.
+        let read = lines[0].len() as u64 + 1;
+        for (at, n) in [(0, 0), (read, 0), (1, 0), (lines[0].find("{\"caption\"").unwrap() as u64, 0), (1 << 40, 0)] {
+            assert!(sent(at, n).is_empty(), "{at}:{n}");
+        }
     }
 
     #[test]

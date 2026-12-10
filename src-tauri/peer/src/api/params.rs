@@ -359,6 +359,20 @@ pub struct ImageKeep {
     pub data: String,
 }
 
+/// `session-sent-file`: the call that handed it over, by its place in the conversation
+/// (`Item::cursor` and `Item::n`), which of the files it lists (`file`, from 0), and the byte
+/// the part starts at.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct SentFile {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    pub cursor: u64,
+    pub n: u32,
+    pub file: u32,
+    pub from: u64,
+}
+
 /// `image-read`: how a prompt refers to it, `images/<hash>.<ext>`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]

@@ -606,6 +606,14 @@ impl Client {
         data_encoding::BASE64.decode(image.data.as_bytes()).map_err(|_| "The image didn't arrive whole.".to_string())
     }
 
+    /// A part of a file a session's agent on `device` handed you (`api::SENT_FILE`): its bytes, and
+    /// the part as `device` answered it, for how big the file is and when it changed.
+    pub fn sent_file(&self, device: &str, file: &params::SentFile) -> std::result::Result<(Vec<u8>, api::FilePart), String> {
+        let part: api::FilePart = read(self.ask(device, api::SENT_FILE, of(file), IMAGE_WAIT)?)?;
+        let bytes = data_encoding::BASE64.decode(part.data.as_bytes()).map_err(|_| "The file didn't arrive whole.".to_string())?;
+        Ok((bytes, part))
+    }
+
     /// Snoozes your review of PRs on `device` (`owner/name#number`) until `until`, or wakes it.
     pub fn pr_snooze(&self, device: &str, keys: &[String], until: Option<i64>) -> std::result::Result<(), String> {
         self.ask(device, api::PR_SNOOZE, of(params::Snooze { keys: keys.to_vec(), until, ..Default::default() }), ACT_WAIT).map(|_| ())
