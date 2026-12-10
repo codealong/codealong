@@ -6,12 +6,21 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::rollout::{error_message, event_payload, file_path_of, is_turn_event, prose_of};
-use crate::transcript::{clip_input, clip_output, item, kept_whole, stopped, text_of, Image, Item, Page, IMAGES};
+use crate::transcript::{clip_input, clip_output_to, item, kept_whole, stopped, text_of, Image, Item, Page, FULL_OUTPUT_MAX, IMAGES, OUTPUT_MAX};
 use crate::util::{code, one_line, read_line_at, without_cd};
 
 /// One rollout line as conversation items (transcript.rs): prompts and replies, and completed
 /// commands, file changes, MCP calls and searches with what they gave back.
 pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
+    conversation_items_capped(v, at, OUTPUT_MAX)
+}
+
+/// Like `conversation_items`, keeping full tool output up to `FULL_OUTPUT_MAX` for on-demand loads.
+pub fn conversation_items_full(v: &Value, at: i64) -> Vec<Item> {
+    conversation_items_capped(v, at, FULL_OUTPUT_MAX)
+}
+
+fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item> {
     if let Some((you, t)) = prose_of(v) {
         let images = if you { prompt_images(v) } else { Vec::new() };
         return vec![Item { images, ..item(at, if you { "you" } else { "agent" }, t) }];
@@ -47,11 +56,13 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
                     let exit = it.get("exit_code").and_then(Value::as_i64);
                     // One you ran with `!` in its box.
                     if s("source") == "user_shell" {
-                        return user_shell(it, at, &script, shell, exit);
+                        return user_shell(it, at, &script, shell, exit, output_max);
                     }
+                    let (output, output_clipped) = clip_output_to(&s("aggregated_output"), output_max);
                     vec![Item {
                         input: Some(clip_input(&script)),
-                        output: Some(clip_output(&s("aggregated_output"))),
+                        output: Some(output),
+                        output_clipped,
                         failed: exit.is_some_and(|c| c != 0),
                         shell,
                         // The folder the agent chose for it, often another worktree than the thread's.
@@ -83,9 +94,17 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
                 }
                 Some("McpToolCall") => {
                     let result = it.get("result");
+                    let (output, output_clipped) = match result.and_then(|r| r.get("content")) {
+                        Some(c) => {
+                            let (o, clipped) = clip_output_to(&text_of(c), output_max);
+                            (Some(o), clipped)
+                        }
+                        None => (None, false),
+                    };
                     vec![Item {
                         input: it.get("arguments").map(|a| clip_input(&serde_json::to_string_pretty(a).unwrap_or_default())),
-                        output: result.and_then(|r| r.get("content")).map(|c| clip_output(&text_of(c))),
+                        output,
+                        output_clipped,
                         failed: result.and_then(|r| r.get("isError")).and_then(Value::as_bool) == Some(true),
                         ..item(at, "tool", format!("{} · {}", s("server"), s("tool")))
                     }]
@@ -125,7 +144,7 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
 /// "user_shell"`, then a user `response_item` `<user_shell_command>` holding the command and
 /// what it printed, which the model reads and the panel doesn't. The command is yours and its
 /// output its result, as Claude Code's bash mode shows (claude/conversation.rs `shell_items`).
-fn user_shell(it: &Value, at: i64, script: &str, shell: bool, exit: Option<i64>) -> Vec<Item> {
+fn user_shell(it: &Value, at: i64, script: &str, shell: bool, exit: Option<i64>, output_max: usize) -> Vec<Item> {
     let id = it.get("id").and_then(Value::as_str).map(String::from);
     let command = script.trim();
     let you = Item {
@@ -136,7 +155,8 @@ fn user_shell(it: &Value, at: i64, script: &str, shell: bool, exit: Option<i64>)
         ..item(at, "you", format!("! {command}"))
     };
     let printed = it.get("aggregated_output").and_then(Value::as_str).unwrap_or("");
-    vec![you, Item { id, output: Some(clip_output(printed)), failed: exit.is_some_and(|c| c != 0), ..item(at, "result", "") }]
+    let (output, output_clipped) = clip_output_to(printed, output_max);
+    vec![you, Item { id, output: Some(output), output_clipped, failed: exit.is_some_and(|c| c != 0), ..item(at, "result", "") }]
 }
 
 // A prompt's images are in the rollout twice. The `UserMessage` item names each as you gave it:

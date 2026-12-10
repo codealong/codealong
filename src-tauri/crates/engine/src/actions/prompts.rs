@@ -20,6 +20,15 @@ pub(super) fn newer(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(transcript::newer_with(&board, &archived, &*cfg()?, c.session()?, p.after).map_err(words)?)
 }
 
+/// Full output of a single clipped tool call at `(cursor, n)`, loaded on demand when expanded.
+pub(super) fn tool_output(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::ToolOutput = c.read()?;
+    let (board, archived) = engine.snapshot();
+    let cfg = cfg()?;
+    let may_read = |key: &str| boundary_may_read_in(&cfg, &board, &archived, c.from, key);
+    to_value(transcript::tool_output_with(&board, &archived, &cfg, c.session()?, p.cursor, p.n, may_read).map_err(words)?)
+}
+
 /// What it waits on you to allow, when Codealong can answer for it (`Adapter::pending`).
 pub(super) fn pending(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(pending_of(engine, c.session()?)?)

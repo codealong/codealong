@@ -12,12 +12,21 @@ use super::peer::{FROM_CODEALONG, FROM_YOU};
 use super::registry::session_entry;
 use super::transcript::{comment_in, comment_quote, is_synthetic_placeholder, prompt_words, ran_a_turn, tool_request, typed_text, unmarked_command, without_context, you_typed, INTERRUPTED, SEND_FILE};
 use crate::harness::Link;
-use crate::transcript::{clip_input, clip_output, item, kept_whole, stopped, text_of, Image, Item};
+use crate::transcript::{clip_input, clip_output_to, item, kept_whole, stopped, text_of, Image, Item, FULL_OUTPUT_MAX, OUTPUT_MAX};
 use crate::util::{one_line, parse_rfc3339_ms, read_line_at, read_range, scan_lines_back, unescape_html};
 
 /// One transcript line as conversation items (transcript.rs): a prompt you typed, the agent's
 /// text and tool calls, a tool's result by the call's id, and notes.
 pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
+    conversation_items_capped(v, at, OUTPUT_MAX)
+}
+
+/// Like `conversation_items`, keeping full tool output up to `FULL_OUTPUT_MAX` for on-demand loads.
+pub fn conversation_items_full(v: &Value, at: i64) -> Vec<Item> {
+    conversation_items_capped(v, at, FULL_OUTPUT_MAX)
+}
+
+fn conversation_items_capped(v: &Value, at: i64, output_max: usize) -> Vec<Item> {
     let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
     if flag("isSidechain") {
         return Vec::new();
@@ -30,7 +39,7 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
             if let Some(peer) = line_peer(v) {
                 return vec![peer_item(at, &peer)];
             }
-            if let Some(said) = shell_items(v, at) {
+            if let Some(said) = shell_items(v, at, output_max) {
                 return vec![said];
             }
             let images = images_of(v.pointer("/message/content"), v.get("imagePasteIds"));
@@ -55,29 +64,7 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
             if flag("isMeta") {
                 return Vec::new();
             }
-            let Some(parts) = v.pointer("/message/content").and_then(Value::as_array) else { return Vec::new() };
-            let results: Vec<&Value> = parts.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("tool_result")).collect();
-            // The line's `toolUseResult` is its one result's: for questions, what you answered,
-            // and for an artifact, where it is.
-            let answers = if results.len() == 1 { answers_of(v.get("toolUseResult")) } else { Default::default() };
-            let link = if results.len() == 1 { artifact_of(v.get("toolUseResult")) } else { None };
-            let mut out = Vec::new();
-            for p in results {
-                let output = text_of(p.get("content").unwrap_or(&Value::Null));
-                // A No with words of yours, at the prompt or from Codealong: the call was refused,
-                // and the words are a message of yours.
-                let said = output.strip_prefix(REFUSED_SAYING.trim_end()).map(str::trim).filter(|w| !w.is_empty());
-                out.push(Item {
-                    id: p.get("tool_use_id").and_then(Value::as_str).map(String::from),
-                    output: Some(if said.is_some() { "Denied.".into() } else { clip_output(&output) }),
-                    failed: p.get("is_error").and_then(Value::as_bool) == Some(true),
-                    answers: answers.clone(),
-                    link: link.clone(),
-                    ..item(at, "result", "")
-                });
-                out.extend(said.map(|w| item(at, "you", w)));
-            }
-            out
+            tool_result_items(v, at, output_max)
         }
         // A message you sent while it worked: Claude Code writes it when the turn takes it in, as
         // a `queued_command` attachment rather than a prompt. Background tasks' notifications
@@ -139,6 +126,36 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
     }
 }
 
+/// The `tool_result` items on a `user` transcript line, with their answers, artifact links, and
+/// any refusal words you typed as a follow-up message of yours.
+fn tool_result_items(v: &Value, at: i64, output_max: usize) -> Vec<Item> {
+    let Some(parts) = v.pointer("/message/content").and_then(Value::as_array) else { return Vec::new() };
+    let results: Vec<&Value> = parts.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("tool_result")).collect();
+    // The line's `toolUseResult` is its one result's: for questions, what you answered,
+    // and for an artifact, where it is.
+    let answers = if results.len() == 1 { answers_of(v.get("toolUseResult")) } else { Default::default() };
+    let link = if results.len() == 1 { artifact_of(v.get("toolUseResult")) } else { None };
+    let mut out = Vec::new();
+    for p in results {
+        let output = text_of(p.get("content").unwrap_or(&Value::Null));
+        // A No with words of yours, at the prompt or from Codealong: the call was refused,
+        // and the words are a message of yours.
+        let said = output.strip_prefix(REFUSED_SAYING.trim_end()).map(str::trim).filter(|w| !w.is_empty());
+        let (output, output_clipped) = if said.is_some() { ("Denied.".into(), false) } else { clip_output_to(&output, output_max) };
+        out.push(Item {
+            id: p.get("tool_use_id").and_then(Value::as_str).map(String::from),
+            output: Some(output),
+            output_clipped,
+            failed: p.get("is_error").and_then(Value::as_bool) == Some(true),
+            answers: answers.clone(),
+            link: link.clone(),
+            ..item(at, "result", "")
+        });
+        out.extend(said.map(|w| item(at, "you", w)));
+    }
+    out
+}
+
 /// The images a prompt came with, which Claude Code keeps in the prompt's own line: a screenshot
 /// pasted into the terminal, which the text names `[Image #N]` by the line's `imagePasteIds`
 /// (numbered through the session, in the images' order), or one attached in the Claude app,
@@ -159,7 +176,7 @@ fn images_of(content: Option<&Value>, paste_ids: Option<&Value>) -> Vec<Image> {
 /// The command is yours, with the line's `uuid` for its id, and its output is its result, as a
 /// call's is. A failure's words come in `bash-stderr` ("Command failed: …"), with nothing else to
 /// tell it from a command that writes there as it works.
-fn shell_items(v: &Value, at: i64) -> Option<Item> {
+fn shell_items(v: &Value, at: i64, output_max: usize) -> Option<Item> {
     let content = v.pointer("/message/content")?.as_str()?;
     let between = |tag: &str| {
         let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
@@ -180,7 +197,8 @@ fn shell_items(v: &Value, at: i64) -> Option<Item> {
     }
     if content.starts_with("<bash-stdout>") || content.starts_with("<bash-stderr>") {
         let printed = [between("bash-stdout"), between("bash-stderr")].into_iter().flatten().map(str::trim_end).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n");
-        return Some(Item { id: line_id("parentUuid"), output: Some(clip_output(&printed)), ..item(at, "result", "") });
+        let (output, output_clipped) = clip_output_to(&printed, output_max);
+        return Some(Item { id: line_id("parentUuid"), output: Some(output), output_clipped, ..item(at, "result", "") });
     }
     None
 }

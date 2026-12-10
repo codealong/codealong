@@ -18,7 +18,7 @@ use crate::config::AccountCfg;
 use crate::harness::{Applied, Look, Said, Wake};
 use crate::model::{Harness, ModeKind, Session, SessionMode};
 use crate::procs;
-use crate::transcript::{clip_input, clip_output, item, kept_whole, Item, Page};
+use crate::transcript::{clip_input, clip_output_to, item, kept_whole, Item, Page, FULL_OUTPUT_MAX, OUTPUT_MAX};
 use crate::util::{code, home, one_line, truncate};
 
 /// A session as the database has it, with the latest message each way.
@@ -964,7 +964,15 @@ pub fn terminal_for<'a>(terminals: &'a [Terminal], row: &SessionRow, latest_in_d
 /// An OpenCode message's items (transcript.rs): a user's text, an assistant's text and tool
 /// parts, or a command you ran in the session's shell.
 pub fn conversation_items(v: &Value, seq: u64, at: i64) -> Vec<Item> {
-    if let Some(ran) = shell_items(v, at) {
+    conversation_items_capped(v, seq, at, OUTPUT_MAX)
+}
+
+fn conversation_items_full(v: &Value, seq: u64, at: i64) -> Vec<Item> {
+    conversation_items_capped(v, seq, at, FULL_OUTPUT_MAX)
+}
+
+fn conversation_items_capped(v: &Value, seq: u64, at: i64, output_max: usize) -> Vec<Item> {
+    if let Some(ran) = shell_items(v, at, output_max) {
         return crate::transcript::placed(ran, seq);
     }
     let mut out = Vec::new();
@@ -1011,9 +1019,17 @@ pub fn conversation_items(v: &Value, seq: u64, at: i64) -> Vec<Item> {
                 // One named from the session's folder, which the record doesn't repeat, is taken
                 // from there by transcript.rs (`files_from`).
                 let file = named.map(String::from);
+                let (output, output_clipped) = match output {
+                    Some(o) => {
+                        let (clipped_out, clipped) = clip_output_to(&o, output_max);
+                        (Some(clipped_out), clipped)
+                    }
+                    None => (None, false),
+                };
                 out.push(Item {
                     input: input.map(|i| clip_input(&command.map(String::from).unwrap_or_else(|| serde_json::to_string_pretty(i).unwrap_or_default()))),
-                    output: output.map(|o| clip_output(&o)),
+                    output,
+                    output_clipped,
                     failed,
                     shell,
                     file,
@@ -1043,7 +1059,7 @@ fn file_of<'a>(tool: &str, input: Option<&'a Value>) -> Option<&'a str> {
 /// truncated…}, time}`, `status` `exited` once it has ended. The command is yours and its output
 /// its result, as Claude Code's bash mode shows (claude/conversation.rs `shell_items`); it runs
 /// in the session's folder, which the record doesn't repeat.
-fn shell_items(v: &Value, at: i64) -> Option<Vec<Item>> {
+fn shell_items(v: &Value, at: i64, output_max: usize) -> Option<Vec<Item>> {
     let id = v.get("shellID")?.as_str()?;
     let command = v.get("command")?.as_str()?.trim();
     if command.is_empty() {
@@ -1055,7 +1071,8 @@ fn shell_items(v: &Value, at: i64) -> Option<Vec<Item>> {
     }
     let printed = v.pointer("/output/output").and_then(Value::as_str).unwrap_or("");
     let failed = shell_failed(v);
-    Some(vec![you, Item { id: Some(id.to_string()), output: Some(clip_output(printed)), failed, ..item(at, "result", "") }])
+    let (output, output_clipped) = clip_output_to(printed, output_max);
+    Some(vec![you, Item { id: Some(id.to_string()), output: Some(output), output_clipped, failed, ..item(at, "result", "") }])
 }
 
 /// Whether a `shell` message's command has ended (`shell_items`): 2.0.16's schema has `running`,
@@ -1452,6 +1469,21 @@ impl crate::harness::Adapter for OpenCode {
 
     fn conversation_after(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, after: u64) -> anyhow::Result<Page> {
         Ok(transcript_newer(&ctx.account.home_path().join("opencode.db"), &s.id, after, conversation_items))
+    }
+
+    fn tool_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
+        let Some(db) = open(&ctx.account.home_path().join("opencode.db")) else { return Ok(None) };
+        let Ok((at, data)) = db.query_row(
+            "SELECT time_created, data FROM session_message WHERE session_id = ?1 AND seq = ?2 AND type IN ('user', 'assistant', 'shell')",
+            rusqlite::params![&s.id, cursor as i64],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        ) else {
+            return Ok(None);
+        };
+        let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+        Ok(conversation_items_full(&v, cursor, at).into_iter().nth(n as usize).and_then(|it| {
+            it.output.map(|output| codealong_peer::api::ToolOutput { output, clipped: it.output_clipped })
+        }))
     }
 
     fn open_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {

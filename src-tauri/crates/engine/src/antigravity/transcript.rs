@@ -378,6 +378,15 @@ pub(super) fn user_media(v: &Value) -> Vec<crate::transcript::Image> {
 /// a call's result, which is a step of its own. A call has no id in the record, so each gets
 /// the number of the step its result is written as.
 pub fn conversation_items(v: &Value, _at: i64) -> Vec<Item> {
+    conversation_items_capped(v, OUTPUT_MAX)
+}
+
+/// Like `conversation_items`, keeping full tool output up to `FULL_OUTPUT_MAX` for on-demand loads.
+pub fn conversation_items_full(v: &Value, _at: i64) -> Vec<Item> {
+    conversation_items_capped(v, FULL_OUTPUT_MAX)
+}
+
+fn conversation_items_capped(v: &Value, output_max: usize) -> Vec<Item> {
     let Some(s) = step(v) else { return Vec::new() };
     match (s.source, s.kind) {
         ("USER_EXPLICIT", "USER_INPUT") => {
@@ -404,7 +413,8 @@ pub fn conversation_items(v: &Value, _at: i64) -> Vec<Item> {
         ("MODEL", kind) if !ASIDES.contains(&kind) => {
             let (output, failed) = result_of(s.content, s.status);
             let answers = if output.starts_with("A1: ") { [(NUMBERED.to_string(), vec![output.clone()])].into() } else { Default::default() };
-            vec![Item { id: Some(s.index.to_string()), output: Some(clip_output(&output)), failed, answers, ..item(s.at, "result", "") }]
+            let (clipped_out, output_clipped) = clip_output_to(&output, output_max);
+            vec![Item { id: Some(s.index.to_string()), output: Some(clipped_out), output_clipped, failed, answers, ..item(s.at, "result", "") }]
         }
         _ => Vec::new(),
     }

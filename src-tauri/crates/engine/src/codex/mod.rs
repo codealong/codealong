@@ -292,6 +292,11 @@ impl crate::harness::Adapter for Codex {
         Ok(with_images_before(&rollout, crate::transcript::file_newer(&rollout, conversation_items, after)?))
     }
 
+    fn tool_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
+        let rollout = record(self, ctx, s)?;
+        crate::transcript::file_tool_output(&rollout, conversation::conversation_items_full, cursor, n)
+    }
+
     fn open_calls(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Vec<String> {
         record(self, ctx, s).map(|p| open_calls(&p)).unwrap_or_default()
     }

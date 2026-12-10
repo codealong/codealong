@@ -7489,6 +7489,12 @@ subagents?: Spent | null, };
 
 export type ToolDisplay = "folded" | "compact" | "detailed" | "zen";
 
+export type ToolOutput = { output: string, 
+/**
+ * True when the output still exceeded the on-demand cap (`transcript::FULL_OUTPUT_MAX`).
+ */
+clipped?: boolean, };
+
 export type Training = { account: string, state: TrainingState, 
 /**
  * Why, in words: what the setting is called and where it is, or why the plan is never
@@ -7555,7 +7561,13 @@ glance?: Glance | null, id?: string | null,
 /**
  * A tool's whole input: the command, the file, the arguments.
  */
-input?: string | null, output?: string | null, failed: boolean, 
+input?: string | null, output?: string | null, 
+/**
+ * True when `output` was clipped from a longer record (`transcript::OUTPUT_MAX`): a window
+ * fetches the full output on demand when the call is expanded (`SESSION_TOOL_OUTPUT`). Macs
+ * before 2026-12-10 sent none.
+ */
+outputClipped?: boolean, failed: boolean, 
 /**
  * A prompt of yours the session took back before its agent answered, so the agent never
  * saw it (Claude Code, when a turn is stopped before any reply).

@@ -76,7 +76,7 @@ use start::{background_args, claude_resume_input, default_effort, default_model,
 use transcript::{parse_transcript, reply_text, tool_request, transcript_cwd, transcript_files, typed_text, PLAN, Parsed};
 use trust::{state_file, trust_folder};
 
-pub use conversation::conversation_items;
+pub use conversation::{conversation_items, conversation_items_full};
 pub use held::Held;
 use pending::*;
 use reader::*;
@@ -328,6 +328,11 @@ impl crate::harness::Adapter for ClaudeCode {
             Err(_) if s.live => Ok(Page { items: Vec::new(), before: None, after }),
             Err(e) => Err(e),
         }
+    }
+
+    fn tool_output(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
+        let path = record(self, ctx, s)?;
+        crate::transcript::file_tool_output(&path, conversation::conversation_items_full, cursor, n)
     }
 
     fn writing(&self, s: &crate::model::Session) -> Option<String> {

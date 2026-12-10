@@ -45,7 +45,7 @@ use crate::harness::{Applied, Ctx, Look, Question};
 use crate::launch::{press_all, Key, Press};
 use crate::model::{Harness, ModeKind, Session, SessionMode, Surface};
 use crate::procs;
-use crate::transcript::{clip_input, clip_output, item, kept_whole, Item, Page};
+use crate::transcript::{clip_input, clip_output_to, item, kept_whole, Item, Page, FULL_OUTPUT_MAX, OUTPUT_MAX};
 use crate::util::{code, command_dir, file_name, note_work, one_line, only_looks, parse_rfc3339_ms};
 
 /// The hub app's folder and the command line's, beside each other.
@@ -1534,6 +1534,11 @@ impl crate::harness::Adapter for Antigravity {
     fn conversation_after(&self, ctx: &Ctx, s: &Session, after: u64) -> anyhow::Result<Page> {
         let path = self.record(ctx, s)?;
         Ok(with_answers(&path, crate::transcript::file_newer(&path, conversation_items, after)?))
+    }
+
+    fn tool_output(&self, ctx: &Ctx, s: &Session, cursor: u64, n: u32) -> anyhow::Result<Option<codealong_peer::api::ToolOutput>> {
+        let path = self.record(ctx, s)?;
+        crate::transcript::file_tool_output(&path, conversation_items_full, cursor, n)
     }
 
     /// The command line's conversation takes a prompt typed into its terminal, or a new terminal
