@@ -709,6 +709,13 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
     };
     let open = voice::open_asks(&voice::read_in(&dir, "b-1"));
     assert_eq!(open.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec![ask_a.id.as_str(), ask_b.id.as_str()], "oldest first, neither supersedes the other");
+    // Incomplete multi-question answer (blank second question) is rejected and leaves the ask open.
+    let mut partial = BTreeMap::new();
+    partial.insert("Apply cap at 8?".into(), vec!["Apply now".into()]);
+    assert!(apply_op_in(&dir, Op::Answer { id: "b-1".into(), ask_id: Some(ask_b.id.clone()), at: 0, answers: partial, text: String::new() }, None, Some(&board), &cfg, 49).is_err(), "incomplete multi-question answer");
+    assert!(apply_op_in(&dir, Op::Answer { id: "b-1".into(), ask_id: Some(ask_b.id.clone()), at: 0, answers: BTreeMap::new(), text: "Apply now".into() }, None, Some(&board), &cfg, 49).is_err(), "plain text cannot close a multi-question ask");
+    assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1")).len(), 2, "ask_b stays open after rejected partial answer");
+
     // Answer ask_b with structured answers; ask_a stays open.
     let mut ans = BTreeMap::new();
     ans.insert("Apply cap at 8?".into(), vec!["Apply now".into()]);
@@ -730,15 +737,54 @@ fn a_bots_session_asks_you_and_your_answer_goes_to_it_with_the_question() {
     let queued = crate::schedules::load_runs_in(&dir).unwrap().fired;
     assert!(queued.iter().any(|f| f.codealong && !f.by_hand && f.text.contains("dismissed your ask") && f.text.contains("Cleared manually")));
 
-    // A bot can withdraw its own open ask without queueing a self-message.
+    // A bot can withdraw its own open ask (both unnamed and naming itself) without queueing a
+    // self-wake; another session naming the bot is rejected and cannot spoof a user dismissal.
     let ask_c = match apply_op_in(&dir, Op::Ask { title: "#alerts".into(), text: "".into(), question: "Post?".into(), choices: vec!["Post".into()], questions: vec![], about: vec![] }, Some("claude:claude:now"), Some(&board), &cfg, 60).unwrap() {
         OpResult::Said(e) => e,
         other => panic!("{other:?}"),
     };
     let fired_before = crate::schedules::load_runs_in(&dir).unwrap().fired.len();
-    assert!(apply_op_in(&dir, Op::DismissAsk { id: String::new(), ask_id: Some(ask_c.id.clone()), at: 0, reason: "Auto-resolved".into() }, Some("claude:claude:now"), Some(&board), &cfg, 61).is_ok());
+    assert!(apply_op_in(&dir, Op::DismissAsk { id: "security".into(), ask_id: Some(ask_c.id.clone()), at: 0, reason: "Spoofed".into() }, Some("claude:claude:plain"), Some(&board), &cfg, 60).is_err(), "another session naming the bot cannot dismiss");
+    assert_eq!(voice::open_asks(&voice::read_in(&dir, "b-1")).len(), 1, "rejected dismissal leaves ask open");
+    assert!(apply_op_in(&dir, Op::DismissAsk { id: "security".into(), ask_id: Some(ask_c.id.clone()), at: 0, reason: "Auto-resolved".into() }, Some("claude:claude:now"), Some(&board), &cfg, 61).is_ok(), "bot's own session may withdraw by name");
     assert!(voice::open_asks(&voice::read_in(&dir, "b-1")).is_empty());
     assert_eq!(crate::schedules::load_runs_in(&dir).unwrap().fired.len(), fired_before, "bot self-dismiss posts no self-wake");
+
+    // visible_asks_in applies boundary veiling to authorized vs outside readers.
+    let bdir = support("asks-veil");
+    let mut bcfg = Config::default();
+    bcfg.routing.groups = vec![crate::config::RoutingGroupCfg {
+        name: "authorized".into(),
+        members: vec![crate::config::GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }],
+        boundary: true,
+        ..Default::default()
+    }];
+    change_in(&bdir, |f| {
+        f.bots.push(Bot { id: "b-sec".into(), slug: "sec".into(), name: "Sec".into(), account: "authorized".into(), ..Bot::default() });
+        Ok(())
+    })
+    .unwrap();
+    voice::append_in(
+        &bdir,
+        "b-sec",
+        &[voice::Entry {
+            kind: voice::Kind::Ask,
+            at: 100,
+            id: "ask-secret".into(),
+            title: "Rotate prod key".into(),
+            questions: vec![codealong_peer::api::Question { question: "Rotate now?".into(), header: None, options: vec![], multi_select: false, form: None }],
+            about: vec!["claude:claude-work:h1".into()],
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    let inside = crate::boundary::Reader { account: "claude-work".into(), qualifies: true };
+    let outside = crate::boundary::Reader { account: "claude".into(), qualifies: true };
+    let unqual = crate::boundary::Reader { account: "claude-work".into(), qualifies: false };
+    assert_eq!(visible_asks_in(&bdir, &bcfg, None, "b-sec").unwrap().len(), 1, "user terminal reads it");
+    assert_eq!(visible_asks_in(&bdir, &bcfg, Some(&inside), "b-sec").unwrap().len(), 1, "authorized reader inside boundary reads it");
+    assert!(visible_asks_in(&bdir, &bcfg, Some(&outside), "b-sec").unwrap().is_empty(), "reader outside boundary is veiled");
+    assert!(visible_asks_in(&bdir, &bcfg, Some(&unqual), "b-sec").unwrap().is_empty(), "unqualified reader is veiled");
 
     // Legacy asks (written without an id) keep legacy semantics and remain answerable by `at`.
     voice::append_in(&dir, "b-1", &[voice::Entry { kind: voice::Kind::Ask, at: 70, text: "Legacy question?".into(), choices: vec!["Yes".into()], ..Default::default() }]).unwrap();

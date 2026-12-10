@@ -1375,7 +1375,7 @@ export type BotAsk = {
  */
 id?: string, 
 /**
- * When it asked (ms).
+ * When it asked (ms), which legacy answers name it by (`params::BotAnswer::at`).
  */
 at: number, title?: string, 
 /**
@@ -1383,9 +1383,24 @@ at: number, title?: string,
  */
 text?: string, 
 /**
- * Normalized questions (always at least one: legacy asks synthesize one from `text` + `choices`).
+ * Normalized questions (always at least one on newly built asks: legacy asks synthesize one
+ * from `text` + `choices`).
  */
-questions: Array<Question>, about?: Array<string>, };
+questions: Array<Question>, about?: Array<string>, 
+/**
+ * Legacy single-question text, populated alongside `questions` so older peers reading
+ * `BotCard::ask` keep working.
+ */
+question?: string, 
+/**
+ * Legacy single-question choice labels, populated alongside `questions` for older peers.
+ */
+choices?: Array<string>, 
+/**
+ * The session that asked, by its key on the bot's Mac: what a boundary group keeps from a
+ * reader outside it goes by it, after another session has taken over too.
+ */
+session?: string, };
 
 export type BotConversation = { 
 /**
@@ -1393,8 +1408,8 @@ export type BotConversation = {
  */
 entries: Array<BotEntry>, 
 /**
- * Where they start among all of its entries: the page before is asked for from there, and
- * there's none before 0.
+ * Where they start among all of its entries: the page before is asked for from there
+ * (`params::BotPage::before`), and there's none before 0.
  */
 start: number, };
 
@@ -1404,7 +1419,8 @@ export type BotEntry = { kind: BotEntryKind,
  */
 at: number, text?: string, 
 /**
- * The session it's of; none for what you wrote before a session was there to take it.
+ * The session it's of, by its key on the bot's Mac; none for what you wrote before a session
+ * was there to take it.
  */
 session?: string, 
 /**
@@ -1649,7 +1665,7 @@ export type BotOpResult = Bot | { removed: string, } | ScheduleFired | BotEntry 
 
 export type BotStatusLine = { line: string, at: number, 
 /**
- * The session that wrote it.
+ * The session that wrote it, by its key on the bot's Mac.
  */
 session: string, };
 

@@ -32,16 +32,31 @@
     })
     .then(function () {
       var tray = q('.ca-botask-tray');
+      var findAnswer = function () {
+        return all('.ca-composer-foot button', q('.ca-botask-tray')).filter(function (b) { return /Answer/.test(b.textContent); })[0];
+      };
+      var before = findAnswer();
+      check('Answer stays disabled while a question is still unanswered', !!before && before.disabled, before ? String(before.disabled) : 'missing');
       var choices = all('.ca-question-choice', tray);
       choices[0].click();
-      var answerBtn = all('.ca-composer-foot button', tray).filter(function (b) { return /Answer/.test(b.textContent); })[0];
-      check('Answer button enables once questions are picked', !!answerBtn && !answerBtn.disabled, answerBtn ? answerBtn.textContent : 'missing');
+      return until(function () { var b = findAnswer(); return b && !b.disabled ? b : null; }, 3000, 'Answer button enables once all questions are picked');
+    })
+    .then(function (answerBtn) {
+      check('Answer button enables once all questions are picked', !!answerBtn && !answerBtn.disabled, answerBtn ? answerBtn.textContent : 'missing');
       answerBtn.click();
       return until(function () { return sent('bot_op').some(function (a) { return a.op && a.op.op === 'answer'; }); }, 3000, 'the structured answer sent');
     })
     .then(function () {
       var op = sent('bot_op').filter(function (a) { return a.op && a.op.op === 'answer'; })[0].op;
-      check('answer carries ask_id and structured answers map', op.id === 'b-sec' && op.ask_id === 'ask-triage' && op.answers && op.answers['Rotate the staging signing key today or wait for Monday?'][0] === 'Rotate today', JSON.stringify(op));
+      check(
+        'answer carries ask_id and all questions in structured answers map',
+        op.id === 'b-sec'
+          && op.ask_id === 'ask-triage'
+          && op.answers
+          && op.answers['Rotate the staging signing key today or wait for Monday?'][0] === 'Rotate today'
+          && op.answers['Which stale advisories should I close as not affected?'][0] === 'GHSA-8m2c (unused)',
+        JSON.stringify(op),
+      );
       return until(function () { return /Image library advisory/.test((q('.ca-botask-tray .ca-botask-title') || {}).textContent || ''); }, 3000, 'remaining ask surfaces');
     })
     .then(function () {

@@ -514,7 +514,8 @@ fn ask_in(support: &std::path::Path, by: Option<&str>, board: Option<&Board>, ti
     Ok(asked)
 }
 
-/// Cleans structured `answers`, falling back to plain `text` when `answers` is empty.
+/// Cleans structured `answers`, falling back to plain `text` for single-question asks when
+/// `answers` is empty, and requiring a non-empty answer for every question in a multi-question ask.
 fn normalize_answers(asked: &voice::OpenAsk, raw: BTreeMap<String, Vec<String>>, text: &str) -> Result<BTreeMap<String, Vec<String>>> {
     let mut cleaned = BTreeMap::new();
     for (k, vals) in raw {
@@ -527,15 +528,29 @@ fn normalize_answers(asked: &voice::OpenAsk, raw: BTreeMap<String, Vec<String>>,
             cleaned.insert(key, vals);
         }
     }
-    if !cleaned.is_empty() {
+    if cleaned.is_empty() {
+        let t = text.trim();
+        if t.is_empty() {
+            bail!("Say what to answer it.");
+        }
+        if asked.questions.len() > 1 {
+            bail!("Answer every question before submitting.");
+        }
+        let key = asked.questions.first().map(|q| q.question.clone()).unwrap_or_else(|| asked.headline().to_string());
+        cleaned.insert(key, vec![t.to_string()]);
         return Ok(cleaned);
     }
-    let t = text.trim();
-    if t.is_empty() {
-        bail!("Say what to answer it.");
+    if asked.questions.len() > 1 {
+        let missing: Vec<&str> = asked
+            .questions
+            .iter()
+            .filter(|q| !cleaned.contains_key(&q.question))
+            .map(|q| q.header.as_deref().unwrap_or(&q.question))
+            .collect();
+        if !missing.is_empty() {
+            bail!("Answer every question before submitting (missing: {}).", missing.join(", "));
+        }
     }
-    let key = asked.questions.first().map(|q| q.question.clone()).unwrap_or_else(|| asked.headline().to_string());
-    cleaned.insert(key, vec![t.to_string()]);
     Ok(cleaned)
 }
 
@@ -989,6 +1004,27 @@ pub fn mark_status(lanes: &mut [crate::model::Lane], bots: &[Item]) {
             }
         }
     }
+}
+
+/// Open asks of bot `bot_id` that `reader` is allowed to see (`veil`): builds the bot's status,
+/// session and open asks from `support` and clears them whenever the bot or its sessions sit
+/// inside a boundary group that excludes `reader`.
+pub fn visible_asks_in(support: &std::path::Path, cfg: &Config, reader: Option<&crate::boundary::Reader>, bot_id: &str) -> Result<Vec<voice::OpenAsk>> {
+    let file = load_in(support)?;
+    let Some(bot) = file.find(bot_id).cloned() else { bail!("There's no bot named {bot_id}. `codealong bot list` lists them.") };
+    let runs = schedules::load_runs_in(support)?;
+    let track = runs.of.get(&bot.id);
+    let mut item = Item {
+        session: track.and_then(|t| t.thread.clone()),
+        kept: track.and_then(|t| t.was.last().map(|p| p.key.clone())),
+        past: track.map(|t| t.was.clone()).unwrap_or_default(),
+        status: voice::status_in(support, &bot.id),
+        asks: voice::open_asks(&voice::read_in(support, &bot.id)),
+        bot,
+        ..Item::default()
+    };
+    veil(cfg, reader, std::slice::from_mut(&mut item));
+    Ok(item.asks)
 }
 
 /// The bots as a reader its account's boundary group keeps out has them (`boundary::reads_for`):
