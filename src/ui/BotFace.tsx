@@ -25,6 +25,7 @@ import { QueueStrip, type Hotkeys, type Queue } from './SessionPanel';
 import { TalkButton } from './SessionReply';
 import { placeIcon } from './StartControls';
 import { SessionLink } from './SessionLink';
+import { BotAskOver } from './BotAsk';
 import { BotConversation, BotStatus } from './BotConversation';
 
 /** The first lines of a bot's notes, read again when it writes them. */
@@ -411,6 +412,7 @@ export function BotPanel({ bot, session, lane, now, usage, lanes, onEdit, onMenu
           {!bot.starting && <p className="ca-empty">{wakeWords(bot, now)}</p>}
         </div>
       )}
+      <BotAskOver bot={bot} now={now} />
       <BotBox bot={bot} usage={usage} lanes={lanes} now={now} report={report} />
     </aside>
   );

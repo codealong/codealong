@@ -6,8 +6,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { botAskDraftKey, foldBotAsk, selectBotAsk } from '../botConversation';
 import { writeDraft } from '../drafts';
 import * as fx from '../testing/fixtures';
-import type { BotAsk, BotItem } from '../types';
+import type { BotAsk, BotItem, Session } from '../types';
 import { BotAskOver } from './BotAsk';
+import { BotPanel } from './BotFace';
+import { Reply } from './SessionReply';
 
 // A bot's open-asks tray over its composer (BotAsk.tsx `BotAskOver`): multi-question stepping,
 // several concurrent asks queued below oldest-first, draft preservation across switches,
@@ -93,15 +95,21 @@ describe('a bot’s open-asks tray over its composer', () => {
     expect(qrows[0].textContent).toContain('Log triage & infra decisions');
     expect(qrows[0].textContent).toContain('2 questions');
 
-    // Switch to ask2, pick question 1 (auto-advances to step 2), then switch back to ask1.
+    // Switch to ask2, pick question 1 (auto-advances to blank step 2): Answer must stay disabled
+    // until every question in the ask has an answer, and ⌘⏎ must not submit incomplete answers.
     act(() => qrows[0].click());
     expect(host.querySelector('.ca-botask-title')?.textContent).toBe('Log triage & infra decisions');
     // Recommended badge renders quietly beside the recommended option.
     expect(host.querySelector('.ca-question-rec')?.textContent).toBe('Recommended');
     const choices = host.querySelectorAll<HTMLButtonElement>('.ca-question-choice');
     act(() => choices[0].click());
-    // Step 1 picked -> auto-advanced to Step 2 ("Push the cache check PR?").
+    // Step 1 picked -> auto-advanced to blank Step 2 ("Push the cache check PR?").
     expect(host.querySelector('.ca-approval-label')?.textContent).toContain('Push the cache check PR?');
+    const disabledAnswer = [...host.querySelectorAll<HTMLButtonElement>('.ca-composer-foot button')].find((b) => b.textContent?.includes('Answer'))!;
+    expect(disabledAnswer.disabled).toBe(true);
+    act(() => disabledAnswer.click());
+    await settle();
+    expect(engine.sent('bot_op')).toEqual([]);
 
     // Switch back to ask1: ask2's queued row shows "1 of 2 answered".
     const backRow = host.querySelector<HTMLButtonElement>('.ca-botask-qrow')!;
@@ -153,5 +161,114 @@ describe('a bot’s open-asks tray over its composer', () => {
     await settle();
     expect(engine.sent('bot_op')).toEqual([{ op: { op: 'dismiss-ask', id: 'b-sec', ask_id: 'ask-1', at: 1000 }, face: null }]);
     expect(host.querySelector('.ca-botask-title')?.textContent).toBe('Log triage & infra decisions');
+  });
+
+  it('yields global ⌘⏎ to a pending tool approval so answering a selected ask (even after switching) leaves the tool approval pending', async () => {
+    const waitingSession: Session = fx.session({
+      key: 'claude:claude:sec',
+      status: 'needs',
+      asks: false,
+      excerpt: 'Wants to run · terraform plan',
+      bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 14, current: true, paused: false },
+    });
+    engine.answer('session_pending', { id: 'tool-1', label: 'Bash', input: 'terraform plan', always: false });
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        createElement(Reply, {
+          session: waitingSession,
+          terminal: 'Ghostty',
+          onOpen: () => {},
+          keys: true,
+          above: createElement(BotAskOver, { bot: botWith([ask1, ask2]), session: waitingSession, now: 5000, keys: true }),
+        }),
+      ),
+    );
+    await settle();
+    // SessionApproval owns global ⌘⏎ (Allow), so BotAskOver does not advertise ⌘⏎ while tool approval is up.
+    const tray = host.querySelector('.ca-botask-tray')!;
+    expect(tray.querySelector('.ca-composer-foot kbd')).toBeNull();
+    // Switch from ask1 to ask2, fill both questions, and answer via ⌘⏎ inside the tray's own-answer box.
+    act(() => tray.querySelector<HTMLButtonElement>('.ca-botask-qrow')!.click());
+    act(() => host.querySelectorAll<HTMLButtonElement>('.ca-botask-tray .ca-question-choice')[0].click());
+    const ownInput = host.querySelector<HTMLInputElement>('.ca-botask-tray .ca-question-own')!;
+    act(() => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      set.call(ownInput, 'Hold till Friday');
+      ownInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => ownInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })));
+    await settle();
+    expect(engine.sent('bot_op').map((m) => (m as { op: { op: string; ask_id?: string } }).op)).toEqual([
+      {
+        op: 'answer',
+        id: 'b-sec',
+        ask_id: 'ask-2',
+        at: 2000,
+        answers: {
+          'Apply worker cap at 8?': ['Apply the cap now'],
+          'Push the cache check PR?': ['Hold till Friday'],
+        },
+      },
+    ]);
+    // Tool approval was never allowed or touched.
+    expect(engine.sent('session_answer')).toEqual([]);
+  });
+
+  it('mounts the ask tray inside BotPanel when the bot has no current session so archived-session asks remain answerable', async () => {
+    const lane = fx.lane({ id: '/r/app', path: '/r/app', project: 'Northwind', callsign: 'api' });
+    const bot = {
+      id: 'b-sec',
+      slug: 'security',
+      name: 'Security',
+      n: 14,
+      said: 1000,
+      paused: false,
+      starting: false,
+      past: [],
+      runs: [],
+      triggers: [],
+      dashboards: [],
+      attached: [],
+      asks: [ask1],
+      bot: { id: 'b-sec', slug: 'security', name: 'Security', account: '', folder: '/r/app', prompt: 'Watch.', may: { send: true, start: true, wake: false } },
+    } as unknown as BotItem;
+    engine.answer('bot_conversation', { start: 0, entries: [{ kind: 'ask', id: 'ask-1', at: 1000, title: 'Low disk cleanup', questions: ask1.questions }] });
+    const standIn = fx.session({ key: 'bot:b-sec', title: 'Security', bot: { id: 'b-sec', slug: 'security', name: 'Security', n: 14, current: false, paused: false } });
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        createElement(BotPanel, {
+          bot,
+          session: standIn,
+          lane,
+          now: 5000,
+          usage: [],
+          lanes: [lane],
+          onEdit: () => {},
+          report: { error: () => {}, info: () => {} },
+        }),
+      ),
+    );
+    await settle();
+    expect(host.querySelector('.ca-botask-tray .ca-botask-title')?.textContent).toBe('Low disk cleanup');
+    act(() => host.querySelectorAll<HTMLButtonElement>('.ca-botask-tray .ca-question-choice')[0].click());
+    const answerBtn = [...host.querySelectorAll<HTMLButtonElement>('.ca-botask-tray .ca-composer-foot button')].find((b) => b.textContent?.includes('Answer'))!;
+    act(() => answerBtn.click());
+    await settle();
+    expect(engine.sent('bot_op')).toEqual([
+      {
+        op: {
+          op: 'answer',
+          id: 'b-sec',
+          ask_id: 'ask-1',
+          at: 1000,
+          answers: { 'Pick caches to clear:': ['Nx cache'] },
+        },
+        face: null,
+      },
+    ]);
   });
 });

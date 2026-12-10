@@ -20,6 +20,7 @@ import { dialogUp } from './focusTrap';
 import { Markdown } from './Markdown';
 import { Button, Chip, cx, Icon } from './primitives';
 import { answeredOf, QuestionSteps, stillOffered, useQuestionPicks } from './QuestionList';
+import { takesReply } from './replyWays';
 
 /** Visible queued rows before collapsing the rest under "+N more asks". */
 const QUEUE_CAP = 3;
@@ -145,7 +146,8 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
   const questions = ask.questions;
   const p = useQuestionPicks(questions, () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { picks: {}, own: {}, at: 0 }));
   useAskDraftSync(draft, askKey, questions, p);
-  const { at, answers, ready, next, go } = p;
+  const { at, answers, answered, next, go } = p;
+  const allAnswered = answered.every(Boolean);
   const [busy, setBusy] = useState<'answer' | 'dismiss' | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -166,7 +168,7 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
   };
 
   const submit = () => {
-    if (!ready || busy) return;
+    if (!allAnswered || busy) return;
     const payload = wireAnswers(answers);
     if (Object.keys(payload).length) runOp('answer', { op: 'answer', id: bot.id, ask_id: ask.id || null, at: ask.at, answers: payload });
   };
@@ -179,7 +181,7 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
   actRef.current = () => {
     if (folded) onFold(false);
     else if (next !== null) go(next);
-    else submit();
+    else if (allAnswered) submit();
   };
   useEffect(() => {
     if (!keys) return;
@@ -222,7 +224,7 @@ function ActiveAskBody({ bot, ask, askKey, now, compact, keys, moreCount, folded
             Next
           </Button>
         ) : (
-          <Button variant="primary" size="sm" icon="check" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy !== null || !ready} onClick={submit}>
+          <Button variant="primary" size="sm" icon="check" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy !== null || !allAnswered} title={!allAnswered ? 'Answer every question first' : undefined} onClick={submit}>
             Answer
           </Button>
         )}
@@ -235,14 +237,15 @@ export interface BotAskOverProps {
   bot: BotItem | undefined;
   /** Fallback bot when `bot` isn't passed separately (e.g. `header.bot` in the main panel). */
   fallbackBot?: BotItem;
-  session: Session;
+  /** The session shown, or omitted/null in `BotPanel` when the bot has no current session. */
+  session?: Session | null;
   now?: number;
   compact?: boolean;
   keys?: boolean;
 }
 
 /** Docked open-asks tray over a bot's composer while the bot has one or more open asks:
- *  renders in the Main Window, Waiting Window, Notch, and Peek. */
+ *  renders in the Main Window (with or without a current session), Waiting Window, Notch, and Peek. */
 export function BotAskOver({ bot: directBot, fallbackBot, session, now = 0, compact = false, keys = false }: BotAskOverProps) {
   const bot = directBot ?? fallbackBot;
   const botId = bot?.id ?? '';
@@ -250,7 +253,12 @@ export function BotAskOver({ bot: directBot, fallbackBot, session, now = 0, comp
   const [closedKeys, setClosedKeys] = useState<string[]>([]);
   const [showAllQueue, setShowAllQueue] = useState(false);
 
-  const isCurrent = !!session.bot?.current;
+  // With a session, show only on the bot's current session (not an archived/earlier session);
+  // without a session (`BotPanel`), show any open asks left behind by an earlier session.
+  const isCurrent = session ? !!session.bot?.current : true;
+  // When the session is also waiting on a blocking harness approval/question (`!takesReply`),
+  // `SessionApproval` is the sole owner of global ⌘⏎ so the shortcut can never collide with Allow.
+  const trayKeys = keys && (!session || takesReply(session));
   const botAsks = bot?.asks;
   const open = useMemo(() => {
     if (!botAsks?.length || !isCurrent) return [];
@@ -292,7 +300,7 @@ export function BotAskOver({ bot: directBot, fallbackBot, session, now = 0, comp
         askKey={activeKey}
         now={now}
         compact={compact}
-        keys={keys}
+        keys={trayKeys}
         moreCount={queued.length}
         folded={ui.folded}
         onFold={(on) => foldBotAsk(bot.id, on)}

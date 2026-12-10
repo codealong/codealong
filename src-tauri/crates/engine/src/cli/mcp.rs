@@ -162,12 +162,13 @@ fn tools() -> Value {
 /// Runs tool `tool` for the bot's session `tools.n`: what it said, or why it didn't.
 fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
     if tool == "asks" {
-        let _ = speaker(tools)?;
-        let open = bots::voice::open_asks(&bots::voice::read_in(&crate::config::support_dir(), &tools.bot));
+        let (key, _board, cfg, reader) = speaker(tools)?;
+        let reader = mcp_reader(reader, &key);
+        let open = bots::visible_asks_in(&crate::config::support_dir(), &cfg, reader.as_ref(), &tools.bot).map_err(crate::util::words)?;
         return serde_json::to_string_pretty(&open).map_err(|e| e.to_string());
     }
     let op = op_of(tool, args)?;
-    let (key, board, cfg) = speaker(tools)?;
+    let (key, board, cfg, _reader) = speaker(tools)?;
     match bots::apply_op(op, Some(&key), Some(&board), &cfg, now_ms()).map_err(crate::util::words)? {
         OpResult::Said(e) if e.kind == bots::voice::Kind::Ask => Ok(format!("Asked ({}) in your conversation with your user: their answer comes to you as a message.", e.id)),
         OpResult::Said(e) if e.kind == bots::voice::Kind::Dismiss => Ok(format!("Dismissed {}.", e.reply_to.as_deref().unwrap_or("ask"))),
@@ -175,6 +176,13 @@ fn call(tools: &BotTools, tool: &str, args: &Value) -> Result<String, String> {
         OpResult::Status(s) => Ok(format!("Your status: {}", s.line)),
         _ => Ok("Done.".into()),
     }
+}
+
+/// Reader boundary for an MCP call: uses the verified `Client::reader`, or falls back to an
+/// unqualified reader for `key`'s account so an agent MCP call never escalates to user-terminal
+/// visibility if process-ancestry lookup misses.
+fn mcp_reader(verified: Option<crate::boundary::Reader>, key: &str) -> Option<crate::boundary::Reader> {
+    verified.or_else(|| crate::boundary::account_of_key(key).map(|a| crate::boundary::Reader { account: a.to_string(), qualifies: false }))
 }
 
 /// Parses an `ask` payload (used by both MCP `ask` and `codealong bot ask --file`).
@@ -252,7 +260,7 @@ fn op_of(tool: &str, args: &Value) -> Result<Op, String> {
 /// speaks by: Codealong's server's board, started as any command starts it when none answers.
 /// Waited for a moment, as a session that's just started is the bot's once it shows, within
 /// seconds of its first words.
-fn speaker(tools: &BotTools) -> Result<(String, Board, crate::config::Config), String> {
+fn speaker(tools: &BotTools) -> Result<(String, Board, crate::config::Config, Option<crate::boundary::Reader>), String> {
     let deadline = Instant::now() + SHOWS;
     let key = loop {
         let owned = crate::bots::sessions(&crate::bots::load().map_err(crate::util::words)?, &crate::schedules::load_runs().map_err(crate::util::words)?);
@@ -266,7 +274,8 @@ fn speaker(tools: &BotTools) -> Result<(String, Board, crate::config::Config), S
     let mut c = Client::new(false, super::may_start_server(), false);
     let cfg = c.cfg().map_err(crate::util::words)?.clone();
     let board = c.raw_board().map_err(crate::util::words)?.clone();
-    Ok((key, board, cfg))
+    let reader = c.reader().map_err(crate::util::words)?;
+    Ok((key, board, cfg, reader))
 }
 
 /// Why a call can't speak for the bot: for good, or until its session shows.
@@ -374,5 +383,10 @@ mod tests {
         assert!(matches!(speaker_in(&owned(vec![session("plain")]), &tools), Err(Wait::NotYet(_))));
         // A bot's first session, numbered 1, is the one it marks 0 before it's counted.
         assert_eq!(speaker_in(&owned(vec![bot_session("first", 0, true)]), &BotTools { bot: "b-sec".into(), n: 1 }), Ok("first".into()));
+        // MCP reader preserves a verified reader and falls back to an unqualified reader for the
+        // session's account (never None / user-terminal privileges).
+        let verified = crate::boundary::Reader { account: "claude-work".into(), qualifies: true };
+        assert_eq!(mcp_reader(Some(verified.clone()), "claude:claude-work:s1"), Some(verified));
+        assert_eq!(mcp_reader(None, "claude:claude-work:s1"), Some(crate::boundary::Reader { account: "claude-work".into(), qualifies: false }));
     }
 }

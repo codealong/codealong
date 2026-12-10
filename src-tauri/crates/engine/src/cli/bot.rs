@@ -321,8 +321,7 @@ pub(super) fn bot(cmd: BotCmd, c: &mut Client, json: bool) -> Result<()> {
     };
     let by = match &op {
         Op::Save { bot } if bot.id.is_empty() => find_me(c)?.0,
-        Op::Send { .. } | Op::Say { .. } | Op::Status { .. } | Op::Ask { .. } => find_me(c)?.0,
-        Op::DismissAsk { id, .. } if id.trim().is_empty() => find_me(c)?.0,
+        Op::Send { .. } | Op::Say { .. } | Op::Status { .. } | Op::Ask { .. } | Op::DismissAsk { .. } => find_me(c)?.0,
         _ => None,
     };
     // Whether a bot being removed has a session, for the line that says what becomes of it.
@@ -420,17 +419,20 @@ pub(super) fn bot_items(c: &mut Client) -> Result<Vec<bots::Item>> {
     let (file, schedules, runs) = (bots::load()?, schedules::load()?, schedules::load_runs()?);
     let cfg = c.cfg()?.clone();
     let mut items = bots::items(&file, &schedules, &runs, c.board()?, &cfg, now_ms(), &Local);
+    let support = crate::config::support_dir();
     if c.app.is_some() {
         let board = c.board()?;
         for i in &mut items {
             if let Some(live) = board.bots.iter().find(|b| b.bot.id == i.bot.id) {
                 i.attached = live.attached.clone();
             }
+            i.asks = bots::voice::open_asks(&bots::voice::read_in(&support, &i.bot.id));
         }
     } else {
         let seen = crate::state::SeenState::load().unwrap_or_default();
         for i in &mut items {
             i.attached = seen.attached_to_bot(&i.bot.id);
+            i.asks = bots::voice::open_asks(&bots::voice::read_in(&support, &i.bot.id));
         }
     }
     // The dashboards each keeps, as the windows have them, while there are dashboards.
@@ -580,32 +582,34 @@ fn ask_op(a: BotAskArgs) -> Result<Op> {
     Ok(Op::Ask { title: a.title.unwrap_or_default(), text: String::new(), question, choices: a.choices, questions: vec![], about: a.about })
 }
 
-/// Lists open asks awaiting your user's answer for `bot` (or for the current bot session when omitted).
+/// Lists open asks awaiting your user's answer for `bot` (or for the current bot session when
+/// omitted), routed through `bot_items` so boundary veiling applies to the caller.
 fn list_asks(c: &mut Client, bot: Option<&str>, json: bool) -> Result<()> {
-    let id = match bot {
-        Some(name) => bots::load()?.find(name).ok_or_else(|| no_bot(name))?.id.clone(),
+    let items = bot_items(c)?;
+    let target = match bot {
+        Some(name) => find_item(&items, name)?,
         None => {
             let Some(me) = find_me(c)?.0 else {
                 bail!("Name a bot (`codealong bot asks <bot>`), or run this from inside a bot's session.");
             };
             let board = c.board()?;
             let Some((_, s)) = board.session(&me) else { bail!("Codealong doesn't know the session {me}.") };
-            match s.bot.as_ref() {
-                Some(b) => b.id.clone(),
-                None => bail!("This session isn't one of Codealong's bots: pass a bot name (`codealong bot asks <bot>`)."),
-            }
+            let Some(b) = s.bot.as_ref() else {
+                bail!("This session isn't one of Codealong's bots: pass a bot name (`codealong bot asks <bot>`).");
+            };
+            find_item(&items, &b.id)?
         }
     };
-    let open = bots::voice::open_asks(&bots::voice::read_in(&crate::config::support_dir(), &id));
+    let open = &target.asks;
     if json {
-        return print_json(&open);
+        return print_json(open);
     }
     if open.is_empty() {
         println!("No open asks.");
         return Ok(());
     }
     let now = now_ms();
-    for a in &open {
+    for a in open {
         let aid = if a.id.is_empty() { format!("at:{}", a.at) } else { a.id.clone() };
         println!("{aid}  {}  ({} question{}, {} ago)", a.headline(), a.questions.len(), if a.questions.len() == 1 { "" } else { "s" }, ago(now - a.at));
     }
