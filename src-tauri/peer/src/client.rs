@@ -137,6 +137,47 @@ struct State {
     cache_dirty: bool,
 }
 
+/// High-water mark for a closed or stopped side conversation, by id. Compares the server's
+/// monotonic `rev` when non-zero so stopping or unqueueing (which shrinks `turns`) never causes a
+/// reopened follow-up with the same or fewer turns to be dropped as stale; falls back to
+/// `turns.len()` for older peers that don't send `rev`.
+#[derive(Clone, Copy, Default)]
+struct SideStamp {
+    turns: usize,
+    rev: u64,
+}
+
+impl SideStamp {
+    const FORGOTTEN: Self = Self { turns: usize::MAX, rev: u64::MAX };
+
+    fn of(side: &api::Side) -> Self {
+        Self { turns: side.turns.len(), rev: side.rev }
+    }
+
+    fn merge(prev: Option<Self>, next: Self) -> Self {
+        let Some(prev) = prev else { return next };
+        if prev.turns == usize::MAX {
+            return Self::FORGOTTEN;
+        }
+        if prev.rev > 0 && next.rev > 0 {
+            if next.rev >= prev.rev { next } else { prev }
+        } else {
+            Self { turns: prev.turns.max(next.turns), rev: prev.rev.max(next.rev) }
+        }
+    }
+
+    fn covers(self, side: &api::Side) -> bool {
+        if self.turns == usize::MAX {
+            return true;
+        }
+        if self.rev > 0 && side.rev > 0 {
+            side.rev <= self.rev
+        } else {
+            side.turns.len() <= self.turns
+        }
+    }
+}
+
 /// One device's side conversations, as it last said (`Msg::Side`) or was read: each session's
 /// open one, and the ones closed while their copies answer. What it says comes from more than one
 /// thread there (a copy's, a close), so what says less than it said before came late, and is
@@ -147,10 +188,10 @@ struct Sides {
     open: HashMap<String, api::Side>,
     /// By id.
     closing: HashMap<String, api::Side>,
-    /// How many questions each one had as it closed, and each closed one as it stopped answering,
-    /// by id: one is open again only once it's asked again, and answers again never.
-    closed_at: HashMap<String, usize>,
-    stopped_at: HashMap<String, usize>,
+    /// High-water mark of each conversation as it closed, and each closed one as it stopped
+    /// answering, by id: one is open again only once it's asked again (or advances `rev`).
+    closed_at: HashMap<String, SideStamp>,
+    stopped_at: HashMap<String, SideStamp>,
     /// How often each session's were told of, so a read that answers after one was is dropped:
     /// what was told is newer.
     told: HashMap<String, u64>,
@@ -158,28 +199,30 @@ struct Sides {
 
 impl Sides {
     fn take(&mut self, side: api::Side) {
-        let turns = side.turns.len();
+        let mark = SideStamp::of(&side);
         if side.closed {
-            if self.stopped_at.get(&side.id).is_some_and(|n| turns <= *n) {
+            if self.stopped_at.get(&side.id).is_some_and(|m| m.covers(&side)) {
                 return;
             }
-            // Open again with a question more since.
+            // Open again with a question more (or newer revision) since.
             let open = self.open.get(&side.key).filter(|o| o.id == side.id);
-            if open.is_some_and(|o| o.turns.len() > turns) {
+            let open_newer = open.is_some_and(|o| if o.rev > 0 && side.rev > 0 { o.rev > side.rev } else { o.turns.len() > side.turns.len() });
+            if open_newer {
                 return;
             }
             if open.is_some() {
                 self.open.remove(&side.key);
             }
-            let at = self.closed_at.entry(side.id.clone()).or_default();
-            *at = (*at).max(turns);
+            let next = SideStamp::merge(self.closed_at.get(&side.id).copied(), mark);
+            self.closed_at.insert(side.id.clone(), next);
             if !side.running {
-                self.stopped_at.insert(side.id.clone(), turns);
+                let stopped = SideStamp::merge(self.stopped_at.get(&side.id).copied(), mark);
+                self.stopped_at.insert(side.id.clone(), stopped);
             }
             self.closing.insert(side.id.clone(), side);
         } else if side.turns.is_empty() {
             self.open.remove(&side.key);
-        } else if !self.closed_at.get(&side.id).is_some_and(|n| turns <= *n) {
+        } else if !self.closed_at.get(&side.id).is_some_and(|m| m.covers(&side)) {
             // Asked again as it was read, one closed is the open one.
             self.closing.remove(&side.id);
             self.open.insert(side.key.clone(), side);
@@ -189,7 +232,7 @@ impl Sides {
     /// Gone for good: what it says as it stops is dropped.
     fn forget(&mut self, id: &str) {
         self.closing.remove(id);
-        self.stopped_at.insert(id.to_string(), usize::MAX);
+        self.stopped_at.insert(id.to_string(), SideStamp::FORGOTTEN);
     }
 
     fn told(&self, key: &str) -> u64 {
@@ -661,7 +704,8 @@ impl Client {
             let done: Vec<String> = sides.closing.values().filter(|c| c.key == key && !kept.iter().any(|k| k.id == c.id && k.answering)).map(|c| c.id.clone()).collect();
             for id in done {
                 if let Some(c) = sides.closing.remove(&id) {
-                    sides.stopped_at.insert(id, c.turns.len());
+                    let stopped = SideStamp::merge(sides.stopped_at.get(&id).copied(), SideStamp::of(&c));
+                    sides.stopped_at.insert(id, stopped);
                 }
             }
         }
@@ -680,8 +724,8 @@ impl Client {
         if let Some(sides) = st.sides.get_mut(&hex).filter(|s| s.told(key) == told) {
             // It's open again only once it's asked again: what said it was open came before.
             if let Some(open) = sides.open.remove(key) {
-                let at = sides.closed_at.entry(open.id).or_default();
-                *at = (*at).max(open.turns.len());
+                let next = SideStamp::merge(sides.closed_at.get(&open.id).copied(), SideStamp::of(&open));
+                sides.closed_at.insert(open.id, next);
             }
         }
         drop(st);
@@ -1192,6 +1236,36 @@ mod tests {
         sides.forget("7-1");
         sides.take(api::Side { closed: true, running: false, ..side(&["Because it is."]) });
         assert!(sides.closing.is_empty());
+
+        // With `Side::rev`: closing with 1 active + 1 queued turn (turns=2, rev=10), stopping on
+        // the Mac (draining the queue to turns=1, rev=11), then reopening the same ID with a
+        // follow-up (turns=2, rev=12) and its completed answer (turns=2, rev=13) must all be
+        // accepted, while a stale pre-close update (rev=9) is still dropped.
+        let mut sides = Sides::default();
+        sides.take(api::Side { closed: true, rev: 10, ..side(&["half", ""]) });
+        assert_eq!(sides.closing["7-1"].turns.len(), 2);
+        sides.take(api::Side { closed: true, running: false, rev: 11, ..side(&["half"]) });
+        assert_eq!(sides.closing["7-1"].turns.len(), 1);
+        assert!(!sides.closing["7-1"].running);
+        // Stale pre-close open update is dropped.
+        sides.take(api::Side { rev: 9, ..side(&["half", ""]) });
+        assert!(sides.open.is_empty());
+        // Follow-up reopens the same ID with 2 turns again (same length as at close, newer rev).
+        sides.take(api::Side { rev: 12, ..side(&["half", ""]) });
+        assert!(sides.closing.is_empty());
+        assert_eq!(sides.open["k"].turns.len(), 2);
+        assert_eq!(sides.open["k"].rev, 12);
+        // Completed answer for that follow-up is accepted too.
+        sides.take(api::Side { running: false, rev: 13, ..side(&["half", "Here!"]) });
+        assert!(!sides.open["k"].running);
+        assert_eq!(sides.open["k"].turns[1].answer, "Here!");
+        // Reopening across a Mac server restart also works when `rev` advances monotonically.
+        sides.take(api::Side { closed: true, running: false, rev: 1_797_000_000_000_000, ..side(&["half", "Here!"]) });
+        assert!(sides.open.is_empty());
+        sides.take(api::Side { rev: 1_797_000_000_500_000, ..side(&["half", "Here!", ""]) });
+        assert_eq!(sides.open["k"].turns.len(), 3);
+        sides.take(api::Side { running: false, rev: 1_797_000_000_600_000, ..side(&["half", "Here!", "After restart!"]) });
+        assert_eq!(sides.open["k"].turns[2].answer, "After restart!");
     }
 
     #[test]

@@ -251,10 +251,31 @@ struct State {
     rev: u64,
 }
 
+/// Wall-clock microseconds since Unix epoch, used as a floor for `State::rev` so `Side::rev`
+/// stays strictly monotonic across server restarts while remaining an exact JS `number`
+/// (`< Number.MAX_SAFE_INTEGER`, 2^53 - 1) until the year 2255.
+fn now_us() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_micros().min(u64::MAX as u128) as u64)
+        .unwrap_or(0)
+}
+
 impl State {
     fn next_rev(&mut self) -> u64 {
-        self.rev += 1;
+        self.next_rev_at(now_us())
+    }
+
+    fn next_rev_at(&mut self, now_us: u64) -> u64 {
+        self.rev = self.rev.saturating_add(1).max(now_us.max(1));
         self.rev
+    }
+
+    /// Floors `self.rev` past a saved conversation's `last_at` millisecond timestamp (+1 ms -> µs)
+    /// so reopening it after a server restart advances `rev` even if the wall clock stepped back.
+    fn floor_rev_from_kept(&mut self, last_at_ms: i64) {
+        let floor = (last_at_ms.max(0) as u64).saturating_add(1).saturating_mul(1_000);
+        self.rev = self.rev.max(floor);
     }
     /// The side conversation copy `id` answers: its open one or one closed while it answered,
     /// resolved by the stable copy `id` so a session move (`follow`) that rekeys an open copy
@@ -649,7 +670,10 @@ fn ask_with_opts(key: &str, text: &str, reading: Option<Reading>, chosen: Option
                         o
                     }
                     None => match kept {
-                        Some(Some(k)) => Open::new(Side { id: k.id, key: key.to_string(), turns: k.turns, ended: true, ..Default::default() }, k.title, k.started_at, None),
+                        Some(Some(k)) => {
+                            st.floor_rev_from_kept(k.last_at);
+                            Open::new(Side { id: k.id, key: key.to_string(), turns: k.turns, ended: true, ..Default::default() }, k.title, k.started_at, None)
+                        }
                         Some(None) => bail!(DELETED),
                         // It was closing, and its copy has ended since.
                         None => bail!("Its copy just ended. Ask again."),
@@ -1023,7 +1047,10 @@ fn forget_with_path_hook(path: &Path, key: &str, id: &str, after_owner_check: im
         drop(st);
         after_owner_check();
         let mut st = state();
-        let stopped = st.take_closing_for(&owner, id);
+        let mut stopped = st.take_closing_for(&owner, id);
+        if let Some(o) = stopped.as_mut() {
+            o.side.rev = st.next_rev();
+        }
         if st.keeping.get(id).is_some_and(|k| k.key == owner) {
             st.keeping.remove(id);
         }
@@ -1049,7 +1076,14 @@ fn forget_with_path_hook(path: &Path, key: &str, id: &str, after_owner_check: im
 /// one: forgotten, what it would say isn't wanted either.
 #[cfg(test)]
 fn stop_closing(key: &str, id: &str) {
-    let stopped = state().take_closing_for(key, id);
+    let stopped = {
+        let mut st = state();
+        let mut stopped = st.take_closing_for(key, id);
+        if let Some(o) = stopped.as_mut() {
+            o.side.rev = st.next_rev();
+        }
+        stopped
+    };
     if let Some(mut o) = stopped {
         if let Some(p) = o.proc.take() {
             end(p);
@@ -3008,5 +3042,56 @@ mod tests {
         assert_eq!(after.turns[0].error, None);
         assert_eq!(after.turns[1].answer, "steered:now!");
         close_now(k2);
+    }
+
+    #[test]
+    fn side_rev_is_monotonic_across_restarts_and_reopening_saved_id() {
+        // 1. Within a server process and across a restart (fresh `State::default()`).
+        let t0 = 1_797_000_000_000_000_u64;
+        let mut before_restart = State::default();
+        let r1 = before_restart.next_rev_at(t0);
+        let r2 = before_restart.next_rev_at(t0);
+        assert_eq!(r1, t0);
+        assert_eq!(r2, t0 + 1, "bursts within the same microsecond stay strictly increasing");
+
+        let mut after_restart = State::default();
+        let r3 = after_restart.next_rev_at(t0 + 200_000);
+        assert!(r3 > r2, "new server process advances rev past pre-restart rev");
+
+        // Even if the wall clock stepped backward across a restart, reopening a `Kept` record
+        // floors `rev` past its saved `last_at` millisecond.
+        let mut clock_back = State::default();
+        let saved_ms = (t0 / 1_000) as i64;
+        clock_back.floor_rev_from_kept(saved_ms);
+        let r4 = clock_back.next_rev_at(t0 - 5_000_000);
+        assert!(r4 > r2, "reopen floor keeps rev strictly above any pre-restart rev from saved_ms");
+
+        // 2. End-to-end reopen of a saved `Kept` ID from `sides.json` with `last_at` ahead of wall clock.
+        let key = "test:side:reopen-restart-rev";
+        let kept_in = store::test_dir("side-reopen-restart").join("sides.json");
+        let saved_ms = now_ms() + 5;
+        let pre_restart_max_rev = (saved_ms as u64) * 1_000 + 999;
+        keep_at(
+            &kept_in,
+            Kept {
+                id: "saved-restart-1".into(),
+                key: key.into(),
+                title: "A session".into(),
+                started_at: saved_ms - 1_000,
+                last_at: saved_ms,
+                turns: vec![Turn { id: Some("t1".into()), question: "before restart".into(), answer: "Saved.".into(), done: true, error: None, tool: None, tools: vec![], at: saved_ms - 1_000 }],
+                answering: false,
+                answered_at: None,
+            },
+        )
+        .unwrap();
+
+        let reopened = ask_with_opts(key, "after restart", Some(Reading { id: "saved-restart-1", kept_in: &kept_in }), None, None, false, || controllable(false)).unwrap();
+        assert_eq!(reopened.id, "saved-restart-1");
+        assert!(reopened.rev > pre_restart_max_rev, "reopened rev {} must exceed pre-restart rev {}", reopened.rev, pre_restart_max_rev);
+
+        let progressed = wait_for(key, |s| s.turns.len() == 2 && s.turns[1].answer.contains("after restart"));
+        assert!(progressed.rev > reopened.rev, "subsequent update rev {} must exceed reopened rev {}", progressed.rev, reopened.rev);
+        close_now(key);
     }
 }
