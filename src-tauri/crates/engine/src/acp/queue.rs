@@ -3247,7 +3247,7 @@ done
         );
 
         // Hold account cleanup block BEFORE flushing unwritable adapter.
-        crate::procs::record_unverifiable_cleanup(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, true);
         flush_queued_with_lookup(dead_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg.clone()))));
         {
             let h = &state().sessions[&key];
@@ -3265,7 +3265,7 @@ done
         }
 
         // Settle cleanup -> replacement adapter resumes, switches to opus, and runs the automated prompt once!
-        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, false);
         super::super::handover::on_cleanup_settled(acct);
         super::super::tests::wait_until("replacement delivers switch + prompt after cleanup settles", 10, || {
             !state().sessions[&key].running && std::fs::read_to_string(&repl_log).is_ok_and(|s| s.lines().count() >= 3)
@@ -3345,7 +3345,7 @@ done
         );
 
         // 1. Park dispatch while adapter is still writable and cleanup is blocked (`loaded`/`held` stay true).
-        crate::procs::record_unverifiable_cleanup(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, true);
         flush_queued_with_lookup(live_ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg.clone()))));
         {
             let h = &state().sessions[&key];
@@ -3364,7 +3364,7 @@ done
         }
 
         // 3. Cleanup settles -> replacement adapter resumes, applies opus, and receives prompt once!
-        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, false);
         super::super::handover::on_cleanup_settled(acct);
         super::super::tests::wait_until("replacement delivers switch + prompt once", 10, || {
             !state().sessions[&key].running && std::fs::read_to_string(&repl_log).is_ok_and(|s| s.lines().count() >= 3)

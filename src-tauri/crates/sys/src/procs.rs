@@ -798,9 +798,11 @@ pub use crate::os::procs::CleanupState;
 
 /// Outcome of retiring or force-terminating one `ChildTree`:
 /// - `Verified`: confirmed exited, reaped, and all group/descendant workers verified gone.
-/// - `Pending`: still terminating/reaping in the background orphan reaper (`CleanupTracker.pending`).
-/// - `Unverifiable`: exited or lost leader ownership without full worker verification, recorded in
-///   `CleanupTracker.unverifiable` so dispatch stays gated without losing which tree caused it.
+/// - `Pending`: still terminating/reaping in the background orphan reaper (`CleanupTracker.pending`),
+///   which gates automatic dispatch for its label until the tree exits.
+/// - `Unverifiable`: exited or lost leader ownership without full worker verification; logged and
+///   returned so the caller can keep that tree's own sessions cautious, without permanently
+///   blocking unrelated sessions on the account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CleanupOutcome {
     Verified,
@@ -809,8 +811,7 @@ pub enum CleanupOutcome {
 }
 
 /// Pending background-reaper state exported when a server upgrades (`exec`) while an orphan
-/// `ChildTree` cleanup is still running or an unverifiable-exit obligation remains
-/// (`take_pending_orphan_reapers`).
+/// `ChildTree` cleanup is still running (`take_pending_orphan_reapers`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OrphanCleanup {
     pub label: String,
@@ -905,9 +906,9 @@ impl ChildTree {
 
     /// Polls once during graceful stdin-EOF disposal, refreshing newly spawned live descendants
     /// while the child is still running. Returns `Some(outcome)` once exited and reaped with no
-    /// retained escaped workers remaining (recording `Unverifiable` in `CleanupTracker` if labeled),
-    /// or `None` while still retiring (keeping any tree with retained escaped workers alive for
-    /// forced cleanup or orphan-reaper transfer).
+    /// retained escaped workers remaining (logging `Unverifiable` if labeled without keeping the
+    /// account blocked), or `None` while still retiring (keeping any tree with retained escaped
+    /// workers alive for forced cleanup or orphan-reaper transfer).
     pub fn poll_graceful(&mut self) -> Option<CleanupOutcome> {
         let pid = self.tree.pid();
         let outcome = if pid == 0 {
@@ -943,8 +944,8 @@ impl ChildTree {
                 }
             }
         };
-        if outcome == Some(CleanupOutcome::Unverifiable) && !self.label.is_empty() {
-            record_unverifiable_cleanup(&self.label);
+        if outcome == Some(CleanupOutcome::Unverifiable) {
+            log_unverifiable(&self.label, "graceful exit");
         }
         outcome
     }
@@ -981,14 +982,14 @@ impl ChildTree {
             enqueue_orphan_reaper(self.label, self.tree);
             CleanupOutcome::Pending
         } else {
-            record_unverifiable_cleanup(&self.label);
+            log_unverifiable(&self.label, "leader no longer a child");
             CleanupOutcome::Unverifiable
         }
     }
 
     fn finish_pidless(self) -> CleanupOutcome {
         if self.tree.is_incomplete() {
-            record_unverifiable_cleanup(&self.label);
+            log_unverifiable(&self.label, "carried without live processes");
             CleanupOutcome::Unverifiable
         } else {
             CleanupOutcome::Verified
@@ -999,7 +1000,7 @@ impl ChildTree {
         if self.tree.workers_verified() && kill_ok {
             CleanupOutcome::Verified
         } else {
-            record_unverifiable_cleanup(&self.label);
+            log_unverifiable(&self.label, "reaped with unverified workers");
             CleanupOutcome::Unverifiable
         }
     }
@@ -1008,7 +1009,7 @@ impl ChildTree {
     /// ONE shared `timeout` deadline so multiple stuck survivors never add serial waits. Any trees
     /// still alive at the deadline (or escaped-only cleanups with retained entries) are enqueued
     /// into the shared orphan reaper as `CleanupOutcome::Pending`; trees that finish without full
-    /// verification record `CleanupOutcome::Unverifiable` in `CleanupTracker`.
+    /// verification log and return `CleanupOutcome::Unverifiable` without leaving the account blocked.
     pub fn terminate_all_within(trees: Vec<Self>, timeout: Duration) -> Vec<CleanupOutcome> {
         struct Pending {
             idx: usize,
@@ -1088,36 +1089,47 @@ impl ChildTree {
 struct CleanupTracker {
     /// Process trees currently being killed/reaped in the background (`CleanupOutcome::Pending`).
     pending: Vec<(String, crate::os::procs::ProcessTree)>,
-    /// Labels whose tree exited/relinquished without full worker verification (`CleanupOutcome::Unverifiable`).
-    unverifiable: std::collections::HashSet<String>,
+    #[cfg(any(test, feature = "in-tests"))]
+    blocked_for_test: std::collections::HashSet<String>,
 }
 
 fn cleanup_tracker() -> &'static std::sync::Mutex<CleanupTracker> {
     static TRACKER: std::sync::OnceLock<std::sync::Mutex<CleanupTracker>> = std::sync::OnceLock::new();
-    TRACKER.get_or_init(|| std::sync::Mutex::new(CleanupTracker { pending: Vec::new(), unverifiable: std::collections::HashSet::new() }))
+    TRACKER.get_or_init(|| {
+        std::sync::Mutex::new(CleanupTracker {
+            pending: Vec::new(),
+            #[cfg(any(test, feature = "in-tests"))]
+            blocked_for_test: std::collections::HashSet::new(),
+        })
+    })
 }
 
 static ON_CLEANUP_SETTLED: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = std::sync::OnceLock::new();
 
-/// Registers a callback invoked whenever a background orphan reaper confirms a `Pending` tree
-/// exited cleanly (`workers_verified() == true`) and no other cleanup obligation remains for its
-/// label.
+/// Registers a callback invoked whenever the last pending background orphan reaper for a label
+/// finishes so deferred automatic dispatches for that label can resume.
 pub fn set_on_cleanup_settled(cb: impl Fn(&str) + Send + Sync + 'static) {
     let _ = ON_CLEANUP_SETTLED.set(Box::new(cb));
 }
 
-/// Records an unverifiable-exit obligation for `label` (e.g. an ungrouped adapter or dropped
-/// `NotChild` leader whose workers could not be verified gone).
-pub fn record_unverifiable_cleanup(label: &str) {
+fn log_unverifiable(label: &str, why: &str) {
     if !label.is_empty() {
-        cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner()).unverifiable.insert(label.to_string());
+        eprintln!("Cleanup for {label} finished without verifying every worker exited ({why}); not keeping the account blocked.");
     }
 }
 
 #[cfg(any(test, feature = "in-tests"))]
 #[doc(hidden)]
-pub fn clear_unverifiable_cleanup_for_test(label: &str) {
-    cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner()).unverifiable.remove(label);
+pub fn set_cleanup_blocked_for_test(label: &str, blocked: bool) {
+    if label.is_empty() {
+        return;
+    }
+    let mut t = cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner());
+    if blocked {
+        t.blocked_for_test.insert(label.to_string());
+    } else {
+        t.blocked_for_test.remove(label);
+    }
 }
 
 #[cfg(any(test, feature = "in-tests"))]
@@ -1137,12 +1149,11 @@ pub fn set_hold_orphan_reaper_for(label: &str, hold: bool) {
     }
 }
 
-/// Whether any timed-out `ChildTree` cleanup is still pending in the background reaper or any
-/// unverifiable-exit obligation remains (used by server handover so consecutive upgrades do not
-/// treat the server as idle and drop cleanup ownership).
+/// Whether any timed-out `ChildTree` cleanup is still pending in the background reaper (used by
+/// server handover so consecutive upgrades do not treat the server as idle and drop cleanup
+/// ownership).
 pub fn has_pending_orphan_reapers() -> bool {
-    let t = cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner());
-    !t.pending.is_empty() || !t.unverifiable.is_empty()
+    !cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner()).pending.is_empty()
 }
 
 /// Whether a timed-out `ChildTree` cleanup for `label` (e.g. an ACP account) is still pending in
@@ -1151,16 +1162,19 @@ pub fn has_pending_orphan_for(label: &str) -> bool {
     cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner()).pending.iter().any(|(l, _)| l == label)
 }
 
-/// Whether automatic idle dispatch for `label` is currently gated by either a pending `ChildTree`
-/// cleanup or an unverifiable-exit obligation for `label`.
+/// Whether automatic idle dispatch for `label` is currently gated by a pending `ChildTree`
+/// cleanup for `label`.
 pub fn is_cleanup_blocked(label: &str) -> bool {
     let t = cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner());
-    t.pending.iter().any(|(l, _)| l == label) || t.unverifiable.contains(label)
+    #[cfg(any(test, feature = "in-tests"))]
+    if t.blocked_for_test.contains(label) {
+        return true;
+    }
+    t.pending.iter().any(|(l, _)| l == label)
 }
 
-/// Drains pending background `ChildTree` cleanups and unverifiable-exit obligations matching
-/// `pick(label)` atomically so a server `exec` handover carries each tree's own PID/group/escaped/
-/// verification state without turning a verifiable timeout into a permanent incomplete marker.
+/// Drains pending background `ChildTree` cleanups matching `pick(label)` atomically so a server
+/// `exec` handover carries each pending tree's live PID/group/escaped state to the replacement.
 pub fn take_pending_orphan_reapers(pick: impl Fn(&str) -> bool) -> Vec<OrphanCleanup> {
     let mut t = cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner());
     let mut taken = Vec::new();
@@ -1174,25 +1188,23 @@ pub fn take_pending_orphan_reapers(pick: impl Fn(&str) -> bool) -> Vec<OrphanCle
             i += 1;
         }
     }
-    let unverified: Vec<String> = t.unverifiable.iter().filter(|l| pick(l)).cloned().collect();
-    for label in unverified {
-        t.unverifiable.remove(&label);
-        if !taken.iter().any(|o| o.label == label && o.state.incomplete) {
-            taken.push(OrphanCleanup {
-                label,
-                state: CleanupState { pid: 0, own_group: false, escaped_procs: Vec::new(), incomplete: true },
-            });
-        }
-    }
     taken
 }
 
 /// Keeps timed-out `ChildTree`s in a shared retryable reaper queue so spawning at most one thread
-/// covers all lingering children, transitions each finished tree atomically into either verified
-/// completion (triggering `ON_CLEANUP_SETTLED`) or `unverifiable`, and retains ownership for retry
-/// on a transient thread-spawn failure.
+/// covers all lingering children, triggers `ON_CLEANUP_SETTLED` once no pending trees remain for
+/// the label (logging when verification was incomplete without keeping the account blocked), and
+/// retains ownership for retry on a transient thread-spawn failure.
 fn enqueue_orphan_reaper(label: String, tree: crate::os::procs::ProcessTree) {
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !label.is_empty() {
+        let state = tree.export_state();
+        eprintln!(
+            "Cleanup for {label} is still pending (pid {}, {} escaped worker(s)); pausing automatic dispatch until it exits.",
+            state.pid,
+            state.escaped_procs.len()
+        );
+    }
     let tracker = cleanup_tracker();
     tracker.lock().unwrap_or_else(|e| e.into_inner()).pending.push((label, tree));
     if RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -1201,8 +1213,9 @@ fn enqueue_orphan_reaper(label: String, tree: crate::os::procs::ProcessTree) {
     if std::thread::Builder::new()
         .name("child-tree-reaper".into())
         .spawn(move || loop {
-            let (empty, settled) = {
+            let (empty, unverifiable, settled) = {
                 let mut t = tracker.lock().unwrap_or_else(|e| e.into_inner());
+                let mut unverifiable = Vec::new();
                 let mut settled = Vec::new();
                 let mut i = 0;
                 while i < t.pending.len() {
@@ -1216,20 +1229,25 @@ fn enqueue_orphan_reaper(label: String, tree: crate::os::procs::ProcessTree) {
                     if t.pending[i].1.try_reap_tree(|| crate::os::procs::try_reap(pid)) {
                         let (label, tree) = t.pending.swap_remove(i);
                         if !label.is_empty() {
-                            if tree.workers_verified() {
+                            if !tree.workers_verified() {
+                                unverifiable.push(label.clone());
+                            }
+                            if !settled.contains(&label) {
                                 settled.push(label);
-                            } else {
-                                t.unverifiable.insert(label);
                             }
                         }
                     } else {
                         i += 1;
                     }
                 }
-                (t.pending.is_empty(), settled)
+                (t.pending.is_empty(), unverifiable, settled)
             };
+            for label in unverifiable {
+                log_unverifiable(&label, "orphan reaper");
+            }
             for label in settled {
                 if !is_cleanup_blocked(&label) {
+                    eprintln!("Cleanup for {label} finished; resuming automatic dispatch.");
                     if let Some(cb) = ON_CLEANUP_SETTLED.get() {
                         cb(&label);
                     }
@@ -1859,5 +1877,55 @@ mod tests {
         let still_alive = crate::os::procs::alive(pid);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!still_alive, "descendant process {pid} survived timeout");
+    }
+
+    #[test]
+    fn unverifiable_cleanup_does_not_permanently_block_account() {
+        static SETTLED: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
+        let settled = SETTLED.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+        set_on_cleanup_settled(|label| {
+            if let Some(list) = SETTLED.get() {
+                list.lock().unwrap_or_else(|e| e.into_inner()).push(label.to_string());
+            }
+        });
+
+        // 1. A pid-less incomplete tree carried across exec logs and returns Unverifiable,
+        // without blocking the account or re-exporting an immortal tombstone.
+        let pidless_acct = "test-procs-pidless-unverifiable";
+        let ct = ChildTree::snapshot_with(0, false, &[], true).with_label(pidless_acct);
+        assert_eq!(ChildTree::terminate_all_within(vec![ct], Duration::from_millis(50)), vec![CleanupOutcome::Unverifiable]);
+        assert!(!is_cleanup_blocked(pidless_acct));
+        assert!(take_pending_orphan_reapers(|l| l == pidless_acct).is_empty());
+
+        // 2. A Pending tree marked incomplete blocks while alive, then clears the block and fires
+        // ON_CLEANUP_SETTLED once the orphan reaper finishes reaping it.
+        let pending_acct = "test-procs-pending-unverifiable-settles";
+        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sleep"));
+        crate::os::procs::own_group(&mut cmd);
+        cmd.arg("30");
+        let child = cmd.spawn().unwrap();
+        let pid = child.id();
+        std::mem::forget(child);
+
+        let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let trace = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut ct = ChildTree::snapshot(pid, true).with_label(pending_acct).with_reap_gate(hold, trace);
+        ct.mark_incomplete();
+        set_hold_orphan_reaper_for(pending_acct, true);
+        assert_eq!(ChildTree::terminate_all_within(vec![ct], Duration::from_millis(40)), vec![CleanupOutcome::Pending]);
+        assert!(is_cleanup_blocked(pending_acct));
+        assert!(has_pending_orphan_for(pending_acct));
+
+        set_hold_orphan_reaper_for(pending_acct, false);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (is_cleanup_blocked(pending_acct) || pid_alive(pid) || !settled.lock().unwrap().iter().any(|l| l == pending_acct))
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!is_cleanup_blocked(pending_acct), "reaped incomplete tree must not keep account blocked");
+        assert!(!has_pending_orphan_for(pending_acct));
+        assert!(!pid_alive(pid));
+        assert!(settled.lock().unwrap().iter().any(|l| l == pending_acct), "ON_CLEANUP_SETTLED must fire after incomplete tree finishes");
     }
 }

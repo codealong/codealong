@@ -527,9 +527,9 @@ fn cleanup_only_handed(account: String, ag: Option<&Agent>, cleanup: crate::proc
 }
 
 /// Drains every skipped adapter (its stdout reader is already permanently stopped ahead of `exec`,
-/// so it must either finish abort/reap now or disarm and carry owned PID/group/escaped/verification
-/// state across `exec`) and exports all pending `ChildTree` orphan reapers and unverifiable-exit
-/// obligations matching `pick` (never suppressing them behind a live adapter on the same account).
+/// so it must either finish abort/reap now or disarm and carry owned live PID/group/escaped state
+/// across `exec`) and exports all pending `ChildTree` orphan reapers matching `pick` (never
+/// suppressing them behind a live adapter on the same account).
 #[cfg(test)]
 static AFTER_HANDOVER_ABORT_HOOK: OnceLock<Mutex<HashMap<String, Box<dyn FnOnce() + Send>>>> = OnceLock::new();
 
@@ -539,7 +539,6 @@ fn set_after_handover_abort_hook(account: &str, hook: Box<dyn FnOnce() + Send>) 
 }
 
 fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> bool, handed: &mut Vec<Handed>) -> HashMap<String, recovered::DetachDisposition> {
-    let incomplete_only = || crate::procs::CleanupState { pid: 0, own_group: false, escaped_procs: Vec::new(), incomplete: true };
     let mut dispositions = HashMap::new();
     for ag in skipped {
         let was_writable = ag.client.is_writable() || ag.client.rejected_hand_over();
@@ -558,15 +557,17 @@ fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> 
             dispositions.extend(recovered::finish_handover_abort(claimed, verified, cleanup.is_none() && was_writable));
         }
         if let Some(cleanup) = cleanup {
-            if cleanup.pid > 1 || !cleanup.escaped_procs.is_empty() || cleanup.incomplete {
+            if cleanup.pid > 1 || !cleanup.escaped_procs.is_empty() {
                 handed.push(cleanup_only_handed(ag.account.clone(), Some(ag), cleanup));
+            } else if cleanup.incomplete {
+                eprintln!("ACP adapter for {} exited without verifying every worker exited during hand-over; not keeping the account blocked.", ag.account);
             }
         } else if !verified {
-            handed.push(cleanup_only_handed(ag.account.clone(), Some(ag), incomplete_only()));
+            eprintln!("ACP adapter for {} finished abort without verifying every worker exited during hand-over; not keeping the account blocked.", ag.account);
         }
     }
     for orphan in crate::procs::take_pending_orphan_reapers(pick) {
-        if orphan.state.pid > 1 || !orphan.state.escaped_procs.is_empty() || orphan.state.incomplete {
+        if orphan.state.pid > 1 || !orphan.state.escaped_procs.is_empty() {
             handed.push(cleanup_only_handed(orphan.label, None, orphan.state));
         }
     }
@@ -5985,8 +5986,9 @@ done
                 state().sessions.remove(&key);
             }
 
-            // 3. Disarmed skipped adapter whose cleanup remains unverified (`ok == false`) blocks
-            // automatic idle dispatch of separately carried queued reviews in `take_over_recovered_queues_with`.
+            // 3. Disarmed skipped adapter whose cleanup finishes unverified (`verification_incomplete`)
+            // still kills and reaps the process without leaving the account permanently blocked or
+            // carrying a `pid == 0` tombstone into subsequent upgrades.
             {
                 let acct = "test-466-cleanup-blocks-idle";
                 let key = format!("{acct}:s-blocked-idle");
@@ -6021,14 +6023,15 @@ done
                     remembered_file: Some(hosted_path.clone()),
                     ..Default::default()
                 };
-                let review = queue::enqueue(&mut h, crate::send::by_codealong("Queued review blocked until cleanup verifies"), Some(super::super::QueueAuthor::Codealong));
+                let review = queue::enqueue(&mut h, crate::send::by_codealong("Queued review after unverified cleanup"), Some(super::super::QueueAuthor::Codealong));
                 {
                     let mut st = state();
                     st.agents.insert(acct.into(), ag.clone());
                     st.sessions.insert(key.clone(), h);
                 }
                 // Force `hand_over_with`'s 1s drain to disarm and emit an unreattached `Handed` with
-                // `verification_incomplete = true` so `take_over` returns `ok == false` for `acct`.
+                // `verification_incomplete = true`: `take_over` kills/reaps `pid` and does not hold
+                // a permanent account-wide block.
                 ag.client.fail_next_abort();
                 let (mut handed, recovered) = hand_over_with(|a| a == acct);
                 assert_eq!(handed.len(), 1);
@@ -6036,48 +6039,32 @@ done
                 assert!(recovered[0].dispatch_idle_priority);
                 handed[0].verification_incomplete = true;
                 assert_eq!(take_over(handed), 0);
-                assert!(recovered::is_cleanup_blocked(acct), "unverified unreattached cleanup must mark account cleanup-blocked");
+                assert!(!crate::procs::pid_alive(pid));
+                assert!(!recovered::is_cleanup_blocked(acct), "exited unverified cleanup must not permanently block account");
 
-                // Restore recovered queue: queued review, model switch, and `dispatch_idle` intent
-                // stay preserved for consecutive upgrades while automatic idle dispatch is withheld
-                // (nothing scheduled while cleanup is unverified).
+                // Restoring the recovered queue preserves the queued review, model switch, and
+                // schedules idle dispatch once init runs.
                 state().sessions.remove(&key);
                 let cold = super::super::remember::load_remembered_in(&hosted_path, 2000).remove(0).into_hosted(2000);
                 state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
                 assert_eq!(take_over_recovered_queues_with(recovered, false), 1);
                 {
                     let h = &state().sessions[&key];
-                    assert!(h.dispatch_idle, "cleanup-blocked account must preserve dispatch_idle intent for consecutive handovers");
-                    assert_eq!(h.pending_model.as_deref(), Some("claude-opus-4-6"));
-                    assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
-                }
-                assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty(), "no replacement adapter may be scheduled while cleanup is unverified");
-                assert!(!crate::procs::pid_alive(pid));
-
-                // Second consecutive upgrade carries BOTH the cleanup block and the queued review +
-                // model switch, still withholding automatic dispatch on the next server.
-                let (handed2, recovered2) = hand_over_with(|a| a == acct);
-                assert_eq!(handed2.len(), 1, "consecutive upgrade must carry cleanup-blocked state");
-                assert_eq!(handed2[0].pid, 0);
-                assert!(handed2[0].verification_incomplete);
-                assert_eq!(recovered2.len(), 1, "consecutive upgrade must still carry blocked idle review + switch");
-                assert!(recovered2[0].dispatch_idle_priority);
-                assert_eq!(recovered2[0].pending_model.as_deref(), Some("claude-opus-4-6"));
-                assert_eq!(recovered2[0].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
-                assert_eq!(take_over(handed2), 0);
-                assert!(recovered::is_cleanup_blocked(acct), "cleanup block must survive consecutive takeover");
-                state().sessions.remove(&key);
-                let cold2 = super::super::remember::load_remembered_in(&hosted_path, 3000).remove(0).into_hosted(3000);
-                state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold2 });
-                assert_eq!(take_over_recovered_queues_with(recovered2, false), 1);
-                {
-                    let h = &state().sessions[&key];
                     assert!(h.dispatch_idle);
                     assert_eq!(h.pending_model.as_deref(), Some("claude-opus-4-6"));
                     assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
                 }
-                assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty());
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                assert_eq!(recovered::pending_idle_dispatch_keys(|a| a == acct), vec![key.clone()]);
+
+                // A second consecutive upgrade does NOT emit any `pid == 0` tombstone while still
+                // carrying the recovered idle review + switch.
+                let (handed2, recovered2) = hand_over_with(|a| a == acct);
+                assert!(handed2.is_empty(), "must not emit pid-less tombstone across consecutive upgrades");
+                assert_eq!(recovered2.len(), 1);
+                assert!(recovered2[0].dispatch_idle_priority);
+                assert_eq!(recovered2[0].pending_model.as_deref(), Some("claude-opus-4-6"));
+                assert_eq!(recovered2[0].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
+                clear_active_idle_dispatch(&key);
                 super::super::remember::clear_unflushed_queue(&key);
                 state().sessions.remove(&key);
             }
@@ -6086,12 +6073,12 @@ done
     }
 
     /// Regression tests for PR #471 review findings:
-    /// 1. Disarming a `Handed` client whose leader was dropped on `NotChild` exports `pid == 0`
-    ///    instead of the stale immutable `client.pid()`.
+    /// 1. Disarming a `Handed` client whose leader was dropped on `NotChild` drops the stale
+    ///    `client.pid()` (never exporting it for killing) and emits no `pid == 0` tombstone.
     /// 2. An unwritable adapter whose `abort_within(1s)` succeeds with `workers_verified == false`
-    ///    still exports an incomplete cleanup record so the next server blocks idle dispatch.
-    /// 3. Per-account cleanup outcomes aggregate across ALL entries for an account in either order
-    ///    so a verified sibling entry never clears an earlier incomplete cleanup.
+    ///    does not emit a `pid == 0` tombstone or permanently block the account.
+    /// 3. Legacy pid-less `verification_incomplete` entries in either order never permanently block
+    ///    an account.
     /// 4. `ChildTree::poll_graceful` keeps an escaped-only (`pid == 0`) tree pending while a live
     ///    escaped worker remains so forced cleanup kills it.
     /// 5. A skipped adapter that becomes unwritable AFTER `snapshot_unwritable_idle` is NOT detached
@@ -6102,7 +6089,8 @@ done
     fn pr471_review() {
         let dir = crate::store::test_dir("acp-pr471-review");
         if crate::os::procs::supports_pipe_handover() {
-            // 1. Reattached `NotChild` leader dropped inside `disarm_for_handover()` exports pid 0.
+            // 1. Reattached `NotChild` leader dropped inside `disarm_for_handover()` does not export
+            // stale `client.pid()` or an immortal `pid == 0` tombstone.
             // Spawn `sleep 30` directly (no `sh` EXIT trap wrapper) so `dead_pid` is the sole
             // stdout writer and reaping it closes stdout deterministically.
             {
@@ -6132,16 +6120,12 @@ done
                 ag.client.fail_next_abort();
                 state().agents.insert(acct.into(), ag.clone());
                 let (handed, _) = hand_over_with(|a| a == acct);
-                assert_eq!(handed.len(), 1);
-                assert_eq!(handed[0].pid, 0, "dropped NotChild leader must export owned pid 0, not stale client.pid()={dead_pid}");
-                assert!(handed[0].verification_incomplete);
-                assert_eq!(take_over(handed), 0);
-                assert!(recovered::is_cleanup_blocked(acct));
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                assert!(handed.is_empty(), "dropped NotChild leader must not export stale client.pid()={dead_pid} or a pid-less tombstone: {handed:?}");
+                assert!(!recovered::is_cleanup_blocked(acct));
             }
 
             // 2. Unwritable ungrouped adapter whose `abort_within(1s)` succeeds with
-            // `workers_verified == false` still emits an incomplete cleanup record.
+            // `workers_verified == false` emits no pid-less tombstone and does not block `acct`.
             {
                 let acct = "test-471-unverified-abort";
                 let cmd = super::super::tests::stand_in_sh("exec 1>&-; exit 0");
@@ -6158,17 +6142,12 @@ done
                 assert!(wait_until(Duration::from_secs(5), || ag.client.is_closed()));
                 state().agents.insert(acct.into(), ag);
                 let (handed, _) = hand_over_with(|a| a == acct);
-                assert_eq!(handed.len(), 1, "unverified abort completion must still carry incomplete cleanup marker");
-                assert_eq!(handed[0].pid, 0);
-                assert!(handed[0].verification_incomplete);
-                assert_eq!(handed[0].stdin_fd, -1);
-                assert_eq!(take_over(handed), 0);
-                assert!(recovered::is_cleanup_blocked(acct));
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                assert!(handed.is_empty(), "unverified abort completion must not carry a pid-less tombstone");
+                assert!(!recovered::is_cleanup_blocked(acct));
             }
 
-            // 3. Multiple cleanup entries for the same account keep unverifiable obligations in
-            // BOTH orders (`[incomplete, verified]` and `[verified, incomplete]`).
+            // 3. Legacy pid-less `verification_incomplete` cleanup entries in BOTH orders
+            // (`[incomplete, verified]` and `[verified, incomplete]`) never permanently block `acct`.
             {
                 let acct = "test-471-aggregate-account";
                 let mk = |incomplete: bool| Handed {
@@ -6191,16 +6170,15 @@ done
                     lifeline_fd: -1,
                 };
                 assert_eq!(take_over(vec![mk(true), mk(false)]), 0);
-                assert!(recovered::is_cleanup_blocked(acct), "[incomplete, verified] must leave account blocked");
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                assert!(!recovered::is_cleanup_blocked(acct), "[incomplete, verified] must not leave account blocked");
 
                 assert_eq!(take_over(vec![mk(false), mk(true)]), 0);
-                assert!(recovered::is_cleanup_blocked(acct), "[verified, incomplete] must leave account blocked");
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                assert!(!recovered::is_cleanup_blocked(acct), "[verified, incomplete] must not leave account blocked");
             }
 
             // 4. `ChildTree::poll_graceful` on an escaped-only (`pid == 0`) tree stays pending
-            // while a live escaped worker remains, so forced cleanup kills it.
+            // while a live escaped worker remains, so forced cleanup kills it without leaving the
+            // account blocked afterwards.
             {
                 let mut wcmd = Command::new(crate::procs::posix_tool("sh"));
                 crate::os::procs::own_group(&mut wcmd);
@@ -6212,8 +6190,10 @@ done
                 assert_eq!(ct.poll_graceful(), None, "escaped-only tree with live worker must remain pending in poll_graceful");
                 assert!(!ct.terminate());
                 let _ = worker.wait();
-                assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(wpid)), "forced cleanup must kill live escaped worker");
-                crate::procs::clear_unverifiable_cleanup_for_test("test-471-escaped-poll");
+                assert!(
+                    wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(wpid) && !recovered::is_cleanup_blocked("test-471-escaped-poll")),
+                    "forced cleanup must kill live escaped worker and clear pending block"
+                );
             }
 
             // 5. Skipped adapter becoming unwritable AFTER `snapshot_skipped_idle` still preserves
@@ -6275,17 +6255,17 @@ done
                 assert_eq!(recovered[0].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
                 assert!(recovered[0].dispatch_idle_priority);
 
-                // If takeover cleanup remains unverified, dispatch is withheld while the tree is
-                // still killed & reaped by `take_over` (no manual `ag.client.abort()` needed).
+                // Even if takeover cleanup has `verification_incomplete = true`, `take_over` kills
+                // and reaps the tree without leaving `acct` permanently blocked.
                 handed[0].verification_incomplete = true;
                 assert_eq!(take_over_with(handed, false), 0);
                 assert!(!crate::procs::pid_alive(pid), "take_over must kill and reap the late-unwritable adapter");
-                assert!(recovered::is_cleanup_blocked(acct));
+                assert!(!recovered::is_cleanup_blocked(acct));
                 state().sessions.remove(&key);
                 assert_eq!(take_over_recovered_queues_with(recovered, false), 1);
-                assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty());
+                assert_eq!(recovered::pending_idle_dispatch_keys(|a| a == acct), vec![key.clone()]);
                 assert_eq!(state().sessions[&key].pending_model.as_deref(), Some("claude-opus-4-6"));
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                clear_active_idle_dispatch(&key);
                 super::super::remember::clear_unflushed_queue(&key);
                 state().agents.remove(acct);
                 state().sessions.remove(&key);
@@ -6463,8 +6443,9 @@ done
                 state().sessions.remove(&key);
             }
 
-            // 2. Live adapter + older unverifiable obligation carry TOGETHER across TWO upgrades
-            // without reattaching the live adapter clearing the older block.
+            // 2. Live adapter + pending orphan cleanup carry TOGETHER across upgrade without
+            // reattaching the live adapter clearing the orphan's live PID; and a legacy pid-less
+            // `verification_incomplete` tombstone handed alongside a live adapter is dropped.
             {
                 let acct = "test-475-live-and-blocked";
                 let cmd = super::super::tests::stand_in_sh("sleep 30");
@@ -6479,37 +6460,33 @@ done
                     leases: std::sync::atomic::AtomicUsize::new(0),
                 });
                 state().agents.insert(acct.into(), ag);
-                crate::procs::record_unverifiable_cleanup(acct);
+
+                let mut ocmd = Command::new(crate::procs::posix_tool("sleep"));
+                crate::os::procs::own_group(&mut ocmd);
+                ocmd.arg("30");
+                let orphan_child = ocmd.spawn().unwrap();
+                let opid = orphan_child.id();
+                std::mem::forget(orphan_child);
+                let hold = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                let trace = Arc::new(Mutex::new(Vec::new()));
+                let ct = crate::procs::ChildTree::snapshot(opid, true).with_label(acct).with_reap_gate(hold, trace);
+                crate::procs::set_hold_orphan_reaper_for(acct, true);
+                assert_eq!(crate::procs::ChildTree::terminate_all_within(vec![ct], Duration::from_millis(40)), vec![crate::procs::CleanupOutcome::Pending]);
                 assert!(recovered::is_cleanup_blocked(acct));
 
                 let (handed1, _) = hand_over_with(|a| a == acct);
-                assert_eq!(handed1.len(), 2, "upgrade 1 must carry BOTH live adapter and older unverifiable obligation");
+                assert_eq!(handed1.len(), 2, "upgrade 1 must carry BOTH live adapter and pending orphan cleanup");
                 assert!(handed1.iter().any(|h| h.stdin_fd >= 0 && h.stdout_fd >= 0));
-                assert!(handed1.iter().any(|h| h.stdin_fd < 0 && h.pid == 0 && h.verification_incomplete));
+                assert!(handed1.iter().any(|h| h.stdin_fd < 0 && h.pid == opid));
+                crate::procs::set_hold_orphan_reaper_for(acct, false);
                 assert_eq!(take_over_with(handed1, false), 1, "live adapter must reattach cleanly");
-                assert!(recovered::is_cleanup_blocked(acct), "reattaching live adapter must NOT clear older unverifiable block");
+                assert!(wait_until(Duration::from_secs(5), || !recovered::is_cleanup_blocked(acct) && !crate::procs::pid_alive(opid)));
 
-                let (handed2, _) = hand_over_with(|a| a == acct);
-                assert_eq!(handed2.len(), 2, "upgrade 2 must STILL carry BOTH live adapter and older unverifiable obligation");
-                assert!(handed2.iter().any(|h| h.stdin_fd >= 0 && h.stdout_fd >= 0));
-                assert!(handed2.iter().any(|h| h.stdin_fd < 0 && h.pid == 0 && h.verification_incomplete));
-                assert_eq!(take_over_with(handed2, false), 1);
-                assert!(recovered::is_cleanup_blocked(acct), "older unverifiable block must survive two upgrades with live adapter");
-
-                if let Some(live) = state().agents.remove(acct) {
-                    assert!(live.client.abort());
-                }
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
-            }
-
-            // 3. Mixed-result batch (`[unverifiable, cleanly-terminated sibling with idle session]`):
-            // the cleanly terminated sibling preserves its automated review, `pending_model`, and
-            // `dispatch_idle == true` while automatic dispatch is withheld by the sibling's block.
-            {
-                let acct = "test-475-mixed-sibling";
-                let key = format!("{acct}:s-sibling");
-                let review = queue::make_as(crate::send::by_codealong("Automated review on clean sibling"), Some(super::super::QueueAuthor::Codealong));
-                let failed = Handed {
+                // A legacy pid-less `verification_incomplete` tombstone alongside the live adapter
+                // is dropped on takeover and never re-exported on the next upgrade.
+                let (mut handed2, _) = hand_over_with(|a| a == acct);
+                assert_eq!(handed2.len(), 1);
+                handed2.push(Handed {
                     account: acct.into(),
                     who: None,
                     packages: None,
@@ -6527,7 +6504,36 @@ done
                     stdout_fd: -1,
                     watcher: 0,
                     lifeline_fd: -1,
-                };
+                });
+                assert_eq!(take_over_with(handed2, false), 1);
+                assert!(!recovered::is_cleanup_blocked(acct), "legacy pid-less tombstone must not block live adapter");
+                let (handed3, _) = hand_over_with(|a| a == acct);
+                assert_eq!(handed3.len(), 1, "dropped legacy tombstone must not re-appear on next upgrade");
+                assert_eq!(take_over_with(handed3, false), 1);
+
+                if let Some(live) = state().agents.remove(acct) {
+                    assert!(live.client.abort());
+                }
+            }
+
+            // 3. Mixed-result batch (`[pending sibling cleanup, cleanly-terminated sibling with idle session]`):
+            // the cleanly terminated sibling preserves its automated review, `pending_model`, and
+            // `dispatch_idle == true` while automatic dispatch is withheld by the pending sibling block.
+            {
+                let acct = "test-475-mixed-sibling";
+                let key = format!("{acct}:s-sibling");
+                let review = queue::make_as(crate::send::by_codealong("Automated review on clean sibling"), Some(super::super::QueueAuthor::Codealong));
+                let mut ocmd = Command::new(crate::procs::posix_tool("sleep"));
+                crate::os::procs::own_group(&mut ocmd);
+                ocmd.arg("30");
+                let orphan_child = ocmd.spawn().unwrap();
+                let opid = orphan_child.id();
+                std::mem::forget(orphan_child);
+                let hold = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                let trace = Arc::new(Mutex::new(Vec::new()));
+                let ct = crate::procs::ChildTree::snapshot(opid, true).with_label(acct).with_reap_gate(hold, trace);
+                crate::procs::set_hold_orphan_reaper_for(acct, true);
+                assert_eq!(crate::procs::ChildTree::terminate_all_within(vec![ct], Duration::from_millis(40)), vec![crate::procs::CleanupOutcome::Pending]);
                 let clean_sibling = Handed {
                     account: acct.into(),
                     who: None,
@@ -6586,7 +6592,7 @@ done
                     watcher: 0,
                     lifeline_fd: -1,
                 };
-                assert_eq!(take_over_with(vec![failed, clean_sibling], false), 0);
+                assert_eq!(take_over_with(vec![clean_sibling], false), 0);
                 assert!(recovered::is_cleanup_blocked(acct));
                 assert!(recovered::pending_idle_dispatch_keys(|a| a == acct).is_empty(), "dispatch must be withheld while sibling block is active");
                 {
@@ -6595,7 +6601,9 @@ done
                     assert_eq!(h.pending_model.as_deref(), Some("claude-opus-4-6"), "clean sibling must preserve pending_model");
                     assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()], "clean sibling must preserve automated review");
                 }
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                crate::procs::set_hold_orphan_reaper_for(acct, false);
+                assert!(wait_until(Duration::from_secs(5), || !recovered::is_cleanup_blocked(acct) && !crate::procs::pid_alive(opid)));
+                clear_active_idle_dispatch(&key);
                 state().sessions.remove(&key);
             }
 
@@ -6892,7 +6900,7 @@ done
                 assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(wpid)), "later abort must kill carried escaped worker");
             }
 
-            // 3. Live adapter with queued prompt + older unverifiable obligation in the same batch:
+            // 3. Live adapter with queued prompt while account cleanup is blocked:
             // deferred flush sees the block and sends NOTHING (and direct `flush_queued` also skips).
             {
                 let acct = "test-478-live-queued-blocked";
@@ -6917,15 +6925,15 @@ done
                 };
                 let review = queue::enqueue(&mut h, crate::send::by_codealong("Queued prompt on blocked live adapter"), Some(super::super::QueueAuthor::Codealong));
                 state().sessions.insert(key.clone(), h);
-                crate::procs::record_unverifiable_cleanup(acct);
+                crate::procs::set_cleanup_blocked_for_test(acct, true);
 
                 let (handed, _) = hand_over_with(|a| a == acct);
-                assert_eq!(handed.len(), 2);
+                assert_eq!(handed.len(), 1);
                 state().sessions.remove(&key);
                 assert_eq!(take_over_with(handed, true), 1);
                 assert!(recovered::is_cleanup_blocked(acct));
                 std::thread::sleep(Duration::from_millis(120));
-                assert!(!prompt_log.exists(), "live adapter must NOT flush queued prompt while older cleanup block is active");
+                assert!(!prompt_log.exists(), "live adapter must NOT flush queued prompt while cleanup block is active");
                 {
                     let h = &state().sessions[&key];
                     assert!(h.dispatch_idle);
@@ -6940,37 +6948,18 @@ done
                 assert!(live.client.abort());
                 drop(ag);
                 clear_active_idle_dispatch(&key);
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                crate::procs::set_cleanup_blocked_for_test(acct, false);
                 state().agents.remove(acct);
                 state().sessions.remove(&key);
             }
 
-            // 4. Mixed batch with a verified RUNNING sibling: `cut_off` is preserved, while BOTH
-            // `acp::carry_on` and `reconnect::Continuer::due` refuse to start continuation until
-            // the account cleanup block clears.
+            // 4. Verified RUNNING sibling while account cleanup is blocked: `cut_off` is preserved,
+            // while BOTH `acp::carry_on` and `reconnect::Continuer::due` refuse to start
+            // continuation until the account cleanup block clears.
             {
                 let _ = super::super::NOTIFY.set(Box::new(|_| {}));
                 let acct = "test-478-mixed-running-sibling";
                 let key = format!("claude:{acct}:s-run-sib");
-                let failed = Handed {
-                    account: acct.into(),
-                    who: None,
-                    packages: None,
-                    told: Some(client_capabilities()),
-                    pid: 0,
-                    own_group: false,
-                    escaped_procs: Vec::new(),
-                    verification_incomplete: true,
-                    caps: Value::Null,
-                    next_id: 1,
-                    pending_ids: Vec::new(),
-                    unread: Vec::new(),
-                    sessions: Vec::new(),
-                    stdin_fd: -1,
-                    stdout_fd: -1,
-                    watcher: 0,
-                    lifeline_fd: -1,
-                };
                 let running_sibling = Handed {
                     account: acct.into(),
                     who: None,
@@ -7029,7 +7018,8 @@ done
                     watcher: 0,
                     lifeline_fd: -1,
                 };
-                assert_eq!(take_over_with(vec![failed, running_sibling], false), 0);
+                crate::procs::set_cleanup_blocked_for_test(acct, true);
+                assert_eq!(take_over_with(vec![running_sibling], false), 0);
                 assert!(recovered::is_cleanup_blocked(acct));
                 assert_eq!(state().sessions[&key].cut_off, Some(1000), "verified running sibling must preserve cut_off");
 
@@ -7059,7 +7049,7 @@ done
                 let mut continuer = crate::reconnect::Continuer::default();
                 assert!(continuer.due(&board, 2000, true).jobs.is_empty(), "Continuer must withhold cut-off continuation while account cleanup is blocked");
 
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                crate::procs::set_cleanup_blocked_for_test(acct, false);
                 assert_eq!(continuer.due(&board, 2000, true).jobs.len(), 1, "Continuer must schedule cut-off continuation once cleanup clears");
                 state().sessions.remove(&key);
             }
@@ -7164,7 +7154,7 @@ done
                     },
                 );
                 // Block account before queue restoration so no `active_idle_dispatches` entry is created.
-                crate::procs::record_unverifiable_cleanup(acct);
+                crate::procs::set_cleanup_blocked_for_test(acct, true);
                 let review = queue::make_as(crate::send::by_codealong("Review settled before init"), Some(super::super::QueueAuthor::Codealong));
                 let rec = HandedRecoveredQueue {
                     key: key.clone(),
@@ -7197,7 +7187,7 @@ done
                 // Clear block before init flush (simulating reaper settlement before `acp::init`
                 // registered `ON_CLEANUP_SETTLED`): `flush_deferred_idle_dispatches_with` must
                 // reconcile `h.dispatch_idle` and dispatch the held review!
-                crate::procs::clear_unverifiable_cleanup_for_test(acct);
+                crate::procs::set_cleanup_blocked_for_test(acct, false);
                 assert_eq!(
                     flush_deferred_idle_dispatches_with(|a| a == acct, |_, _| Err(anyhow::anyhow!("loaded adapter used"))),
                     1,
@@ -7611,7 +7601,7 @@ done
             lane.sessions.push(term_sess);
             board.lanes.push(lane);
 
-            crate::procs::record_unverifiable_cleanup(acct);
+            crate::procs::set_cleanup_blocked_for_test(acct, true);
             let before = crate::reconnect::cut_turns(&board);
             assert_eq!(before.len(), 1);
             assert!(before[0].3, "cut_turns must include blocked=true while account cleanup is blocked");
@@ -7622,7 +7612,7 @@ done
             let due_keys: Vec<&str> = due_blocked.jobs.iter().map(|j| j.session.as_str()).collect();
             assert_eq!(due_keys, vec![term_key.as_str()], "terminal cut-off must NOT be blocked by ACP cleanup while hosted cut-off IS withheld");
 
-            crate::procs::clear_unverifiable_cleanup_for_test(acct);
+            crate::procs::set_cleanup_blocked_for_test(acct, false);
             let after = crate::reconnect::cut_turns(&board);
             assert_ne!(before, after, "settlement must change cut_turns (and therefore board_hash) on an otherwise unchanged board");
             assert!(!after[0].3);
@@ -8426,7 +8416,7 @@ done
         )
         .unwrap();
 
-        crate::procs::record_unverifiable_cleanup(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, true);
         assert!(recovered::is_cleanup_blocked(acct));
 
         let cold = super::super::remember::load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
@@ -8448,7 +8438,7 @@ done
 
         // Cleanup clears BEFORE `flush_deferred_idle_dispatches` runs without firing any global
         // callback (simulating settlement before `acp::init` installs `set_on_cleanup_settled`).
-        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, false);
         assert!(!recovered::is_cleanup_blocked(acct));
 
         // Now `flush_deferred_idle_dispatches_with` runs (as `acp::init` does) and reconciles the
@@ -8518,7 +8508,7 @@ done
         assert_eq!(pending_idle_dispatch_keys(|a| a == acct), vec![key.clone()]);
 
         // 2. Cleanup blocks AFTER registration.
-        crate::procs::record_unverifiable_cleanup(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, true);
         assert!(pending_idle_dispatch_keys(|a| a == acct).is_empty());
 
         // 3. Init runs while cleanup is blocked: must launch 0 and keep entry `Waiting`.
@@ -8527,7 +8517,7 @@ done
         assert!(!log.exists());
 
         // 4. Cleanup settles: `on_cleanup_settled` advances the `Waiting` entry and delivers the prompt!
-        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, false);
         on_cleanup_settled(acct);
         super::super::tests::wait_until("prompt delivered after cleanup settlement", 5, || {
             !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Order register->block->init->settle"))
@@ -8818,7 +8808,7 @@ done
             super::super::tests::wait_until("initial prompt in flight", 5, || saw_prompt.exists());
 
             // Block cleanup, arm `close_after_turn`, and enqueue follow-up work.
-            crate::procs::record_unverifiable_cleanup(acct);
+            crate::procs::set_cleanup_blocked_for_test(acct, true);
             {
                 let mut st = state();
                 let h = st.sessions.get_mut(&key).unwrap();
@@ -8834,7 +8824,7 @@ done
             // Attach the test account lookup, then clear cleanup WHILE `session/close` is still held.
             let a_lookup = a_cfg.clone();
             recovered::set_idle_dispatch_lookup(&key, Box::new(move |_, _| Ok(a_lookup.clone())));
-            crate::procs::clear_unverifiable_cleanup_for_test(acct);
+            crate::procs::set_cleanup_blocked_for_test(acct, false);
             on_cleanup_settled(acct);
             std::thread::sleep(Duration::from_millis(60));
             assert!(
@@ -9667,12 +9657,12 @@ done
         );
 
         // 1. Block cleanup and register waiting idle dispatch (creating the `Waiting` entry in map).
-        crate::procs::record_unverifiable_cleanup(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, true);
         assert!(!dispatch_idle_session(&key, None, None));
         assert!(has_waiting_idle_dispatch(&key));
 
         // 2. Cleanup settles FIRST while `autonomous_busy` is STILL true: prompt must stay parked!
-        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        crate::procs::set_cleanup_blocked_for_test(acct, false);
         on_cleanup_settled(acct);
         std::thread::sleep(Duration::from_millis(80));
         assert!(!log.exists(), "cleanup settlement must NOT launch prompt while autonomous_busy is true");
@@ -13514,5 +13504,140 @@ done
         assert!(retire_if_stale(account), "stale adapter should retire once background_waiting clears");
         assert!(!state().agents.contains_key(account));
         super::super::tests::cleanup_session(account, &key, &dir);
+    }
+
+    /// Regression test: an older server handing over a stale `pid == 0, verification_incomplete`
+    /// tombstone alongside a live adapter must NOT block the account, must dispatch queued prompts
+    /// on idle sessions after takeover, and must promote queued follow-ups when a turn finishes.
+    #[test]
+    fn stale_pidless_incomplete_handover_does_not_block_queued_prompts_or_turn_promotion() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-stale-tombstone-unblocked";
+        let dir = crate::store::test_dir(acct);
+        let idle_key = format!("claude:{acct}:s-idle");
+        let turn_key = format!("claude:{acct}:s-turn");
+        let prompt_log = dir.join("prompts.log");
+        let first_started = dir.join("first.started");
+        let first_gate = dir.join("first.gate");
+        let script = format!(
+            r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"session/prompt"'*)
+      printf '%s\n' "$line" >> '{log}'
+      case "$line" in
+        *'First turn'*)
+          : > '{started}'
+          while [ ! -f '{gate}' ]; do sleep 0.02; done
+          ;;
+      esac
+      echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+      ;;
+  esac
+done"#,
+            log = prompt_log.display(),
+            started = first_started.display(),
+            gate = first_gate.display(),
+        );
+        let ag = fake_adapter(acct, &script);
+        let mut h_idle = Hosted {
+            account: acct.into(),
+            id: "s-idle".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            running: false,
+            since: 1000,
+            note_seq: 1000,
+            ..Default::default()
+        };
+        queue::enqueue(&mut h_idle, "Queued prompt on idle session".into(), Some(super::super::QueueAuthor::User));
+        let h_turn = Hosted {
+            account: acct.into(),
+            id: "s-turn".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            running: false,
+            since: 1000,
+            note_seq: 1000,
+            ..Default::default()
+        };
+        {
+            let mut st = state();
+            st.sessions.insert(idle_key.clone(), h_idle);
+            st.sessions.insert(turn_key.clone(), h_turn);
+        }
+
+        let (mut handed, _) = hand_over_with(|a| a == acct);
+        assert_eq!(handed.len(), 1);
+        let stale_tombstone = Handed {
+            account: acct.into(),
+            who: None,
+            packages: None,
+            told: Some(client_capabilities()),
+            pid: 0,
+            own_group: false,
+            escaped_procs: Vec::new(),
+            verification_incomplete: true,
+            caps: Value::Null,
+            next_id: 1,
+            pending_ids: Vec::new(),
+            unread: Vec::new(),
+            sessions: Vec::new(),
+            stdin_fd: -1,
+            stdout_fd: -1,
+            watcher: 0,
+            lifeline_fd: -1,
+        };
+        handed.insert(0, stale_tombstone);
+        {
+            let mut st = state();
+            st.sessions.remove(&idle_key);
+            st.sessions.remove(&turn_key);
+        }
+
+        // 1. Takeover drops the stale tombstone without blocking `acct` and dispatches the idle
+        // session's queued prompt immediately.
+        assert_eq!(take_over_with(handed, true), 1);
+        assert!(!recovered::is_cleanup_blocked(acct), "stale pid-less tombstone must not block account");
+        assert!(
+            wait_until(Duration::from_secs(5), || std::fs::read_to_string(&prompt_log).is_ok_and(|s| s.contains("Queued prompt on idle session"))),
+            "idle session's queued prompt must drain after takeover"
+        );
+        assert!(wait_until(Duration::from_secs(5), || !state().sessions[&idle_key].running && state().sessions[&idle_key].queue.is_empty()));
+
+        // 2. Sending a turn and queueing a follow-up while it runs promotes the follow-up on turn
+        // end without leaving it stuck in `queue`.
+        let a_cfg = super::super::tests::test_account(acct, "claude");
+        super::super::send(&a_cfg, &turn_key, "First turn", None).unwrap();
+        assert!(wait_until(Duration::from_secs(5), || first_started.exists()));
+        queue::enqueue(state().sessions.get_mut(&turn_key).unwrap(), "Queued follow-up after first turn".into(), Some(super::super::QueueAuthor::User));
+        std::fs::write(&first_gate, "go").unwrap();
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                !state().sessions[&turn_key].running
+                    && state().sessions[&turn_key].queue.is_empty()
+                    && std::fs::read_to_string(&prompt_log).is_ok_and(|s| s.contains("Queued follow-up after first turn"))
+            }),
+            "queued follow-up must promote automatically when turn finishes"
+        );
+
+        // 3. Subsequent handover carries only the live adapter (no tombstone).
+        let (handed2, _) = hand_over_with(|a| a == acct);
+        assert_eq!(handed2.len(), 1, "subsequent handover must not emit a pid-less tombstone");
+        assert_eq!(take_over_with(handed2, false), 1);
+        if let Some(live) = state().agents.remove(acct) {
+            assert!(live.client.abort());
+        }
+        drop(ag);
+        clear_active_idle_dispatch(&idle_key);
+        clear_active_idle_dispatch(&turn_key);
+        state().sessions.remove(&idle_key);
+        state().sessions.remove(&turn_key);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
