@@ -19,7 +19,8 @@
       check('under the bot’s row in Bots', !!row && !!row.closest('.ca-orchestrators') && row.classList.contains('is-nested'), row && row.className);
       check('saying it’s the session it started', !!row && /Patch the lodash advisory/.test(row.textContent), row && row.textContent);
       var nested = all('.ca-orchestrators .ca-lane.is-nested').map(function (r) { return r.textContent; });
-      check('beside its helpers at work', nested.some(function (t) { return /Rotate the staging API keys/.test(t); }), nested.join(' | '));
+      // Its helpers at work ride on its row's helpers chip (boardLists.ts `botFamilyListed`).
+      check('and not its helpers at work', !nested.some(function (t) { return /Rotate the staging API keys/.test(t); }), nested.join(' | '));
       check('and not among the rest', !q('.ca-sessionlist [id$="::' + key + '"]'));
       var asks = rowOf(window.__BOT_ASKS__);
       check('its helper that asks you is under it too, once', asks.length === 1 && !!asks[0].closest('.ca-orchestrators') && asks[0].classList.contains('is-nested'), asks.map(function (r) { return r.id + ' ' + r.className; }).join(' '));

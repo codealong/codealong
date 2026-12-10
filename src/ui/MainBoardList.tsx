@@ -232,6 +232,7 @@ export function MainBoardList(p: MainBoardListProps) {
     pinnedRows,
     asleepPinRows,
     topHelpers,
+    botFamilies,
     sessionSecs,
     groupedSecs,
     archivedItems,
@@ -688,6 +689,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 pinned={pinnedRows}
                 snoozedPins={snoozedPinsOf(asleepPinRows, (r) => ({ name: r.session.title, snooze: r.session }), !sectionFolds.isFolded(SNOOZED_PINS), sectionFolds.toggleFor(SNOOZED_PINS), now)}
                 topHelpers={topHelpers}
+                botFamilies={botFamilies}
                 sections={sessionSecs}
                 groups={groupedSecs}
                 groupActs={groupActs}

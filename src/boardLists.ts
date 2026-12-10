@@ -4,7 +4,7 @@
 // React hook that wires them lives in useBoardLists.ts; these rules are pure functions with
 // tests (boardLists.test.ts).
 
-import { AGENT_BAY, bySession, doneThisWeek, filterByAge, heldBack, helperAtWork, helpsAnAgent, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
+import { AGENT_BAY, botHelperListed, bySession, doneThisWeek, filterByAge, heldBack, helperAtWork, helpsAnAgent, homeOf, type HelperGlance, inboxCounts, keptCopy, listedStatus, listedUnder, prNeedsWork, runsShownKey, selfShownKey, sideTitle, snoozedApart, unattended, waitingSince, workingFor, worktreeName, type BoardRow, type Filter, type LaneCopies, type Placed } from './lanes';
 import type { Pins } from './pins';
 import type { RefKind } from './canvas/model';
 import type { BoardDoc } from './boards/model';
@@ -781,6 +781,34 @@ export function botTops(heads: readonly SessionItem[], rest: readonly SessionIte
   const under = helpersUnder([...heads, ...unlistedUnderBots(unlisted, rest), ...rest], new Set(heads.map((r) => r.session.key)), started);
   const taken = new Set([...under.values()].flat().map((r) => r.session.key));
   return { under, rest: rest.filter((r) => !taken.has(r.session.key)) };
+}
+
+/** Of what goes under a bot's session (`family`, its rows from `botTops`, as deep as they go,
+ *  under `head`), the rows Bots lists (asked 2026-12-10: helpers at work took the room of what
+ *  wants you): a helper of the bot's, or of one of its helpers, only while it wants you (lanes.ts
+ *  `botHelperListed`), where you asked to see all of its session's (`shown`) or it on its own, or
+ *  with a row listed under it, so what asks you keeps its place in the tree. The sessions it
+ *  started (with Started sessions under it) and what's under them, a helper you talk to, and a
+ *  run, as `botTops` has them. The rest ride on the bot's helpers chip, whose card lists each, and
+ *  still count for its face and whether its row is listed (bots.ts `botsListedRows`), which go by
+ *  the whole `family`. A search lists what it finds. */
+export function botFamilyListed(head: string, family: readonly SessionItem[], shown: ReadonlySet<string>, started: StartedPlace, searching = false): SessionItem[] {
+  if (searching) return [...family];
+  const byKey = new Map(family.map((r) => [r.session.key, r]));
+  const parentOf = (s: Session) => listedUnder(s, started === 'under');
+  // The bot's own helpers and theirs, in the tree's order, a session before the ones under it.
+  const workers = new Set<string>();
+  for (const { session: s } of family) {
+    const parent = parentOf(s);
+    if (helpsAnAgent(s) && !s.headless && (parent === head || workers.has(parent ?? ''))) workers.add(s.key);
+  }
+  const keep = new Set<string>();
+  for (const r of family) {
+    const s = r.session;
+    if (workers.has(s.key) && !botHelperListed(s) && !listedAll(s, shown) && !shown.has(selfShownKey(s.key))) continue;
+    for (let at: SessionItem | undefined = r; at && !keep.has(at.session.key); at = byKey.get(parentOf(at.session) ?? '')) keep.add(at.session.key);
+  }
+  return family.filter((r) => keep.has(r.session.key));
 }
 
 /** Each session by its worktree's id and its key, in the worktree it's listed under. */

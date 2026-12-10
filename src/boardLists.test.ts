@@ -50,6 +50,7 @@ import {
   sessionTops,
   botTops,
   unlistedHelpers,
+  botFamilyListed,
   saidLinesOf,
   shownSessionsOf,
   todoInQuery,
@@ -836,6 +837,28 @@ describe('the Sessions view’s lists', () => {
       const bots = botTops([head], rest, unlisted, 'under');
       expect(underOf(bots)).toEqual([['bot', ['asks', 'its-started', 'its-own', 'started', 'busy', 'busy-failed']]]);
       expect(keysOf(bots.rest)).toEqual(['yours']);
+    });
+
+    // Asked 2026-12-10: a bot's helpers at work took the room of what wants you.
+    it('lists its helpers only while they want you, keeping one with something under it that does', () => {
+      const family = (place: 'apart' | 'under') => botTops([head], rest, unlisted, place).under.get('bot') ?? [];
+      const listed = (shown: Set<string>, place: 'apart' | 'under' = 'apart', searching = false) => keysOf(botFamilyListed('bot', family(place), shown, place, searching));
+      // The helper of the one asking you goes to the chip; the one at work stays for the error under it.
+      expect(listed(new Set())).toEqual(['asks', 'busy', 'busy-failed']);
+      // Where you asked to see all of a session's helpers, its ones at work are listed too.
+      expect(listed(new Set(['asks']))).toEqual(['asks', 'its-own', 'busy', 'busy-failed']);
+      expect(listed(new Set([selfShownKey('its-own')]))).toEqual(['asks', 'its-own', 'busy', 'busy-failed']);
+      // The sessions it started stay, whatever they wait on, and a search lists what it found.
+      expect(listed(new Set(), 'under')).toEqual(['asks', 'its-started', 'started', 'busy', 'busy-failed']);
+      expect(listed(new Set(), 'apart', true)).toEqual(['asks', 'its-own', 'busy', 'busy-failed']);
+    });
+
+    it('leaves a session it started its own helpers at work, as any session of yours has them', () => {
+      const mine = session('mine', { status: 'working', origin: { key: 'bot', how: 'started' } });
+      const kid = session('kid', { status: 'working', helper: { parent: 'mine', report: true } });
+      const worker = session('worker', { status: 'working', helper: { parent: 'bot', report: true } });
+      const family = [mine, kid, worker].map((s) => item(lane('/r/a'), s));
+      expect(keysOf(botFamilyListed('bot', family, new Set(), 'under'))).toEqual(['mine', 'kid']);
     });
 
     it('leaves forks, other sessions’ and sessions that name each other where they are, and all of it with no bot', () => {

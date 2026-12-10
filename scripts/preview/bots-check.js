@@ -1,5 +1,6 @@
 // Checks bots in Sessions (bots.ts, BotFace.tsx): they lead the list on their band (BotsBand.tsx), a bot's session
-// with its helpers under it and a bot with no session as a stand-in, which is no session; the
+// with its helpers at work on its chip, which lists them under it, and a bot with no session as a
+// stand-in, which is no session; the
 // stand-in's panel is a session's with nothing said yet (its face, its name, its bot chip, which
 // opens its settings, whose Its work has what wakes it, its notes and its earlier sessions; an
 // empty conversation saying what starts one), its box writes to the bot, and its menu is the bot's (Wake now, Pause its schedules, Edit bot…),
@@ -25,12 +26,21 @@
       check('a bot with no session says what wakes it', /No session · wakes/.test(stand.textContent), stand.textContent);
       var live = rowOf('claude:claude:api-openapi');
       check('a bot’s session is listed under Bots', !!live && /Security obligations/.test(live.textContent));
-      var nested = all('.ca-orchestrators .ca-lane.is-nested').map(function (r) { return r.textContent; });
-      check('its helpers are under it', nested.some(function (t) { return /Rotate the staging API keys/.test(t); }) && nested.some(function (t) { return /Check branch protection/.test(t); }), nested.join(' | '));
+      var nested = function () { return all('.ca-orchestrators .ca-lane.is-nested').map(function (r) { return r.textContent; }); };
+      var atWork = function (t) { return /Rotate the staging API keys/.test(t) || /Check branch protection/.test(t); };
+      // Its helpers at work ride on its row's helpers chip, not in rows of their own (boardLists.ts
+      // `botFamilyListed`), till the chip's double-click lists them all under it.
+      check('its helpers at work aren’t rows under it', !nested().some(atWork), nested().join(' | '));
+      var chip = q('.ca-helperschip', live);
+      check('they ride on its helpers chip', !!chip && all('.ca-helperschip-glyphs > *', chip).length >= 2, live && live.textContent);
       var keys = all('[id^="row-"]').map(function (r) { return r.id; });
       check('its session is listed once', keys.filter(function (k) { return /::claude:claude:api-openapi$/.test(k); }).length === 1, keys.join(' '));
-      press(stand);
-      return until(function () { return q('.ca-botinsp'); }, 5000, 'the bot’s own panel');
+      chip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0 }));
+      return until(function () { return nested().filter(atWork).length === 2; }, 5000, 'its helpers at work listed under it, from its chip').then(function () {
+        check('its chip’s double-click lists them under it', true);
+        press(stand);
+        return until(function () { return q('.ca-botinsp'); }, 5000, 'the bot’s own panel');
+      });
     })
     .then(function (panel) {
       var chip = q('.ca-sessinsp-head .ca-botchip', panel);

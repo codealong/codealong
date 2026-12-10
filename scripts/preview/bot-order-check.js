@@ -5,7 +5,9 @@
 // row moves it down.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-order-check.js
 (function () {
-  window.__BOTS__ = {};
+  // With a helper that asks you, which is listed under its bot (its helpers at work ride on its
+  // chip: boardLists.ts `botFamilyListed`).
+  window.__BOTS__ = { asks: true };
   localStorage.setItem('codealong.project', 'All projects');
   // Every bot listed in rows, not only the active ones a window starts with (BotsBand.tsx).
   localStorage.setItem('codealong.botsShown', 'all');

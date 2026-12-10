@@ -162,14 +162,21 @@ export interface Fold {
   key: string;
   title: string;
   hides: number;
-  /** How many of the helpers it hides are snoozed (`helperAtWork`), the rest finished. */
+  /** How many of the helpers it hides are snoozed (`helperAtWork`), and under a bot, how many are
+   *  at work (`botHelperListed`); the rest finished. */
   snoozed?: number;
+  working?: number;
+  /** Its helpers are a bot's, which stay listed only while they want you. */
+  bot?: boolean;
 }
 
-/** What the helpers a session lists only on asking are, of `hides`, `snoozed` of them snoozed: a
- *  menu's and a fold's word for them. */
-export function helpersAwayWord(hides: number, snoozed: number): string {
-  return snoozed === 0 ? 'finished' : snoozed === hides ? 'snoozed' : 'snoozed and finished';
+/** What the helpers a session lists only on asking are, of `hides`, `snoozed` of them snoozed and
+ *  `working` of them at work (a bot's, `botHelperListed`): a menu's and a fold's word for them. */
+export function helpersAwayWord(hides: number, snoozed: number, working = 0): string {
+  const finished = hides - snoozed - working;
+  const words = [working > 0 && 'working', snoozed > 0 && 'snoozed', finished > 0 && 'finished'].filter((w): w is string => !!w);
+  if (words.length === 0) return 'finished';
+  return words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }
 
 /** Each one of a kind that works for a session, as its chip counts them (boardLists.ts
@@ -190,34 +197,56 @@ export function helperAtWork(s: Pick<Session, 'status'> & Partial<Pick<Session, 
   return AGENT_BAY[listedStatus(s)] != null && (snoozeKeeps || !snoozedApart(s));
 }
 
+/** Whether a bot's helper stays in sight under it without asking for all of them: only while it
+ *  wants you, asking you something, stopped with an error, or with a turn of its own to read,
+ *  snoozed or not, as the bot listed it before. One at work, running or waiting on a command or
+ *  its agents, rides on the bot's helpers chip, whose card lists each, and still counts for the
+ *  bot's face and whether its row is listed (asked 2026-12-10: they took the room of what wants
+ *  you). A helper's glance (`HelperGlance`) has its listed status already. */
+export function botHelperListed(s: Pick<Session, 'status'> & Partial<Pick<Session, 'aside' | 'reading' | 'waitingHelpers' | 'snoozedUntil'>>): boolean {
+  const status = listedStatus(s);
+  return status === 'needs' || status === 'error' || status === 'unread';
+}
+
 /** Whether one of a kind stays listed under its session without asking for them all: a helper
- *  at work (`helperAtWork`, a snoozed one too in a bot's family: `bots`), a run waiting on you
- *  (`unattended`), the side conversation answering (`sidesListed`). */
+ *  at work (`helperAtWork`), or under a bot (`bots`), one that wants you (`botHelperListed`); a
+ *  run waiting on you (`unattended`); the side conversation answering (`sidesListed`). */
 function staysListed(kind: KidKind, g: KidCount['each'][number], bots: boolean): boolean {
-  return kind === 'helpers' ? helperAtWork(g, bots) : kind === 'runs' ? g.status === 'needs' || g.status === 'error' : g.status === 'working';
+  return kind === 'helpers' ? (bots ? botHelperListed(g) : helperAtWork(g)) : kind === 'runs' ? g.status === 'needs' || g.status === 'error' : g.status === 'working';
 }
 
 /** The folds for the sessions of one family Sessions lists (`members`: the session at its head,
  *  then the ones under it), each kind listed in full for one of them that has any, with how many
- *  of them would leave the list (`staysListed`); in a bot's family, a snoozed helper stays, as
- *  the bot lists it. One that would take none away isn't offered (asked 2026-12-09): listing in
- *  full stays asked for, and its fold comes back once one of them would leave. While a search is
- *  on (`searching`) it's offered all the same: what a search lists isn't what `staysListed` says
- *  (boardLists.ts `placeHelpers`), and a helper at work the search didn't find leaves with it. */
-export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Partial<Pick<Session, 'bot'>>)[], shown: ReadonlySet<string>, counts: Record<KidKind, (key: string) => KidCount | undefined>, searching = false): Fold[] {
+ *  of them would leave the list (`staysListed`); in a bot's family, the helpers of the bot and of
+ *  its helpers stay only while they want you (`botHelperListed`), so ones at work leave too, and a
+ *  session it started keeps its own as any session does. One that would take none away isn't
+ *  offered (asked 2026-12-09): listing in full stays asked for, and its fold comes back once one
+ *  of them would leave. While a search is on (`searching`) it's offered all the same: what a
+ *  search lists isn't what `staysListed` says (boardLists.ts `placeHelpers`), and a helper at work
+ *  the search didn't find leaves with it. */
+export function foldsOf(members: readonly (Pick<Session, 'key' | 'title'> & Partial<Pick<Session, 'bot' | 'helper'>>)[], shown: ReadonlySet<string>, counts: Record<KidKind, (key: string) => KidCount | undefined>, searching = false): Fold[] {
   if (shown.size === 0) return [];
-  const bots = !!members[0]?.bot?.current;
+  const bot = !!members[0]?.bot?.current;
   const out: Fold[] = [];
-  for (const m of members) {
+  members.forEach((m, i) => {
+    const bots = bot && (i === 0 || helpsAnAgent({ helper: m.helper ?? null }));
     for (const kind of ['helpers', 'runs', 'sides'] as const) {
       const c = counts[kind](m.key);
       if (!c || c.count === 0 || !shown.has(shownKeyOf(kind, m.key))) continue;
       const away = c.each.filter((g) => !staysListed(kind, g, bots));
       if (away.length === 0 && !searching) continue;
-      out.push({ kind, key: m.key, title: m.title, hides: away.length, ...(kind === 'helpers' && { snoozed: away.filter(snoozedApart).length }) });
+      out.push({ kind, key: m.key, title: m.title, hides: away.length, ...(kind === 'helpers' && { ...awayCounts(away, bots), ...(bots && { bot: true }) }) });
     }
-  }
+  });
   return out;
+}
+
+/** Of the helpers that leave the list (`away`), how many are snoozed and, under a bot (`bots`),
+ *  how many are at work, as a fold or a menu says them (`helpersAwayWord`). Under a bot a snoozed
+ *  one is counted by where it stands, as the bot lists it. */
+export function awayCounts(away: readonly KidCount['each'][number][], bots: boolean): { snoozed: number; working: number } {
+  if (!bots) return { snoozed: away.filter(snoozedApart).length, working: 0 };
+  return { snoozed: 0, working: away.filter((g) => listedStatus(g) === 'working').length };
 }
 
 /** The side conversations Sessions lists under a session (`key`): the one answering, as a helper
@@ -251,8 +280,10 @@ export function foldWords(f: Fold, head: boolean): string {
   const what =
     f.kind === 'helpers'
       ? f.hides > 0
-        ? `Hide ${many(f.hides, `${helpersAwayWord(f.hides, f.snoozed ?? 0)} helper`)}`
-        : 'List only the helpers at work'
+        ? `Hide ${many(f.hides, `${helpersAwayWord(f.hides, f.snoozed ?? 0, f.working ?? 0)} helper`)}`
+        : f.bot
+          ? 'List only the helpers waiting on you'
+          : 'List only the helpers at work'
       : f.kind === 'runs'
         ? f.hides > 0
           ? `Hide ${many(f.hides, 'headless run')}`

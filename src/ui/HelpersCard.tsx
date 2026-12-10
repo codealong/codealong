@@ -37,6 +37,14 @@ const KINDS = {
     meta: 'Working for this session: they’re listed under it while they work or wait on you.',
     list: (shown: boolean) => (shown ? 'List only the ones at work' : 'List them all under it'),
   },
+  // A bot's: its rows list them only while they want you (boardLists.ts `botFamilyListed`).
+  botHelpers: {
+    icon: 'subtask',
+    label: 'Its helpers',
+    head: (n: number) => (n === 1 ? 'Its helper' : `Its ${n} helpers`),
+    meta: 'Working for this bot: they’re listed under it only while they wait on you.',
+    list: (shown: boolean) => (shown ? 'List only the ones waiting on you' : 'List them all under it'),
+  },
   runs: {
     icon: 'robot',
     label: 'Its headless runs',
