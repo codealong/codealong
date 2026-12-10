@@ -18,6 +18,8 @@
       var row = rows[0];
       check('under the bot’s row in Bots', !!row && !!row.closest('.ca-orchestrators') && row.classList.contains('is-nested'), row && row.className);
       check('saying it’s the session it started', !!row && /Patch the lodash advisory/.test(row.textContent), row && row.textContent);
+      // Its place under the bot says who started it, so its row doesn't (LaneRow.tsx `StartedByChip`).
+      check('with no started-by chip', !!row && !row.querySelector('.ca-startedbychip'));
       var nested = all('.ca-orchestrators .ca-lane.is-nested').map(function (r) { return r.textContent; });
       // Its helpers at work ride on its row's helpers chip (boardLists.ts `botFamilyListed`).
       check('and not its helpers at work', !nested.some(function (t) { return /Rotate the staging API keys/.test(t); }), nested.join(' | '));
