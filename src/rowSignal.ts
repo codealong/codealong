@@ -5,7 +5,7 @@
 
 import type { HelperCount, RunCount, SideCount } from './boardLists';
 import type { MenuSpec } from './contextMenu';
-import { helperAtWork, helpersAwayWord, type HelperGlance, runsShownKey, sidesShownKey, snoozedApart } from './lanes';
+import { awayCounts, botHelperListed, helperAtWork, helpersAwayWord, type HelperGlance, runsShownKey, sidesShownKey } from './lanes';
 import type { Lane, Session } from './types';
 import { projectSaid } from './ui/ProjectSaid';
 
@@ -67,9 +67,11 @@ export function hasActiveHelpers(h: HelperCount | undefined): boolean {
   return !!h && (h.waiting > 0 || h.working > 0 || h.each.some((g) => helperAtWork(g)));
 }
 
-/** What the helpers a session's row lists only on asking are, in a menu's words. */
-function awayWord(away: readonly HelperGlance[]): string {
-  return helpersAwayWord(away.length, away.filter(snoozedApart).length);
+/** What the helpers a session's row lists only on asking are, in a menu's words: under a bot
+ *  (`bot`), the ones at work among them (lanes.ts `awayCounts`). */
+function awayWord(away: readonly HelperGlance[], bot = false): string {
+  const { snoozed, working } = awayCounts(away, bot);
+  return helpersAwayWord(away.length, snoozed, working);
 }
 
 /** Whether a session's headless runs chip should show without the user having expanded them: only
@@ -133,16 +135,17 @@ export function relatedMenuItems(
   counts: { helpers?: HelperCount; runs?: RunCount; sides?: SideCount },
   shown: ReadonlySet<string>,
   onToggle: (shownKey: string) => void,
-  /** A bot's session, which lists its snoozed helpers as before (lanes.ts `helperAtWork`). */
+  /** A bot's session, which lists its helpers only while they want you (lanes.ts
+   *  `botHelperListed`). */
   bot = false,
 ): MenuSpec {
   const items: MenuSpec = [];
   const { helpers, runs, sides } = counts;
   if (helpers && helpers.count > 0) {
     const isShown = shown.has(sessionKey);
-    const away = helpers.each.filter((g) => !helperAtWork(g, bot));
+    const away = helpers.each.filter((g) => !(bot ? botHelperListed(g) : helperAtWork(g)));
     if (isShown || away.length > 0) {
-      const label = isShown ? `Hide ${awayWord(away)} helpers` : helpers.count === 1 ? `Show ${awayWord(away)} helper` : `Show all ${helpers.count} helpers`;
+      const label = isShown ? `Hide ${awayWord(away, bot)} helpers` : helpers.count === 1 ? `Show ${awayWord(away, bot)} helper` : `Show all ${helpers.count} helpers`;
       items.push({ label, run: () => onToggle(sessionKey) });
     }
   }

@@ -423,6 +423,9 @@ interface SessionsViewProps {
   snoozedPins?: SnoozedPins;
   /** The helpers listed under each listening and pinned session (`helpersUnder`). */
   topHelpers?: Map<string, SessionItem[]>;
+  /** Everything under each bot's session, the helpers at work its rows leave out too
+   *  (boardLists.ts `botFamilyListed`), which its face's badge and hover card go by. */
+  botFamilies?: ReadonlyMap<string, readonly SessionItem[]>;
   /** The rest under their headings, in `sort`'s order. */
   sections: SessionSection[];
   /** The rest grouped instead, when the list is grouped (`groupSessions`), and what the groups'
@@ -599,7 +602,7 @@ function ArchivedSection({ archived, recentOnly, recentLoaded, count, hasMore, l
 }
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
+  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, botFamilies, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -763,7 +766,7 @@ export function SessionsView(props: SessionsViewProps) {
           {bots.length > 0 ? (
             <BotsBand
               bots={bots}
-              under={(k) => topHelpers?.get(k)}
+              under={(k) => (botFamilies ?? topHelpers)?.get(k)}
               shown={botsShown}
               onShown={(next) => onBotsShown?.(next)}
               folded={isFolded('orchestrators')}

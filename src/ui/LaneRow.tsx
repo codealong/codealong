@@ -363,7 +363,7 @@ function SessionLines({ s, now, stripFor = false, device, where, end, todos, onS
           {where}
           <MovedChip to={movedTo} onShow={onShowMoved} inRow />
           <HelperChip session={s} />
-          <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} />
+          <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} bot={!!s.bot?.current} />
           <RunsChip runs={runs} shown={runsShown} onToggle={onToggleRuns} actions={helperActions} now={now} />
           <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
           <RaisedChip raised={s.raised} />
@@ -608,13 +608,14 @@ const HELPER_GLYPHS = 3;
 /** The chip on a session's row for its helpers (the ones its agent started, and the automatic
  *  reviews of a PR it opened): shown while any helper is active or waiting on you, or while the
  *  user expanded finished ones (`shown`). Finished helpers stay in SessionHeader and the row's
- *  context menu. */
-export function HelpersChip({ helpers: h, now, shown = false, onToggle, actions }: { helpers: HelperCount | undefined; now: number; shown?: boolean; onToggle?: () => void; actions?: HelperActions }) {
+ *  context menu. On a bot's row (`bot`) it stands for its helpers at work too, which its rows
+ *  leave out (boardLists.ts `botFamilyListed`). */
+export function HelpersChip({ helpers: h, now, shown = false, onToggle, actions, bot = false }: { helpers: HelperCount | undefined; now: number; shown?: boolean; onToggle?: () => void; actions?: HelperActions; bot?: boolean }) {
   const card = useHoverCard();
   if (!h || (!shown && !hasActiveHelpers(h))) return null;
   const more = h.count - HELPER_GLYPHS;
   const lines = h.each.map((g) => `· ${helperLine(g, now)}`).join('\n');
-  const how = onToggle ? `\nDouble-click to list ${shown ? 'only the ones at work or waiting on you' : 'them all'} under it.` : '';
+  const how = onToggle ? `\nDouble-click to list ${shown ? (bot ? 'only the ones waiting on you' : 'only the ones at work or waiting on you') : 'them all'} under it.` : '';
   const chip = (
     <Chip className={cx('ca-helperschip', h.waiting > 0 && 'is-waiting', shown && 'is-shown')} title={actions ? undefined : `${h.count === 1 ? 'Its helper' : `Its ${h.count} helpers`}:\n${lines}${how}`} act={onToggle} inRow>
       <Icon name="subtask" size={12} />
@@ -629,7 +630,7 @@ export function HelpersChip({ helpers: h, now, shown = false, onToggle, actions 
   return (
     <span ref={(el) => void (card.anchor.current = el)} className="ca-helperschip-anchor" onMouseEnter={card.show} onMouseLeave={card.hide}>
       {chip}
-      {card.open && <HelpersCard card={card} helpers={h} now={now} shown={shown} onToggle={onToggle} actions={actions} />}
+      {card.open && <HelpersCard card={card} helpers={h} now={now} shown={shown} onToggle={onToggle} actions={actions} kind={bot ? 'botHelpers' : 'helpers'} />}
     </span>
   );
 }
@@ -726,7 +727,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
               <MovedChip to={movedTo} onShow={onShowMoved} inRow />
               <FlagChip session={s} />
               <HelperChip session={s} nested={nested} />
-              <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} />
+              <HelpersChip helpers={helpers} now={now} shown={helpersShown} onToggle={onToggleHelpers} actions={helperActions} bot={!!s.bot?.current} />
               <RunsChip runs={runs} shown={runsShown} onToggle={onToggleRuns} actions={helperActions} now={now} />
               <SidesChip sides={sides} shown={sidesShown} unread={!!s.sideAnswer} onToggle={onToggleSides} actions={sideActions} now={now} />
               <RaisedChip raised={s.raised} />

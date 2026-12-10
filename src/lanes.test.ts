@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import reconnectRs from '../src-tauri/crates/engine/src/reconnect.rs?raw';
-import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, branchLabel, bySession, byStatusTime, isFinished, waitsFinished, raisedBy, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, listedStatus, liveOrLatest, narrowed, relaned, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitingHelpersWords, waitingOnHelpers, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
+import { asideable, ageFiltered, apiErrorWords, archivedShows, bayOf, botHelperListed, branchLabel, bySession, byStatusTime, isFinished, waitsFinished, raisedBy, closable, cutOffWords, endedOnApiError, endedPhrase, endedSignedOut, exitsItsOwnWay, filterByAge, foldsOf, foldWords, helperLine, helperName, helpersAwayWord, helperStands, homeOf, inboxCounts, laneWaits, LIMIT_CARRY_ON_GRACE_MS, limitPhrase, limitWords, listedStatus, liveOrLatest, narrowed, relaned, runsShownKey, seenable, sessionFlag, sessionHeadline, sessionPrs, sidesListed, sidesShownKey, signedOutWords, stoppable, unattended, waitingHelpersWords, waitingOnHelpers, waitsInBackground, withoutAccount, workingFor, workingSince } from './lanes';
 import * as fx from './testing/fixtures';
 import type { Lane, Pr, PrItem, Session, SideGlance } from './types';
 
@@ -673,10 +673,48 @@ describe('folding what’s listed in full under a session', () => {
     const helpers = (k: string) => (k === 'boss' ? { count: 3, each: [{ status: 'working' as const, snoozedUntil: later }, { status: 'needs' as const, snoozedUntil: later }, { status: 'idle' as const }] } : undefined);
     const [fold] = foldsOf(members, new Set(['boss']), { ...counts, helpers });
     expect([fold.hides, fold.snoozed]).toEqual([2, 1]);
-    // In a bot's family a snoozed helper stays listed, as the bot lists it: only the finished one goes.
+    // In a bot's family one stays listed only while it wants you, snoozed or not: the one asking
+    // stays, and the one at work goes with the finished one, which the fold says.
     const bot = { ...members[0], bot: { id: 'b-1', slug: 'b', name: 'B', n: 1, current: true } };
     const [underBot] = foldsOf([bot, members[1]], new Set(['boss']), { ...counts, helpers });
-    expect([underBot.hides, underBot.snoozed]).toEqual([1, 0]);
+    expect([underBot.hides, underBot.snoozed, underBot.working]).toEqual([2, 0, 1]);
+    expect(foldWords(underBot, true)).toBe('Hide 2 working and finished helpers');
+  });
+
+  it('lists a bot’s helpers only while they want you, and a session it started keeps its own at work', () => {
+    const bot = { key: 'boss', title: 'Triage', bot: { id: 'b-1', slug: 'b', name: 'B', n: 1, current: true } };
+    const started = { key: 'mine', title: 'Started by the bot' };
+    const worker = { key: 'worker', title: 'A worker', helper: { parent: 'boss', yours: false } };
+    const atWork = (n: number) => ({ count: n, each: Array.from({ length: n }, () => ({ status: 'working' as const })) });
+    const helpers = (k: string) => (k === 'boss' ? count(0, 'working', 'working', 'needs', 'unread') : k === 'mine' || k === 'worker' ? atWork(2) : undefined);
+    const folds = foldsOf([bot, started, worker] as Parameters<typeof foldsOf>[0], new Set(['boss', 'mine', 'worker']), { ...counts, helpers });
+    // Under the bot and its worker, the ones at work leave; under the session it started, none do.
+    expect(folds.map((f) => [f.key, f.hides, f.working])).toEqual([
+      ['boss', 2, 2],
+      ['worker', 2, 2],
+    ]);
+    expect(folds.map((f) => foldWords(f, f.key === 'boss'))).toEqual(['Hide 2 working helpers', 'Hide 2 working helpers of A worker']);
+    // While a search lists them all, the way back says what it keeps.
+    const wanted = { ...counts, helpers: (k: string) => (k === 'boss' ? count(0, 'needs') : undefined) };
+    expect(foldsOf([bot], new Set(['boss']), wanted, true).map((f) => foldWords(f, true))).toEqual(['List only the helpers waiting on you']);
+  });
+
+  it('says a bot’s helper is listed only while it asks you, stopped with an error, or has a turn to read', () => {
+    expect((['needs', 'error', 'unread'] as const).map((status) => botHelperListed({ status }))).toEqual([true, true, true]);
+    expect((['working', 'idle', 'stopped'] as const).map((status) => botHelperListed({ status }))).toEqual([false, false, false]);
+    // Set aside for its side conversation, it's with what works, so it rides on the chip too.
+    expect(botHelperListed({ status: 'needs', aside: NOW })).toBe(false);
+    // Snoozed, it's still listed while it asks, as the bot listed it before.
+    expect(botHelperListed({ status: 'needs', snoozedUntil: NOW + 60_000 })).toBe(true);
+  });
+
+  it('names what a fold or menu hides, at work, snoozed and finished', () => {
+    expect(helpersAwayWord(3, 0)).toBe('finished');
+    expect(helpersAwayWord(3, 3)).toBe('snoozed');
+    expect(helpersAwayWord(3, 1)).toBe('snoozed and finished');
+    expect(helpersAwayWord(3, 0, 3)).toBe('working');
+    expect(helpersAwayWord(3, 0, 1)).toBe('working and finished');
+    expect(helpersAwayWord(3, 1, 1)).toBe('working, snoozed and finished');
   });
 
   it('offers none where nothing is listed in full, or there are none of the kind', () => {

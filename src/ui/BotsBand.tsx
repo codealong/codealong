@@ -22,8 +22,8 @@ const CARD_HELPERS = 6;
 interface BotsBandProps {
   /** Every bot's row (bots.ts `botRows`), listed under the band or not. */
   bots: readonly SessionItem[];
-  /** The rows listed under a bot's session (its helpers, and the sessions it started where those
-   *  go under it), by its session's key. */
+  /** Everything under a bot's session (its helpers, the ones at work its row leaves out too, and
+   *  the sessions it started where those go under it), by its session's key. */
   under: (key: string) => readonly SessionItem[] | undefined;
   shown: BotsShown;
   onShown: (next: BotsShown) => void;
@@ -159,7 +159,7 @@ function BotCard({ card, session: s, helpers, badge, now }: { card: HoverCardSta
               <span className="ca-botcard-helperstands">{helperStands({ status: h.session.status, since: h.session.statusSince ?? h.session.lastActivity }, now)}</span>
             </div>
           ))}
-          {helpers.length > shown.length && <p className="ca-hovercard-meta">And {helpers.length - shown.length} more under its row.</p>}
+          {helpers.length > shown.length && <p className="ca-hovercard-meta">And {helpers.length - shown.length} more.</p>}
         </div>
       )}
     </HoverCard>

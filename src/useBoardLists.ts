@@ -33,6 +33,7 @@ import {
   sessionItemsOf,
   sessionLabelOptions,
   sessionTops,
+  botFamilyListed,
   botTops,
   unlistedHelpers,
   shownSessionsOf,
@@ -216,13 +217,17 @@ export function useBoardLists(input: ListsInput) {
   // under their session, the sessions it started, leaving the rest (boardLists.ts `botTops`): its
   // helpers at work, or all of them where you asked, and its runs where you asked, from those
   // Sessions lists nowhere else (`unlistedHelpers`).
+  // Of a bot's family, its rows list a helper only while it wants you, the rest riding on its
+  // helpers chip (`botFamilyListed`); its face and whether its row is listed go by all of them
+  // (`families`).
   const botParts = useMemo(() => {
-    if (botHeads.length === 0) return { under: tops.under, rest: tops.rest };
+    if (botHeads.length === 0) return { under: tops.under, families: tops.under, rest: tops.rest };
     const listed = new Set(shownSessions.map((r) => r.session.key));
     const bots = botTops(botHeads, tops.rest, unlistedHelpers(sessionItemsOf(lanes), listed, helpersShown), sessionStarted);
-    return { under: new Map([...tops.under, ...bots.under]), rest: bots.rest };
-  }, [botHeads, tops.under, tops.rest, shownSessions, lanes, helpersShown, sessionStarted]);
-  const { under: topHelpers, rest: restRows } = botParts;
+    const rows = [...bots.under].map(([k, family]): [string, SessionItem[]] => [k, botFamilyListed(k, family, helpersShown, sessionStarted, !!query)]);
+    return { under: new Map([...tops.under, ...rows.filter(([, r]) => r.length > 0)]), families: new Map([...tops.under, ...bots.under]), rest: bots.rest };
+  }, [botHeads, tops.under, tops.rest, shownSessions, lanes, helpersShown, sessionStarted, query]);
+  const { under: topHelpers, families: botFamilies, rest: restRows } = botParts;
   const sessionSecs = useMemo(() => sessionSections(restRows, sessionSort, now, sessionStarted), [restRows, sessionSort, now, sessionStarted]);
   // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list
   // of groups (custom or alphabetical) with sorting applied underneath each group.
@@ -232,7 +237,7 @@ export function useBoardLists(input: ListsInput) {
   );
   // The bots' band shows every bot; its rows, only the active ones unless you asked for all
   // (bots.ts `botsListedRows`), each by the helpers listed under it.
-  const leadListed = useMemo(() => botsListedRows(orchestratorRows, (k) => topHelpers.get(k), botListing.shown, !!query), [orchestratorRows, topHelpers, botListing.shown, query]);
+  const leadListed = useMemo(() => botsListedRows(orchestratorRows, (k) => botFamilies.get(k), botListing.shown, !!query), [orchestratorRows, botFamilies, botListing.shown, query]);
   // Every bot's face, and of their rows the ones listed, which a drag or ⌃⌘↑ ⌃⌘↓ moves among, the
   // bots not listed keeping their places in your order (bots.ts `botOrderAfter`).
   const botFaceRows = useMemo(() => botFaces(orchestratorRows), [orchestratorRows]);
@@ -442,6 +447,7 @@ export function useBoardLists(input: ListsInput) {
     botsShown: botListing.shown,
     botsListed,
     topHelpers,
+    botFamilies,
     sessionSecs,
     groupedSecs,
     groupedPrs,
