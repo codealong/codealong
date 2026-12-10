@@ -305,6 +305,7 @@ mod tests {
         assert_eq!(by_rule(&came("prompt", "/ no", None), false), None);
         assert_eq!(by_rule(&came("prompt", "I ran this in my terminal:\n\n```\nnpm test\n```\n\nIt exited with status 0.", None), false), Some(COMMAND));
         assert_eq!(by_rule(&came("prompt", "I ran this in my terminal (in ~/projects/app):\n\n```\nnpm test\n```\n\nIt exited with status 0.", None), false), Some(COMMAND));
+        assert_eq!(by_rule(&came("prompt", "[Codealong · user ran in terminal · ~/projects/app · exit 0 · printed nothing]\n\n```\nnpm test\n```", None), false), Some(COMMAND));
         // An answer that picks what was offered needs no read; words of your own do.
         assert_eq!(by_rule(&came("answer", "Postgres", Some(Picked::First)), false), Some("agrees"));
         assert_eq!(by_rule(&came("answer", "SQLite", Some(Picked::Offered)), false), Some("steers"));
