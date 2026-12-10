@@ -1556,7 +1556,7 @@ mod tests {
         let reviewed = pr_card(&seeds, &review_only, "sprucehq/spark", &HashMap::new(), &pr(PrState::Open, 0), Some("gwen"), &PrLinks::default(), &BTreeSet::new());
         assert!(!reviewed.sessions.iter().any(|x| x.key == "bot"));
         // Unlinked by hand, the parent stays off the open PR.
-        let unlinked = PrLinks { unlinked: HashSet::from([(key, "bot".to_string())]), ..links.clone() };
+        let unlinked = PrLinks { made: links.made.clone(), unlinked: HashSet::from([(key, "bot".to_string())]), ..Default::default() };
         let off = pr_card(&seeds, &lanes, "sprucehq/spark", &HashMap::new(), &ready, Some("gwen"), &unlinked, &BTreeSet::new());
         assert!(!off.sessions.iter().any(|x| x.key == "bot"));
         // When an intermediate helper `mid` is still active and its child `leaf` is archived,
