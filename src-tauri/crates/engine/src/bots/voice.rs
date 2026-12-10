@@ -27,7 +27,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
 
 use crate::model::{Board, Status};
 use crate::transcript::Item;
@@ -42,110 +41,10 @@ const SLACK_MS: i64 = 2_000;
 /// How much of its last words a turn's note keeps.
 const NOTE_CHARS: usize = 240;
 
-/// What an entry of a bot's conversation is.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "BotEntryKind"))]
-#[serde(rename_all = "kebab-case")]
-pub enum Kind {
-    /// What you wrote to it.
-    #[default]
-    You,
-    /// Its answer to a turn of yours: its last words in that turn.
-    Reply,
-    /// What it said to you by itself (`codealong bot say`).
-    Post,
-    /// A turn something else started, with what woke it and its last words in brief.
-    Turn,
-    /// Another of its sessions took over.
-    TookOver,
-    /// A question it asked you by itself (`codealong bot ask`), with the choices it offers: open,
-    /// keeping it in Needs you, until you write to it again (`open_ask`).
-    Ask,
-}
-
-/// One entry of a bot's conversation.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable, rename = "BotEntry"))]
-#[serde(default, rename_all = "camelCase")]
-pub struct Entry {
-    pub kind: Kind,
-    /// When (ms): when it was sent or said, or when the turn it closes ended.
-    pub at: i64,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub text: String,
-    /// The session it's of; none for what you wrote before a session was there to take it.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub session: String,
-    /// That session's number among the bot's, the first being 1.
-    #[serde(skip_serializing_if = "is_zero")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub n: u32,
-    /// When the turn it closes began (`Reply`, `Turn`): where a window shows it in the session.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub from: Option<i64>,
-    /// How far its session's record was read for the turn it closes: the next look reads on from
-    /// there.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub to: Option<i64>,
-    /// When the last of what you wrote that a reply answers was sent: what you wrote after is
-    /// still to be answered.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub heard: Option<i64>,
-    /// What woke it, for a turn you didn't start: a schedule's run, a helper's news, another
-    /// session's message, in a few words.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub cause: String,
-    /// What a post is about: sessions, todos, PRs and schedules, by key, id or link.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub about: Vec<String>,
-    /// The turn it closes ended in an error: shown, never folded away.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub failed: bool,
-    /// How many posts the turn it closes made.
-    #[serde(skip_serializing_if = "is_zero")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub posts: u32,
-    /// The choices an ask offers, besides what you'd write yourself.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
-    pub choices: Vec<String>,
-}
-
-fn is_zero(n: &u32) -> bool {
-    *n == 0
-}
-
-impl Entry {
-    /// Whether it's news to you: a reply with something in it, a turn that posted or failed, or a
-    /// post.
-    pub fn speaks(&self) -> bool {
-        match self.kind {
-            Kind::Reply => !self.text.trim().is_empty() || self.failed || self.posts > 0,
-            Kind::Turn => self.failed || self.posts > 0,
-            Kind::Post | Kind::Ask => true,
-            Kind::You | Kind::TookOver => false,
-        }
-    }
-}
-
-/// A bot's one-line status (`codealong bot status`), as `status.json` keeps it.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "BotStatusLine"))]
-#[serde(default, rename_all = "camelCase")]
-pub struct StatusLine {
-    pub line: String,
-    pub at: i64,
-    /// The session that wrote it.
-    pub session: String,
-}
+// What a bot's conversation and status line are, as its windows and your other devices read them,
+// are codealong-peer's (peer/src/bots.rs): kept here in those shapes, under the names this
+// module has always given them.
+pub use codealong_peer::bots::{BotAsk as OpenAsk, BotConversation as Conversation, BotEntry as Entry, BotEntryKind as Kind, BotStatusLine as StatusLine};
 
 /// A bot's conversation, where `support` is Codealong's data folder.
 /// A bot's conversation and its status line, in its folder.
@@ -197,18 +96,6 @@ pub fn read_in(support: &Path, id: &str) -> Vec<Entry> {
     text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
-/// A bot's question to you still open: its last ask, with nothing you wrote after it.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "BotAsk"))]
-#[serde(default, rename_all = "camelCase")]
-pub struct OpenAsk {
-    /// When it asked, which an answer names it by (`Op::Answer`).
-    pub at: i64,
-    pub question: String,
-    pub choices: Vec<String>,
-}
-
 /// The question in `entries` still open: the last ask, when nothing you wrote came after it.
 pub fn open_ask(entries: &[Entry]) -> Option<OpenAsk> {
     let last = entries.iter().rposition(|e| e.kind == Kind::Ask)?;
@@ -217,19 +104,6 @@ pub fn open_ask(entries: &[Entry]) -> Option<OpenAsk> {
     }
     let e = &entries[last];
     Some(OpenAsk { at: e.at, question: e.text.clone(), choices: e.choices.clone() })
-}
-
-/// A page of a bot's conversation, as a window shows it.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(rename = "BotConversation"))]
-#[serde(default, rename_all = "camelCase")]
-pub struct Conversation {
-    /// Oldest first.
-    pub entries: Vec<Entry>,
-    /// Where they start among all of its entries: the page before is asked for from there, and
-    /// there's none before 0.
-    pub start: u32,
 }
 
 /// The `limit` entries of bot `id`'s conversation before its `before`th, or its last ones. An

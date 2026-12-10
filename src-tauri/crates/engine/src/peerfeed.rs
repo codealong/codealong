@@ -1,7 +1,8 @@
 //! What a device tells the devices it's linked with about itself (peers.rs): its name, and its board's
 //! worktrees, sessions and plan usage, cut from each board the engine publishes as barfeed.rs
-//! cuts the bar's, its PR list for a device that knows PRs (`pr_cards`), and the schedules it shares
-//! for a machine that keeps them (schedules/machines.rs `outgoing`). Only what changed
+//! cuts the bar's, its PR list for a device that knows PRs (`pr_cards`), the schedules it shares
+//! for a machine that keeps them (schedules/machines.rs `outgoing`), and its bots for a device that
+//! keeps them (`bot_cards`). Only what changed
 //! goes out: each worktree is hashed, and a feed carries the ones that changed and the ids of the
 //! ones that left; the PR list goes again, whole, when it changed. What only works on this device stays here:
 //! open targets, process ids, preview URLs, and resume and attach commands.
@@ -20,6 +21,7 @@ use std::hash::{Hash, Hasher};
 use serde::Serialize;
 
 pub use codealong_peer::feed::{remote_key, split_remote, DeviceInfo, FeedMsg, Replica};
+use codealong_peer::bots::BotCard;
 use codealong_peer::pr::PrCard;
 use codealong_peer::schedules::Shared;
 
@@ -63,6 +65,19 @@ pub struct Snapshot {
     /// Retire once linked Macs and phones are past v0.39.
     without_aside: Option<Box<Snapshot>>,
     older: Option<Box<Snapshot>>,
+    /// The bots, for a device that keeps them: the snapshot's own, which `Outbox::next` reads off
+    /// the one it's given, its views above leaving them out.
+    bots: Bots,
+}
+
+/// The bots as a device that keeps them is told of them (`proto::BOTS`): as they are, for your
+/// phone, and for another machine with what a boundary group keeps from it cut (`bots::veil`),
+/// where there are boundary groups.
+#[derive(Clone, Debug, Default)]
+struct Bots {
+    cards: Vec<BotCard>,
+    hash: u64,
+    veiled: Option<(Vec<BotCard>, u64)>,
 }
 
 fn filter_snapshot(snap: &Snapshot, keep: impl Fn(Harness) -> bool) -> Option<Box<Snapshot>> {
@@ -92,6 +107,7 @@ fn filter_snapshot(snap: &Snapshot, keep: impl Fn(Harness) -> bool) -> Option<Bo
             with_archived_veiled: None,
             without_aside: None,
             older: None,
+            bots: Bots::default(),
         })
     })
 }
@@ -131,6 +147,7 @@ fn build_snapshot(
         with_archived_veiled: None,
         without_aside: None,
         older: None,
+        bots: Bots::default(),
     };
     snap.without_aside = filter_snapshot(&snap, |h| crate::harness::adapter(h).peer_capability() != Some(codealong_peer::proto::ASIDE));
     snap.older = filter_snapshot(&snap, reads_everywhere);
@@ -263,7 +280,57 @@ pub fn snapshot_with_archived_for(
     if needs_inline_veiled && (!archived.is_empty() || has_boundaries) {
         snap.with_archived_veiled = Some(build_inline(true));
     }
+    snap.bots = bots_of(board, cfg, has_boundaries);
     snap
+}
+
+/// The bots another device is told of, as they are and, where there are boundary groups, as
+/// another machine is told of them: what a group keeps from one outside it (its status line, its
+/// question) cut, as from a reader outside every group. With no settings to say what a group
+/// keeps out, all of it is.
+fn bots_of(board: &Board, cfg: Option<&crate::config::Config>, has_boundaries: bool) -> Bots {
+    let cards = bot_cards(&board.bots);
+    let veiled = has_boundaries.then(|| {
+        let mut items = board.bots.clone();
+        match cfg {
+            Some(c) => crate::bots::veil(c, Some(&crate::boundary::Reader { account: String::new(), qualifies: false }), &mut items),
+            None => items.iter_mut().for_each(|i| {
+                i.status = None;
+                i.ask = None;
+            }),
+        }
+        let cards = bot_cards(&items);
+        let hash = hash_of(&cards);
+        (cards, hash)
+    });
+    Bots { hash: hash_of(&cards), cards, veiled }
+}
+
+/// The bots another device is told of, each cut down to a card: who it is and what it's at, not
+/// its settings, schedules and runs, which only its Mac's windows show.
+pub fn bot_cards(items: &[crate::bots::Item]) -> Vec<BotCard> {
+    items
+        .iter()
+        .map(|i| BotCard {
+            id: i.bot.id.clone(),
+            slug: i.bot.slug.clone(),
+            name: i.bot.name.clone(),
+            emoji: Some(i.bot.emoji.trim()).filter(|e| !e.is_empty()).map(str::to_string),
+            face: i.face.clone(),
+            status: i.status.clone(),
+            ask: i.ask.clone(),
+            paused: i.bot.paused,
+            starting: i.starting,
+            waiting: u32::try_from(i.waiting).unwrap_or(u32::MAX),
+            next_at: i.next_at,
+            session: i.session.clone(),
+            kept: i.kept.clone(),
+            n: i.n,
+            problem: i.problem.clone(),
+            said: i.said,
+            project: i.project.clone(),
+        })
+        .collect()
 }
 
 /// The PRs another device is told of: the open ones, and ones merged or closed in the last day,
@@ -435,6 +502,7 @@ pub struct Outbox {
     usage: Option<u64>,
     prs: Option<u64>,
     schedules: Option<u64>,
+    bots: Option<u64>,
     archived_counts: Option<u64>,
     archived_rev: Option<u64>,
     /// The other device knows Cursor (`proto::CURSOR`) and Aside (`proto::ASIDE`): a device
@@ -445,6 +513,8 @@ pub struct Outbox {
     knows_prs: bool,
     /// The other device keeps the schedules your machines share (`proto::SCHEDULES`).
     knows_schedules: bool,
+    /// The other device keeps the bots (`proto::BOTS`).
+    knows_bots: bool,
     /// It keeps a schedule's `once` (`proto::SCHEDULES_ONCE`); one from before gets none that runs
     /// once (`schedules::for_peer`).
     knows_once: bool,
@@ -482,6 +552,7 @@ impl Outbox {
             knows_aside: says(codealong_peer::proto::ASIDE),
             knows_prs: says(codealong_peer::proto::PRS),
             knows_schedules: says(codealong_peer::proto::SCHEDULES),
+            knows_bots: says(codealong_peer::proto::BOTS),
             knows_once: says(codealong_peer::proto::SCHEDULES_ONCE),
             knows_command: says(codealong_peer::proto::SCHEDULES_COMMAND),
             knows_emblems: says(codealong_peer::proto::EMBLEM_PICTURES),
@@ -498,7 +569,7 @@ impl Outbox {
 
     /// Starts over, so the next feed carries everything, for the same device.
     pub fn restart(&mut self) {
-        *self = Outbox { knows_cursor: self.knows_cursor, knows_aside: self.knows_aside, knows_prs: self.knows_prs, knows_schedules: self.knows_schedules, knows_once: self.knows_once, knows_command: self.knows_command, knows_emblems: self.knows_emblems, knows_sessions: self.knows_sessions, knows_archived: self.knows_archived, trusted: self.trusted, ..Outbox::default() };
+        *self = Outbox { knows_cursor: self.knows_cursor, knows_aside: self.knows_aside, knows_prs: self.knows_prs, knows_schedules: self.knows_schedules, knows_bots: self.knows_bots, knows_once: self.knows_once, knows_command: self.knows_command, knows_emblems: self.knows_emblems, knows_sessions: self.knows_sessions, knows_archived: self.knows_archived, trusted: self.trusted, ..Outbox::default() };
     }
 
     /// Picks up where the other device's copy leaves off (`Msg::Have`): the lanes it has, by the
@@ -514,6 +585,7 @@ impl Outbox {
 
     /// What to send for `snap`, or None when nothing changed since the last feed.
     pub fn next(&mut self, snap: &Snapshot) -> Option<FeedMsg> {
+        let bots = self.bots_of(&snap.bots);
         let base = if self.knows_archived {
             if self.trusted { snap } else { snap.veiled.as_deref().unwrap_or(snap) }
         } else if self.trusted {
@@ -527,7 +599,7 @@ impl Outbox {
             (false, _) => base.older.as_deref().unwrap_or(base),
         };
         let full = self.rev == 0;
-        let mut msg = FeedMsg { full, generated_at: snap.generated_at, archived_on_demand: self.knows_archived, ..Default::default() };
+        let mut msg = FeedMsg { full, generated_at: snap.generated_at, archived_on_demand: self.knows_archived, bots, ..Default::default() };
         if full || self.device != Some(snap.device_hash) {
             msg.device = Some(snap.device.clone());
             self.device = Some(snap.device_hash);
@@ -602,6 +674,7 @@ impl Outbox {
                 && msg.usage.is_none()
                 && msg.prs.is_none()
                 && msg.schedules.is_none()
+                && msg.bots.is_none()
                 && msg.archived_counts.is_none()
                 && msg.archived_rev.is_none()
                 && msg.lanes.is_empty()
@@ -613,6 +686,29 @@ impl Outbox {
         self.rev += 1;
         msg.rev = self.rev;
         Some(msg)
+    }
+
+    /// The bots, whole, for a device that keeps them, when they changed since it was last told:
+    /// as a boundary group lets another machine have them, and without their pictures for a device
+    /// that draws none (`proto::EMBLEM_PICTURES`). A new connection, resumed or not, starts with
+    /// them all, as with the PR list.
+    fn bots_of(&mut self, bots: &Bots) -> Option<Vec<BotCard>> {
+        if !self.knows_bots {
+            return None;
+        }
+        let (cards, hash) = match &bots.veiled {
+            Some((cards, hash)) if !self.trusted => (cards, *hash),
+            _ => (&bots.cards, bots.hash),
+        };
+        if self.bots == Some(hash) {
+            return None;
+        }
+        self.bots = Some(hash);
+        let mut cards = cards.clone();
+        if !self.knows_emblems {
+            cards.iter_mut().for_each(|c| c.face = None);
+        }
+        Some(cards)
     }
 }
 
@@ -1025,6 +1121,96 @@ mod tests {
         // A reconnect starts with the list, whatever the other side kept.
         out.restart();
         assert!(out.next(&snapshot(&two, info("Mini"))).unwrap().prs.is_some());
+    }
+
+    /// The bots go whole to a device that keeps them, your phone as they are and another machine
+    /// with what a boundary group keeps from it cut, and again only when they change.
+    #[test]
+    fn the_bots_go_only_to_a_device_that_keeps_them_and_a_machine_gets_what_a_boundary_lets_it() {
+        use codealong_peer::proto::{BOTS, EMBLEM_PICTURES, KNOWS};
+        let mut cfg = crate::config::Config::default();
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        });
+        let face = crate::model::Emblem { emoji: Some("🛡️".into()), picture: Some("3f2a.png".into()), name: "Security".into() };
+        let item = |id: &str, account: &str, line: &str| crate::bots::Item {
+            bot: crate::bots::Bot { id: id.into(), slug: id.into(), name: format!("Bot {id}"), emoji: " 🛡️ ".into(), account: account.into(), paused: true, ..crate::bots::Bot::default() },
+            face: Some(face.clone()),
+            status: Some(crate::bots::voice::StatusLine { line: line.into(), at: 5, session: format!("claude:{account}:s1") }),
+            ask: Some(crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()] }),
+            session: Some(format!("claude:{account}:s1")),
+            kept: Some(format!("claude:{account}:s1")),
+            n: 3,
+            waiting: 2,
+            starting: true,
+            next_at: Some(11),
+            said: Some(9),
+            problem: Some("It can't start.".into()),
+            project: Some("Northwind".into()),
+            triggers: vec!["s-1".into()],
+            ..crate::bots::Item::default()
+        };
+        let snap_of = |bots: Vec<crate::bots::Item>, cfg: &crate::config::Config| snapshot_with_archived_for(&Board { bots, ..board(vec![lane("/a", vec![])]) }, &crate::archived::ArchivedIndex::default(), info("Mini"), true, false, false, Some(cfg));
+        let snap = snap_of(vec![item("b-1", "work", "2 PRs wait"), item("b-2", "atlas", "All quiet")], &cfg);
+        let knows: Vec<String> = KNOWS.map(String::from).to_vec();
+        let without = |word: &str| knows.iter().filter(|k| *k != word).cloned().collect::<Vec<_>>();
+
+        let mut older = Outbox::for_device_trusted(&without(BOTS), true);
+        assert!(older.next(&snap).unwrap().bots.is_none(), "a device from before bots gets none");
+
+        let mut phone = Outbox::for_device_trusted(&knows, true);
+        let cards = phone.next(&snap).unwrap().bots.expect("the bots, whole");
+        let expected = BotCard {
+            id: "b-1".into(),
+            slug: "b-1".into(),
+            name: "Bot b-1".into(),
+            emoji: Some("🛡️".into()),
+            face: Some(face.clone()),
+            status: Some(crate::bots::voice::StatusLine { line: "2 PRs wait".into(), at: 5, session: "claude:work:s1".into() }),
+            ask: Some(crate::bots::voice::OpenAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into()] }),
+            paused: true,
+            starting: true,
+            waiting: 2,
+            next_at: Some(11),
+            session: Some("claude:work:s1".into()),
+            kept: Some("claude:work:s1".into()),
+            n: 3,
+            problem: Some("It can't start.".into()),
+            said: Some(9),
+            project: Some("Northwind".into()),
+        };
+        assert_eq!(cards, [expected, BotCard { id: "b-2".into(), slug: "b-2".into(), name: "Bot b-2".into(), status: Some(crate::bots::voice::StatusLine { line: "All quiet".into(), at: 5, session: "claude:atlas:s1".into() }), session: Some("claude:atlas:s1".into()), kept: Some("claude:atlas:s1".into()), ..cards[1].clone() }]);
+        let mut replica = Replica::default();
+        replica.apply(FeedMsg { full: true, bots: Some(cards), ..Default::default() });
+        assert!(phone.next(&snap).is_none(), "nothing changed");
+        // Its status line changes: the list goes again, whole, and nothing else does.
+        let changed = snap_of(vec![item("b-1", "work", "1 PR waits"), item("b-2", "atlas", "All quiet")], &cfg);
+        let delta = phone.next(&changed).unwrap();
+        assert!(delta.lanes.is_empty() && delta.prs.is_none() && delta.device.is_none());
+        replica.apply(delta);
+        assert_eq!(replica.bots[0].status.as_ref().map(|s| s.line.as_str()), Some("1 PR waits"));
+
+        // Another machine reads neither the status line nor the question of a bot a boundary group
+        // keeps from it; the rest, and the other bot's, it reads.
+        let mut mac = Outbox::for_device(&knows);
+        let cards = mac.next(&changed).unwrap().bots.unwrap();
+        assert!(cards[0].status.is_none() && cards[0].ask.is_none(), "{:?}", cards[0]);
+        assert!(cards[0].waiting == 2 && cards[0].face.is_some() && cards[0].session.is_some());
+        assert!(cards[1].status.is_some() && cards[1].ask.is_some());
+        // With no boundary groups, it reads them all.
+        let open = snap_of(vec![item("b-1", "work", "1 PR waits")], &crate::config::Config::default());
+        assert!(Outbox::for_device(&knows).next(&open).unwrap().bots.unwrap()[0].ask.is_some());
+
+        // A device that draws no pictures gets no faces.
+        let cards = Outbox::for_device_trusted(&without(EMBLEM_PICTURES), true).next(&snap).unwrap().bots.unwrap();
+        assert!(cards.iter().all(|c| c.face.is_none()));
+        // A reconnect starts with them, whatever the other side kept; and none left is said.
+        phone.restart();
+        assert!(phone.next(&changed).unwrap().bots.is_some());
+        assert_eq!(phone.next(&snap_of(Vec::new(), &cfg)).unwrap().bots, Some(Vec::new()));
     }
 
     #[test]

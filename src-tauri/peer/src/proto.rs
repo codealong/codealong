@@ -137,7 +137,10 @@ pub const TABLET: &str = "tablet";
 /// (`Harness::Aside`), which a build from before can't read. `ARCHIVED` says this device reads
 /// archived sessions on demand (`api::ARCHIVED_SESSIONS`), so the sender keeps archived rows off
 /// `FeedMsg::lanes` and sends per-lane counts (`FeedMsg::archived_counts`) instead; a device that
-/// doesn't say it still receives archived sessions inline in `FeedMsg::lanes`.
+/// doesn't say it still receives archived sessions inline in `FeedMsg::lanes`. `BOTS` says it
+/// keeps the sender's bots (`FeedMsg::bots`, `bots::BotCard`): only a device that says it is sent
+/// them. The requests about a bot (`api::BOT_CONVERSATION`, `api::BOT_SEND`, `api::BOT_ANSWER`)
+/// came with it: a Mac from before refuses them as requests it doesn't know.
 pub const HAVE: &str = "have";
 pub const WATCH: &str = "watch";
 pub const CURSOR: &str = "cursor";
@@ -161,7 +164,8 @@ pub const ARCHIVED: &str = "archived";
 /// `lane_projects`, and `sort_by`).
 /// Retire after v0.40: kept in `KNOWS` only so unreleased v0.40 dev peers skip local reduction.
 pub const ARCHIVED_HINTS: &str = "archived-hints";
-pub const KNOWS: [&str; 18] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS];
+pub const BOTS: &str = "bots";
+pub const KNOWS: [&str; 19] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SIDE_CONTROLS, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS, BOTS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

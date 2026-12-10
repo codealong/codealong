@@ -1,0 +1,249 @@
+//! This machine's bots as another device asks about them (`api::BOT_CONVERSATION`,
+//! `api::BOT_SEND`, `api::BOT_ANSWER`): a page of one's conversation, and what you write to one,
+//! as the windows' own `bot_conversation` and `bot_op` (calls.rs) read and send them. The bots
+//! themselves go to a device in its feed (peerfeed.rs `bot_cards`).
+
+use codealong_peer::api::{params, BotConversation, BotEntry, BotEntryKind, BotSent};
+use serde_json::Value;
+
+use super::{boundary_reader_for, cfg, to_value, Call, From};
+use crate::bots::{self, voice, Item, Op};
+use crate::config::{support_dir, Config};
+use crate::engine::Handle;
+use crate::model::Board;
+use crate::util::{now_ms, words};
+
+/// The most entries a page of a bot's conversation has, as the windows' own request reads it.
+const MOST: u32 = 1_000;
+
+/// What's written to a bot goes as yours (bots/mod.rs `Op::Send` with no session asking), so
+/// only you write it: at a window here or on your phone, which runs no agents. Not another
+/// machine, where an agent may have asked, nor the command, which writes to a bot with `codealong
+/// bot send` and says which session sent it.
+fn yours(from: &From) -> Result<(), String> {
+    match from {
+        From::Here | From::Phone => Ok(()),
+        From::Device => Err("What's written to a bot goes to it as yours, so it's written at its machine or from your phone, not from another machine.".into()),
+        From::Command(_) => Err(COMMAND_WRITES.into()),
+    }
+}
+
+const COMMAND_WRITES: &str = "The command writes to a bot with `codealong bot send`, which says who sent it, and only its user answers a bot's question.";
+
+/// The command never asks for these: it has `codealong bot send` of its own (`yours`).
+pub(super) fn bot_is_yours(_: &Value) -> Result<(), String> {
+    Err(COMMAND_WRITES.into())
+}
+
+/// The bot `name` names among the board's (its id, slug or name).
+fn bot_of<'a>(board: &'a Board, name: &str) -> Result<&'a Item, String> {
+    bots::find_item(&board.bots, name).ok_or_else(|| format!("There's no bot named {name} on this machine."))
+}
+
+pub(super) fn bot_conversation(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::BotPage = c.read()?;
+    let cfg = cfg()?;
+    let (board, archived) = engine.snapshot();
+    let reader = boundary_reader_for(&cfg, &board, &archived, c.from);
+    to_value(conversation_in(&support_dir(), &cfg, &board, reader.as_ref(), &p)?)
+}
+
+/// A page of a bot's conversation, as `reader` may have it: none for you (at a window here or
+/// on your phone), as the windows read it. One a boundary group keeps out (another machine, which
+/// reads as from outside every group: actions.rs `boundary_reader_for`) is refused it where the
+/// bot runs in a group (`bots::kept_out`), or a session the page is of did.
+pub(crate) fn conversation_in(support: &std::path::Path, cfg: &Config, board: &Board, reader: Option<&crate::boundary::Reader>, p: &params::BotPage) -> Result<BotConversation, String> {
+    let item = bot_of(board, &p.bot)?;
+    let refused = || format!("{} runs in a boundary group, so what it says is read on its own machine or your phone.", item.bot.name);
+    if reader.is_some_and(|r| bots::kept_out(cfg, r, item)) {
+        return Err(refused());
+    }
+    let limit = match p.limit {
+        0 => codealong_peer::bots::PAGE,
+        n => n.min(MOST),
+    };
+    let page = voice::page_in(support, &item.bot.id, p.before, limit);
+    let inside = |e: &BotEntry| crate::boundary::account_of_key(&e.session).is_some_and(|a| reader.is_some_and(|r| !crate::boundary::may_read(cfg, Some(r), a)));
+    if page.entries.iter().any(inside) {
+        return Err(refused());
+    }
+    Ok(page)
+}
+
+pub(super) fn bot_send(engine: &Handle, c: &Call) -> Result<Value, String> {
+    yours(c.from)?;
+    let p: params::BotSend = c.read()?;
+    to_value(send_in(&support_dir(), &*cfg()?, &engine.board(), &p, now_ms())?)
+}
+
+/// Writes to a bot, as yours: its session gets it once it can, or a session starts for it.
+pub(crate) fn send_in(support: &std::path::Path, cfg: &Config, board: &Board, p: &params::BotSend, now: i64) -> Result<BotSent, String> {
+    let item = bot_of(board, &p.bot)?;
+    bots::apply_op_in(support, Op::Send { id: item.bot.id.clone(), text: p.text.clone() }, None, Some(board), cfg, now).map_err(words)?;
+    let name = &item.bot.name;
+    let message = if item.session.is_some() || item.starting { format!("Sent to {name}: its session takes it as soon as it can.") } else { format!("Sent to {name}: a session starts for it with what you wrote.") };
+    Ok(BotSent { message, entry: yours_said(&p.text, now) })
+}
+
+pub(super) fn bot_answer(engine: &Handle, c: &Call) -> Result<Value, String> {
+    yours(c.from)?;
+    let p: params::BotAnswer = c.read()?;
+    to_value(answer_in(&support_dir(), &*cfg()?, &engine.board(), &p, now_ms())?)
+}
+
+/// Answers the question a bot asked at `at`: refused once it's been answered, or the bot asked
+/// another since (bots/mod.rs `answer_in`).
+pub(crate) fn answer_in(support: &std::path::Path, cfg: &Config, board: &Board, p: &params::BotAnswer, now: i64) -> Result<BotSent, String> {
+    let item = bot_of(board, &p.bot)?;
+    bots::apply_op_in(support, Op::Answer { id: item.bot.id.clone(), at: p.at, text: p.text.clone() }, None, Some(board), cfg, now).map_err(words)?;
+    Ok(BotSent { message: format!("Answered {}'s question.", item.bot.name), entry: yours_said(&p.text, now) })
+}
+
+/// What writing to a bot puts in its conversation (voice.rs `heard_in`): what you wrote, as yours,
+/// to no session yet.
+fn yours_said(text: &str, at: i64) -> BotEntry {
+    BotEntry { kind: BotEntryKind::You, at, text: text.trim().to_string(), ..BotEntry::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bots::Bot;
+    use crate::fixtures::{lane, session};
+    use crate::model::Session;
+
+    fn atlas() -> Config {
+        let account = |name: &str| crate::config::AccountCfg { name: name.into(), harness: "claude".into(), home: format!("/Users/me/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None };
+        Config { accounts: vec![account("atlas"), account("work")], ..Config::default() }
+    }
+
+    fn walled() -> Config {
+        let mut cfg = atlas();
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        });
+        cfg
+    }
+
+    fn security(account: &str) -> Bot {
+        Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), prompt: "Keep watch.".into(), account: account.into(), ..Bot::default() }
+    }
+
+    /// A support folder with the bot saved, and a board that lists it with its session `key`.
+    fn mac(name: &str, bot: Bot, key: Option<&str>) -> (crate::fixtures::Scratch, Board) {
+        let dir = crate::fixtures::scratch(&format!("bot-requests-{name}"));
+        bots::change_in(&dir, |f| {
+            f.bots.push(bot.clone());
+            Ok(())
+        })
+        .unwrap();
+        let sessions = key.map(|k| vec![Session { bot: Some(crate::model::SessionBot { id: bot.id.clone(), slug: bot.slug.clone(), name: bot.name.clone(), n: 1, current: true, ..Default::default() }), ..session(k) }]).unwrap_or_default();
+        let board = Board { lanes: vec![lane("/r", sessions)], bots: vec![Item { bot, session: key.map(str::to_string), kept: key.map(str::to_string), n: 1, ..Item::default() }], ..Board::default() };
+        (dir, board)
+    }
+
+    fn page(bot: &str, before: Option<u32>, limit: u32) -> params::BotPage {
+        params::BotPage { bot: bot.into(), before, limit }
+    }
+
+    #[test]
+    fn writing_to_a_bot_is_yours_from_a_window_or_your_phone_and_no_one_elses() {
+        for from in [From::Here, From::Phone] {
+            assert!(yours(&from).is_ok());
+        }
+        assert!(yours(&From::Device).unwrap_err().contains("your phone"));
+        for from in [From::Command(None), From::Command(Some("claude:atlas:s".into()))] {
+            assert!(yours(&from).unwrap_err().contains("codealong bot send"));
+        }
+        assert!(bot_is_yours(&serde_json::json!({ "bot": "b-1", "text": "hi" })).is_err());
+        // As each asks it: another machine through peers.rs, the command through the server.
+        let engine = Handle::for_tests();
+        let asked = serde_json::json!({ "bot": "b-1", "at": 1, "text": "hi" });
+        for name in [codealong_peer::api::BOT_SEND, codealong_peer::api::BOT_ANSWER] {
+            assert!(super::super::answer(&engine, name, asked.clone(), false).unwrap_err().contains("your phone"), "{name}");
+            assert!(super::super::local(&engine, &From::Command(Some("claude:atlas:s".into())), name, "", asked.clone()).unwrap_err().contains("codealong bot send"), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_your_phone_writes_to_a_bot_goes_to_it_as_yours_and_into_its_conversation() {
+        let (dir, board) = mac("send", security("atlas"), Some("claude:atlas:s1"));
+        let cfg = atlas();
+        let sent = send_in(&dir, &cfg, &board, &params::BotSend { bot: "b-1".into(), text: " Look at PR #7 ".into() }, 50).unwrap();
+        assert_eq!(sent.message, "Sent to Security: its session takes it as soon as it can.");
+        assert_eq!(sent.entry, BotEntry { kind: BotEntryKind::You, at: 50, text: "Look at PR #7".into(), ..BotEntry::default() });
+        // It's what the conversation has from then on, as yours, and a page of it reads it.
+        let read = conversation_in(&dir, &cfg, &board, None, &page("security", None, 0)).unwrap();
+        assert_eq!((read.entries.last(), read.start), (Some(&sent.entry), 0));
+        // It's asked of the bot as yours, never as Codealong's.
+        let runs = crate::schedules::load_runs_in(&dir).unwrap();
+        let asked = runs.fired.iter().find(|f| f.schedule == "b-1").expect("asked of the bot");
+        assert!(asked.by_hand && !asked.codealong && asked.title == "From you" && asked.text == "Look at PR #7", "{asked:?}");
+        // With no session yet, one starts for it; a bot that isn't there, or nothing to say, is refused.
+        let (dir, board) = mac("send-none", security("atlas"), None);
+        assert_eq!(send_in(&dir, &cfg, &board, &params::BotSend { bot: "b-1".into(), text: "Wake up".into() }, 60).unwrap().message, "Sent to Security: a session starts for it with what you wrote.");
+        assert!(send_in(&dir, &cfg, &board, &params::BotSend { bot: "b-9".into(), text: "Hi".into() }, 60).unwrap_err().contains("no bot named b-9"));
+        assert!(send_in(&dir, &cfg, &board, &params::BotSend { bot: "b-1".into(), text: "  ".into() }, 60).is_err());
+    }
+
+    #[test]
+    fn your_phone_answers_a_bots_open_question_and_a_stale_answer_is_refused() {
+        let (dir, board) = mac("answer", security("atlas"), Some("claude:atlas:s1"));
+        let cfg = atlas();
+        let ask = |question: &str, at: i64| bots::apply_op_in(&dir, Op::Ask { question: question.into(), choices: vec!["Upgrade now".into(), "Pin v4".into()] }, Some("claude:atlas:s1"), Some(&board), &cfg, at).unwrap();
+        ask("Upgrade to v5 now, or pin v4?", 20);
+        let answer = |at: i64, text: &str| answer_in(&dir, &cfg, &board, &params::BotAnswer { bot: "b-1".into(), at, text: text.into() }, 30);
+        assert!(answer(19, "Pin v4").unwrap_err().contains("isn't open any more"), "a question it didn't ask");
+        let sent = answer(20, "Pin v4").unwrap();
+        assert_eq!((sent.message.as_str(), sent.entry.text.as_str(), sent.entry.kind), ("Answered Security's question.", "Pin v4", BotEntryKind::You));
+        assert_eq!(voice::open_ask(&voice::read_in(&dir, "b-1")), None, "answered");
+        assert!(answer(20, "Upgrade now").unwrap_err().contains("isn't open any more"), "answered already");
+        // Asked again: the question before it takes no answer, the newer one does.
+        ask("Which branch?", 40);
+        ask("Which branch, main or release?", 41);
+        assert!(answer(40, "main").unwrap_err().contains("isn't open any more"), "replaced since");
+        assert!(answer(41, "main").is_ok());
+    }
+
+    #[test]
+    fn a_page_of_a_bots_conversation_goes_back_from_where_the_last_one_started() {
+        let (dir, board) = mac("page", security("atlas"), Some("claude:atlas:s1"));
+        let cfg = atlas();
+        let entries: Vec<BotEntry> = (0..5).map(|i| BotEntry { kind: BotEntryKind::Post, at: i, text: format!("Post {i}"), session: "claude:atlas:s1".into(), n: 1, ..BotEntry::default() }).collect();
+        voice::append_in(&dir, "b-1", &entries).unwrap();
+        let last = conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 2)).unwrap();
+        assert_eq!((last.entries.iter().map(|e| e.at).collect::<Vec<_>>(), last.start), (vec![3, 4], 3));
+        let before = conversation_in(&dir, &cfg, &board, None, &page("b-1", Some(last.start), 2)).unwrap();
+        assert_eq!((before.entries.iter().map(|e| e.at).collect::<Vec<_>>(), before.start), (vec![1, 2], 1));
+        let first = conversation_in(&dir, &cfg, &board, None, &page("bot:security", Some(before.start), 2)).unwrap();
+        assert_eq!((first.entries.len(), first.start), (1, 0));
+        // No limit is the windows' page; a bot that isn't there is refused, and its id never names a
+        // folder of its own: only a bot of the board's is read.
+        assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 0)).unwrap().entries.len(), 5);
+        assert!(conversation_in(&dir, &cfg, &board, None, &page("../b-1", None, 0)).unwrap_err().contains("no bot named"));
+    }
+
+    #[test]
+    fn a_machine_outside_a_boundary_group_reads_no_conversation_of_a_bot_inside_it_and_your_phone_does() {
+        let cfg = walled();
+        let outside = crate::boundary::Reader { account: String::new(), qualifies: false };
+        // A bot that starts inside the group.
+        let (dir, board) = mac("walled", security("work"), Some("claude:work:s1"));
+        voice::append_in(&dir, "b-1", &[BotEntry { kind: BotEntryKind::Post, at: 1, text: "The key is in vault/prod.".into(), session: "claude:work:s1".into(), ..BotEntry::default() }]).unwrap();
+        assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0)).unwrap_err().contains("boundary group"));
+        assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 0)).unwrap().entries.len(), 1, "your phone reads it");
+        // An Auto bot outside every group now, whose earlier session ran inside one: its pages of
+        // that session are refused, and those of none it ran inside aren't.
+        let (dir, board) = mac("auto", security(""), Some("claude:atlas:s2"));
+        voice::append_in(&dir, "b-1", &[BotEntry { kind: BotEntryKind::Post, at: 1, text: "Rotated it.".into(), session: "claude:work:s1".into(), ..BotEntry::default() }, BotEntry { kind: BotEntryKind::Post, at: 2, text: "All quiet.".into(), session: "claude:atlas:s2".into(), ..BotEntry::default() }]).unwrap();
+        assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0)).is_err());
+        assert_eq!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 1)).unwrap().entries[0].text, "All quiet.");
+        // Through the request, as each device asks it: the reader is the asker's.
+        let (board, archived) = (board, crate::archived::ArchivedIndex::default());
+        assert!(boundary_reader_for(&cfg, &board, &archived, &From::Phone).is_none());
+        assert!(boundary_reader_for(&cfg, &board, &archived, &From::Device).is_some());
+    }
+}

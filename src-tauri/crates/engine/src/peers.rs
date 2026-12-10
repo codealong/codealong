@@ -1142,6 +1142,8 @@ impl Inner {
             return Err(format!("{REMOTE_CONTROL_OFF}{me}; turn it on there in Settings › Devices."));
         }
         let key = params.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
+        // What devices.log says it was about: the session, or the bot a request about one names.
+        let about = if key.is_empty() { params.get("bot").and_then(Value::as_str).map(|b| format!("bot {b}")).unwrap_or_default() } else { key.clone() };
         if follows_sides(method) && !key.is_empty() && knows.iter().any(|k| k == peerproto::SIDES) && self.may_read_session(watching, &key).is_ok() {
             let mut st = self.lock();
             if Self::is_linked(&st, from) {
@@ -1159,7 +1161,7 @@ impl Inner {
             }
         }
         if acts {
-            audit(&them, short_of(from), method, &key, &got, started.elapsed());
+            audit(&them, short_of(from), method, &about, &got, started.elapsed());
         }
         got
     }
@@ -2070,6 +2072,8 @@ mod tests {
                     "search" => Ok(json!({ "hits": [{ "key": "claude:claude:s1", "snippet": "the webhook", "you": true, "at": 5 }], "building": false, "off": false })),
                     "session-send" => Ok(json!({ "message": "Sent.", "opened": false })),
                     "session-stream" | "side-get" | "side-close" | "side-forget" => Ok(Value::Null),
+                    "bot-conversation" => Ok(json!({ "entries": [{ "kind": "post", "at": 2, "text": "PR #7 waits on you.", "session": "claude:claude:s2", "n": 1 }], "start": 0 })),
+                    "bot-send" | "bot-answer" => Ok(json!({ "message": "Sent to Security.", "entry": { "kind": "you", "at": 3, "text": params["text"] } })),
                     "side-ask" => Ok(json!({ "id": "9-1", "key": params["key"], "turns": [{ "question": params["text"], "at": 3 }], "running": true })),
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
                     "session-rename" | "mark-seen" | "session-archive" => Ok(Value::Null),
@@ -2290,6 +2294,47 @@ mod tests {
         assert!(!mac.peers.0.lock().linked[0].watches(), "devices.json still has it as a Mac");
         assert!(mac.peers.view().phones.is_empty());
         posing.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A phone keeps a Mac's bots from its feed and reads their conversations as any linked device
+    /// may, and writes to them, as yours, only once remote control is on there.
+    #[test]
+    fn a_phone_keeps_a_macs_bots_and_writes_to_them_with_remote_control_on() {
+        let mac = device("Mini", vec![lane("/Users/sam/app", vec![session("claude:claude:s2", Status::Idle)])]);
+        let ask = crate::bots::voice::OpenAsk { at: 7, question: "Merge it?".into(), choices: vec!["Yes".into(), "Not yet".into()] };
+        mac.board.lock().unwrap().bots = vec![crate::bots::Item {
+            bot: crate::bots::Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), ..crate::bots::Bot::default() },
+            session: Some("claude:claude:s2".into()),
+            ask: Some(ask.clone()),
+            said: Some(2),
+            ..crate::bots::Item::default()
+        }];
+        let secret = "00112233445566778899".to_string();
+        mac.peers.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+        let code = Ticket { key: mac.peers.0.me.get().unwrap().key, secret }.encode();
+        let dir = mac.dir.with_extension("phone");
+        let phone = codealong_peer::client::Client::new(dir.clone(), SecretKey::generate(), "iPhone".into(), "0.1.0".into(), peerproto::PHONE, Box::new(|| {}));
+        assert_eq!(phone.link_wire(&code, reconnect(&mac)).unwrap(), "Mini");
+        let d = phone.devices().remove(0);
+        until("the Mac's bots", || phone.with_feeds(|f| f.first().is_some_and(|(_, r)| r.bots.len() == 1)));
+        let card = phone.with_feeds(|f| f[0].1.bots[0].clone());
+        assert_eq!((card.id.as_str(), card.name.as_str(), card.session.as_deref(), card.ask.as_ref(), card.said), ("b-1", "Security", Some("claude:claude:s2"), Some(&ask), Some(2)));
+
+        let page = phone.bot_conversation(&d.short, "b-1", None, 0).unwrap();
+        assert_eq!((page.entries[0].kind, page.entries[0].text.as_str()), (codealong_peer::bots::BotEntryKind::Post, "PR #7 waits on you."));
+        assert!(phone.bot_send(&d.short, "b-1", "Merge it").unwrap_err().contains("Remote control is off on Mini"));
+        assert!(phone.bot_answer(&d.short, "b-1", 7, "Yes").unwrap_err().contains("Remote control is off on Mini"));
+        let on = DevicesCfg { remote_control: true, ..mac.peers.0.lock().cfg.clone() };
+        mac.board.lock().unwrap().devices = on.clone();
+        mac.peers.configure(&on);
+        let sent = phone.bot_send(&d.short, "b-1", "Merge it").unwrap();
+        assert_eq!((sent.message.as_str(), sent.entry.text.as_str()), ("Sent to Security.", "Merge it"));
+        let (method, asked) = mac.asked.lock().unwrap().last().cloned().unwrap();
+        assert_eq!((method.as_str(), &asked["params"], &asked["watching"]), ("bot-send", &json!({ "bot": "b-1", "text": "Merge it" }), &json!(true)), "asked as your phone");
+        assert_eq!(phone.bot_answer(&d.short, "b-1", 7, "Yes").unwrap().entry.text, "Yes");
+        assert_eq!(mac.asked.lock().unwrap().last().unwrap().1["params"], json!({ "bot": "b-1", "at": 7, "text": "Yes" }));
+        phone.stop();
         let _ = std::fs::remove_dir_all(dir);
     }
 

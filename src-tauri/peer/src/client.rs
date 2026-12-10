@@ -767,6 +767,27 @@ impl Client {
         self.0.lock().sides.get(&hex).and_then(|s| s.closing.get(id)).cloned()
     }
 
+    /// A page of a bot's conversation on `device` (`bot`, its `BotCard::id` there): its last
+    /// `limit` entries (0 for the windows' page, `bots::PAGE`), or with `before` those before that
+    /// entry (`BotConversation::start` of the page after). Macs before 2026-12-10 refuse it as a
+    /// request they don't know.
+    pub fn bot_conversation(&self, device: &str, bot: &str, before: Option<u32>, limit: u32) -> std::result::Result<api::BotConversation, String> {
+        read(self.ask(device, api::BOT_CONVERSATION, of(params::BotPage { bot: bot.into(), before, limit }), READ_WAIT)?)
+    }
+
+    /// Writes `text` to a bot on `device`, as yours: its session gets it once it can, or a session
+    /// starts for it. Says where it went, and the entry it put in the bot's conversation.
+    pub fn bot_send(&self, device: &str, bot: &str, text: &str) -> std::result::Result<api::BotSent, String> {
+        read(self.ask(device, api::BOT_SEND, of(params::BotSend { bot: bot.into(), text: text.into() }), ACT_WAIT)?)
+    }
+
+    /// Answers a bot's open question on `device` (`at`, its `BotAsk::at`) with `text`, one of its
+    /// choices or words of your own. Refused when that question has been answered since, or the
+    /// bot asked another.
+    pub fn bot_answer(&self, device: &str, bot: &str, at: i64, text: &str) -> std::result::Result<api::BotSent, String> {
+        read(self.ask(device, api::BOT_ANSWER, of(params::BotAnswer { bot: bot.into(), at, text: text.into() }), ACT_WAIT)?)
+    }
+
     fn side_told(&self, hex: &str, key: &str) -> u64 {
         self.0.lock().sides.get(hex).map_or(0, |s| s.told(key))
     }
@@ -1294,5 +1315,6 @@ mod tests {
         assert!(!knows.iter().any(|k| k == proto::SCHEDULES));
         assert!(!knows.iter().any(|k| k == proto::ARCHIVED));
         assert!(knows.iter().any(|k| k == proto::PRS));
+        assert!(knows.iter().any(|k| k == proto::BOTS), "a phone keeps a Mac's bots");
     }
 }
