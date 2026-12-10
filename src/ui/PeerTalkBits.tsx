@@ -105,6 +105,9 @@ export function OtherOwnerChips({
         .map((p) => {
           const item = linkHost.pr(p.url);
           if (!item || item.state === 'merged' || item.state === 'closed') return '';
+          // A parent conversation/bot listed via its own helper already owns the helper; don't warn
+          // as if a competing peer owns the PR.
+          if (item.sessions.find((x) => x.key === session.key)?.viaHelper) return '';
           return item.primary && item.primary !== session.key ? `${p.number}:${item.primary}` : '';
         })
         .filter(Boolean)

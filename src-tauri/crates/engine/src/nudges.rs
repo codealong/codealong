@@ -174,7 +174,7 @@ pub fn stopped_primaries(board: &Board, elsewhere: &BTreeSet<String>, on: bool, 
         let (_, s) = board.session(key).filter(|(lane, s)| lane.device.is_none() && !s.live)?;
         Some(if !on || (s.archived && !crate::board::recently_done(s, since)) {
             Stopped::Never
-        } else if elsewhere.contains(&crate::prlinks::pr_key(&pr.key)) || pr.sessions.iter().any(|o| o.key != key && runs(&o.key)) {
+        } else if elsewhere.contains(&crate::prlinks::pr_key(&pr.key)) || pr.sessions.iter().any(|o| !o.via_helper && o.key != key && runs(&o.key)) {
             Stopped::Beside
         } else if reaches(&Session { archived: false, ..s.clone() }) {
             Stopped::Resumes
@@ -1262,7 +1262,7 @@ mod tests {
             merged_at: None,
             closed_at: None,
             lanes: vec!["/work".into()],
-            sessions: sessions.iter().map(|k| PrSession { key: (*k).into(), lane: "/work".into(), pushes: 0, primary: None }).collect(),
+            sessions: sessions.iter().map(|k| PrSession { key: (*k).into(), lane: "/work".into(), pushes: 0, primary: None, via_helper: false }).collect(),
             head_oid: None,
             authored_by: None,
             labels: Vec::new(),
@@ -1460,6 +1460,10 @@ mod tests {
         // A helper or a review running for it doesn't take the PR on.
         let helper = Session { helper: Some(Helper { parent: Some(A.into()), ..Default::default() }), ..live(B) };
         assert_eq!(of(&with(vec![stopped(A), helper]), true, true), Some(Stopped::Resumes));
+        // A live parent/bot listed only via_helper doesn't block resuming the stopped helper primary.
+        let mut with_parent = pr("o/r#1", PrState::Open, &[A]);
+        with_parent.sessions.push(PrSession { key: B.into(), lane: "/main".into(), pushes: 0, primary: None, via_helper: true });
+        assert_eq!(of(&board(vec![with_parent], vec![stopped(A), live(B)]), true, true), Some(Stopped::Resumes));
         // A session on its branch on another device, which this Mac's board doesn't list.
         let elsewhere = BTreeSet::from(["o/r#1".to_string()]);
         assert_eq!(stopped_primaries(&with(vec![stopped(A)]), &elsewhere, true, NOW, |_| true).get("o/r#1"), Some(&Stopped::Beside));

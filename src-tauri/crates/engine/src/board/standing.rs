@@ -256,7 +256,7 @@ pub fn works(lanes: &[Lane], prs: &[PrItem], todos: &[crate::todos::Todo]) -> Ha
     for p in prs {
         // Not a PR its primary took over from a helper it started: that work was the helper's.
         let taker = |k: &str| p.taken_over && p.primary.as_deref() == Some(k);
-        for s in p.sessions.iter().filter(|s| !taker(&s.key)) {
+        for s in p.sessions.iter().filter(|s| !s.via_helper && !taker(&s.key)) {
             worked.entry(s.key.as_str()).or_default().push((p.number, p.state));
         }
     }
@@ -436,7 +436,7 @@ mod tests {
         let read = |s: Session, f: f64| Session { insight: Some(insight(|i| i.finished = Some(f))), ..s };
         let (done, open, tied, kept) = (read(at("done", 1), 0.9), at("open", 5), read(at("tied", 2), 0.9), read(at("kept", 3), 0.9));
         let pr = |n: u64, state: PrState, of: &Session| PrItem {
-            sessions: vec![PrSession { key: of.key.clone(), lane: "/r/w".into(), pushes: 0, primary: None }],
+            sessions: vec![PrSession { key: of.key.clone(), lane: "/r/w".into(), pushes: 0, primary: None, via_helper: false }],
             ..pr_item(&[], &HashMap::new(), "o/r", ("P", "r", None), &PrRaw { number: n, ..pr(state, 0) }, None, None, &PrLinks::default())
         };
         let todo = |status: crate::todos::TodoStatus, archived: bool, of: &Session| -> crate::todos::Todo {

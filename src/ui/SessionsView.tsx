@@ -33,7 +33,7 @@ import { treeLines, type TreeLine } from '../treeLines';
 import type { SelectHow } from '../picks';
 import type { HelperCount, RunCount, SideCount } from '../boardLists';
 import type { SaidLine } from '../quick';
-import type { Bay, DesktopPinned, Label, Lane, Session, SideGlance, Starting, Status, Todo } from '../types';
+import type { Bay, DesktopPinned, Label, Lane, Pr, Session, SideGlance, Starting, Status, Todo } from '../types';
 import type { HelperActions } from './HelpersCard';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { AgentRow, FoldRow, SideRow, StartingListRow } from './LaneRow';
@@ -448,12 +448,14 @@ interface SessionsViewProps {
   onOpen: (row: SessionItem) => void;
   /** Right-click on a row. */
   onContextMenu: (row: SessionItem) => void;
-  /** Right-click on the PR of a row's worktree. */
-  onPrMenu: (row: SessionItem) => void;
-  /** A click on the PR of a row's worktree: shows it in PRs. */
-  onPrShow: (row: SessionItem) => void;
-  /** A double-click on it: opens it on GitHub. */
-  onPrOpen: (row: SessionItem) => void;
+  /** Open PRs associated with a session (direct or via its helpers), by session key. */
+  prsFor?: (sessionKey: string) => readonly Pr[] | undefined;
+  /** Right-click on one of a row's PRs: the PR's menu. */
+  onPrMenu: (row: SessionItem, pr: Pr) => void;
+  /** A click on one of a row's PRs: shows it in PRs. */
+  onPrShow: (row: SessionItem, pr: Pr) => void;
+  /** A double-click on one of a row's PRs: opens it on GitHub. */
+  onPrOpen: (row: SessionItem, pr: Pr) => void;
   /** Puts a session at insertion point `index` among the pinned ones showing: a pinned one
    *  moves there, another is pinned there. */
   onPlacePinned: (key: string, index: number) => void;
@@ -602,7 +604,7 @@ function ArchivedSection({ archived, recentOnly, recentLoaded, count, hasMore, l
 }
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, botFamilies, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
+  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, botFamilies, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, prsFor, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -647,9 +649,10 @@ export function SessionsView(props: SessionsViewProps) {
       onOpen={() => onOpen(r)}
       pinned={index != null}
       onContextMenu={() => onContextMenu(r)}
-      onPrMenu={() => onPrMenu(r)}
-      onPrShow={() => onPrShow(r)}
-      onPrOpen={() => onPrOpen(r)}
+      prs={prsFor?.(r.session.key)}
+      onPrMenu={(pr) => onPrMenu(r, pr)}
+      onPrShow={(pr) => onPrShow(r, pr)}
+      onPrOpen={(pr) => onPrOpen(r, pr)}
       todos={todosFor?.(r.session.key)}
       helpers={helpersOf?.(r.session.key)}
       helpersShown={!!helpersShown?.has(r.session.key)}

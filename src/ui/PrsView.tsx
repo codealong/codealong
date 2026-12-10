@@ -131,7 +131,13 @@ export const PR_NONE = 'No worktree here';
  *  as on the board, not one from another worktree, since one agent that made many worktrees would
  *  otherwise put all of their PRs in Working, nor an archived one. */
 export function prSessionsNow(r: Pick<PrRowItem, 'pr' | 'sessions'>): Session[] {
-  return r.sessions.flatMap(({ session }) => (session.visitor || session.archived ? [] : [session]));
+  return r.sessions.flatMap(({ session }) => {
+    if (session.visitor || session.archived) return [];
+    // A parent/bot listed only via a helper isn't working on this PR unless it took over as primary.
+    const entry = r.pr.sessions.find((x) => x.key === session.key);
+    if (entry?.viaHelper && !(r.pr.takenOver && r.pr.primary === session.key)) return [];
+    return [session];
+  });
 }
 
 /** What an agent of yours is doing on an open PR, while one of its sessions, here or on another

@@ -153,4 +153,25 @@ describe('OtherOwnerChips', () => {
     );
     expect(el.querySelectorAll('.ca-ownerchip')).toHaveLength(0);
   });
+
+  it('skips PR owner warnings on a parent/bot associated viaHelper', () => {
+    const helper: Session = fx.session({ key: 'claude:claude:helper', title: 'Helper fix' });
+    const bot: Session = fx.session({ key: 'claude:claude:bot', title: 'Spotbot' });
+    const lane = fx.lane({ sessions: [helper, bot] });
+    const item = fx.prItem({
+      number: 12,
+      state: 'open',
+      primary: helper.key,
+      sessions: [
+        { key: helper.key, lane: lane.id },
+        { key: bot.key, lane: lane.id, viaHelper: true },
+      ],
+    });
+    const el = mount(
+      <Host lanes={[lane]} prs={[item]}>
+        <OtherOwnerChips session={bot} prs={[fx.pr({ number: 12, state: 'open' })]} />
+      </Host>,
+    );
+    expect(el.querySelectorAll('.ca-ownerchip')).toHaveLength(0);
+  });
 });

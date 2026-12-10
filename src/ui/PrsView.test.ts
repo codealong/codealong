@@ -220,6 +220,43 @@ describe('Fixing and Working', () => {
     expect(prAgentWork(one(lead, { primary: 'lead' }))).toBe('fixing');
   });
 
+  it('ignores a busy parent listed only viaHelper while its helper is still primary', () => {
+    const helper = fx.session({ key: 'helper', status: 'idle' });
+    const bot = fx.session({ key: 'bot', status: 'working' });
+    const r: PrRowItem = {
+      kind: 'pr',
+      key: 'pr:o/r#11',
+      pr: fx.prItem({
+        number: 11,
+        state: 'open',
+        primary: 'helper',
+        takenOver: false,
+        sessions: [
+          { key: 'helper', lane: '/w' },
+          { key: 'bot', lane: '/main', viaHelper: true },
+        ],
+      }),
+      lane: lane('/w'),
+      sessions: [
+        { lane: lane('/w'), session: helper },
+        { lane: lane('/main'), session: bot },
+      ],
+      places: [],
+      primary: null,
+    };
+    expect(prAgentWork(r)).toBeNull();
+    // Once the helper is archived and the parent took over as primary, it counts as working.
+    const taken: PrRowItem = {
+      ...r,
+      pr: { ...r.pr, primary: 'bot', takenOver: true },
+      sessions: [
+        { lane: lane('/w'), session: { ...helper, archived: true } },
+        { lane: lane('/main'), session: bot },
+      ],
+    };
+    expect(prAgentWork(taken)).toBe('fixing');
+  });
+
   it('isn’t your move while an agent is at work on it, unless your review is asked for', () => {
     const failing = { mine: true, checks: { passed: 1, failed: 1, pending: 0, skipped: 0, failing: [] } };
     expect(prMove(row(1, failing))).toBe('alert');

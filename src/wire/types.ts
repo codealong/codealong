@@ -4451,7 +4451,14 @@ pushes?: number,
  * nudges tell, and this is why (peerfeed.rs `pr_sessions_for_windows`). This machine's own is
  * the PR's `primary`.
  */
-primary?: PrimaryBy, };
+primary?: PrimaryBy, 
+/**
+ * Associated only because a helper of this session worked on the PR (not on its branch,
+ * pushing, opening, or linked by hand). Keeps the main conversation / bot visible on the PR
+ * and vice versa without making the PR look worked on, blocking merge waits or nudges, or
+ * marking the parent finished when the PR merges.
+ */
+viaHelper?: boolean, };
 
 export type PrState = "draft" | "open" | "approved" | "changes" | "merged" | "closed";
 

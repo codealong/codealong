@@ -24,7 +24,7 @@ import type { SelectionBatch, SelectionControl } from '../canvas/selection';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
 import { deviceOf } from '../devices';
 import { middleTruncate } from '../format';
-import { sessionPrs, type LaneItem, type Placed } from '../lanes';
+import type { LaneItem, Placed } from '../lanes';
 import { lineageOf } from '../lineage';
 import { repoReviews } from '../repoSettings';
 import { errorText, type Report } from '../report';
@@ -48,7 +48,7 @@ import type { PrRowItem } from './PrsView';
 import type { SessionItem } from './SessionsView';
 import { SessionPanel, type SessionPanelProps } from './SessionPanel';
 import { BotPanel } from './BotFace';
-import { botOf, isStandIn } from '../bots';
+import { botOf, isStandIn, sessionPanelPrs } from '../bots';
 import { openBotDialog } from '../botDialog';
 import { StartingPanel, startingMenu } from './StartingPanel';
 import type { FindAsk } from './ThreadFind';
@@ -431,6 +431,7 @@ export function MainPanel(props: MainPanelProps) {
       now,
       lane.device?.short ?? null,
     );
+    const sessionBot = botOf(board?.bots, session);
     return (
       <NamedSessionPanel
         key={session.key}
@@ -438,7 +439,7 @@ export function MainPanel(props: MainPanelProps) {
         lanes={board?.lanes ?? NO_LANES}
         lane={lane}
         session={session}
-        bot={botOf(board?.bots, session)}
+        bot={sessionBot}
         waiting={waitingRunsFor(board?.schedules, board?.bots, session.key)}
         accountLimit={accountLimit}
         terminals={board?.terminals?.[session.key] ?? NO_TERMINALS}
@@ -446,7 +447,7 @@ export function MainPanel(props: MainPanelProps) {
         now={now}
         onOpen={(id) => open(lane, id)}
         onShowLane={showLaneFromPanel}
-        prs={sessionPrs(board?.prs ?? [], lane, session)}
+        prs={sessionPanelPrs(board?.prs ?? [], board?.lanes ?? NO_LANES, lane, session, sessionBot)}
         onShowPr={showPr}
         onOpenPr={(p) => openUrl(p.url).catch((e: unknown) => setToast(String(e)))}
         onPrMenu={(p) => prChipMenu(lane, p)}
@@ -685,7 +686,7 @@ function NamedSessionPanel({ onRenameFailed, report, usage, lanes, ...panel }: S
   const [naming, setNaming] = useState(false);
   const { session, actions, bot } = panel;
   // A bot with no session (bots.ts `standIn`) has its own panel, which writes to it.
-  if (isStandIn(session)) return bot ? <BotPanel bot={bot} session={session} lane={panel.lane} now={panel.now} usage={usage} lanes={lanes} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} /> : null;
+  if (isStandIn(session)) return bot ? <BotPanel bot={bot} session={session} lane={panel.lane} now={panel.now} usage={usage} lanes={lanes} report={report} queue={panel.queue} hotkeys={panel.hotkeys} onMenu={panel.onMenu} onEdit={() => openBotDialog(bot)} prs={panel.prs} onShowPr={panel.onShowPr} onOpenPr={panel.onOpenPr} onPrMenu={panel.onPrMenu} /> : null;
   return (
     <SessionPanel
       {...panel}

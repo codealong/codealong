@@ -551,7 +551,7 @@ impl PrItem {
     }
 }
 
-/// A session that worked on a PR.
+/// A session that worked on a PR, or a main conversation / bot whose helper did.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -569,4 +569,11 @@ pub struct PrSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub primary: Option<PrimaryBy>,
+    /// Associated only because a helper of this session worked on the PR (not on its branch,
+    /// pushing, opening, or linked by hand). Keeps the main conversation / bot visible on the PR
+    /// and vice versa without making the PR look worked on, blocking merge waits or nudges, or
+    /// marking the parent finished when the PR merges.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub via_helper: bool,
 }

@@ -6,6 +6,7 @@ import { useMemo, type Dispatch, type MutableRefObject, type ReactNode, type Ref
 import { answerLink, archivedSessions, openUrl, type Reveal } from '../api';
 import type { KanbanColumn } from '../boardKanban';
 import { facetsOn, labelPick, onlyPick, recentAllLoaded, scheduleSessions, type Facets } from '../boardLists';
+import { openPrsBySession } from '../bots';
 import { columnsOf, takesAll } from '../boards/model';
 import { columnOf } from '../boards/rules';
 import type { useBoardEdits } from '../boards/useBoardEdits';
@@ -279,11 +280,12 @@ export function MainBoardList(p: MainBoardListProps) {
     fit: canvasFit,
   } = mainCanvas;
   const { boardMenu, setBoardEdit, columnMenu, setColumnEdit } = boardEdits;
-  const { sessionMenu, sessionMenuSpec, laneMenuSpec, showPrOf, openLanePr, kanbanActs, showSideOf, helperActions, movedByKey, showSessionFromPanel } = mainActs;
+  const { sessionMenu, sessionMenuSpec, laneMenuSpec, showPrOf, kanbanActs, showSideOf, helperActions, movedByKey, showSessionFromPanel } = mainActs;
   const { pickedKeys, pickedRows, selectTodoRow, clearPick: clearTodoPick, pickMenu, pickMenuSpec, todoMenu, todoMenuSpec, moveTodo, showTodo } = todoView;
   const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, schedulesAll, setSchedulesAll, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
-  const { prMenu, prMenuSpec, lanePrMenu } = prMenus;
+  const { prMenu, prMenuSpec, prChipMenu } = prMenus;
   const botKeys = useMemo(() => botsListed.map((r) => r.session.key), [botsListed]);
+  const sessionOpenPrs = useMemo(() => openPrsBySession(board?.prs ?? [], board?.lanes ?? [], botFaceRows), [board?.prs, board?.lanes, botFaceRows]);
 
 
   // The box that adds a todo: at the top of the Todo view, and of the column of a board's Kanban
@@ -715,9 +717,10 @@ export function MainBoardList(p: MainBoardListProps) {
                   if (picks.sessions.keys.has(r.key)) picks.sessions.menu();
                   else sessionMenu(r.lane, r.session, 'session');
                 }}
-                onPrMenu={(r) => lanePrMenu(r.lane)}
-                onPrShow={(r) => r.lane.pr && showPrOf(r.lane.pr, { key: r.key, select: () => picks.sessions.select(r, 'one') })}
-                onPrOpen={(r) => openLanePr(r.lane)}
+                prsFor={(key) => sessionOpenPrs.get(key)}
+                onPrMenu={(r, pr) => prChipMenu(r.lane, pr)}
+                onPrShow={(r, pr) => showPrOf(pr, { key: r.key, select: () => picks.sessions.select(r, 'one') })}
+                onPrOpen={(_r, pr) => void openUrl(pr.url).catch((e: unknown) => setToast(String(e)))}
                 onPlacePinned={(key, index) => sessionPins.place(pinnedRows.map((r) => r.session.key), key, index)}
                 pinnedKeys={sessionPins.set}
                 onUnpin={sessionPins.remove}
