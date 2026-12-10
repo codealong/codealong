@@ -51,6 +51,8 @@ import {
   botTops,
   unlistedHelpers,
   botFamilyListed,
+  hiddenUnderBot,
+  withBotCounts,
   saidLinesOf,
   shownSessionsOf,
   todoInQuery,
@@ -842,15 +844,53 @@ describe('the Sessions view’s lists', () => {
     // Asked 2026-12-10: a bot's helpers at work took the room of what wants you.
     it('lists its helpers only while they want you, keeping one with something under it that does', () => {
       const family = (place: 'apart' | 'under') => botTops([head], rest, unlisted, place).under.get('bot') ?? [];
-      const listed = (shown: Set<string>, place: 'apart' | 'under' = 'apart', searching = false) => keysOf(botFamilyListed('bot', family(place), shown, place, searching));
+      const listed = (shown: Set<string>, place: 'apart' | 'under' = 'apart', found: Set<string> | null = null) => keysOf(botFamilyListed('bot', family(place), shown, place, found));
       // The helper of the one asking you goes to the chip; the one at work stays for the error under it.
       expect(listed(new Set())).toEqual(['asks', 'busy', 'busy-failed']);
       // Where you asked to see all of a session's helpers, its ones at work are listed too.
       expect(listed(new Set(['asks']))).toEqual(['asks', 'its-own', 'busy', 'busy-failed']);
       expect(listed(new Set([selfShownKey('its-own')]))).toEqual(['asks', 'its-own', 'busy', 'busy-failed']);
-      // The sessions it started stay, whatever they wait on, and a search lists what it found.
+      // The sessions it started stay, whatever they wait on.
       expect(listed(new Set(), 'under')).toEqual(['asks', 'its-started', 'started', 'busy', 'busy-failed']);
-      expect(listed(new Set(), 'apart', true)).toEqual(['asks', 'its-own', 'busy', 'busy-failed']);
+    });
+
+    it('lists, while a search is on, only the helpers it found and what they’re listed under', () => {
+      const family = botTops([head], rest, unlisted, 'apart').under.get('bot') ?? [];
+      const listed = (found: string[], shown = new Set<string>()) => keysOf(botFamilyListed('bot', family, shown, 'apart', new Set(found)));
+      // A search that finds none of them lists none, the one asking you too.
+      expect(listed([])).toEqual([]);
+      // One it found deep in the tree comes with the ones it's listed under.
+      expect(listed(['its-own'])).toEqual(['asks', 'its-own']);
+      expect(listed(['busy-failed'])).toEqual(['busy', 'busy-failed']);
+      // What you asked to see stays listed all the same: the bot's own helpers, not theirs.
+      expect(listed([], new Set(['bot']))).toEqual(['asks', 'busy']);
+    });
+
+    it('says which of its helpers its rows leave out, so showing one lists it', () => {
+      const all = [...items, head];
+      const of = (s: Session) => all.find((r) => r.session.key === s.key)!;
+      expect(hiddenUnderBot(of(busy), all, new Set())).toBe(true);
+      // A helper of one of its helpers too, and not one that wants you, or one you asked to see.
+      expect(hiddenUnderBot(of(itsOwn), all, new Set())).toBe(true);
+      expect(hiddenUnderBot(of(asks), all, new Set())).toBe(false);
+      expect(hiddenUnderBot(of(busy), all, new Set(['bot']))).toBe(false);
+      expect(hiddenUnderBot(of(itsOwn), all, new Set([selfShownKey(itsOwn.key)]))).toBe(false);
+      // Nor a session it started, nor a helper of one of yours.
+      expect(hiddenUnderBot(of(itsStarted), all, new Set())).toBe(false);
+      const boss = item(lane('/r/a'), session('boss', { status: 'idle' }));
+      const kid = item(lane('/r/a'), session('kid', { status: 'working', helper: { parent: 'boss', report: true } }));
+      expect(hiddenUnderBot(kid, [boss, kid], new Set())).toBe(false);
+      // Shown from the quick panel, a helper at work under the bot lists its bot's helpers, which
+      // `placeHelpers` alone would call listed already.
+      expect(revealing([], all, of(busy))).toEqual(['bot']);
+      expect(revealing([], all, of(asks))).toEqual([]);
+    });
+
+    it('counts a bot’s family’s helpers from every project, the rest from the view’s', () => {
+      const own = new Map([['bot', 1], ['other', 2]]);
+      const everywhere = new Map([['bot', 3], ['other', 5], ['busy', 4]]);
+      expect([...withBotCounts(own, everywhere, ['bot', 'busy'])]).toEqual([['bot', 3], ['other', 2], ['busy', 4]]);
+      expect(withBotCounts(own, everywhere, [])).toEqual(own);
     });
 
     it('leaves a session it started its own helpers at work, as any session of yours has them', () => {

@@ -694,6 +694,11 @@ describe('folding what’s listed in full under a session', () => {
       ['worker', 2, 2],
     ]);
     expect(folds.map((f) => foldWords(f, f.key === 'boss'))).toEqual(['Hide 2 working helpers', 'Hide 2 working helpers of A worker']);
+    // A helper at work that a row under it holds in the list isn't one the fold puts away.
+    const held = { key: 'held', title: 'Holds one', helper: { parent: 'boss', yours: false } };
+    const asking = { key: 'asking', title: 'Asks you', helper: { parent: 'held', yours: false } };
+    const holding = { ...counts, helpers: (k: string) => (k === 'boss' ? { count: 1, each: [{ key: 'held', status: 'working' as const }] } : k === 'held' ? { count: 1, each: [{ key: 'asking', status: 'needs' as const }] } : undefined) };
+    expect(foldsOf([bot, held, asking] as Parameters<typeof foldsOf>[0], new Set(['boss']), holding)).toEqual([]);
     // While a search lists them all, the way back says what it keeps.
     const wanted = { ...counts, helpers: (k: string) => (k === 'boss' ? count(0, 'needs') : undefined) };
     expect(foldsOf([bot], new Set(['boss']), wanted, true).map((f) => foldWords(f, true))).toEqual(['List only the helpers waiting on you']);

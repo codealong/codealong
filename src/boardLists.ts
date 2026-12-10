@@ -675,7 +675,8 @@ export function chainOf(item: SessionItem, all: readonly SessionItem[], started 
  *  panel found, or a review clicked in its PR's panel, would be selected and not listed, and the
  *  panel would show another session. */
 export function revealing(shown: string[], all: readonly SessionItem[], item: SessionItem): string[] {
-  const lists = (keys: string[]) => placeHelpers([...all], false, new Set(keys), all).some((r) => r.session.key === item.session.key);
+  // A bot's helper at work that `placeHelpers` lists is still out of its bot's rows till asked for.
+  const lists = (keys: string[]) => placeHelpers([...all], false, new Set(keys), all).some((r) => r.session.key === item.session.key) && !hiddenUnderBot(item, all, new Set(keys));
   const chain = chainOf(item, all);
   const need: string[] = [];
   for (const [i, r] of chain.entries()) {
@@ -791,9 +792,10 @@ export function botTops(heads: readonly SessionItem[], rest: readonly SessionIte
  *  started (with Started sessions under it) and what's under them, a helper you talk to, and a
  *  run, as `botTops` has them. The rest ride on the bot's helpers chip, whose card lists each, and
  *  still count for its face and whether its row is listed (bots.ts `botsListedRows`), which go by
- *  the whole `family`. A search lists what it finds. */
-export function botFamilyListed(head: string, family: readonly SessionItem[], shown: ReadonlySet<string>, started: StartedPlace, searching = false): SessionItem[] {
-  if (searching) return [...family];
+ *  the whole `family`. While a search is on, `found` has what it found, and those of its helpers
+ *  are listed in place of the ones that want you: `botTops` brings the bot's helpers whatever the
+ *  search, and one it didn't find isn't listed, as nowhere else in Sessions. */
+export function botFamilyListed(head: string, family: readonly SessionItem[], shown: ReadonlySet<string>, started: StartedPlace, found: ReadonlySet<string> | null = null): SessionItem[] {
   const byKey = new Map(family.map((r) => [r.session.key, r]));
   const parentOf = (s: Session) => listedUnder(s, started === 'under');
   // The bot's own helpers and theirs, in the tree's order, a session before the ones under it.
@@ -805,10 +807,43 @@ export function botFamilyListed(head: string, family: readonly SessionItem[], sh
   const keep = new Set<string>();
   for (const r of family) {
     const s = r.session;
-    if (workers.has(s.key) && !botHelperListed(s) && !listedAll(s, shown) && !shown.has(selfShownKey(s.key))) continue;
+    const stays = found ? found.has(s.key) : botHelperListed(s);
+    if (workers.has(s.key) && !stays && !listedAll(s, shown) && !shown.has(selfShownKey(s.key))) continue;
     for (let at: SessionItem | undefined = r; at && !keep.has(at.session.key); at = byKey.get(parentOf(at.session) ?? '')) keep.add(at.session.key);
   }
   return family.filter((r) => keep.has(r.session.key));
+}
+
+/** Whether a bot's rows leave `item` out (`botFamilyListed`) with `shown` as it is: a helper of
+ *  the bot's, or of one of its helpers (as far up as `all` has them), that doesn't want you, and
+ *  that you didn't ask to see. `placeHelpers` lists one at work under the session it works for,
+ *  so `revealing` asks this too. */
+export function hiddenUnderBot(item: SessionItem, all: readonly SessionItem[], shown: ReadonlySet<string>): boolean {
+  const s = item.session;
+  if (!helpsAnAgent(s) || s.headless || botHelperListed(s) || listedAll(s, shown) || shown.has(selfShownKey(s.key))) return false;
+  const byKey = new Map(all.map((r) => [r.session.key, r.session]));
+  const seen = new Set([s.key]);
+  for (let at = s; ; ) {
+    const up = byKey.get(workingFor(at) ?? '');
+    if (!up || seen.has(up.key)) return false;
+    if (up.bot?.current) return true;
+    if (!helpsAnAgent(up) || up.headless) return false;
+    seen.add(up.key);
+    at = up;
+  }
+}
+
+/** Each session's helpers as its chip counts them (`own`, from the sessions a view lists), with a
+ *  bot's and those of the sessions under it (`bots`) counted from every project (`everywhere`):
+ *  `botTops` takes a bot's helpers from every worktree, so its chip stands for each one its rows
+ *  leave out, one at work in another project too. */
+export function withBotCounts<T>(own: ReadonlyMap<string, T>, everywhere: ReadonlyMap<string, T>, bots: Iterable<string>): Map<string, T> {
+  const out = new Map(own);
+  for (const k of bots) {
+    const c = everywhere.get(k);
+    if (c) out.set(k, c);
+  }
+  return out;
 }
 
 /** Each session by its worktree's id and its key, in the worktree it's listed under. */
