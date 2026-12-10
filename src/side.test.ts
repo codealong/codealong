@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { beingRead, broughtCodec, endSide, keptLine, noteSide, showAnswer, showSides, sideForMessage, STARTING_MS, takesBox, turnState, viewCodec } from './side';
+import { beingRead, broughtCodec, endSide, keptLine, noteSide, showAnswer, showSides, sideAnswering, sideForMessage, STARTING_MS, takesBox, turnState, viewCodec } from './side';
 import type { Side, SideKept, SideTurn } from './types';
 
 const turn = (t: Partial<SideTurn>): SideTurn => ({ question: 'why?', answer: '', done: false, ...t });
@@ -211,6 +211,55 @@ describe('noteSide', () => {
     const openClose = vi.fn(() => Promise.resolve());
     endSide(key, openClose);
     expect(openClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts reopening the same saved side ID and its completed answer across a server restart', () => {
+    const key = 'claude:c:restart-rev';
+    const beforeCloseRev = 1_797_000_000_000_000;
+    const afterRestartAskRev = 1_797_000_000_500_000;
+    const afterRestartDoneRev = 1_797_000_000_600_000;
+
+    // Closed and finished before server restart.
+    noteSide({
+      id: 's-restart',
+      key,
+      turns: [turn({ id: 't1', question: 'before restart', answer: 'Saved.', done: true })],
+      running: false,
+      ended: true,
+      closed: true,
+      rev: beforeCloseRev,
+    });
+
+    // After server restart, reopening the same saved ID arrives with a restart-monotonic rev.
+    noteSide({
+      id: 's-restart',
+      key,
+      turns: [
+        turn({ id: 't1', question: 'before restart', answer: 'Saved.', done: true }),
+        turn({ id: 't2', question: 'follow-up after restart', done: false }),
+      ],
+      running: true,
+      ended: false,
+      rev: afterRestartAskRev,
+    });
+    expect(sideAnswering(key)).toBe(true);
+
+    // Completed answer for the reopened follow-up is accepted too.
+    noteSide({
+      id: 's-restart',
+      key,
+      turns: [
+        turn({ id: 't1', question: 'before restart', answer: 'Saved.', done: true }),
+        turn({ id: 't2', question: 'follow-up after restart', answer: 'Answered after restart.', done: true }),
+      ],
+      running: false,
+      ended: false,
+      rev: afterRestartDoneRev,
+    });
+    expect(sideAnswering(key)).toBe(false);
+    const closeAfter = vi.fn(() => Promise.resolve());
+    endSide(key, closeAfter);
+    expect(closeAfter).toHaveBeenCalledTimes(1);
   });
 });
 
