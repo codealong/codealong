@@ -763,7 +763,7 @@ pub fn local(engine: &Handle, from: &From, name: &str, key: &str, params: impl S
 
 /// The requests that hand over what a session said: its conversation, what it waits on, what it
 /// printed, a side conversation about it.
-pub(crate) const READS_TEXT: [&str; 9] = [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, HANDOFF];
+pub(crate) const READS_TEXT: [&str; 12] = [api::SESSION_PAGE, api::SESSION_NEWER, api::SESSION_PENDING, api::SESSION_STREAM, api::SESSION_TASK_OUTPUT, api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER, HANDOFF];
 
 /// Turns down, from a session outside a boundary group (boundary.rs), a request that would hand
 /// it what one of the group's sessions said: asked by the `codealong` command, which says which
@@ -2538,5 +2538,37 @@ mod tests {
         });
         assert!(!answered4 && retry_released);
         assert!(resp4.unwrap_err().contains("stayed queued"));
+    }
+
+    #[test]
+    fn boundary_rejects_side_stop_unqueue_and_steer_for_restricted_mac() {
+        use crate::config::{AccountCfg, Config, GroupMemberCfg, RoutingGroupCfg};
+        use crate::fixtures::{lane, session};
+        use crate::model::{Board, Session};
+
+        let mut cfg = Config::default();
+        cfg.accounts.push(AccountCfg { name: "work".into(), harness: "claude".into(), home: "/tmp/w".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None, effort: None });
+        cfg.routing.groups.push(RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..RoutingGroupCfg::default()
+        });
+
+        let s = Session { account: "work".into(), ..session("claude:work:secret-1") };
+        let key = s.key.clone();
+        let board = Board { lanes: vec![lane("/tmp/w/repo", vec![s])], ..Default::default() };
+        let archived = crate::archived::ArchivedIndex::default();
+
+        // All three side mutation/control endpoints must be gated by `READS_TEXT` so `actions::local`
+        // rejects restricted remote Macs (`From::Device`) before mutating or returning any side text.
+        for name in [api::SIDE_STOP, api::SIDE_UNQUEUE, api::SIDE_STEER] {
+            assert!(READS_TEXT.contains(&name), "{name} must be in READS_TEXT");
+            let err = boundary_may_read_in(&cfg, &board, &archived, &From::Device, &key).unwrap_err();
+            assert!(err.contains("Work"), "{name}: {err}");
+        }
+        // Trusted local window (`From::Here`) and paired phone (`From::Phone`) are allowed.
+        assert!(boundary_may_read_in(&cfg, &board, &archived, &From::Here, &key).is_ok());
+        assert!(boundary_may_read_in(&cfg, &board, &archived, &From::Phone, &key).is_ok());
     }
 }

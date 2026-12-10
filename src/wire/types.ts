@@ -6373,7 +6373,13 @@ model?: string, effort?: string,
  * It was closed while its copy answered, and the copy answers what it was asked before it
  * ends: no longer the session's open one, it's read where the kept ones are (`SIDE_PAST`).
  */
-closed?: boolean, };
+closed?: boolean, 
+/**
+ * Monotonic revision bumped on every state change of this side conversation (ask, stop,
+ * unqueue, steer, close, reopen, streaming event) so windows can tell stale out-of-order
+ * events apart even when stop/unqueue shrinks `turns`.
+ */
+rev?: number, };
 
 export type SideAnswer = { 
 /**

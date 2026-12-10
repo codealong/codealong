@@ -163,6 +163,55 @@ describe('noteSide', () => {
     noteSide(side(2));
     expect(holdsOpen()).toBe(true);
   });
+
+  it('accepts a reopened follow-up after closing with a queued turn and stopping from history', () => {
+    const key = 'claude:c:reopened-after-stop';
+    const closedWithQueued: Side = {
+      id: 's-stop',
+      key,
+      turns: [turn({ id: 't1', question: 'first', done: false }), turn({ id: 't2', question: 'queued', done: false })],
+      running: true,
+      ended: false,
+      closed: true,
+      rev: 10,
+    };
+    noteSide(closedWithQueued);
+    // Stop from history drains the queued turn (shrinks turns to 1) and stops it.
+    noteSide({
+      id: 's-stop',
+      key,
+      turns: [turn({ id: 't1', question: 'first', done: true, error: 'Stopped.' })],
+      running: false,
+      ended: false,
+      closed: true,
+      rev: 11,
+    });
+    // Late stale open event from before close (rev 9) is still dropped.
+    noteSide({
+      id: 's-stop',
+      key,
+      turns: [turn({ id: 't1', question: 'first', done: false }), turn({ id: 't2', question: 'queued', done: false })],
+      running: true,
+      ended: false,
+      rev: 9,
+    });
+    const staleClose = vi.fn(() => Promise.resolve());
+    endSide(key, staleClose);
+    expect(staleClose).not.toHaveBeenCalled();
+
+    // Follow-up reopens the same conversation ID with 2 turns again (same length as at close, newer rev 12).
+    noteSide({
+      id: 's-stop',
+      key,
+      turns: [turn({ id: 't1', question: 'first', done: true, error: 'Stopped.' }), turn({ id: 't3', question: 'follow-up', answer: 'Here!', done: true })],
+      running: false,
+      ended: false,
+      rev: 12,
+    });
+    const openClose = vi.fn(() => Promise.resolve());
+    endSide(key, openClose);
+    expect(openClose).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('sideForMessage', () => {

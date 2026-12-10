@@ -125,13 +125,36 @@ fn side_log() -> PathBuf {
     crate::config::logs_dir().join("agy-side.log")
 }
 
-/// ACP mode value for a side copy matching what the session itself may do without asking.
+/// ACP mode value for a side copy matching what the session itself may do without asking
+/// (and preserving restrictive `plan` mode so a Plan parent's copy never runs in `default`).
 pub(super) fn acp_mode(mode: Option<&SessionMode>) -> Option<&'static str> {
     match mode.map(|m| &m.kind) {
         Some(ModeKind::Auto) => Some("auto"),
         Some(ModeKind::Edits) => Some("accept-edits"),
+        Some(ModeKind::Plan) => Some("plan"),
         _ => None,
     }
+}
+
+/// Extra directories passed to `session/new` (`additionalDirectories`): always the parent's own
+/// `brain/<id>` when present, plus Codealong's attachments folders only when the parent itself is
+/// hosted (`s.hosted`, matching `acp::session_params`), so a terminal parent's side copy never
+/// gains access to other sessions' attachments without approval.
+pub(super) fn extra_dirs_for(s: &Session, dir: &Path, images: &Path, files: &Path) -> Vec<PathBuf> {
+    let mut extra = Vec::new();
+    let brain = dir.join("brain").join(&s.id);
+    if brain.is_dir() {
+        extra.push(brain);
+    }
+    if s.hosted {
+        if images.is_dir() {
+            extra.push(images.to_path_buf());
+        }
+        if files.is_dir() {
+            extra.push(files.to_path_buf());
+        }
+    }
+    extra
 }
 
 /// Builds `(program, args)` for `cli`: direct invocation for a plain binary name/path (resolved
@@ -171,19 +194,7 @@ pub(super) fn recipe(account: &AccountCfg, s: &Session, cwd: &Path, dir: &Path, 
         "--log-file".into(),
         log.to_string_lossy().into_owned(),
     ];
-    let mut extra_dirs = Vec::new();
-    let brain = dir.join("brain").join(&s.id);
-    if brain.is_dir() {
-        extra_dirs.push(brain);
-    }
-    let images = crate::attachments::images_dir();
-    if images.is_dir() {
-        extra_dirs.push(images);
-    }
-    let files = crate::attachments::files_dir();
-    if files.is_dir() {
-        extra_dirs.push(files);
-    }
+    let extra_dirs = extra_dirs_for(s, dir, &crate::attachments::images_dir(), &crate::attachments::files_dir());
     if skips {
         args.push("--dangerously-skip-permissions".into());
     }
@@ -294,6 +305,8 @@ pub struct SideCopy {
     model: Option<String>,
     effort: Option<String>,
     mode: Option<String>,
+    /// True when `mode` is restrictive (`plan`) and must take effect before any prompt is sent.
+    require_mode: bool,
     skips: bool,
     can_extra_dirs: bool,
     session_id: Option<String>,
@@ -324,6 +337,7 @@ impl SideCopy {
         mode: Option<String>,
         skips: bool,
     ) -> SideCopy {
+        let require_mode = mode.as_deref() == Some("plan");
         SideCopy {
             cwd,
             extra_dirs,
@@ -332,6 +346,7 @@ impl SideCopy {
             model,
             effort: None,
             mode,
+            require_mode,
             skips,
             can_extra_dirs: false,
             session_id: None,
@@ -385,31 +400,33 @@ impl SideCopy {
         prompt
     }
 
-    fn start_prompt(&mut self, prompt: &str) -> Value {
+    fn start_prompt(&mut self, raw_text: &str) -> Value {
+        let prompt = self.seed_prompt(raw_text);
         self.said = false;
         self.after_tool = false;
         self.seen_tools.clear();
-        let (id, line) = self.prompt_req(prompt);
+        let (id, line) = self.prompt_req(&prompt);
         self.active_prompt = Some(id);
         line
     }
 
     /// Advances sequential config tuning (`model` -> `thought_level` -> `mode`) from `options`.
-    /// When no remaining options apply, marks the session ready and sends any buffered first prompt.
-    fn next_tune(&mut self, options: &Value) -> Vec<Value> {
+    /// When a restrictive mode (`plan`) is required and not offered, fails closed instead of
+    /// prompting in `default`. Otherwise marks the session ready and sends any buffered question.
+    fn next_tune(&mut self, options: &Value) -> (Vec<Event>, Vec<Value>) {
         let sid = self.session_id.clone().unwrap_or_default();
         if let Some(m) = self.model.take() {
             if let Some(cid) = offered_option(options, "model", &m) {
                 let (id, line) = self.req("session/set_config_option", json!({ "sessionId": sid, "configId": cid, "value": m }));
                 self.tuning = Some((id, TuneStep::Model));
-                return vec![line];
+                return (Vec::new(), vec![line]);
             }
             if let Some((base, level)) = m.rsplit_once('-') {
                 if let Some(cid) = offered_option(options, "model", base) {
                     self.effort = Some(level.to_string());
                     let (id, line) = self.req("session/set_config_option", json!({ "sessionId": sid, "configId": cid, "value": base }));
                     self.tuning = Some((id, TuneStep::Model));
-                    return vec![line];
+                    return (Vec::new(), vec![line]);
                 }
             }
         }
@@ -417,19 +434,24 @@ impl SideCopy {
             if let Some(cid) = offered_option(options, "thought_level", &level) {
                 let (id, line) = self.req("session/set_config_option", json!({ "sessionId": sid, "configId": cid, "value": level }));
                 self.tuning = Some((id, TuneStep::Effort));
-                return vec![line];
+                return (Vec::new(), vec![line]);
             }
         }
         if let Some(mode) = self.mode.take() {
             if let Some(cid) = offered_option(options, "mode", &mode) {
                 let (id, line) = self.req("session/set_config_option", json!({ "sessionId": sid, "configId": cid, "value": mode }));
                 self.tuning = Some((id, TuneStep::Mode));
-                return vec![line];
+                return (Vec::new(), vec![line]);
+            }
+            if self.require_mode {
+                self.tuning = None;
+                self.waiting = None;
+                return (vec![Event::Done(Some("Antigravity didn't offer Plan mode for this side conversation.".into()))], Vec::new());
             }
         }
         self.tuning = None;
         self.ready = true;
-        self.waiting.take().map(|p| self.start_prompt(&p)).into_iter().collect()
+        (Vec::new(), self.waiting.take().map(|raw| self.start_prompt(&raw)).into_iter().collect())
     }
 
     fn done_error(line: &Value) -> Option<String> {
@@ -494,9 +516,17 @@ impl SideCopy {
             self.active_prompt = None;
             return (vec![Event::Done(Self::done_error(line))], Vec::new());
         }
-        if self.tuning.is_some_and(|(tune_id, _)| rid == Some(tune_id)) {
-            let opts = line.pointer("/result/configOptions").cloned().unwrap_or(Value::Null);
-            return (Vec::new(), self.next_tune(&opts));
+        if let Some((tune_id, step)) = self.tuning {
+            if rid == Some(tune_id) {
+                if step == TuneStep::Mode && self.require_mode && line.get("error").is_some() {
+                    self.tuning = None;
+                    self.waiting = None;
+                    let why = line.pointer("/error/message").and_then(Value::as_str).unwrap_or("Plan mode was rejected");
+                    return (vec![Event::Done(Some(format!("Antigravity: couldn't set Plan mode ({why}).")))], Vec::new());
+                }
+                let opts = line.pointer("/result/configOptions").cloned().unwrap_or(Value::Null);
+                return self.next_tune(&opts);
+            }
         }
         if let Some(e) = line.get("error") {
             let why = e.get("message").and_then(Value::as_str).unwrap_or("it wouldn't say why");
@@ -519,7 +549,7 @@ impl SideCopy {
                 self.session_id = Some(sid.to_string());
                 (self.on_id)(sid);
                 let opts = line.pointer("/result/configOptions").cloned().unwrap_or(Value::Null);
-                (Vec::new(), self.next_tune(&opts))
+                self.next_tune(&opts)
             }
             _ => (Vec::new(), Vec::new()),
         }
@@ -579,12 +609,12 @@ impl Dialect for SideCopy {
     }
 
     fn ask(&mut self, text: &str) -> Vec<Value> {
-        let prompt = self.seed_prompt(text);
         if !self.ready {
-            self.waiting = Some(prompt);
+            // Buffer the raw question; only seed rules/transcript when actually emitting `session/prompt`.
+            self.waiting = Some(text.to_string());
             return Vec::new();
         }
-        vec![self.start_prompt(&prompt)]
+        vec![self.start_prompt(text)]
     }
 
     fn interrupt(&mut self) -> (Vec<Event>, Vec<Value>) {
@@ -812,10 +842,76 @@ mod tests {
     fn acp_mode_maps_session_modes() {
         assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Auto, "Auto", ""))), Some("auto"));
         assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Edits, "Accept edits", ""))), Some("accept-edits"));
+        assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Plan, "Plan", ""))), Some("plan"));
         assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Skips, "Always proceed", ""))), None);
-        assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Plan, "Plan", ""))), None);
         assert_eq!(acp_mode(Some(&SessionMode::new(ModeKind::Asks, "Request review", ""))), None);
         assert_eq!(acp_mode(None), None);
+    }
+
+    #[test]
+    fn extra_dirs_restricts_attachments_to_hosted_parents() {
+        let root = crate::fixtures::scratch("agy-side-extra-dirs");
+        let dir = root.join("agy");
+        let brain = dir.join("brain").join("s1");
+        let images = root.join("images");
+        let files = root.join("files");
+        std::fs::create_dir_all(&brain).unwrap();
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::create_dir_all(&files).unwrap();
+
+        let term = Session::new(crate::model::Harness::Antigravity, "agy", "s1");
+        assert_eq!(extra_dirs_for(&term, &dir, &images, &files), vec![brain.clone()]);
+
+        let hosted = Session { hosted: true, ..term };
+        assert_eq!(extra_dirs_for(&hosted, &dir, &images, &files), vec![brain, images, files]);
+    }
+
+    #[test]
+    fn plan_mode_must_take_effect_before_prompting_and_fails_closed() {
+        let mut ok_copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, Some("plan".into()), false).with_on_id(|_| {});
+        ok_copy.ask("check this");
+        let opts = json!([{ "id": "mode", "category": "mode", "options": [{ "value": "default" }, { "value": "plan" }] }]);
+        let r1 = init_and_new(&mut ok_copy, opts.clone());
+        assert_eq!((&r1[0]["method"], &r1[0]["params"]["configId"], &r1[0]["params"]["value"]), (&json!("session/set_config_option"), &json!("mode"), &json!("plan")));
+        let (ev, r2) = ok_copy.hear(&json!({ "jsonrpc": "2.0", "id": r1[0]["id"], "result": { "configOptions": opts } }));
+        assert!(ev.is_empty() && r2[0]["method"] == "session/prompt");
+
+        // Unoffered plan mode fails closed without sending any prompt.
+        let mut missing = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, Some("plan".into()), false).with_on_id(|_| {});
+        missing.ask("check this");
+        missing.open();
+        missing.hear(&json!({ "jsonrpc": "2.0", "id": 1, "result": {} }));
+        let (ev, replies) = missing.hear(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "c-plan-miss", "configOptions": [{ "id": "mode", "category": "mode", "options": [{ "value": "default" }] }] } }));
+        assert!(replies.is_empty());
+        assert!(matches!(ev.as_slice(), [Event::Done(Some(msg))] if msg.contains("Plan mode")));
+
+        // Rejected plan mode fails closed without sending any prompt.
+        let mut rejected = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, Some("plan".into()), false).with_on_id(|_| {});
+        rejected.ask("check this");
+        let r = init_and_new(&mut rejected, json!([{ "id": "mode", "category": "mode", "options": [{ "value": "plan" }] }]));
+        let (ev, replies) = rejected.hear(&json!({ "jsonrpc": "2.0", "id": r[0]["id"], "error": { "code": -32000, "message": "denied" } }));
+        assert!(replies.is_empty());
+        assert!(matches!(ev.as_slice(), [Event::Done(Some(msg))] if msg.contains("Plan mode")));
+    }
+
+    #[test]
+    fn interrupting_during_handshake_preserves_rules_and_transcript_for_replacement() {
+        let mut copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), Some("Transcript:\n\nUser: hi".into()), None, None, false).with_on_id(|_| {});
+        copy.open();
+        assert!(copy.ask("first").is_empty());
+        // Stop during handshake discards buffered "first" without consuming `told`.
+        let (ev, lines) = copy.interrupt();
+        assert_eq!(ev, vec![Event::Done(Some("Stopped.".into()))]);
+        assert!(lines.is_empty());
+
+        // Replacement question arrives before handshake finishes, then handshake completes: must include rules + transcript!
+        assert!(copy.ask("replacement").is_empty());
+        let (_, r1) = copy.hear(&json!({ "jsonrpc": "2.0", "id": 1, "result": {} }));
+        assert_eq!(r1[0]["method"], "session/new");
+        let (_, r2) = copy.hear(&json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "c-seed", "configOptions": [] } }));
+        assert_eq!(r2[0]["method"], "session/prompt");
+        let text = r2[0].pointer("/params/prompt/0/text").and_then(Value::as_str).unwrap();
+        assert!(text.contains("RULES") && text.contains("User: hi") && text.ends_with("replacement"), "{text}");
     }
 
     #[test]
