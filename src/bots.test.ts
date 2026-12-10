@@ -322,17 +322,22 @@ describe('putting an existing session under a bot', () => {
     const nested = session({ key: 'claude:c:h2', helper: { parent: 'claude:c:h1' } });
     // Published lanes omit archived sessions (`ArchivedIndex::extract`); `bot.past` still holds `claude:c:old-bot`.
     const fromPast = session({ key: 'claude:c:h3', helper: { parent: 'claude:c:old-bot' } });
+    // First session archived before a successor starts: `session` is empty, `past` is empty, key lives in `kept`.
+    const fromKept = session({ key: 'claude:c:h4', helper: { parent: 'claude:c:kept-bot' } });
     const review = session({ key: 'claude:c:rev', helper: { parent: 'bot:b-sec', pr: 'o/r#9' } });
-    const lanes = [lane({ id: '/r', sessions: [attached, nested, fromPast, review] })];
+    const lanes = [lane({ id: '/r', sessions: [attached, nested, fromPast, fromKept, review] })];
     const prs = [
       prItem({ number: 1, state: 'open', sessions: [{ key: 'claude:c:h1', lane: '/r' }] }),
       prItem({ number: 2, state: 'draft', sessions: [{ key: 'claude:c:h2', lane: '/r' }] }),
       prItem({ number: 3, state: 'approved', sessions: [{ key: 'claude:c:h3', lane: '/r' }] }),
       prItem({ number: 4, state: 'merged', sessions: [{ key: 'claude:c:h1', lane: '/r' }] }),
+      prItem({ number: 5, state: 'open', sessions: [{ key: 'claude:c:h4', lane: '/r' }] }),
       prItem({ number: 9, state: 'open', sessions: [{ key: 'claude:c:rev', lane: '/r' }] }),
     ];
     const secBot = bot('b-sec', { past: [{ key: 'claude:c:old-bot', n: 1, from: 0, to: 100, ended: 'fresh' }] });
     expect(standInBotPrs(prs, lanes, secBot).map((p) => p.number)).toEqual([1, 2, 3]);
+    const keptOnlyBot = bot('b-kept', { kept: 'claude:c:kept-bot', past: [] });
+    expect(standInBotPrs(prs, lanes, keptOnlyBot).map((p) => p.number)).toEqual([5]);
     expect(standInBotPrs(prs, lanes, bot('b-other'))).toEqual([]);
   });
 });
