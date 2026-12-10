@@ -122,13 +122,14 @@ export function noteSide(side: Side): void {
   toldOf.set(side.key, (toldOf.get(side.key) ?? 0) + 1);
   if (side.closed) return noteClosing(side);
   if (side.turns.length > 0 && saidBefore(closedAt, side)) return;
+  const before = sides.get(side.key);
+  if (side.turns.length > 0 && before?.id === side.id && before.rev && side.rev && side.rev < before.rev) return;
   // Asked again as it was read, one closed is the open one.
   if (side.turns.length > 0 && closing.has(side.id)) {
     const next = new Map(closing);
     next.delete(side.id);
     closing = next;
   }
-  const before = sides.get(side.key);
   if (side.turns.length > 0) sides.set(side.key, side);
   else sides.delete(side.key);
   if (side.turns.length === 0 || before?.id !== side.id || ended(before) !== ended(side)) readKept(side.key);
@@ -141,13 +142,14 @@ export function noteSide(side: Side): void {
  *  kept of it is what it said, until that's read again. */
 function noteClosing(side: Side): void {
   if (saidBefore(stoppedAt, side)) return;
+  const before = closing.get(side.id);
+  if (before?.rev && side.rev && side.rev < before.rev) return;
   // Open again with a question more (or newer revision) since, as another window asked it.
   const open = sides.get(side.key);
   if (open?.id === side.id && (open.rev && side.rev ? open.rev > side.rev : open.turns.length > side.turns.length)) return;
   closedAt.set(side.id, newerStamp(closedAt.get(side.id), markOf(side)));
   // Closed in another window, its open copy may have come late, after the word that it's gone.
   if (sides.get(side.key)?.id === side.id) sides.delete(side.key);
-  const before = closing.get(side.id);
   const next = new Map(closing);
   if (side.running) next.set(side.id, side);
   else {
