@@ -1374,7 +1374,12 @@ export type BotAsk = {
  * When it asked, which an answer names it by (the engine's `bots::Op::Answer`, another
  * device's `params::BotAnswer::at`).
  */
-at: number, question: string, choices: Array<string>, };
+at: number, question: string, choices: Array<string>, 
+/**
+ * The session that asked, by its key on the bot's Mac: what a boundary group keeps from a
+ * reader outside it goes by it, after another session has taken over too.
+ */
+session?: string, };
 
 export type BotConversation = { 
 /**

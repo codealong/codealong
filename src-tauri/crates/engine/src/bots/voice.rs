@@ -103,7 +103,7 @@ pub fn open_ask(entries: &[Entry]) -> Option<OpenAsk> {
         return None;
     }
     let e = &entries[last];
-    Some(OpenAsk { at: e.at, question: e.text.clone(), choices: e.choices.clone() })
+    Some(OpenAsk { at: e.at, question: e.text.clone(), choices: e.choices.clone(), session: e.session.clone() })
 }
 
 /// The `limit` entries of bot `id`'s conversation before its `before`th, or its last ones. An

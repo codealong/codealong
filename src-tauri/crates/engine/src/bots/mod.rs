@@ -830,11 +830,13 @@ pub fn veil(cfg: &Config, reader: Option<&crate::boundary::Reader>, items: &mut 
 
 /// Whether a boundary group keeps what bot `i` is at from reader `r` (`veil`), by where it starts
 /// and by where its sessions ran: an Auto bot (no account named) runs on whichever account Auto
-/// picks, which can be a boundary group's, as can the session that set its status or that it
-/// keeps going, whose question and messages those are.
+/// picks, which can be a boundary group's, as can the session that set its status, asked its open
+/// question or that it keeps going, whose messages those are; and any session it had before,
+/// whose question can still be open and whose notes its later sessions go on from.
 pub fn kept_out(cfg: &Config, r: &crate::boundary::Reader, i: &Item) -> bool {
-    let wrote = [i.status.as_ref().map(|s| s.session.as_str()), i.session.as_deref(), i.kept.as_deref()];
-    !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies) || wrote.into_iter().flatten().filter_map(crate::boundary::account_of_key).any(|a| !crate::boundary::may_read(cfg, Some(r), a))
+    let wrote = [i.status.as_ref().map(|s| s.session.as_str()), i.ask.as_ref().map(|a| a.session.as_str()), i.session.as_deref(), i.kept.as_deref()];
+    let sessions = wrote.into_iter().flatten().chain(i.past.iter().map(|p| p.key.as_str()));
+    !crate::boundary::reads_for(cfg, &i.bot.account, &r.account, r.qualifies) || sessions.filter_map(crate::boundary::account_of_key).any(|a| !crate::boundary::may_read(cfg, Some(r), a))
 }
 
 /// Each bot's sessions by their keys, as its runs have them: the one it keeps going and those it

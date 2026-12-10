@@ -128,6 +128,11 @@ pub struct BotAsk {
     pub at: i64,
     pub question: String,
     pub choices: Vec<String>,
+    /// The session that asked, by its key on the bot's Mac: what a boundary group keeps from a
+    /// reader outside it goes by it, after another session has taken over too.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub session: String,
 }
 
 /// A page of a bot's conversation, as a window shows it.
@@ -260,7 +265,7 @@ mod tests {
             emoji: Some("🛡️".into()),
             face: Some(Emblem { emoji: Some("🛡️".into()), picture: Some("3f2a.png".into()), name: "Security".into() }),
             status: Some(BotStatusLine { line: "2 PRs wait on you".into(), at: 5, session: "claude:atlas:s1".into() }),
-            ask: Some(BotAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into(), "Tomorrow".into()] }),
+            ask: Some(BotAsk { at: 7, question: "Rotate the key now?".into(), choices: vec!["Now".into(), "Tomorrow".into()], session: "claude:atlas:s1".into() }),
             paused: true,
             starting: true,
             waiting: 2,
@@ -275,7 +280,9 @@ mod tests {
         };
         let v = serde_json::to_value(&full).unwrap();
         assert_eq!(v["nextAt"], 9);
-        assert_eq!(v["ask"], json!({ "at": 7, "question": "Rotate the key now?", "choices": ["Now", "Tomorrow"] }));
+        assert_eq!(v["ask"], json!({ "at": 7, "question": "Rotate the key now?", "choices": ["Now", "Tomorrow"], "session": "claude:atlas:s1" }));
+        // A question kept from before it said who asked reads as asked by none.
+        assert_eq!(serde_json::from_value::<BotAsk>(json!({ "at": 7, "question": "Merge it?", "choices": [] })).unwrap().session, "");
         assert_eq!(v["face"]["picture"], "3f2a.png");
         assert_eq!(serde_json::from_value::<BotCard>(v).unwrap(), full);
         // A build from before a field leaves it out, and one after sends fields this one doesn't know.

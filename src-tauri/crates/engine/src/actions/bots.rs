@@ -50,24 +50,23 @@ pub(super) fn bot_conversation(engine: &Handle, c: &Call) -> Result<Value, Strin
 
 /// A page of a bot's conversation, as `reader` may have it: none for you (at a window here or
 /// on your phone), as the windows read it. One a boundary group keeps out (another machine, which
-/// reads as from outside every group: actions.rs `boundary_reader_for`) is refused it where the
-/// bot runs in a group (`bots::kept_out`), or a session the page is of did.
+/// reads as from outside every group: actions.rs `boundary_reader_for`) is refused every page of
+/// it where the bot runs in a group or ran in one before (`bots::kept_out`), or any of its
+/// conversation is of a session that did: what you wrote to it is noted to no session, and can
+/// answer one inside a group word for word.
 pub(crate) fn conversation_in(support: &std::path::Path, cfg: &Config, board: &Board, reader: Option<&crate::boundary::Reader>, p: &params::BotPage) -> Result<BotConversation, String> {
     let item = bot_of(board, &p.bot)?;
-    let refused = || format!("{} runs in a boundary group, so what it says is read on its own machine or your phone.", item.bot.name);
-    if reader.is_some_and(|r| bots::kept_out(cfg, r, item)) {
-        return Err(refused());
+    if let Some(r) = reader {
+        let inside = |e: &BotEntry| crate::boundary::account_of_key(&e.session).is_some_and(|a| !crate::boundary::may_read(cfg, Some(r), a));
+        if bots::kept_out(cfg, r, item) || voice::read_in(support, &item.bot.id).iter().any(inside) {
+            return Err(format!("{} runs in a boundary group, or did, so what it says is read on its own machine or your phone.", item.bot.name));
+        }
     }
     let limit = match p.limit {
         0 => codealong_peer::bots::PAGE,
         n => n.min(MOST),
     };
-    let page = voice::page_in(support, &item.bot.id, p.before, limit);
-    let inside = |e: &BotEntry| crate::boundary::account_of_key(&e.session).is_some_and(|a| reader.is_some_and(|r| !crate::boundary::may_read(cfg, Some(r), a)));
-    if page.entries.iter().any(inside) {
-        return Err(refused());
-    }
-    Ok(page)
+    Ok(voice::page_in(support, &item.bot.id, p.before, limit))
 }
 
 pub(super) fn bot_send(engine: &Handle, c: &Call) -> Result<Value, String> {
@@ -235,12 +234,29 @@ mod tests {
         voice::append_in(&dir, "b-1", &[BotEntry { kind: BotEntryKind::Post, at: 1, text: "The key is in vault/prod.".into(), session: "claude:work:s1".into(), ..BotEntry::default() }]).unwrap();
         assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0)).unwrap_err().contains("boundary group"));
         assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", None, 0)).unwrap().entries.len(), 1, "your phone reads it");
-        // An Auto bot outside every group now, whose earlier session ran inside one: its pages of
-        // that session are refused, and those of none it ran inside aren't.
+        // An Auto bot outside every group now, whose earlier session ran inside one and asked
+        // something you answered: no page of it is read, not even one holding only your answer,
+        // which is noted to no session and says one of that question's choices word for word.
         let (dir, board) = mac("auto", security(""), Some("claude:atlas:s2"));
-        voice::append_in(&dir, "b-1", &[BotEntry { kind: BotEntryKind::Post, at: 1, text: "Rotated it.".into(), session: "claude:work:s1".into(), ..BotEntry::default() }, BotEntry { kind: BotEntryKind::Post, at: 2, text: "All quiet.".into(), session: "claude:atlas:s2".into(), ..BotEntry::default() }]).unwrap();
+        let said = [
+            BotEntry { kind: BotEntryKind::Ask, at: 1, text: "Rotate the vault/prod key?".into(), choices: vec!["Rotate vault/prod".into()], session: "claude:work:s1".into(), ..BotEntry::default() },
+            BotEntry { kind: BotEntryKind::You, at: 2, text: "Rotate vault/prod".into(), ..BotEntry::default() },
+            BotEntry { kind: BotEntryKind::Post, at: 3, text: "All quiet.".into(), session: "claude:atlas:s2".into(), ..BotEntry::default() },
+        ];
+        voice::append_in(&dir, "b-1", &said).unwrap();
+        for asked in [page("b-1", None, 0), page("b-1", None, 1), page("b-1", Some(2), 1)] {
+            assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &asked).unwrap_err().contains("boundary group"), "{asked:?}");
+        }
+        assert_eq!(conversation_in(&dir, &cfg, &board, None, &page("b-1", Some(2), 1)).unwrap().entries[0].text, "Rotate vault/prod", "your phone reads it");
+        // One whose earlier session ran inside a group, though its conversation says nothing of it.
+        let (dir, mut board) = mac("past", security(""), Some("claude:atlas:s2"));
+        voice::append_in(&dir, "b-1", &said[2..]).unwrap();
+        board.bots[0].past = vec![crate::schedules::PastSession { key: "claude:work:s1".into(), n: 1, ..Default::default() }];
         assert!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0)).is_err());
-        assert_eq!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 1)).unwrap().entries[0].text, "All quiet.");
+        // One that never ran inside a group is read from outside.
+        let (dir, board) = mac("open", security(""), Some("claude:atlas:s2"));
+        voice::append_in(&dir, "b-1", &said[2..]).unwrap();
+        assert_eq!(conversation_in(&dir, &cfg, &board, Some(&outside), &page("b-1", None, 0)).unwrap().entries.len(), 1);
         // Through the request, as each device asks it: the reader is the asker's.
         let (board, archived) = (board, crate::archived::ArchivedIndex::default());
         assert!(boundary_reader_for(&cfg, &board, &archived, &From::Phone).is_none());
