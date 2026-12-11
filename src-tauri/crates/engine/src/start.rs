@@ -2081,6 +2081,38 @@ mod tests {
     }
 
     #[test]
+    fn auto_ignores_short_per_model_window_resets() {
+        // Antigravity keys weekly model buckets as `model:<name>` and shorter windows as
+        // `model:<name>:<window>` (e.g. `model:Gemini:5h`). The 5h window's reset must not beat
+        // another account's weekly reset, while still counting toward caps and fullness.
+        let cs = [cand("claude", true), cand("antigravity", true)];
+        let ag = |week_h: i64, five_h_pct: f64, five_h: i64| Usage {
+            harness: Harness::Antigravity,
+            meters: vec![
+                Meter { model: Some("Gemini".into()), ..meter("model:Gemini", 28.0, Some(NOW + week_h * HOUR)) },
+                Meter { model: Some("Gemini".into()), ..meter("model:Gemini:5h", five_h_pct, Some(NOW + five_h * HOUR)) },
+            ],
+            ..usage("antigravity", 0.0, 0.0, None)
+        };
+        let claude = usage("claude", 10.0, 58.0, Some(8));
+        // Claude's week resets in 8h vs Antigravity's week in 25h; Antigravity's 4h 5h window doesn't win.
+        assert_eq!(
+            auto_pick(&cs, &[claude.clone(), ag(25, 2.0, 4)], NOW),
+            Some(AutoPick { account: "claude".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 8 * HOUR) })
+        );
+        // When Antigravity's weekly meter really resets sooner (6h), it wins with the weekly reset, not the 4h 5h reset.
+        assert_eq!(
+            auto_pick(&cs, &[claude.clone(), ag(6, 2.0, 4)], NOW),
+            Some(AutoPick { account: "antigravity".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 6 * HOUR) })
+        );
+        // The 5h meter still counts toward fullness / near-limit.
+        assert_eq!(
+            auto_pick(&cs, &[claude, ag(6, 95.0, 4)], NOW),
+            Some(AutoPick { account: "claude".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 8 * HOUR) })
+        );
+    }
+
+    #[test]
     fn auto_leaves_the_last_room_before_a_reset_to_the_sessions_running_there() {
         let cs = [cand("claude", true), cand("claude2", true)];
         // claude2's week resets first, but at 85% of a limit, its 5-hour one too, what's left is

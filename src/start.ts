@@ -179,6 +179,14 @@ interface UsageCandidate {
   buffer?: number | null;
 }
 
+/** Whether `key` is a weekly (non-session) limit whose upcoming reset Auto spends before it
+ *  expires: `week` or `model:<name>`, never a shorter per-model window keyed
+ *  `model:<name>:<window>` (such as Antigravity's `model:Gemini:5h`, which still counts toward
+ *  fullness and caps like `session`). start/auto.rs `is_weekly_reset` has the same rule. */
+function isWeeklyReset(key: string): boolean {
+  return key === 'week' || (key.startsWith('model:') && !key.slice('model:'.length).includes(':'));
+}
+
 function pickByUsage(candidates: UsageCandidate[], usage: Usage[], now: number): { index: number; pick: AutoPick } | null {
   const measured: { index: number; name: string; preferred: boolean; full: number; near: boolean; reset: number | null; line: number }[] = [];
   const unknown: { index: number; c: UsageCandidate }[] = [];
@@ -191,7 +199,7 @@ function pickByUsage(candidates: UsageCandidate[], usage: Usage[], now: number):
       unknown.push({ index: i, c });
       continue;
     }
-    const resets = meters.filter((m) => (m.key === 'week' || m.key.startsWith('model:')) && m.resetsAt !== null && m.resetsAt > now).map((m) => m.resetsAt as number);
+    const resets = meters.filter((m) => isWeeklyReset(m.key) && m.resetsAt !== null && m.resetsAt > now).map((m) => m.resetsAt as number);
     measured.push({
       index: i,
       name: c.name,

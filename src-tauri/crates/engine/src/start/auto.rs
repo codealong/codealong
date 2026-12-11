@@ -204,6 +204,14 @@ pub fn auto_pick(candidates: &[Candidate], usages: &[Usage], now: i64) -> Option
     auto_pick_indexed(candidates, usages, now).map(|(_, p)| p)
 }
 
+/// Whether `key` is a weekly (non-session) limit whose upcoming reset Auto spends before it
+/// expires: `"week"` or `"model:<name>"`, never a shorter per-model window keyed
+/// `"model:<name>:<window>"` (such as Antigravity's `model:Gemini:5h`, which still counts toward
+/// fullness and caps like `session`).
+fn is_weekly_reset(key: &str) -> bool {
+    key == "week" || key.strip_prefix("model:").is_some_and(|rest| !rest.contains(':'))
+}
+
 pub(super) fn auto_pick_indexed(candidates: &[Candidate], usages: &[Usage], now: i64) -> Option<(usize, AutoPick)> {
     struct Measured<'a> {
         idx: usize,
@@ -233,7 +241,7 @@ pub(super) fn auto_pick_indexed(candidates: &[Candidate], usages: &[Usage], now:
             full: meters.iter().map(|m| m.percent).fold(0.0, f64::max),
             line: buffer_line(c.usage_cap, c.buffer),
             near: meters.iter().any(|m| near(m, c.usage_cap)),
-            reset: meters.iter().filter(|m| m.key == "week" || m.key.starts_with("model:")).filter_map(|m| m.resets_at).filter(|&at| at > now).min(),
+            reset: meters.iter().filter(|m| is_weekly_reset(&m.key)).filter_map(|m| m.resets_at).filter(|&at| at > now).min(),
         });
     }
     let least_full = |pool: &[&Measured]| pool.iter().min_by(|a, b| a.full.total_cmp(&b.full)).map(|m| (m.idx, AutoPick { account: m.name.to_string(), reason: AutoReason::Room, resets_at: None }));
