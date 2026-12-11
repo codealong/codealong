@@ -72,7 +72,7 @@ use names::name_transcript;
 use registry::{read_registry, registry_of, session_entry, Forks, INPUT_NEEDED, PERMISSION_PROMPT};
 use routes::claude_routes;
 use side::{pr_lookups_allowed, pr_lookups_said, side_mode, SideCopy};
-use start::{background_args, claude_resume_input, default_effort, default_model, fork_args, fork_as, fork_command, move_name, resume_job_command, start_background, stop_command, tools_args, EFFORTS, MODELS};
+use start::{background_args, claude_resume_input, default_effort, default_model, disable_account_dialog_env, fork_args, fork_as, fork_command, move_name, resume_job_command, start_background, start_background_env, stop_command, tools_args, with_bg_account_dialog_disabled, DISABLE_ACCOUNT_DIALOG_VAR, EFFORTS, MODELS};
 use transcript::{parse_transcript, reply_text, tool_request, transcript_cwd, transcript_files, typed_text, PLAN, Parsed};
 use trust::{state_file, trust_folder};
 
@@ -541,14 +541,23 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     fn fork(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> anyhow::Result<crate::harness::Typed> {
-        Ok(fork_as(ctx.account, &shell_word(&resume_from(ctx.account, s)), &crate::start::new_session_id(), "", None, None, None))
+        let mut typed = fork_as(ctx.account, &shell_word(&resume_from(ctx.account, s)), &crate::start::new_session_id(), "", None, None, None);
+        if moved_across_accounts(ctx.account, s, home_of_account) {
+            typed.env.push(disable_account_dialog_env());
+        }
+        Ok(typed)
     }
 
     /// A background job under the account's service, whichever way the session runs: Claude
     /// Code copies the conversation from its transcript (`fork_command`).
     fn fork_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, prompt: &str) -> anyhow::Result<Option<String>> {
-        let command = fork_command(ctx.account, &shell_word(&resume_from(ctx.account, s)), prompt, None, None, None);
-        let (_, id) = start_background(ctx.account, cwd, &command)?;
+        let mut command = fork_command(ctx.account, &shell_word(&resume_from(ctx.account, s)), prompt, None, None, None);
+        let moved = moved_across_accounts(ctx.account, s, home_of_account);
+        if moved {
+            command = with_bg_account_dialog_disabled(ctx.account, command);
+        }
+        let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
+        let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
     }
 
@@ -592,6 +601,7 @@ impl crate::harness::Adapter for ClaudeCode {
         let mut typed = fork_as(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), &crate::start::new_session_id(), prompt, move_name(s), model, effort);
         // A bot's session moved goes on as the bot's, with its tools.
         typed.input = typed.input.replacen(" --resume ", &format!("{} --resume ", tools_args(crate::bots::tools::BotTools::of(s).as_ref())), 1);
+        typed.env.push(disable_account_dialog_env());
         Ok(typed)
     }
 
@@ -620,7 +630,8 @@ impl crate::harness::Adapter for ClaudeCode {
         let command = fork_command(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), prompt, move_name(s), model, effort);
         // A bot's session moved goes on as the bot's, with its tools.
         let command = command.replacen(" --resume ", &format!("{} --resume ", tools_args(crate::bots::tools::BotTools::of(s).as_ref())), 1);
-        let (_, id) = start_background(to, cwd, &command)?;
+        let command = with_bg_account_dialog_disabled(to, command);
+        let (_, id) = start_background_env(to, cwd, &command, &[(DISABLE_ACCOUNT_DIALOG_VAR, "1")])?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &to.name, &id)))
     }
 
@@ -658,14 +669,22 @@ impl crate::harness::Adapter for ClaudeCode {
             None => input,
         };
         env.push((crate::start::SESSION_VAR.to_string(), s.key.clone()));
+        if moved_across_accounts(ctx.account, s, home_of_account) {
+            env.push(disable_account_dialog_env());
+        }
         Ok(crate::harness::Typed { input, env, key: Some(s.key.clone()) })
     }
 
     /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
     fn move_folder_background(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, cwd: &Path, keep: Option<&Path>, prompt: &str) -> anyhow::Result<Option<String>> {
         let (from, name) = resume_job_from(ctx.account, s, home_of_account);
-        let command = resume_job_command(ctx.account, &from, name, keep, prompt, None, None, crate::bots::tools::BotTools::of(s).as_ref());
-        let (_, id) = start_background(ctx.account, cwd, &command)?;
+        let mut command = resume_job_command(ctx.account, &from, name, keep, prompt, None, None, crate::bots::tools::BotTools::of(s).as_ref());
+        let moved = moved_across_accounts(ctx.account, s, home_of_account);
+        if moved {
+            command = with_bg_account_dialog_disabled(ctx.account, command);
+        }
+        let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
+        let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
     }
 
@@ -993,8 +1012,20 @@ impl crate::harness::Adapter for ClaudeCode {
         Some(claude_resume_input(account, &resume_args(account, s, home_of_account), "", None, None, Some(&tools)).0.trim_end().to_string())
     }
 
+    fn resume_env(&self, account: &AccountCfg, s: &Session) -> Vec<(String, String)> {
+        if moved_across_accounts(account, s, home_of_account) {
+            vec![disable_account_dialog_env()]
+        } else {
+            Vec::new()
+        }
+    }
+
     fn resume(&self, account: &AccountCfg, s: &Session, ask: &crate::harness::StartAsk) -> anyhow::Result<(String, Vec<(String, String)>)> {
-        Ok(claude_resume_input(account, &resume_args(account, s, home_of_account), ask.prompt, ask.model, ask.effort, ask.tools))
+        let (input, mut env) = claude_resume_input(account, &resume_args(account, s, home_of_account), ask.prompt, ask.model, ask.effort, ask.tools);
+        if moved_across_accounts(account, s, home_of_account) {
+            env.push(disable_account_dialog_env());
+        }
+        Ok((input, env))
     }
 
     /// A terminal, the background service, the Claude app (`claude://resume` takes a session
@@ -1007,8 +1038,13 @@ impl crate::harness::Adapter for ClaudeCode {
     /// As itself, unless a background job has had it (`resume_job_command`); the roster says which.
     fn resume_in_background(&self, ctx: &crate::harness::Ctx, s: &Session, cwd: &Path, ask: &crate::harness::StartAsk) -> anyhow::Result<Option<String>> {
         let (from, name) = resume_job_from(ctx.account, s, home_of_account);
-        let command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools);
-        let (_, id) = start_background(ctx.account, cwd, &command)?;
+        let mut command = resume_job_command(ctx.account, &from, name, None, ask.prompt, ask.model, ask.effort, ask.tools);
+        let moved = moved_across_accounts(ctx.account, s, home_of_account);
+        if moved {
+            command = with_bg_account_dialog_disabled(ctx.account, command);
+        }
+        let extra = moved.then_some((DISABLE_ACCOUNT_DIALOG_VAR, "1"));
+        let (_, id) = start_background_env(ctx.account, cwd, &command, extra.as_slice())?;
         Ok(id.map(|id| Session::key_for(Harness::Claude, &ctx.account.name, &id)))
     }
 
@@ -1730,6 +1766,12 @@ fn resume_from(account: &AccountCfg, s: &Session) -> String {
 fn moved_source(account: &AccountCfg, s: &Session, home_of: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let home = account.home_path();
     records_in(account, s, home_of).into_iter().find(|p| !p.starts_with(&home))
+}
+
+/// Whether `s` was moved here from another Claude account (either an unwritten copy still pointing
+/// at another account's transcript, or a session whose `origins` lineage crossed Claude accounts).
+fn moved_across_accounts(account: &AccountCfg, s: &Session, home_of: impl Fn(&str) -> Option<PathBuf>) -> bool {
+    moved_source(account, s, home_of).is_some() || crate::origins::current().moved_from_another_account(&s.key, s.origin.as_ref())
 }
 
 /// What `--resume` takes to go on with the session itself: its ID, or, for a copy moved here

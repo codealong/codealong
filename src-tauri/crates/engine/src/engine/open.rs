@@ -259,7 +259,8 @@ fn open_with_home_and_restore(
                     // said of it here: the tab it opens in shows where it went on.
                     let cwd = crate::worktree::goes_on_in(cfg, s, &path).cwd;
                     // A click opens it in front, so the one thing to say is a tab that didn't open.
-                    if let ran @ launch::Ran::InTmux(launch::Shown::Not(_)) = launch::session_run(&apps.terminal_id, cfg.apps.tmux, named, &cwd, &format!("{cmd}\n"), &[])? {
+                    let env = harness::adapter(s.harness).resume_env(&account, s);
+                    if let ran @ launch::Ran::InTmux(launch::Shown::Not(_)) = launch::session_run(&apps.terminal_id, cfg.apps.tmux, named, &cwd, &format!("{cmd}\n"), &env)? {
                         bail!(ran.note(&apps.terminal).unwrap_or_default());
                     }
                 }
