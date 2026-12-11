@@ -87,7 +87,7 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
   file (`config/ConfigLocator.js`: `$PLUGIN_DATA/cd4a.config.json`, else
   `$XDG_CONFIG_HOME/cd4a/config.json` or `~/.config/cd4a/config.json`; `--watchConfig` reloads it
   and sends `tools/list_changed`). Its MCP library answers with the protocol version asked for
-  when it supports it, so the answers are kept by version as well as by arguments. Once
+  when it supports it, so the answers are kept by version as well as by arguments and the config file's text. Once
   `initialized`, it asks the client `roots/list` if the client offered roots, and a tool call
   waits up to 5 s for that answer. It connects to Chrome only at the first tool call
   (`#ensureContext`), so Chrome's prompt to allow it came then before this too. Started by npx,
