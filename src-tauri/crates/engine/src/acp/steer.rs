@@ -530,7 +530,7 @@ enum SteerWire {
     Uncertain(anyhow::Error, Option<RollbackGuard>),
 }
 
-fn same_turn(orig: &Option<Claim>, cur: &Option<Claim>) -> bool {
+pub(super) fn same_turn(orig: &Option<Claim>, cur: &Option<Claim>) -> bool {
     match (orig, cur) {
         (Some(a), Some(b)) => a.is(b),
         (None, None) => true,

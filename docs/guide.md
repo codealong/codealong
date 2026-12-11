@@ -1165,8 +1165,9 @@ or Antigravity session it runs, each has Send now (the bolt) too, which puts jus
 running turn and leaves the rest waiting; a Codex or OpenCode session's wait for the turn to end.
 In a Claude Code session it runs, denying a call the agent asks to make sends yours into the turn
 too, in the order you sent them, since the agent carries on with that turn and would otherwise try
-something else with them unread; Codealong's and other agents' still wait for the turn to end. Of calls it asks about together,
-the last you deny sends them. Denying a plan or declining its questions sends none.
+something else with them unread; Codealong's and other agents' still wait for the turn to end. When it waits
+on you for another call too, they go once you've answered that, and after a model or effort you picked
+meanwhile they wait for the turn to end. Denying a plan or declining its questions sends none.
 A Claude Code session whose turn has ended, leaving agents it started running in the background,
 takes what you send at once, as it would in a terminal, though its agent keeps that turn open until
 they end, and messages that waited for that turn go in the same way, one at a time, each after the

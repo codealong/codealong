@@ -671,9 +671,9 @@ fn answer_hosted(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::An
     let denying = if answer == api::Answer::Deny { acp::denied::denying(key, id) } else { None };
     let said = noting_deny(engine, c, key, answer == api::Answer::Deny, || acp::answer(key, id, answer)).map_err(words)?;
     let deliver = |key: &str, text: &str, sender: send::Sender| {
-        let goes_in = denying.is_some() && matches!(sender, send::Sender::You);
+        let may_go_in = denying.is_some() && matches!(sender, send::Sender::You);
         let sent = send::send_here(engine, key, text, sender, false)?;
-        Ok(if goes_in && sent.queued.is_some() { "It goes into the turn it's taking.".into() } else { sent.message })
+        Ok(if may_go_in && sent.queued.is_some() { "Queued: it goes into the current turn if the agent takes it, or after it.".into() } else { sent.message })
     };
     let said = match saying {
         Some(m) => sent_after_with(engine, c, key, m, &said, cfg, deliver),
@@ -683,7 +683,7 @@ fn answer_hosted(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::An
     if let Some(denying) = denying {
         let title = engine.read(|b| b.session(key).map(|(_, s)| s.title.clone())).unwrap_or_default();
         let engine = engine.clone();
-        denying.send_yours(key, &title, move |went| engine.went(crate::engine::Trouble::HeldQueue, went));
+        denying.send_yours(&title, move |went| engine.went(crate::engine::Trouble::HeldQueue, went));
     }
     said
 }
