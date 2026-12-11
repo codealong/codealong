@@ -1455,9 +1455,14 @@ impl crate::harness::Adapter for Antigravity {
         let dir = folder_of(ctx.account, s);
         let model = s.model.clone().or_else(|| turn_model(&dir, &s.id));
         let mode = s.mode.clone().or_else(|| turn_mode(&dir, &s.id));
-        let skips = self.skips_permission_prompts(ctx, s)
-            || matches!(mode.as_ref().filter(|m| !m.expected).map(|m| &m.kind), Some(ModeKind::Skips));
-        side::recipe(ctx.account, s, cwd, &dir, model, mode, skips)
+        let approval = if matches!(mode.as_ref().filter(|m| !m.expected).map(|m| &m.kind), Some(ModeKind::Skips)) {
+            side::Approval::Always
+        } else if self.skips_permission_prompts(ctx, s) {
+            side::Approval::DefaultSettings { home: ctx.account.home_path(), parent_key: s.key.clone() }
+        } else {
+            side::Approval::Deny
+        };
+        side::recipe(ctx.account, s, cwd, &dir, model, mode, approval)
     }
 
     /// `CLOUD_CODE`'s host, where `agy` sends the model's requests (its error notes name it).
@@ -3870,16 +3875,30 @@ mod tests {
         });
 
         // Hosted parent in ACP `default` mode (which `acp::options::overlay` maps to `ModeKind::Asks`
-        // with `id: "default"`): inherits `always-proceed` from `settings.json`, matching `auto_allows`.
+        // with `id: "default"`): does NOT pass `--dangerously-skip-permissions` unconditionally, and
+        // evaluates `settings.json` live on each `session/request_permission` (matching `auto_allows`).
         let mut s = Session::new(Harness::Antigravity, "antigravity", "s-hosted");
         s.hosted = true;
         s.mode = Antigravity.mode("default").map(|m| m.with_id("default"));
         let mut recipe = Antigravity.side(&ctx, &s, &dir).unwrap();
-        assert!(recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
+        assert!(!recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
         let (_, r) = recipe.dialect.hear(&perm_req);
         assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "allow" }));
 
+        // Changing `toolPermission` to `request-review` while the copy is open immediately causes
+        // the next permission request on the SAME recipe to deny via `reject_once`.
+        std::fs::write(cli_home.join("settings.json"), r#"{"toolPermission":"request-review"}"#).unwrap();
+        let (_, r) = recipe.dialect.hear(&perm_req);
+        assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "deny" }));
+
+        // A new recipe created while `request-review` is active also denies via `reject_once`.
+        let mut recipe = Antigravity.side(&ctx, &s, &dir).unwrap();
+        assert!(!recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
+        let (_, r) = recipe.dialect.hear(&perm_req);
+        assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "deny" }));
+
         // Hosted parent in Plan mode does NOT skip permissions even with `always-proceed` in settings.
+        std::fs::write(cli_home.join("settings.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
         let mut plan = s.clone();
         plan.mode = Antigravity.mode("plan").map(|m| m.with_id("plan"));
         let mut recipe = Antigravity.side(&ctx, &plan, &dir).unwrap();
@@ -3887,11 +3906,13 @@ mod tests {
         let (_, r) = recipe.dialect.hear(&perm_req);
         assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "deny" }));
 
-        // Switching settings to `request-review` stops skipping in default mode and denies via `reject_once`.
-        std::fs::write(cli_home.join("settings.json"), r#"{"toolPermission":"request-review"}"#).unwrap();
-        let mut recipe = Antigravity.side(&ctx, &s, &dir).unwrap();
-        assert!(!recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
+        // A parent explicitly in `ModeKind::Skips` still passes `--dangerously-skip-permissions`
+        // and approves unconditionally.
+        let mut eager = Session::new(Harness::Antigravity, "antigravity", "s-eager");
+        eager.mode = policy_mode(3, false);
+        let mut recipe = Antigravity.side(&ctx, &eager, &dir).unwrap();
+        assert!(recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
         let (_, r) = recipe.dialect.hear(&perm_req);
-        assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "deny" }));
+        assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "allow" }));
     }
 }

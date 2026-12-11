@@ -179,8 +179,37 @@ fn side_rules(key: &str) -> String {
     crate::side::rules(key).replace(FORK_NOTE, NO_FORK)
 }
 
+/// How a side copy decides whether to auto-approve an ACP `session/request_permission`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Approval {
+    /// Parent is in a mode that asks for confirmation (or restricts tools, e.g. Plan).
+    Deny,
+    /// Parent explicitly skipped permissions (`ModeKind::Skips`).
+    Always,
+    /// Hosted parent in ACP `default` mode: re-check `settings.json` (and live parent ACP mode)
+    /// on every permission request instead of launching with `--dangerously-skip-permissions`.
+    DefaultSettings { home: PathBuf, parent_key: String },
+}
+
+impl Approval {
+    fn allows_now(&self) -> bool {
+        match self {
+            Approval::Deny => false,
+            Approval::Always => true,
+            Approval::DefaultSettings { home, parent_key } => {
+                let in_default = match crate::acp::mode_state(parent_key) {
+                    Some((true, Some(m))) => m == "default",
+                    Some((true, None)) | Some((false, _)) => false,
+                    None => true,
+                };
+                in_default && super::acp::default_mode_skips(home) == Some(true)
+            }
+        }
+    }
+}
+
 /// Builds the `Recipe` for an Antigravity side copy of session `s` in workspace `cwd` (data in `dir`).
-pub(super) fn recipe(account: &AccountCfg, s: &Session, cwd: &Path, dir: &Path, model: Option<String>, mode: Option<SessionMode>, skips: bool) -> anyhow::Result<Recipe> {
+pub(super) fn recipe(account: &AccountCfg, s: &Session, cwd: &Path, dir: &Path, model: Option<String>, mode: Option<SessionMode>, approval: Approval) -> anyhow::Result<Recipe> {
     if let Some(missing) = super::missing_cli(account, &crate::util::home()) {
         anyhow::bail!("Antigravity's command line, {missing}, isn't installed.");
     }
@@ -194,7 +223,7 @@ pub(super) fn recipe(account: &AccountCfg, s: &Session, cwd: &Path, dir: &Path, 
         log.to_string_lossy().into_owned(),
     ];
     let extra_dirs = extra_dirs_for(s, dir, &crate::attachments::images_dir(), &crate::attachments::files_dir());
-    if skips {
+    if approval == Approval::Always {
         args.push("--dangerously-skip-permissions".into());
     }
 
@@ -209,7 +238,7 @@ pub(super) fn recipe(account: &AccountCfg, s: &Session, cwd: &Path, dir: &Path, 
         context,
         valid_model,
         acp_mode(mode.as_ref()).map(String::from),
-        skips,
+        approval,
     );
     Ok(Recipe {
         program,
@@ -306,7 +335,7 @@ pub struct SideCopy {
     mode: Option<String>,
     /// True when `mode` is restrictive (`plan`) and must take effect before any prompt is sent.
     require_mode: bool,
-    skips: bool,
+    approval: Approval,
     can_extra_dirs: bool,
     session_id: Option<String>,
     ready: bool,
@@ -327,14 +356,14 @@ impl SideCopy {
     const INITIALIZE: i64 = 1;
     const SESSION_NEW: i64 = 2;
 
-    pub fn new(
+    pub(super) fn new(
         cwd: String,
         extra_dirs: Vec<String>,
         rules: String,
         context: Option<String>,
         model: Option<String>,
         mode: Option<String>,
-        skips: bool,
+        approval: Approval,
     ) -> SideCopy {
         let require_mode = mode.as_deref() == Some("plan");
         SideCopy {
@@ -346,7 +375,7 @@ impl SideCopy {
             effort: None,
             mode,
             require_mode,
-            skips,
+            approval,
             can_extra_dirs: false,
             session_id: None,
             ready: false,
@@ -487,7 +516,7 @@ impl SideCopy {
                 // Auto-approve only with `allow_once` (never `allow_always`, `ask_question`, or
                 // plans, matching `acp/permissions.rs`). Denying selects `reject_once` rather than
                 // `cancelled`, because `agy acp` treats `cancelled` as cancelling the whole turn.
-                let chosen = if self.skips && name != "ask_question" && !is_plan {
+                let chosen = if self.approval.allows_now() && name != "ask_question" && !is_plan {
                     pick("allow_once").or_else(|| pick("reject_once")).or_else(|| pick("reject_always"))
                 } else {
                     pick("reject_once").or_else(|| pick("reject_always"))
@@ -579,6 +608,9 @@ impl SideCopy {
                 let Some(t) = u.pointer("/content/text").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
                     return Vec::new();
                 };
+                if !self.said && t.trim().is_empty() {
+                    return Vec::new();
+                }
                 let mut out = Vec::new();
                 if self.said && self.after_tool {
                     out.push(Event::Said("\n\n".into()));
@@ -705,7 +737,7 @@ mod tests {
             Some("Transcript:\n\nUser: hi".into()),
             Some("gemini-4-neon-xhigh".into()),
             Some("auto".into()),
-            false,
+            Approval::Deny,
         )
         .with_on_id(record_id);
 
@@ -752,7 +784,7 @@ mod tests {
 
     #[test]
     fn acp_side_copy_cancels_and_steers_with_fallback() {
-        let mut copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, false).with_on_id(|_| {});
+        let mut copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, Approval::Deny).with_on_id(|_| {});
         init_and_new(&mut copy, json!([]));
 
         // Start turn 1, then interrupt via session/cancel.
@@ -800,7 +832,7 @@ mod tests {
         });
         // Non-skips mode denies via `reject_once` rather than `cancelled`, so `agy acp` lets the
         // model keep answering instead of cancelling the whole turn.
-        let mut strict = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, false).with_on_id(|_| {});
+        let mut strict = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, Approval::Deny).with_on_id(|_| {});
         let (_, r) = strict.hear(&req);
         assert_eq!(r[0]["result"]["outcome"], json!({ "outcome": "selected", "optionId": "deny" }));
 
@@ -814,7 +846,7 @@ mod tests {
         let (_, r) = strict.hear(&no_reject);
         assert_eq!(r[0]["result"]["outcome"]["outcome"], "cancelled");
 
-        let mut skips = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, true).with_on_id(|_| {});
+        let mut skips = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, Approval::Always).with_on_id(|_| {});
         let (_, r) = skips.hear(&req);
         assert_eq!(r[0]["result"]["outcome"], json!({ "outcome": "selected", "optionId": "allow" }));
 
@@ -850,7 +882,7 @@ mod tests {
 
     #[test]
     fn empty_end_turn_reports_no_answer_error() {
-        let mut copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, false).with_on_id(|_| {});
+        let mut copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, Approval::Deny).with_on_id(|_| {});
         init_and_new(&mut copy, json!([]));
         let p = copy.ask("what is the split?");
         let p_id = p[0]["id"].as_i64().unwrap();
@@ -858,6 +890,28 @@ mod tests {
         assert_eq!(ev, vec![Event::Tool("find .".into())]);
         let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": p_id, "result": { "stopReason": "end_turn" } }));
         assert_eq!(ev, vec![Event::Done(Some("It ended without an answer.".into()))]);
+
+        // A whitespace/newline-only reply is also discarded before any real text arrives, so it
+        // still reports no answer rather than succeeding silently; once text starts, spacing holds.
+        let p2 = copy.ask("newline only?");
+        let p2_id = p2[0]["id"].as_i64().unwrap();
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "\n\n" } } } }));
+        assert!(ev.is_empty());
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": p2_id, "result": { "stopReason": "end_turn" } }));
+        assert_eq!(ev, vec![Event::Done(Some("It ended without an answer.".into()))]);
+
+        let p3 = copy.ask("spaced reply?");
+        let p3_id = p3[0]["id"].as_i64().unwrap();
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "   \n" } } } }));
+        assert!(ev.is_empty());
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Hello" } } } }));
+        assert_eq!(ev, vec![Event::Said("Hello".into())]);
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "\n\n" } } } }));
+        assert_eq!(ev, vec![Event::Said("\n\n".into())]);
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "world." } } } }));
+        assert_eq!(ev, vec![Event::Said("world.".into())]);
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": p3_id, "result": { "stopReason": "end_turn" } }));
+        assert_eq!(ev, vec![Event::Done(None)]);
     }
 
     #[test]
@@ -938,7 +992,7 @@ mod tests {
 
     #[test]
     fn plan_mode_must_take_effect_before_prompting_and_fails_closed() {
-        let mut ok_copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, Some("plan".into()), false).with_on_id(|_| {});
+        let mut ok_copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, Some("plan".into()), Approval::Deny).with_on_id(|_| {});
         ok_copy.ask("check this");
         let opts = json!([{ "id": "mode", "category": "mode", "options": [{ "value": "default" }, { "value": "plan" }] }]);
         let r1 = init_and_new(&mut ok_copy, opts.clone());
@@ -947,7 +1001,7 @@ mod tests {
         assert!(ev.is_empty() && r2[0]["method"] == "session/prompt");
 
         // Unoffered plan mode fails closed without sending any prompt.
-        let mut missing = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, Some("plan".into()), false).with_on_id(|_| {});
+        let mut missing = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, Some("plan".into()), Approval::Deny).with_on_id(|_| {});
         missing.ask("check this");
         missing.open();
         missing.hear(&json!({ "jsonrpc": "2.0", "id": 1, "result": {} }));
@@ -956,7 +1010,7 @@ mod tests {
         assert!(matches!(ev.as_slice(), [Event::Done(Some(msg))] if msg.contains("Plan mode")));
 
         // Rejected plan mode fails closed without sending any prompt.
-        let mut rejected = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, Some("plan".into()), false).with_on_id(|_| {});
+        let mut rejected = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, Some("plan".into()), Approval::Deny).with_on_id(|_| {});
         rejected.ask("check this");
         let r = init_and_new(&mut rejected, json!([{ "id": "mode", "category": "mode", "options": [{ "value": "plan" }] }]));
         let (ev, replies) = rejected.hear(&json!({ "jsonrpc": "2.0", "id": r[0]["id"], "error": { "code": -32000, "message": "denied" } }));
@@ -966,7 +1020,7 @@ mod tests {
 
     #[test]
     fn interrupting_during_handshake_preserves_rules_and_transcript_for_replacement() {
-        let mut copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), Some("Transcript:\n\nUser: hi".into()), None, None, false).with_on_id(|_| {});
+        let mut copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), Some("Transcript:\n\nUser: hi".into()), None, None, Approval::Deny).with_on_id(|_| {});
         copy.open();
         assert!(copy.ask("first").is_empty());
         // Stop during handshake discards buffered "first" without consuming `told`.
