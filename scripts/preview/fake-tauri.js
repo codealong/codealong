@@ -1954,6 +1954,14 @@ window.__TAURI_INTERNALS__ = {
           }
           return { items: got, total: got.length, nextCursor: null };
         }
+        var needle = (q.matchKey || '').trim();
+        if (needle) {
+          var exact = list.filter(function (e) { return e.session.key === needle || e.session.id === needle; });
+          var matched = exact.length > 0 ? exact.slice(0, 1) : list.filter(function (e) {
+            return e.session.id.indexOf(needle) === 0 || e.session.key.indexOf(needle) === 0 || e.session.shortId === needle;
+          });
+          return { items: matched, total: matched.length, nextCursor: null };
+        }
         var proj = !q.rankProject && q.project && q.project !== 'All projects' ? q.project : null;
         var devSet = q.devices && q.devices.length ? q.devices : null;
         var toks = (q.query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);

@@ -22,9 +22,10 @@
 
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { PrTab } from '../agentReview';
-import { openUrl, prCard, setPrNudge, setPrWatch } from '../api';
+import { archivedSessions, openUrl, prCard, setPrNudge, setPrWatch } from '../api';
 import { absolute, agoPhrase, count } from '../format';
-import { sessionNames, type SessionNames } from '../codealongLinks';
+import { isSessionKey, sessionLookup, sessionNames, type SessionNames } from '../codealongLinks';
+import type { Placed } from '../lanes';
 import { cmd } from '../platform';
 import { prIndex, prRefOf, prTabOf, type PrRef } from '../prLinks';
 import { nudgeWords, primaryHere, primaryWords, reviewersWords } from '../prStatus';
@@ -78,8 +79,9 @@ const host = {
   prs: undefined as readonly PrItem[] | undefined,
   index: new Map<string, PrItem>(),
   lanes: [] as readonly Lane[],
-  /** The board's own worktrees and todos, as the engine sent them, for the links to a session or
-   *  a todo (SessionLink.tsx): an archived session is only there, not in what a window lists. */
+  /** The board's own live worktrees and todos, as the engine sent them, for the links to a
+   *  session or a todo (SessionLink.tsx). Archived sessions live off `Board.lanes` in the engine's
+   *  `ArchivedIndex` and are hydrated on demand into `archivedEntries` when a link references one. */
   boardLanes: NO_LANES,
   /** Your other devices' worktrees, where the window follows them (useDevices.ts): a link to one
    *  of their sessions finds it there. */
@@ -87,6 +89,14 @@ const host = {
   todos: [] as readonly Todo[],
   schedules: [] as readonly ScheduleItem[],
   bots: [] as readonly BotItem[],
+  /** Whether the window has received a board snapshot (avoid querying archives before first paint). */
+  hasBoard: false,
+  /** The board's `archivedRev`, used to re-validate archived link lookups when the archive changes. */
+  archivedRev: 0,
+  /** Whether this Mac has any archived sessions to look up (`archivedRev > 0` or non-empty counts). */
+  archivedHasLocal: false,
+  /** Incremented whenever `archivedEntries` changes so `sessionsNow()` rebuilds its merged map. */
+  archivedGen: 0,
   /** What a PR's nudge tells of, which its card says: `[pull_requests] nudge_about`, and what its
    *  repo's team or your table for it says (repoSettings.ts `nudgeAboutFor`); and what becomes of
    *  its news while its primary session isn't running (nudges.rs `stopped_primaries`). */
@@ -105,6 +115,168 @@ interface Fetched {
 const fetched = new Map<string, Fetched>();
 const FRESH_MS = 5 * 60_000;
 const FAILED_MS = 30_000;
+/** Max full session keys sent in one batched `archived_sessions` lookup. */
+const ARCHIVED_KEY_BATCH = 100;
+
+interface ArchivedCheck {
+  rev: number;
+  at: number;
+  error: boolean;
+}
+
+/** Archived sessions resolved on demand for `SessionLink`, keyed by full session key. Kept visible
+ *  across `archivedRev` bumps while re-validating so resolved links don't flicker back to raw URLs. */
+const archivedEntries = new Map<string, Placed>();
+/** Last checked `archivedRev` (and failure cooldown) per lookup token (`fullKey` or `match:<name>`). */
+const archivedState = new Map<string, ArchivedCheck>();
+/** Resolved full key per local `matchKey` lookup so disappeared/ambiguous matches can drop cleanly. */
+const archivedMatchKeys = new Map<string, string>();
+const archivedInFlight = new Set<string>();
+const pendingArchivedKeys = new Set<string>();
+const pendingArchivedMatches = new Set<string>();
+let archivedFlushQueued = false;
+let archivedEpoch = 0;
+
+function hasAnyArchived(counts: Record<string, number> | undefined): boolean {
+  if (!counts) return false;
+  for (const n of Object.values(counts)) if (n > 0) return true;
+  return false;
+}
+
+/** Drops cached archived session link resolutions (on server restart, board unload, or test cleanup). */
+export function resetArchivedLinkCache(): void {
+  archivedEpoch++;
+  const had = archivedEntries.size > 0;
+  archivedEntries.clear();
+  archivedState.clear();
+  archivedMatchKeys.clear();
+  archivedInFlight.clear();
+  pendingArchivedKeys.clear();
+  pendingArchivedMatches.clear();
+  if (had) host.archivedGen++;
+}
+
+function flushArchivedBatch(keys: string[], epoch: number, rev: number): void {
+  for (const k of keys) archivedInFlight.add(k);
+  archivedSessions({ keys })
+    .then((page) => {
+      for (const k of keys) archivedInFlight.delete(k);
+      if (epoch !== archivedEpoch) return;
+      const now = performance.now();
+      if (!page || !Array.isArray(page.items)) {
+        for (const k of keys) archivedState.set(k, { rev, at: now, error: true });
+        return;
+      }
+      const byKey = new Map(page.items.map((e) => [e.session.key, { lane: e.lane, session: e.session }]));
+      let changed = false;
+      for (const k of keys) {
+        archivedState.set(k, { rev, at: now, error: false });
+        const hit = byKey.get(k);
+        if (hit) {
+          archivedEntries.set(k, hit);
+          changed = true;
+        } else if (archivedEntries.delete(k)) {
+          changed = true;
+        }
+      }
+      if (changed) {
+        host.archivedGen++;
+        notify();
+      }
+    })
+    // Transient lookup errors leave links as their fallback text and retry after FAILED_MS or on archivedRev bump.
+    .catch(() => {
+      for (const k of keys) archivedInFlight.delete(k);
+      if (epoch !== archivedEpoch) return;
+      const now = performance.now();
+      for (const k of keys) archivedState.set(k, { rev, at: now, error: true });
+    });
+}
+
+function flushArchivedMatch(name: string, epoch: number, rev: number): void {
+  const token = `match:${name}`;
+  archivedInFlight.add(token);
+  archivedSessions({ matchKey: name })
+    .then((page) => {
+      archivedInFlight.delete(token);
+      if (epoch !== archivedEpoch) return;
+      const now = performance.now();
+      if (!page || !Array.isArray(page.items)) {
+        archivedState.set(token, { rev, at: now, error: true });
+        return;
+      }
+      archivedState.set(token, { rev, at: now, error: false });
+      const prevKey = archivedMatchKeys.get(name);
+      if (page.items.length === 1) {
+        const hit = page.items[0];
+        if (prevKey && prevKey !== hit.session.key && !archivedState.has(prevKey)) archivedEntries.delete(prevKey);
+        archivedMatchKeys.set(name, hit.session.key);
+        archivedEntries.set(hit.session.key, { lane: hit.lane, session: hit.session });
+        host.archivedGen++;
+        notify();
+      } else {
+        archivedMatchKeys.delete(name);
+        if (prevKey && !archivedState.has(prevKey) && archivedEntries.delete(prevKey)) {
+          host.archivedGen++;
+          notify();
+        }
+      }
+    })
+    // Transient lookup errors leave links as their fallback text and retry after FAILED_MS or on archivedRev bump.
+    .catch(() => {
+      archivedInFlight.delete(token);
+      if (epoch !== archivedEpoch) return;
+      archivedState.set(token, { rev, at: performance.now(), error: true });
+    });
+}
+
+function scheduleArchivedFlush(): void {
+  if (archivedFlushQueued) return;
+  archivedFlushQueued = true;
+  queueMicrotask(() => {
+    archivedFlushQueued = false;
+    const epoch = archivedEpoch;
+    const rev = host.archivedRev;
+    if (pendingArchivedKeys.size > 0) {
+      const keys = [...pendingArchivedKeys];
+      pendingArchivedKeys.clear();
+      for (let i = 0; i < keys.length; i += ARCHIVED_KEY_BATCH) {
+        flushArchivedBatch(keys.slice(i, i + ARCHIVED_KEY_BATCH), epoch, rev);
+      }
+    }
+    if (pendingArchivedMatches.size > 0) {
+      const matches = [...pendingArchivedMatches];
+      pendingArchivedMatches.clear();
+      for (const name of matches) flushArchivedMatch(name, epoch, rev);
+    }
+  });
+}
+
+/** Queues an on-demand `archived_sessions` lookup for `name` (in `away` device scope if set) when
+ *  it isn't present in live lanes and hasn't been checked at the current `archivedRev`. */
+function needArchivedSession(name: string, away: string | null): void {
+  if (!host.hasBoard || !name) return;
+  if (sessionLookup(liveSessionsNow(), name, away) !== undefined) return;
+  const isRemote = !!away || name.startsWith('@');
+  if (!isRemote && !host.archivedHasLocal) return;
+  const fullKey = away && !name.startsWith('@') ? `@${away}:${name}` : name;
+  const rev = host.archivedRev;
+  if (isSessionKey(fullKey)) {
+    if (archivedInFlight.has(fullKey) || pendingArchivedKeys.has(fullKey)) return;
+    const prev = archivedState.get(fullKey);
+    if (prev && prev.rev === rev && (!prev.error || performance.now() - prev.at < FAILED_MS)) return;
+    pendingArchivedKeys.add(fullKey);
+    scheduleArchivedFlush();
+    return;
+  }
+  if (isRemote) return;
+  const token = `match:${name}`;
+  if (archivedInFlight.has(token) || pendingArchivedMatches.has(name)) return;
+  const prev = archivedState.get(token);
+  if (prev && prev.rev === rev && (!prev.error || performance.now() - prev.at < FAILED_MS)) return;
+  pendingArchivedMatches.add(name);
+  scheduleArchivedFlush();
+}
 
 /** Links hear about a new board and about answers from GitHub. */
 function subscribe(cb: () => void): () => void {
@@ -142,12 +314,18 @@ type NudgeSettings = Partial<Pick<Board, 'nudgeAbout' | 'prStopped' | 'repos' | 
  *  changed. The links to a session or a todo (SessionLink.tsx) read the same: the sessions the
  *  window lists, the board's own, those of your other devices where the window follows them
  *  (`there`, useDevices.ts) and the board's todos (`linkHost`). */
-export function usePrLinks(prs: readonly PrItem[] | undefined, lanes: readonly Lane[] | undefined, actions: PrLinkActions, board: (NudgeSettings & Partial<Pick<Board, 'lanes' | 'todos' | 'schedules' | 'bots'>>) | null | undefined, there: readonly Lane[] = NO_LANES) {
+export function usePrLinks(prs: readonly PrItem[] | undefined, lanes: readonly Lane[] | undefined, actions: PrLinkActions, board: (NudgeSettings & Partial<Pick<Board, 'lanes' | 'todos' | 'schedules' | 'bots' | 'archivedCounts' | 'archivedRev'>>) | null | undefined, there: readonly Lane[] = NO_LANES) {
   host.actions = actions;
   if (host.prs !== prs) {
     host.prs = prs;
     host.index = prIndex(prs ?? []);
   }
+  const nextHasBoard = !!board;
+  const nextRev = board?.archivedRev ?? 0;
+  if (!nextHasBoard || nextRev < host.archivedRev) resetArchivedLinkCache();
+  host.hasBoard = nextHasBoard;
+  host.archivedRev = nextRev;
+  host.archivedHasLocal = nextRev > 0 || hasAnyArchived(board?.archivedCounts);
   host.lanes = lanes ?? [];
   host.boardLanes = board?.lanes ?? NO_LANES;
   host.there = there;
@@ -155,16 +333,31 @@ export function usePrLinks(prs: readonly PrItem[] | undefined, lanes: readonly L
   host.schedules = board?.schedules ?? [];
   host.bots = board?.bots ?? [];
   host.nudges = { nudgeAbout: board?.nudgeAbout, prStopped: board?.prStopped, repos: board?.repos, teamFiles: board?.teamFiles, sessions: board?.sessions };
-  useLayoutEffect(notify, [prs, lanes, there, board?.lanes, board?.todos, board?.schedules, board?.bots, board?.nudgeAbout, board?.prStopped, board?.repos, board?.teamFiles, board?.sessions]);
+  useLayoutEffect(notify, [prs, lanes, there, nextHasBoard, nextRev, board?.archivedCounts, board?.lanes, board?.todos, board?.schedules, board?.bots, board?.nudgeAbout, board?.prStopped, board?.repos, board?.teamFiles, board?.sessions]);
 }
 
-/** The window's sessions by what a link may name one by: where it lists each, then the board's
- *  own and your other devices' for the ones it doesn't list. Made when a link first asks, once
- *  for the lanes it's from. */
-let named: { lanes: readonly Lane[]; boardLanes: readonly Lane[]; there: readonly Lane[]; names: SessionNames } | null = null;
+/** The window's live sessions by what a link may name one by: where it lists each, then the board's
+ *  own and your other devices' for the ones it doesn't list. */
+let liveNamed: { lanes: readonly Lane[]; boardLanes: readonly Lane[]; there: readonly Lane[]; names: SessionNames } | null = null;
+function liveSessionsNow(): SessionNames {
+  if (liveNamed?.lanes !== host.lanes || liveNamed.boardLanes !== host.boardLanes || liveNamed.there !== host.there) {
+    liveNamed = { lanes: host.lanes, boardLanes: host.boardLanes, there: host.there, names: sessionNames([...host.lanes, ...host.boardLanes, ...host.there]) };
+  }
+  return liveNamed.names;
+}
+
+/** Live sessions merged with any archived sessions resolved on demand for `SessionLink`. Live
+ *  sessions always take precedence over cached archived entries. */
+let named: { live: SessionNames; archivedGen: number; names: SessionNames } | null = null;
 function sessionsNow(): SessionNames {
-  if (named?.lanes !== host.lanes || named.boardLanes !== host.boardLanes || named.there !== host.there) {
-    named = { lanes: host.lanes, boardLanes: host.boardLanes, there: host.there, names: sessionNames([...host.lanes, ...host.boardLanes, ...host.there]) };
+  const live = liveSessionsNow();
+  if (archivedEntries.size === 0) return live;
+  if (named?.live !== live || named.archivedGen !== host.archivedGen) {
+    const merged = new Map(live);
+    for (const [key, placed] of archivedEntries) {
+      if (!merged.has(key)) merged.set(key, placed);
+    }
+    named = { live, archivedGen: host.archivedGen, names: merged };
   }
   return named.names;
 }
@@ -174,6 +367,11 @@ function sessionsNow(): SessionNames {
 export const linkHost = {
   subscribe,
   sessions: sessionsNow,
+  /** `-1` before the board loads, `-2` while local archive is empty at rev 0; otherwise the
+   *  board's `archivedRev`, so mounted links re-check once the board arrives and whenever the
+   *  archive changes. */
+  archivedSig: () => (!host.hasBoard ? -1 : host.archivedRev > 0 ? host.archivedRev : host.archivedHasLocal ? 0 : -2),
+  needArchived: needArchivedSession,
   todos: () => host.todos,
   schedules: () => host.schedules,
   bots: () => host.bots,
