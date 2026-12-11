@@ -5300,7 +5300,8 @@ never made. Should its tools then differ from what the session was told, the ses
 changed, and the next one gets the new list. The first session after Codealong moves to a new
 chrome-devtools-mcp, with other arguments, or after its config file changed, starts it at once, as
 every session used to, and so does every session where it's told to watch its config file
-(`-- --watchConfig`). Once started it runs until the session lets go of it. When it can't start (no
+(`-- --watchConfig`, or `"watchConfig": true` in the file). A config file edited after a session
+began is read again as its server starts, and what that server answers is kept for the edited one. Once started it runs until the session lets go of it. When it can't start (no
 Node.js), the call says why, and the next call tries again.
 
 ### Aside Browser

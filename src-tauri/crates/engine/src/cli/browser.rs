@@ -107,9 +107,10 @@ pub(super) fn browser_mcp(extra: &[String]) -> i32 {
     let args = extra.to_vec();
     let mut start = move || command(&args, &given, fallback_path);
     let at = standin::path();
-    let config = standin::config_file(extra, |k| std::env::var(k).ok(), &crate::util::home()).and_then(|f| std::fs::read(f).ok());
-    let standin = Standin::new(extra, config, store::read_or_default(&at));
-    let relay = Relay::new(standin, at, Arc::new(Mutex::new(std::io::stdout())), reporter(), Arc::new(|| std::process::exit(1)));
+    let args = extra.to_vec();
+    let config = move || standin::config_file(&args, |k| std::env::var(k).ok(), &crate::util::home()).and_then(|f| std::fs::read(f).ok());
+    let standin = Standin::new(extra, config(), store::read_or_default(&at));
+    let relay = Relay::new(standin, Box::new(config), at, Arc::new(Mutex::new(std::io::stdout())), reporter(), Arc::new(|| std::process::exit(1)));
     relay.run(std::io::BufReader::new(std::io::stdin()), &mut start)
 }
 
@@ -147,6 +148,8 @@ enum Event {
 /// chrome-devtools-mcp, and the one that reads it.
 struct Shared {
     standin: Mutex<Standin>,
+    /// chrome-devtools-mcp's config file's text as it is now, read again as a server starts.
+    config: Box<dyn Fn() -> Option<Vec<u8>> + Send + Sync>,
     out: Out,
     driven: Mutex<Driven>,
     report: Sender<Update>,
@@ -174,8 +177,8 @@ struct Relay {
 }
 
 impl Relay {
-    fn new(standin: Standin, known_at: PathBuf, out: Out, report: Sender<Update>, gone: Arc<dyn Fn() + Send + Sync>) -> Relay {
-        let shared = Shared { standin: Mutex::new(standin), out, driven: Mutex::default(), report, known_at, own: Mutex::default(), up: AtomicBool::default(), gone };
+    fn new(standin: Standin, config: Box<dyn Fn() -> Option<Vec<u8>> + Send + Sync>, known_at: PathBuf, out: Out, report: Sender<Update>, gone: Arc<dyn Fn() + Send + Sync>) -> Relay {
+        let shared = Shared { standin: Mutex::new(standin), config, out, driven: Mutex::default(), report, known_at, own: Mutex::default(), up: AtomicBool::default(), gone };
         Relay { shared: Arc::new(shared), client: None, starting: None, events: channel() }
     }
 
@@ -330,6 +333,8 @@ fn withdrawn(waiting: &mut Vec<Value>, v: &Value) -> bool {
 /// its tools: when they aren't what the harness was told, the harness is told they changed.
 fn hello_again(shared: &Shared, client: &Client) -> std::result::Result<(), String> {
     let hello = lock(&shared.standin).hello_again().ok_or("the harness said no initialize")?;
+    // As near as can be to what the server reads as it starts.
+    let config = (shared.config)();
     let (tx, rx) = channel();
     *lock(&shared.own) = Some(tx);
     let told = (|| {
@@ -340,7 +345,7 @@ fn hello_again(shared: &Shared, client: &Client) -> std::result::Result<(), Stri
     })();
     *lock(&shared.own) = None;
     let (initialize, tools) = told?;
-    let (changed, keep) = lock(&shared.standin).check(initialize, tools, now_ms());
+    let (changed, keep) = lock(&shared.standin).check(initialize, tools, config, now_ms());
     if let Some((key, answers)) = keep {
         save_known(&shared.known_at, &key, answers);
     }
@@ -668,13 +673,16 @@ done"#;
             let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let at = dir.join("browser-mcp.json");
             let (known, folder, counted) = (store::read_or_default(&at), dir.to_path_buf(), starts.clone());
+            // chrome-devtools-mcp's config file is `config.json` here.
+            let file = folder.join("config.json");
             let done = std::thread::spawn(move || {
                 let mut start = move || {
                     counted.fetch_add(1, Ordering::SeqCst);
                     if broken { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) } else { Ok(fake(&folder, tools)) }
                 };
                 let (report, _pages) = channel();
-                let relay = Relay::new(Standin::new(&[], None, known), at, Arc::new(Mutex::new(Said(said, Vec::new()))), report, Arc::new(|| {}));
+                let config = move || std::fs::read(&file).ok();
+                let relay = Relay::new(Standin::new(&[], config(), known), Box::new(config), at, Arc::new(Mutex::new(Said(said, Vec::new()))), report, Arc::new(|| {}));
                 relay.run(std::io::BufReader::new(Lines { rx, line: Vec::new(), at: 0 }), &mut start)
             });
             Talk { dir, to: Some(to), from, starts, done: Some(done) }
@@ -753,9 +761,17 @@ done"#;
 
     /// browser-mcp.json as chrome-devtools-mcp answered a harness before, in a new scratch folder.
     fn knowing(tag: &str, tools: &str) -> crate::fixtures::Scratch {
+        knowing_with(tag, tools, None)
+    }
+
+    /// `knowing`, with chrome-devtools-mcp's config file `config`.
+    fn knowing_with(tag: &str, tools: &str, config: Option<&[u8]>) -> crate::fixtures::Scratch {
         let dir = crate::fixtures::scratch(tag);
+        if let Some(config) = config {
+            std::fs::write(dir.join("config.json"), config).unwrap();
+        }
         let answers = standin::Answers { initialize: serde_json::from_str(SERVED).unwrap(), tools: serde_json::from_str(tools).unwrap(), at: now_ms() };
-        save_known(&dir.join("browser-mcp.json"), &standin::key(&[], None, "2025-06-18"), answers);
+        save_known(&dir.join("browser-mcp.json"), &standin::key(&[], config, "2025-06-18"), answers);
         dir
     }
 
@@ -873,6 +889,24 @@ done"#;
         assert_eq!(s.call("codealong:1").0["result"]["content"][0]["text"], "called");
         assert_eq!(s.ask("codealong:tools", "tools/list", json!({})).0["result"], serde_json::from_str::<Value>(TOOLS).unwrap());
         assert_eq!(s.end().0, 0);
+    }
+
+    /// A config file edited after a session began is what its server reads: what it answers is
+    /// kept for the edited one, and the config the session began with keeps its own.
+    #[test]
+    fn a_config_edited_before_the_first_call_keeps_its_answers_apart() {
+        const FEWER: &str = r#"{"tools":[{"name":"take_snapshot"}]}"#;
+        let (before, after) = (br#"{"categoryNetwork":true}"#, br#"{"categoryNetwork":false}"#);
+        let s = Talk::new(knowing_with("browser-lazy-edited", TOOLS, Some(before)), FEWER, false);
+        s.hello();
+        std::fs::write(s.dir.join("config.json"), after).unwrap();
+        let (_, told) = s.call(1);
+        assert_eq!(told, [json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" })]);
+        let (_, dir) = s.end();
+        let known: standin::Known = store::read_or_default(&dir.join("browser-mcp.json"));
+        let tools = |config: &[u8]| known.get(&standin::key(&[], Some(config), "2025-06-18")).map(|a| a.tools.clone());
+        assert_eq!(tools(before), Some(serde_json::from_str(TOOLS).unwrap()));
+        assert_eq!(tools(after), Some(serde_json::from_str(FEWER).unwrap()));
     }
 
     /// A server that won't start (no Node.js) says why to the call, and the next call tries again.
