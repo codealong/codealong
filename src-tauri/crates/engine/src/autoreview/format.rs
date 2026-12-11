@@ -82,11 +82,18 @@ pub(super) const NUMBERED: &str = "Each line of a diff has its number in the fil
 pub(super) fn since_done(t: Option<&Tracked>, head: &str, reply: Option<i64>, key: &str, machines: &Machines) -> Option<String> {
     use codealong_peer::pr::ReviewStage as S;
     // A coordination claim also calls a skipped round Done; only a written review supplies context.
+    // Newer peers carry `written` on the claim so the context survives handoff when `peerfeed`
+    // omits their `auto_review` card; older peers fall back to `auto_review`.
     let covered = machines.others.iter().filter_map(|m| {
         let pr = m.pr(key)?;
-        let r = pr.auto_review.as_ref()?;
         let claim = pr.shared_review.as_ref()?.round.as_ref()?;
-        (r.head == head && claim.head == head && claim.state == ClaimState::Done && matches!(r.stage, S::Posted | S::Drafted | S::Kept)).then_some(claim.reply_at.unwrap_or(claim.at))
+        if claim.head != head || claim.state != ClaimState::Done {
+            return None;
+        }
+        let written = claim.written.unwrap_or_else(|| {
+            pr.auto_review.as_ref().is_some_and(|r| r.head == head && matches!(r.stage, S::Posted | S::Drafted | S::Kept))
+        });
+        written.then_some(claim.reply_at.unwrap_or(claim.at))
     }).max();
     // Drafts can leave Author replied showing after the answer was reviewed. A second opinion
     // then gets the full prompt, even if another peer or this Mac still has an older review.

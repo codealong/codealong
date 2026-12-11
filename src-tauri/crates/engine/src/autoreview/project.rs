@@ -206,8 +206,9 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
         let cfg = cfg.as_ref();
         let t = store.prs.get(&pr_key(&pr.key));
         let blocked = review_blocked(lanes, sessions, pr, &seat_for(cfg, t, lanes, pr));
+        let stopped = blocked || own::capped(pr, t, cfg.own.max_rounds);
         let wants_review = wanted(cfg, lanes, pr);
-        let wanted = wants_review && !blocked;
+        let wanted = wants_review && !stopped;
         let head = pr.head_oid.clone().unwrap_or_default();
         let since = pr.requested_at.unwrap_or(0).max(pr.updated_at);
         let own = pr.mine;
@@ -216,8 +217,8 @@ pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &
         // merge so another machine's finished review still hands back (`keeps_owner`).
         let runs_here = machines.runs_locally();
         let owned = own && wanted;
-        let keeps_owner = own::keeps_owner(owned, cfg, blocked, lanes, pr);
-        let would = runs_here && if own { (owned && has_checkout(lanes, pr)) || (!blocked && own::would_for(cfg, lanes, pr)) } else { wanted && has_checkout(lanes, pr) };
+        let keeps_owner = own::keeps_owner(owned, cfg, stopped, lanes, pr);
+        let would = runs_here && if own { (owned && has_checkout(lanes, pr)) || (!stopped && own::would_for(cfg, lanes, pr)) } else { wanted && has_checkout(lanes, pr) };
         // A review written here goes on the card only for a machine that owns the PR.
         let handed = (own && !keeps_owner && own::owner(pr, machines).is_some()).then(|| own::handed(t)).flatten();
         pr.shared_review = SharedReview { owner: keeps_owner, handed, ..shared_review(t, &head, would) };

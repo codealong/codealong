@@ -304,7 +304,7 @@ impl Reviewer {
             if t.is_some_and(|t| t.had_round_of(&head) && !t.retries(&head, board.github_at)) && reply.is_none() {
                 continue;
             }
-            if pr.mine && own::round_capped(t, cfg.own.max_rounds) {
+            if own::capped(pr, t, cfg.own.max_rounds) {
                 continue;
             }
             // A first local attempt also lets a reply picked up from another Mac settle.
