@@ -401,4 +401,129 @@ describe('SessionLink archived hydration', () => {
     expect(engine.sent('archived_sessions').length).toBe(callsBeforeRevisit + 1);
     expect(el.querySelector('a.ca-sesslink')?.textContent).toBe(`Title ${firstKey}`);
   });
+
+  it('pins mounted archived links above MAX_ARCHIVED_LINKS without evicting or refetch-looping', async () => {
+    const lane = archLane();
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }): ArchivedPage => {
+      const items = (args.query?.keys ?? []).map((k) => ({ lane, session: fx.session({ key: k, title: `Pinned ${k}`, archived: true }) }));
+      return { items, total: items.length };
+    });
+
+    const board = fx.board({ lanes: [], archivedCounts: { Northwind: MAX_ARCHIVED_LINKS + 1 }, archivedRev: 1 });
+    function Host({ keys }: { keys: string[] }) {
+      usePrLinks([], [], { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, board);
+      return <Markdown text={keys.map((k) => `codealong://session/${k}`).join(' ')} />;
+    }
+
+    const base = Array.from({ length: MAX_ARCHIVED_LINKS }, (_, i) => `claude:claude:pin-${i}`);
+    const el = mount(<Host keys={base} />);
+    await settle();
+    expect(el.querySelectorAll('a.ca-sesslink')).toHaveLength(MAX_ARCHIVED_LINKS);
+    const callsAtCap = engine.sent('archived_sessions').length;
+
+    // Appending a 257th mounted link fetches only that new key, keeps all 257 resolved, and stops.
+    const extra = `claude:claude:pin-${MAX_ARCHIVED_LINKS}`;
+    act(() => root!.render(<Host keys={[...base, extra]} />));
+    await settle();
+    await settle();
+    expect(el.querySelectorAll('a.ca-sesslink')).toHaveLength(MAX_ARCHIVED_LINKS + 1);
+    expect(engine.sent('archived_sessions')).toHaveLength(callsAtCap + 1);
+    expect((engine.sent('archived_sessions')[callsAtCap] as { query?: ArchivedQuery }).query?.keys).toEqual([extra]);
+  });
+
+  it('keeps local prefix links as fallback while archive lookup is pending or fails, resolving only once confirmed unique', async () => {
+    const liveAmbig = fx.session({ key: 'claude:work:abc111', id: 'abc111', title: 'Live ABC' });
+    const liveUniq = fx.session({ key: 'claude:work:uniq111', id: 'uniq111', title: 'Live Uniq' });
+    const archAmbig = fx.session({ key: 'claude:work:abc222', id: 'abc222', title: 'Archived ABC', archived: true });
+    const liveLane = fx.lane({ id: '/r/app', sessions: [liveAmbig, liveUniq] });
+    const lane = archLane();
+
+    const resolvers = new Map<string, (page: ArchivedPage) => void>();
+    const rejectors = new Map<string, (err: Error) => void>();
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }) => {
+      const m = args.query?.matchKey ?? '';
+      return new Promise<ArchivedPage>((resolve, reject) => {
+        resolvers.set(m, resolve);
+        rejectors.set(m, reject);
+      });
+    });
+
+    const board = fx.board({ lanes: [liveLane], archivedCounts: { Northwind: 1 }, archivedRev: 1 });
+    function Host({ text }: { text: string }) {
+      usePrLinks([], board.lanes, { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, board);
+      return <Markdown text={text} />;
+    }
+
+    // 1. While matchKey is pending: neither prefix link is prematurely clickable.
+    const el = mount(<Host text="codealong://session/abc · codealong://session/uniq" />);
+    await settle();
+    expect(el.querySelectorAll('a.ca-sesslink')).toHaveLength(0);
+
+    // 2. When `/abc` rejects, it stays fallback text rather than falling through to live `abc111`.
+    rejectors.get('abc')?.(new Error('timeout'));
+    // When `/uniq` confirms no archived conflict, it resolves to `Live Uniq`.
+    resolvers.get('uniq')?.({ items: [], total: 0 });
+    await settle();
+    expect([...el.querySelectorAll('a.ca-sesslink')].map((a) => a.textContent)).toEqual(['Live Uniq']);
+    expect(el.textContent).toContain('codealong://session/abc');
+
+    // 3. Even if `/abc` later retries on rev bump and resolves `[abc222]`, it stays fallback.
+    act(() => {
+      const b2 = fx.board({ lanes: [liveLane], archivedCounts: { Northwind: 1 }, archivedRev: 2 });
+      root!.render(
+        (() => {
+          function Host2() {
+            usePrLinks([], b2.lanes, { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, b2);
+            return <Markdown text="codealong://session/abc" />;
+          }
+          return <Host2 />;
+        })(),
+      );
+    });
+    await settle();
+    resolvers.get('abc')?.({ items: [{ lane, session: archAmbig }], total: 1 });
+    await settle();
+    expect(el.querySelectorAll('a.ca-sesslink')).toHaveLength(0);
+  });
+
+  it('prefers a local archived session over a live peer session with the same unqualified id', async () => {
+    const localArch = fx.session({ key: 'claude:claude:same111', id: 'same111', title: 'Local Archived Same', archived: true });
+    const peerLive = fx.session({ key: '@mini:claude:claude:same111', id: 'same111', title: 'Mini Live Same' });
+    const peerOnly = fx.session({ key: '@mini:claude:claude:onlypeer', id: 'onlypeer', title: 'Mini Only Peer' });
+    const peerLane = fx.lane({ id: '@mini:/r/app', sessions: [peerLive, peerOnly] });
+    const lane = archLane();
+
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }): ArchivedPage => {
+      if (args.query?.keys) {
+        const items = args.query.keys.includes(localArch.key) ? [{ lane, session: localArch }] : [];
+        return { items, total: items.length };
+      }
+      if (args.query?.matchKey === 'same111') return { items: [{ lane, session: localArch }], total: 1 };
+      return { items: [], total: 0 };
+    });
+
+    const board = fx.board({ lanes: [], archivedCounts: { Northwind: 1 }, archivedRev: 1 });
+    function Host({ text }: { text: string }) {
+      usePrLinks([], [], { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, board, [peerLane]);
+      return <Markdown text={text} />;
+    }
+
+    // 1. Unqualified `same111` queries local archive and resolves local archived (not Mini),
+    //    while `onlypeer` falls back to Mini after local archive confirms a miss.
+    const el = mount(<Host text="same: codealong://session/same111 · peer: codealong://session/onlypeer" />);
+    await settle();
+    expect([...el.querySelectorAll<HTMLAnchorElement>('a.ca-sesslink')].map((a) => [a.getAttribute('href'), a.textContent])).toEqual([
+      [`codealong://session/${localArch.key}`, 'Local Archived Same'],
+      [`codealong://session/${peerOnly.key}`, 'Mini Only Peer'],
+    ]);
+
+    // 2. Even if a neighboring full-key link hydrates local `same111` first, unqualified `same111` still picks local.
+    resetArchivedLinkCache();
+    act(() => root!.render(<Host text={`full: codealong://session/${localArch.key} · short: codealong://session/same111`} />));
+    await settle();
+    expect([...el.querySelectorAll<HTMLAnchorElement>('a.ca-sesslink')].map((a) => [a.getAttribute('href'), a.textContent])).toEqual([
+      [`codealong://session/${localArch.key}`, 'Local Archived Same'],
+      [`codealong://session/${localArch.key}`, 'Local Archived Same'],
+    ]);
+  });
 });

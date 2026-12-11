@@ -117,12 +117,14 @@ function exactOn(names: SessionNames, name: string, device: string): Placed | un
   return undefined;
 }
 
-/** Like `sessionNamed`, matching only an exact key or id (never a prefix or short id). */
+/** Like `sessionNamed`, matching only an exact key or id within the primary device scope (`@` or
+ *  `@${away}:` for remote links, and local-only `''` for unqualified links so a peer's exact match
+ *  cannot shadow a local archived session). */
 export function exactSession(names: SessionNames, name: string, away: string | null = null): Placed | null {
   if (!name) return null;
   if (name.startsWith('@')) return exactOn(names, name, '@') ?? null;
   if (away) return exactOn(names, name, `@${away}:`) ?? null;
-  return exactOn(names, name, '') ?? exactOn(names, name, '@') ?? null;
+  return exactOn(names, name, '') ?? null;
 }
 
 /** All session keys in `names` within `device` scope that match `name` by exact key/id, or else
