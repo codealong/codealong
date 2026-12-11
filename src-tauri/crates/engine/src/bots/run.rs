@@ -123,9 +123,10 @@ pub(crate) fn waits_for_a_move(board: &Board, s: &Schedule, track: &Track, asked
     runner::target(board, s, Some(track)).is_some_and(|key| asked(&key))
 }
 
-/// Whether a move waits on you for session `key` (agentmove.rs).
+/// Whether a move waits on you for session `key`, or its bot is making it as nobody answered
+/// (agentmove.rs `holds`).
 pub(crate) fn asked_to_move(key: &str) -> bool {
-    crate::agentmove::pending_for(key).is_some()
+    crate::agentmove::holds(key)
 }
 
 /// Quietly attached session notices carried into a bot's next wake (`Track::next_wake`).

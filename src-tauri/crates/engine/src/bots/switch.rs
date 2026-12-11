@@ -7,6 +7,12 @@
 //! you answer, its session waits on you, so what's sent to it waits, as it does while its account
 //! is out. The board's own suggestion for a session a limit stopped (start.rs `limit_moves`) keeps
 //! to the group too (`in_group`).
+//!
+//! Nobody answers at night, and a bot's alerts waited hours behind the question, so one left
+//! unanswered for half an hour while this machine is locked is the bot's to make (asked
+//! 2026-12-11: "within its own account group"): it moves itself to an account of its group with
+//! room, of its own harness and on its own side of any boundary group (`moves_itself`), and its
+//! conversation says so (`moved_itself_note`). With nowhere like that to go it's still asked.
 
 use std::path::Path;
 
@@ -57,57 +63,114 @@ pub fn proposals(board: &Board, cfg: &Config, now: i64, asked: impl Fn(&str) -> 
     board
         .bots
         .iter()
-        .filter_map(|item| {
-            let key = item.session.as_deref()?;
-            let (_, s) = board.session(key)?;
-            let limit = s.limit.as_ref()?;
-            if limit.resets_at.is_some_and(|at| at <= now) || asked(key) || declined(key).is_some_and(|at| at >= limit.at) || s.archived || s.status == Status::Working {
-                return None;
-            }
-            let bot = &item.bot;
-            let source = cfg.accounts.iter().find(|a| a.name == s.account)?;
-            let project = item.project.as_deref();
-            let group = if bot.account.trim().is_empty() { "auto" } else { bot.account.trim() };
-            // Only to one with room for what it would run, never to one out too: a group with none
-            // to spare picks one anyway, for a start that waits.
-            let roomy = |a: &AccountCfg, model: Option<&str>| {
-                crate::exhausted::check(board, cfg, &a.name, model, now).is_none() && !board.usage.iter().any(|u| u.account == a.name && (u.needs_sign_in || crate::start::near_limit(u, model, a.usage_cap)))
-            };
-            let fits = |a: &AccountCfg, same: bool| a.name != source.name && (!same || a.harness == source.harness) && roomy(a, bot.model.as_deref()) && in_group(cfg, bot, project, &a.name) && crate::boundary::may_send(cfg, &source.name, &a.name, qualifies(a));
-            let pick = |same: bool| {
-                let p = crate::start::resolve_group(cfg, Some(board), group, project, &[], bot.model.as_deref(), None, false, now, |a| fits(a, same))?.ok()?;
-                let a = cfg.accounts.iter().find(|a| a.name == p.account)?;
-                roomy(a, p.model.as_deref().or(bot.model.as_deref())).then_some((p, a))
-            };
-            let (picked, target) = pick(true).or_else(|| pick(false))?;
-            let target_harness = crate::harness::of(target).map(|a| a.harness().word()).unwrap_or(target.harness.as_str()).to_string();
-            let ask = crate::handoff::Ask { account: target.name.clone(), model: picked.model.clone(), effort: picked.effort.clone(), place: bot.place, ..Default::default() };
-            let native = crate::handoff::uses_native_move(s, target, &ask);
-            let (id, _) = agentmove::new_id();
-            let mut req = MoveRequest {
-                id,
-                session: key.to_string(),
-                source_account: source.name.clone(),
-                target_account: target.name.clone(),
-                target_harness,
-                model: picked.model,
-                effort: picked.effort,
-                place: bot.place,
-                native,
-                needs_confirm: true,
-                at: now,
-                until: limit.resets_at,
-                ..MoveRequest::default()
-            };
-            let place = agentmove::resolved_place(s, target, &req, native);
-            req.escalates = agentmove::escalates_to(s, source, target, Path::new(&s.cwd), place);
-            let among = if group == "auto" { "Auto".to_string() } else { format!("the group {group}") };
-            let noun = crate::exhausted::limit_noun(limit.meter.as_deref());
-            let lifts = limit.resets_at.map(|at| format!(", which lifts in {}", crate::exhausted::in_words(at - now))).unwrap_or_default();
-            req.why = Some(format!("{} is at its {noun}{lifts}, and {} has room, in {among}", source.name, target.name));
-            Some(req)
+        .filter(|item| {
+            let Some(key) = item.session.as_deref() else { return false };
+            let limited_at = board.session(key).and_then(|(_, s)| s.limit.as_ref()).map(|l| l.at);
+            !asked(key) && !limited_at.is_some_and(|at| declined(key).is_some_and(|d| d >= at))
+        })
+        .filter_map(|item| propose(board, cfg, item, now, false, &qualifies))
+        .collect()
+}
+
+/// How long a move put to you for a bot's session at a usage limit waits for your answer, while
+/// nobody's at this machine, before the bot makes it by itself (`moves_itself`).
+pub const UNANSWERED_MS: i64 = 30 * 60_000;
+
+/// The moves bots make by themselves now, as you said they should at night (asked 2026-12-11:
+/// "within its own account group"): each put to you (`asked`, with when it was), unanswered for
+/// `UNANSWERED_MS` while nobody's at this machine (`away`: its screen is locked), goes to the
+/// account its group would start on now, as `proposals` picks one, with the id of the move you
+/// were asked. Only to one with room of its own harness and on its own side of any boundary group,
+/// so the conversation goes on whole and what it says is kept where it was, and never one that
+/// would skip permission prompts its session doesn't. None for a session kept out of automatic
+/// moves (`[sessions] block_flagged_sessions`), or with nowhere in its group to go: it's still put
+/// to you.
+pub fn moves_itself(board: &Board, cfg: &Config, now: i64, away: bool, asked: &[(MoveRequest, i64)], qualifies: impl Fn(&AccountCfg) -> bool) -> Vec<(String, MoveRequest)> {
+    if !away {
+        return Vec::new();
+    }
+    asked
+        .iter()
+        .filter(|(req, ready_at)| req.why.is_some() && now - ready_at >= UNANSWERED_MS && !board.automation_blocked(&req.session))
+        .filter_map(|(req, _)| {
+            let item = board.bots.iter().find(|i| i.session.as_deref() == Some(req.session.as_str()))?;
+            let fresh = propose(board, cfg, item, now, true, &qualifies)?;
+            (!fresh.escalates).then(|| (req.id.clone(), fresh))
         })
         .collect()
+}
+
+/// What the bot's conversation says once it has moved itself (`moves_itself`), `req` being the
+/// move it made: from which account to which, and why, for you to read when you're back.
+pub fn moved_itself_note(req: &MoveRequest) -> String {
+    let minutes = UNANSWERED_MS / 60_000;
+    let why = req.why.as_deref().map(|w| format!(": {w}")).unwrap_or_default();
+    format!(
+        "Moved itself from {} to {}, as nobody answered for {minutes} minutes while this machine was locked{why}. What was sent to it while it waited goes to it there.",
+        req.source_account, req.target_account
+    )
+}
+
+/// The move for `item`'s session, if a usage limit stopped it and its group has an account with
+/// room. `alone` is for a move nobody confirms (`moves_itself`): only to its own harness, and only
+/// on its own side of any boundary group.
+fn propose(board: &Board, cfg: &Config, item: &super::Item, now: i64, alone: bool, qualifies: &impl Fn(&AccountCfg) -> bool) -> Option<MoveRequest> {
+    let key = item.session.as_deref()?;
+    let (_, s) = board.session(key)?;
+    let limit = s.limit.as_ref()?;
+    if limit.resets_at.is_some_and(|at| at <= now) || s.archived || s.status == Status::Working {
+        return None;
+    }
+    let bot = &item.bot;
+    let source = cfg.accounts.iter().find(|a| a.name == s.account)?;
+    let project = item.project.as_deref();
+    let group = if bot.account.trim().is_empty() { "auto" } else { bot.account.trim() };
+    // Only to one with room for what it would run, never to one out too: a group with none
+    // to spare picks one anyway, for a start that waits.
+    let roomy = |a: &AccountCfg, model: Option<&str>| {
+        crate::exhausted::check(board, cfg, &a.name, model, now).is_none() && !board.usage.iter().any(|u| u.account == a.name && (u.needs_sign_in || crate::start::near_limit(u, model, a.usage_cap)))
+    };
+    let fits = |a: &AccountCfg, same: bool| {
+        a.name != source.name
+            && (!same || a.harness == source.harness)
+            && roomy(a, bot.model.as_deref())
+            && in_group(cfg, bot, project, &a.name)
+            && crate::boundary::may_send(cfg, &source.name, &a.name, qualifies(a))
+            // Nobody confirming it, never into a boundary group nor out of one.
+            && (!alone || crate::boundary::same_side(cfg, &source.name, &a.name, qualifies(a)))
+    };
+    let pick = |same: bool| {
+        let p = crate::start::resolve_group(cfg, Some(board), group, project, &[], bot.model.as_deref(), None, false, now, |a| fits(a, same))?.ok()?;
+        let a = cfg.accounts.iter().find(|a| a.name == p.account)?;
+        roomy(a, p.model.as_deref().or(bot.model.as_deref())).then_some((p, a))
+    };
+    let (picked, target) = pick(true).or_else(|| if alone { None } else { pick(false) })?;
+    let target_harness = crate::harness::of(target).map(|a| a.harness().word()).unwrap_or(target.harness.as_str()).to_string();
+    let ask = crate::handoff::Ask { account: target.name.clone(), model: picked.model.clone(), effort: picked.effort.clone(), place: bot.place, ..Default::default() };
+    let native = crate::handoff::uses_native_move(s, target, &ask);
+    let (id, _) = agentmove::new_id();
+    let mut req = MoveRequest {
+        id,
+        session: key.to_string(),
+        source_account: source.name.clone(),
+        target_account: target.name.clone(),
+        target_harness,
+        model: picked.model,
+        effort: picked.effort,
+        place: bot.place,
+        native,
+        needs_confirm: true,
+        at: now,
+        until: limit.resets_at,
+        ..MoveRequest::default()
+    };
+    let place = agentmove::resolved_place(s, target, &req, native);
+    req.escalates = agentmove::escalates_to(s, source, target, Path::new(&s.cwd), place);
+    let among = if group == "auto" { "Auto".to_string() } else { format!("the group {group}") };
+    let noun = crate::exhausted::limit_noun(limit.meter.as_deref());
+    let lifts = limit.resets_at.map(|at| format!(", which lifts in {}", crate::exhausted::in_words(at - now))).unwrap_or_default();
+    req.why = Some(format!("{} is at its {noun}{lifts}, and {} has room, in {among}", source.name, target.name));
+    Some(req)
 }
 
 #[cfg(test)]
@@ -232,6 +295,87 @@ mod tests {
         assert!(!keeps_to_group(&cfg, &bots, in_northwind, of("b-auto").as_ref(), "claude3"), "Auto's group for its project");
         assert!(keeps_to_group(&cfg, &bots, |_| None, of("b-auto").as_ref(), "claude3"), "no Auto group of its own: every account");
         assert!(keeps_to_group(&cfg, &bots, in_northwind, None, "claude3"), "not a bot's");
+    }
+
+    /// The moves put to you for `board`'s bot, as if put at `NOW`.
+    fn asked(cfg: &Config, board: &Board) -> Vec<(MoveRequest, i64)> {
+        proposed(cfg, board, false, None).into_iter().map(|r| (r, NOW)).collect()
+    }
+
+    /// The accounts bots move themselves to at `now`, nobody being here (`away`).
+    fn made(cfg: &Config, board: &Board, asked: &[(MoveRequest, i64)], now: i64, away: bool) -> Vec<String> {
+        moves_itself(board, cfg, now, away, asked, |_| true).into_iter().map(|(_, r)| r.target_account).collect()
+    }
+
+    /// Left unanswered half an hour while nobody's here, the move is the bot's to make: to the
+    /// account of its group with room, the one it was asked about, saying why. Not sooner, not
+    /// while you're here, and not for a session kept out of automatic moves.
+    #[test]
+    fn a_bot_left_unanswered_while_nobody_is_here_moves_itself_within_its_group() {
+        let (cfg, board) = (cfg(), board("schedules", NOW - 60_000));
+        let asked = asked(&cfg, &board);
+        let later = NOW + UNANSWERED_MS;
+        let moves = moves_itself(&board, &cfg, later, true, &asked, |_| true);
+        assert_eq!(moves.len(), 1);
+        let (id, r) = &moves[0];
+        assert_eq!((id.as_str(), r.session.as_str(), r.source_account.as_str(), r.target_account.as_str()), (asked[0].0.id.as_str(), "claude:claude2:s", "claude2", "claude3"));
+        let why = r.why.as_deref().unwrap_or_default();
+        assert!(why.starts_with("claude2 is at its ") && why.contains("claude3 has room, in the group schedules"), "{why}");
+        let note = moved_itself_note(r);
+        assert!(note.starts_with("Moved itself from claude2 to claude3, as nobody answered for 30 minutes while this machine was locked: claude2 is at its "), "{note}");
+        assert!(note.ends_with("What was sent to it while it waited goes to it there."), "{note}");
+        assert!(made(&cfg, &board, &asked, later - 1, true).is_empty(), "not sooner");
+        assert!(made(&cfg, &board, &asked, later, false).is_empty(), "not while you're here");
+        let mut flagged = board.clone();
+        flagged.lanes[0].sessions[0].flagged = true;
+        assert!(made(&cfg, &flagged, &asked, later, true).is_empty(), "kept out of automatic moves");
+    }
+
+    /// By itself it goes only to an account of its group, of its own harness: with the group's
+    /// other Claude account out too, you're still asked about its Codex account, and the account
+    /// outside its group with room is never one it goes to. Nor with no room anywhere.
+    #[test]
+    fn a_bot_never_moves_itself_outside_its_group_or_where_there_is_no_room() {
+        let cfg = cfg();
+        let mut out = board("schedules", NOW - 60_000);
+        let limit = SessionLimit { meter: Some("session".into()), resets_at: Some(NOW + HOUR), at: NOW - 10_000, ..Default::default() };
+        out.lanes[0].sessions.push(Session { status: Status::Error, last_activity: NOW - 10_000, limit: Some(limit), ..Session::new(Harness::Claude, "claude3", "t") });
+        let asked = asked(&cfg, &out);
+        assert_eq!(asked.iter().map(|(r, _)| r.target_account.as_str()).collect::<Vec<_>>(), vec!["codex"], "you're asked about its other harness");
+        assert!(made(&cfg, &out, &asked, NOW + UNANSWERED_MS, true).is_empty(), "claude has room, but isn't in its group");
+        // A bot on one account, or a group of its account alone, has nowhere to go.
+        let lone = board("lone", NOW - 60_000);
+        let ask = MoveRequest { why: Some("claude2 is out".into()), session: "claude:claude2:s".into(), ..MoveRequest::default() };
+        assert!(made(&cfg, &lone, &[(ask.clone(), NOW)], NOW + UNANSWERED_MS, true).is_empty());
+        assert!(made(&cfg, &board("claude2", NOW - 60_000), &[(ask, NOW)], NOW + UNANSWERED_MS, true).is_empty());
+    }
+
+    /// Never by itself into a boundary group or out of one: a move from outside into one is put to
+    /// you, and made by the bot only between members of the same one whose sign-ins qualify.
+    #[test]
+    fn a_bot_never_moves_itself_across_a_boundary() {
+        let member = |a: &str| GroupMemberCfg { account: a.into(), model: String::new(), effort: String::new() };
+        let mut cfg = cfg();
+        cfg.routing.groups.push(RoutingGroupCfg { name: "vault".into(), members: vec![member("claude3")], boundary: true, ..RoutingGroupCfg::default() });
+        let board = board("schedules", NOW - 60_000);
+        let asked = asked(&cfg, &board);
+        assert_eq!(asked.iter().map(|(r, _)| r.target_account.as_str()).collect::<Vec<_>>(), vec!["claude3"], "you may take it in");
+        assert!(made(&cfg, &board, &asked, NOW + UNANSWERED_MS, true).is_empty(), "it doesn't take itself in");
+        // Both in it, it moves, while the one it goes to qualifies.
+        cfg.routing.groups.last_mut().unwrap().members.push(member("claude2"));
+        assert_eq!(made(&cfg, &board, &asked, NOW + UNANSWERED_MS, true), vec!["claude3"]);
+        assert!(moves_itself(&board, &cfg, NOW + UNANSWERED_MS, true, &asked, |a| a.name != "claude3").is_empty(), "claude3's sign-in doesn't qualify");
+    }
+
+    /// With no account of its group and harness to spare, it's still put to you.
+    #[test]
+    fn a_bot_with_no_room_in_its_group_keeps_asking() {
+        let cfg = cfg();
+        let mut capped = board("schedules", NOW - 60_000);
+        let asked = asked(&cfg, &capped);
+        let meter = crate::model::Meter { key: "session".into(), label: "session".into(), window: "session".into(), percent: 99.0, resets_at: None, severity: crate::model::Severity::Normal, model: None };
+        capped.usage = vec![crate::model::Usage { account: "claude3".into(), harness: Harness::Claude, plan: None, meters: vec![meter], as_of: Some(NOW), error: None, needs_sign_in: false, loading: false, no_limits: false, preferred: false, rate_limited: false, extra_usable: None, signed_in_as: None }];
+        assert!(made(&cfg, &capped, &asked, NOW + UNANSWERED_MS, true).is_empty());
     }
 
     /// A bot's group: its routing group's members, every account where it names none; Auto's for a
