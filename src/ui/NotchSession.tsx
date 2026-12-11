@@ -442,7 +442,9 @@ export function NotchSession({ sessionKey, rename, now, queue, notice, onBack, k
 
   const live = useLiveSession(told, true);
   // Keep the notch open on a moved session and switch to its copy once the board lists it.
-  const moveFollow = useMoveFollow(live.session?.key ?? null, live.board?.lanes, (copy) => onShow(copy.session.key));
+  // Use `sessionKey` rather than `live.session?.key` so a single board update that archives the
+  // source and adds its copy doesn't cancel the follow before matching the copy.
+  const moveFollow = useMoveFollow(sessionKey, live.board?.lanes, (copy) => onShow(copy.session.key));
   // A click on a PR's chip, or on a link to it in the conversation: the PR in the session's
   // place, on the tab the link goes to.
   const followPr = (pr: PrItem, tab: PrTab | null = null) => {

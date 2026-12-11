@@ -756,12 +756,20 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
     serde_json::to_value(started).map_err(|e| format!("{e:#}"))
 }
 
+/// Result of settling a deferred self-move (`run_deferred_move`): the started target plus whether
+/// the move replaced the source session (`moved: true`) or left it open (`moved: false`).
+#[derive(Debug, Clone)]
+pub(crate) struct DeferredMove {
+    pub started: Started,
+    pub moved: bool,
+}
+
 /// Executes a previously queued self-move (`agentmove.rs`), either automatically once the turn
 /// ended or after the user confirmed it in Codealong. Unlike interactive moves, this never calls
 /// `stop_to_move`: it checks staleness before launching, launches without closing the source first
 /// (`keep: true`), then rechecks staleness against the fresh board before closing/archiving the
 /// source so a prompt arriving during target startup never loses its live terminal or turn.
-pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, req: &crate::agentmove::MoveRequest) -> std::result::Result<Started, String> {
+pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, req: &crate::agentmove::MoveRequest) -> std::result::Result<DeferredMove, String> {
     let words = |e: anyhow::Error| format!("{e:#}");
     let board = engine.board();
     let Some((_, s)) = board.session(&req.session) else {
@@ -784,7 +792,7 @@ pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, re
     let seen_through = Some(s.last_activity);
     let outcome = execute_as(&board, cfg, &req.session, &ask, Some(crate::acp::QueueAuthor::Agent)).map_err(words)?;
     let after = engine.board();
-    Ok(settle_deferred_launch(engine, cfg, &after, req, outcome, was_pinned, seen_through))
+    settle_deferred_launch(engine, cfg, &after, req, outcome, was_pinned, seen_through)
 }
 
 /// Finalizes a deferred move after target startup completes: if the source stayed clean, promotes
@@ -799,7 +807,7 @@ pub(crate) fn settle_deferred_launch(
     outcome: Outcome,
     was_pinned: bool,
     seen_through: Option<i64>,
-) -> Started {
+) -> std::result::Result<DeferredMove, String> {
     settle_deferred_launch_with(
         engine,
         cfg,
@@ -808,7 +816,16 @@ pub(crate) fn settle_deferred_launch(
         outcome,
         was_pinned,
         seen_through,
-        |copy, from, through, pinned| crate::origins::write_handoff(copy, from, true, through, true, pinned),
+        |copy, from, through, pinned| {
+            let source_claim = crate::send::note_waking(from);
+            let leg_id = crate::origins::write_handoff(copy, from, true, through, true, pinned)?;
+            if leg_id.is_some() {
+                if let Some(c) = source_claim {
+                    c.keep();
+                }
+            }
+            Ok(leg_id)
+        },
         |from, copy, id| crate::actions::hand_over_leg(engine, from, copy, id),
     )
 }
@@ -824,7 +841,7 @@ pub(crate) fn settle_deferred_launch_with(
     seen_through: Option<i64>,
     promote: impl FnOnce(&str, &str, Option<i64>, bool) -> Result<Option<u64>>,
     hand_over: impl FnOnce(&str, &str, Option<u64>),
-) -> Started {
+) -> std::result::Result<DeferredMove, String> {
     let still_clean = after.session(&req.session).is_some_and(|(_, s)| deferred_stale_reason(s, req.at).is_none());
     if !still_clean {
         match &outcome.started.key {
@@ -836,34 +853,25 @@ pub(crate) fn settle_deferred_launch_with(
             Some(m) => format!("{m}{note}"),
             None => note.trim_start().to_string(),
         });
-        return outcome.started;
+        return Ok(DeferredMove { started: outcome.started, moved: false });
     }
     let seen_through = after.session(&req.session).map(|(_, s)| s.last_activity).map_or(seen_through, |a| Some(seen_through.map_or(a, |b| a.max(b))));
-    let source_claim = crate::send::note_waking(&req.session);
     // `run_deferred_move` launched with `keep: true` so the source stayed open during startup;
     // `execute_as` / `start::move_to_with` therefore recorded `copy` as a kept handoff with
     // `leg_id: None`. Promote it to a confirmed move leg before closing or handing over so a failed
-    // origins write leaves the source untouched.
+    // origins write leaves the source untouched and surfaces the error to the caller.
     let leg_id = match (&outcome.started.key, outcome.leg_id) {
         (Some(_), Some(id)) => Some(id),
         (Some(copy), None) => match promote(copy, &req.session, seen_through, was_pinned) {
             Ok(Some(id)) => Some(id),
-            Ok(None) => return outcome.started,
+            Ok(None) => return Ok(DeferredMove { started: outcome.started, moved: false }),
             Err(e) => {
                 let title = after.session(&req.session).map(|(_, s)| s.title.as_str()).unwrap_or(&req.session);
-                let note = format!(" Its copy started under {} ({copy}), but the move couldn't be noted, so “{title}” stays where it is: {e:#}", outcome.target_account);
-                outcome.started.message = Some(match outcome.started.message {
-                    Some(m) => format!("{m}{note}"),
-                    None => note.trim_start().to_string(),
-                });
-                return outcome.started;
+                return Err(format!("Its copy started under {} ({copy}), but the move couldn't be noted, so “{title}” stays where it is: {e:#}", outcome.target_account));
             }
         },
         (None, _) => None,
     };
-    if let Some(c) = source_claim {
-        c.keep();
-    }
     if let Some(m) = outcome.started.message.as_mut() {
         if let Some(rest) = m.strip_prefix("Handed off ") {
             *m = format!("Moved {rest}");
@@ -894,6 +902,9 @@ pub(crate) fn settle_deferred_launch_with(
         (Some(copy), Some(id)) => hand_over(&req.session, copy, Some(id)),
         (Some(_), None) => {}
         (None, _) => {
+            if let Some(c) = crate::send::note_waking(&req.session) {
+                c.keep();
+            }
             if !outcome.native {
                 crate::origins::pending_handoff(&req.session, &outcome.lane_id, &outcome.target_account, outcome.opening, outcome.in_terminal, false, was_pinned, seen_through);
             } else {
@@ -901,7 +912,7 @@ pub(crate) fn settle_deferred_launch_with(
             }
         }
     }
-    outcome.started
+    Ok(DeferredMove { started: outcome.started, moved: true })
 }
 
 /// Why a deferred self-move queued at `at` must be cancelled instead of executed, when the session

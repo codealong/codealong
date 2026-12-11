@@ -264,4 +264,94 @@ describe('Peek kept window archived session lookup', () => {
     expect(document.body.textContent).toContain('Feed v36 kept task');
     expect(engine.sent('archived_sessions')).toHaveLength(2);
   });
+
+  it('keeps an ordinary Peek open on a confirmed move approval and follows the copy on a later board update', async () => {
+    const src = makeSession({
+      key: 'claude:claude:peek-move-src',
+      title: 'Draft client reply',
+      account: 'claude',
+      harness: 'claude',
+      status: 'needs',
+      live: true,
+    });
+    const copy = makeSession({
+      key: 'codex:codex-work:peek-move-copy',
+      title: 'Draft client replies',
+      account: 'codex-work',
+      harness: 'codex',
+      status: 'working',
+      live: true,
+    });
+    const laneBefore = makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [src] });
+    const boardBefore = makeBoard({ lanes: [laneBefore], rev: 1 });
+    const boardAfter = makeBoard({ lanes: [makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [copy] })], rev: 2 });
+
+    engine.answer('get_board', () => boardBefore);
+    engine.answer('session_page', (args: { key?: string }) => ({ items: [], before: null, after: 0, key: args.key ?? src.key }));
+    engine.answer('session_pending', (args: { key?: string }) =>
+      args.key === src.key
+        ? {
+            id: 'move:1',
+            label: 'Move to codex-work',
+            input: 'Read the work Gmail thread.',
+            cannot: null,
+            moveTo: { account: 'codex-work', harness: 'Codex', escalates: false, native: false },
+          }
+        : null,
+    );
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Ghostty' }));
+    engine.answer('device_start_options', () => ({ accounts: [], codexProjects: [], claudeModels: [] }));
+    engine.answer('session_answer', () => ({
+      message: 'Moved “Draft client reply” to codex-work (Codex): it goes on in Codealong.',
+      moved: true,
+      key: copy.key,
+    }));
+    engine.answer('side_get', () => null);
+    engine.answer('side_past', () => []);
+    engine.answer('desktop_pins', () => []);
+    engine.answer('peek_ready', () => null);
+    engine.answer('peek_hide', () => null);
+    engine.answer('peek_open', () => null);
+    engine.answer('peek_fit', () => null);
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Peek />));
+    await settle();
+    act(() =>
+      engine.emit('peek-open', {
+        id: 1,
+        lane: laneBefore,
+        session: src,
+        terminal: 'Ghostty',
+        apps: boardBefore.apps,
+        theme: 'system',
+        zoom: 100,
+        room: 600,
+        below: true,
+        focus: true,
+        rename: false,
+      }),
+    );
+    await settle();
+    await settle();
+
+    const moveBtn = [...document.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')].find((b) =>
+      b.textContent?.includes('Move'),
+    );
+    expect(moveBtn).toBeDefined();
+    act(() => (moveBtn as HTMLElement).click());
+    await settle();
+    await settle();
+
+    // Ordinary Peek with an empty draft must NOT hide itself while following an in-place move.
+    expect(engine.sent('peek_hide')).toHaveLength(0);
+
+    // Later board update removes the archived source and adds the destination copy: Peek opens it.
+    act(() => engine.emit('board', { rev: boardAfter.rev, full: boardAfter }));
+    await settle();
+    await settle();
+    expect(engine.sent('peek_open')).toHaveLength(1);
+    expect(engine.sent('peek_open')[0]).toMatchObject({ key: copy.key });
+    expect(engine.sent('peek_hide')).toHaveLength(0);
+  });
 });

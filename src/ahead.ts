@@ -39,7 +39,7 @@ import { archiveSession, asideSessions, emitAhead, labelSessions, markSeen, mark
 import { readDraft, restoreDraft } from './drafts';
 import { nameShown } from './harness';
 import { stuckMidTurn } from './lanes';
-import type { Answers, Label, MergeOp, PrItem, QueuedMessage, ResumeIn, Reviewed, Sent, Session, SnoozeWake, Verdict } from './types';
+import type { AnswerResult, Answers, Label, MergeOp, PrItem, QueuedMessage, ResumeIn, Reviewed, Sent, Session, SnoozeWake, Verdict } from './types';
 import { recorded, settled, startsTurn, type Ahead, type Change, type View } from './aheadModel';
 
 export * from './aheadModel';
@@ -493,7 +493,7 @@ export function renameAhead(key: string, name: string): Promise<void> {
 /** Answers the call `id` a session waits on (`sessionAnswer`). An answer that lets it go on shows
  *  it working in every window at once; a plain deny waits for the board. Resolves with what
  *  happened; rejects with why it didn't go, the session showing as it was. */
-export function answerAhead(s: Session, id: string, answer: 'allow' | 'deny' | 'always', answers?: Answers, message?: string): Promise<string> {
+export function answerAhead(s: Session, id: string, answer: 'allow' | 'deny' | 'always', answers?: Answers, message?: string): Promise<AnswerResult> {
   const goesOn = answer !== 'deny' || !!message?.trim();
   if (!goesOn || s.status !== 'needs' || s.asks) return sessionAnswer(s.key, id, answer, answers, message);
   const a = made({ kind: 'answer', key: s.key, since: s.statusSince ?? null });

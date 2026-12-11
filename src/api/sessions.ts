@@ -1,6 +1,6 @@
 // Session triage, lifecycle (start/fork/move/resume/done), transcript, control, skills, and routing.
 
-import type { Answers, ArchivedPage, ArchivedQuery, CloseOutcome, HostedStream, IdlePlan, ModeSwitched, Pending, ResumeIn, Route, RouteNote, Sent, SkillsListed, SnoozeWake, StaleOutcome, StalePlan, Started, StartOptions, StartPlace, StartSpec, ToolOutput, TranscriptPage, Unqueued, Way } from '../types';
+import type { AnswerResult, Answers, ArchivedPage, ArchivedQuery, CloseOutcome, HostedStream, IdlePlan, ModeSwitched, Pending, ResumeIn, Route, RouteNote, Sent, SkillsListed, SnoozeWake, StaleOutcome, StalePlan, Started, StartOptions, StartPlace, StartSpec, ToolOutput, TranscriptPage, Unqueued, Way } from '../types';
 import { serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
 /** Answers what the terminal of a start that hasn't made its session waits on with one of the
@@ -335,9 +335,9 @@ export async function sessionAckReturned(key: string, ids: string[]): Promise<vo
   return serverCall('session_ack_returned', { key, ids });
 }
 
-/** Allows or denies the call `id` a session waits on; says what happened. A deny with a
- *  `message` tells it what to do instead. */
-export async function sessionAnswer(key: string, id: string, answer: 'allow' | 'deny' | 'always', answers?: Answers, message?: string): Promise<string> {
+/** Allows or denies the call `id` a session waits on; says what happened (or a `MovedAnswer` for
+ *  a local move confirmation). A deny with a `message` tells it what to do instead. */
+export async function sessionAnswer(key: string, id: string, answer: 'allow' | 'deny' | 'always', answers?: Answers, message?: string): Promise<AnswerResult> {
   if (!inTauri) throw new Error('Answering needs the app.');
   return serverCall('session_answer', { key, id, answer, answers: (answers ?? null) as never, message: message ?? null });
 }

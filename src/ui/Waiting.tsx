@@ -229,7 +229,9 @@ export function Waiting() {
   }, [fresh, upNow, shownNow]);
 
   // Keep the waiting window open on a moved session and switch to its copy once the board lists it.
-  const moveFollow = useMoveFollow(shownKey, board?.lanes, (copy) => show(copy.session.key));
+  // Use the selected `key` rather than `shownKey` so a single board update that archives the source
+  // and adds its copy doesn't cancel the follow before matching the copy.
+  const moveFollow = useMoveFollow(key, board?.lanes, (copy) => show(copy.session.key));
 
   // With nothing shown, or one that's gone from the board, the first that waits takes the window,
   // once the board's been read since it was brought up; a PR shown from a session's chip goes

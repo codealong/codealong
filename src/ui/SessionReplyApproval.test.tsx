@@ -8,14 +8,19 @@ import type { MoveFollow } from '../handoff';
 import type { Pending, Session } from '../types';
 import { Reply } from './SessionReply';
 
-function renderReply(session: Session, deviceName?: string, onFollowMove?: (copy: Promise<MoveFollow>) => void) {
+function renderReply(
+  session: Session,
+  deviceName?: string,
+  onFollowMove?: (copy: Promise<MoveFollow>) => void,
+  onAnswered?: (said: string) => void,
+) {
   engine.answer('device_start_options', () => ({ accounts: [], codexProjects: [], claudeModels: [] }));
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   const onOpen = vi.fn();
   act(() => {
     const device = deviceName ? { name: deviceName, color: 'teal', online: true, lastSeen: null } : null;
-    root.render(createElement(Reply, { session, terminal: 'Rex', device, onOpen, onFollowMove }));
+    root.render(createElement(Reply, { session, terminal: 'Rex', device, onOpen, onFollowMove, onAnswered }));
   });
   return {
     host,
@@ -221,7 +226,7 @@ describe('Reply approval box on another device', () => {
     liveRender.unmount();
   });
 
-  it('follows the moved copy when confirming a move approval card and cancels on error or deny', async () => {
+  it('follows the moved copy by key or origin, skips Peek dismissal, and cancels on kept source, error, or deny', async () => {
     const movePending: Pending = {
       id: 'move:1',
       label: 'Move to codex-work',
@@ -231,24 +236,76 @@ describe('Reply approval box on another device', () => {
     };
     engine.answer('session_pending', () => movePending);
     engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
-    engine.answer('session_answer', () => 'Moved “NOAA PAE email response” to codex-work (Codex): it goes on in Codealong.');
 
-    const followed: Promise<MoveFollow>[] = [];
+    // Confirmed synchronous move: resolves exact copy key and skips onAnswered (keeps Peek open).
+    engine.answer('session_answer', () => ({
+      message: 'Moved “Draft client reply” to codex-work (Codex): it goes on in Codealong.',
+      moved: true,
+      key: 'codex:codex-work:copy-1',
+    }));
+    const followedKey: Promise<MoveFollow>[] = [];
+    const answeredSync = vi.fn();
     const ok = renderReply(
       waiting({ key: 'claude:claude:move-ok', harness: 'claude', account: 'claude' }),
       undefined,
-      (copy) => followed.push(copy),
+      (copy) => followedKey.push(copy),
+      answeredSync,
     );
     await settle();
     await settle();
-
     const moveBtn = [...ok.host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')].find((b) => b.textContent?.includes('Move'));
     expect(moveBtn).toBeDefined();
     act(() => (moveBtn as HTMLElement).click());
-    expect(followed).toHaveLength(1);
+    expect(followedKey).toHaveLength(1);
     await settle();
-    expect(await followed[0]).toEqual({ kind: 'origin' });
+    expect(await followedKey[0]).toEqual({ kind: 'key', key: 'codex:codex-work:copy-1' });
+    expect(answeredSync).not.toHaveBeenCalled();
     ok.unmount();
+
+    // Confirmed asynchronous move (no key yet): resolves to origin matching and skips onAnswered.
+    engine.answer('session_answer', () => ({
+      message: 'Moved “Draft client reply” to codex-work (Codex): it goes on in a new terminal.',
+      moved: true,
+    }));
+    const followedAsync: Promise<MoveFollow>[] = [];
+    const answeredAsync = vi.fn();
+    const asyncMove = renderReply(
+      waiting({ key: 'claude:claude:move-async', harness: 'claude', account: 'claude' }),
+      undefined,
+      (copy) => followedAsync.push(copy),
+      answeredAsync,
+    );
+    await settle();
+    await settle();
+    const asyncBtn = [...asyncMove.host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')].find((b) => b.textContent?.includes('Move'));
+    act(() => (asyncBtn as HTMLElement).click());
+    expect(followedAsync).toHaveLength(1);
+    await settle();
+    expect(await followedAsync[0]).toEqual({ kind: 'origin' });
+    expect(answeredAsync).not.toHaveBeenCalled();
+    asyncMove.unmount();
+
+    // Source moved on during launch and was kept open (`moved: false`): cancels follow instead of
+    // switching to the kept fork.
+    engine.answer('session_answer', () => ({
+      message: 'Handed off “Draft client reply” to codex-work (Codex). The original session moved on while the copy started, so it was kept open.',
+      moved: false,
+      key: 'codex:codex-work:kept-copy',
+    }));
+    const keptFollows: Promise<MoveFollow>[] = [];
+    const kept = renderReply(
+      waiting({ key: 'claude:claude:move-kept', harness: 'claude', account: 'claude' }),
+      undefined,
+      (copy) => keptFollows.push(copy),
+    );
+    await settle();
+    await settle();
+    const keptBtn = [...kept.host.querySelectorAll('.ca-composer.is-approval .ca-composer-foot button')].find((b) => b.textContent?.includes('Move'));
+    act(() => (keptBtn as HTMLElement).click());
+    expect(keptFollows).toHaveLength(1);
+    await settle();
+    expect(await keptFollows[0]).toBeNull();
+    kept.unmount();
 
     // Failed move resolves follow to null so the window stops waiting.
     engine.answer('session_answer', () => Promise.reject(new Error('Destination is at its weekly limit.')));
@@ -267,13 +324,15 @@ describe('Reply approval box on another device', () => {
     expect(await failedFollows[0]).toBeNull();
     fail.unmount();
 
-    // Denying a move never starts following a copy.
+    // Denying a move never starts following a copy and still runs onAnswered.
     engine.answer('session_answer', () => 'Kept it on claude.');
     const deniedFollows: Promise<MoveFollow>[] = [];
+    const answeredDeny = vi.fn();
     const denied = renderReply(
       waiting({ key: 'claude:claude:move-deny', harness: 'claude', account: 'claude' }),
       undefined,
       (copy) => deniedFollows.push(copy),
+      answeredDeny,
     );
     await settle();
     await settle();
@@ -281,6 +340,7 @@ describe('Reply approval box on another device', () => {
     act(() => (denyBtn as HTMLElement).click());
     await settle();
     expect(deniedFollows).toHaveLength(0);
+    expect(answeredDeny).toHaveBeenCalledWith('Kept it on claude.');
     denied.unmount();
   });
 });
