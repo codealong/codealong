@@ -29,10 +29,14 @@ fn messages_of(cause: &Cause) -> Vec<String> {
 pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: &Track, cause: Cause, support: &Path) -> Option<Done> {
     let now = now_ms();
     let messages = messages_of(&cause);
-    // A session that takes over is still starting, or you're asked whether to move it to another
-    // account (bots/switch.rs): what's sent waits, rather than resume it where its account is out.
+    // A session that takes over is still starting, you're asked whether to move it to another
+    // account (bots/switch.rs), or whether its next session may start outside a boundary group
+    // (cross.rs): what's sent waits, rather than resume it where its account is out, or go to a
+    // session the question has waiting on you.
     let moving = waits_for_a_move(board, s, track, asked_to_move);
-    if runner::starting(board, s, track) || moving {
+    let crossing = super::cross::read_in(support, &s.id);
+    let asked = super::cross::waiting(&crossing);
+    if runner::starting(board, s, track) || moving || asked.is_some() {
         if messages.is_empty() {
             return Some(Done { fired: cause.fired.clone(), ..Done::default() });
         }
@@ -40,7 +44,11 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
         let mut merged = attached;
         merged.extend(messages);
         let q = waiting(track, &cause, merged, now);
-        let said = if moving { "You're asked whether to move its session to another account: it gets this once you've answered." } else { "Its new session is still starting: it gets this once it has shown." };
+        let said = match asked {
+            Some(held) => held.waits(),
+            None if moving => "You're asked whether to move its session to another account: it gets this once you've answered.".to_string(),
+            None => "Its new session is still starting: it gets this once it has shown.".to_string(),
+        };
         return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, said, None)), queued: Some(Some(q)), cleared_next, fired: cause.fired.clone(), ..Done::default() });
     }
     if !cause.fresh && messages.is_empty() && track.queued.is_none() {
@@ -53,8 +61,9 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
     let mut cause = cause;
     cause.codealong |= track.queued.as_ref().is_some_and(|q| q.codealong);
     let sent = prompt::send(&all);
-    let step = match cause.fresh {
-        true => runner::start_step(board, cfg, s, "", &[], now, &crate::util::home()),
+    // Started afresh, or on the account you said it may start on across a boundary (cross.rs).
+    let step = match cause.fresh || super::cross::decided(&crossing).is_some() {
+        true => runner::start_step(board, cfg, &super::cross::pinned(s, &crossing), "", &[], now, &crate::util::home()),
         false => runner::step(board, cfg, s, track, &sent, &[], now),
     };
     let step = match step {
@@ -66,11 +75,23 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
         Step::Send { .. } | Step::SendNow { .. } | Step::Resume { .. } if all.is_empty() => return Some(Done { fired: cause.fired.clone(), ..Done::default() }),
         other => other,
     };
+    // A start that would take its work out of a boundary group waits for you to say where it goes,
+    // as one waits while you're asked to move its session.
+    if let Some(held) = super::cross::hold(board, cfg, s, track, &crossing, &step, now, support) {
+        let mut merged = attached;
+        merged.extend(messages);
+        // Its day of waiting counts from the question.
+        let q = Queued { at: now, ..waiting(track, &cause, merged, now) };
+        return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(q)), cleared_next, fired: cause.fired.clone(), ..Done::default() });
+    }
     let before = runner::target(board, s, Some(track));
     let ends = ended(track, before.as_deref(), cause.fresh);
     let (mut rec, to, queued) = runner::act(engine, board, cfg, s, track, step, &sent, &cause, None, None, support, None);
     if rec.outcome == Outcome::Started {
         rec.ends = ends;
+        if super::cross::decided(&crossing).is_some() {
+            super::cross::started_in(support, &s.id);
+        }
     }
     runner::retire(engine, s, before.as_deref(), &mut rec);
     rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
@@ -152,7 +173,8 @@ fn waiting(track: &Track, cause: &Cause, messages: Vec<String>, now: i64) -> Que
 ///
 /// While you're asked whether to move its session to another account (bots/switch.rs), what's
 /// sent to it waits, running or not: a stopped session would otherwise be resumed where its
-/// account is out.
+/// account is out. So it does while you're asked whether its next session may start outside a
+/// boundary group (cross.rs), for a day (runner.rs `takes_waiting` doesn't hand it over meanwhile).
 pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track, q: Queued) -> Option<Done> {
     let back = || Some(Done { queued: Some(Some(q.clone())), ..Done::default() });
     let board = engine.board();
@@ -160,16 +182,32 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
     if runner::starting(&board, s, track) || waits_for_a_move(&board, s, track, asked_to_move) {
         return back();
     }
+    let support = crate::config::support_dir();
+    let crossing = super::cross::read_in(&support, &s.id);
+    // While you're asked whether its next session may start outside a boundary group (cross.rs),
+    // what waited waits on, and is dropped after a day, as what waits for a busy session is.
+    if let Some(held) = super::cross::waiting(&crossing) {
+        if now - q.at <= crate::util::DAY_MS {
+            return back();
+        }
+        let cause = Cause { why: q.why.first().cloned().unwrap_or_default(), codealong: q.codealong, ..Cause::default() };
+        let rec = RunRecord { dropped: true, ..runner::record(&cause, Outcome::Failed, held.dropped(), None) };
+        return Some(Done { record: Some(rec), delivered: true, ..Done::default() });
+    }
     let (attached, cleared_next) = carry_attached(&board, &s.id, track);
     let mut delivered_msgs = q.messages.clone();
     delivered_msgs.extend(attached);
     let count = delivered_msgs.len().max(q.why.len());
     let cause = Cause { why: if count == 1 { q.why.first().cloned().unwrap_or_default() } else { format!("{count} messages that waited") }, codealong: q.codealong, ..Cause::default() };
     let sent = prompt::send(&delivered_msgs);
-    let support = crate::config::support_dir();
+    // On the account you said it may start on across a boundary, a session of its own (cross.rs).
+    let step = match super::cross::decided(&crossing) {
+        Some(_) => runner::start_step(&board, cfg, &super::cross::pinned(s, &crossing), "", &[], now, &crate::util::home()),
+        None => runner::step(&board, cfg, s, track, &sent, &[], now),
+    };
     // Into its turn when sent now, or dropped after a day, and you're told (schedules/mod.rs
     // `dropped_notices`), as what waits for a schedule's session is (runner.rs `after_waiting`).
-    let Some((step, dropped)) = runner::after_waiting(runner::step(&board, cfg, s, track, &sent, &[], now), &board, s, track, &q, now) else { return back() };
+    let Some((step, dropped)) = runner::after_waiting(step, &board, s, track, &q, now) else { return back() };
     let step = match step {
         Step::Start { mut spec } => {
             spec.prompt = start_prompt(&board, cfg, s, track, &delivered_msgs, &support);
@@ -177,11 +215,19 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
         }
         other => other,
     };
+    // A start that would take its work out of a boundary group asks you first, and what waited
+    // waits for your answer, its day counted from the question.
+    if let Some(held) = super::cross::hold(&board, cfg, s, track, &crossing, &step, now, &support) {
+        return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(Queued { at: now, ..q })), delivered: true, ..Done::default() });
+    }
     let before = runner::target(&board, s, Some(track));
     let ends = ended(track, before.as_deref(), false);
     let (mut rec, went, _) = runner::act(engine, &board, cfg, s, track, step, &sent, &cause, None, None, &support, None);
     if rec.outcome == Outcome::Started {
         rec.ends = ends;
+        if super::cross::decided(&crossing).is_some() {
+            super::cross::started_in(&support, &s.id);
+        }
     }
     runner::retire(engine, s, before.as_deref(), &mut rec);
     rec.name = runner::run_name(s, &cause).filter(|_| rec.outcome == Outcome::Started);
