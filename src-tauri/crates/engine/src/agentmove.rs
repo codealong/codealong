@@ -16,7 +16,9 @@
 //! A bot's session whose account hit a usage limit is proposed a move the same way, straight to
 //! confirmation, to another account of the bot's routing group (bots/switch.rs `proposals`,
 //! asked each tick): it says why (`MoveRequest::why`), lapses once the limit lifts (`until`), and
-//! once denied isn't asked again until its account is refused again (`Queue::declined`).
+//! once denied isn't asked again until its account is refused again (`Queue::declined`). Left
+//! unanswered while nobody's at this machine, the bot makes it by itself (`night_moves`, by
+//! bots/switch.rs `moves_itself`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -348,6 +350,9 @@ impl MoveRequest {
 enum Phase {
     WaitingTurn,
     Confirming { ready_at: i64 },
+    /// Left unanswered, its bot is making it (bots/switch.rs `moves_itself`): it isn't put to you
+    /// meanwhile, nor proposed again, and goes back to you if it doesn't go (`Queue::put_back`).
+    Making { ready_at: i64 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -372,6 +377,9 @@ pub struct Queue {
     /// When you last turned down a move proposed for a session at a usage limit, by its key: not
     /// asked again until its account is refused after that.
     declined: HashMap<String, i64>,
+    /// The moves proposed at a usage limit that their bots tried to make by themselves, by id: one
+    /// that didn't go is put to you again, and left to you.
+    tried: HashSet<String>,
 }
 
 impl Queue {
@@ -401,6 +409,46 @@ impl Queue {
     pub fn decline(&mut self, req: &MoveRequest, now: i64) {
         if req.why.is_some() {
             self.declined.insert(req.session.clone(), now);
+        }
+    }
+
+    /// The moves proposed at a usage limit (bots/switch.rs) that have waited for you since
+    /// `before` or longer, with when each began to, none its bot tried to make by itself already.
+    pub fn unanswered(&self, before: i64) -> Vec<(MoveRequest, i64)> {
+        let mut out: Vec<(MoveRequest, i64)> = self
+            .entries
+            .values()
+            .filter_map(|e| match e.phase {
+                Phase::Confirming { ready_at } if e.req.why.is_some() && ready_at <= before && !self.tried.contains(&e.req.id) => Some((e.req.clone(), ready_at)),
+                _ => None,
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.session.cmp(&b.0.session));
+        out
+    }
+
+    /// Takes the move `id` put to you for `key` for its bot to make by itself (`Phase::Making`),
+    /// with when it was put to you: once only, as your answer would.
+    pub fn take_to_make(&mut self, key: &str, id: &str) -> Option<(MoveRequest, i64)> {
+        let e = self.entries.get_mut(key).filter(|e| e.req.id == id)?;
+        let Phase::Confirming { ready_at } = e.phase else { return None };
+        e.phase = Phase::Making { ready_at };
+        self.tried.insert(id.to_string());
+        Some((e.req.clone(), ready_at))
+    }
+
+    /// Whether a move proposed at a usage limit holds `key`'s bot: it waits on you, or its bot is
+    /// making it.
+    pub fn holds(&self, key: &str) -> bool {
+        self.entries.get(key).is_some_and(|e| matches!(e.phase, Phase::Confirming { .. } | Phase::Making { .. }))
+    }
+
+    /// Puts the move `id` its bot couldn't make for `key` back to you, as it was.
+    pub fn put_back(&mut self, key: &str, id: &str) {
+        if let Some(e) = self.entries.get_mut(key).filter(|e| e.req.id == id) {
+            if let Phase::Making { ready_at } = e.phase {
+                e.phase = Phase::Confirming { ready_at };
+            }
         }
     }
 
@@ -449,7 +497,9 @@ impl Queue {
                         out.auto_move.push(done.req);
                     }
                 }
-                Phase::Confirming { .. } => {
+                // One its bot made stays till its session no longer waits on it, so it isn't
+                // proposed again meanwhile.
+                Phase::Confirming { .. } | Phase::Making { .. } => {
                     // One proposed at a usage limit lapses as the limit lifts.
                     let lifted = entry.req.why.is_some() && (entry.req.until.is_some_and(|until| until <= now) || s.limit.is_none());
                     if lifted || now - entry.req.at > CONFIRM_WAIT_MS {
@@ -467,7 +517,7 @@ impl Queue {
         let entry = self.entries.get(key)?;
         match entry.phase {
             Phase::Confirming { ready_at } => Some((entry.req.clone(), ready_at)),
-            Phase::WaitingTurn => None,
+            Phase::WaitingTurn | Phase::Making { .. } => None,
         }
     }
 
@@ -502,6 +552,12 @@ pub fn enqueue(req: MoveRequest) {
 pub fn pending_for(key: &str) -> Option<api::Pending> {
     let q = queue().lock().ok()?;
     q.confirming_for(key).map(|(req, _)| req.pending())
+}
+
+/// Whether a move for `key` waits on you or is being made by its bot (`Queue::holds`): what's sent
+/// to its bot waits meanwhile (bots/run.rs).
+pub fn holds(key: &str) -> bool {
+    queue().lock().is_ok_and(|q| q.holds(key))
 }
 
 /// Takes a confirming request for `key` matching `id` when the user answers it.
@@ -670,7 +726,7 @@ pub fn tick(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
 }
 
 pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
-    let result = {
+    let (result, night) = {
         let mut q = queue.lock().map_err(|_| POISONED_MSG.to_string())?;
         // A bot's session whose account hit its limit is asked whether to move (bots/switch.rs).
         let proposed = propose_limit_moves(&mut q, board, now);
@@ -678,8 +734,10 @@ pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now:
             return Ok(());
         }
         let mut result = q.tick(board, now);
-        result.board_changed |= proposed;
-        result
+        // Asked and left unanswered while nobody's here, the bot moves itself.
+        let night = night_moves(&mut q, board, now, crate::launch::screen_locked);
+        result.board_changed |= proposed || !night.is_empty();
+        (result, night)
     };
     if result.board_changed {
         engine.hosted_changed();
@@ -688,7 +746,19 @@ pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now:
         let engine = engine.clone();
         std::thread::spawn(move || execute_auto(&engine, req));
     }
+    for n in night {
+        let engine = engine.clone();
+        std::thread::spawn(move || make_night_move(&engine, n));
+    }
     Ok(())
+}
+
+/// Whether an account's sign-in qualifies for a boundary group now, as `board` says it.
+fn qualifies_on(board: &Board, now: i64) -> impl Fn(&AccountCfg) -> bool + '_ {
+    move |a: &AccountCfg| match board.sign_ins.iter().find(|s| s.account == a.name) {
+        Some(s) => s.qualifies(),
+        None => crate::signin::current(a, now, crate::signin::Ask::Never).qualifies(),
+    }
 }
 
 /// Puts the moves proposed for bots' sessions at a usage limit (bots/switch.rs `proposals`) up for
@@ -698,17 +768,77 @@ fn propose_limit_moves(q: &mut Queue, board: &Board, now: i64) -> bool {
         return false;
     }
     let Ok(cfg) = crate::config::current() else { return false };
-    // Whether an account's sign-in qualifies for a boundary group now, as the board says it.
-    let qualifies = |a: &AccountCfg| match board.sign_ins.iter().find(|s| s.account == a.name) {
-        Some(s) => s.qualifies(),
-        None => crate::signin::current(a, now, crate::signin::Ask::Never).qualifies(),
-    };
-    let proposed = crate::bots::switch::proposals(board, &cfg, now, |k| q.has(k), |k| q.declined_at(k), qualifies);
+    let proposed = crate::bots::switch::proposals(board, &cfg, now, |k| q.has(k), |k| q.declined_at(k), qualifies_on(board, now));
     let any = !proposed.is_empty();
     for req in proposed {
         q.hold_for_confirm(req, now);
     }
     any
+}
+
+/// A move a bot makes by itself: the one you were asked (`asked`), and the one it makes (`to`), to
+/// the account its group would start on now.
+struct NightMove {
+    asked: MoveRequest,
+    to: MoveRequest,
+}
+
+/// Takes from `q` the moves bots make by themselves now (bots/switch.rs `moves_itself`): those
+/// left unanswered long enough while nobody's at this machine (`away`, asked only then).
+fn night_moves(q: &mut Queue, board: &Board, now: i64, away: impl FnOnce() -> bool) -> Vec<NightMove> {
+    let asked = q.unanswered(now - crate::bots::switch::UNANSWERED_MS);
+    // The window server is asked only once a move has waited that long.
+    if asked.is_empty() {
+        return Vec::new();
+    }
+    let away = away();
+    let Ok(cfg) = crate::config::current() else { return Vec::new() };
+    night_moves_with(q, board, &cfg, now, &asked, away)
+}
+
+fn night_moves_with(q: &mut Queue, board: &Board, cfg: &Config, now: i64, asked: &[(MoveRequest, i64)], away: bool) -> Vec<NightMove> {
+    let moves = crate::bots::switch::moves_itself(board, cfg, now, away, asked, qualifies_on(board, now));
+    moves.into_iter().filter_map(|(id, to)| q.take_to_make(&to.session, &id).map(|(asked, _)| NightMove { asked, to })).collect()
+}
+
+/// Makes a move a bot makes by itself (`night_moves`), checked again as Allow checks one (with its
+/// sign-ins asked afresh), and says so in its conversation; one that doesn't go is put back to
+/// you, with a notice saying why.
+fn make_night_move(engine: &Handle, n: NightMove) {
+    let NightMove { asked, to } = n;
+    let board = engine.board();
+    let title = board.session(&to.session).map(|(_, s)| s.title.clone()).unwrap_or_else(|| to.session.clone());
+    let put_back = |why: String| {
+        if let Ok(mut q) = queue().lock() {
+            q.put_back(&asked.session, &asked.id);
+        }
+        engine.hosted_changed();
+        eprintln!("{why}");
+        engine.went(Trouble::AgentMove, Err(why));
+    };
+    let cfg = match crate::config::current() {
+        Ok(c) => c,
+        Err(e) => return put_back(format!("Couldn't read the settings to move “{title}” to {}: {e:#}", to.target_account)),
+    };
+    let now = now_ms();
+    match revalidate_allow(&board, &cfg, &to, now, |t| crate::signin::current(t, now, crate::signin::Ask::IfStale).qualifies()) {
+        Ok(()) => {}
+        Err(Revalidate::Refresh(_, why) | Revalidate::Reject(why)) => return put_back(format!("“{title}” didn't move itself to {}, so it's still asking: {why}", to.target_account)),
+    }
+    let bot = board.bots.iter().find(|i| i.session.as_deref() == Some(to.session.as_str())).map(|i| (i.bot.id.clone(), i.n));
+    let params = crate::actions::params::Move { account: to.target_account.clone(), model: to.model.clone(), effort: to.effort.clone(), place: to.place, ..Default::default() };
+    match crate::handoff::run_move(engine, &cfg, &to.session, params, &crate::actions::From::Here) {
+        Ok(started) => {
+            engine.went(Trouble::AgentMove, Ok(()));
+            eprintln!("“{title}” moved itself to {}: {}", to.target_account, started.message.as_deref().unwrap_or("ok"));
+            let Some((id, n)) = bot else { return };
+            let note = crate::bots::voice::Entry { kind: crate::bots::voice::Kind::Post, at: now_ms(), text: crate::bots::switch::moved_itself_note(&to), session: to.session.clone(), n, ..Default::default() };
+            if let Err(e) = crate::bots::voice::append_in(&crate::config::support_dir(), &id, &[note]) {
+                eprintln!("codealong: couldn't note in a bot's conversation that it moved itself: {e:#}");
+            }
+        }
+        Err(e) => put_back(format!("“{title}” stopped at its usage limit, and moving itself to {} didn't work, so it's still asking: {e}", to.target_account)),
+    }
 }
 
 /// Outcome of checking an automatic deferred move right before execution (`check_auto_ready`).
@@ -1003,6 +1133,48 @@ mod tests {
         assert_eq!(q.declined_at("me"), None);
         q.decline(&proposed, NOW + 3_000);
         assert_eq!(q.declined_at("me"), Some(NOW + 3_000));
+    }
+
+    /// A move a bot's session is asked at a usage limit and you answer in time is yours: the bot
+    /// makes none. Left unanswered, the bot takes it to make, and an answer after finds nothing;
+    /// one that didn't go is put back to you, and the bot never tries it again.
+    #[test]
+    fn your_answer_in_time_wins_over_a_bot_moving_itself() {
+        use crate::bots::switch::UNANSWERED_MS;
+        let member = |a: &str| GroupMemberCfg { account: a.into(), ..Default::default() };
+        let mut cfg = Config { accounts: vec![acct("claude", "claude"), acct("work", "claude")], ..Config::default() };
+        cfg.routing.groups = vec![RoutingGroupCfg { name: "ops".into(), members: vec![member("claude"), member("work")], ..Default::default() }];
+        let mut s = session("me", Status::Error);
+        s.limit = Some(SessionLimit { resets_at: Some(NOW + 5 * 3_600_000), at: NOW - 60_000, ..Default::default() });
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), account: "ops".into(), ..Default::default() };
+        let board = Board { bots: vec![crate::bots::Item { bot, session: Some("me".into()), ..Default::default() }], ..board_with(vec![s]) };
+        let proposed = crate::bots::switch::proposals(&board, &cfg, NOW, |_| false, |_| None, |_| true);
+        let [asked] = proposed.as_slice() else { panic!("{proposed:?}") };
+        let night = |q: &mut Queue, now: i64| {
+            let waiting = q.unanswered(now - UNANSWERED_MS);
+            night_moves_with(q, &board, &cfg, now, &waiting, true)
+        };
+        let late = NOW + UNANSWERED_MS;
+        // You answered in time: the bot has nothing to make.
+        let mut answered = Queue::default();
+        answered.hold_for_confirm(asked.clone(), NOW);
+        let yours = answered.take("me", &asked.id).unwrap();
+        answered.decline(&yours, late - 1);
+        assert!(night(&mut answered, late).is_empty());
+        // Unanswered, not yet; then the bot takes it, and your answer after finds nothing.
+        let mut q = Queue::default();
+        q.hold_for_confirm(asked.clone(), NOW);
+        assert!(night(&mut q, late - 1).is_empty() && q.confirming_for("me").is_some());
+        let made = night(&mut q, late);
+        let [m] = made.as_slice() else { panic!("one move") };
+        assert_eq!((m.asked.id.as_str(), m.to.target_account.as_str()), (asked.id.as_str(), "work"));
+        assert!(q.take("me", &asked.id).is_none() && q.confirming_for("me").is_none());
+        // While it's made, it isn't proposed again.
+        assert!(q.has("me") && crate::bots::switch::proposals(&board, &cfg, late, |k| q.has(k), |_| None, |_| true).is_empty());
+        // It didn't go: you're asked again, as before, and it's left to you.
+        q.put_back("me", &asked.id);
+        assert_eq!(q.confirming_for("me"), Some((asked.clone(), NOW)));
+        assert!(night(&mut q, late + 3_600_000).is_empty());
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //! `start::limit_moves`), and each is moved there once, as Move to in its menu moves it
 //! (actions.rs `session-move`), on a thread of its own: a move opens a terminal, which can take a
 //! minute. Left at `suggest`, nothing here moves anything, and the windows offer the move. A bot's
-//! session is never moved here: you're asked each time (bots/switch.rs).
+//! session is never moved here: you're asked, and it moves itself only when nobody answers
+//! (bots/switch.rs).
 
 use std::collections::HashSet;
 
