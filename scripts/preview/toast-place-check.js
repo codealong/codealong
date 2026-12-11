@@ -245,18 +245,22 @@
     .then(function () {
       var t = toast();
       check('with several picked by then, a message that didn’t go is said in a toast', !!t && /Didn’t send to Toast B, so it’s back in its box: Its terminal is gone\./.test(t.textContent), t ? t.textContent : 'no toast');
-      // Dismiss the error toast so the archive toast shows while both rows are still multi-picked
-      // with Toast A focused; clicking it must clear the multi-pick and open Toast A's conversation.
+      // Dismiss the error toast, then emit an archive toast whose acting session is Toast B (the
+      // focused row in the multi-pick); clicking it must clear the multi-pick and open Toast B's
+      // conversation rather than leaving batch actions up on the same selected key.
       t.click();
-      return until(function () { return !toast() || !/Didn’t send/.test(toast().textContent); }, 3000, 'error toast dismissed').then(archived);
+      return until(function () { return !toast() || !/Didn’t send/.test(toast().textContent); }, 3000, 'error toast dismissed').then(function () {
+        window.__emit('agent-done', { key: picked[0].key, by: picked[1].key, title: 'Toast A', message: '“Toast B” marked “Toast A” done: its terminal is closed and it’s archived.' });
+        return until(function () { return toast() && /“Toast B” marked “Toast A”/.test(toast().textContent); }, 3000, 'Toast B archive toast').then(function () { return wait(100); });
+      });
     })
     .then(function () {
       check('both rows are still multi-picked with batch panel up', !!q('.ca-pick'), q('.ca-pick') ? 'picked' : 'not picked');
       toast().querySelector('.ca-toast-open').click();
-      return until(function () { return !q('.ca-pick') && title() === 'Toast A'; }, 3000).catch(function () {});
+      return until(function () { return !q('.ca-pick') && title() === 'Toast B'; }, 3000).catch(function () {});
     })
     .then(function () {
-      check('clicking the archive toast while multi-picked clears batch actions and opens the acting session', !q('.ca-pick') && title() === 'Toast A', (q('.ca-pick') ? 'still picked; ' : '') + title());
+      check('clicking the archive toast while multi-picked clears batch actions and opens the acting session', !q('.ca-pick') && title() === 'Toast B', (q('.ca-pick') ? 'still picked; ' : '') + title());
     })
     .catch(function (e) { check('ran', false, String(e) + ' at ' + title()); })
     .then(done);
