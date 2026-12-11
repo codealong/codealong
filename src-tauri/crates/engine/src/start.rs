@@ -2081,16 +2081,17 @@ mod tests {
     }
 
     #[test]
-    fn auto_ignores_short_per_model_window_resets() {
-        // Antigravity keys weekly model buckets as `model:<name>` and shorter windows as
-        // `model:<name>:<window>` (e.g. `model:Gemini:5h`). The 5h window's reset must not beat
-        // another account's weekly reset, while still counting toward caps and fullness.
+    fn auto_ignores_non_weekly_per_model_window_resets() {
+        // Antigravity (`model:Gemini:5h`), Codex (`model:GPT-5.3-Codex-Spark` on a 5h window) and
+        // Cursor (`model:Cursor` / `model:Other` monthly billing) emit non-weekly `model:*`
+        // meters. None may beat another account's weekly reset, while all still count toward caps
+        // and fullness.
         let cs = [cand("claude", true), cand("antigravity", true)];
         let ag = |week_h: i64, five_h_pct: f64, five_h: i64| Usage {
             harness: Harness::Antigravity,
             meters: vec![
-                Meter { model: Some("Gemini".into()), ..meter("model:Gemini", 28.0, Some(NOW + week_h * HOUR)) },
-                Meter { model: Some("Gemini".into()), ..meter("model:Gemini:5h", five_h_pct, Some(NOW + five_h * HOUR)) },
+                Meter { model: Some("Gemini".into()), window: "Weekly, Gemini models".into(), ..meter("model:Gemini", 28.0, Some(NOW + week_h * HOUR)) },
+                Meter { model: Some("Gemini".into()), window: "5h, Gemini models".into(), ..meter("model:Gemini:5h", five_h_pct, Some(NOW + five_h * HOUR)) },
             ],
             ..usage("antigravity", 0.0, 0.0, None)
         };
@@ -2107,8 +2108,58 @@ mod tests {
         );
         // The 5h meter still counts toward fullness / near-limit.
         assert_eq!(
-            auto_pick(&cs, &[claude, ag(6, 95.0, 4)], NOW),
+            auto_pick(&cs, &[claude.clone(), ag(6, 95.0, 4)], NOW),
             Some(AutoPick { account: "claude".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 8 * HOUR) })
+        );
+
+        // Codex: a 5h Spark window resetting in 1h must not beat another account's 24h weekly reset,
+        // while a near-limit 5h Spark window still disqualifies the account.
+        let codex_cs = [cand("codex", true), cand("codex2", true)];
+        let codex_spark = |acct: &str, week_h: i64, spark_win: &str, spark_pct: f64, spark_h: i64| Usage {
+            harness: Harness::Codex,
+            meters: vec![
+                Meter { window: "Weekly".into(), ..meter("week", 20.0, Some(NOW + week_h * HOUR)) },
+                Meter { model: Some("GPT-5.3-Codex-Spark".into()), window: spark_win.into(), ..meter("model:GPT-5.3-Codex-Spark", spark_pct, Some(NOW + spark_h * HOUR)) },
+            ],
+            ..usage(acct, 0.0, 0.0, None)
+        };
+        let codex_soon = usage("codex2", 10.0, 30.0, Some(24));
+        assert_eq!(
+            auto_pick(&codex_cs, &[codex_spark("codex", 72, "5h window, GPT-5.3-Codex-Spark only", 15.0, 1), codex_soon.clone()], NOW),
+            Some(AutoPick { account: "codex2".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 24 * HOUR) })
+        );
+        // A weekly Spark window resetting sooner still counts as a weekly reset, unless near its cap.
+        assert_eq!(
+            auto_pick(&codex_cs, &[codex_spark("codex", 72, "Weekly, GPT-5.3-Codex-Spark only", 15.0, 12), codex_soon.clone()], NOW),
+            Some(AutoPick { account: "codex".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 12 * HOUR) })
+        );
+        assert_eq!(
+            auto_pick(&codex_cs, &[codex_spark("codex", 12, "5h window, GPT-5.3-Codex-Spark only", 95.0, 1), codex_soon], NOW),
+            Some(AutoPick { account: "codex2".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 24 * HOUR) })
+        );
+
+        // Cursor: monthly billing limits don't beat a weekly reset, while still counting toward room and caps.
+        let cursor_cs = [cand("claude", true), cand("cursor", true)];
+        let cursor_usage = |pct: f64, resets_h: i64| Usage {
+            harness: Harness::Cursor,
+            meters: vec![
+                Meter { model: Some("Cursor".into()), window: "Monthly, Cursor models (Auto, Composer and Cursor Grok)".into(), ..meter("model:Cursor", 0.0, Some(NOW + resets_h * HOUR)) },
+                Meter { model: Some("Other".into()), window: "Monthly, other models".into(), ..meter("model:Other", pct, Some(NOW + resets_h * HOUR)) },
+            ],
+            ..usage("cursor", 0.0, 0.0, None)
+        };
+        assert_eq!(
+            auto_pick(&cursor_cs, &[claude, cursor_usage(20.0, 4)], NOW),
+            Some(AutoPick { account: "claude".into(), reason: AutoReason::Reset, resets_at: Some(NOW + 8 * HOUR) })
+        );
+        // Without a weekly reset under way, Cursor's monthly percent still decides room and caps.
+        assert_eq!(
+            auto_pick(&cursor_cs, &[usage("claude", 10.0, 50.0, None), cursor_usage(20.0, 4)], NOW),
+            Some(AutoPick { account: "cursor".into(), reason: AutoReason::Room, resets_at: None })
+        );
+        assert_eq!(
+            auto_pick(&cursor_cs, &[usage("claude", 10.0, 50.0, None), cursor_usage(95.0, 4)], NOW),
+            Some(AutoPick { account: "claude".into(), reason: AutoReason::Room, resets_at: None })
         );
     }
 

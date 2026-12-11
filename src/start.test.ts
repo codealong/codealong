@@ -106,10 +106,13 @@ describe('Auto', () => {
     expect(pick([usage('claude', 10, 20, 100), usage('claude2', 0, 0, null)])?.account).toBe('claude');
   });
 
-  it('ignores shorter per-model window resets like Antigravity’s 5h bucket', () => {
+  it('ignores non-weekly per-model window resets across Antigravity, Codex, and Cursor', () => {
     const accounts: StartAccount[] = [
       ACCOUNTS[0],
       { name: 'antigravity', harness: 'antigravity', places: [ghostty], chosen: null, unavailable: null, defaultModel: null },
+      { name: 'codex', harness: 'codex', places: [ghostty], chosen: null, unavailable: null, defaultModel: null },
+      { name: 'codex2', harness: 'codex', places: [ghostty], chosen: null, unavailable: null, defaultModel: null },
+      { name: 'cursor', harness: 'cursor', places: [ghostty], chosen: null, unavailable: null, defaultModel: null },
     ];
     const personal: RoutingGroup = { name: 'personal', strategy: 'usage', members: [{ account: 'claude', model: '' }, { account: 'antigravity', model: '' }] };
     const ag = (weekH: number, fiveHPct: number, fiveH: number): Usage =>
@@ -117,8 +120,8 @@ describe('Auto', () => {
         account: 'antigravity',
         harness: 'antigravity',
         meters: [
-          { ...meter('model:Gemini', 28, NOW + weekH * HOUR), model: 'Gemini' },
-          { ...meter('model:Gemini:5h', fiveHPct, NOW + fiveH * HOUR), model: 'Gemini' },
+          { ...meter('model:Gemini', 28, NOW + weekH * HOUR), window: 'Weekly, Gemini models', model: 'Gemini' },
+          { ...meter('model:Gemini:5h', fiveHPct, NOW + fiveH * HOUR), window: '5h, Gemini models', model: 'Gemini' },
         ],
       });
     const claude = usage('claude', 10, 58, 8);
@@ -128,6 +131,56 @@ describe('Auto', () => {
     expect(autoPick(accounts, [claude, ag(6, 2, 4)], NOW, null, personal)).toEqual({ account: 'antigravity', reason: 'reset', resetsAt: NOW + 6 * HOUR, model: null, effort: null });
     // The 5h meter still counts toward fullness / near-limit.
     expect(autoPick(accounts, [claude, ag(6, 95, 4)], NOW, null, personal)).toEqual({ account: 'claude', reason: 'reset', resetsAt: NOW + 8 * HOUR, model: null, effort: null });
+
+    // Codex: a 5h Spark window resetting in 1h must not beat another account's 24h weekly reset,
+    // while a near-limit 5h Spark window still disqualifies the account.
+    const codexGroup: RoutingGroup = { name: 'codex-group', strategy: 'usage', members: [{ account: 'codex', model: '' }, { account: 'codex2', model: '' }] };
+    const codexSpark = (weekH: number, sparkWin: string, sparkPct: number, sparkH: number): Usage =>
+      fx.usage({
+        account: 'codex',
+        harness: 'codex',
+        meters: [
+          { ...meter('week', 20, NOW + weekH * HOUR), window: 'Weekly' },
+          { ...meter('model:GPT-5.3-Codex-Spark', sparkPct, NOW + sparkH * HOUR), window: sparkWin, model: 'GPT-5.3-Codex-Spark' },
+        ],
+      });
+    const codexSoon = usage('codex2', 10, 30, 24);
+    expect(autoPick(accounts, [codexSpark(72, '5h window, GPT-5.3-Codex-Spark only', 15, 1), codexSoon], NOW, null, codexGroup)).toEqual({
+      account: 'codex2',
+      reason: 'reset',
+      resetsAt: NOW + 24 * HOUR,
+      model: null,
+      effort: null,
+    });
+    expect(autoPick(accounts, [codexSpark(72, 'Weekly, GPT-5.3-Codex-Spark only', 15, 12), codexSoon], NOW, null, codexGroup)).toEqual({
+      account: 'codex',
+      reason: 'reset',
+      resetsAt: NOW + 12 * HOUR,
+      model: null,
+      effort: null,
+    });
+    expect(autoPick(accounts, [codexSpark(12, '5h window, GPT-5.3-Codex-Spark only', 95, 1), codexSoon], NOW, null, codexGroup)).toEqual({
+      account: 'codex2',
+      reason: 'reset',
+      resetsAt: NOW + 24 * HOUR,
+      model: null,
+      effort: null,
+    });
+
+    // Cursor: monthly billing limits don't beat a weekly reset, while still counting toward room and caps.
+    const cursorGroup: RoutingGroup = { name: 'cursor-group', strategy: 'usage', members: [{ account: 'claude', model: '' }, { account: 'cursor', model: '' }] };
+    const cursorUsage = (pct: number, resetsH: number): Usage =>
+      fx.usage({
+        account: 'cursor',
+        harness: 'cursor',
+        meters: [
+          { ...meter('model:Cursor', 0, NOW + resetsH * HOUR), window: 'Monthly, Cursor models (Auto, Composer and Cursor Grok)', model: 'Cursor' },
+          { ...meter('model:Other', pct, NOW + resetsH * HOUR), window: 'Monthly, other models', model: 'Other' },
+        ],
+      });
+    expect(autoPick(accounts, [claude, cursorUsage(20, 4)], NOW, null, cursorGroup)).toEqual({ account: 'claude', reason: 'reset', resetsAt: NOW + 8 * HOUR, model: null, effort: null });
+    expect(autoPick(accounts, [usage('claude', 10, 50, null), cursorUsage(20, 4)], NOW, null, cursorGroup)).toEqual({ account: 'cursor', reason: 'room', resetsAt: null, model: null, effort: null });
+    expect(autoPick(accounts, [usage('claude', 10, 50, null), cursorUsage(95, 4)], NOW, null, cursorGroup)).toEqual({ account: 'claude', reason: 'room', resetsAt: null, model: null, effort: null });
   });
 
   it('leaves the last room before a reset to the sessions already running there', () => {
