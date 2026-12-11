@@ -1455,7 +1455,9 @@ impl crate::harness::Adapter for Antigravity {
         let dir = folder_of(ctx.account, s);
         let model = s.model.clone().or_else(|| turn_model(&dir, &s.id));
         let mode = s.mode.clone().or_else(|| turn_mode(&dir, &s.id));
-        side::recipe(ctx.account, s, cwd, &dir, model, mode)
+        let skips = self.skips_permission_prompts(ctx, s)
+            || matches!(mode.as_ref().filter(|m| !m.expected).map(|m| &m.kind), Some(ModeKind::Skips));
+        side::recipe(ctx.account, s, cwd, &dir, model, mode, skips)
     }
 
     /// `CLOUD_CODE`'s host, where `agy` sends the model's requests (its error notes name it).
@@ -3827,5 +3829,69 @@ mod tests {
         assert_eq!(saved["mcpServers"]["chrome-devtools"]["env"]["FOO"], "bar");
         assert!(saved["mcpServers"]["chrome-devtools"].get("disabled").is_none(), "{saved}");
         assert_eq!(antigravity_chrome_status(&skills_acct, &skills_home, &on_env).state, ChromeState::Ready);
+    }
+
+    #[test]
+    fn hosted_default_mode_side_skips_permissions_when_settings_always_proceed() {
+        use crate::harness::Adapter;
+        let dir = crate::fixtures::scratch("agy-side-hosted-default");
+        let app_home = dir.join(APP_DIR);
+        let cli_home = dir.join(CLI_DIR);
+        std::fs::create_dir_all(&app_home).unwrap();
+        std::fs::create_dir_all(&cli_home).unwrap();
+        std::fs::write(cli_home.join("settings.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
+
+        let acct = AccountCfg {
+            name: "antigravity".into(),
+            harness: "antigravity".into(),
+            home: app_home.to_string_lossy().into_owned(),
+            command: Some(crate::procs::posix_tool("true").to_string()),
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+            effort: None,
+        };
+        let ctx = Ctx { account: &acct };
+        let perm_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": "p1",
+            "method": "session/request_permission",
+            "params": {
+                "toolCall": { "name": "run_command", "title": "find ." },
+                "options": [
+                    { "optionId": "allow", "kind": "allow_once" },
+                    { "optionId": "deny", "kind": "reject_once" }
+                ]
+            }
+        });
+
+        // Hosted parent in ACP `default` mode (which `acp::options::overlay` maps to `ModeKind::Asks`
+        // with `id: "default"`): inherits `always-proceed` from `settings.json`, matching `auto_allows`.
+        let mut s = Session::new(Harness::Antigravity, "antigravity", "s-hosted");
+        s.hosted = true;
+        s.mode = Antigravity.mode("default").map(|m| m.with_id("default"));
+        let mut recipe = Antigravity.side(&ctx, &s, &dir).unwrap();
+        assert!(recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
+        let (_, r) = recipe.dialect.hear(&perm_req);
+        assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "allow" }));
+
+        // Hosted parent in Plan mode does NOT skip permissions even with `always-proceed` in settings.
+        let mut plan = s.clone();
+        plan.mode = Antigravity.mode("plan").map(|m| m.with_id("plan"));
+        let mut recipe = Antigravity.side(&ctx, &plan, &dir).unwrap();
+        assert!(!recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
+        let (_, r) = recipe.dialect.hear(&perm_req);
+        assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "deny" }));
+
+        // Switching settings to `request-review` stops skipping in default mode and denies via `reject_once`.
+        std::fs::write(cli_home.join("settings.json"), r#"{"toolPermission":"request-review"}"#).unwrap();
+        let mut recipe = Antigravity.side(&ctx, &s, &dir).unwrap();
+        assert!(!recipe.args.iter().any(|a| a == "--dangerously-skip-permissions"), "{:?}", recipe.args);
+        let (_, r) = recipe.dialect.hear(&perm_req);
+        assert_eq!(r[0]["result"]["outcome"], serde_json::json!({ "outcome": "selected", "optionId": "deny" }));
     }
 }
