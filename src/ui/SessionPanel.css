@@ -9,12 +9,12 @@
   overflow: hidden;
 }
 
-.ca-win-body.is-panel-max .ca-sessinsp > * {
+.ca-win-body.is-panel-max .ca-sessinsp > :not(.ca-composer:is(.is-approval, .is-waiting)) {
   padding-inline: max(var(--space-4), (100% - 860px) / 2);
 }
-/* A call to allow, questions to answer or a wait is a card as wide as the message box under it
-   (SessionReply.css), so it keeps to the same column, by its margins. */
-.ca-win-body.is-panel-max .ca-sessinsp > :is(.ca-thread, .ca-blocker-stack) + .ca-composer:is(.is-approval, .is-waiting) {
+/* A call to allow, questions to answer, a bot's open-asks tray, or a wait is a card as wide as the
+   message box under it (SessionReply.css), so it keeps to the same column, by its margins. */
+.ca-win-body.is-panel-max .ca-sessinsp > .ca-composer:is(.is-approval, .is-waiting) {
   margin-inline: max(var(--space-4), (100% - 860px) / 2);
 }
 

@@ -286,7 +286,7 @@ html.is-notch body {
 /* The box, at the shape's foot, on the notch's black as the conversation over it is: the field
    stands a step off the black, with no rule or strip of its own over it, as elsewhere
    (SessionReply.css). */
-.ca-notch-card .ca-composer {
+.ca-notch-card .ca-composer:not(.is-approval, .is-waiting) {
   background: var(--notch);
 }
 .ca-notch-card .ca-composer-field {

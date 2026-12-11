@@ -18,7 +18,7 @@ export type BotAskStatus = 'open' | 'answered' | 'dismissed' | 'superseded';
 
 /** A row of a bot's conversation as its panel shows it. */
 export type BotRow =
-  | { kind: 'you'; entry: BotEntry }
+  | { kind: 'you'; entry: BotEntry; asked?: Question[] }
   /** A reply, a post, or a turn that failed: what it says to you. */
   | { kind: 'said'; entry: BotEntry }
   /** Turns in a row that said nothing to you, folded into one line. */
@@ -133,19 +133,19 @@ function askState(entry: BotEntry, after: readonly BotEntry[]): Pick<Extract<Bot
   return { status: 'open', answered: null, superseded: false };
 }
 
-/** The rows `entries` show as, oldest first: quiet turns in a row are one row. */
+/** The rows `entries` show as, oldest first: quiet turns in a row are one row. Targeted answers
+ *  stay in the timeline as `you` rows (carrying their ask's questions so `BotConversation` renders
+ *  them through the same right-aligned `<YourAnswers>` bubble as agent sessions). */
 export function botRows(entries: readonly BotEntry[]): BotRow[] {
   const rows: BotRow[] = [];
-  // Track the ask row immediately preceding a targeted answer (ignoring quiet turns) so answering
-  // right after an ask doesn't render a duplicate `You` bubble right under the answered ask card.
-  let adjacentAskKey: string | null = null;
+  const askByKey = new Map<string, BotAsk>();
   for (const [i, entry] of entries.entries()) {
     if (entry.kind === 'dismiss') continue;
     if (entry.kind === 'ask') {
       const ask = askFromEntry(entry);
+      askByKey.set(askKeyOf(entry), ask);
       const state = askState(entry, entries.slice(i + 1));
       rows.push({ kind: 'ask', entry, ask, ...state });
-      adjacentAskKey = askKeyOf(entry);
       continue;
     }
     if (isQuiet(entry)) {
@@ -155,17 +155,11 @@ export function botRows(entries: readonly BotEntry[]): BotRow[] {
       continue;
     }
     if (entry.kind === 'you') {
-      if (entry.replyTo && entry.replyTo === adjacentAskKey) {
-        adjacentAskKey = null;
-        continue;
-      }
-      adjacentAskKey = null;
-      rows.push({ kind: 'you', entry });
+      const asked = entry.replyTo ? askByKey.get(entry.replyTo)?.questions : undefined;
+      rows.push(asked ? { kind: 'you', entry, asked } : { kind: 'you', entry });
     } else if (entry.kind === 'took-over') {
-      adjacentAskKey = null;
       rows.push({ kind: 'took-over', entry });
     } else {
-      adjacentAskKey = null;
       rows.push({ kind: 'said', entry });
     }
   }

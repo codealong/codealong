@@ -14,27 +14,33 @@
    room between the conversation and the field, which runs down to it and fades out under its top
    edge (SessionThread.css), with a call to allow, questions to answer or a wait between them. The
    notch's box is the same, on the notch's black (Notch.css). */
-:is(.ca-thread, .ca-blocker-stack) + .ca-composer:not(.is-approval, .is-waiting) {
+:is(.ca-thread, .ca-waitingruns, .ca-live, .ca-blocker-stack) + .ca-composer:not(.is-approval, .is-waiting) {
   padding-top: 0;
   border-top: 0;
 }
-/* A call to allow, questions to answer, or a wait Codealong can say no more of, there: a tinted
-   card as wide as the field, just over it, as suggested replies are, rather than a strip across
-   the panel with a rule under it. Its sides are as near its edge as its top, which keeps a
-   command's line as wide as it can. It takes no more height than the strip did: in a card too
-   short for its questions they're at their least already (`.is-questions`), and more would push
-   the field out of the card. */
-:is(.ca-thread, .ca-blocker-stack) + .ca-composer:is(.is-approval, .is-waiting) {
+/* A call to allow, questions to answer, a bot's open-asks tray, or a wait Codealong can say no
+   more of: a tinted card as wide as the field, docked directly over it (or stacked beside another
+   docked card), rather than a strip across the panel with a rule under it. Its sides are as near
+   its edge as its top, which keeps a command's line as wide as it can. It takes no more height
+   than the strip did: in a card too short for its questions they're at their least already
+   (`.is-questions`), and more would push the field out of the card. */
+.ca-composer:is(.is-approval, .is-waiting) {
   margin-inline: var(--space-4);
   padding: var(--space-3);
   border-top: 0;
   border-radius: var(--radius-lg);
 }
+.ca-composer:is(.is-approval, .is-waiting) + .ca-composer:is(.is-approval, .is-waiting) {
+  margin-top: var(--space-2);
+}
 .ca-composer:is(.is-approval, .is-waiting) + .ca-composer:not(.is-approval, .is-waiting) {
   padding-top: var(--space-2);
   border-top: 0;
 }
-.ca-reply-scroll > :is(.ca-thread, .ca-blocker-stack) + .ca-composer:is(.is-approval, .is-waiting) {
+.ca-composer:is(.is-approval, .is-waiting) + .ca-sidestrip {
+  margin-top: var(--space-2);
+}
+.ca-reply-scroll > .ca-composer:is(.is-approval, .is-waiting) {
   margin-inline: 12px;
   padding: 10px 12px;
 }

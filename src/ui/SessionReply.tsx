@@ -1132,8 +1132,12 @@ export interface ReplyProps {
   /** Its account selector lists other accounts' models (`ComposerProps.moves`). */
   moves?: AccountMoves;
   onMove?: (to: string, model?: string | null, modelLabel?: string | null) => void;
-  /** What its panel offers above the box (`ComposerProps.above`). */
+  /** What its panel offers inside the composer right above the field (`ComposerProps.above`):
+   *  moved note or snooze suggestion. */
   above?: ReactNode;
+  /** A docked card rendered alongside `Approval` as a direct flex sibling over `SideStrip` and
+   *  `Composer` (e.g. a bot's open-asks tray `BotAskOver`), never nested inside `Composer`. */
+  docked?: ReactNode;
 }
 
 /** A session's side conversation in a window of its own (kept.rs `pop_side`, Peek.tsx): the
@@ -1151,7 +1155,7 @@ export function SideReply({ session, terminal, inWindow }: { session: Session; t
 /** The bottom of a session's panel: what it waits on you for, if anything, its side conversation
  *  while it has one, and the box that sends it a message. The box is the same one throughout, so
  *  it keeps what's in it as the session starts and stops waiting. */
-export function Reply({ session, terminal, device, runIn, runsUnder, onOpen, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onNext, onAsked, sayKeys, moves, onMove, above }: ReplyProps) {
+export function Reply({ session, terminal, device, runIn, runsUnder, onOpen, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onNext, onAsked, sayKeys, moves, onMove, above, docked }: ReplyProps) {
   const waiting = !takesReply(session);
   // What the box's ⌘⏎ and ⌘⌫ do, once there's a call to answer here.
   const [call, setCall] = useState<CallKeys | null>(null);
@@ -1161,6 +1165,7 @@ export function Reply({ session, terminal, device, runIn, runsUnder, onOpen, aut
   return (
     <>
       {waiting && <Approval key={`wait:${session.key}`} session={session} terminal={terminal} deviceName={device?.name} onOpen={onOpen} onAnswered={onAnswered} keys={keys} onKeys={takeKeys} onNext={onNext} />}
+      {docked}
       <SideStrip key={`side:${session.key}`} sideKey={session.key} words={SESSION_SIDES} />
       <Composer key={`box:${session.key}`} session={session} terminal={terminal} autoFocus={autoFocus} waiting={boxAnswers(session)} onSending={onSending} onSent={onSent} onFailed={onFailed} onNext={onNext} onAsked={onAsked} keyed={keys} onAllow={callKeys?.allow} onDeny={callKeys?.deny} onDenySaying={callKeys?.denySaying} asked={callKeys?.asked} runIn={runIn} runsUnder={runsUnder} sayKeys={sayKeys} moves={moves} onMove={onMove} above={above} machine={device} />
     </>

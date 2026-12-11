@@ -776,7 +776,45 @@ function withBots(out, opts) {
         },
       ],
     };
-    window.__BOT_SAID__.push(ask1, ask2);
+    var askDone = {
+      kind: 'ask',
+      id: 'ask-boundary',
+      at: now - 25 * min,
+      session: key,
+      n: 14,
+      title: 'Boundary & rotation policy',
+      questions: [
+        {
+          question: 'Record this event in the audit log?',
+          header: 'Record',
+          options: [{ label: 'Log event' }, { label: 'Skip' }],
+          multiSelect: false,
+        },
+        {
+          question: 'Keep helpers inside the boundary group?',
+          header: 'Prevent',
+          options: [{ label: 'Boundary on both groups' }, { label: 'Leave open' }],
+          multiSelect: false,
+        },
+        {
+          question: 'What should happen to the leftover transcript copy on the individual account once the helper finishes?',
+          options: [{ label: 'Delete it' }, { label: 'Keep it' }],
+          multiSelect: false,
+        },
+      ],
+    };
+    var ansDone = {
+      kind: 'you',
+      at: now - 23 * min,
+      replyTo: 'ask-boundary',
+      text: 'Log event; Boundary on both groups; Delete it',
+      answers: {
+        'Record this event in the audit log?': ['Log event'],
+        'Keep helpers inside the boundary group?': ['Boundary on both groups'],
+        'What should happen to the leftover transcript copy on the individual account once the helper finishes?': ['Delete it'],
+      },
+    };
+    window.__BOT_SAID__.push(askDone, ansDone, ask1, ask2);
     out.bots.filter(function (b) { return b.id === 'b-sec'; })[0].asks = [
       { id: ask1.id, at: ask1.at, title: ask1.title, questions: ask1.questions },
       { id: ask2.id, at: ask2.at, title: ask2.title, questions: ask2.questions, about: ask2.about },

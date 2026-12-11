@@ -15,7 +15,23 @@
       return until(function () { return q('.ca-botask-tray'); }, 5000, 'its open-asks tray above the composer');
     })
     .then(function (tray) {
+      var panel = q('.ca-sessinsp');
+      var field = q('.ca-composer-field', panel);
+      var trayStyle = getComputedStyle(tray);
+      var trayRect = tray.getBoundingClientRect();
+      var fieldRect = field.getBoundingClientRect();
+      check('tray is docked as a sibling of Composer, not nested inside another .ca-composer', !tray.parentElement.closest('.ca-composer'));
+      check('tray has rounded corners like SessionApproval', trayStyle.borderTopLeftRadius !== '0px' && trayStyle.borderBottomLeftRadius !== '0px', trayStyle.borderRadius);
+      check('tray has no top rule', trayStyle.borderTopWidth === '0px', trayStyle.borderTopWidth);
+      check('tray aligns cleanly with the message box width', Math.abs(trayRect.left - fieldRect.left) <= 1 && Math.abs(trayRect.right - fieldRect.right) <= 1, Math.round(trayRect.left) + '–' + Math.round(trayRect.right) + ' vs ' + Math.round(fieldRect.left) + '–' + Math.round(fieldRect.right));
       check('inline conversation shows open-ask pointers', all('.ca-botconv .ca-botask-conv').length === 2, String(all('.ca-botconv .ca-botask-conv').length));
+      var past = q('.ca-botconv .ca-botask-past');
+      check('answered ask renders as a quiet expandable row on the left', !!past && /Asked you · Boundary & rotation policy/.test(past.textContent), past ? past.textContent : 'missing');
+      var bubble = q('.ca-botconv .ca-thread-said.is-you .ca-thread-you.ca-thread-answers');
+      var ansRows = bubble ? all('.ca-thread-answered', bubble) : [];
+      var ansTops = ansRows.map(function (r) { var first = r.firstElementChild; return first ? Math.round(first.getBoundingClientRect().top) : 0; });
+      check('answered multi-question bot ask renders in a right-aligned YourAnswers bubble with each question on its own row', ansRows.length === 3 && ansTops[1] > ansTops[0] && ansTops[2] > ansTops[1], JSON.stringify(ansTops));
+      check('long headerless question wraps as muted text, not a chip, inside the bubble', !!bubble && !!q('.ca-thread-asked.is-question', bubble) && bubble.getBoundingClientRect().right <= q('.ca-botconv').getBoundingClientRect().right + 1, bubble ? String(Math.round(bubble.getBoundingClientRect().width)) : 'missing');
       check('oldest ask opens first in the tray', /Image library advisory/.test((q('.ca-botask-title', tray) || {}).textContent || ''), tray.textContent.slice(0, 180));
       var queued = all('.ca-botask-qrow', tray);
       check('second ask waits as a queued row below', queued.length === 1 && /Sweep decisions/.test(queued[0].textContent) && /2 questions/.test(queued[0].textContent), queued.map(function (r) { return r.textContent; }).join('|'));

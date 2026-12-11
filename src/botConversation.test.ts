@@ -169,13 +169,15 @@ describe('a bot’s conversation', () => {
     expect(multi.some((r) => r.kind === 'you' && r.entry.at === 25)).toBe(true);
     expect(multi.some((r) => r.kind === 'you' && r.entry.at === 30)).toBe(true);
 
-    // Adjacent targeted answer right after its ask is folded into the answered ask card (no duplicate You bubble).
+    // Targeted answers stay in the timeline as `you` rows carrying their ask's questions so
+    // BotConversation renders them in the same right-aligned YourAnswers bubble as agent sessions.
     const adjacent = botRows([
-      entry('ask', 10, { id: 'ask-c', title: 'Refresh', questions: [{ question: 'Run?', options: [{ label: 'Yes' }], multiSelect: false }] }),
+      entry('ask', 10, { id: 'ask-c', title: 'Refresh', questions: [{ question: 'Run?', header: 'Refresh', options: [{ label: 'Yes' }], multiSelect: false }] }),
       entry('you', 11, { text: 'Yes', replyTo: 'ask-c', answers: { 'Run?': ['Yes'] } }),
       entry('reply', 12, { text: 'Done.', heard: 11 }),
     ]);
-    expect(adjacent.map((r) => r.kind)).toEqual(['ask', 'said']);
+    expect(adjacent.map((r) => r.kind)).toEqual(['ask', 'you', 'said']);
+    expect(adjacent[1].kind === 'you' ? adjacent[1].asked?.map((q) => q.header) : null).toEqual(['Refresh']);
   });
 
   it('has what of a session’s record went to you: its replies there, and a copy’s before it, by their words and when', () => {

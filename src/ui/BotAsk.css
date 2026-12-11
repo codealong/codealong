@@ -34,11 +34,11 @@
   margin: -4px -5px -4px auto;
 }
 .ca-botask-context {
+  max-height: 220px;
+  overflow: auto;
   color: var(--ink-2);
   font: var(--type-meta);
-}
-.ca-botask-context p {
-  margin: 0;
+  overflow-wrap: anywhere;
 }
 .ca-botask-about {
   display: flex;
@@ -72,10 +72,14 @@
 /* Queued open asks stacked below the expanded ask's footer, oldest first. */
 .ca-botask-queue {
   display: grid;
-  margin: 4px -12px -10px;
+  margin: 4px calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
   border-top: 1px solid color-mix(in srgb, var(--attn) 22%, transparent);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   background: color-mix(in srgb, var(--attn) 5%, transparent);
   overflow: hidden;
+}
+.ca-botask-tray.is-compact .ca-botask-queue {
+  margin-bottom: -10px;
 }
 .ca-botask-qrow {
   display: flex;
@@ -199,9 +203,6 @@
   color: var(--ink-2);
   font: var(--type-reading);
 }
-.ca-botask-conv-text p {
-  margin: 0;
-}
 .ca-botask-conv-qs {
   display: flex;
   flex-wrap: wrap;
@@ -256,52 +257,25 @@
   flex: none;
 }
 
-/* Answered, dismissed, and legacy superseded asks in the conversation. */
-.ca-botask {
-  display: grid;
-  gap: var(--space-2);
-  margin-top: 6px;
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-.ca-botask-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink-2);
-  font: var(--type-meta-strong);
-}
-.ca-botask-head .ca-icon {
-  flex: none;
+/* Answered, dismissed, and legacy superseded asks: quiet expandable `ToolLine` rows matching
+   agent sessions' `Asks you` calls, while your answers show in your right-aligned bubble. */
+.ca-botask-past.is-dismissed .ca-thread-toolhead {
   color: var(--ink-3);
 }
-.ca-botask-answered-title {
-  margin: 0;
-  color: var(--ink);
-  font: var(--type-heading-sm);
-}
-.ca-botask-answered .ca-thread-answers {
-  display: grid;
-  gap: 6px;
-}
-.ca-botask-ansrow {
-  display: flex;
-  align-items: baseline;
+.ca-botask-past .ca-thread-tooldetail {
   gap: var(--space-2);
-  min-width: 0;
 }
-.ca-botask-ansval {
-  color: var(--ink);
-  font: var(--type-reading);
-  overflow-wrap: anywhere;
+.ca-botask-past .ca-botask-context {
+  max-height: none;
+  overflow: visible;
+}
+.ca-botask-past-status {
+  flex: none;
+  color: var(--ink-3);
+  font: var(--type-caption);
 }
 .ca-botask-done {
   margin: 0;
   color: var(--ink-2);
   font: var(--type-meta);
-}
-.ca-botask.is-dismissed {
-  padding: var(--space-2) var(--space-3);
 }
