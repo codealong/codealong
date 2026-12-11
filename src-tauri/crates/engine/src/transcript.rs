@@ -391,7 +391,7 @@ fn copied_before<'a>(find: &impl Fn(&str) -> Found<'a>, copied: &impl Fn(&Sessio
 
 /// The key of the session whose record `s` shows until it writes its own (`Session::continues`):
 /// its origin names it, on whichever account that's on (claude/reader.rs `records_in`).
-fn shows(s: &Session) -> Option<String> {
+pub(crate) fn shows(s: &Session) -> Option<String> {
     let id = s.continues.as_ref()?;
     Some(s.origin.as_ref().map(|o| o.key.clone()).filter(|k| k.ends_with(&format!(":{id}"))).unwrap_or_else(|| Session::key_for(s.harness, &s.account, id)))
 }
