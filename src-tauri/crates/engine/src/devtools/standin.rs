@@ -1,0 +1,352 @@
+//! What `codealong browser mcp` answers by itself until its session first calls one of the
+//! browser's tools, so that chrome-devtools-mcp (npx's `npm exec` and its node, some 90 MB
+//! between them) runs only in the sessions that drive Chrome. With `[browser] devtools_mcp` on,
+//! every session of every account starts the server, and most never call it.
+//!
+//! The harness's `initialize` and `tools/list` are answered with what chrome-devtools-mcp
+//! answered them the last time it ran for the same command line and protocol version (`Known`,
+//! browser-mcp.json); `ping` and `logging/setLevel` as it answers them, with nothing; a request
+//! of a kind its `capabilities` leave out (`resources/list`, `prompts/list`) as its MCP library
+//! does, not found. The notifications that come meanwhile are the harness's `initialized`,
+//! which the server is told as it starts, and cancellations of what was answered here. Anything
+//! else (a tool's call) starts it (`Step::Pass`): it's told the harness's own `initialize`
+//! under an id of Codealong's (`hello_again`), then `notifications/initialized`, and asked its
+//! tools; when they aren't what the harness was told, the harness is told they changed
+//! (`notifications/tools/list_changed`, which chrome-devtools-mcp says it sends) and the next
+//! session gets the new ones (`check`). With nothing known for a command line yet (the first
+//! session after a new version), the server starts with its session, as it always did, and its
+//! answers are kept (`heard`).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::devtools::VERSION;
+
+/// The ids of Codealong's own requests to chrome-devtools-mcp, which no harness's are: their
+/// answers aren't passed on.
+pub const OWN: &str = "codealong:";
+const HELLO_ID: &str = "codealong:initialize";
+pub const TOOLS_ID: &str = "codealong:tools";
+
+/// How long answers kept for a command line no session has started a server for are kept.
+const KEPT_FOR_MS: i64 = 30 * 24 * 3_600_000;
+
+/// What chrome-devtools-mcp answered a harness's `initialize` and `tools/list` with, their
+/// results, and when it last did (ms).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Answers {
+    pub initialize: Value,
+    pub tools: Value,
+    #[serde(default)]
+    pub at: i64,
+}
+
+/// A command line and protocol version (`key`) → what chrome-devtools-mcp answered for them.
+pub type Known = BTreeMap<String, Answers>;
+
+pub fn path() -> PathBuf {
+    crate::config::support_dir().join("browser-mcp.json")
+}
+
+/// The key for chrome-devtools-mcp's arguments after Codealong's, `extra`, and the protocol
+/// version a harness asked for: its answers depend on both.
+pub fn key(extra: &[String], protocol: &str) -> String {
+    format!("chrome-devtools-mcp@{VERSION} {} protocol {protocol}", serde_json::to_string(extra).unwrap_or_default())
+}
+
+/// Puts `answers` in `known` under `key`, and lets go of what wasn't answered for a month.
+pub fn keep(known: &mut Known, key: &str, answers: Answers) {
+    known.retain(|k, a| k == key || answers.at - a.at < KEPT_FOR_MS);
+    known.insert(key.to_string(), answers);
+}
+
+/// What's done with a line the harness sent.
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    /// This goes back to the harness: the answer to its request.
+    Answer(Value),
+    /// It's chrome-devtools-mcp's, which is started first when it isn't running.
+    Pass,
+    /// Nothing: a notification for a server that isn't running.
+    Drop,
+}
+
+/// Whose answer the harness waits for that's kept in `Known`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Asked {
+    Initialize,
+    Tools,
+}
+
+/// One session's stand-in.
+#[derive(Debug)]
+pub struct Standin {
+    extra: Vec<String>,
+    known: Known,
+    /// The harness's `initialize`, once it came.
+    hello: Option<Value>,
+    /// What the harness was answered from `known`, for checking once the server runs.
+    told: Option<Answers>,
+    running: bool,
+    /// The harness's requests whose answers are to be kept, and what came of them so far.
+    asked: Vec<(Value, Asked)>,
+    heard_initialize: Option<Value>,
+}
+
+impl Standin {
+    pub fn new(extra: &[String], known: Known) -> Standin {
+        Standin { extra: extra.to_vec(), known, hello: None, told: None, running: false, asked: Vec::new(), heard_initialize: None }
+    }
+
+    /// The key for this session's protocol version, once the harness said it.
+    pub fn key(&self) -> Option<String> {
+        let protocol = self.hello.as_ref()?.pointer("/params/protocolVersion").and_then(Value::as_str).unwrap_or_default();
+        Some(key(&self.extra, protocol))
+    }
+
+    /// Whether the harness was answered here, so a server started for it is told what it said.
+    pub fn lazy(&self) -> bool {
+        self.told.is_some()
+    }
+
+    /// Takes a line the harness sent.
+    pub fn sent(&mut self, line: &Value) -> Step {
+        let method = line.get("method").and_then(Value::as_str);
+        let id = line.get("id").filter(|id| !id.is_null());
+        if method == Some("initialize") && !self.running {
+            self.hello = Some(line.clone());
+            self.told = self.key().and_then(|k| self.known.get(&k)).cloned();
+        }
+        if self.running || self.told.is_none() {
+            self.asking(method, id);
+            return Step::Pass;
+        }
+        let Some(told) = &self.told else { return Step::Pass };
+        match (method, id) {
+            (Some("initialize"), Some(id)) => Step::Answer(answer(id, told.initialize.clone())),
+            (Some("tools/list"), Some(id)) if line.pointer("/params/cursor").is_none() => Step::Answer(answer(id, told.tools.clone())),
+            (Some("ping" | "logging/setLevel"), Some(id)) => Step::Answer(answer(id, json!({}))),
+            (Some(m), Some(id)) if !offers(&told.initialize, m) => Step::Answer(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } })),
+            (Some(_), Some(_)) => Step::Pass,
+            // A notification, or an answer to nothing asked: the server isn't running.
+            _ => Step::Drop,
+        }
+    }
+
+    /// Notes a request whose answer goes into `known`, where nothing was known for it.
+    fn asking(&mut self, method: Option<&str>, id: Option<&Value>) {
+        let (Some(id), false) = (id, self.lazy()) else { return };
+        match method {
+            Some("initialize") => self.asked.push((id.clone(), Asked::Initialize)),
+            Some("tools/list") => self.asked.push((id.clone(), Asked::Tools)),
+            _ => {}
+        }
+    }
+
+    /// chrome-devtools-mcp runs now.
+    pub fn started(&mut self) {
+        self.running = true;
+    }
+
+    /// It stopped, or never started.
+    pub fn stopped(&mut self) {
+        self.running = false;
+    }
+
+    /// The harness's `initialize`, under Codealong's own id, for a server started after the
+    /// harness was answered here.
+    pub fn hello_again(&self) -> Option<Value> {
+        let mut hello = self.hello.clone()?;
+        hello["id"] = Value::from(HELLO_ID);
+        Some(hello)
+    }
+
+    /// Takes a line chrome-devtools-mcp wrote that went on to the harness: the answers asked
+    /// for there, once both came, go into `known`, which is to be saved with what's returned.
+    pub fn heard(&mut self, line: &Value, now: i64) -> Option<(String, Answers)> {
+        if line.get("method").is_some() {
+            return None;
+        }
+        let id = line.get("id")?;
+        let i = self.asked.iter().position(|(a, _)| a == id)?;
+        let (_, asked) = self.asked.remove(i);
+        let result = line.get("result")?.clone();
+        match asked {
+            Asked::Initialize => {
+                self.heard_initialize = Some(result);
+                None
+            }
+            // A list in pages can't be answered from one.
+            Asked::Tools if result.get("nextCursor").is_some() => None,
+            Asked::Tools => {
+                let answers = Answers { initialize: self.heard_initialize.clone()?, tools: result, at: now };
+                let key = self.key()?;
+                keep(&mut self.known, &key, answers.clone());
+                Some((key, answers))
+            }
+        }
+    }
+
+    /// What a server started after the harness was answered here answered to `hello_again` and
+    /// to `tools/list`: whether its tools aren't the ones the harness was told, and the answers
+    /// to keep in their place, with when.
+    pub fn check(&mut self, initialize: Value, tools: Value, now: i64) -> (bool, Option<(String, Answers)>) {
+        let changed = self.told.as_ref().is_some_and(|t| t.tools != tools);
+        let answers = Answers { initialize, tools, at: now };
+        let key = self.key();
+        if let Some(key) = &key {
+            keep(&mut self.known, key, answers.clone());
+        }
+        if changed {
+            self.told = Some(answers.clone());
+        }
+        (changed, key.map(|k| (k, answers)))
+    }
+}
+
+/// The answer to request `id`.
+fn answer(id: &Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+/// Whether a server whose `initialize` answered `hello` takes requests of `method`: those of a
+/// kind of its `capabilities` (`resources/list` needs `resources`), and the rest, which no
+/// capability says.
+fn offers(hello: &Value, method: &str) -> bool {
+    let kind = match method.split('/').next().unwrap_or_default() {
+        "resources" => "resources",
+        "prompts" => "prompts",
+        "completion" => "completions",
+        _ => return true,
+    };
+    hello.pointer(&format!("/capabilities/{kind}")).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROTOCOL: &str = "2025-06-18";
+
+    fn hello(id: i64, protocol: &str) -> Value {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "initialize", "params": { "protocolVersion": protocol, "capabilities": { "roots": {} }, "clientInfo": { "name": "harness", "version": "1" } } })
+    }
+
+    fn request(id: i64, method: &str) -> Value {
+        json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": {} })
+    }
+
+    fn note(method: &str) -> Value {
+        json!({ "jsonrpc": "2.0", "method": method })
+    }
+
+    fn served() -> Answers {
+        Answers {
+            initialize: json!({ "protocolVersion": PROTOCOL, "capabilities": { "logging": {}, "tools": { "listChanged": true } }, "serverInfo": { "name": "chrome_devtools", "version": VERSION } }),
+            tools: json!({ "tools": [{ "name": "new_page" }, { "name": "click" }] }),
+            at: 1,
+        }
+    }
+
+    fn known_for(extra: &[String], protocol: &str) -> Known {
+        Known::from([(key(extra, protocol), served())])
+    }
+
+    fn result_of(step: Step) -> Value {
+        match step {
+            Step::Answer(a) => a,
+            other => panic!("not answered here: {other:?}"),
+        }
+    }
+
+    /// A session that never calls a tool is answered all it asks, and nothing starts.
+    #[test]
+    fn answers_what_a_session_asks_before_its_first_call() {
+        let mut s = Standin::new(&[], known_for(&[], PROTOCOL));
+        let hi = result_of(s.sent(&hello(0, PROTOCOL)));
+        assert_eq!((hi["id"].clone(), hi["result"].clone()), (json!(0), served().initialize));
+        assert!(s.lazy());
+        assert_eq!(s.sent(&note("notifications/initialized")), Step::Drop);
+        assert_eq!(result_of(s.sent(&request(1, "tools/list")))["result"], served().tools);
+        assert_eq!(result_of(s.sent(&request(2, "ping")))["result"], json!({}));
+        assert_eq!(result_of(s.sent(&request(3, "logging/setLevel")))["result"], json!({}));
+        // What its capabilities leave out, as its MCP library answers it.
+        assert_eq!(result_of(s.sent(&request(4, "resources/list")))["error"]["code"], -32601);
+        assert_eq!(result_of(s.sent(&request(5, "prompts/list")))["error"]["code"], -32601);
+        assert_eq!(s.sent(&note("notifications/cancelled")), Step::Drop);
+        assert!(!s.running);
+        // A tool's call is the server's.
+        assert_eq!(s.sent(&request(6, "tools/call")), Step::Pass);
+        // Started, it's told what the harness said, under an id of Codealong's own.
+        let again = s.hello_again().unwrap();
+        assert_eq!((again["id"].clone(), again["params"].clone()), (json!(HELLO_ID), hello(0, PROTOCOL)["params"].clone()));
+        s.started();
+        assert_eq!(s.sent(&request(7, "tools/list")), Step::Pass);
+        assert_eq!(s.sent(&note("notifications/cancelled")), Step::Pass);
+    }
+
+    /// The first session after a new version, or with other arguments or another protocol
+    /// version, starts the server with it, and what it answers is kept for the next.
+    #[test]
+    fn keeps_what_the_server_answered_where_nothing_was_known() {
+        let isolated = ["--isolated".to_string()];
+        let mut s = Standin::new(&isolated, known_for(&[], PROTOCOL));
+        assert_eq!(s.sent(&hello(0, PROTOCOL)), Step::Pass);
+        assert!(!s.lazy());
+        s.started();
+        assert_eq!(s.sent(&note("notifications/initialized")), Step::Pass);
+        assert_eq!(s.sent(&request(1, "tools/list")), Step::Pass);
+        assert_eq!(s.heard(&answer(&json!(0), served().initialize), 50), None);
+        // A request the server makes of the harness isn't an answer.
+        assert_eq!(s.heard(&json!({ "id": 1, "method": "roots/list" }), 50), None);
+        let (key, kept) = s.heard(&answer(&json!(1), served().tools), 50).unwrap();
+        assert_eq!(key, super::key(&isolated, PROTOCOL));
+        assert_eq!(kept, Answers { at: 50, ..served() });
+        // The next session with those arguments is answered from them.
+        let mut next = Standin::new(&isolated, s.known.clone());
+        assert!(matches!(next.sent(&hello(0, PROTOCOL)), Step::Answer(_)));
+        // Another protocol version isn't: its answer may say otherwise.
+        let mut other = Standin::new(&isolated, s.known.clone());
+        assert_eq!(other.sent(&hello(0, "2024-11-05")), Step::Pass);
+    }
+
+    /// A list in pages isn't kept: only a whole one can be answered here.
+    #[test]
+    fn a_list_in_pages_is_not_kept() {
+        let mut s = Standin::new(&[], Known::new());
+        s.sent(&hello(0, PROTOCOL));
+        s.started();
+        s.sent(&request(1, "tools/list"));
+        s.heard(&answer(&json!(0), served().initialize), 50);
+        assert_eq!(s.heard(&answer(&json!(1), json!({ "tools": [], "nextCursor": "2" })), 50), None);
+    }
+
+    #[test]
+    fn says_when_the_started_servers_tools_are_not_what_the_harness_was_told() {
+        let mut s = Standin::new(&[], known_for(&[], PROTOCOL));
+        s.sent(&hello(0, PROTOCOL));
+        let (changed, kept) = s.check(served().initialize, served().tools, 70);
+        assert!(!changed);
+        assert_eq!(kept.unwrap().1.at, 70);
+        // A config file of chrome-devtools-mcp's own can turn tools on and off.
+        let fewer = json!({ "tools": [{ "name": "new_page" }] });
+        let (changed, kept) = s.check(served().initialize, fewer.clone(), 80);
+        assert!(changed);
+        assert_eq!(kept.unwrap().1.tools, fewer);
+        // Told once, it's what the harness has.
+        assert!(!s.check(served().initialize, fewer, 90).0);
+    }
+
+    #[test]
+    fn lets_go_of_answers_not_given_for_a_month() {
+        let mut known = Known::new();
+        keep(&mut known, "old", Answers { at: 1, ..served() });
+        keep(&mut known, "new", Answers { at: KEPT_FOR_MS, ..served() });
+        assert_eq!(known.len(), 2);
+        keep(&mut known, "new", Answers { at: KEPT_FOR_MS + 2, ..served() });
+        assert_eq!(known.keys().collect::<Vec<_>>(), ["new"]);
+    }
+}

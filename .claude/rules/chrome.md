@@ -80,6 +80,19 @@ chrome-devtools-mcp 1.15.0 (its npm package's `out/Default/gen/src`, and a headl
 - `--backgroundNewPages` opens `new_page`'s tabs in the background and takes `background` off the
   tool's schema; the new page is selected either way. Usage statistics go to Google unless
   `--no-usage-statistics`.
+- What its `initialize` and `tools/list` answer, which `codealong browser mcp` answers for it until
+  a session's first tool call (`devtools/standin.rs`): `McpServer` in its `index.js` declares
+  `capabilities: { logging: {}, tools: { listChanged: true } }`, answers `logging/setLevel` with
+  `{}`, and registers its tools once at start from its arguments (`createTools`) and its config
+  file (`config/ConfigLocator.js`: `$PLUGIN_DATA/cd4a.config.json`, else
+  `$XDG_CONFIG_HOME/cd4a/config.json` or `~/.config/cd4a/config.json`; `--watchConfig` reloads it
+  and sends `tools/list_changed`). Its MCP library answers with the protocol version asked for
+  when it supports it, so the answers are kept by version as well as by arguments. Once
+  `initialized`, it asks the client `roots/list` if the client offered roots, and a tool call
+  waits up to 5 s for that answer. It connects to Chrome only at the first tool call
+  (`#ensureContext`), so Chrome's prompt to allow it came then before this too. Started by npx,
+  it was 5 to 20 s from `npm exec` to the server's node on this Mac under load (2026-12-11), each
+  about 45 MB.
 - Under Codex's app-server (0.156.1 under codex-acp, 2026-12-04), each thread starts its own
   `codealong browser mcp`, a child of the app-server, in the thread's folder, with none of the
   thread's environment (no `CODEX_THREAD_ID`): its session is found by its calls
