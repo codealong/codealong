@@ -683,10 +683,11 @@ function withBots(out, opts) {
     if (k.asks) window.__BOT_ASKS__ = k.at.session.key;
   });
   // With `started`, a session it started as one of yours (`codealong start`, no `--helper`), whose
-  // finished turn waits on you.
+  // finished turn waits on you; `started: 'earlier'` has an earlier session of the bot's start it,
+  // one it took over from, archived and so not on the board (its `past`).
   var started = opts.started && (byKey('claude:claude2:invoice-totals') || others[2]);
   if (started && started.session.key !== key) {
-    Object.assign(started.session, { title: 'Patch the lodash advisory', status: 'unread', live: false, statusSince: now - 6 * min, lastActivity: now - 6 * min, helper: null, origin: { key: key, how: 'started' }, snoozedUntil: null, asks: false });
+    Object.assign(started.session, { title: 'Patch the lodash advisory', status: 'unread', live: false, statusSince: now - 6 * min, lastActivity: now - 6 * min, helper: null, origin: { key: opts.started === 'earlier' ? 'claude:claude:sec-13' : key, how: 'started' }, snoozedUntil: null, asks: false });
     // With `asks` too, it waits on your answer to its question, which Jev has picked a choice for.
     if (opts.asks) {
       var q = 'lodash 4.17.23 fixes the advisory but needs Node 18, and the CI image is still on Node 16. Move the CI image to Node 20 in this PR, or pin lodash 4.17.21 with an override for now?';

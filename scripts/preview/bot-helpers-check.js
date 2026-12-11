@@ -5,8 +5,10 @@
 // bot-started-check.js has Started sessions under their session.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/bot-helpers-check.js
 (function () {
-  window.__BOTS__ = { started: true, asks: true };
-  localStorage.setItem('codealong.project', 'All projects');
+  // The session it started, by an earlier session of the bot's, which isn't on the board; in the
+  // bot's project, which showing the bot keeps.
+  window.__BOTS__ = { started: 'earlier', asks: true };
+  localStorage.setItem('codealong.project', 'Northwind');
   localStorage.setItem('codealong.sessionStarted', 'apart');
   var rowOf = function (key) { return all('[id^="row-"]').filter(function (r) { return r.id.slice(-(key.length + 2)) === '::' + key; }); };
   say('bot helpers check: waiting for Sessions');
@@ -40,7 +42,11 @@
           fireOn(by, 'dblclick', 2);
           return until(botSelected, 5000, 'the bot selected');
         })
-        .then(function () { check('a double-click on it shows the bot', true); done(); });
+        .then(function () {
+          check('a double-click on it shows the bot', true);
+          check('in the project it was in', localStorage.getItem('codealong.project') === JSON.stringify('Northwind') || localStorage.getItem('codealong.project') === 'Northwind', localStorage.getItem('codealong.project'));
+          done();
+        });
     })
     .then(null, stopped);
 })();

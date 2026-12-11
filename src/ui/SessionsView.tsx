@@ -33,7 +33,7 @@ import { treeLines, type TreeLine } from '../treeLines';
 import type { SelectHow } from '../picks';
 import type { HelperCount, RunCount, SideCount } from '../boardLists';
 import type { SaidLine } from '../quick';
-import type { Bay, DesktopPinned, Label, Lane, Pr, Session, SideGlance, Starting, Status, Todo } from '../types';
+import type { Bay, BotItem, DesktopPinned, Label, Lane, Pr, Session, SideGlance, Starting, Status, Todo } from '../types';
 import type { HelperActions } from './HelpersCard';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { AgentRow, FoldRow, SideRow, StartingListRow } from './LaneRow';
@@ -532,8 +532,10 @@ interface SessionsViewProps {
   saidOf?: (sessionKey: string) => SaidLine | undefined;
   /** The copy a moved session went on as (lineage.ts `movedTargets`), and jumping to it. */
   movedToOf?: (sessionKey: string) => Placed | undefined;
-  /** The bot that started a full session (lineage.ts `botStarters`), which its row names. */
-  startedByOf?: (sessionKey: string) => Placed | undefined;
+  /** The bot that started a full session (lineage.ts `botStarters`), which its row names, and
+   *  showing that bot. */
+  startedByOf?: (sessionKey: string) => BotItem | undefined;
+  onShowBot?: (bot: BotItem) => void;
   onShowSession?: (to: Placed) => void;
 }
 
@@ -606,7 +608,7 @@ function ArchivedSection({ archived, recentOnly, recentLoaded, count, hasMore, l
 }
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, botFamilies, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, prsFor, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, startedByOf, onShowSession } = props;
+  const { orchestrators = [], botKeys, onPlaceBot, bots = [], botsShown = 'active', onBotsShown, listening, pinned, snoozedPins, topHelpers, botFamilies, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onOpen, onContextMenu, prsFor, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedRecentOnly = false, archivedRecentLoaded, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, searching = false, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, startedByOf, onShowBot, onShowSession } = props;
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -677,6 +679,7 @@ export function SessionsView(props: SessionsViewProps) {
       said={saidOf?.(r.session.key)}
       movedTo={movedToOf?.(r.session.key)}
       startedBy={startedByOf?.(r.session.key)}
+      onShowBot={onShowBot}
       onShowMoved={onShowSession}
       drag={held}
     />

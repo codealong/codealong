@@ -403,7 +403,7 @@ export function useMainActions(deps: MainActionsDeps) {
   // the session selected, and the side conversation above its box, which takes what's typed.
   const movedByKey = useMemo(() => movedTargets(allHomes), [allHomes]);
   // The bot that started each full session a bot started, which its row names (lineage.ts `botStarters`).
-  const botStartersByKey = useMemo(() => botStarters(allHomes), [allHomes]);
+  const botStartersByKey = useMemo(() => botStarters(allHomes, board?.bots), [allHomes, board?.bots]);
   const { showSideOf, helperActions } = helperActsOf({ homes, archivedItems, picks, focusBox, facets, setFacets, setHelpersShownList, sessionRows: activeSessions, lanes, openRow, sessionMenu });
 
   /** A worktree's right-click menu, as every window has it (menus.ts), with this window's own. */

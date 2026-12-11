@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Session } from './types';
+import type { BotItem, Session } from './types';
 import { arrowhead, cameLines, cameLineWords, cameOf, cameTree, kinWaits, cameWord, connector, lineageOf, botStarters, movedTargets, originWord, pathOf, pointAt, polyline, screenHeadline, sortStarting, startingState } from './lineage';
 import * as fx from './testing/fixtures';
 
@@ -237,26 +237,33 @@ describe('movedTargets', () => {
 });
 
 describe('botStarters', () => {
-  const bot = { id: 'b1', slug: 'devops', name: 'DevOps', n: 2, current: true };
+  const sessionBot = { id: 'b1', slug: 'devops', name: 'DevOps', n: 2, current: true };
+  const item = (over: Partial<BotItem> = {}): BotItem => ({ id: 'b1', slug: 'devops', name: 'DevOps', prompt: 'Watch.', folder: '/r/app', account: '', freshAfter: '', quiet: true, paused: false, may: { send: true, start: true, wake: false }, createdAt: 0, updatedAt: 0, n: 2, waiting: 0, triggers: [], past: [], runs: [], notes: '/n.md', session: 'claude:claude:bot', ...over });
+  const homesOf = (...ps: { lane: ReturnType<typeof fx.lane>; session: Session }[]) => new Map(ps.map((p) => [p.session.key, p]));
+
   it('maps a full session a bot started to the bot, not a helper, a run, or what a session started', () => {
     const lane = fx.lane();
-    const head = { lane, session: fx.session({ key: 'claude:claude:bot', bot }) };
+    const head = { lane, session: fx.session({ key: 'claude:claude:bot', bot: sessionBot }) };
     const full = { lane, session: fx.session({ key: 'claude:claude:full', origin: { key: 'claude:claude:bot', how: 'started' } }) };
     const helper = { lane, session: fx.session({ key: 'claude:claude:helper', origin: { key: 'claude:claude:bot', how: 'started' }, helper: { parent: 'claude:claude:bot' } }) };
     const run = { lane, session: fx.session({ key: 'claude:claude:run', headless: true, origin: { key: 'claude:claude:bot', how: 'started' } }) };
     const fork = { lane, session: fx.session({ key: 'claude:claude:fork', origin: { key: 'claude:claude:bot', how: 'fork' } }) };
     const plain = { lane, session: fx.session({ key: 'claude:claude:plain' }) };
     const ofPlain = { lane, session: fx.session({ key: 'claude:claude:ofplain', origin: { key: 'claude:claude:plain', how: 'started' } }) };
-    const by = botStarters(new Map([head, full, helper, run, fork, plain, ofPlain].map((p) => [p.session.key, p])));
+    const by = botStarters(homesOf(head, full, helper, run, fork, plain, ofPlain), [item()]);
     expect([...by.keys()]).toEqual(['claude:claude:full']);
-    expect(by.get('claude:claude:full')?.session.key).toBe('claude:claude:bot');
+    expect(by.get('claude:claude:full')?.name).toBe('DevOps');
+    // Without the bots, there's no bot to name.
+    expect(botStarters(homesOf(head, full), []).size).toBe(0);
   });
 
-  it('names the bot from an earlier conversation of its, one it was taken over from', () => {
+  it('finds the bot by an earlier conversation it took over from, off the board once archived', () => {
     const lane = fx.lane();
-    const old = { lane, session: fx.session({ key: 'claude:claude:old', bot: { ...bot, n: 1, current: false } }) };
     const full = { lane, session: fx.session({ key: 'claude:claude:full', origin: { key: 'claude:claude:old', how: 'started' } }) };
-    const by = botStarters(new Map([old, full].map((p) => [p.session.key, p])));
-    expect(by.get('claude:claude:full')?.session.bot?.name).toBe('DevOps');
+    const bot = item({ past: [{ key: 'claude:claude:old', n: 1, from: 1, to: 2, ended: 'fresh' }] });
+    expect(botStarters(homesOf(full), [bot]).get('claude:claude:full')?.id).toBe('b1');
+    // And by its current one, before that session is on the board.
+    const fresh = { lane, session: fx.session({ key: 'claude:claude:new', origin: { key: 'claude:claude:bot', how: 'started' } }) };
+    expect(botStarters(homesOf(fresh), [item()]).get('claude:claude:new')?.id).toBe('b1');
   });
 });
