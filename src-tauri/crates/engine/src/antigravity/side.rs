@@ -180,7 +180,7 @@ fn side_rules(key: &str) -> String {
 }
 
 /// Builds the `Recipe` for an Antigravity side copy of session `s` in workspace `cwd` (data in `dir`).
-pub(super) fn recipe(account: &AccountCfg, s: &Session, cwd: &Path, dir: &Path, model: Option<String>, mode: Option<SessionMode>) -> anyhow::Result<Recipe> {
+pub(super) fn recipe(account: &AccountCfg, s: &Session, cwd: &Path, dir: &Path, model: Option<String>, mode: Option<SessionMode>, skips: bool) -> anyhow::Result<Recipe> {
     if let Some(missing) = super::missing_cli(account, &crate::util::home()) {
         anyhow::bail!("Antigravity's command line, {missing}, isn't installed.");
     }
@@ -188,7 +188,6 @@ pub(super) fn recipe(account: &AccountCfg, s: &Session, cwd: &Path, dir: &Path, 
     if let Some(parent) = log.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let skips = matches!(mode.as_ref().map(|m| &m.kind), Some(ModeKind::Skips));
     let mut args = vec![
         "acp".into(),
         "--log-file".into(),
@@ -461,6 +460,7 @@ impl SideCopy {
         }
         match line.pointer("/result/stopReason").and_then(Value::as_str) {
             Some("cancelled") => Some("Stopped.".into()),
+            Some("refusal") => Some("It ended without an answer.".into()),
             _ => None,
         }
     }
@@ -468,18 +468,31 @@ impl SideCopy {
     fn hear_request(&self, id: &Value, method: &str, p: &Value) -> Vec<Value> {
         let reply = match method {
             "session/request_permission" => {
-                let name = p.pointer("/toolCall/rawInput/name").or_else(|| p.pointer("/toolCall/title")).and_then(Value::as_str).unwrap_or("");
-                let allow_opt = if self.skips && name != "ask_question" {
-                    p.get("options").and_then(Value::as_array).and_then(|opts| {
+                let call = p.get("toolCall").unwrap_or(&Value::Null);
+                let name = call
+                    .get("name")
+                    .or_else(|| call.pointer("/rawInput/name"))
+                    .or_else(|| call.get("title"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let is_plan = call.get("kind").and_then(Value::as_str) == Some("switch_mode");
+                let opts = p.get("options").and_then(Value::as_array);
+                let pick = |kind: &str| {
+                    opts.and_then(|opts| {
                         opts.iter()
-                            .find(|o| o.get("kind").and_then(Value::as_str) == Some("allow_once"))
-                            .or_else(|| opts.first())
+                            .find(|o| o.get("kind").and_then(Value::as_str) == Some(kind))
                             .and_then(|o| o.get("optionId").and_then(Value::as_str))
                     })
-                } else {
-                    None
                 };
-                match allow_opt {
+                // Auto-approve only with `allow_once` (never `allow_always`, `ask_question`, or
+                // plans, matching `acp/permissions.rs`). Denying selects `reject_once` rather than
+                // `cancelled`, because `agy acp` treats `cancelled` as cancelling the whole turn.
+                let chosen = if self.skips && name != "ask_question" && !is_plan {
+                    pick("allow_once").or_else(|| pick("reject_once")).or_else(|| pick("reject_always"))
+                } else {
+                    pick("reject_once").or_else(|| pick("reject_always"))
+                };
+                match chosen {
                     Some(opt) => json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "selected", "optionId": opt } } }),
                     None => json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } }),
                 }
@@ -514,7 +527,8 @@ impl SideCopy {
                 return (vec![Event::Steered], Vec::new());
             }
             self.active_prompt = None;
-            return (vec![Event::Done(Self::done_error(line))], Vec::new());
+            let err = Self::done_error(line).or_else(|| (!self.said).then(|| "It ended without an answer.".into()));
+            return (vec![Event::Done(err)], Vec::new());
         }
         if let Some((tune_id, step)) = self.tuning {
             if rid == Some(tune_id) {
@@ -758,6 +772,8 @@ mod tests {
         let steer_id = steer_lines[0]["id"].as_i64().unwrap();
         let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": p2_id, "result": { "stopReason": "end_turn" } }));
         assert_eq!(ev, vec![Event::Steered]);
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Redirected." } } } }));
+        assert_eq!(ev, vec![Event::Said("Redirected.".into())]);
         let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": steer_id, "result": { "stopReason": "end_turn" } }));
         assert_eq!(ev, vec![Event::Done(None)]);
 
@@ -775,19 +791,73 @@ mod tests {
 
     #[test]
     fn acp_side_copy_permission_handling_respects_skips_mode() {
+        let opts = json!([{ "optionId": "allow", "kind": "allow_once" }, { "optionId": "deny", "kind": "reject_once" }]);
         let req = json!({
             "jsonrpc": "2.0",
             "id": "perm-1",
             "method": "session/request_permission",
-            "params": { "toolCall": { "title": "run_command" }, "options": [{ "optionId": "allow", "kind": "allow_once" }, { "optionId": "deny", "kind": "reject_once" }] }
+            "params": { "toolCall": { "name": "run_command", "title": "find ." }, "options": opts }
         });
+        // Non-skips mode denies via `reject_once` rather than `cancelled`, so `agy acp` lets the
+        // model keep answering instead of cancelling the whole turn.
         let mut strict = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, false).with_on_id(|_| {});
         let (_, r) = strict.hear(&req);
+        assert_eq!(r[0]["result"]["outcome"], json!({ "outcome": "selected", "optionId": "deny" }));
+
+        // Only falls back to `cancelled` when the request offers no reject option at all.
+        let no_reject = json!({
+            "jsonrpc": "2.0",
+            "id": "perm-2",
+            "method": "session/request_permission",
+            "params": { "toolCall": { "name": "run_command", "title": "find ." }, "options": [{ "optionId": "allow", "kind": "allow_once" }] }
+        });
+        let (_, r) = strict.hear(&no_reject);
         assert_eq!(r[0]["result"]["outcome"]["outcome"], "cancelled");
 
         let mut skips = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, true).with_on_id(|_| {});
         let (_, r) = skips.hear(&req);
         assert_eq!(r[0]["result"]["outcome"], json!({ "outcome": "selected", "optionId": "allow" }));
+
+        // `ask_question`, plans (`switch_mode`), and requests without `allow_once` are never
+        // auto-approved even in skips mode.
+        let ask_q = json!({
+            "jsonrpc": "2.0",
+            "id": "perm-3",
+            "method": "session/request_permission",
+            "params": { "toolCall": { "name": "ask_question", "title": "Clarify" }, "options": opts }
+        });
+        let (_, r) = skips.hear(&ask_q);
+        assert_eq!(r[0]["result"]["outcome"], json!({ "outcome": "selected", "optionId": "deny" }));
+
+        let plan_req = json!({
+            "jsonrpc": "2.0",
+            "id": "perm-4",
+            "method": "session/request_permission",
+            "params": { "toolCall": { "name": "ExitPlanMode", "kind": "switch_mode", "title": "Approve Plan" }, "options": opts }
+        });
+        let (_, r) = skips.hear(&plan_req);
+        assert_eq!(r[0]["result"]["outcome"], json!({ "outcome": "selected", "optionId": "deny" }));
+
+        let always_only = json!({
+            "jsonrpc": "2.0",
+            "id": "perm-5",
+            "method": "session/request_permission",
+            "params": { "toolCall": { "name": "run_command", "title": "find ." }, "options": [{ "optionId": "always", "kind": "allow_always" }, { "optionId": "deny", "kind": "reject_once" }] }
+        });
+        let (_, r) = skips.hear(&always_only);
+        assert_eq!(r[0]["result"]["outcome"], json!({ "outcome": "selected", "optionId": "deny" }));
+    }
+
+    #[test]
+    fn empty_end_turn_reports_no_answer_error() {
+        let mut copy = SideCopy::new("/repo".into(), vec![], "RULES".into(), None, None, None, false).with_on_id(|_| {});
+        init_and_new(&mut copy, json!([]));
+        let p = copy.ask("what is the split?");
+        let p_id = p[0]["id"].as_i64().unwrap();
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-123", "update": { "sessionUpdate": "tool_call", "toolCallId": "tc1", "title": "find ." } } }));
+        assert_eq!(ev, vec![Event::Tool("find .".into())]);
+        let (ev, _) = copy.hear(&json!({ "jsonrpc": "2.0", "id": p_id, "result": { "stopReason": "end_turn" } }));
+        assert_eq!(ev, vec![Event::Done(Some("It ended without an answer.".into()))]);
     }
 
     #[test]
