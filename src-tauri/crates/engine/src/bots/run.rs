@@ -27,16 +27,22 @@ fn messages_of(cause: &Cause) -> Vec<String> {
 
 /// A bot's run: what was sent to it goes to its session, waits for it, or starts one.
 pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: &Track, cause: Cause, support: &Path) -> Option<Done> {
+    fire_with(engine, board, cfg, s, track, cause, support, asked_to_move)
+}
+
+/// `fire`, `asked` saying whether you're asked to move a session (`waits_for_a_move`).
+#[allow(clippy::too_many_arguments)]
+fn fire_with(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, track: &Track, cause: Cause, support: &Path, asked: impl Fn(&str) -> bool) -> Option<Done> {
     let now = now_ms();
     let messages = messages_of(&cause);
     // A session that takes over is still starting, you're asked whether to move it to another
     // account (bots/switch.rs), or whether its next session may start outside a boundary group
     // (cross.rs): what's sent waits, rather than resume it where its account is out, or go to a
     // session the question has waiting on you.
-    let moving = waits_for_a_move(board, s, track, asked_to_move);
+    let moving = waits_for_a_move(board, s, track, asked);
     let crossing = super::cross::read_in(support, &s.id);
-    let asked = super::cross::waiting(&crossing);
-    if runner::starting(board, s, track) || moving || asked.is_some() {
+    let crossed = super::cross::waiting(&crossing);
+    if runner::starting(board, s, track) || moving || crossed.is_some() {
         if messages.is_empty() {
             return Some(Done { fired: cause.fired.clone(), ..Done::default() });
         }
@@ -44,7 +50,12 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
         let mut merged = attached;
         merged.extend(messages);
         let q = waiting(track, &cause, merged, now);
-        let said = match asked {
+        // A question about a boundary you dismissed is over for the message that came since: once
+        // this settles, all of it goes, or asks you again (cross.rs `holds`).
+        if super::cross::held(&crossing).is_some_and(|h| h.dismissed) {
+            super::cross::went_in(support, &s.id, false, true);
+        }
+        let said = match crossed {
             Some(held) => held.waits(),
             None if moving => "You're asked whether to move its session to another account: it gets this once you've answered.".to_string(),
             None => "Its new session is still starting: it gets this once it has shown.".to_string(),
@@ -80,8 +91,9 @@ pub(crate) fn fire(engine: &Handle, board: &Board, cfg: &Config, s: &Schedule, t
     if let Some(held) = super::cross::hold(board, cfg, s, track, &crossing, &step, now, support) {
         let mut merged = attached;
         merged.extend(messages);
-        // Its day of waiting counts from the question.
-        let q = Queued { at: now, ..waiting(track, &cause, merged, now) };
+        // Its day of waiting counts from when the first of it came, as for a busy session, however
+        // often you're asked.
+        let q = waiting(track, &cause, merged, now);
         return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(q)), cleared_next, fired: cause.fired.clone(), ..Done::default() });
     }
     let before = runner::target(board, s, Some(track));
@@ -223,9 +235,9 @@ pub(crate) fn deliver(engine: &Handle, cfg: &Config, s: &Schedule, track: &Track
         other => other,
     };
     // A start that would take its work out of a boundary group asks you first, and what waited
-    // waits for your answer, its day counted from the question.
+    // waits for your answer, its day still counted from when the first of it came.
     if let Some(held) = super::cross::hold(&board, cfg, s, track, &crossing, &step, now, &support) {
-        return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(Queued { at: now, ..q })), delivered: true, ..Done::default() });
+        return Some(Done { record: Some(runner::record(&cause, Outcome::Queued, held.waits(), None)), queued: Some(Some(q)), delivered: true, ..Done::default() });
     }
     let before = runner::target(&board, s, Some(track));
     let ends = ended(track, before.as_deref(), false);
@@ -459,6 +471,38 @@ mod tests {
         let (skipped, pruned) = carry_attached(&detached_board, "b-1", &track);
         assert!(skipped.is_empty(), "detached session notice must not be delivered");
         assert_eq!(pruned, vec![idle.key]);
+    }
+
+    /// A message that comes while you're asked to move a bot's session, after you dismissed its
+    /// question about a boundary, ends the dismissal: once the move settles, it and what waited
+    /// go together, rather than wait for another message and be dropped a day on.
+    #[test]
+    fn a_message_while_a_move_is_asked_ends_a_dismissed_question() {
+        use super::super::cross::{self, Crossing, On, State};
+        let dir = crate::fixtures::scratch("bot-dismissed-move");
+        let key = "claude:kestrel:s";
+        let bot = super::super::Bot { id: "b-1".into(), slug: "ops".into(), name: "Ops".into(), ..Default::default() };
+        let s = super::super::schedule(&bot);
+        let path = super::super::folder_in(&dir, "b-1").join("crossing.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let dismissed = State { crossing: Some(Crossing { ask: "cross-1".into(), at: 1, groups: vec!["Northwind".into()], outside: On { account: "kestrel".into(), ..On::default() }, dismissed: true, ..Crossing::default() }), let_out: vec![] };
+        std::fs::write(&path, serde_json::to_string(&dismissed).unwrap()).unwrap();
+        let idle = crate::model::Session { status: Status::Idle, live: true, account: "kestrel".into(), ..crate::fixtures::session(key) };
+        let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![idle])], ..Board::default() };
+        let at = now_ms() - 23 * 3_600_000;
+        let track = Track { armed_at: 1, thread: Some(key.into()), n: 1, queued: Some(Queued { at, why: vec!["From you".into()], messages: vec!["Check the vault.".into()], ..Queued::default() }), ..Track::default() };
+        let cause = Cause { why: "From you".into(), found: vec![schedules::Found { title: "From you".into(), text: "And the keys.".into(), ..Default::default() }], fired: vec!["f1".into()], ..Cause::default() };
+        let done = fire_with(&Handle::for_tests(), &board, &Config::default(), &s, &track, cause, &dir, |k| k == key).expect("held");
+        let Some(Some(q)) = done.queued else { panic!("{done:?}") };
+        assert_eq!((q.messages.as_slice(), q.at), (&["Check the vault.".to_string(), "And the keys.".into()][..], at), "both wait, the day still counted from the first");
+        assert!(!cross::holds(&cross::read_in(&dir, "b-1")), "the dismissal is over");
+        // Once the move settles, the scheduler hands both over.
+        let runs = schedules::Runs { of: [("b-1".to_string(), Track { queued: Some(q.clone()), ..track })].into(), ..Default::default() };
+        let file = schedules::File { schedules: vec![s], ..Default::default() };
+        let cfg = Config::default();
+        let cx = runner::Cx { cfg: &cfg, noticed: &Default::default(), woke_at: 0, moving: |_| false, crossing: |_| false };
+        let (jobs, _, _) = runner::plan_in(&file, &runs, &board, &Default::default(), &cx, now_ms(), &crate::schedules::rule::Local);
+        assert!(matches!(jobs.as_slice(), [runner::Job::Deliver { queued, .. }] if queued.messages.len() == 2), "{jobs:?}");
     }
 
     #[test]
