@@ -17,7 +17,7 @@
 
 import { useContext, useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { showMain } from '../api';
-import { botLink, botNamed, remoteBotSession, scheduleLink, scheduleNamed, sessionLink, sessionNamed, todoLink, todoNamed } from '../codealongLinks';
+import { botLink, botNamed, remoteBotSession, scheduleLink, scheduleNamed, sessionLink, todoLink, todoNamed } from '../codealongLinks';
 import { cmd } from '../platform';
 import { STATUS_WORD } from '../todos';
 import type { Lane, Session } from '../types';
@@ -49,12 +49,12 @@ export function SessionLink({ name, children, unknown, plain }: LinkProps & { na
   // push re-renders a link only when its own session changed.
   // In a conversation on another of your Macs, the keys written are that Mac's.
   const away = useContext(ImagesFrom);
-  const session = useLinked(() => sessionNamed(linkHost.sessions(), name, away)?.session ?? null);
-  const lane = useLinked(() => sessionNamed(linkHost.sessions(), name, away)?.lane ?? null);
-  const archivedSig = useLinked(linkHost.archivedSig);
+  const session = useLinked(() => linkHost.resolveSession(name, away)?.session ?? null);
+  const lane = useLinked(() => linkHost.resolveSession(name, away)?.lane ?? null);
+  const archivedSig = useLinked(() => linkHost.archivedSigFor(name, away));
   const c = useHoverCard();
   // Archived sessions stay off `Board.lanes` (archived.rs): ask `linkHost` to hydrate this link on
-  // demand in a microtask batch once the board has loaded, and re-check when `archivedRev` advances.
+  // demand in a microtask batch once the board has loaded, and re-check when its device rev advances.
   useEffect(() => {
     if (!linkHost.actions()) return;
     linkHost.needArchived(name, away);

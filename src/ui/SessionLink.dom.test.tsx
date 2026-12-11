@@ -3,11 +3,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act, engine, settle } from '../testing/dom';
 import * as fx from '../testing/fixtures';
-import type { ArchivedEntry, ArchivedPage, ArchivedQuery, Board, BotItem, Lane, Session } from '../types';
+import type { ArchivedEntry, ArchivedPage, ArchivedQuery, Board, BotItem, DeviceView, Lane, Session } from '../types';
 import { BotConversation } from './BotConversation';
+import { useCardHost, useLiveSession } from './cardHost';
 import { ImagesFrom } from './DescriptionEditor';
 import { Markdown } from './Markdown';
-import { resetArchivedLinkCache, usePrLinks } from './PrLink';
+import { MAX_ARCHIVED_LINKS, resetArchivedLinkCache, usePrLinks } from './PrLink';
 
 let root: Root | null = null;
 let hostEl: HTMLDivElement | null = null;
@@ -218,5 +219,186 @@ describe('SessionLink archived hydration', () => {
     await settle();
     expect(el.querySelector('a.ca-sesslink')).toBeNull();
     expect(el.textContent).toBe(`codealong://session/${key}`);
+  });
+
+  it('enforces exact-then-prefix ambiguity across live + archived and falls back to matchKey for key-shaped prefixes', async () => {
+    const liveHit = fx.session({ key: 'claude:work:abc111', id: 'abc111', title: 'Live ABC' });
+    const archHit = fx.session({ key: 'claude:work:abc222', id: 'abc222', title: 'Archived ABC', archived: true });
+    const keyPrefHit = fx.session({ key: 'claude:work:pref999', id: 'pref999', title: 'Key Prefix Target', archived: true });
+    const lane = archLane();
+    const liveLane = fx.lane({ id: '/r/app', sessions: [liveHit] });
+
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }): ArchivedPage => {
+      if (args.query?.keys) {
+        const items = args.query.keys.flatMap((k) => (k === archHit.key ? [{ lane, session: archHit }] : k === keyPrefHit.key ? [{ lane, session: keyPrefHit }] : []));
+        return { items, total: items.length };
+      }
+      const m = args.query?.matchKey;
+      if (m === 'abc') return { items: [{ lane, session: archHit }], total: 1 };
+      if (m === 'claude:work:pref') return { items: [{ lane, session: keyPrefHit }], total: 1 };
+      return { items: [], total: 0 };
+    });
+
+    const board = fx.board({ lanes: [liveLane], archivedCounts: { Northwind: 2 }, archivedRev: 1 });
+    function Host() {
+      usePrLinks([], board.lanes, { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, board);
+      return <Markdown text="ambig: codealong://session/abc · exact: codealong://session/claude:work:abc111 · keypref: codealong://session/claude:work:pref" />;
+    }
+
+    const el = mount(<Host />);
+    await settle();
+
+    const links = [...el.querySelectorAll<HTMLAnchorElement>('a.ca-sesslink')];
+    expect(links.map((a) => a.textContent)).toEqual(['Live ABC', 'Key Prefix Target']);
+    // `/abc` matched both live `abc111` and archived `abc222`, so it stayed plain text.
+    expect(el.textContent).toContain('ambig: codealong://session/abc');
+  });
+
+  it('keeps an ambiguous archived prefix unresolved even when a neighboring full-key link hydrates one candidate', async () => {
+    const a1 = fx.session({ key: 'claude:claude:abc111', id: 'abc111', title: 'Archived One', archived: true });
+    const a2 = fx.session({ key: 'claude:claude:abc222', id: 'abc222', title: 'Archived Two', archived: true });
+    const lane = archLane();
+
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }): ArchivedPage => {
+      if (args.query?.keys) {
+        const items = args.query.keys.includes(a1.key) ? [{ lane, session: a1 }] : [];
+        return { items, total: items.length };
+      }
+      if (args.query?.matchKey === 'abc') {
+        return {
+          items: [
+            { lane, session: a1 },
+            { lane, session: a2 },
+          ],
+          total: 2,
+        };
+      }
+      return { items: [], total: 0 };
+    });
+
+    const board = fx.board({ lanes: [], archivedCounts: { Northwind: 2 }, archivedRev: 1 });
+    function Host() {
+      usePrLinks([], [], { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, board);
+      return <Markdown text={`full: codealong://session/${a1.key} · short: codealong://session/abc`} />;
+    }
+
+    const el = mount(<Host />);
+    await settle();
+
+    const links = [...el.querySelectorAll<HTMLAnchorElement>('a.ca-sesslink')];
+    expect(links.map((a) => a.textContent)).toEqual(['Archived One']);
+    expect(el.textContent).toContain('short: codealong://session/abc');
+  });
+
+  it('hydrates local archived links through the floating-card CardBoard path (useLiveSession + useCardHost)', async () => {
+    const live = fx.session({ key: 'claude:claude:card-live', title: 'Card host session' });
+    const liveLane = fx.lane({ id: '/r/app', project: 'Northwind', sessions: [live] });
+    const arch = fx.session({ key: 'claude:claude:card-arch-1', title: 'Archived in card', archived: true });
+    const lane = archLane();
+
+    engine.answer('desktop_pins', () => []);
+    engine.answer('get_board', () => fx.board({ lanes: [liveLane], archivedCounts: { Northwind: 1 }, archivedRev: 1 }));
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }): ArchivedPage => {
+      const items = (args.query?.keys ?? []).includes(arch.key) ? [{ lane, session: arch }] : [];
+      return { items, total: items.length };
+    });
+
+    function CardView() {
+      const liveState = useLiveSession({ lane: liveLane, session: live }, true);
+      useCardHost({ sessionKey: live.key, live: liveState, apps: undefined, terminal: 'Terminal', away: () => {} });
+      return <Markdown text={`codealong://session/${arch.key}`} />;
+    }
+
+    const el = mount(<CardView />);
+    await settle();
+
+    expect(engine.sent('archived_sessions')).toHaveLength(1);
+    expect(el.querySelector('a.ca-sesslink')?.textContent).toBe('Archived in card');
+  });
+
+  it('re-validates remote archived links when the owning peer reconnects with local archivedRev constant', async () => {
+    const remote = fx.session({ key: '@mini:claude:claude:reconn-1', title: 'Mini Reconnected', archived: true });
+    const lane = archLane('@mini:/r/app');
+    let online = false;
+
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }): ArchivedPage => {
+      const items = online && (args.query?.keys ?? []).includes(remote.key) ? [{ lane, session: remote }] : [];
+      return { items, total: items.length };
+    });
+
+    const mkPeer = (isOnline: boolean): DeviceView =>
+      ({
+        key: 'mini-key',
+        short: 'mini',
+        name: 'Mini',
+        color: 'blue',
+        online: isOnline,
+        via: null,
+        since: null,
+        lastSeen: null,
+        remoteControl: true,
+        app: '0.48.0',
+        linkedBack: true,
+        loading: false,
+        usage: [],
+        kind: 'mac',
+        archivedOnDemand: true,
+        archivedCounts: isOnline ? { Northwind: 1 } : {},
+        archivedRev: isOnline ? 1 : 0,
+      }) as DeviceView;
+
+    const board = fx.board({ lanes: [], archivedCounts: {}, archivedRev: 5 });
+    function Host({ peer, show }: { peer: DeviceView; show: boolean }) {
+      usePrLinks([], [], { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, board, [], [peer]);
+      return show ? <Markdown text={`codealong://session/${remote.key}`} /> : null;
+    }
+
+    // 1. Peer offline: miss cached against offline peer rev.
+    const el = mount(<Host peer={mkPeer(false)} show />);
+    await settle();
+    expect(engine.sent('archived_sessions')).toHaveLength(1);
+    expect(el.querySelector('a.ca-sesslink')).toBeNull();
+
+    // 2. Unmount, peer reconnects while local archivedRev stays 5, then remount: re-queries and resolves.
+    online = true;
+    act(() => root!.render(<Host peer={mkPeer(true)} show={false} />));
+    await settle();
+    act(() => root!.render(<Host peer={mkPeer(true)} show />));
+    await settle();
+    expect(engine.sent('archived_sessions')).toHaveLength(2);
+    expect(el.querySelector('a.ca-sesslink')?.textContent).toBe('Mini Reconnected');
+  });
+
+  it('bounds cached archived entries and checks so old unmounted links are evicted', async () => {
+    const lane = archLane();
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }): ArchivedPage => {
+      const items = (args.query?.keys ?? []).map((k) => ({ lane, session: fx.session({ key: k, title: `Title ${k}`, archived: true }) }));
+      return { items, total: items.length };
+    });
+
+    const board = fx.board({ lanes: [], archivedCounts: { Northwind: MAX_ARCHIVED_LINKS + 5 }, archivedRev: 1 });
+    function Host({ keys }: { keys: string[] }) {
+      usePrLinks([], [], { showSession: () => {}, openSession: () => {}, sessionMenu: () => {}, prMenu: () => {} }, board);
+      return <Markdown text={keys.map((k) => `codealong://session/${k}`).join(' ')} />;
+    }
+
+    const firstKey = 'claude:claude:bound-0';
+    const el = mount(<Host keys={[firstKey]} />);
+    await settle();
+    expect(el.querySelector('a.ca-sesslink')?.textContent).toBe(`Title ${firstKey}`);
+    const callsAfterFirst = engine.sent('archived_sessions').length;
+
+    // Browse past MAX_ARCHIVED_LINKS distinct other keys so `firstKey` is evicted from the bounded cache.
+    const others = Array.from({ length: MAX_ARCHIVED_LINKS + 2 }, (_, i) => `claude:claude:bound-${i + 1}`);
+    act(() => root!.render(<Host keys={others} />));
+    await settle();
+
+    // Revisiting `firstKey` re-fetches instead of hitting an unbounded cache.
+    const callsBeforeRevisit = engine.sent('archived_sessions').length;
+    expect(callsBeforeRevisit).toBeGreaterThan(callsAfterFirst);
+    act(() => root!.render(<Host keys={[firstKey]} />));
+    await settle();
+    expect(engine.sent('archived_sessions').length).toBe(callsBeforeRevisit + 1);
+    expect(el.querySelector('a.ca-sesslink')?.textContent).toBe(`Title ${firstKey}`);
   });
 });

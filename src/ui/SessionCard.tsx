@@ -49,6 +49,8 @@ export type CardBoard = Pick<Board, 'prs' | 'lanes' | 'todos' | 'sides' | 'start
   /** For what waits for the session's turn to end (schedules.ts `waitingRunsFor`). */
   schedules?: Board['schedules'];
   bots?: Board['bots'];
+  archivedCounts?: Board['archivedCounts'];
+  archivedRev?: Board['archivedRev'];
 };
 
 const NO_TERMINALS: TerminalGlance[] = [];

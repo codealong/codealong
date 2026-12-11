@@ -106,6 +106,45 @@ function namedOn(names: SessionNames, name: string, device: string): Placed | nu
   return hit;
 }
 
+function exactOn(names: SessionNames, name: string, device: string): Placed | undefined {
+  const mine = (key: string) => (device ? key.startsWith(device) : !key.startsWith('@'));
+  const cut = device.endsWith(':') ? device.length : 0;
+  const whole = names.get(cut ? device + name : name);
+  if (whole && mine(whole.session.key)) return whole;
+  for (const at of names.values()) {
+    if (mine(at.session.key) && at.session.id === name) return at;
+  }
+  return undefined;
+}
+
+/** Like `sessionNamed`, matching only an exact key or id (never a prefix or short id). */
+export function exactSession(names: SessionNames, name: string, away: string | null = null): Placed | null {
+  if (!name) return null;
+  if (name.startsWith('@')) return exactOn(names, name, '@') ?? null;
+  if (away) return exactOn(names, name, `@${away}:`) ?? null;
+  return exactOn(names, name, '') ?? exactOn(names, name, '@') ?? null;
+}
+
+/** All session keys in `names` within `device` scope that match `name` by exact key/id, or else
+ *  by prefix/shortId (mirroring `cli/lookup.rs::named`). */
+export function matchingSessionKeys(names: SessionNames, name: string, device = ''): Set<string> {
+  const out = new Set<string>();
+  if (!name) return out;
+  const exact = exactOn(names, name, device);
+  if (exact) {
+    out.add(exact.session.key);
+    return out;
+  }
+  const mine = (key: string) => (device ? key.startsWith(device) : !key.startsWith('@'));
+  const cut = device.endsWith(':') ? device.length : 0;
+  for (const at of names.values()) {
+    const s = at.session;
+    if (!mine(s.key)) continue;
+    if (s.id.startsWith(name) || s.key.startsWith(name, cut) || s.shortId === name) out.add(s.key);
+  }
+  return out;
+}
+
 /** Like `sessionNamed`, keeping `undefined` (no match) apart from `null` (more than one matches)
  *  so an ambiguous live prefix isn't mistaken for an archived session lookup miss. */
 export function sessionLookup(names: SessionNames, name: string, away: string | null = null): Placed | null | undefined {

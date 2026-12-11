@@ -403,7 +403,7 @@ export function Waiting() {
         }),
       );
     },
-  }, board, there);
+  }, board, there, devices?.devices);
 
   // The queue's keys, with nothing else taking them, and typing with nothing focused goes to the
   // box.

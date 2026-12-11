@@ -24,20 +24,22 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactN
 import type { PrTab } from '../agentReview';
 import { archivedSessions, openUrl, prCard, setPrNudge, setPrWatch } from '../api';
 import { absolute, agoPhrase, count } from '../format';
-import { isSessionKey, sessionLookup, sessionNames, type SessionNames } from '../codealongLinks';
+import { exactSession, isSessionKey, matchingSessionKeys, sessionNamed, sessionNames, type SessionNames } from '../codealongLinks';
+import { shortOf } from '../devices';
 import type { Placed } from '../lanes';
 import { cmd } from '../platform';
 import { prIndex, prRefOf, prTabOf, type PrRef } from '../prLinks';
 import { nudgeWords, primaryHere, primaryWords, reviewersWords } from '../prStatus';
 import { errorText, type Report } from '../report';
 import { nudgeAboutFor } from '../repoSettings';
-import type { Board, BotItem, Lane, Pr, PrItem, ScheduleItem, Session, Todo } from '../types';
+import type { Board, BotItem, DeviceView, Lane, Pr, PrItem, ScheduleItem, Session, Todo } from '../types';
 import { HoverCard, useHoverCard, type HoverCardState } from './HoverCard';
 import { MergeBox } from './MergeBox';
 import { PanelSession } from './PanelSession';
 import { PrLabels } from './PrLabels';
 import { PrPills } from './PrPills';
 import { Button, CheckBox, cx, Icon, PR_ICON, PR_WORD, PrChip } from './primitives';
+import { boundedSet, MAX_CACHED_SESSIONS } from './replyWays';
 
 /** What a window does with a PR link's card: showing and opening what's on it, and menus. */
 export interface PrLinkActions {
@@ -72,6 +74,7 @@ export interface PrLinkActions {
 }
 
 const NO_LANES: readonly Lane[] = [];
+const NO_DEVICES: readonly DeviceView[] = [];
 
 /** This window's PRs and lanes and what it does with them (`usePrLinks`). Each window is a page
  *  of its own, so one is enough. */
@@ -91,11 +94,14 @@ const host = {
   bots: [] as readonly BotItem[],
   /** Whether the window has received a board snapshot (avoid querying archives before first paint). */
   hasBoard: false,
-  /** The board's `archivedRev`, used to re-validate archived link lookups when the archive changes. */
+  /** The board's `archivedRev`, used to re-validate local archived link lookups when the archive changes. */
   archivedRev: 0,
   /** Whether this Mac has any archived sessions to look up (`archivedRev > 0` or non-empty counts). */
   archivedHasLocal: false,
-  /** Incremented whenever `archivedEntries` changes so `sessionsNow()` rebuilds its merged map. */
+  /** Per-peer connection and archive revision signatures (`short -> sig`), so remote links
+   *  re-validate when their owning Mac reconnects or updates its archive. */
+  peerRevs: new Map<string, string>(),
+  /** Incremented whenever archived link resolution state changes so subscribers re-read. */
   archivedGen: 0,
   /** What a PR's nudge tells of, which its card says: `[pull_requests] nudge_about`, and what its
    *  repo's team or your table for it says (repoSettings.ts `nudgeAboutFor`); and what becomes of
@@ -117,20 +123,25 @@ const FRESH_MS = 5 * 60_000;
 const FAILED_MS = 30_000;
 /** Max full session keys sent in one batched `archived_sessions` lookup. */
 const ARCHIVED_KEY_BATCH = 100;
+/** Bound on cached archived link entries, lookup checks, and prefix match results. */
+export const MAX_ARCHIVED_LINKS = MAX_CACHED_SESSIONS;
 
 interface ArchivedCheck {
-  rev: number;
+  rev: string;
   at: number;
   error: boolean;
 }
 
+type ArchivedMatch = { rev: string; kind: 'hit'; key: string; exact: boolean } | { rev: string; kind: 'ambiguous' } | { rev: string; kind: 'miss' };
+
 /** Archived sessions resolved on demand for `SessionLink`, keyed by full session key. Kept visible
- *  across `archivedRev` bumps while re-validating so resolved links don't flicker back to raw URLs. */
+ *  across revision bumps while re-validating so resolved links don't flicker back to raw URLs. */
 const archivedEntries = new Map<string, Placed>();
-/** Last checked `archivedRev` (and failure cooldown) per lookup token (`fullKey` or `match:<name>`). */
+/** Last checked device revision (and failure cooldown) per lookup token (`fullKey` or `match:<name>`). */
 const archivedState = new Map<string, ArchivedCheck>();
-/** Resolved full key per local `matchKey` lookup so disappeared/ambiguous matches can drop cleanly. */
-const archivedMatchKeys = new Map<string, string>();
+/** Result of local `matchKey` queries (`hit`, `ambiguous`, or `miss`), so an ambiguous prefix stays
+ *  unresolved even when another link hydrated one of its archived candidates into `archivedEntries`. */
+const archivedMatches = new Map<string, ArchivedMatch>();
 const archivedInFlight = new Set<string>();
 const pendingArchivedKeys = new Set<string>();
 const pendingArchivedMatches = new Set<string>();
@@ -143,20 +154,80 @@ function hasAnyArchived(counts: Record<string, number> | undefined): boolean {
   return false;
 }
 
+function peerRevOf(d: DeviceView): string {
+  const counts = d.archivedCounts
+    ? Object.entries(d.archivedCounts)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}=${v}`)
+        .join(',')
+    : '';
+  return `${d.online ? 1 : 0}:${d.loading ? 1 : 0}:${d.archivedRev ?? 0}:${counts}`;
+}
+
+function localArchivedRevSig(): string {
+  return `l:${host.archivedRev > 0 ? host.archivedRev : host.archivedHasLocal ? 0 : -2}`;
+}
+
+function revForTarget(name: string, away: string | null): string {
+  if (!host.hasBoard) return '';
+  const peer = name.startsWith('@') ? shortOf(name) : away;
+  if (peer) return `p:${peer}:${host.peerRevs.get(peer) ?? ''}`;
+  return localArchivedRevSig();
+}
+
+function revForFullKey(fullKey: string): string {
+  const peer = shortOf(fullKey);
+  if (peer) return `p:${peer}:${host.peerRevs.get(peer) ?? ''}`;
+  return localArchivedRevSig();
+}
+
+function putArchivedEntry(key: string, placed: Placed): void {
+  const evict = !archivedEntries.has(key) && archivedEntries.size >= MAX_ARCHIVED_LINKS ? archivedEntries.keys().next().value : undefined;
+  boundedSet(archivedEntries, key, placed, MAX_ARCHIVED_LINKS);
+  if (evict !== undefined) archivedState.delete(evict);
+}
+
+function putArchivedState(token: string, check: ArchivedCheck): void {
+  boundedSet(archivedState, token, check, MAX_ARCHIVED_LINKS);
+}
+
+function putArchivedMatch(name: string, match: ArchivedMatch): void {
+  const evict = !archivedMatches.has(name) && archivedMatches.size >= MAX_ARCHIVED_LINKS ? archivedMatches.keys().next().value : undefined;
+  boundedSet(archivedMatches, name, match, MAX_ARCHIVED_LINKS);
+  if (evict !== undefined) archivedState.delete(`match:${evict}`);
+}
+
+function isFreshCheck(token: string, rev: string): boolean {
+  const prev = archivedState.get(token);
+  if (!prev || prev.rev !== rev) return false;
+  if (prev.error && performance.now() - prev.at >= FAILED_MS) return false;
+  // Refresh LRU recency for actively mounted links so eviction drops inactive ones first.
+  putArchivedState(token, prev);
+  return true;
+}
+
 /** Drops cached archived session link resolutions (on server restart, board unload, or test cleanup). */
 export function resetArchivedLinkCache(): void {
   archivedEpoch++;
-  const had = archivedEntries.size > 0;
+  const had = archivedEntries.size > 0 || archivedMatches.size > 0;
   archivedEntries.clear();
   archivedState.clear();
-  archivedMatchKeys.clear();
+  archivedMatches.clear();
   archivedInFlight.clear();
   pendingArchivedKeys.clear();
   pendingArchivedMatches.clear();
   if (had) host.archivedGen++;
 }
 
-function flushArchivedBatch(keys: string[], epoch: number, rev: number): void {
+function queueArchivedMatch(name: string, rev: string): void {
+  const token = `match:${name}`;
+  if (archivedInFlight.has(token) || pendingArchivedMatches.has(name) || isFreshCheck(token, rev)) return;
+  pendingArchivedMatches.add(name);
+  scheduleArchivedFlush();
+}
+
+function flushArchivedBatch(keys: string[], epoch: number): void {
+  const revs = new Map(keys.map((k) => [k, revForFullKey(k)]));
   for (const k of keys) archivedInFlight.add(k);
   archivedSessions({ keys })
     .then((page) => {
@@ -164,19 +235,22 @@ function flushArchivedBatch(keys: string[], epoch: number, rev: number): void {
       if (epoch !== archivedEpoch) return;
       const now = performance.now();
       if (!page || !Array.isArray(page.items)) {
-        for (const k of keys) archivedState.set(k, { rev, at: now, error: true });
+        for (const k of keys) putArchivedState(k, { rev: revs.get(k) ?? '', at: now, error: true });
         return;
       }
       const byKey = new Map(page.items.map((e) => [e.session.key, { lane: e.lane, session: e.session }]));
       let changed = false;
       for (const k of keys) {
-        archivedState.set(k, { rev, at: now, error: false });
+        const rev = revs.get(k) ?? '';
+        putArchivedState(k, { rev, at: now, error: false });
         const hit = byKey.get(k);
         if (hit) {
-          archivedEntries.set(k, hit);
+          putArchivedEntry(k, hit);
           changed = true;
-        } else if (archivedEntries.delete(k)) {
-          changed = true;
+        } else {
+          if (archivedEntries.delete(k)) changed = true;
+          // A local key-shaped target (e.g. `claude:work:abc`) may still be a prefix of an archived key.
+          if (!k.startsWith('@') && host.archivedHasLocal) queueArchivedMatch(k, rev);
         }
       }
       if (changed) {
@@ -184,17 +258,18 @@ function flushArchivedBatch(keys: string[], epoch: number, rev: number): void {
         notify();
       }
     })
-    // Transient lookup errors leave links as their fallback text and retry after FAILED_MS or on archivedRev bump.
+    // Transient lookup errors leave links as their fallback text and retry after FAILED_MS or on rev bump.
     .catch(() => {
       for (const k of keys) archivedInFlight.delete(k);
       if (epoch !== archivedEpoch) return;
       const now = performance.now();
-      for (const k of keys) archivedState.set(k, { rev, at: now, error: true });
+      for (const k of keys) putArchivedState(k, { rev: revs.get(k) ?? '', at: now, error: true });
     });
 }
 
-function flushArchivedMatch(name: string, epoch: number, rev: number): void {
+function flushArchivedMatch(name: string, epoch: number): void {
   const token = `match:${name}`;
+  const rev = localArchivedRevSig();
   archivedInFlight.add(token);
   archivedSessions({ matchKey: name })
     .then((page) => {
@@ -202,31 +277,32 @@ function flushArchivedMatch(name: string, epoch: number, rev: number): void {
       if (epoch !== archivedEpoch) return;
       const now = performance.now();
       if (!page || !Array.isArray(page.items)) {
-        archivedState.set(token, { rev, at: now, error: true });
+        putArchivedState(token, { rev, at: now, error: true });
         return;
       }
-      archivedState.set(token, { rev, at: now, error: false });
-      const prevKey = archivedMatchKeys.get(name);
+      putArchivedState(token, { rev, at: now, error: false });
+      const prev = archivedMatches.get(name);
       if (page.items.length === 1) {
         const hit = page.items[0];
-        if (prevKey && prevKey !== hit.session.key && !archivedState.has(prevKey)) archivedEntries.delete(prevKey);
-        archivedMatchKeys.set(name, hit.session.key);
-        archivedEntries.set(hit.session.key, { lane: hit.lane, session: hit.session });
+        const exact = hit.session.key === name || hit.session.id === name;
+        putArchivedEntry(hit.session.key, { lane: hit.lane, session: hit.session });
+        putArchivedMatch(name, { rev, kind: 'hit', key: hit.session.key, exact });
         host.archivedGen++;
         notify();
       } else {
-        archivedMatchKeys.delete(name);
-        if (prevKey && !archivedState.has(prevKey) && archivedEntries.delete(prevKey)) {
+        const next: ArchivedMatch = page.items.length > 1 ? { rev, kind: 'ambiguous' } : { rev, kind: 'miss' };
+        putArchivedMatch(name, next);
+        if (prev?.kind !== next.kind) {
           host.archivedGen++;
           notify();
         }
       }
     })
-    // Transient lookup errors leave links as their fallback text and retry after FAILED_MS or on archivedRev bump.
+    // Transient lookup errors leave links as their fallback text and retry after FAILED_MS or on rev bump.
     .catch(() => {
       archivedInFlight.delete(token);
       if (epoch !== archivedEpoch) return;
-      archivedState.set(token, { rev, at: performance.now(), error: true });
+      putArchivedState(token, { rev, at: performance.now(), error: true });
     });
 }
 
@@ -236,35 +312,38 @@ function scheduleArchivedFlush(): void {
   queueMicrotask(() => {
     archivedFlushQueued = false;
     const epoch = archivedEpoch;
-    const rev = host.archivedRev;
     if (pendingArchivedKeys.size > 0) {
       const keys = [...pendingArchivedKeys];
       pendingArchivedKeys.clear();
       for (let i = 0; i < keys.length; i += ARCHIVED_KEY_BATCH) {
-        flushArchivedBatch(keys.slice(i, i + ARCHIVED_KEY_BATCH), epoch, rev);
+        flushArchivedBatch(keys.slice(i, i + ARCHIVED_KEY_BATCH), epoch);
       }
     }
     if (pendingArchivedMatches.size > 0) {
       const matches = [...pendingArchivedMatches];
       pendingArchivedMatches.clear();
-      for (const name of matches) flushArchivedMatch(name, epoch, rev);
+      for (const name of matches) flushArchivedMatch(name, epoch);
     }
   });
 }
 
 /** Queues an on-demand `archived_sessions` lookup for `name` (in `away` device scope if set) when
- *  it isn't present in live lanes and hasn't been checked at the current `archivedRev`. */
+ *  no exact live key/id settles it and it hasn't been checked at its owning device's current rev. */
 function needArchivedSession(name: string, away: string | null): void {
   if (!host.hasBoard || !name) return;
-  if (sessionLookup(liveSessionsNow(), name, away) !== undefined) return;
+  if (exactSession(liveSessionsNow(), name, away)) return;
   const isRemote = !!away || name.startsWith('@');
   if (!isRemote && !host.archivedHasLocal) return;
   const fullKey = away && !name.startsWith('@') ? `@${away}:${name}` : name;
-  const rev = host.archivedRev;
+  const rev = revForTarget(name, away);
   if (isSessionKey(fullKey)) {
     if (archivedInFlight.has(fullKey) || pendingArchivedKeys.has(fullKey)) return;
-    const prev = archivedState.get(fullKey);
-    if (prev && prev.rev === rev && (!prev.error || performance.now() - prev.at < FAILED_MS)) return;
+    if (isFreshCheck(fullKey, rev)) {
+      const cached = archivedEntries.get(fullKey);
+      if (cached) putArchivedEntry(fullKey, cached);
+      else if (!isRemote) queueArchivedMatch(fullKey, rev);
+      return;
+    }
     pendingArchivedKeys.add(fullKey);
     scheduleArchivedFlush();
     return;
@@ -272,10 +351,46 @@ function needArchivedSession(name: string, away: string | null): void {
   if (isRemote) return;
   const token = `match:${name}`;
   if (archivedInFlight.has(token) || pendingArchivedMatches.has(name)) return;
-  const prev = archivedState.get(token);
-  if (prev && prev.rev === rev && (!prev.error || performance.now() - prev.at < FAILED_MS)) return;
+  if (isFreshCheck(token, rev)) {
+    const m = archivedMatches.get(name);
+    if (m) {
+      putArchivedMatch(name, m);
+      if (m.kind === 'hit') {
+        const cached = archivedEntries.get(m.key);
+        if (cached) putArchivedEntry(m.key, cached);
+      }
+    }
+    return;
+  }
   pendingArchivedMatches.add(name);
   scheduleArchivedFlush();
+}
+
+/** Resolves a `SessionLink` across live sessions and on-demand archived results, applying the CLI's
+ *  exact-then-prefix rule across both sets and preserving prefix ambiguity. */
+function resolveSessionLink(name: string, away: string | null): Placed | null {
+  if (!name) return null;
+  const live = liveSessionsNow();
+  const exactLive = exactSession(live, name, away);
+  if (exactLive) return exactLive;
+  if (away || name.startsWith('@')) {
+    const fullKey = away && !name.startsWith('@') ? `@${away}:${name}` : name;
+    return archivedEntries.get(fullKey) ?? sessionNamed(live, name, away);
+  }
+  const exactArch = archivedEntries.get(name);
+  if (exactArch) return exactArch;
+  const match = archivedMatches.get(name);
+  if (match?.kind === 'hit' && match.exact) return archivedEntries.get(match.key) ?? null;
+  if (match?.kind === 'ambiguous') return null;
+  const liveKeys = matchingSessionKeys(live, name, '');
+  if (liveKeys.size > 1) return null;
+  if (liveKeys.size === 1) {
+    const [liveKey] = liveKeys;
+    if (match?.kind === 'hit' && match.key !== liveKey) return null;
+    return live.get(liveKey) ?? null;
+  }
+  if (match?.kind === 'hit') return archivedEntries.get(match.key) ?? null;
+  return sessionNamed(live, name, null);
 }
 
 /** Links hear about a new board and about answers from GitHub. */
@@ -314,7 +429,14 @@ type NudgeSettings = Partial<Pick<Board, 'nudgeAbout' | 'prStopped' | 'repos' | 
  *  changed. The links to a session or a todo (SessionLink.tsx) read the same: the sessions the
  *  window lists, the board's own, those of your other devices where the window follows them
  *  (`there`, useDevices.ts) and the board's todos (`linkHost`). */
-export function usePrLinks(prs: readonly PrItem[] | undefined, lanes: readonly Lane[] | undefined, actions: PrLinkActions, board: (NudgeSettings & Partial<Pick<Board, 'lanes' | 'todos' | 'schedules' | 'bots' | 'archivedCounts' | 'archivedRev'>>) | null | undefined, there: readonly Lane[] = NO_LANES) {
+export function usePrLinks(
+  prs: readonly PrItem[] | undefined,
+  lanes: readonly Lane[] | undefined,
+  actions: PrLinkActions,
+  board: (NudgeSettings & Partial<Pick<Board, 'lanes' | 'todos' | 'schedules' | 'bots' | 'archivedCounts' | 'archivedRev'>>) | null | undefined,
+  there: readonly Lane[] = NO_LANES,
+  devices?: readonly DeviceView[] | null,
+) {
   host.actions = actions;
   if (host.prs !== prs) {
     host.prs = prs;
@@ -326,6 +448,13 @@ export function usePrLinks(prs: readonly PrItem[] | undefined, lanes: readonly L
   host.hasBoard = nextHasBoard;
   host.archivedRev = nextRev;
   host.archivedHasLocal = nextRev > 0 || hasAnyArchived(board?.archivedCounts);
+  const nextPeerRevs = new Map<string, string>();
+  for (const d of devices ?? NO_DEVICES) nextPeerRevs.set(d.short, peerRevOf(d));
+  const peersSig = [...nextPeerRevs.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('|');
+  host.peerRevs = nextPeerRevs;
   host.lanes = lanes ?? [];
   host.boardLanes = board?.lanes ?? NO_LANES;
   host.there = there;
@@ -333,7 +462,7 @@ export function usePrLinks(prs: readonly PrItem[] | undefined, lanes: readonly L
   host.schedules = board?.schedules ?? [];
   host.bots = board?.bots ?? [];
   host.nudges = { nudgeAbout: board?.nudgeAbout, prStopped: board?.prStopped, repos: board?.repos, teamFiles: board?.teamFiles, sessions: board?.sessions };
-  useLayoutEffect(notify, [prs, lanes, there, nextHasBoard, nextRev, board?.archivedCounts, board?.lanes, board?.todos, board?.schedules, board?.bots, board?.nudgeAbout, board?.prStopped, board?.repos, board?.teamFiles, board?.sessions]);
+  useLayoutEffect(notify, [prs, lanes, there, nextHasBoard, nextRev, board?.archivedCounts, peersSig, board?.lanes, board?.todos, board?.schedules, board?.bots, board?.nudgeAbout, board?.prStopped, board?.repos, board?.teamFiles, board?.sessions]);
 }
 
 /** The window's live sessions by what a link may name one by: where it lists each, then the board's
@@ -367,10 +496,10 @@ function sessionsNow(): SessionNames {
 export const linkHost = {
   subscribe,
   sessions: sessionsNow,
-  /** `-1` before the board loads, `-2` while local archive is empty at rev 0; otherwise the
-   *  board's `archivedRev`, so mounted links re-check once the board arrives and whenever the
-   *  archive changes. */
-  archivedSig: () => (!host.hasBoard ? -1 : host.archivedRev > 0 ? host.archivedRev : host.archivedHasLocal ? 0 : -2),
+  resolveSession: resolveSessionLink,
+  /** Owning device's revision signature for `(name, away)`: empty before the board loads, local
+   *  archive rev for local links, or the peer's connection/archive rev for remote links. */
+  archivedSigFor: revForTarget,
   needArchived: needArchivedSession,
   todos: () => host.todos,
   schedules: () => host.schedules,

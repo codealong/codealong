@@ -86,7 +86,7 @@ export function useLiveSession(told: Told | null, shown: boolean): LiveSession {
   const [look, setLook] = useState<{ theme: Theme; zoom: number | null } | null>(null);
   const [board, setBoard] = useState<CardBoard | null>(null);
   // The schedules and the bots for what waits for the session's turn to end (WaitingRuns.tsx).
-  const takeBoard = useCallback((b: Board) => setBoard((prev) => reuse(prev, { prs: b.prs, lanes: b.lanes, todos: b.todos, labels: b.labels, sides: b.sides, starting: b.starting, pinned: b.pinned, nudgeAbout: b.nudgeAbout, reviews: b.reviews, repos: b.repos, teamFiles: b.teamFiles, terminals: b.terminals, usage: b.usage, schedules: b.schedules, bots: b.bots })), []);
+  const takeBoard = useCallback((b: Board) => setBoard((prev) => reuse(prev, { prs: b.prs, lanes: b.lanes, todos: b.todos, labels: b.labels, sides: b.sides, starting: b.starting, pinned: b.pinned, nudgeAbout: b.nudgeAbout, reviews: b.reviews, repos: b.repos, teamFiles: b.teamFiles, terminals: b.terminals, usage: b.usage, schedules: b.schedules, bots: b.bots, archivedCounts: b.archivedCounts, archivedRev: b.archivedRev })), []);
   const toldNow = useRef(told);
   toldNow.current = told;
 
@@ -196,7 +196,7 @@ export function useLivePr(key: string | null, shown: boolean): LivePr {
   const [told, setTold] = useState<{ key: string; pr: PrItem | null; lanes: Lane[]; apps: Board['apps'] | null } | null>(null);
   const [now, setNow] = useState<{ board: CardBoard; lanes: Lane[]; usage: Usage[]; apps: Board['apps'] } | null>(null);
   const take = useCallback((b: Board) => {
-    setNow((prev) => ({ board: reuse<CardBoard>(prev?.board ?? { prs: [], lanes: [], todos: [] }, { prs: b.prs, lanes: b.lanes, todos: b.todos, labels: b.labels, sides: b.sides, pinned: b.pinned, nudgeAbout: b.nudgeAbout, reviews: b.reviews, repos: b.repos, teamFiles: b.teamFiles, usage: b.usage, schedules: b.schedules, bots: b.bots }), lanes: b.lanes, usage: b.usage, apps: b.apps }));
+    setNow((prev) => ({ board: reuse<CardBoard>(prev?.board ?? { prs: [], lanes: [], todos: [] }, { prs: b.prs, lanes: b.lanes, todos: b.todos, labels: b.labels, sides: b.sides, pinned: b.pinned, nudgeAbout: b.nudgeAbout, reviews: b.reviews, repos: b.repos, teamFiles: b.teamFiles, usage: b.usage, schedules: b.schedules, bots: b.bots, archivedCounts: b.archivedCounts, archivedRev: b.archivedRev }), lanes: b.lanes, usage: b.usage, apps: b.apps }));
   }, []);
 
   useEffect(() => {
@@ -261,7 +261,7 @@ export interface CardHost {
  *  the main window, and their menus are their own; and for the links to a session or a todo
  *  (SessionLink.tsx), which show in the main window too. What goes wrong is said on the bar, by
  *  the pill, or in the window the card opened `beside` as a toast. */
-export function useCardHost({ sessionKey, anchor, beside, live, apps, terminal, away, followPr }: { sessionKey: string | null; /** The pill the bar says things by, where the card isn't a session's (the reviews pill). */ anchor?: string; /** The board window the peek opened beside, by its label (PeekOpen `beside`). */ beside?: string | null; live: Pick<LiveSession, 'board' | 'needBoard' | 'there'>; apps: Board['apps'] | undefined; terminal: string; away: () => void; followPr?: (pr: PrItem, tab: PrTab | null) => void }): CardHost {
+export function useCardHost({ sessionKey, anchor, beside, live, apps, terminal, away, followPr }: { sessionKey: string | null; /** The pill the bar says things by, where the card isn't a session's (the reviews pill). */ anchor?: string; /** The board window the peek opened beside, by its label (PeekOpen `beside`). */ beside?: string | null; live: Pick<LiveSession, 'board' | 'needBoard' | 'there'> & { device?: DeviceView | null }; apps: Board['apps'] | undefined; terminal: string; away: () => void; followPr?: (pr: PrItem, tab: PrTab | null) => void }): CardHost {
   const onDesktop = menus.useDesktopPins();
   const icons = useEditorIcons(apps);
   const by = anchor ?? sessionKey;
@@ -316,6 +316,6 @@ export function useCardHost({ sessionKey, anchor, beside, live, apps, terminal, 
       void showContextMenu(spec).catch((e: unknown) => report.error(errorText(e)));
     },
     needBoard: live.needBoard,
-  }, live.board, live.there);
+  }, live.board, live.there, live.device ? [live.device] : undefined);
   return { report, open, showSession, showPr, showLane, showTodo };
 }
